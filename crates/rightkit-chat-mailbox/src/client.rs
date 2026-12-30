@@ -106,6 +106,27 @@ pub struct Received {
     pub session: Option<(String, u64)>,
 }
 
+/// The signed device list to read through the mailbox: whose, and the first device it starts at. A cloud session
+/// sets it, so that it knows the computers as they are now and not only as they were when its key was made.
+#[cfg(feature = "circle")]
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Follow {
+    pub account: String,
+    /// The first device's id.
+    pub root: String,
+}
+
+#[cfg(feature = "circle")]
+impl Follow {
+    pub fn new(account: impl Into<String>, root: impl Into<String>) -> Follow {
+        Follow {
+            account: account.into(),
+            root: root.into(),
+        }
+    }
+}
+
 /// What [`Inbox::store`] did with a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -146,6 +167,9 @@ pub trait Inbox: Send + 'static {
     /// Keep the message. [`Stored::Kept`] confirms it to the sender as delivered; [`Stored::Later`] leaves it in
     /// the mailbox, to come again after a pause. The same message can come twice, so keep by sender and id. It runs on the client's task: be quick.
     fn store(&mut self, message: &Received) -> Stored;
+
+    /// The computers of the list as just read and checked ([`Config::follow`]).
+    fn computers(&mut self, _computers: &[Peer]) {}
 
     /// The mailbox says it is not the one given in [`Config::mailbox`]: it was deployed anew, or this is another one.
     /// The client has stopped. Once the owner accepts `id`, start a new one with it; what was sealed for the old one
@@ -242,6 +266,8 @@ pub struct Config {
     /// Those the app's unfinished messages were sealed to: keep the [`Peer`] with each, and give it back here, so
     /// that its receipt is believed after a restart. It matters for a cloud session, which no list names.
     pub sealed_to: Vec<Peer>,
+    #[cfg(feature = "circle")]
+    pub follow: Option<Follow>,
     pub identity: Identity,
     pub trust: Trust,
     pub proxy: Proxy,
@@ -254,6 +280,8 @@ impl Config {
             url: url.into(),
             mailbox: None,
             sealed_to: Vec::new(),
+            #[cfg(feature = "circle")]
+            follow: None,
             identity,
             trust,
             proxy: Proxy::default(),
@@ -327,6 +355,10 @@ impl Client {
             sealed_to: sealed_to.clone(),
             removing,
             put_off: false,
+            #[cfg(feature = "circle")]
+            follow: config.follow,
+            #[cfg(feature = "circle")]
+            listing: Vec::new(),
             commands: receiver,
             state,
         };
@@ -418,6 +450,11 @@ struct Running {
     removing: BTreeMap<String, Signed>,
     /// Something was put off since the last new trust.
     put_off: bool,
+    #[cfg(feature = "circle")]
+    follow: Option<Follow>,
+    /// The pieces of the list received so far.
+    #[cfg(feature = "circle")]
+    listing: Vec<serde_json::Value>,
     commands: mpsc::UnboundedReceiver<Command>,
     state: watch::Sender<Connection>,
 }
@@ -645,6 +682,11 @@ impl Running {
 
     /// After coming back: send what never arrived, and ask after what waits.
     async fn again(&mut self, socket: &mut Socket) -> Result<(), String> {
+        #[cfg(feature = "circle")]
+        if self.follow.is_some() {
+            self.listing.clear();
+            write(socket, &FromClient::List).await?;
+        }
         // Removals first: nothing else should be sent past what takes access away.
         for list in self.removing.values() {
             write(socket, &FromClient::Removals { list: list.clone() }).await?;
@@ -742,6 +784,14 @@ impl Running {
                 self.settle(&id, outcome);
                 Ok(())
             }
+            #[cfg(feature = "circle")]
+            FromMailbox::List { entries, more } => {
+                self.listing.extend(entries);
+                if !more {
+                    self.take_list();
+                }
+                Ok(())
+            }
             FromMailbox::Removals { list } => {
                 self.learn(&list);
                 Ok(())
@@ -794,6 +844,33 @@ impl Running {
                 write(socket, &later).await
             }
             _ => Ok(()),
+        }
+    }
+
+    /// Takes the list once it has been checked from the first device the app named. One that does not check changes
+    /// nothing.
+    #[cfg(feature = "circle")]
+    fn take_list(&mut self) {
+        let pieces = std::mem::take(&mut self.listing);
+        let Some(follow) = &self.follow else {
+            return;
+        };
+        let entries: Option<Vec<rightkit_vault_sync::RosterEntry>> = pieces
+            .into_iter()
+            .map(|entry| serde_json::from_value(entry).ok())
+            .collect();
+        let root = rightkit_vault_sync::DeviceId::parse(&follow.root).ok();
+        let (Some(entries), Some(root)) = (entries, root) else {
+            return;
+        };
+        let now_ms = i64::try_from(now().saturating_mul(1000)).unwrap_or(i64::MAX);
+        let mut list = rightkit_circle_list::Circle::new(&follow.account, root, 3_600_000, None);
+        if list.update(&entries, now_ms).is_err() {
+            return;
+        }
+        if let Some(trust) = crate::circle::trust(&list, now_ms, self.trust.removed.clone()) {
+            self.trust = trust;
+            self.inbox.computers(&self.trust.computers);
         }
     }
 

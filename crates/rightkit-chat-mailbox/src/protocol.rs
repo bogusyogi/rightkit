@@ -220,6 +220,8 @@ pub enum FromClient {
     },
     /// What was put off for this receiver may be taken now.
     Again,
+    /// Send the signed device list: a session checks it itself.
+    List,
     Send {
         envelope: Box<Envelope>,
     },
@@ -372,6 +374,11 @@ pub enum FromMailbox {
     RemovalRefused {
         signature: String,
         reason: Reason,
+    },
+    /// A piece of the signed device list, its entries as the sync server holds them; `more` while pieces follow.
+    List {
+        entries: Vec<serde_json::Value>,
+        more: bool,
     },
     /// A message kind of a later version.
     #[serde(other)]

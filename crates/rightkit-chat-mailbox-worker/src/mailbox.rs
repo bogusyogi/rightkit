@@ -459,6 +459,7 @@ impl DurableObject for Mailbox {
             FromClient::Reject { from, id, reason } => {
                 self.reject(&socket, &member, &from, &id, reason)?
             }
+            FromClient::List => self.send_list(&socket).await?,
             FromClient::Again => {
                 self.due_now(&member.address)?;
                 self.pump(&socket)?;
@@ -843,6 +844,40 @@ impl Mailbox {
         // Back again, it may take what it could not before.
         self.due_now(&member.address)?;
         self.catch_up(socket, &member.address)
+    }
+
+    /// The signed list as the sync server holds it, in pieces a frame holds. Nothing without a list.
+    async fn send_list(&self, socket: &WebSocket) -> Result<()> {
+        let Some(host) = &self.list else {
+            return Ok(());
+        };
+        let mut piece = Vec::new();
+        let mut size = 0;
+        for entry in host.entries().await? {
+            let entry = serde_json::to_value(&entry)?;
+            let length = entry.to_string().len();
+            if !piece.is_empty() && size + length > MAX_FRAME_BYTES - FRAME_SPARE_BYTES {
+                let entries = std::mem::take(&mut piece);
+                say(
+                    socket,
+                    &FromMailbox::List {
+                        entries,
+                        more: true,
+                    },
+                );
+                size = 0;
+            }
+            size += length;
+            piece.push(entry);
+        }
+        say(
+            socket,
+            &FromMailbox::List {
+                entries: piece,
+                more: false,
+            },
+        );
+        Ok(())
     }
 
     fn due_now(&self, receiver: &str) -> Result<()> {
@@ -1548,7 +1583,7 @@ fn kind_of(text: &str) -> Option<String> {
 /// A kind this version knows: a frame of one that does not parse is malformed, not of a later version.
 fn known(kind: &str) -> bool {
     [
-        "hello", "send", "confirm", "later", "reject", "status", "removals", "again",
+        "hello", "send", "confirm", "later", "reject", "status", "removals", "again", "list",
     ]
     .contains(&kind)
 }

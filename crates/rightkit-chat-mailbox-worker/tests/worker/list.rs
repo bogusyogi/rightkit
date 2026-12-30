@@ -446,3 +446,60 @@ fn a_computer_on_the_list_cannot_remove_another() {
     assert!(matches!(link.read(), FromMailbox::Removed { .. }));
     let _still = worker.connect(&first.party);
 }
+
+/// A cloud session reads the signed list itself and checks it from the first device: a computer that joined after
+/// its key was made is one it can write to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloud_session_learns_of_a_computer_that_joined_after_its_key_was_made() {
+    use rightkit_chat_mailbox::client::{Follow, Peer, Trust};
+    struct Lists(mpsc::UnboundedSender<Vec<String>>);
+    impl Inbox for Lists {
+        fn store(&mut self, _: &Received) -> Stored {
+            Stored::Kept
+        }
+        fn computers(&mut self, computers: &[Peer]) {
+            let _ = self
+                .0
+                .send(computers.iter().map(|c| c.address.clone()).collect());
+        }
+    }
+    let (first, second) = (computer(), computer());
+    let mut entries = first_list(&first, &[]);
+    let worker = start(&first.device, &entries, &[]);
+    let cloud = Cloud::new(&first.party, 3600);
+    append(&mut entries, Action::Enroll, &first.device, &second.device);
+    worker.list(&entries);
+
+    let session = cloud.session(600);
+    let (heard, mut computers) = mpsc::unbounded_channel();
+    let mut config = Config::new(
+        format!("http://{}", worker.host),
+        crate::client::identity(&session),
+        Trust::default(),
+    );
+    config.proxy = Proxy::None;
+    config.follow = Some(Follow::new(ACCOUNT, first.device.id().as_str()));
+    let _client = Client::start(config, Lists(heard)).unwrap();
+    let got = tokio::time::timeout(WAIT, computers.recv())
+        .await
+        .expect("a list")
+        .unwrap();
+    assert!(got.contains(&second.party.address), "{got:?}");
+
+    // A list that does not start at the device the session was told of is not taken.
+    let (heard, mut computers) = mpsc::unbounded_channel();
+    let other = cloud.session(600);
+    let mut config = Config::new(
+        format!("http://{}", worker.host),
+        crate::client::identity(&other),
+        Trust::default(),
+    );
+    config.proxy = Proxy::None;
+    config.follow = Some(Follow::new(ACCOUNT, second.device.id().as_str()));
+    let _client = Client::start(config, Lists(heard)).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), computers.recv())
+            .await
+            .is_err()
+    );
+}

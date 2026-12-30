@@ -196,7 +196,8 @@ impl Host {
         })
     }
 
-    async fn entries(&self) -> Result<Vec<RosterEntry>> {
+    /// The list as the sync Worker holds it, unchecked: for a reader that checks it itself.
+    pub async fn entries(&self) -> Result<Vec<RosterEntry>> {
         let rows = self
             .env
             .d1("CIRCLE_DB")?
