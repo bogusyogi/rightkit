@@ -3,8 +3,6 @@
 use rightkit_vault_sync::{Action, DeviceKeys, PairingProof, RosterEntry, SUITE_HYBRID, ZERO_HASH};
 
 pub const ACCOUNT: &str = "acct_kat_1";
-#[allow(dead_code)] // the attack tests need no store
-pub const APP: &str = "app_test";
 
 pub fn keys() -> DeviceKeys {
     DeviceKeys::generate().unwrap()

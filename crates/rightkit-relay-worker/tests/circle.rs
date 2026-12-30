@@ -14,8 +14,9 @@ use tungstenite::{Message, WebSocket};
 
 #[path = "../../rightkit-circle-list/tests/support/roster.rs"]
 mod support;
-use support::{append, owner, Owner, ACCOUNT, APP};
+use support::{append, owner, Owner, ACCOUNT};
 
+const APP: &str = "app_test";
 const WAIT: Duration = Duration::from_secs(5);
 /// Past the relay's once-a-minute check.
 const CHECK_WAIT: Duration = Duration::from_secs(90);

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (358)
+## Rust crates (359)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -105,6 +105,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-chat-bridge-adapters` | crates.io | 0.1.0 | none recorded | never published |  | The middle layer of rightkit-chat-bridge: routing and sends, the hub, the skill and hook installer, transcript reads and calls. Apps depend on rightkit-chat-bridge. |
 | `rightkit-chat-bridge-core` | crates.io | 0.1.0 | none recorded | never published |  | The lower half of rightkit-chat-bridge: brand, envelopes, the chat store, links, receipts, the roster and native delivery into a chat. Apps depend on rightkit-chat-bridge. |
 | `rightkit-child-process` | crates.io | 0.5.23 | 0.5.23 | ok | owned-processes | Ownership-safe child lifecycle, restart, and health primitives for Right Suite apps. |
+| `rightkit-circle-list` | crates.io | 0.1.0 | none recorded | never published |  | Reads the owner's signed device roster and answers whether an iroh endpoint is one of the owner's active devices, and until when that may be believed. |
 | `rightkit-clipboard` | crates.io | 0.1.3 | 0.1.3 | ok | clipboard | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.5.1 | 0.5.1 | ok | clipboard-history | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
 | `rightkit-cloudflare-setup` | crates.io | 0.1.2 | 0.1.1 | not yet published | cloudflare-worker-setup | Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node. |
@@ -277,7 +278,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-record` | crates.io | 0.4.3 | 0.4.3 | ok | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reddit-reader` | crates.io | 0.1.0 | 0.1.0 | ok | reddit-reader | Reddit thread reader: one anonymous GET of a subreddit listing, checked and stored per channel scope over a host-implemented store port. The host owns the on/off gate, the role gate and the store. |
 | `rightkit-reframe` | crates.io | 0.3.1 | 0.3.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
-| `rightkit-relay-worker` | private | 0.1.0 | none recorded | private | relay-cloudflare-worker | Cloudflare Worker and Durable Object that carry the iroh relay protocol (iroh-relay-v1 and v2) for one owner's devices, with an access list the owner's computers sign. |
+| `rightkit-relay-worker` | private | 0.2.0 | none recorded | private | relay-cloudflare-worker | Cloudflare Worker and Durable Object that carry the iroh relay protocol (iroh-relay-v1 and v2) for one owner's devices, with an access list the owner's computers sign. |
 | `rightkit-remote-compute` | crates.io | 0.3.0 | 0.3.0 | ok | remote-compute | Rented GPU workers: SSH and Vast.ai drivers, register/stage/run/teardown lifecycle, a host-replaceable worker store, and the time-billed spend bracket with duration, budget and idle enforcement |
 | `rightkit-remote-desktop` | crates.io | 0.1.0 | 0.1.0 | ok | remote-desktop | Remote desktop session, lease and input rules: view-only default, exclusive control, stale-input rejection, key and button release, and the control and pointer wire messages. |
 | `rightkit-remote-desktop-rtc` | crates.io | 0.1.0 | 0.1.0 | ok | remote-desktop-rtc | WebRTC peer for remote desktop: one H.264 track, a reliable control channel and a lossy pointer channel, STUN and TURN candidates and ICE restart, in pure Rust on str0m. |
@@ -306,7 +307,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-shorts` | crates.io | 0.3.0 | 0.3.0 | ok | video-shorts | Shorts finder for Right Suite video apps: candidate moments from a long video's transcript, scored and ranked (heuristics plus an optional BYOK LLM pass), with hooks, captions and edit plans per short. |
 | `rightkit-sidecar` | crates.io | 0.3.6 | 0.3.6 | ok | framed-sidecar | Bounded JSON-lines transport primitives for Right Suite sidecars. |
 | `rightkit-signal` | crates.io | 0.1.1 | 0.1.1 | ok | signal | Cross-process wake-up signals between a native companion and a host app: Darwin notifications on macOS, named events on Windows, plus a repeating visibility lease. |
-| `rightkit-signal-worker` | private | 0.1.0 | none recorded | private | signaling-cloudflare-worker | Cloudflare Worker and Durable Objects that carry sealed signaling between one owner's computers and granted phones, and hand out short-lived TURN credentials within a budget. |
+| `rightkit-signal-worker` | private | 0.2.0 | none recorded | private | signaling-cloudflare-worker | Cloudflare Worker and Durable Objects that carry sealed signaling between one owner's computers and granted phones, and hand out short-lived TURN credentials within a budget. |
 | `rightkit-social-analytics` | crates.io | 0.3.2 | 0.3.2 | ok | social-analytics | Social campaign analytics without a store: tracked short links (public-https destination checks, UTM tagging, deterministic link ids, redirect-route rules), platform insight pulls and the metric registry, manual metric CSV import and calendar change proposals, over host-implemented stores. |
 | `rightkit-social-inbox` | crates.io | 0.4.0 | 0.4.0 | ok | social-inbox | Signed social webhook inbox core: constant-time HMAC-SHA256 signature verification, bounded body decoding, app-secret handling, Meta delivery parsing into bounded events, and keyword matching for comment automation. |
 | `rightkit-social-publish` | crates.io | 0.3.0 | 0.3.0 | ok | social-publish | Social platform publish adapters (X, Bluesky, Mastodon, Threads, Instagram, Facebook, LinkedIn, Pinterest, TikTok, YouTube) with a no-retry HTTP layer, Retry-After parsing, media checks, pinned API versions and error-text redaction. |
