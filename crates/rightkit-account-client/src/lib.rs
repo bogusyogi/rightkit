@@ -133,9 +133,6 @@ pub struct SignedIn {
     pub level1_session: String,
     #[serde(default)]
     pub session_expires_at: u64,
-    /// The address signed in, to show the person; only `/session` gives it.
-    #[serde(default)]
-    pub email: Option<String>,
 }
 
 impl std::fmt::Debug for SignedIn {

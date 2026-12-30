@@ -164,6 +164,7 @@ impl AccountStore for D1AccountStore {
                     text(&was.login_identity),
                     optional(was.password_check.as_deref()),
                     optional(was.totp_seed.as_deref()),
+                    optional(was.sync_worker_url.as_deref()),
                 ],
             )
             .await?;

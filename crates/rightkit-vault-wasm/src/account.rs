@@ -238,11 +238,24 @@ pub fn read_session_bind(status: u16, body: &str) -> Result<SignedIn> {
     })
 }
 
+/// The address `/session` adds to a sign-in's answer.
+fn session_email(body: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Body {
+        email: String,
+    }
+    serde_json::from_str::<Body>(body)
+        .ok()
+        .map(|b| b.email)
+        .filter(|email| !email.is_empty())
+}
+
 /// The answer to [`session`]. An answer that is not understood is never "signed out".
 pub fn read_session(status: u16, body: &str) -> (SessionState, Option<SignedIn>) {
     if status == 200 {
         return match read_login(status, body) {
-            Ok(signed_in) if signed_in.email.is_some() => {
+            Ok(mut signed_in) if session_email(body).is_some() => {
+                signed_in.email = session_email(body);
                 let state = if signed_in.sync_worker.is_some() {
                     SessionState::WithVault
                 } else {
@@ -378,7 +391,7 @@ pub fn read_login(status: u16, body: &str) -> Result<SignedIn> {
         ticket_expires_at: a.ticket_expires_at,
         level1_session: Zeroizing::new(a.level1_session),
         session_expires_at: a.session_expires_at,
-        email: a.email,
+        email: None,
     })
 }
 

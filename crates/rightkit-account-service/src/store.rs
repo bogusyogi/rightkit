@@ -21,15 +21,6 @@ pub struct Account {
     pub totp_seed: Option<String>,
 }
 
-impl Account {
-    /// Signs in the same way: address or identity, password and authenticator.
-    pub fn same_login(&self, other: &Self) -> bool {
-        self.login_identity == other.login_identity
-            && self.password_check == other.password_check
-            && self.totp_seed == other.totp_seed
-    }
-}
-
 #[async_trait(?Send)]
 pub trait AccountStore {
     /// `false` if the login identity or account id is taken.
@@ -38,7 +29,7 @@ pub trait AccountStore {
     async fn by_id(&self, account_id: &str) -> Result<Option<Account>>;
     async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>>;
     /// Replace how an account signs in. `false` if another account has that login.
-    /// Also `false` if the stored login is no longer that of `was`.
+    /// Also `false` if the stored account is no longer `was`.
     async fn set_login(&self, was: &Account, account: &Account) -> Result<bool>;
     /// Set the vault address. `false` if the account already has a different one.
     async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool>;
@@ -95,6 +86,7 @@ pub mod sql {
          SET login_identity = ?2, password_check = ?3, totp_seed = ?4
          WHERE account_id = ?1
            AND login_identity = ?5 AND password_check IS ?6 AND totp_seed IS ?7
+           AND sync_worker_url IS ?8
            AND NOT EXISTS
            (SELECT 1 FROM accounts WHERE login_identity = ?2 AND account_id <> ?1)
          RETURNING account_id";
@@ -173,7 +165,7 @@ impl AccountStore for MemoryAccountStore {
             return Ok(false);
         }
         match accounts.get_mut(&account.account_id) {
-            Some(stored) if stored.same_login(was) => {
+            Some(stored) if *stored == *was => {
                 stored.login_identity = account.login_identity.clone();
                 stored.password_check = account.password_check.clone();
                 stored.totp_seed = account.totp_seed.clone();

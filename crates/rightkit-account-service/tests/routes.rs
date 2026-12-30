@@ -1624,7 +1624,115 @@ fn a_login_is_replaced_only_while_it_is_the_one_read() -> Outcome {
     second.login_identity = "email:b@example.com".to_owned();
     assert!(run(store.set_login(&was, &first))?);
     assert!(!run(store.set_login(&was, &second))?);
-    assert_eq!(run(store.by_id("acct_1"))?, Some(first));
+    assert_eq!(run(store.by_id("acct_1"))?.as_ref(), Some(&first));
+    // A vault recorded meanwhile also counts as a change.
+    assert!(run(store.set_worker_url("acct_1", WORKER_URL))?);
+    assert!(!run(store.set_login(&first, &second))?);
+    Ok(())
+}
+
+/// A store where another request changes the login just before this one does.
+struct Overtaken {
+    inner: MemoryAccountStore,
+    by: RefCell<Option<Account>>,
+}
+
+#[async_trait(?Send)]
+impl AccountStore for Overtaken {
+    async fn create(&self, account: &Account) -> Result<bool> {
+        self.inner.create(account).await
+    }
+    async fn by_login(&self, login_identity: &str) -> Result<Option<Account>> {
+        self.inner.by_login(login_identity).await
+    }
+    async fn by_id(&self, account_id: &str) -> Result<Option<Account>> {
+        self.inner.by_id(account_id).await
+    }
+    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
+        self.inner.by_worker_url(url).await
+    }
+    async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
+        let first = self.by.borrow_mut().take();
+        if let Some(mut first) = first {
+            first.account_id = was.account_id.clone();
+            assert!(self.inner.set_login(was, &first).await?);
+        }
+        self.inner.set_login(was, account).await
+    }
+    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
+        self.inner.set_worker_url(account_id, url).await
+    }
+    async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
+        self.inner.insert_once(id, expires_at_ms).await
+    }
+    async fn count_attempt(&self, key: &str, now_ms: i64) -> Result<i64> {
+        self.inner.count_attempt(key, now_ms).await
+    }
+    async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {
+        self.inner.count_window(key, limit, now_ms).await
+    }
+    async fn blocked_until(&self, key: &str) -> Result<i64> {
+        self.inner.blocked_until(key).await
+    }
+}
+
+#[test]
+fn of_two_sign_in_changes_at_once_the_second_is_told_to_sign_in_again() -> Outcome {
+    let world = World::default();
+    let owner = Account {
+        account_id: String::new(),
+        login_identity: "email:owner@example.com".to_owned(),
+        sync_worker_url: None,
+        password_check: None,
+        totp_seed: None,
+    };
+    let service = AccountService::new(
+        Overtaken {
+            inner: MemoryAccountStore::default(),
+            by: RefCell::new(Some(owner)),
+        },
+        world.clone(),
+        FakeProvisioner {
+            vault: world.vault.clone(),
+            database: VaultDb::new(),
+            crons: Rc::default(),
+        },
+        AccountConfig {
+            app: &WARD,
+            ticket_seed: [5; 32],
+            cf_client_id: "made-up-client".to_owned(),
+            cf_redirect_uris: vec![REDIRECT.to_owned()],
+            web_origin: "https://ward.example.com".to_owned(),
+            providers: Vec::new(),
+        },
+    );
+    let post = |route: &str, body: &Value| -> (u16, Value) {
+        let res = run(service.handle(AccountRequest {
+            method: "POST",
+            path: &format!("/api/account/v1{route}"),
+            content_type: Some("application/json"),
+            client_ip: Some("192.0.2.1"),
+            body: &body.to_string().into_bytes(),
+            now_ms: NOW,
+        }));
+        (
+            res.status,
+            serde_json::from_slice(&res.body).unwrap_or(Value::Null),
+        )
+    };
+    post("/signup/email", &login_body("a@example.com"));
+    let (_, body) = post("/login/email", &login_body("a@example.com"));
+    let mut change = login_body("second@example.com");
+    set(
+        &mut change,
+        "level1_session",
+        json!(string(&body, "level1_session")?),
+    );
+    let (status, body) = post("/login/bind", &change);
+    assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+    let kept = run(service.store().by_login("email:owner@example.com"))?;
+    assert!(kept.is_some());
+    assert!(run(service.store().by_login("email:second@example.com"))?.is_none());
     Ok(())
 }
 

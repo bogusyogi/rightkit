@@ -726,7 +726,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         account.totp_seed = new.totp_seed;
         if !self.store.set_login(&was, &account).await? {
             let now = self.store.by_id(&was.account_id).await?;
-            if !now.is_some_and(|now| now.same_login(&was)) {
+            if now.as_ref() != Some(&was) {
                 // Another change came first and ended this session.
                 return Err(ticket_refused());
             }
