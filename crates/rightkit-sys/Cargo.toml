@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions."

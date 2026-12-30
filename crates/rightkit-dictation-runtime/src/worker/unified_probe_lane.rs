@@ -6,8 +6,6 @@ use super::{
     worker_main::*,
 };
 
-const CONTROL_ALIGNMENT_BUDGET: Duration = Duration::from_millis(400);
-
 #[derive(Debug)]
 pub(crate) struct ProbeRequest {
     pub(crate) generation: u64,
@@ -1369,41 +1367,20 @@ impl AsrExecutor {
                                     };
                                 }
                                 let original_text = full.text.clone();
-                                let mut alignment_deadline = None;
-                                let cleanup = rightkit_dictation_inference::control_cleanup::cleanup_confirmed_control_with_exact_retry(
+                                let (cut, trigger_removed) = rightkit_dictation_inference::control_cleanup::cut_confirmed_command(
                                     full,
-                                    &audio,
                                     intent,
                                     onset_sample,
-                                    |conditioned, command, earliest_sec, exact_only| {
-                                        let deadline = *alignment_deadline.get_or_insert_with(|| {
-                                            Instant::now() + CONTROL_ALIGNMENT_BUDGET
-                                        });
-                                        model.with_inference_lease_until("control_alignment", deadline, |model| {
-                                            crate::asr::apply_utterance_bias(model);
-                                            #[cfg(target_os = "windows")]
-                                            if exact_only {
-                                                return model.align_control_suffix_exact_until_under_lease(
-                                                    conditioned, command, earliest_sec, Some(deadline),
-                                                );
-                                            }
-                                            let _ = exact_only;
-                                            model.align_control_suffix_until_under_lease(
-                                                conditioned, command, earliest_sec, Some(deadline),
-                                            )
-                                        })
-                                    },
                                 );
-                                let trigger_removed = cleanup.removed_words_from(&original_text);
                                 FinalControlResult {
                                     original_text,
-                                    transcript: cleanup.transcript,
+                                    transcript: cut.transcript,
                                     trigger_removed,
-                                    method: cleanup.method,
-                                    boundary_sec: cleanup.boundary_sec,
-                                    score: cleanup.score,
-                                    joint_calls: cleanup.joint_calls,
-                                    error: cleanup.error,
+                                    method: cut.method,
+                                    boundary_sec: cut.boundary_sec,
+                                    score: cut.score,
+                                    joint_calls: cut.joint_calls,
+                                    error: cut.error,
                                 }
                             });
                             scheduled_static.reset();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- New `find_command_start`: finds a misheard "zephyr stop" or "zephyr send" at the end of a transcript from the wake time, the word times and the sound of the words.
+
 ## 0.1.6
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.
