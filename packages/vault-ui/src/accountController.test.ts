@@ -21,6 +21,7 @@ function engine(refuse: Record<string, string> = {}) {
       accountBrowserBegin: (isNew?: boolean) => answer(isNew ? "begin new" : "begin", { page: PAGE }),
       accountBrowserFinish: () => answer("finish", { account: "made-up-account" }),
       accountBrowserOpen: () => answer("open", { account: "made-up-account" }),
+      accountBrowserCancel: () => answer("cancel", {}),
       unlock: () => answer("unlock", {}),
     },
   };
@@ -63,10 +64,13 @@ test("an account without a vault says so before a master password is asked for",
 
 test("starting again or leaving silences the wait before it", async () => {
   const ends: Array<(e: Error) => void> = [];
+  const comes: Array<(answer: { account: string }) => void> = [];
+  let cancels = 0;
   const vault = {
     accountBrowserBegin: async () => ({ page: PAGE }),
-    accountBrowserFinish: () => new Promise<never>((_, reject) => { ends.push(reject); }),
+    accountBrowserFinish: () => new Promise<{ account: string }>((resolve, reject) => { comes.push(resolve); ends.push(reject); }),
     accountBrowserOpen: async () => ({ account: "a" }),
+    accountBrowserCancel: async () => { cancels += 1; },
     unlock: async () => undefined,
   };
   const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => undefined });
@@ -79,7 +83,32 @@ test("starting again or leaving silences the wait before it", async () => {
   await first;
   assert.equal(form.getState().step, "browser");
   form.cancel();
-  ends[1]?.(new EngineError("browser", "ended"));
+  assert.equal(cancels, 1, "the engine stops waiting too");
+  // The browser comes back after the person left: no password is asked for.
+  comes[1]?.({ account: "late" });
   await second;
   assert.deepEqual(form.getState(), { password: "", step: "start", refusal: undefined });
+});
+
+test("a vault that is here but does not open leaves this form for the locked screen", async () => {
+  const cases: Array<Record<string, string>> = [{ unlock: "locked" }, { open: "exists" }];
+  for (const refuse of cases) {
+    const { vault } = engine(refuse);
+    let read = 0;
+    const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => { read += 1; } });
+    await form.start();
+    form.type("made-up master words");
+    await form.open();
+    assert.equal(read, 1);
+    assert.equal(form.getState().step, "start");
+  }
+});
+
+test("leaving before the page is known opens no browser", async () => {
+  const { calls, vault } = engine();
+  const form = createAccountForm({ vault, open: (page) => { calls.push(page); }, onUnlocked: () => undefined });
+  const going = form.start();
+  form.cancel();
+  await going;
+  assert.ok(!calls.includes(PAGE));
 });

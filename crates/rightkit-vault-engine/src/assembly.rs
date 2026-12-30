@@ -726,6 +726,7 @@ mod tests {
             "vault.account.browser_begin",
             "vault.account.browser_finish",
             "vault.account.browser_open",
+            "vault.account.browser_cancel",
             "vault.unlock",
             "vault.unlock_device",
             "vault.enroll_device",

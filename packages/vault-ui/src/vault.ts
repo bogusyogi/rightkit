@@ -9,6 +9,7 @@ export type VaultCommand =
   | "vault.account.browser_begin"
   | "vault.account.browser_finish"
   | "vault.account.browser_open"
+  | "vault.account.browser_cancel"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -125,6 +126,8 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     accountBrowserFinish: () => call<{ account: string }>("vault.account.browser_finish"),
     /** Brings that account's vault to this device with the master password. It is left locked. */
     accountBrowserOpen: (password: string) => call<{ account: string }>("vault.account.browser_open", { password }),
+    /** The person left the sign-in: nothing waits for the browser any more. */
+    accountBrowserCancel: () => call<unknown>("vault.account.browser_cancel"),
     unlock: (password: string) => call<VaultStatus>("vault.unlock", { password }),
     unlockDevice: () => call<VaultStatus>("vault.unlock_device"),
     enrollDevice: () => call<VaultStatus>("vault.enroll_device"),

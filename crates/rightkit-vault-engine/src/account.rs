@@ -7,6 +7,7 @@
 //! vault.account.browser_begin  {new?}     -> {page}
 //! vault.account.browser_finish {}         -> {account}
 //! vault.account.browser_open   {password} -> {signed_in, account, device_id}
+//! vault.account.browser_cancel {}         -> {}
 //! ```
 //!
 //! The account is signed up first, because its id is the vault's account id; then the vault is created with the master
@@ -44,12 +45,14 @@ pub const ACCOUNT_SIGN_IN: &str = "vault.account.sign_in";
 pub const ACCOUNT_BROWSER_BEGIN: &str = "vault.account.browser_begin";
 pub const ACCOUNT_BROWSER_FINISH: &str = "vault.account.browser_finish";
 pub const ACCOUNT_BROWSER_OPEN: &str = "vault.account.browser_open";
+pub const ACCOUNT_BROWSER_CANCEL: &str = "vault.account.browser_cancel";
 pub const METHODS: &[&str] = &[
     ACCOUNT_CREATE,
     ACCOUNT_SIGN_IN,
     ACCOUNT_BROWSER_BEGIN,
     ACCOUNT_BROWSER_FINISH,
     ACCOUNT_BROWSER_OPEN,
+    ACCOUNT_BROWSER_CANCEL,
 ];
 /// How long the person may take in the browser: a new one makes an account and a vault there.
 const BROWSER_WAIT: Duration = Duration::from_secs(45 * 60);
@@ -131,6 +134,7 @@ pub struct AccountCommands<T> {
     inner: Arc<dyn CommandSet>,
     transport: T,
     browser: Mutex<InBrowser>,
+    unlisted: Mutex<Option<Unlisted>>,
 }
 
 /// A sign-in in the browser: begun and not yet waited for, or being waited for.
@@ -143,12 +147,21 @@ struct InBrowser {
     session: Option<Zeroizing<String>>,
 }
 
+/// A vault this process brought here and whose computer is not on the account's device list yet, because the connection
+/// went in between. The next try goes on from here; it does not bring the vault again.
+struct Unlisted {
+    account: String,
+    device_id: Value,
+    enroll: Value,
+}
+
 impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
     pub fn new(inner: Arc<dyn CommandSet>, transport: T) -> Self {
         Self {
             inner,
             transport,
             browser: Mutex::default(),
+            unlisted: Mutex::default(),
         }
     }
 
@@ -209,6 +222,14 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
     }
 
     fn needs_no_vault(&self, emit: &Sink) -> JobResult<()> {
+        // A vault this sign-in brought and has not finished with is no other vault.
+        if self
+            .unlisted
+            .lock()
+            .is_ok_and(|unlisted| unlisted.is_some())
+        {
+            return Ok(());
+        }
         let status = self.inner.call("vault.status", &json!({}), false, emit)?;
         if status.get("exists").and_then(Value::as_bool) == Some(false) {
             Ok(())
@@ -273,6 +294,10 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             return Err(no_vault());
         }
         let mut browser = self.browser.lock().map_err(|_| ended())?;
+        // Another sign-in began, or the person left, while this one was being answered: it keeps nothing.
+        if cancel.is_cancelled() {
+            return Err(ended());
+        }
         browser.session = Some(Zeroizing::new(signed.level1_session));
         Ok(json!({ "account": signed.account_id }))
     }
@@ -309,6 +334,17 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             browser.session = None;
         }
         Ok(opened)
+    }
+
+    /// The person left the sign-in: nothing waits for the browser any more and nothing of it is kept.
+    fn browser_cancel(&self, dry_run: bool) -> JobResult<Value> {
+        if !dry_run {
+            if let Ok(mut browser) = self.browser.lock() {
+                browser.cancel.cancel();
+                *browser = InBrowser::default();
+            }
+        }
+        Ok(json!({}))
     }
 
     /// Proves the master password to the person's own sync server and brings the vault here.
@@ -365,31 +401,56 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
         )?;
         let state: Value = serde_json::from_slice(&state)
             .map_err(|_| refuse("service_error", "the sync server's answer is not readable"))?;
-        let written = self.inner.call(
-            "vault.sync.sign_in",
-            &json!({ "account": signed.account_id, "password": password, "state": state }),
-            false,
-            emit,
-        )?;
-        let enroll = written.get("enroll").cloned().unwrap_or_default();
-        // If this fails the vault is here but this computer is not on the device list; removing the vault and signing
-        // in again is the way back.
-        post(
-            "/v2/auth/enroll",
-            Some(&session.session),
-            enroll,
-            "enrolment",
-        )?;
+        let lost = |_| refuse("service_error", "the sign-in could not go on");
+        let mut unlisted = self.unlisted.lock().map_err(lost)?;
+        if unlisted
+            .as_ref()
+            .is_some_and(|u| u.account != signed.account_id)
+        {
+            return Err(refuse("exists", "this device already has a vault"));
+        }
+        if unlisted.is_none() {
+            let written = self.inner.call(
+                "vault.sync.sign_in",
+                &json!({ "account": signed.account_id, "password": password, "state": state }),
+                false,
+                emit,
+            )?;
+            *unlisted = Some(Unlisted {
+                account: signed.account_id.clone(),
+                device_id: written.get("device_id").cloned().unwrap_or_default(),
+                enroll: written.get("enroll").cloned().unwrap_or_default(),
+            });
+        }
+        let Some(here) = unlisted.as_ref() else {
+            return Err(refuse("service_error", "the sign-in could not go on"));
+        };
+        // The answer to an earlier try may be what got lost.
+        let listed = state["roster"].as_array().is_some_and(|roster| {
+            roster
+                .iter()
+                .any(|entry| !here.device_id.is_null() && entry["device"] == here.device_id)
+        });
+        if !listed {
+            post(
+                "/v2/auth/enroll",
+                Some(&session.session),
+                here.enroll.clone(),
+                "enrolment",
+            )?;
+        }
         self.inner.call(
             "vault.sync.configure",
             &json!({ "host": host }),
             false,
             emit,
         )?;
+        let device_id = here.device_id.clone();
+        *unlisted = None;
         Ok(json!({
             "signed_in": true,
             "account": signed.account_id,
-            "device_id": written.get("device_id"),
+            "device_id": device_id,
         }))
     }
 }
@@ -437,6 +498,7 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
             ACCOUNT_BROWSER_BEGIN => return self.browser_begin(params, dry_run, emit),
             ACCOUNT_BROWSER_FINISH => return self.browser_finish(dry_run, emit),
             ACCOUNT_BROWSER_OPEN => return self.browser_open(params, dry_run, emit),
+            ACCOUNT_BROWSER_CANCEL => return self.browser_cancel(dry_run),
             _ => {}
         }
         self.inner.call(method, params, dry_run, emit)
@@ -456,6 +518,7 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
             ACCOUNT_BROWSER_BEGIN => return self.browser_begin(params, dry_run, emit),
             ACCOUNT_BROWSER_FINISH => return self.browser_finish(dry_run, emit),
             ACCOUNT_BROWSER_OPEN => return self.browser_open(params, dry_run, emit),
+            ACCOUNT_BROWSER_CANCEL => return self.browser_cancel(dry_run),
             _ => {}
         }
         self.inner.call_conn(conn, method, params, dry_run, emit)

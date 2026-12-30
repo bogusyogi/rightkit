@@ -9,10 +9,10 @@ import { EngineError } from "./engine.js";
 import type { VaultClient } from "./vault.js";
 
 export interface AccountSources {
-  vault: Pick<VaultClient, "accountBrowserBegin" | "accountBrowserFinish" | "accountBrowserOpen"> & { unlock: (password: string) => Promise<unknown> };
+  vault: Pick<VaultClient, "accountBrowserBegin" | "accountBrowserFinish" | "accountBrowserOpen" | "accountBrowserCancel"> & { unlock: (password: string) => Promise<unknown> };
   /** Opens an address in the person's own browser, never in a window of the app. */
   open: (page: string) => unknown;
-  /** The vault is here and open. */
+  /** A vault is here: read its state again. It is open, unless the engine could not open it after bringing it. */
   onUnlocked: () => void;
 }
 
@@ -49,6 +49,7 @@ export function createAccountForm({ vault, open, onUnlocked }: AccountSources) {
       set({ ...START, step: "browser" });
       try {
         const { page } = await vault.accountBrowserBegin(isNew);
+        if (mine !== latest) return;
         await open(page);
         await vault.accountBrowserFinish();
         if (mine === latest) set({ step: "password" });
@@ -60,6 +61,7 @@ export function createAccountForm({ vault, open, onUnlocked }: AccountSources) {
     cancel: (): void => {
       latest += 1;
       set(START);
+      void vault.accountBrowserCancel().catch(() => undefined);
     },
     open: async (): Promise<void> => {
       if (form.step !== "password" || form.password === "") return;
@@ -67,14 +69,22 @@ export function createAccountForm({ vault, open, onUnlocked }: AccountSources) {
       set({ step: "opening", refusal: undefined });
       try {
         await vault.accountBrowserOpen(password);
-        await vault.unlock(password);
-        set(START);
-        onUnlocked();
       } catch (e) {
         const refusal = codeOf(e);
+        // Something else brought a vault meanwhile: its own screen comes next.
+        if (refusal === "exists") {
+          set(START);
+          onUnlocked();
+          return;
+        }
         // The site's sign-in ran out: only the browser helps. Anything else is another try here.
         set(refusal === "signed_out" ? { ...START, refusal } : { password: "", step: "password", refusal });
+        return;
       }
+      // The vault is here now. If it does not open, the locked screen is the way on, not this form.
+      await vault.unlock(password).catch(() => undefined);
+      set(START);
+      onUnlocked();
     },
   };
 }
