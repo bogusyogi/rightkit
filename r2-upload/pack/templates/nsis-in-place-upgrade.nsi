@@ -18,6 +18,8 @@ ManifestDPIAwareness PerMonitorV2
 {{#if signed_plugins_path}}
 !addplugindir "{{signed_plugins_path}}"
 {{/if}}
+; Also up here: when it signs, Tauri 2.13 names the signed folder again, and a folder added after a plugin was used is a conflict.
+!addplugindir "{{additional_plugins_path}}"
 
 !define RIGHTKIT_AUTOMATIC_IN_PLACE_UPGRADE
 
@@ -90,7 +92,6 @@ ${StrLoc}
 !define COPYRIGHT "{{copyright}}"
 !define OUTFILE "{{out_file}}"
 !define ARCH "{{arch}}"
-!define ADDITIONALPLUGINSPATH "{{additional_plugins_path}}"
 !define ALLOWDOWNGRADES "{{allow_downgrades}}"
 !define DISPLAYLANGUAGESELECTOR "{{display_language_selector}}"
 !define INSTALLWEBVIEW2MODE "{{install_webview2_mode}}"
@@ -143,9 +144,6 @@ VIAddVersionKey "FileDescription" "${PRODUCTNAME}"
 VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-
-# additional plugins
-!addplugindir "${ADDITIONALPLUGINSPATH}"
 
 ; >>> rk-sign-uninstaller (nsis-uninstaller-sign.test.mjs builds installers from this block)
 ; right-release names the signer it signs the app with, and the build fails when that signing does. Paths only: the

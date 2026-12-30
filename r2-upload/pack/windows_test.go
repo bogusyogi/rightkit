@@ -121,6 +121,11 @@ func TestTheInstallerTemplatesAreComplete(t *testing.T) {
 	if err != nil || !strings.Contains(string(main), "!uninstfinalize") {
 		t.Error("the main template does not sign the uninstaller:", err)
 	}
+	// makensis refuses a plugin folder that comes after a plugin was used, and the first include uses one.
+	first, last := strings.Index(string(main), "\n!include "), strings.LastIndex(string(main), "!addplugindir ")
+	if last < 0 || first < last {
+		t.Errorf("a plugin folder is added at %d, after the first include at %d", last, first)
+	}
 }
 
 // The bundler gets no release key or token, runs none of the app's shell commands, and in CI is never the app's own.
