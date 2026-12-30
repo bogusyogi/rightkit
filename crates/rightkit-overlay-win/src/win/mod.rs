@@ -18,6 +18,8 @@
 pub(crate) mod gdi;
 
 mod backdrop;
+#[cfg(any(test, feature = "offscreen-qa"))]
+mod bitmap;
 #[cfg(feature = "offscreen-qa")]
 mod offscreen;
 
