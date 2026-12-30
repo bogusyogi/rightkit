@@ -1044,6 +1044,14 @@
           "receiptSha256": "ae64f9cfe5f253caff2c7fec98e1653388feb877529db352af5dbda536daa708"
         }
       }
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.22.0",
+      "sha256": "0e0f9d9a4784bd66884c9d395b1478d4231ff0066a52242a75e4bb8daabc8088",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 0.21.1..68c6e16046: PASS in the fifth round, nothing blocking. Rounds one to four each blocked on an order of events and were repaired. Open, not blocking: ProviderSyncHost can replace a stored key for a moment while a turn-off waits; a removal and its marker failing together leave a readable key; the password is derived on the main actor in enrolWithPassphrase, as before this release. The reviewer compiled nothing: right-publish swift publish builds and tests the commit. Pull request 3826 had its own review.",
+      "reviewRef": "agent-review:oracle-rks-0.22.0-68c6e16046-PASS-2026-12-31"
     }
   ],
   "artifacts": [
