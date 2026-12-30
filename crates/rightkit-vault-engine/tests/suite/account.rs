@@ -314,7 +314,7 @@ impl Worker for Lossy {
 
 /// Signs in at the site: the browser comes back with this sign-in's state.
 fn through_the_browser(
-    call: &(dyn Fn(&str, Value) -> Result<Value, String>),
+    call: &dyn Fn(&str, Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let begun = call(ACCOUNT_BROWSER_BEGIN, json!({}))?;
     let page = begun["page"].as_str().unwrap_or_default().to_owned();
