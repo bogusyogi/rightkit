@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-device-link-host"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "The host of a device link: pairing, paired devices, the device circle, the mesh, the phone door, the mailbox and relay admission as one service. The app supplies names, words, settings and its own work."
