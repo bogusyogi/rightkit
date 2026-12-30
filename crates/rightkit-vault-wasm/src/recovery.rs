@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::account::{self, AccountRequest, SignedIn};
+use crate::app::app;
 use crate::crypt::{
     aead_open, aead_seal, hex_decode, hex_encode, random_array, seal_device_keys, seeds_of,
     NONCE_LEN,
@@ -36,8 +37,6 @@ use crate::origin::PinnedOrigin;
 use crate::roster::PinWire;
 use crate::session::Core;
 use crate::signin::WorkerRequest;
-
-const CF_RECOVER_AAD: &[u8] = b"ward/cloudflare-recovery-redirect/1";
 
 /// How the user proves possession of a held recovery secret (R9).
 pub enum RecoveryUnlock {
@@ -90,7 +89,9 @@ impl PendingPasswordRotate {
         if challenge_status != 200 {
             return Err(worker_refusal(challenge_status));
         }
-        let challenge = Challenge::parse(challenge_body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = Challenge::parse(challenge_body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         let pending = core.prepare_password_change_inner(current_password, new_password)?;
         let target = WorkerTarget {
             account_id: core.account(),
@@ -196,7 +197,7 @@ impl Recovery {
         };
         let plain = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| CoreError::internal())?);
         let key = Zeroizing::new(random_array::<32>()?);
-        let (nonce, body) = aead_seal(&key, CF_RECOVER_AAD, &plain)?;
+        let (nonce, body) = aead_seal(&key, app().cloudflare_recovery_aad.as_bytes(), &plain)?;
         let mut sealed = nonce.to_vec();
         sealed.extend_from_slice(&body);
         Ok(CfRedirect {
@@ -408,7 +409,9 @@ impl Recovery {
         let origin = origin.to_string();
         let account_id = signed.account_id.clone();
 
-        let challenge = RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = RecoveryChallenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         let (wanted_method, secret_bytes): (RecoveryMethod, Zeroizing<Vec<u8>>) = match unlock {
             RecoveryUnlock::Code(code) => {
                 let canon = canonicalize(&code).map_err(|_| {
@@ -490,8 +493,9 @@ impl Recovery {
         let origin = origin.to_string();
         let account_id = signed.account_id.clone();
 
-        let rotate_challenge =
-            RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let rotate_challenge = RecoveryChallenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         let state: SignInState = serde_json::from_str(body).map_err(|_| no_answer())?;
         let header = Header::from_value(&state.header)
             .filter(|h| h.check(&account_id))
@@ -568,7 +572,9 @@ impl Recovery {
             .new_password
             .as_deref()
             .ok_or_else(|| CoreError::invalid("There is no password reset under way."))?;
-        let challenge = Challenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = Challenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         crate::session::check_capacity(&challenge.kdf, 0)?;
         let (signed, origin) = self.account_and_origin()?;
         let keys = challenge
@@ -687,7 +693,7 @@ impl Recovery {
 /// Deterministic 32-byte WebAuthn PRF evaluation salt for an account's recovery passkey (hex).
 pub fn recovery_prf_salt_hex(account_id: &str) -> String {
     let mut h = Sha256::new();
-    h.update(b"ward/recovery-passkey-prf-salt/v1\0");
+    h.update(app().passkey_prf_salt_domain.as_bytes());
     let len = u32::try_from(account_id.len()).unwrap_or(u32::MAX);
     h.update(len.to_be_bytes());
     h.update(account_id.as_bytes());
@@ -711,6 +717,6 @@ fn open_cf_redirect(tab_key: &str, sealed: &str) -> Option<CfRedirectRecord> {
     }
     let (nonce, body) = sealed.split_at(NONCE_LEN);
     let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
-    let plain = aead_open(key, CF_RECOVER_AAD, nonce, body)?;
+    let plain = aead_open(key, app().cloudflare_recovery_aad.as_bytes(), nonce, body)?;
     serde_json::from_slice(&plain).ok()
 }

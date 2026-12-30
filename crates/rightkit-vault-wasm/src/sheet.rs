@@ -7,9 +7,12 @@
 use serde::Serialize;
 use zeroize::Zeroizing;
 
+use crate::app::app;
+use rightkit_account_client::WARD;
+
 use crate::error::{CoreError, Result};
 
-pub const SIGN_IN_ADDRESS: &str = "https://ward.orthiclabs.com/sign-in";
+pub const SIGN_IN_ADDRESS: &str = WARD.sign_in_address;
 
 /// The plain words. Sign-up shows them and the sheet carries them.
 pub const WARNING: [&str; 4] = [
@@ -35,9 +38,9 @@ impl RecoverySheet {
             return Err(CoreError::invalid("The recovery sheet cannot be made."));
         }
         Ok(RecoverySheet {
-            title: "Ward recovery sheet",
+            title: app().recovery_sheet_title,
             email: email.to_string(),
-            sign_in_address: SIGN_IN_ADDRESS,
+            sign_in_address: app().sign_in_address,
             recovery_code,
             warning: WARNING,
         })

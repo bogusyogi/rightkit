@@ -15,12 +15,11 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::account::{self, AccountRequest, Provision};
+use crate::app::app;
 use crate::crypt::{aead_open, aead_seal, random_array, NONCE_LEN};
 use crate::error::{Code, CoreError, Result};
 use crate::origin::PinnedOrigin;
 use crate::session::Core;
-
-const REDIRECT_AAD: &[u8] = b"ward/cloudflare-redirect/1";
 
 /// What contract C1 and the vault format give sign-up. Implemented over `rightkit-password-vault`.
 pub trait KeyCeremony {
@@ -391,10 +390,7 @@ impl SignUp {
                 if signed_in.level1_session.is_empty() {
                     return Ok(self.refuse(
                         Stage::SignInAgain,
-                        CoreError::new(
-                            Code::Sync,
-                            "Ward's account service did not answer. Try again.",
-                        ),
+                        CoreError::new(Code::Sync, app().service_silent),
                     ));
                 }
                 self.redirect(signed_in.level1_session, signed_in.session_expires_at)
@@ -423,7 +419,7 @@ impl SignUp {
         };
         let plain = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| CoreError::internal())?);
         let key = Zeroizing::new(random_array::<32>()?);
-        let (nonce, body) = aead_seal(&key, REDIRECT_AAD, &plain)?;
+        let (nonce, body) = aead_seal(&key, app().cloudflare_redirect_aad.as_bytes(), &plain)?;
         let mut sealed = nonce.to_vec();
         sealed.extend_from_slice(&body);
         self.cp.local_only = false;
@@ -580,7 +576,7 @@ fn open_redirect(tab_key: &str, sealed: &str) -> Option<RedirectRecord> {
     }
     let (nonce, body) = sealed.split_at(NONCE_LEN);
     let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
-    let plain = aead_open(key, REDIRECT_AAD, nonce, body)?;
+    let plain = aead_open(key, app().cloudflare_redirect_aad.as_bytes(), nonce, body)?;
     serde_json::from_slice(&plain).ok()
 }
 

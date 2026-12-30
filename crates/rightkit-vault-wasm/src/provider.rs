@@ -10,10 +10,10 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::account::{self, AccountRequest};
+use crate::app::app;
 use crate::crypt::{aead_open, aead_seal, ct_eq, random_array, NONCE_LEN};
 use crate::error::{Code, CoreError, Result};
 
-const AAD: &[u8] = b"ward/sign-in-redirect/1";
 const MAX_CALLBACK: usize = 16 * 1024;
 
 thread_local! {
@@ -84,7 +84,7 @@ pub fn provider_begin(
     );
     let plain = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| CoreError::internal())?);
     let key = Zeroizing::new(random_array::<32>()?);
-    let (nonce, body) = aead_seal(&key, AAD, &plain)?;
+    let (nonce, body) = aead_seal(&key, app().sign_in_redirect_aad.as_bytes(), &plain)?;
     let mut sealed = nonce.to_vec();
     sealed.extend_from_slice(&body);
     Ok(ProviderRedirect {
@@ -103,7 +103,7 @@ fn open_record(tab_key: &str, sealed: &str) -> Option<Record> {
     }
     let (nonce, body) = sealed.split_at_checked(NONCE_LEN)?;
     let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
-    let plain = aead_open(key, AAD, nonce, body)?;
+    let plain = aead_open(key, app().sign_in_redirect_aad.as_bytes(), nonce, body)?;
     serde_json::from_slice(&plain).ok()
 }
 

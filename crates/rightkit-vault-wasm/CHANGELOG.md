@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- `use_app` (`useApp` in the browser) makes the core serve Prana; Ward where not called.
+
 ## 0.5.0
 
 - Breaking (`ABI_VERSION = 9`): `PrfEnrollmentMachine`, `providerBegin`, `providerReturned`, `recoveryPasskeyBegin`, `recoveryPasskeyFinish`, `unshownRecoveryCode`, `recoveryCodeShown`. `changePassword` runs in steps and answers `more` until the last.

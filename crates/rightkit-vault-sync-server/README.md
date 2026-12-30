@@ -61,6 +61,7 @@ Enabling `--features selfhost` builds the standalone `rightkit-vault-sync-server
 | `SELFHOST_PUBLIC_ORIGIN` | Yes | — | Bare origin (`https://...`, or `http://` only for `localhost`, `127.0.0.1`, `[::1]`). Recovery and device-session proofs always bind to this origin, never to `Host`. |
 | `SYNC_JWT_SECRET` | Yes | — | HS256 signing secret, at least 32 characters (never echoed in error messages). |
 | `ALLOWED_APPS` | Yes | — | Comma-separated app IDs matching `[A-Za-z0-9._:@-]{1,128}`. |
+| `APP_PROFILE` | No | `ward` | Whose ticket and proof texts are accepted: `ward` or `prana`. Any other value stops the start. An app named here has an account service: its single-owner vault never serves code-only recovery. |
 | `RECOVERY_APP` | For v2 device/recovery | — (fail-closed) | Explicit app ID enabled for `/v2/device/*`, `/v2/recovery/*`, and default-app `/v2/owner/claim`. Must be listed in `ALLOWED_APPS`; missing or empty fails closed (`403 app_not_allowed`). |
 | `SELFHOST_HOST` | No | `127.0.0.1` | Bind address (loopback by default). |
 | `SELFHOST_PORT` | No | `8787` | TCP port `0..=65535` (`0` picks an ephemeral port). |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- `worker_auth_transcript_in` and `worker_rotate_transcript_in`: the Worker proof under another app's domain.
+
 ## 0.4.0 (breaking: file format 3)
 
 - A password change is recorded before it is final: `settle_password_change`, `password_change_pending`; until it is settled either password opens the vault.
