@@ -580,3 +580,9 @@ test("hosted CI guidance leaves all retired selectors empty", () => {
   assert.match(instructions, /gate remote \. --commit HEAD/);
   assert.doesNotMatch(instructions, /Exactly one is required/);
 });
+
+test("Windows release extraction works without optional unzip on the runner", () => {
+  const installer = fs.readFileSync(path.join(ROOT, ".github/scripts/install-gate-release.sh"), "utf8");
+  assert.doesNotMatch(installer, /^\s*unzip\s/m);
+  assert.match(installer, /System32\/tar\.exe" -xf/);
+});

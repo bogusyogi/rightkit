@@ -31,7 +31,8 @@ if [[ ! -f "$archive_path" ]] || ! verify; then
 fi
 unpacked=$(mktemp -d "$RUNNER_TEMP/gate-unpack.XXXXXXXX")
 if [[ "$archive" == *.zip ]]; then
-  unzip -q "$archive_path" -d "$unpacked"
+  # Use Windows' bsdtar explicitly. Git Bash may lack unzip or ship GNU tar.
+  "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive_path" -C "$unpacked"
 else
   mkdir -p "$unpacked"
   tar -xzf "$archive_path" -C "$unpacked"
