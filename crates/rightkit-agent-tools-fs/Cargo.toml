@@ -23,18 +23,12 @@ embeddings = ["rightkit-agent-tool-spi/embeddings"]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { workspace = true }
-anyhow = "1"
-rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
-rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources" }
-rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
-tracing = "0.1"
 async-trait = "0.1"
 tempfile = "3"
-regex = "1"
 futures = "0.3"
 git2 = { version = "0.22.0", default-features = false, features = ["vendored-libgit2"] }
 rightkit-agent-engine-history = { version = "0.1.7", path = "../rightkit-agent-engine-history" }
@@ -42,8 +36,3 @@ rightkit-pdf = { version = "0.5.0", path = "../rightkit-pdf", default-features =
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi" }
 
-[target."cfg(unix)".dependencies]
-libc = "0.2"
-
-[target."cfg(windows)".dependencies]
-windows = { workspace = true }
