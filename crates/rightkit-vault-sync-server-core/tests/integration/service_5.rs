@@ -634,27 +634,31 @@ fn missing_recovery_app_fails_closed_with_no_rightpass_default(
 }
 
 #[test]
-fn ward_single_owner_without_ticket_key_refuses_legacy_recovery_with_503(
+fn an_app_with_accounts_and_no_ticket_key_refuses_legacy_recovery_with_503(
 ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-    let mut apps = BTreeSet::new();
-    apps.insert("ward".to_owned());
-    let mut cfg = ServiceConfig::new(SECRET, apps);
-    cfg.single_owner = true;
-    cfg.recovery_app = Some("ward".to_owned());
-    let svc = SyncService::new(MemorySyncStore::new(), cfg);
+    for app in [
+        &rightkit_account_client::WARD,
+        &rightkit_account_client::PRANA,
+    ] {
+        let mut cfg = ServiceConfig::new(SECRET, BTreeSet::from([app.id.to_owned()]));
+        cfg.app = app;
+        cfg.single_owner = true;
+        cfg.recovery_app = Some(app.id.to_owned());
+        let svc = SyncService::new(MemorySyncStore::new(), cfg);
 
-    let res = block_on(svc.handle_request(HttpRequest {
+        let res = block_on(svc.handle_request(HttpRequest {
         method: "POST".to_owned(),
         path: "/v2/recovery/challenge".to_owned(),
         body: br#"{"account":"alice","lookup":"0000000000000000000000000000000000000000000000000000000000000000"}"#.to_vec(),
         now_ms: NOW_MS,
         ..HttpRequest::default()
     }));
-    assert_eq!(res.status, 503);
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&res.body)?.pointer("/error/code"),
-        Some(&serde_json::json!("auth_not_configured"))
-    );
+        assert_eq!(res.status, 503);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&res.body)?.pointer("/error/code"),
+            Some(&serde_json::json!("auth_not_configured"))
+        );
+    }
     Ok(())
 }
 

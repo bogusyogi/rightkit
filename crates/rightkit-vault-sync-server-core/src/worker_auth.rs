@@ -6,23 +6,24 @@
 
 use async_trait::async_trait;
 use data_encoding::BASE64URL_NOPAD;
+use rightkit_account_client::WARD;
 
 use crate::auth::Scope;
 use crate::error::Result;
 
-pub const ACCESS_TICKET_DOMAIN: &str = "WARD-ACCESS-TICKET-V1";
+pub const ACCESS_TICKET_DOMAIN: &str = WARD.access_ticket_domain;
 /// Contract C3 names only the access ticket. A recovery ticket (C4) uses the same layout under its own
 /// domain so one can never be presented as the other.
-pub const RECOVERY_TICKET_DOMAIN: &str = "WARD-RECOVERY-TICKET-V1";
+pub const RECOVERY_TICKET_DOMAIN: &str = WARD.recovery_ticket_domain;
 /// Contracts v1.4: a recovery session token bound to [`ACCOUNT_SERVICE_ORIGIN`], accepted only at
 /// `/login/bind`, never sent to or accepted by a user's sync Worker.
-pub const RECOVERY_SESSION_DOMAIN: &str = "WARD-RECOVERY-SESSION-V1";
+pub const RECOVERY_SESSION_DOMAIN: &str = WARD.recovery_session_domain;
 /// Contracts v1.3: a level-1 account session token accepted only at the account service
 /// (`/cf/provision`, `/login/bind`), never sent to or accepted by a user's sync Worker.
-pub const LEVEL1_SESSION_DOMAIN: &str = "WARD-LEVEL1-SESSION-V1";
+pub const LEVEL1_SESSION_DOMAIN: &str = WARD.level1_session_domain;
 /// Origin bound into [`LEVEL1_SESSION_DOMAIN`] and [`RECOVERY_SESSION_DOMAIN`] tickets.
-pub const ACCOUNT_SERVICE_ORIGIN: &str = "https://ward.orthiclabs.com";
-pub const PROOF_DOMAIN: &str = "WARD-WORKER-AUTH-V1";
+pub const ACCOUNT_SERVICE_ORIGIN: &str = WARD.account_origin;
+pub const PROOF_DOMAIN: &str = WARD.proof_domain;
 pub const ACTION_PROVE: &str = "prove";
 pub const ACTION_ROTATE: &str = "rotate";
 pub const ACTION_RECOVER: &str = "recover";
@@ -144,8 +145,27 @@ pub fn proof_transcript(
     nonce: &[u8; 16],
     expires_at: u64,
 ) -> Vec<u8> {
+    proof_transcript_in(
+        PROOF_DOMAIN,
+        account_id,
+        worker_origin,
+        action,
+        nonce,
+        expires_at,
+    )
+}
+
+/// [`proof_transcript`] under another app's proof domain.
+pub fn proof_transcript_in(
+    domain: &str,
+    account_id: &str,
+    worker_origin: &str,
+    action: &str,
+    nonce: &[u8; 16],
+    expires_at: u64,
+) -> Vec<u8> {
     let mut out = Vec::new();
-    lp(&mut out, PROOF_DOMAIN.as_bytes());
+    lp(&mut out, domain.as_bytes());
     lp(&mut out, account_id.as_bytes());
     lp(&mut out, worker_origin.as_bytes());
     lp(&mut out, action.as_bytes());
@@ -182,7 +202,29 @@ pub fn rotate_transcript(
     new_salt: &[u8; 16],
     new_kdf: KdfCost,
 ) -> Vec<u8> {
-    let mut out = proof_transcript(account_id, worker_origin, ACTION_ROTATE, nonce, expires_at);
+    rotate_transcript_in(
+        PROOF_DOMAIN,
+        [account_id, worker_origin],
+        nonce,
+        expires_at,
+        new_public_key,
+        new_salt,
+        new_kdf,
+    )
+}
+
+/// [`rotate_transcript`] under another app's proof domain.
+/// `vault` is the account id and the Worker origin.
+pub fn rotate_transcript_in(
+    domain: &str,
+    vault: [&str; 2],
+    nonce: &[u8; 16],
+    expires_at: u64,
+    new_public_key: &[u8; 32],
+    new_salt: &[u8; 16],
+    new_kdf: KdfCost,
+) -> Vec<u8> {
+    let mut out = proof_transcript_in(domain, vault[0], vault[1], ACTION_ROTATE, nonce, expires_at);
     lp(&mut out, new_public_key);
     lp(&mut out, new_salt);
     for value in [new_kdf.memory_kib, new_kdf.iterations, new_kdf.lanes] {
@@ -280,4 +322,72 @@ pub mod sql {
          VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (app, account_id) DO UPDATE SET header = ?3, updated_at = ?4";
     pub const ERASE_HEADER: &str = "DELETE FROM v2_vault_header WHERE app = ?1 AND account_id = ?2";
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use crate::ServiceConfig;
+    use rightkit_account_client::{PRANA, WARD};
+
+    fn hex(bytes: &[u8]) -> String {
+        data_encoding::HEXLOWER.encode(bytes)
+    }
+
+    /// Taken from 0.2.0 before profiles existed. A change here locks Ward's users out.
+    #[test]
+    fn ward_tickets_and_proofs_are_the_released_bytes() {
+        let ticket = Ticket {
+            account_id: "acct_made_up".to_owned(),
+            worker_origin: "https://w.example.test".to_owned(),
+            ticket_id: [7; 16],
+            expires_at: 1_900_000_000,
+        };
+        let tail = "0000000c616363745f6d6164655f75700000001668747470733a2f2f772e6578616d706c652e74657374000000100707070707070707070707070707070700000000713fb300";
+        for (domain, head) in [
+            (
+                ACCESS_TICKET_DOMAIN,
+                "00000015574152442d4143434553532d5449434b45542d5631",
+            ),
+            (
+                RECOVERY_TICKET_DOMAIN,
+                "00000017574152442d5245434f564552592d5449434b45542d5631",
+            ),
+            (
+                RECOVERY_SESSION_DOMAIN,
+                "00000018574152442d5245434f564552592d53455353494f4e2d5631",
+            ),
+            (
+                LEVEL1_SESSION_DOMAIN,
+                "00000016574152442d4c4556454c312d53455353494f4e2d5631",
+            ),
+        ] {
+            assert_eq!(hex(&ticket.signed_bytes(domain)), format!("{head}{tail}"));
+        }
+        let proof = proof_transcript(
+            "acct_made_up",
+            "https://w.example.test",
+            ACTION_PROVE,
+            &[7; 16],
+            1_900_000_000,
+        );
+        assert_eq!(hex(&proof), "00000013574152442d574f524b45522d415554482d56310000000c616363745f6d6164655f75700000001668747470733a2f2f772e6578616d706c652e746573740000000570726f7665000000100707070707070707070707070707070700000000713fb300");
+        assert_eq!(ACCOUNT_SERVICE_ORIGIN, "https://ward.orthiclabs.com");
+    }
+
+    #[test]
+    fn the_worker_takes_its_app_from_app_profile_and_refuses_an_unknown_one() {
+        let app = |value: Option<&'static str>| {
+            ServiceConfig::from_env_lookup(move |name| match name {
+                "APP_PROFILE" => value.map(str::to_owned),
+                "SYNC_JWT_SECRET" => Some("made-up-jwt-secret-0123456789abcdef".to_owned()),
+                "ALLOWED_APPS" => Some("ward".to_owned()),
+                _ => None,
+            })
+            .map(|config| config.app)
+        };
+        assert!(app(None).is_ok_and(|a| a == &WARD));
+        assert!(app(Some("prana")).is_ok_and(|a| a == &PRANA));
+        assert!(app(Some("pranna")).is_err());
+    }
 }

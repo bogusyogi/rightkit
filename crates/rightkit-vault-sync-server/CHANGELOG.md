@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Re-exports `AppProfile`, `PRANA`, `WARD` and the `_in` transcripts.
+
 ## 0.3.0
 
 - Breaking (`SyncStore`): requires `AuthStore` and `CompactionStore`; `AdmittedRoute::PullLog` gained `device`, `LogSnapshot` gained `freed_bytes` and `compaction_tried`, `Principal` gained `proof`, `ServiceConfig` gained `ticket_public_key`. SQLite schema 11.

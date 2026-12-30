@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use rightkit_account_service::client::{self};
+use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::{
     AccountConfig, AccountRequest, AccountService, Error, HttpCall, HttpReply, MemoryAccountStore,
     OidcProvider, Outbound, ProvisionRequest, Provisioner, Result, CF_API_BASE, CF_REVOKE_URL,
@@ -226,7 +226,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new() -> Self {
+    fn new(app: &'static AppProfile) -> Self {
         let world = World::default();
         let crons = Rc::new(RefCell::new(Vec::new()));
         let provisioner = FakeProvisioner {
@@ -235,6 +235,7 @@ impl Harness {
             crons: crons.clone(),
         };
         let config = AccountConfig {
+            app,
             ticket_seed: [5; 32],
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
@@ -297,9 +298,19 @@ impl Harness {
 
 #[test]
 fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
-    let harness = Harness::new();
+    sign_up_provision_and_a_new_browsers_proof_are_accepted_in(&WARD)
+}
+
+#[test]
+fn sign_up_provision_and_a_new_browsers_proof_are_accepted_for_prana() -> Outcome {
+    sign_up_provision_and_a_new_browsers_proof_are_accepted_in(&PRANA)
+}
+
+fn sign_up_provision_and_a_new_browsers_proof_are_accepted_in(app: &'static AppProfile) -> Outcome {
+    rightkit_vault_wasm::use_app(app);
+    let harness = Harness::new(app);
     let send = |url: &str, body: &str| -> (u16, String) {
-        let route = url.strip_prefix(client::ACCOUNT_BASE).unwrap_or("?");
+        let route = url.strip_prefix(app.account_base).unwrap_or("?");
         let (status, value) =
             harness.post(route, &serde_json::from_str(body).unwrap_or(Value::Null));
         (status, value.to_string())
@@ -641,9 +652,21 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
 /// for someone who forgot the master password and has no code.
 #[test]
 fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten() -> Outcome {
-    let harness = Harness::new();
+    a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_in(&WARD)
+}
+
+#[test]
+fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_for_prana() -> Outcome {
+    a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_in(&PRANA)
+}
+
+fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_in(
+    app: &'static AppProfile,
+) -> Outcome {
+    rightkit_vault_wasm::use_app(app);
+    let harness = Harness::new(app);
     let send = |url: &str, body: &str| -> (u16, String) {
-        let route = url.strip_prefix(client::ACCOUNT_BASE).unwrap_or("?");
+        let route = url.strip_prefix(app.account_base).unwrap_or("?");
         let (status, value) =
             harness.post(route, &serde_json::from_str(body).unwrap_or(Value::Null));
         (status, value.to_string())

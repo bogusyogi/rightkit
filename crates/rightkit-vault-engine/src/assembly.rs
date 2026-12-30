@@ -876,7 +876,10 @@ mod tests {
         assert!(require_parent_signed(None).is_ok());
         #[cfg(any(target_os = "macos", windows))]
         {
-            let policy = rightkit_daemon::suite_peer_policy();
+            use rightkit_daemon::SigningIdentity::{MacTeamId, WindowsCommonName};
+            // Gate, which starts these tests, is signed by the suite itself: these are signers of nothing.
+            let policy = PeerPolicy::signed_by(MacTeamId("ABC1234567".to_string()))
+                .or_signed_by(WindowsCommonName("Example Signer LLC".to_string()));
             assert!(require_parent_signed(Some(&policy)).is_err());
         }
     }
