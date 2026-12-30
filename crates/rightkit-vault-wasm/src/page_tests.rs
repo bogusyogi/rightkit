@@ -152,12 +152,12 @@ fn a_record_keeps_its_type_over_a_save_and_a_reopen() -> Result<()> {
     let made = save(&mut core, &draft)?;
     assert_eq!(*at(&made, "/item/template"), "wifi");
     let id = string(&made, "/item/id");
-    let mut edit = json!({"id": id, "collection": folder, "kind": "record", "title": "Flat"});
+    let edit = json!({"id": id, "collection": folder, "kind": "record", "title": "Flat"});
     assert_eq!(*at(&save(&mut core, &edit)?, "/item/template"), "wifi");
     let reopened = Core::open(&core.persisted_json()?, text(MASTER))?;
     assert_eq!(*at(&read(&reopened.get(&id)?)?, "/template"), "wifi");
-    edit["template"] = json!("passport");
-    assert!(save(&mut core, &edit).is_err());
+    let retyped = json!({"id": id, "collection": folder, "kind": "record", "template": "passport", "title": "Flat"});
+    assert!(save(&mut core, &retyped).is_err());
     let wrong = json!({"collection": folder, "kind": "login", "template": "wifi", "title": "x"});
     assert!(save(&mut core, &wrong).is_err());
     Ok(())
