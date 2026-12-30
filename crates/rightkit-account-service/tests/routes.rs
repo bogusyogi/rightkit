@@ -18,9 +18,9 @@ use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::client::{self, account_pw_verifier};
 use rightkit_account_service::{
     totp_code, Account, AccountConfig, AccountRequest, AccountService, AccountStore, Browser,
-    Error, HttpCall, HttpReply, Installed, MemoryAccountStore, OidcProvider, Outbound,
-    ProvisionRequest, Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL,
-    CF_TOKEN_URL, CLEANUP_CRON,
+    Error, HttpCall, HttpReply, MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest,
+    Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL,
+    CLEANUP_CRON,
 };
 use rightkit_account_service::{BundleSource, CloudflareSetupProvisioner};
 use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
@@ -68,6 +68,8 @@ struct World {
     shop: Rc<Shop>,
     /// The person's role in their Cloudflare account, and which account that is; the owner of `cfaccount1` when unset.
     role: Rc<Cell<Option<&'static str>>>,
+    /// The consent covers a second account of the person's too.
+    owns_two: Rc<Cell<bool>>,
     cloudflare: Rc<Cell<Option<&'static str>>>,
 }
 
@@ -115,6 +117,9 @@ impl Clone for World {
             lose_claim_reply: self.lose_claim_reply.clone(),
             jwks: self.jwks.clone(),
             shop: self.shop.clone(),
+            role: self.role.clone(),
+            owns_two: self.owns_two.clone(),
+            cloudflare: self.cloudflare.clone(),
         }
     }
 }
@@ -168,13 +173,23 @@ impl Outbound for World {
         }
         if let Some(path) = call.url.strip_prefix(CF_API_BASE) {
             let result = match path {
+                "/accounts?per_page=50" => {
+                    let first = self.cloudflare.get().unwrap_or("cfaccount1");
+                    if self.owns_two.get() {
+                        json!([{"id": first}, {"id": "cfaccount2"}])
+                    } else {
+                        json!([{"id": first}])
+                    }
+                }
                 "/memberships?status=accepted&per_page=50" => {
                     let role = self
                         .role
                         .get()
                         .unwrap_or("Super Administrator - All Privileges");
-                    json!([{"status": "accepted", "account": {"id": self.cloudflare.get().unwrap_or("cfaccount1")},
-                        "roles": [role]}])
+                    json!([
+                        {"status": "accepted", "account": {"id": self.cloudflare.get().unwrap_or("cfaccount1")}, "roles": [role]},
+                        {"status": "accepted", "account": {"id": "cfaccount2"}, "roles": ["Super Administrator - All Privileges"]},
+                        {"status": "accepted", "account": {"id": "cfaccount2"}, "roles": ["Super Administrator - All Privileges"]}])
                 }
                 "/accounts/cfaccount2/workers/subdomain" => json!({"subdomain": "someone"}),
                 "/accounts/cfaccount2/workers/scripts" => json!([{"id": "ward-vault"}]),
@@ -268,7 +283,7 @@ struct FakeProvisioner {
 
 #[async_trait(?Send)]
 impl Provisioner for FakeProvisioner {
-    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<Installed> {
+    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
         assert_eq!(access_token, "made-up-token");
         assert!(request.claim_secret.len() >= 32);
         *self.crons.borrow_mut() = request.crons.clone();
@@ -285,10 +300,8 @@ impl Provisioner for FakeProvisioner {
         // An upload replaces the code and settings and keeps the database.
         let store = SqliteSyncStore::open(self.database.0.join("vault.db"))?;
         *self.vault.borrow_mut() = Some(Rc::new(SyncService::new(store, config)));
-        Ok(Installed {
-            url: format!("{WORKER_URL}/"),
-            cloudflare_account: "cfaccount1".to_owned(),
-        })
+        assert_eq!(request.cloudflare_account, "cfaccount1");
+        Ok(format!("{WORKER_URL}/"))
     }
 }
 
@@ -644,6 +657,14 @@ fn only_the_owner_of_the_same_cloudflare_account_proves_or_sets_up_a_vault() -> 
     );
 
     harness.world.role.set(None);
+    harness.world.owns_two.set(true);
+    let (status, body) = set_up()?;
+    assert_eq!((status, code(&body)), (409, "choose_cloudflare_account"));
+    assert!(
+        harness.world.vault.borrow().is_none(),
+        "nothing was installed"
+    );
+    harness.world.owns_two.set(false);
     assert_eq!(set_up()?.0, 200);
     for role in [
         "Administrator",
@@ -1251,9 +1272,6 @@ impl Outbound for CloudflareApi {
         let base = "/accounts/0123456789abcdef0123456789abcdef";
         let script = format!("{base}/workers/scripts/ward-vault");
         match (call.method, path) {
-            ("GET", "/memberships") => envelope(json!([{"status": "accepted",
-                "account": {"id": "0123456789abcdef0123456789abcdef"},
-                "roles": ["Super Administrator - All Privileges"]}])),
             ("GET", "/accounts") => {
                 envelope(json!([{"id": "0123456789abcdef0123456789abcdef", "name": "made up"}]))
             }
@@ -1320,6 +1338,7 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
     };
     let request = ProvisionRequest {
         app: &WARD,
+        cloudflare_account: "0123456789abcdef0123456789abcdef".to_owned(),
         bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash)]),
         vars: BTreeMap::from([("DEPLOYMENT_MODE".to_owned(), "single-owner".to_owned())]),
         claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),

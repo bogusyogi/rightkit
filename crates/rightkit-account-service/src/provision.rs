@@ -15,17 +15,12 @@ use crate::{HttpCall, Outbound};
 /// Daily clean-up of expired pairing slots, challenges and throttle rows (S11).
 pub const CLEANUP_CRON: &str = "17 3 * * *";
 
-/// Where a vault Worker is after a set-up.
-pub struct Installed {
-    pub url: String,
-    /// The id of the Cloudflare account it is in.
-    pub cloudflare_account: String,
-}
-
 /// One set-up or upgrade of a user's vault Worker.
 pub struct ProvisionRequest {
     /// Whose vault: the Worker, its database, bucket and settings are named for it.
     pub app: &'static AppProfile,
+    /// The id of the Cloudflare account it goes to, which the person owns.
+    pub cloudflare_account: String,
     /// File path to SHA-256 hex of the Worker bundle the client expects to be installed.
     pub bundle_hashes: BTreeMap<String, String>,
     /// Plain-text bindings.
@@ -40,7 +35,7 @@ pub struct ProvisionRequest {
 pub trait Provisioner {
     /// Create or upgrade the Worker, its database, bucket and schedule with `access_token`, and
     /// return its `https://` origin. The token is revoked by the caller afterwards.
-    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<Installed>;
+    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String>;
 }
 
 /// Where the host keeps the vault Worker bundle it installs.
@@ -159,7 +154,7 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
     }
     Ok(SetupPlan {
         owner_tag: app.owner_tag.to_owned(),
-        account_id: None,
+        account_id: Some(request.cloudflare_account.clone()),
         allow_paid_plan: false,
         workers: vec![WorkerSpec {
             name: app.worker_name.to_owned(),
@@ -191,7 +186,7 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
 
 #[async_trait(?Send)]
 impl<O: Outbound, B: BundleSource> Provisioner for CloudflareSetupProvisioner<O, B> {
-    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<Installed> {
+    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
         let plan = plan(self.bundles.load().await?, request)?;
         apply(&self.outbound, plan, access_token, request.now_ms).await
     }
@@ -202,7 +197,7 @@ async fn apply<O: Outbound>(
     plan: SetupPlan,
     access_token: &str,
     now_ms: i64,
-) -> Result<Installed> {
+) -> Result<String> {
     let report = apply_over(
         &plan,
         &Secret::new(access_token),
@@ -226,16 +221,12 @@ async fn apply<O: Outbound>(
     .await
     // The setup error can quote Cloudflare's reply, so only a fixed message goes back.
     .map_err(|_| Error::new(502, "setup_failed", "Cloudflare set-up did not finish"))?;
-    let url = report
+    report
         .workers
         .into_iter()
         .next()
         .and_then(|w| w.url)
-        .ok_or_else(Error::upstream)?;
-    Ok(Installed {
-        url,
-        cloudflare_account: report.account_id,
-    })
+        .ok_or_else(Error::upstream)
 }
 
 /// The vars of a single-owner vault Worker sized for the free plan.

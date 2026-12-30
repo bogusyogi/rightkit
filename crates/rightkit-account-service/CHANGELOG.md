@@ -3,7 +3,7 @@
 ## 0.6.0
 
 - `/session/app` and `/login/app`: a person signed in at the shop lets a desktop or phone app in. The code is for the app that began, for one use, for a minute.
-- Breaking: only the owner of the Cloudflare account sets a vault up or proves it, and only of the account the vault was set up in. `AccountStore::set_worker` and `by_worker` carry that account's id, `Provisioner` returns it, and the `accounts` table has a new column. No database of an earlier version is upgraded: none is in use.
+- Breaking: only the owner of the Cloudflare account sets a vault up or proves it, and only of the account the vault was set up in. `AccountStore::set_worker` and `by_worker` carry that account's id, `ProvisionRequest` names it, and the `accounts` table has a new column. No database of an earlier version is upgraded: none is in use.
 - `AccountConfig::site_sign_in_only` (`SITE_SIGN_IN_ONLY=yes`) closes the other sign-in routes.
 
 ## 0.5.1

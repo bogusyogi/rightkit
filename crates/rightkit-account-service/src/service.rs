@@ -978,9 +978,25 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         now_ms: i64,
     ) -> Result<String> {
         let claim_secret = cloudflare::random_secret()?;
+        // Decided before anything is written: only an account's owner can prove a vault later, so nobody else sets one
+        // up in it.
+        let owned = cloudflare::owned_accounts(&self.outbound, grant).await?;
+        let mut owned = owned.into_iter();
+        let cloudflare_account = match (owned.next(), owned.next()) {
+            (Some(only), None) => only,
+            (None, _) => return Err(not_the_owner()),
+            _ => {
+                return Err(Error::new(
+                    409,
+                    "choose_cloudflare_account",
+                    "allow one Cloudflare account only",
+                ))
+            }
+        };
         let request = ProvisionRequest {
             bundle_hashes,
             app: self.config.app,
+            cloudflare_account,
             vars: worker_vars(
                 self.config.app,
                 &HEXLOWER.encode(&self.ticket_public_key()),
@@ -990,19 +1006,12 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             crons: vec![CLEANUP_CRON.to_owned()],
             now_ms,
         };
-        // Only an account's owner can prove a vault later, so nobody else sets one up in it.
-        let owned = cloudflare::owned_accounts(&self.outbound, grant).await?;
-        if owned.is_empty() {
-            return Err(not_the_owner());
-        }
-        let installed = self
-            .provisioner
-            .provision(&grant.access_token, &request)
-            .await?;
-        if !owned.contains(&installed.cloudflare_account) {
-            return Err(not_the_owner());
-        }
-        let url = https_origin(&installed.url)?;
+        let url = https_origin(
+            &self
+                .provisioner
+                .provision(&grant.access_token, &request)
+                .await?,
+        )?;
         // A vault already recorded stays where it is: a stolen login cannot point it elsewhere.
         if account
             .sync_worker_url
@@ -1023,7 +1032,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         }
         if !self
             .store
-            .set_worker(&account.account_id, &url, &installed.cloudflare_account)
+            .set_worker(&account.account_id, &url, &request.cloudflare_account)
             .await?
         {
             return Err(Error::new(

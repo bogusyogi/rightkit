@@ -49,8 +49,8 @@ impl AppSignIn {
     }
 
     /// What to send the service, given the address the browser came back to. An address of another sign-in, or with
-    /// anything but one code and this sign-in's state, is refused. The answer is read with `read_sign_in`.
-    pub fn finish(self, returned: &str) -> Result<Request, ClientError> {
+    /// anything but one code and this sign-in's state, is refused, and the sign-in goes on. The answer is read with `read_sign_in`.
+    pub fn finish(&self, returned: &str) -> Result<Request, ClientError> {
         let query = returned
             .strip_prefix(&self.redirect)
             .and_then(|rest| rest.strip_prefix('?'))

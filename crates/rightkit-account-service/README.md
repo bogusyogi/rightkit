@@ -76,7 +76,7 @@ Error codes a client acts on: `account_exists`, `login_refused`, `totp_required`
 
 The Worker host (`wrangler.toml`) uses D1, `fetch`, and an R2 bucket bound as `BUNDLE` holding the `dist` of `@rightkit/cloudflare-workers`, version 0.2.0 or newer, as published: `manifest.json` and the folders beside it. It installs `vault-sync`; the package's other Workers may stay, and are not used.
 
-Only the owner of a Cloudflare account (`Super Administrator - All Privileges` in `/memberships`) sets a vault up in it or proves it: another member is refused with `not_the_owner` or `not_proven`. The service keeps the id of the Cloudflare account with the vault's address, and takes a proof only from that account.
+Only a member with the role `Super Administrator - All Privileges` in a Cloudflare account (read from `/memberships`), its owner here, sets a vault up in it or proves it: another member is refused with `not_the_owner` before anything is written, or with `not_proven`. A consent for several such accounts is refused with `choose_cloudflare_account`. The service keeps the id of the Cloudflare account with the vault's address, and takes a proof only from that account.
 
 The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through the host's outbound calls.
 

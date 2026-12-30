@@ -1,6 +1,8 @@
 //! The few Cloudflare calls the service makes itself: exchange the code, list what the account
 //! holds (recovery proof) and revoke the permission.
 
+use std::collections::BTreeSet;
+
 use data_encoding::BASE64URL_NOPAD;
 use serde_json::Value;
 use url::form_urlencoded::Serializer;
@@ -135,31 +137,41 @@ pub(crate) struct OwnedWorker {
     pub cloudflare_account: String,
 }
 
-/// The Cloudflare accounts the consenting user owns. Whoever is only a member of an account, with whatever other rights,
-/// does not speak for the vault in it. A membership that does not name its role counts as none.
+/// The Cloudflare accounts this consent covers and the consenting user owns: has the role of `Super Administrator` in.
+/// Whoever is only a member of an account, with whatever other rights, does not speak for the vault in it. A membership
+/// that does not name its role counts as none.
 pub(crate) async fn owned_accounts<O: Outbound>(
     outbound: &O,
     grant: &Grant,
-) -> Result<Vec<String>> {
+) -> Result<BTreeSet<String>> {
+    let id_of = |account: Option<&Value>| {
+        let id = account?.get("id")?.as_str()?;
+        segment(id).map(str::to_owned)
+    };
+    let covered = api_get(outbound, grant, "/accounts?per_page=50").await?;
+    let covered: BTreeSet<String> = covered
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|account| id_of(Some(account)))
+        .collect();
     let memberships = api_get(outbound, grant, "/memberships?status=accepted&per_page=50").await?;
     let owns = |membership: &Value| {
+        let roles = membership.get("roles").and_then(Value::as_array);
         membership.get("status").and_then(Value::as_str) == Some("accepted")
-            && membership
-                .get("roles")
-                .and_then(Value::as_array)
+            && roles
                 .into_iter()
                 .flatten()
-                .filter_map(Value::as_str)
-                .any(|role| role == OWNER_ROLE)
+                .any(|role| role.as_str() == Some(OWNER_ROLE))
     };
     Ok(memberships
         .as_array()
         .into_iter()
         .flatten()
         .filter(|m| owns(m))
-        .filter_map(|m| m.pointer("/account/id")?.as_str().and_then(segment))
+        .filter_map(|m| id_of(m.get("account")))
+        .filter(|id| covered.contains(id))
         .take(MAX_ACCOUNTS)
-        .map(str::to_owned)
         .collect())
 }
 

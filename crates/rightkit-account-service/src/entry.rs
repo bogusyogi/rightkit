@@ -370,7 +370,12 @@ fn config(env: &Env) -> Result<AccountConfig> {
         cf_client_id: one("CF_CLIENT_ID")?,
         cf_redirect_uris: list(env, "CF_REDIRECT_URIS"),
         web_origin: one("WEB_ORIGIN")?,
-        site_sign_in_only: one("SITE_SIGN_IN_ONLY").is_ok_and(|v| v == "yes"),
+        // Anything but the one word is a mistake that would leave the other routes open.
+        site_sign_in_only: match one("SITE_SIGN_IN_ONLY").ok().as_deref() {
+            None | Some("") => false,
+            Some("yes") => true,
+            Some(_) => return Err(missing()),
+        },
         providers: vec![
             OidcProvider::google(list(env, "GOOGLE_CLIENT_IDS")),
             OidcProvider::apple(list(env, "APPLE_CLIENT_IDS")),
