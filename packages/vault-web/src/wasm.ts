@@ -417,7 +417,7 @@ export interface VaultWasm {
   createVault(password: string, kdf: KdfParams, deviceId: string, nowSeconds: number): Promise<{ adapter: VaultCoreAdapter; result: CreateResult }>;
   openVault(persisted: PersistedVault, password: string): Promise<VaultCoreAdapter>;
   /** A backup as a new vault. The core refuses when `vaultPresent`. */
-  restoreBackup(bytes: Uint8Array, password: string, deviceId: string, vaultPresent: boolean): Promise<{ adapter: VaultCoreAdapter; persisted: PersistedVault; report: RestoreReport }>;
+  restoreBackup(bytes: Uint8Array, password: string, deviceId: string, vaultPresent: boolean): Promise<{ adapter: VaultCoreAdapter; persisted: Omit<PersistedVault, "queue">; report: RestoreReport }>;
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
   openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
