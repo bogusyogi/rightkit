@@ -17,7 +17,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
 | `rightkit-a11y-win` | crates.io | 0.1.0 | 0.1.0 | ok | windows-uia-provider | UI Automation provider for self-painted Win32 windows: publish an element tree and answer WM_GETOBJECT. |
-| `rightkit-account-client` | crates.io | 0.1.3 | 0.1.0 | not yet published | level-one-account-client | Client of the Ward account service: the account password verifier, sign-up and sign-in over a caller-supplied transport, for native and WebAssembly. |
+| `rightkit-account-client` | crates.io | 0.1.4 | 0.1.0 | not yet published | level-one-account-client | Client of the Ward account service: the account password verifier, sign-up and sign-in over a caller-supplied transport, for native and WebAssembly. |
 | `rightkit-account-service` | private | 0.6.0 | none recorded | private | level-one-account-service | Level-1 account service: email or Google/Apple sign-in, short-lived access tickets for a user's own vault Worker, one-time Cloudflare provisioning and recovery proof. Stores a login and an address, never vault data. |
 | `rightkit-adapt` | crates.io | 0.2.2 | 0.2.2 | ok | adapt, governed-behavioral-learning | Governed behavioural learning from agent transcripts (Pulse's Membrane Adapt): taste preferences and insights, deterministic and model-free. |
 | `rightkit-adapt-taste` | crates.io | 0.1.3 | 0.1.3 | ok | adapt-taste, adaptive-learning | Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged. |
