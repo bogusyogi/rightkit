@@ -621,7 +621,7 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     };
     recovered_sync.first_sync(&mut recovered.core, &watched, at)?;
     let body = published.take().ok_or("no header was published")?;
-    let header = rightkit_vault_sync::header::Header::from_value(&body["header"])
+    let header = rightkit_vault_sync::header::Header::from_value(body.get("header").ok_or("no header")?)
         .ok_or("not a header")?;
     rightkit_password_vault::Vault::open_from_bytes(&header.to_file())?.unlock(new_master)?;
 
