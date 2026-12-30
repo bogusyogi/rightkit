@@ -1,5 +1,10 @@
 # RightKitSwift changelog
 
+## 0.23.1 - 2026-12-31
+
+- Fixed (`RightKitVaultProvider`): a rotated root key that a sync pass brings while Face ID or a set-up is still in flight now wins over the old key; before, the session could open with a key that opened nothing. A lock or sign-out still beats both.
+- Fixed (`RightKitVaultProvider`): a new request from the system while another is busy or a failure is on screen is served instead of ignored, and what the earlier one showed does nothing for it. A second tap within one request is still ignored.
+
 ## 0.23.0 - 2026-12-31
 
 - Breaking (`RightKitVaultProvider`): needs ABI 10 (`rightkit-vault-provider-ffi` 0.6.0). `ProviderError` has the new case `itemChanged`.

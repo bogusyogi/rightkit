@@ -138,35 +138,39 @@ final class ProviderRequests {
         Task { @MainActor in
             do {
                 let completion = try await work(verified)
-                // Ended meanwhile: cancelled or dismissed, so there is nobody to answer.
-                guard self.ticket == started else {
-                    self.busy = false
-                    return
-                }
+                // Ended meanwhile: cancelled, dismissed or replaced, so there is nobody to answer.
+                guard self.ticket == started else { return }
                 if let completion {
-                    self.end()
+                    self.drop()
+                    let answering = self.ticket
                     // Still busy while the system is answered, so that no second answer starts.
                     await completion()
-                    self.busy = false
+                    if self.ticket == answering { self.busy = false }
                 } else {
                     self.busy = false
                     self.restartExpiry()
                 }
             } catch ProviderError.needsApp(.deviceUnlockOff) where backend is any MasterPasswordBackend {
-                self.busy = false
                 guard self.ticket == started else { return }
-                self.end()
+                self.busy = false
+                self.drop()
                 self.ask(wrong: false, backend, stale: stale, work)
             } catch {
-                self.busy = false
                 guard self.ticket == started else { return }
-                self.end()
+                self.busy = false
+                self.drop()
                 await self.failed(error, stale)
             }
         }
     }
 
+    /// Ends the request: what still runs for it answers nothing, and the next one may start.
     func end() {
+        drop()
+        busy = false
+    }
+
+    private func drop() {
         ticket &+= 1
         expiry?.cancel()
         expiry = nil
@@ -197,13 +201,13 @@ final class ProviderRequests {
             do {
                 // The derivation is slow: off the main thread.
                 let opened = try await Task.detached { try backend.session(password: password) }.value
-                self.busy = false
                 guard self.ticket == asked else { return opened.end() }
+                self.busy = false
                 self.session = opened
                 self.run(backend, stale: stale, work)
             } catch ProviderError.needsApp(.vaultKeyMismatch) {
-                self.busy = false
                 guard self.ticket == asked else { return }
+                self.busy = false
                 self.wrongPasswords += 1
                 guard self.wrongPasswords < Self.wrongPasswordLimit else {
                     self.end()
@@ -212,8 +216,8 @@ final class ProviderRequests {
                 }
                 self.ask(wrong: true, backend, stale: stale, work)
             } catch {
-                self.busy = false
                 guard self.ticket == asked else { return }
+                self.busy = false
                 await self.failed(error, stale)
             }
         }

@@ -326,6 +326,30 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(parsed, PasskeyRegistrationHandoff(rpID: "webauthn.io", userName: "alice@example.com"))
     }
 
+    @MainActor
+    func testARotationDuringAFaceIDReadBeatsTheOldKeyItReleases() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("{}".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let keys = MockChooserKeyStore()
+        let gate = ReadGate()
+        let fresh = Data(repeating: 0x44, count: 32)
+        keys.readGate = gate
+        keys.makeReadData = { Data(repeating: 0x11, count: 32) }
+        let session = VaultSessionLockController(vaultURL: url, rootKeys: keys, syncHost: nil,
+                                                 identityStore: RecordingIdentityStore(),
+                                                 enrolLibrary: FullFakeVaultLibrary())
+        let unlock = Task { await session.unlockWithBiometry(reason: "Unlock") }
+        await gate.reached()
+        try await session.adoptRotatedRootKey(fresh)
+        await gate.open()
+        let opened = await unlock.value
+        XCTAssertTrue(opened)
+        let held = try await session.withActiveRootKey { $0 }
+        XCTAssertEqual(held, fresh)
+        XCTAssertEqual(keys.storedKey, fresh)
+    }
+
     // MARK: 4. Biometric Session Lock Lifecycle & Unlock/Lock Race
 
     @MainActor
@@ -3489,6 +3513,55 @@ final class VaultPhoneFaultTests: XCTestCase {
     }
 
     #if os(macOS)
+    /// `distinct` gives each request a context of its own; otherwise both share one, as one view controller's do.
+    private func replaced(distinct: Bool) async -> (endsAtSecond: Int, ends: Int, shown: Int) {
+        let controller = FaultController(nibName: nil, bundle: nil)
+        var ends = 0
+        controller.cancelSystemRequest = { _ in ends += 1 }
+        let shared = NSExtensionContext()
+        controller.systemContext = { distinct ? NSExtensionContext() : shared }
+        let backend = OfferingBackend()
+        controller.backend = backend
+        let gate = ReadGate()
+        backend.listGate = gate
+        controller.prepareCredentialList(for: [])
+        await gate.reached()
+        backend.listGate = nil
+        controller.prepareCredentialList(for: [])
+        let atSecond = ends
+        await eventually { controller.noMatches.count == 1 }
+        await gate.open()
+        for _ in 0..<50 { await Task.yield() }
+        controller.noMatches.first?()
+        return (atSecond, ends, controller.noMatches.count)
+    }
+
+    func testANewRequestWhileOneIsBusyIsServedAndEachContextEndsOnce() async {
+        let own = await replaced(distinct: true)
+        XCTAssertEqual(own.endsAtSecond, 1)
+        XCTAssertEqual(own.ends, 2)
+        XCTAssertEqual(own.shown, 1, "the replaced request shows nothing")
+        let shared = await replaced(distinct: false)
+        XCTAssertEqual(shared.endsAtSecond, 0)
+        XCTAssertEqual(shared.ends, 1)
+        XCTAssertEqual(shared.shown, 1)
+    }
+
+    func testANewRequestOverAFailureEndsTheFailedOne() async {
+        let controller = FaultController(nibName: nil, bundle: nil)
+        var ends = 0
+        controller.cancelSystemRequest = { _ in ends += 1 }
+        controller.systemContext = { NSExtensionContext() }
+        controller.prepareCredentialList(for: [])
+        XCTAssertEqual(controller.shown, [.unavailable])
+        controller.backend = OfferingBackend()
+        controller.prepareCredentialList(for: [])
+        XCTAssertEqual(ends, 1)
+        await eventually { controller.noMatches.count == 1 }
+        controller.close?()
+        XCTAssertEqual(ends, 1, "the old failure's close ends nothing more")
+    }
+
     func testASecondTapIsIgnoredAndASwipedFailureEndsTheRequest() async throws {
         let controller = FaultController(nibName: nil, bundle: nil)
         var codes: [Int] = []
@@ -3553,12 +3626,16 @@ final class VaultPhoneFaultTests: XCTestCase {
 #if os(macOS)
 private final class OfferingBackend: CredentialBackend, @unchecked Sendable {
     var writes: [String] = []
+    var listGate: ReadGate?
     func fillPassword(_ request: PasswordFillRequest) async throws -> PasswordFill { throw ProviderError.unavailable }
     func assertPasskey(_ request: PasskeyAssertRequest) async throws -> PasskeyAssertion { throw ProviderError.unavailable }
     func registerPasskey(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistration {
         throw ProviderError.unavailable
     }
-    func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] { [] }
+    func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
+        if let listGate { await listGate.pass() }
+        return []
+    }
     func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome {
         .canUpdate(PasswordUpdateCandidate(recordID: "login_1", title: "Site", revision: 4))
     }
@@ -3576,6 +3653,10 @@ private final class FaultController: VaultProviderController {
     var close: (() -> Void)?
     var update: (() -> Void)?
     var abandon: (() -> Void)?
+    var noMatches: [() -> Void] = []
+    override func presentNoMatch(sites: [String], oneTimeCodesOnly: Bool, onClose: @escaping () -> Void) {
+        noMatches.append(onClose)
+    }
     override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)) }
     override func makeEnvironment() -> ProviderEnvironment? {
         backend.map { ProviderEnvironment(backend: $0, identitySync: nil) }

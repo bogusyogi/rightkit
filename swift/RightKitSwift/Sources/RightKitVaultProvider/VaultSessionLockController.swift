@@ -101,6 +101,10 @@ public final class VaultSessionLockController {
     @ObservationIgnored private var signOutsPending = 0
     /// True while a new vault copy and key are being installed. An unlock then could read the old key and write it back.
     @ObservationIgnored private var isAdopting = false
+    /// A root key another device rotated, held only while it is being stored or while a key is still on its way into the
+    /// session: that one may be the old key.
+    @ObservationIgnored private var rotatedKey: WipedKey?
+    @ObservationIgnored private var rotationsStoring = 0
 
     public init(
         vaultURL: URL?,
@@ -342,7 +346,10 @@ public final class VaultSessionLockController {
         isAskingBiometry = true
         phase = .unlocking
         lastError = nil
-        defer { isAskingBiometry = false }
+        defer {
+            isAskingBiometry = false
+            forgetRotatedKey()
+        }
         do {
             var releasedKey: Data? = try await rootKeys.read(reason: reason)
             guard lockGeneration == generation else {
@@ -354,6 +361,11 @@ public final class VaultSessionLockController {
                 phase = .locked
                 fail(.storeUnreadable)
                 return false
+            }
+            // A rotation that came in while the prompt was open beats what the prompt released.
+            if let newest = rotatedKey {
+                zeroizeOptional(&releasedKey)
+                releasedKey = newest.bytes.withUnsafeBytes { Data($0) }
             }
             // Transfer sole ownership of releasedKey into activeRootKey without CoW aliasing.
             wipeActiveRootKey()
@@ -414,7 +426,10 @@ public final class VaultSessionLockController {
         guard signOutsPending == 0 else { throw ProviderError.failed("sign-out is still finishing") }
         guard !isAskingBiometry, !isAdopting else { throw ProviderError.failed("another unlock is still finishing") }
         isAdopting = true
-        defer { isAdopting = false }
+        defer {
+            isAdopting = false
+            forgetRotatedKey()
+        }
         let generation = lockGeneration
         var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
         defer { zeroizeOptional(&ownedKey) }
@@ -453,12 +468,32 @@ public final class VaultSessionLockController {
     }
 
     /// Takes the root key another device rotated, which a sync pass brought. A session locked meanwhile stays locked:
-    /// only the key stored for Face ID or Touch ID is replaced, or it would open nothing. One that the person has
-    /// unlocked again takes the key, or it would go on with one that opens nothing.
+    /// only the key stored for Face ID or Touch ID is replaced, or it would open nothing. An open one takes the key, and
+    /// so does one whose key is still on its way in, whichever of the two arrives first.
     func adoptRotatedRootKey(_ rootKey: Data) async throws {
-        if isUnlocked { return try await adoptInstalledVault(rootKey: rootKey) }
-        guard let key = WipedKey(rootKey) else { return }
+        guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
+        guard signOutsPending == 0, let key = WipedKey(rootKey) else { return }
+        rotatedKey = key
+        rotationsStoring += 1
+        defer {
+            rotationsStoring -= 1
+            // An unlock or a set-up still in flight takes it and forgets it.
+            if phase != .unlocking && !isAdopting { forgetRotatedKey() }
+        }
+        let generation = lockGeneration
+        if isUnlocked {
+            wipeActiveRootKey()
+            activeRootKey = key.bytes.withUnsafeBytes { Data($0) }
+        }
         try await inOrder { try self.renewStoredKey(key.bytes, restore: false) }
+        guard isUnlocked, lockGeneration == generation, let syncHost else { return }
+        _ = try await runSerializedRefresh(expectedGeneration: generation) {
+            await syncHost.vaultChanged(rootKey: key.bytes)
+        }
+    }
+
+    private func forgetRotatedKey() {
+        if rotationsStoring == 0 { rotatedKey = nil }
     }
 
     /// `restore` stores the key again where a change of the enrolled faces or fingers took the stored one away.
@@ -467,19 +502,26 @@ public final class VaultSessionLockController {
         guard signOutsPending == 0 else { throw ProviderError.failed("sign-out is still finishing") }
         guard !isAskingBiometry, !isAdopting else { throw ProviderError.failed("another unlock is still finishing") }
         isAdopting = true
-        defer { isAdopting = false }
+        defer {
+            isAdopting = false
+            forgetRotatedKey()
+        }
         let generation = lockGeneration
-        var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
+        var ownedKey: Data? = (rotatedKey?.bytes ?? rootKey).withUnsafeBytes { Data($0) }
         defer { zeroizeOptional(&ownedKey) }
         lastError = nil
         unlockFailure = nil
-        try renewStoredKey(rootKey, restore: restore)
-        if let syncHost, let syncKey = WipedKey(rootKey) {
+        try renewStoredKey(rotatedKey?.bytes ?? rootKey, restore: restore)
+        if let syncHost, let syncKey = WipedKey(rotatedKey?.bytes ?? rootKey) {
             _ = try await runSerializedRefresh(expectedGeneration: generation) {
                 await syncHost.vaultChanged(rootKey: syncKey.bytes)
             }
         }
         guard lockGeneration == generation else { return }
+        if let newest = rotatedKey {
+            zeroizeOptional(&ownedKey)
+            ownedKey = newest.bytes.withUnsafeBytes { Data($0) }
+        }
         wipeActiveRootKey()
         activeRootKey = ownedKey
         ownedKey = nil
@@ -586,6 +628,7 @@ public final class VaultSessionLockController {
         defer { signOutsPending -= 1 }
         lockGeneration &+= 1
         wipeActiveRootKey()
+        rotatedKey = nil
         lastActivityAt = nil
         for handler in onLockHandlers {
             handler()
