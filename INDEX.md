@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (378)
+## Rust crates (380)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -59,17 +59,19 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-plugins` | crates.io | 0.2.1 | 0.2.1 | ok | agent-plugins | Agent plugin manifests, discovery and loader |
 | `rightkit-agent-policy` | crates.io | 0.2.7 | 0.2.6 | not yet published | agent-policy | Agent tool-use policy: permission modes, command classification, path and network rules for agent hosts |
 | `rightkit-agent-recipes` | crates.io | 0.1.5 | 0.1.5 | ok | agent-recipes | Agent recipes: reusable, parameterised task recipes with validation |
-| `rightkit-agent-server` | crates.io | 0.7.2 | 0.7.0 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
+| `rightkit-agent-server` | crates.io | 0.7.3 | 0.7.0 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
 | `rightkit-agent-server-cli` | crates.io | 0.1.0 | none recorded | never published | agent-server-cli | Agent CLI declarations, input options, command metadata and dry-run contract |
 | `rightkit-agent-server-client` | crates.io | 0.1.0 | none recorded | never published | agent-server-client | Agent daemon HTTP client, session replay, terminal streams, exports and remote actions |
 | `rightkit-agent-server-config` | crates.io | 0.1.0 | none recorded | never published | agent-server-config | Agent server model selection, provider authentication and governed process launch |
 | `rightkit-agent-server-context` | crates.io | 0.1.0 | none recorded | never published | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.2 | 0.1.0 | not yet published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | none recorded | never published | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
-| `rightkit-agent-server-host` | crates.io | 0.7.2 | none recorded | never published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
+| `rightkit-agent-server-host` | crates.io | 0.7.3 | none recorded | never published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
+| `rightkit-agent-server-live` | crates.io | 0.1.0 | none recorded | never published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | none recorded | never published | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-provider` | crates.io | 0.1.0 | none recorded | never published | agent-server-provider | Provider requests, inference routing, credential broker and background completions |
 | `rightkit-agent-server-run` | crates.io | 0.1.0 | none recorded | never published | agent-server-run | Headless run arguments, permission receipts, streaming input and output, schemas and exit codes |
+| `rightkit-agent-server-services` | crates.io | 0.1.0 | none recorded | never published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.1.0 | none recorded | never published | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
 | `rightkit-agent-server-stores` | crates.io | 0.1.0 | none recorded | never published | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
 | `rightkit-agent-server-supervision` | crates.io | 0.1.0 | none recorded | never published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
@@ -272,7 +274,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-overlay` | crates.io | 0.2.5 | 0.2.5 | ok | desktop-overlay | Shared overlay state, hit testing, and placement policy for Right Suite apps |
 | `rightkit-overlay-win` | crates.io | 0.1.13 | 0.1.12 | not yet published | windows-native-overlay-renderer | Native Win32 layered-window overlays for Right Suite apps: software painter, DWM-paced animation, hover and hit regions, per-monitor DPI, no WebView. |
 | `rightkit-owner-approvals` | crates.io | 0.1.7 | 0.1.7 | ok | owner-approvals | Signed owner approvals for privileged and reserved actions: owner-check and approver keys, key bindings and the security audit trail. |
-| `rightkit-ownership` | crates.io | 0.4.19 | 0.4.16 | not yet published | appkit-autorelease-pool, ownership-scanner | RightKit ownership scanner, verdict and admission: the single Rust implementation the RustRight broker links. |
+| `rightkit-ownership` | crates.io | 0.4.20 | 0.4.16 | not yet published | appkit-autorelease-pool, ownership-scanner | RightKit ownership scanner, verdict and admission: the single Rust implementation the RustRight broker links. |
 | `rightkit-passkeys` | crates.io | 0.2.7 | 0.2.7 | ok | passkeys | Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin. |
 | `rightkit-password-vault` | crates.io | 0.4.6 | 0.4.2 | not yet published | password-vault | Local encrypted credential vault for Right Suite apps: master password unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator. |
 | `rightkit-pdf` | crates.io | 0.5.0 | 0.5.0 | ok | pdf, pdf-engine | Product-neutral PDF engine: inspect, compose (source-text replace / add text / OCR correction), font subsetting, staged atomic save, plus optional page merge/select and text extraction |

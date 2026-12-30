@@ -494,6 +494,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-live",
+      "capability": "agent-server-live",
+      "summary": "Live session ownership, run budgets and engine-side rewind commands.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Live sessions own admission, cancellation guards, budget counters and transcript changes. The daemon manages the roster and HTTP leases."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-log",
       "capability": "agent-server-log",
       "summary": "Agent server event storage, audit trail, observations and transcript export.",
@@ -521,6 +531,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-services",
+      "capability": "agent-server-services",
+      "summary": "Daemon resource adapters for compaction, learning, notifications and workspace state.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The concrete daemon uses these adapters without depending on its HTTP handlers. Store formats, host policy and filesystem-watch registrations are shared with the routes."
       ]
     },
     {

@@ -1,51 +1,12 @@
+pub(crate) use rightkit_agent_server_services::project::{
+    stage_activated_project_skills, workspace_skill_store_path,
+};
 // Workspace skill activation (mcp R13): skills found in a trusted workspace's `.agents/skills`
 // and `.claude/skills` are candidates until a user activates them. The record lives under the
 // state root (`workspace-skills.json`), keyed by workspace trust key + slug + the `SKILL.md`
 // content digest, so a changed file needs re-activation. Included into `surface.rs`.
 
 use super::*;
-
-/// The activation store: `<state root>/workspace-skills.json`.
-pub(crate) fn workspace_skill_store_path() -> Option<PathBuf> {
-    rightkit_agent_config::state_root().map(|root| root.join("workspace-skills.json"))
-}
-
-/// Stage the activated project skills of `workspace_root` for a session and return the staging
-/// folder to scan like an installed one, or `None` (untrusted workspace, no store, or nothing
-/// activated). Staged copies hold exactly the activated content.
-pub(crate) fn stage_activated_project_skills(
-    workspace_root: &FsPath,
-    trusted: bool,
-) -> Option<PathBuf> {
-    if !trusted {
-        return None;
-    }
-    let store_path = workspace_skill_store_path()?;
-    let key = rightkit_agent_config::workspace_trust_key(&workspace_root.to_string_lossy());
-    let store = rightkit_agent_skills::ActivationStore::load(&store_path);
-    let stage = store_path
-        .parent()?
-        .join("workspace-skills-active")
-        .join(rightkit_agent_skills::skill_digest(key.as_bytes()));
-    match rightkit_agent_skills::materialize_activated_project_skills(
-        workspace_root,
-        trusted,
-        &key,
-        &store,
-        &stage,
-    ) {
-        Ok(staged) => staged,
-        Err(error) => {
-            // Nothing is staged: a stale copy of a de-activated skill must not reach a session.
-            tracing::warn!(
-                stage = %stage.display(),
-                error = %error,
-                "could not stage the activated project skills"
-            );
-            None
-        }
-    }
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

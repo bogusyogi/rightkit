@@ -1,4 +1,5 @@
 use super::*;
+pub(in super::super) use rightkit_agent_server_live::live_session::is_engine_isolation_worktree;
 
 /// Rule id prefix of the fail-closed ABAC policy installed when a configured
 /// policy cannot be loaded.
@@ -127,41 +128,6 @@ pub(in super::super) fn isolation_refused(
     crate::git_workspace::has_commit(workspace).then(|| format!(
         "Session refused: in bypass mode this workspace's session must run in a git worktree of its own, and git could not make one ({why}). Nothing runs in your folder. Choose another permission mode, or fix the repository, and start a new session."
     ))
-}
-
-impl LiveSession {
-    /// Why this running session may not be switched to `mode`: a session starting in it would be
-    /// given a worktree of its own and this one has none. `None` also for a session already in
-    /// `mode`, and for a folder that can have no worktree, where such a session runs in place.
-    pub(crate) fn bypass_switch_refusal(
-        &self,
-        mode: rightkit_agent_policy::PermissionMode,
-        trust: rightkit_agent_policy::WorkspaceTrust,
-    ) -> Option<String> {
-        let unchanged = self
-            .permission_mode_tx
-            .as_ref()
-            .is_some_and(|tx| *tx.borrow() == mode);
-        if unchanged || !rightkit_agent_policy::TrustPolicy::requires_isolation(mode, trust) {
-            return None;
-        }
-        let folder = std::path::Path::new(self.workspace_root.trim());
-        // A sub-agent may share its parent's worktree; any other session needs the one in its name.
-        let isolated = is_engine_isolation_worktree(folder)
-            && (self.parent_session_id.is_some()
-                || folder
-                    .file_name()
-                    .is_some_and(|name| name == self.id.as_str()));
-        // With no folder, or the root of the disk, a starting session gets a temporary one.
-        let in_place = !folder.as_os_str().is_empty()
-            && folder != std::path::Path::new("/")
-            && !crate::git_workspace::has_commit(folder);
-        (!isolated && !in_place).then(|| {
-            "Bypass is refused for this running session: it works in your folder, and in bypass mode \
-             a session must run in a git worktree of its own. Start a new session in bypass mode."
-                .to_string()
-        })
-    }
 }
 
 #[cfg(test)]
@@ -724,24 +690,6 @@ pub(crate) fn inherited_child_root(
     let kept = root.trim().is_empty()
         || is_unlinked_stored_root(std::path::Path::new(top), std::path::Path::new(root.trim()));
     kept.then_some(root)
-}
-
-/// True when `workspace` is a linked git worktree the engine made under
-/// `<workspace>/<state dir>/worktrees/<name>`.
-pub(in super::super) fn is_engine_isolation_worktree(workspace: &std::path::Path) -> bool {
-    let Some(worktrees) = workspace.parent() else {
-        return false;
-    };
-    worktrees
-        .file_name()
-        .is_some_and(|name| name == "worktrees")
-        && worktrees
-            .parent()
-            .and_then(|state| state.file_name())
-            .is_some_and(|name| {
-                name == std::ffi::OsStr::new(&rightkit_agent_config::state_dir_name())
-            })
-        && rightkit_agent_coding_tools::repository_root::linked_worktree_source(workspace).is_some()
 }
 
 #[cfg(test)]

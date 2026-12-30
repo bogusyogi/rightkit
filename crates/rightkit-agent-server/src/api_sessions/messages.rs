@@ -3,6 +3,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Json,
 };
+pub(crate) use rightkit_agent_server_live::signals::publish_turn_finished;
 
 use rightkit_agent_engine_core::agents::is_website_task;
 use rightkit_agent_engine_protocol::{ContentTrust, ProtocolEvent, TranscriptMessage};
@@ -19,25 +20,6 @@ use crate::api_permissions::{enforce_trusted_source_authority, lower_source_trus
 // Kept path-local so queue semantics stay out of the shared protocol and the LiveSession shape.
 #[path = "steering.rs"]
 mod steering;
-
-/// Issue 450 (W9T-03): clients end a turn on `sessionTurnFinished` only, so every path that
-/// answers a turn without the engine's own terminal publish (the missing-provider reply, the
-/// conductor) must publish one, or a one-shot `run` waits forever.
-pub(crate) fn publish_turn_finished(
-    conduit: &rightkit_agent_engine_core::conduit::Conduit,
-    session_id: &str,
-    turn_id: &str,
-    status: &str,
-) {
-    let seq = conduit.next_seq();
-    conduit.publish(ProtocolEvent::SessionTurnFinished {
-        session_id: session_id.to_string(),
-        seq,
-        created_at: now_iso(),
-        turn_id: turn_id.to_string(),
-        status: status.to_string(),
-    });
-}
 
 /// Compiled only into `qualification` builds (issue 500): a release build must not exit
 /// because an environment variable says so.

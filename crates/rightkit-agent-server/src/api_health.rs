@@ -5,6 +5,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+pub(crate) use rightkit_agent_server_live::live_session::effective_sandbox_tier_for_session;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::{Path as FsPath, PathBuf};
@@ -160,18 +161,6 @@ pub(crate) struct DiagnosticsBundleDownload {
     pub(crate) file_name: String,
     pub(crate) content_type: &'static str,
     pub(crate) content_base64: String,
-}
-
-/// The sandbox tier a shell command in `workspace_root` runs under: the shell's own rule, so what the
-/// model is told and what the shell does cannot differ.
-pub(crate) fn effective_sandbox_tier_for_session(
-    workspace_root: &str,
-    mode: rightkit_agent_policy::PermissionMode,
-) -> rightkit_agent_policy::SandboxTier {
-    rightkit_agent_coding_tools::shell::effective_sandbox_tier(
-        FsPath::new(workspace_root),
-        Some(mode),
-    )
 }
 
 fn diagnostics_bundle_dir() -> Option<PathBuf> {

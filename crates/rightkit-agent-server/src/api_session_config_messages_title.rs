@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use rightkit_agent_server_live::live_session::touch_session;
 
 pub use rightkit_agent_server_contract::Attachment;
 
@@ -398,10 +399,6 @@ pub(crate) fn session_runtime_options_from_config(config_json: &str) -> SessionR
         add_dir: string_list("addDir"),
         ..SessionRuntimeOptions::default()
     }
-}
-
-pub(crate) fn touch_session(s: &LiveSession) {
-    *lock_recover(&s.updated_at, "session.updated_at") = now_iso();
 }
 
 /// Whether `title` is a placeholder the daemon replaces with a generated title: empty, or one of
