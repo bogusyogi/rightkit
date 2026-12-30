@@ -5,19 +5,20 @@
 //! tests that could not run, end the turn with a note in the answer; neither is ever called passed.
 //! A sub-agent's turn does not run it; its parent's turn does, for what the parent itself edited.
 
-use crate::api::{lock_recover, now_iso};
 use rightkit_agent_coding_tools::check_runner::parse_exit_code;
 use rightkit_agent_coding_tools::{Tool, ToolContext};
 use rightkit_agent_engine_core::conduit::Conduit;
+use rightkit_agent_engine_protocol::now_iso;
 use rightkit_agent_engine_protocol::{OrchestrationObservation, ProtocolEvent};
 use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+use rightkit_agent_server_log::lock_recover;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// The gate's name in the hook chain. The daemon's hook launcher answers it; no program has it.
-pub(crate) const STOP_GATE: &str = "rightkit-internal:completion-tests";
+pub const STOP_GATE: &str = "rightkit-internal:completion-tests";
 
 /// The hook chain's own ceiling for one hook, in seconds.
 const HOOK_TIMEOUT_SECS: u64 = 600;
@@ -35,13 +36,13 @@ const CODE_EXTENSIONS: &[&str] = &[
 ];
 
 /// What the gate reads of a live session.
-pub(crate) struct Watched {
-    pub(crate) workspace: PathBuf,
-    pub(crate) trust: WorkspaceTrust,
-    pub(crate) mode: tokio::sync::watch::Receiver<PermissionMode>,
+pub struct Watched {
+    pub workspace: PathBuf,
+    pub trust: WorkspaceTrust,
+    pub mode: tokio::sync::watch::Receiver<PermissionMode>,
     /// `true` once the user stopped the turn.
-    pub(crate) stop: tokio::sync::watch::Receiver<bool>,
-    pub(crate) conduit: Weak<Conduit>,
+    pub stop: tokio::sync::watch::Receiver<bool>,
+    pub conduit: Weak<Conduit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +66,7 @@ pub(crate) fn sessions() -> &'static Mutex<HashMap<String, Session>> {
     SESSIONS.get_or_init(Default::default)
 }
 
-pub(crate) fn watch_session(session_id: &str, watched: Watched) {
+pub fn watch_session(session_id: &str, watched: Watched) {
     lock_recover(sessions(), "completion_tests.sessions").insert(
         session_id.to_string(),
         Session {
@@ -77,7 +78,7 @@ pub(crate) fn watch_session(session_id: &str, watched: Watched) {
     );
 }
 
-pub(crate) fn begin_turn(session_id: &str) {
+pub fn begin_turn(session_id: &str) {
     if let Some(session) = lock_recover(sessions(), "completion_tests.sessions").get_mut(session_id)
     {
         session.turn_started = now_iso();
@@ -85,12 +86,12 @@ pub(crate) fn begin_turn(session_id: &str) {
     }
 }
 
-pub(crate) fn forget_session(session_id: &str) {
+pub fn forget_session(session_id: &str) {
     lock_recover(sessions(), "completion_tests.sessions").remove(session_id);
 }
 
 /// `configured`, the user's `[hooks]` table, with the gate as the last `Stop` hook.
-pub(crate) fn with_stop_gate(configured: Option<serde_json::Value>) -> Option<serde_json::Value> {
+pub fn with_stop_gate(configured: Option<serde_json::Value>) -> Option<serde_json::Value> {
     let gate = serde_json::json!({"command": STOP_GATE, "timeoutSecs": HOOK_TIMEOUT_SECS});
     let mut hooks = configured.unwrap_or_else(|| serde_json::json!({}));
     // A table or list of another shape is the user's mistake to hear about, not ours to replace.
@@ -108,7 +109,7 @@ pub(crate) fn with_stop_gate(configured: Option<serde_json::Value>) -> Option<se
 
 /// The gate's answer to one `Stop` event, as the output of a hook program: exit 0 lets the turn
 /// end, 2 sends the text back to the model, 1 ends the turn with the text in the answer.
-pub(crate) async fn answer_stop(event: &[u8]) -> std::process::Output {
+pub async fn answer_stop(event: &[u8]) -> std::process::Output {
     let session_id = serde_json::from_slice::<serde_json::Value>(event)
         .ok()
         .and_then(|event| event["session_id"].as_str().map(str::to_string))
@@ -146,7 +147,7 @@ async fn judge(session_id: &str) -> (u8, String) {
     };
     let session = session_id.to_string();
     let edited = tokio::task::spawn_blocking(move || {
-        let edits = crate::api_run_changes::shared_run_changes_store()
+        let edits = crate::changes::shared_run_changes_store()
             .session_entries_since(&session, &turn_started);
         let edits: BTreeSet<PathBuf> = edits
             .into_iter()

@@ -24,10 +24,7 @@ pub struct SideQuestionCommand {
     pub response: tokio::sync::oneshot::Sender<Result<String, String>>,
 }
 
-pub(crate) fn session_fold_archive_dir(
-    database_path: &str,
-    session_id: &str,
-) -> Result<PathBuf, String> {
+pub fn session_fold_archive_dir(database_path: &str, session_id: &str) -> Result<PathBuf, String> {
     let database = FsPath::new(database_path);
     let parent = database
         .parent()

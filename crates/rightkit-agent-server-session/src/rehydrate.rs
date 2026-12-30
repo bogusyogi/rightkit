@@ -216,7 +216,7 @@ fn apply_rewind_marker(
 /// can be kept for the last point a checkpoint may be taken at.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ResumeTotals {
+pub struct ResumeTotals {
     rows: usize,
     latest_known_cost_usd: f64,
     last_superseding_seq: Option<i64>,
@@ -225,7 +225,7 @@ pub(crate) struct ResumeTotals {
 impl ResumeTotals {
     /// The totals after `count` more rows, the last of them at `last_seq`, each of which settles a
     /// partial reply.
-    pub(crate) fn with_appended(self, count: i64, last_seq: i64) -> Self {
+    pub fn with_appended(self, count: i64, last_seq: i64) -> Self {
         let Ok(count @ 1..) = usize::try_from(count) else {
             return self;
         };
@@ -243,7 +243,7 @@ impl ResumeTotals {
 /// settled exactly as before.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ResumeState {
+pub struct ResumeState {
     totals: ResumeTotals,
     emitted_ids: std::collections::HashSet<String>,
     /// Answered calls the log holds no call fact for.
@@ -277,9 +277,9 @@ struct ResumeStateView<'a> {
 }
 
 /// A usable checkpoint and the seq it was taken at.
-pub(crate) struct ResumePoint {
-    pub(crate) through_seq: i64,
-    pub(crate) state: ResumeState,
+pub struct ResumePoint {
+    pub through_seq: i64,
+    pub state: ResumeState,
 }
 
 impl ResumePoint {
@@ -294,20 +294,20 @@ impl ResumePoint {
 
 /// Names the build and layout of a stored [`ResumeState`]. Another build may fold the same events into
 /// other messages, so its state is not used. Raise the number when the layout or the fold changes.
-pub(crate) fn resume_state_format() -> String {
+pub fn resume_state_format() -> String {
     format!("{}/3", env!("CARGO_PKG_VERSION"))
 }
 
 /// What resume learns from one page-by-page read of a stored log before it
 /// rebuilds anything (audit M12). It holds ids, seqs and the calls still
 /// unsettled, never the rows, so its size does not follow the log's.
-pub(crate) struct ResumeScan {
+pub struct ResumeScan {
     session_id: String,
-    pub(crate) rows: usize,
-    pub(crate) last_seq: Option<i64>,
-    pub(crate) latest_known_cost_usd: f64,
-    pub(crate) last_superseding_seq: Option<i64>,
-    pub(crate) interrupted_effects: crate::api_tool_invocations::InterruptedEffectScan,
+    pub rows: usize,
+    pub last_seq: Option<i64>,
+    pub latest_known_cost_usd: f64,
+    pub last_superseding_seq: Option<i64>,
+    pub interrupted_effects: crate::invocations::InterruptedEffectScan,
     answered_call_ids: std::collections::HashSet<String>,
     undecodable_seqs: Vec<i64>,
     /// Calls and approval requests still without a result.
@@ -318,7 +318,7 @@ pub(crate) struct ResumeScan {
 
 impl ResumeScan {
     /// A scan of the rows after a checkpoint, as if it had read the ones before it too.
-    pub(crate) fn after(session_id: &str, point: &ResumePoint) -> Self {
+    pub fn after(session_id: &str, point: &ResumePoint) -> Self {
         let answered = point.answered_call_ids();
         let totals = point.state.totals;
         Self {
@@ -326,7 +326,7 @@ impl ResumeScan {
             last_seq: Some(point.through_seq),
             latest_known_cost_usd: totals.latest_known_cost_usd,
             last_superseding_seq: totals.last_superseding_seq,
-            interrupted_effects: crate::api_tool_invocations::InterruptedEffectScan::after_settled(
+            interrupted_effects: crate::invocations::InterruptedEffectScan::after_settled(
                 answered.clone(),
             ),
             answered_call_ids: answered,
@@ -334,7 +334,7 @@ impl ResumeScan {
         }
     }
 
-    pub(crate) fn totals(&self) -> ResumeTotals {
+    pub fn totals(&self) -> ResumeTotals {
         ResumeTotals {
             rows: self.rows,
             latest_known_cost_usd: self.latest_known_cost_usd,
@@ -350,15 +350,15 @@ impl ResumeScan {
     }
 
     /// The last seq a checkpoint may be taken at, and the totals there.
-    pub(crate) fn checkpoint_at(&self) -> Option<(i64, ResumeTotals)> {
+    pub fn checkpoint_at(&self) -> Option<(i64, ResumeTotals)> {
         self.checkpoint_at
     }
 
-    pub(crate) fn has_undecodable_rows(&self) -> bool {
+    pub fn has_undecodable_rows(&self) -> bool {
         !self.undecodable_seqs.is_empty()
     }
 
-    pub(crate) fn new(session_id: &str) -> Self {
+    pub fn new(session_id: &str) -> Self {
         Self {
             session_id: session_id.to_string(),
             rows: 0,
@@ -383,7 +383,7 @@ impl ResumeScan {
 
     /// Feed one row (spill stubs already restored), in seq order. Each payload
     /// is decoded once.
-    pub(crate) fn note(&mut self, row: &EventRow) {
+    pub fn note(&mut self, row: &EventRow) {
         self.rows += 1;
         self.last_seq = Some(row.seq);
         if supersedes_partial_reply(&row.kind) {
@@ -437,7 +437,7 @@ impl ResumeScan {
 
     /// Calls that resume settled after the scan count as answered too, as they
     /// would if their recovery results had been read with the log.
-    pub(crate) fn note_settled(&mut self, call_ids: &[String]) {
+    pub fn note_settled(&mut self, call_ids: &[String]) {
         self.answered_call_ids.extend(call_ids.iter().cloned());
     }
 
@@ -448,7 +448,7 @@ impl ResumeScan {
     /// so neither is ever reported. Callers copy the reported rows to quarantine
     /// but keep them in the live log, because a newer build may decode them
     /// (audit M1).
-    pub(crate) fn undecodable_seqs(&self, final_seq: Option<i64>) -> Vec<i64> {
+    pub fn undecodable_seqs(&self, final_seq: Option<i64>) -> Vec<i64> {
         self.undecodable_seqs
             .iter()
             .copied()
@@ -456,7 +456,7 @@ impl ResumeScan {
             .collect()
     }
 
-    pub(crate) fn into_answered_call_ids(self) -> std::collections::HashSet<String> {
+    pub fn into_answered_call_ids(self) -> std::collections::HashSet<String> {
         self.answered_call_ids
     }
 }
@@ -467,7 +467,7 @@ impl ResumeScan {
 /// their inputs are the same as `rehydrate_transcript` and
 /// `rehydrate_engine_context`; a row that does not decode is skipped by both.
 /// `answered_call_ids` comes from a `ResumeScan` of the same log.
-pub(crate) type AcceptedTodoSnapshot = (
+pub type AcceptedTodoSnapshot = (
     String,
     Option<Vec<rightkit_agent_engine_protocol::TaskNode>>,
 );
@@ -477,7 +477,7 @@ enum PendingResumeTodo {
     Ambiguous,
 }
 
-pub(crate) struct ResumeFold<'a> {
+pub struct ResumeFold<'a> {
     context: EngineContextFold<'a>,
     transcript: TranscriptFold,
     task_scope: &'a str,
@@ -486,11 +486,11 @@ pub(crate) struct ResumeFold<'a> {
     // Rebuild only from actual durable start and result facts, never the UI graph.
     pending_todos: std::collections::BTreeMap<String, PendingResumeTodo>,
     latest_accepted_todos: Option<AcceptedTodoSnapshot>,
-    pub(crate) last_seq: Option<i64>,
+    pub last_seq: Option<i64>,
 }
 
 impl<'a> ResumeFold<'a> {
-    pub(crate) fn new(
+    pub fn new(
         answered_call_ids: std::collections::HashSet<String>,
         session_id: &'a str,
         workspace_root: &'a std::path::Path,
@@ -515,7 +515,7 @@ impl<'a> ResumeFold<'a> {
 
     /// A fold that goes on after a checkpoint. `answered_call_ids` comes from
     /// [`ResumeScan::after`] of the same point.
-    pub(crate) fn after(
+    pub fn after(
         answered_call_ids: std::collections::HashSet<String>,
         session_id: &'a str,
         workspace_root: &'a std::path::Path,
@@ -547,7 +547,7 @@ impl<'a> ResumeFold<'a> {
     }
 
     /// The state to store as a checkpoint at the last row pushed, or `None` while a call is open.
-    pub(crate) fn state_json(&self, totals: ResumeTotals) -> Result<Option<String>, String> {
+    pub fn state_json(&self, totals: ResumeTotals) -> Result<Option<String>, String> {
         self.state_json_with(totals, usize::MAX)
     }
 
@@ -596,7 +596,7 @@ impl<'a> ResumeFold<'a> {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) fn push(&mut self, row: EventRow) {
+    pub fn push(&mut self, row: EventRow) {
         self.last_seq = Some(row.seq);
         self.context.note_row(row.seq);
         let Some(event) = decode_row_durable_event(&row) else {
@@ -706,7 +706,7 @@ impl<'a> ResumeFold<'a> {
         }
     }
 
-    pub(crate) fn finish(
+    pub fn finish(
         self,
     ) -> (
         Vec<TranscriptMessage>,
@@ -800,15 +800,19 @@ impl<'a> EngineContextFold<'a> {
                 // content so a resumed session keeps the provider's cached prefix
                 // byte-identical.
                 let told =
-                    crate::api::told_session_state_at(self.session_id, user_seq, &created_at);
-                let reminder =
-                    crate::api::user_turn_reminder_with_state_at(&created_at, &[], told.as_deref());
+                    crate::reminders::told_session_state_at(self.session_id, user_seq, &created_at);
+                let reminder = crate::reminders::user_turn_reminder_with_state_at(
+                    &created_at,
+                    &[],
+                    told.as_deref(),
+                );
                 let wrapped = trust.as_ref().map_or_else(
                     || text.clone(),
                     |trust| trust.boundary_wrapped_content(&text),
                 );
-                let content =
-                    crate::api::decorate_user_payload_with_system_reminder(&wrapped, &reminder);
+                let content = crate::reminders::decorate_user_payload_with_system_reminder(
+                    &wrapped, &reminder,
+                );
                 self.answer_recorded = false;
                 self.messages.push(TranscriptMessage::user_with_attachments(
                     format!("user-{}", seq),
@@ -994,7 +998,7 @@ impl<'a> EngineContextFold<'a> {
 
 /// Apply a persisted fold boundary. Returns false rather than mutating when
 /// either marker is missing or out of order, so corrupt events fail closed.
-pub(crate) fn apply_context_fold(
+pub fn apply_context_fold(
     messages: &mut Vec<TranscriptMessage>,
     start_marker: &str,
     end_marker: &str,

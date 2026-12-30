@@ -24,7 +24,7 @@ pub struct AgentRoster {
 const ROSTER_METRIC_PUBLISH_INTERVAL_MS: u128 = 1_000;
 
 pub(crate) fn now_ms() -> u128 {
-    crate::api::now_millis()
+    rightkit_agent_server_log::now_millis()
 }
 
 impl AgentRoster {

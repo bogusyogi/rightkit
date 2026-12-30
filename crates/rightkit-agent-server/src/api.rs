@@ -230,8 +230,8 @@ pub(crate) use api_session_context::{
     plugin_prompt_context, push_session_artifact, remember_session_context,
     remote_channel_engine_payload, round_limit, seed_told_session_state, session_context_block,
     session_context_of, session_posture_block, session_state_note, session_state_text,
-    told_session_state_at, trust_envelope, user_turn_reminder_with_state_at, SessionPromptParts,
-    ToldSessionState, MAX_INSTINCT_BYTES,
+    trust_envelope, user_turn_reminder_with_state_at, SessionPromptParts, ToldSessionState,
+    MAX_INSTINCT_BYTES,
 };
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,

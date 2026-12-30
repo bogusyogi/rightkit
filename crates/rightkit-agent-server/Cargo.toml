@@ -34,6 +34,8 @@ qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
+rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-workflow = { version = "0.1.0", path = "../rightkit-agent-server-workflow" }
 rightkit-agent-server-client = { version = "0.1.0", path = "../rightkit-agent-server-client" }
 rightkit-agent-server-run = { version = "0.1.0", path = "../rightkit-agent-server-run" }

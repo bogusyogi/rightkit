@@ -9,7 +9,7 @@ const READ_LIMIT: Duration = Duration::from_secs(60);
 const WRITE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// What a reading command prints; git's own words, or why it did not run, as the error.
-pub(crate) fn read(folder: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub fn read(folder: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let options = rightkit_child_process::CaptureOptions::new()
         .stdout_cap(usize::MAX)
         .timeout(READ_LIMIT);
@@ -25,14 +25,14 @@ pub(crate) fn read(folder: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// [`read`] as text, without the line feed at its end.
-pub(crate) fn read_text(folder: &Path, args: &[&str]) -> Result<String, String> {
+pub fn read_text(folder: &Path, args: &[&str]) -> Result<String, String> {
     let text = read(folder, args)?;
     Ok(String::from_utf8_lossy(&text).trim_end().to_owned())
 }
 
 /// Whether `folder` is in a repository with a commit. When git cannot say, a folder with a `.git`
 /// counts as one, so that a repository git fails on is not taken for a plain folder.
-pub(crate) fn has_commit(folder: &Path) -> bool {
+pub fn has_commit(folder: &Path) -> bool {
     let Ok(folder) = folder.canonicalize() else {
         return false;
     };
@@ -45,7 +45,7 @@ pub(crate) fn has_commit(folder: &Path) -> bool {
 }
 
 /// Runs a command that changes the repository around `folder`, with `input` on its standard input.
-pub(crate) fn write(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<(), String> {
+pub fn write(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<(), String> {
     let output = rightkit_sandbox::run_git_write(folder, args, input, WRITE_LIMIT)
         .map_err(|error| error.to_string())?;
     if output.timed_out {

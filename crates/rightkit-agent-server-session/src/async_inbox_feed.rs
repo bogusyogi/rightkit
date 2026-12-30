@@ -9,7 +9,7 @@ use serde_json::json;
 
 /// Queue a relayed session message into `target_session_id`'s inbox. Returns the inbox message
 /// id, or `None` when that session is not live (a retired session never receives late events).
-pub(crate) fn feed_session_message(
+pub fn feed_session_message(
     target_session_id: &str,
     from_session_id: &str,
     channel: &str,

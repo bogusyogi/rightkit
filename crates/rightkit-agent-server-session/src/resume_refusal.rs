@@ -10,15 +10,15 @@ use std::sync::{Mutex, MutexGuard};
 const KEPT: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResumeRefusal {
+pub struct ResumeRefusal {
     /// The stored history failed its integrity check.
-    pub(crate) damaged: bool,
+    pub damaged: bool,
     reason: String,
 }
 
 impl ResumeRefusal {
     /// The machine code of the refusal in an HTTP error body.
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         if self.damaged {
             "session_damaged"
         } else {
@@ -27,7 +27,7 @@ impl ResumeRefusal {
     }
 
     /// What happened, for the person who asked to continue the session.
-    pub(crate) fn message(&self, session_id: &str) -> String {
+    pub fn message(&self, session_id: &str) -> String {
         if self.damaged {
             format!(
                 "the stored session {session_id} is damaged and was not resumed: its history no longer matches the checksums written with it ({}). Nothing was run and the stored history was left as it is; start a new session to go on",
@@ -56,7 +56,7 @@ fn says_damaged(reason: &str) -> bool {
     reason.contains("is damaged: checksum mismatch")
 }
 
-pub(crate) fn note(session_id: &str, reason: impl Into<String>) {
+pub fn note(session_id: &str, reason: impl Into<String>) {
     let reason = reason.into();
     let mut refusals = refusals();
     if refusals.len() >= KEPT {
@@ -72,12 +72,12 @@ pub(crate) fn note(session_id: &str, reason: impl Into<String>) {
 }
 
 /// Forget an earlier refusal: the session is being resumed again.
-pub(crate) fn clear(session_id: &str) {
+pub fn clear(session_id: &str) {
     refusals().remove(session_id);
 }
 
 /// Why the last resume of `session_id` was refused, once.
-pub(crate) fn take(session_id: &str) -> Option<ResumeRefusal> {
+pub fn take(session_id: &str) -> Option<ResumeRefusal> {
     refusals().remove(session_id)
 }
 

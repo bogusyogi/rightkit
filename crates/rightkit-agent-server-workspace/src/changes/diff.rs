@@ -393,11 +393,11 @@ pub(super) fn run_git(workspace_root: &str, args: &[&str]) -> Option<String> {
 pub(super) fn managed_git_output(
     workspace_root: &str,
     args: &[&str],
-) -> Option<crate::api_environments::ManagedProcessOutput> {
+) -> Option<crate::managed::ManagedProcessOutput> {
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
             return tokio::task::block_in_place(|| {
-                handle.block_on(crate::api_environments::run_managed_process_with_timeout(
+                handle.block_on(crate::managed::run_managed_process_with_timeout(
                     "git",
                     args,
                     workspace_root,
@@ -422,7 +422,7 @@ pub(super) fn managed_git_output(
         .enable_all()
         .build()
         .ok()?
-        .block_on(crate::api_environments::run_managed_process_with_timeout(
+        .block_on(crate::managed::run_managed_process_with_timeout(
             "git",
             args,
             workspace_root,
@@ -435,11 +435,11 @@ pub(super) fn managed_git_bounded_diff(
     workspace_root: &str,
     args: &[&str],
     max_stdout_bytes: usize,
-) -> Option<crate::api_environments::BoundedManagedDiffOutput> {
+) -> Option<crate::managed::BoundedManagedDiffOutput> {
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
             return tokio::task::block_in_place(|| {
-                handle.block_on(crate::api_environments::run_managed_process_bounded_diff(
+                handle.block_on(crate::managed::run_managed_process_bounded_diff(
                     "git",
                     args,
                     workspace_root,
@@ -461,7 +461,7 @@ pub(super) fn managed_git_bounded_diff(
         .enable_all()
         .build()
         .ok()?
-        .block_on(crate::api_environments::run_managed_process_bounded_diff(
+        .block_on(crate::managed::run_managed_process_bounded_diff(
             "git",
             args,
             workspace_root,
@@ -1368,149 +1368,18 @@ mod hunk_tests {
     }
 }
 
-// ── Handlers ──────────────────────────────────────────────────────────────────
-
-pub(super) async fn post_capture_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<CaptureSnapshotRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    let run_id = body.run_id.clone();
-    // Capture shells out to git (sandboxed launches) and does synchronous
-    // file IO; keep it off the async runtime workers.
-    let result = tokio::task::spawn_blocking(move || store.record_checked(&run_id, body))
-        .await
-        .unwrap_or_else(|error| Err(format!("capture task failed: {error}")));
-    match result {
-        Ok(response) => (StatusCode::OK, Json(json!(response))),
-        Err(error) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "invalid_run_change_capture", "message": error})),
-        ),
-    }
-}
-
-pub(super) async fn get_inventory_handler(
-    State(state): State<DaemonState>,
-    Query(query): Query<InventoryRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    let run_id = query.run_id.clone();
-    match store.inventory(&run_id, query) {
-        Some(payload) => (StatusCode::OK, Json(json!(payload))),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "run_not_found"})),
-        ),
-    }
-}
-
-pub(super) async fn get_summary_handler(
-    State(state): State<DaemonState>,
-    Query(query): Query<InventoryRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    match store.summary(&query.run_id, &query.workspace_root) {
-        Some(payload) => (StatusCode::OK, Json(json!(payload))),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "run_not_found"})),
-        ),
-    }
-}
-
-pub(super) async fn post_undo_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<UndoRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    let run_id = body.run_id.clone();
-    // Undo reads the live file and hashes it; keep that off the async runtime workers.
-    match tokio::task::spawn_blocking(move || store.undo(&run_id, body)).await {
-        Ok(response) => (StatusCode::OK, Json(json!(response))),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
-        ),
-    }
-}
-
-pub(super) async fn post_proposal_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<ProposalDecisionRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    let response = store.decide_proposal(body);
-    (StatusCode::OK, Json(response))
-}
-
-pub(super) async fn post_hunk_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<HunkDecisionRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    // Applying a hunk reads and hashes the live file; keep that off the async runtime workers.
-    match tokio::task::spawn_blocking(move || store.decide_hunk(body)).await {
-        Ok((status, response)) => (status, Json(json!(response))),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
-        ),
-    }
-}
-
-pub(super) async fn post_revise_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<RevisionUpdateRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    let run_id = body.run_id.clone();
-    // Revision reads the anchored file; keep that off the async runtime workers.
-    match tokio::task::spawn_blocking(move || store.revise(&run_id, body)).await {
-        Ok(response) => (StatusCode::OK, Json(json!(response))),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
-        ),
-    }
-}
-
-pub(super) async fn post_diff_body_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<DiffBodyRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    match store.diff_body_checked(body) {
-        Ok(response) => (StatusCode::OK, Json(json!(response))),
-        Err((status, code, message)) => (status, Json(json!({"error": code, "message": message}))),
-    }
-}
-
-pub(super) async fn post_reset_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<InventoryRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
-    let removed = store.reset(&body.run_id, &body.workspace_root);
-    (StatusCode::OK, Json(json!({"removed": removed})))
-}
-
 /// Process-wide slot for the I1 store. Mirrors the `OnceLock` precedent
 /// in `api_workspace.rs::search_registry`. The integration lead (I2)
 /// attaches a dedicated `Arc<RunChangeStore>` to `DaemonState`; until
 /// then this slot hosts one default store rooted at
 /// `<state root>/run_changes`.
-pub(crate) fn shared_run_changes_store() -> Arc<RunChangeStore> {
+pub fn shared_run_changes_store() -> Arc<RunChangeStore> {
     static STORE: OnceLock<Arc<RunChangeStore>> = OnceLock::new();
     STORE
         .get_or_init(|| {
             RunChangeStore::open(resolve_run_changes_root()).expect("run_changes default dir")
         })
         .clone()
-}
-
-pub(super) fn run_changes_store(_state: &DaemonState) -> Arc<RunChangeStore> {
-    shared_run_changes_store()
 }
 
 /// Resolve the run_changes root with the same state-root rule as the rest of the app: the AppRoot

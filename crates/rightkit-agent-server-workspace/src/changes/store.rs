@@ -401,346 +401,6 @@ pub struct HunkDecisionResponse {
     pub conflict_reason: Option<String>,
 }
 
-// ── Routes ────────────────────────────────────────────────────────────────────
-
-pub fn run_changes_routes() -> Router<DaemonState> {
-    Router::new()
-        .route("/run-changes/capture", post(post_capture_handler))
-        .route("/run-changes/inventory", get(get_inventory_handler))
-        .route("/run-changes/summary", get(get_summary_handler))
-        .route("/run-changes/undo", post(post_undo_handler))
-        .route("/run-changes/proposal", post(post_proposal_handler))
-        .route("/run-changes/hunk", post(post_hunk_handler))
-        .route("/run-changes/revise", post(post_revise_handler))
-        .route("/run-changes/diff-body", post(post_diff_body_handler))
-        // Reset is foreground-only: the integration lead gates / exposes it
-        // through a privileged route after auth checks.
-        .route("/run-changes/reset", post(post_reset_handler))
-}
-
-// ── OpenAPI helpers ───────────────────────────────────────────────────────────
-
-pub(crate) fn run_changes_openapi_components() -> Map<String, Value> {
-    let mut schemas = Map::new();
-    schemas.insert(
-        "ChangeEntry".to_string(),
-        json!({
-            "type": "object",
-            "required": ["mutation_id", "workspace_root", "path", "original_path", "classification", "outcome", "stage", "additions", "deletions", "diff", "truncated", "anchor_status", "anchor_offset", "captured_at", "fingerprint", "size_bytes", "modified_at", "undo", "last_error"],
-            "properties": {
-                "mutation_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "path": {"type": "string"},
-                "original_path": {"type": ["string", "null"]},
-                "classification": {"$ref": "#/components/schemas/ChangeClassification"},
-                "outcome": {"$ref": "#/components/schemas/ChangeOutcome"},
-                "stage": {"$ref": "#/components/schemas/ChangeStage"},
-                "additions": {"type": "integer"},
-                "deletions": {"type": "integer"},
-                "diff": {"type": "string"},
-                "truncated": {"type": "boolean"},
-                "anchor_status": {"$ref": "#/components/schemas/AnchorStatus"},
-                "anchor_offset": {"type": "integer"},
-                "captured_at": {"type": "string"},
-                "fingerprint": {"type": "string"},
-                "size_bytes": {"type": "integer", "format": "int64"},
-                "modified_at": {"type": ["string", "null"]},
-                "undo": {"type": ["object", "null"], "required": ["fingerprint", "body", "note"], "properties": {"fingerprint": {"type": "string"}, "body": {"type": "string"}, "note": {"type": "string"}}},
-                "last_error": {"type": ["string", "null"]},
-                "proposal": {"type": ["object", "null"], "required": ["for_session", "by_session", "by_role", "state", "applied", "source_root", "decided_at"], "properties": {"for_session": {"type": "string"}, "by_session": {"type": "string"}, "by_role": {"type": ["string", "null"]}, "state": {"type": "string", "enum": ["proposed", "kept", "discarded"]}, "applied": {"type": "boolean"}, "source_root": {"type": ["string", "null"]}, "decided_at": {"type": ["string", "null"]}}}
-            }
-        }),
-    );
-    schemas.insert(
-        "ChangeClassification".to_string(),
-        json!({
-            "type": "string",
-            "enum": [
-                "tracked", "untracked", "renamed", "deleted",
-                "binary", "generated", "secret", "too_large",
-                "conflict", "complete", "partial"
-            ]
-        }),
-    );
-    schemas.insert(
-        "ChangeStage".to_string(),
-        json!({"type": "string", "enum": ["unstaged", "staged", "reverted"]}),
-    );
-    schemas.insert(
-        "ChangeOutcome".to_string(),
-        json!({"type": "string", "enum": ["complete", "partial"]}),
-    );
-    schemas.insert(
-        "AnchorStatus".to_string(),
-        json!({"type": "string", "enum": ["live", "stale", "vanished"]}),
-    );
-    schemas.insert(
-        "CommentKind".to_string(),
-        json!({"type": "string", "enum": ["inline", "revision", "suggestion", "question", "resolution"]}),
-    );
-    schemas.insert(
-        "CaptureSnapshotRequest".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root", "entries"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "entries": {"type": "array", "items": {"$ref": "#/components/schemas/ChangeEntry"}},
-                "expected_index_fingerprint": {"type": ["string", "null"]}
-            }
-        }),
-    );
-    schemas.insert(
-        "CaptureSnapshotResponse".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "stored", "truncated", "git"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "stored": {"type": "integer"},
-                "truncated": {"type": "boolean"},
-                "git": {"$ref": "#/components/schemas/GitBaselineSummary"}
-            }
-        }),
-    );
-    schemas.insert(
-        "InventoryRequest".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "path": {"type": ["string", "null"]},
-                "max_diff_bytes": {"type": ["integer", "null"]}
-            }
-        }),
-    );
-    schemas.insert(
-        "RunChangesInventory".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root", "entries", "truncated", "git", "last_capture_at"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "entries": {"type": "array", "items": {"$ref": "#/components/schemas/ChangeEntry"}},
-                "truncated": {"type": "boolean"},
-                "git": {"$ref": "#/components/schemas/GitBaselineSummary"},
-                "last_capture_at": {"type": "string"}
-            }
-        }),
-    );
-    schemas.insert(
-        "RunChangesSummary".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root", "entry_count", "truncated", "counts_by_classification", "first_paths", "last_capture_at"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "entry_count": {"type": "integer"},
-                "truncated": {"type": "boolean"},
-                "counts_by_classification": {"type": "object", "additionalProperties": {"type": "integer"}},
-                "first_paths": {"type": "array", "items": {"type": "string"}},
-                "last_capture_at": {"type": "string"},
-                "git": {"$ref": "#/components/schemas/GitBaselineSummary"}
-            }
-        }),
-    );
-    schemas.insert(
-        "GitBaselineSummary".to_string(),
-        json!({
-            "type": "object",
-            "required": ["present", "head_sha", "branch", "index_fingerprint", "untracked_count"],
-            "properties": {
-                "present": {"type": "boolean"},
-                "head_sha": {"type": ["string", "null"]},
-                "branch": {"type": ["string", "null"]},
-                "index_fingerprint": {"type": ["string", "null"]},
-                "untracked_count": {"type": "integer"}
-            }
-        }),
-    );
-    schemas.insert(
-        "UndoRequest".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root", "mutation_id", "observed_fingerprint"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "mutation_id": {"type": "string"},
-                "observed_fingerprint": {"type": "string"}
-            }
-        }),
-    );
-    schemas.insert(
-        "UndoResponse".to_string(),
-        json!({
-            "type": "object",
-            "required": ["mutation_id", "path", "applied", "new_fingerprint", "conflict_reason"],
-            "properties": {
-                "mutation_id": {"type": "string"},
-                "path": {"type": "string"},
-                "applied": {"type": "boolean"},
-                "new_fingerprint": {"type": "string"},
-                "conflict_reason": {"type": ["string", "null"]}
-            }
-        }),
-    );
-    schemas.insert(
-        "RevisionUpdateRequest".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root", "mutation_id", "path", "anchor_offset", "kind", "body", "author"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "mutation_id": {"type": "string"},
-                "path": {"type": "string"},
-                "anchor_offset": {"type": "integer"},
-                "kind": {"$ref": "#/components/schemas/CommentKind"},
-                "body": {"type": "string"},
-                "author": {"type": "string"}
-            }
-        }),
-    );
-    schemas.insert(
-        "RevisionUpdateResponse".to_string(),
-        json!({
-            "type": "object",
-            "required": ["comment_id", "anchor_status", "stale"],
-            "properties": {
-                "comment_id": {"type": "string"},
-                "anchor_status": {"$ref": "#/components/schemas/AnchorStatus"},
-                "stale": {"type": "boolean"}
-            }
-        }),
-    );
-    schemas.insert(
-        "DiffBodyRequest".to_string(),
-        json!({
-            "type": "object",
-            "required": ["run_id", "workspace_root", "path", "split"],
-            "properties": {
-                "run_id": {"type": "string"},
-                "workspace_root": {"type": "string"},
-                "path": {"type": "string"},
-                "split": {"type": "boolean"},
-                "cursor": {"type": ["string", "null"]},
-                "window": {"type": ["integer", "null"]},
-                "search": {"type": ["string", "null"]}
-            }
-        }),
-    );
-    schemas.insert(
-        "DiffBodyResponse".to_string(),
-        json!({
-            "type": "object",
-            "required": ["path", "rows", "truncated", "next_cursor", "hunk_decisions", "hunks", "search"],
-            "properties": {
-                "path": {"type": "string"},
-                "rows": {"type": "array", "items": {"$ref": "#/components/schemas/DiffRow"}},
-                "truncated": {"type": "boolean"},
-                "next_cursor": {"type": ["string", "null"]},
-                "hunk_decisions": {"type": "array", "items": {"$ref": "#/components/schemas/HunkDecision"}},
-                "hunks": {"type": "array", "items": {"$ref": "#/components/schemas/DiffHunkInfo"}},
-                "search": {"type": ["object", "null"], "required": ["matches", "cursor", "term"], "properties": {"matches": {"type": "integer"}, "cursor": {"type": ["string", "null"]}, "term": {"type": "string"}}}
-            }
-        }),
-    );
-    schemas.insert(
-        "DiffRow".to_string(),
-        json!({
-            "type": "object",
-            "required": ["kind", "text", "old_line", "new_line"],
-            "properties": {
-                "kind": {"type": "string", "enum": ["file", "hunk", "add", "del", "ctx"]},
-                "text": {"type": "string"},
-                "old_line": {"type": ["integer", "null"]},
-                "new_line": {"type": ["integer", "null"]}
-            }
-        }),
-    );
-    schemas.insert(
-        "DiffHunkInfo".to_string(),
-        json!({
-            "type": "object",
-            "required": ["hunk_id", "index", "old_start", "old_lines", "new_start", "new_lines", "additions", "deletions"],
-            "properties": {
-                "hunk_id": {"type": "string"},
-                "index": {"type": "integer"},
-                "old_start": {"type": "integer"},
-                "old_lines": {"type": "integer"},
-                "new_start": {"type": "integer"},
-                "new_lines": {"type": "integer"},
-                "additions": {"type": "integer"},
-                "deletions": {"type": "integer"}
-            }
-        }),
-    );
-    schemas.insert(
-        "HunkDecision".to_string(),
-        json!({
-            "type": "object",
-            "required": ["hunk_id", "file_path", "hunk_index", "anchor_offset", "decision"],
-            "properties": {
-                "hunk_id": {"type": "string"},
-                "file_path": {"type": "string"},
-                "hunk_index": {"type": "integer"},
-                "anchor_offset": {"type": "integer"},
-                "decision": {"type": "string", "enum": ["approve", "reject", "pending"]}
-            }
-        }),
-    );
-    schemas
-}
-
-pub(crate) fn run_changes_openapi_request_schema(method: &str, path: &str) -> Option<Value> {
-    match (method, path) {
-        ("post", "/run-changes/capture") => {
-            Some(json!({"$ref": "#/components/schemas/CaptureSnapshotRequest"}))
-        }
-        ("get", "/run-changes/inventory") | ("get", "/run-changes/summary") => None,
-        ("post", "/run-changes/undo") => Some(json!({"$ref": "#/components/schemas/UndoRequest"})),
-        ("post", "/run-changes/revise") => {
-            Some(json!({"$ref": "#/components/schemas/RevisionUpdateRequest"}))
-        }
-        ("post", "/run-changes/diff-body") => {
-            Some(json!({"$ref": "#/components/schemas/DiffBodyRequest"}))
-        }
-        ("post", "/run-changes/reset") => {
-            Some(json!({"$ref": "#/components/schemas/InventoryRequest"}))
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn run_changes_openapi_response_schema(method: &str, path: &str) -> Option<Value> {
-    match (method, path) {
-        ("post", "/run-changes/capture") => {
-            Some(json!({"$ref": "#/components/schemas/CaptureSnapshotResponse"}))
-        }
-        ("get", "/run-changes/inventory") => {
-            Some(json!({"$ref": "#/components/schemas/RunChangesInventory"}))
-        }
-        ("get", "/run-changes/summary") => {
-            Some(json!({"$ref": "#/components/schemas/RunChangesSummary"}))
-        }
-        ("post", "/run-changes/undo") => Some(json!({"$ref": "#/components/schemas/UndoResponse"})),
-        ("post", "/run-changes/revise") => {
-            Some(json!({"$ref": "#/components/schemas/RevisionUpdateResponse"}))
-        }
-        ("post", "/run-changes/diff-body") => {
-            Some(json!({"$ref": "#/components/schemas/DiffBodyResponse"}))
-        }
-        ("post", "/run-changes/reset") => Some(json!({"type": "object"})),
-        _ => None,
-    }
-}
-
 // ── Durable store ─────────────────────────────────────────────────────────────
 
 /// Persistent inventory keyed by `(run_id, mutation_id)`. The integration
@@ -764,7 +424,7 @@ pub struct RunChangeStore {
 impl RunChangeStore {
     /// Bind exact engine-owned authority. First binding wins for process-wide
     /// routes; later engines adopt this same authority before execution.
-    pub(crate) fn bind_file_service(
+    pub fn bind_file_service(
         &self,
         candidate: Arc<rightkit_agent_coding_tools::FileService>,
     ) -> Arc<rightkit_agent_coding_tools::FileService> {
@@ -790,12 +450,7 @@ pub(super) fn subagent_parents() -> &'static std::sync::Mutex<HashMap<String, Su
 /// Record that `child` is a sub-agent started (directly or through other sub-agents) by
 /// `parent`, which works in `parent_workspace`. A nested sub-agent's changes are offered to
 /// the top-level chat, the one a person reviews.
-pub(crate) fn register_subagent_parent(
-    child: &str,
-    parent: &str,
-    role: &str,
-    parent_workspace: &str,
-) {
+pub fn register_subagent_parent(child: &str, parent: &str, role: &str, parent_workspace: &str) {
     let mut parents = subagent_parents().lock().unwrap_or_else(|e| e.into_inner());
     let (for_session, parent_workspace) = match parents.get(parent) {
         Some(above) => (above.for_session.clone(), above.parent_workspace.clone()),
@@ -1269,7 +924,7 @@ impl RunChangeStore {
     /// Delete every run record captured by `session_id` (runs are named `<session>--<n>`), in
     /// memory and on disk. Returns how many run records were removed. Deleting a session removes
     /// its files (storage rule 35).
-    pub(crate) fn forget_session(&self, session_id: &str) -> usize {
+    pub fn forget_session(&self, session_id: &str) -> usize {
         let mut records = self.known(session_id);
         let doomed: Vec<String> = records
             .keys()
@@ -2031,12 +1686,12 @@ impl RunChangeStore {
 /// Adapter installed on daemon-owned engines. It turns post-effect typed
 /// mutations into durable, filesystem-observed review entries.
 #[derive(Clone)]
-pub(crate) struct DaemonRunChangesSink {
+pub struct DaemonRunChangesSink {
     pub(super) store: Arc<RunChangeStore>,
 }
 
 impl DaemonRunChangesSink {
-    pub(crate) fn shared() -> Self {
+    pub fn shared() -> Self {
         Self {
             store: shared_run_changes_store(),
         }

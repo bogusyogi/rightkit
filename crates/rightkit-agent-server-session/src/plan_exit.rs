@@ -2,10 +2,10 @@
 //! a per-session oneshot until the operator decides. The `resolve-plan` route
 //! leaves Plan mode (into AcceptEdits) before it answers.
 
-use crate::api::lock_recover;
-use crate::api::now_iso;
 use rightkit_agent_engine_core::Conduit;
+use rightkit_agent_engine_protocol::now_iso;
 use rightkit_agent_engine_protocol::ProtocolEvent;
+use rightkit_agent_server_log::lock_recover;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};

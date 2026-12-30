@@ -14,7 +14,7 @@ use rightkit_agent_config::PreGateCheckConfig;
 use rightkit_agent_engine_core::Conduit;
 use rightkit_agent_engine_protocol::ProtocolEvent;
 
-use crate::api::now_iso;
+use rightkit_agent_engine_protocol::now_iso;
 
 /// Map declarative config checks into runnable `CheckSpec`s, dropping blanks.
 pub fn specs_from_config(checks: &[PreGateCheckConfig]) -> Vec<CheckSpec> {

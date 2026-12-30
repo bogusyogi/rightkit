@@ -41,7 +41,7 @@ use rightkit_agents::driver_host::{
     ClaudeAccountLaunch, ClaudeLaunchOptions, NormalizedEvent, NormalizedEventKind,
 };
 use rightkit_terminal_ui::transcript::timeline::{DaemonEvent, ToolStatus};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 

@@ -524,6 +524,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-session",
+      "capability": "agent-server-session",
+      "summary": "Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Transcript reconstruction, reminders and cancellation replay serve live turns and startup recovery. Storage writes share the event authority. The server supplies plugin schemas, live permissions, transport and HTTP routes."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-stores",
       "capability": "agent-server-stores",
       "summary": "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs.",
@@ -571,6 +581,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Durable workers and trigger admission use the same storage and execution contract. The daemon supplies the runtime dispatcher, feature selection and HTTP routes."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-workspace",
+      "capability": "agent-server-workspace",
+      "summary": "Run-scoped change inventory, sandboxed workspace operations, Git and completion checks.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Workspace mutation inventory, undo and completion checks share one store. The daemon owns authorization, live session lookup, HTTP and OpenAPI."
       ]
     },
     {
