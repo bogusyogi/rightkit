@@ -12717,7 +12717,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-views"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "block2",
  "objc2",
@@ -16096,7 +16096,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "block2",
  "image",
