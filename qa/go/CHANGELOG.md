@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: `rightctl`: an order that the app refused lost its code, because `right-ctl qa do` exits with a failure when a step failed. `Refusal` failed on every refusal & a failed step said `with no code`.
 - `journeys`: `result.json` is `rightkit.journeys.go/3`. New: `run_id`, `host` (system version, login session, over SSH), `duration_ms` of each test, and in `session` the `profile`, `restarts`, `phases`, `restore` and `reopen` beside `close`.
 - `journeys`: a program that is stopped or dies keeps the outcomes of the tests that had ended. Before, all of its tests became failed.
 - `rightctl.Suite`: a skipped journey stays skipped, and the session record is written after a failed close too. Add `rightctl.Config.Reopen`.

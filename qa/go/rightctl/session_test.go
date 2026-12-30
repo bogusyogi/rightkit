@@ -31,6 +31,10 @@ func TestMain(m *testing.M) {
 	}
 	if reply := os.Getenv(answer); reply != "" {
 		fmt.Println(reply)
+		// The real right-ctl exits with a failure when a step failed.
+		if strings.Contains(reply, `"ok":false`) {
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	if reply := os.Getenv(failure); reply != "" {
@@ -128,6 +132,17 @@ func TestAWaitThatNeverComesTrueFailsTheJourney(t *testing.T) {
 				t.Fatal(&run.said)
 			}
 		})
+	}
+}
+
+func TestARefusedOrderKeepsTheDoorsCodeAndMessage(t *testing.T) {
+	const reply = `[{"ok":false,"error":{"code":"backend_error","message":"eval: request_not_allowed: no such order"}}]`
+	var accepted bool
+	var refusal, message string
+	var err error
+	play(t, answer, reply, func(s *Session) { accepted, refusal, message, err = s.Refusal("eval", nil) })
+	if err != nil || accepted || refusal != "request_not_allowed" || message != "eval: request_not_allowed: no such order" {
+		t.Fatalf("accepted %t, refusal %q, message %q, error %v", accepted, refusal, message, err)
 	}
 }
 
