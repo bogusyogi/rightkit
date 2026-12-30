@@ -629,6 +629,8 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         {
             let mut state = self.supervision();
             state.latched = None;
+            state.releases = 0;
+            state.probing = false;
             state.restarts.reset_budget();
             state.next_start = None;
             state.permit = None;
@@ -657,6 +659,8 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             Some((Look::Exited(_), _)) => *child = None,
             None => {}
         }
+        // What ran before is gone: its start time says nothing about what answers now.
+        self.supervision().launched = None;
         let _stop_flag = stop_flag;
         if self.signal_event(&show) {
             return true;
@@ -1230,7 +1234,13 @@ mod gives_up_tests {
         );
         ui.supervise();
         wait_for(host, 6, Duration::from_secs(15));
-        // Given up. An update starts it once, and this time it stays up past the window.
+        // Given up, once the sixth exit was seen: only then does a touch count as an update.
+        let end = Instant::now() + Duration::from_secs(10);
+        while ui.next_try().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ui.next_try().is_some(), "it never gave up");
+        // This time it stays up past the window.
         host.lives.store(true, Ordering::SeqCst);
         touch(&program);
         wait_for(host, 7, Duration::from_secs(5));

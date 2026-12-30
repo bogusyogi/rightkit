@@ -317,6 +317,7 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
     }
 
     /// [`ResidentStatus::published`] for this supervisor's status, with the time to the next try.
+    /// Takes the lock [`ResidentHost::status_changed`] is called under: not to be called there.
     pub fn published(&self, executable: &str, name: &str) -> String {
         let status = self.status();
         let words = status.published(executable, name, self.config.max_runs);
