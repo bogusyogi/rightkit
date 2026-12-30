@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use rightkit_circle_list::host::{Host, Setup, MAX_STATEMENT_BYTES};
+use rightkit_circle_list::EndpointStatement;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -61,14 +63,23 @@ struct Issued {
 pub struct Ledger {
     state: State,
     env: Env,
+    /// Owner computers: the circle when one is set, else `OWNERS`.
+    circle: Option<Host>,
     joins: RefCell<HashMap<String, Bucket>>,
 }
 
 impl DurableObject for Ledger {
     fn new(state: State, env: Env) -> Self {
+        let circle = Setup::from_env(&env)
+            .expect("the circle's settings were checked before the object was asked")
+            .map(|setup| {
+                Host::new(setup, env.clone(), &state.storage().sql())
+                    .expect("the circle's storage opens")
+            });
         Ledger {
             state,
             env,
+            circle,
             joins: RefCell::default(),
         }
     }
@@ -77,7 +88,7 @@ impl DurableObject for Ledger {
         self.open()?;
         let path = request.path();
         if let Some(rest) = path.strip_prefix("/internal/") {
-            return self.internal(rest);
+            return self.internal(rest).await;
         }
         let announced = request.headers().get("content-length")?;
         if announced.and_then(|n| n.parse::<usize>().ok()) > Some(auth::MAX_BODY_BYTES) {
@@ -87,11 +98,14 @@ impl DurableObject for Ledger {
         if body.len() > auth::MAX_BODY_BYTES {
             return refused((413, "too large"));
         }
+        if path == "/circle" {
+            return self.statement(&body).await;
+        }
         let device = match signed_by(&request, &body)? {
             Ok(device) => device,
             Err(no) => return refused(no),
         };
-        if !self.is_owner(&device)? {
+        if !self.is_owner(&device).await? {
             return refused((403, "not an owner device"));
         }
         match (request.method(), path.as_str()) {
@@ -120,8 +134,31 @@ impl Ledger {
         Ok(())
     }
 
-    fn is_owner(&self, id: &str) -> Result<bool> {
-        Ok(auth::owners(&self.env.var("OWNERS")?.to_string()).contains(id))
+    async fn is_owner(&self, id: &str) -> Result<bool> {
+        match &self.circle {
+            Some(circle) => circle.admits(&self.state.storage().sql(), id, now()).await,
+            None => Ok(auth::owners(&self.env.var("OWNERS")?.to_string()).contains(id)),
+        }
+    }
+
+    /// A device's statement of its endpoint. The signature is the authorization.
+    async fn statement(&self, body: &[u8]) -> Result<Response> {
+        let Some(circle) = &self.circle else {
+            return refused((404, "no circle is set"));
+        };
+        if body.len() > MAX_STATEMENT_BYTES {
+            return refused((413, "too large"));
+        }
+        let Ok(statement) = serde_json::from_slice::<EndpointStatement>(body) else {
+            return refused((400, "not a statement"));
+        };
+        match circle
+            .bind(&self.state.storage().sql(), &statement, now())
+            .await?
+        {
+            Ok(()) => Response::from_json(&json!({ "applied": 1 })),
+            Err(why) => Response::error(why.to_string(), 403),
+        }
     }
 
     fn grant(&self, computer: &str, phone: &str) -> Result<Option<Grant>> {
@@ -134,15 +171,20 @@ impl Ledger {
         Ok(rows.first().copied())
     }
 
-    /// `join/<computer>/<device>` and `granted/<computer>/<device>`, asked by the rooms only.
-    fn internal(&self, path: &str) -> Result<Response> {
+    /// `join/<computer>/<device>`, `granted/<computer>/<device>` and `owner/<computer>/<computer>`,
+    /// asked by the Worker and its rooms only.
+    async fn internal(&self, path: &str) -> Result<Response> {
         let mut parts = path.split('/');
         let (Some(what), Some(computer), Some(id)) = (parts.next(), parts.next(), parts.next())
         else {
             return refused((404, "not found"));
         };
         let time = now();
-        let allowed = self.is_owner(computer)?
+        let owner = self.is_owner(computer).await?;
+        if !owner && self.circle.is_some() {
+            self.revoke_all(computer).await?;
+        }
+        let allowed = owner
             && (id == computer
                 || self
                     .grant(computer, id)?
@@ -161,6 +203,20 @@ impl Ledger {
             return refused((429, "rate_limited"));
         }
         Response::empty()
+    }
+
+    /// Ends the relay credentials a computer that is no longer an owner's still holds.
+    async fn revoke_all(&self, computer: &str) -> Result<()> {
+        let live: Vec<Session> = self
+            .run(
+                "SELECT * FROM session WHERE computer = ? AND state != ? AND expires > ?",
+                vec![computer.into(), turn::CLOSED.into(), now().into()],
+            )?
+            .to_array()?;
+        for session in live {
+            self.revoke(&session.id).await?;
+        }
+        Ok(())
     }
 
     async fn access(&self, computer: &str, body: &[u8]) -> Result<Response> {

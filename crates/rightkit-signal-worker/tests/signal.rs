@@ -218,3 +218,19 @@ fn turn_is_for_owner_computers_and_says_when_it_is_not_set_up() {
         (503, "turn_not_configured".into())
     );
 }
+
+#[test]
+fn a_deployment_with_only_owners_says_it_has_not_moved() {
+    let signal = signal();
+    let health = ureq::get(format!("http://{}/health", signal.host))
+        .config()
+        .timeout_global(Some(WAIT))
+        .build()
+        .call()
+        .unwrap()
+        .body_mut()
+        .read_to_string()
+        .unwrap();
+    assert!(health.contains(r#""admission":"owners""#), "{health}");
+    assert!(health.contains(r#""moved":false"#), "{health}");
+}

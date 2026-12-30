@@ -1,0 +1,26 @@
+# The signaling Worker with a circle, for the tests only: a local D1 carrying the sync Worker's own tables.
+name = "signal-worker-circle"
+main = "../build/index.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Ledger"]
+
+[[d1_databases]]
+binding = "CIRCLE_DB"
+database_name = "circle-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../rightkit-vault-sync-worker/migrations"
+
+[vars]
+OWNERS = ""
+MONTHLY_GB = "50"

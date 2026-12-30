@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use rightkit_circle_list::host::Setup;
 use serde::{Deserialize, Serialize};
 use worker::{
     durable_object, DurableObject, Env, Error, Request, Response, ResponseBuilder, Result,
@@ -16,6 +17,8 @@ use crate::{auth, now};
 const OPEN: u16 = 1;
 const CLOSE_NORMAL: u16 = 1000;
 const CLOSE_POLICY: u16 = 1008;
+/// How often an open session is checked against the circle again.
+const CHECK_MS: u64 = 60_000;
 
 /// What the runtime keeps with a connection while the object sleeps.
 #[derive(Serialize, Deserialize)]
@@ -125,6 +128,9 @@ impl DurableObject for Room {
         if !is_computer {
             self.deliver(&pair.server)?;
         }
+        if self.circled() {
+            self.wake(CHECK_MS).await?;
+        }
         Ok(ResponseBuilder::new()
             .with_status(101)
             .with_websocket(pair.client)
@@ -132,13 +138,21 @@ impl DurableObject for Room {
     }
 
     async fn alarm(&self) -> Result<Response> {
+        let circled = self.circled();
+        if circled && self.recheck().await? {
+            return Response::empty();
+        }
         self.open()?;
         self.expire()?;
         let rows: Vec<Waiting> = self.waiting()?;
-        if self.state.get_websockets().is_empty() && rows.first().is_none_or(|row| row.count == 0) {
+        let open = !self.state.get_websockets().is_empty();
+        let waiting = rows.first().is_some_and(|row| row.count > 0);
+        if !open && !waiting {
             self.state.storage().delete_all().await?;
-        } else if rows.first().is_some_and(|row| row.count > 0) {
-            self.wake().await?;
+        } else if waiting {
+            self.wake(queue::TTL_MS as u64).await?;
+        } else if circled {
+            self.wake(CHECK_MS).await?;
         }
         Response::empty()
     }
@@ -287,7 +301,7 @@ impl Room {
                     hex::encode(envelope).into(),
                 ],
             )?;
-            self.wake().await?;
+            self.wake(queue::TTL_MS as u64).await?;
         }
         Ok(fits)
     }
@@ -305,12 +319,33 @@ impl Room {
         Ok(())
     }
 
-    async fn wake(&self) -> Result<()> {
+    fn circled(&self) -> bool {
+        matches!(Setup::from_env(&self.env), Ok(Some(_)))
+    }
+
+    /// Ends what the circle no longer allows; `true` when the whole session ended.
+    async fn recheck(&self) -> Result<bool> {
+        for socket in self.state.get_websockets().into_iter().filter(is_open) {
+            let Some(seat) = seat(&socket) else {
+                continue;
+            };
+            if !self.granted(&seat.computer, &seat.id).await? {
+                if seat.is_computer() {
+                    self.end().await?;
+                    return Ok(true);
+                }
+                close(&socket, CLOSE_POLICY, "not_granted");
+            }
+        }
+        Ok(false)
+    }
+
+    /// Sets the alarm no later than `after` ms from now.
+    async fn wake(&self, after: u64) -> Result<()> {
         let storage = self.state.storage();
-        if storage.get_alarm().await?.is_none() {
-            storage
-                .set_alarm(Duration::from_millis(queue::TTL_MS as u64))
-                .await?;
+        let at = now() + after as i64;
+        if storage.get_alarm().await?.is_none_or(|set| set > at) {
+            storage.set_alarm(Duration::from_millis(after)).await?;
         }
         Ok(())
     }

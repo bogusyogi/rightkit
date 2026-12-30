@@ -17,3 +17,11 @@ new_sqlite_classes = ["Room", "Ledger"]
 [vars]
 OWNERS = ""
 MONTHLY_GB = "50"
+
+# To admit by the owner's signed device list instead of OWNERS, add CIRCLE_ROOT (the account's first device),
+# CIRCLE_ACCOUNT and CIRCLE_APP (under [vars] or with --var), and bind the sync Worker's D1 database:
+#
+# [[d1_databases]]
+# binding = "CIRCLE_DB"
+# database_name = "REPLACE_WITH_SYNC_D1_DATABASE_NAME"
+# database_id = "REPLACE_WITH_SYNC_D1_DATABASE_ID"

@@ -1,0 +1,224 @@
+//! The built Worker with a circle: an owner computer is one on the signed roster.
+
+use std::io::{BufRead, BufReader, Lines, Write};
+use std::net::TcpStream;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ed25519_dalek::{Signer, SigningKey};
+use rightkit_circle_list::EndpointStatement;
+use rightkit_vault_sync::{Action, DeviceKeys, RosterEntry};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::{Message, WebSocket};
+
+#[path = "../../rightkit-circle-list/tests/support/roster.rs"]
+mod support;
+use support::{append, owner, Owner, ACCOUNT, APP};
+
+const WAIT: Duration = Duration::from_secs(5);
+/// Past the rooms' once-a-minute check.
+const CHECK_WAIT: Duration = Duration::from_secs(90);
+const SESSION: &str = "0123456789abcdef0123456789abcdef";
+
+/// A computer's signaling identity, which is its iroh endpoint.
+struct Computer(SigningKey);
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+impl Computer {
+    fn new() -> Computer {
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).unwrap();
+        Computer(SigningKey::from_bytes(&seed))
+    }
+
+    fn id(&self) -> String {
+        hex::encode(self.0.verifying_key().to_bytes())
+    }
+
+    fn headers(
+        &self,
+        host: &str,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> [(&'static str, String); 3] {
+        let at = now();
+        let message = format!(
+            "rightkit-signal-v1\n{host}\n{method}\n{path}\n{at}\n{}",
+            hex::encode(Sha256::digest(body))
+        );
+        [
+            ("x-signal-key", self.id()),
+            ("x-signal-at", at.to_string()),
+            (
+                "x-signal-signature",
+                hex::encode(self.0.sign(message.as_bytes()).to_bytes()),
+            ),
+        ]
+    }
+}
+
+struct Server {
+    child: Child,
+    orders: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    host: String,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn said(lines: &mut Lines<BufReader<ChildStdout>>, words: &str) -> String {
+    lines
+        .map_while(Result::ok)
+        .inspect(|line| println!("{line}"))
+        .find_map(|line| Some(line.split_once(words)?.1.to_owned()))
+        .unwrap_or_else(|| panic!("the server says {words}"))
+}
+
+impl Server {
+    fn start(owner: &Owner, owners: &str) -> Server {
+        let vars = json!({
+            "OWNERS": owners,
+            "MONTHLY_GB": "50",
+            "CIRCLE_ROOT": owner.first.id().as_str(),
+            "CIRCLE_ACCOUNT": ACCOUNT,
+            "CIRCLE_APP": APP,
+        })
+        .to_string();
+        let mut child = Command::new("node")
+            .args(["tests/serve-circle.mjs", &vars])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("node starts");
+        let orders = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready = said(&mut lines, "Ready on http://");
+        let mut server = Server {
+            child,
+            orders,
+            lines,
+            host: ready.trim().trim_end_matches('/').to_owned(),
+        };
+        server.list(&owner.list);
+        server
+    }
+
+    fn list(&mut self, entries: &[RosterEntry]) {
+        let line = serde_json::to_string(entries).unwrap() + "\n";
+        self.orders.write_all(line.as_bytes()).unwrap();
+        said(&mut self.lines, "Listed");
+    }
+
+    fn send(&self, path: &str, headers: &[(&'static str, String)], body: &str) -> (u16, String) {
+        let mut request = ureq::post(format!("http://{}{path}", self.host))
+            .config()
+            .http_status_as_error(false)
+            .timeout_global(Some(WAIT))
+            .build()
+            .header("host", &self.host);
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        let mut response = request.send(body).unwrap();
+        let status = response.status().as_u16();
+        (status, response.body_mut().read_to_string().unwrap())
+    }
+
+    fn health(&self) -> String {
+        ureq::get(format!("http://{}/health", self.host))
+            .config()
+            .timeout_global(Some(WAIT))
+            .build()
+            .call()
+            .unwrap()
+            .body_mut()
+            .read_to_string()
+            .unwrap()
+    }
+
+    fn bind(&self, device: &DeviceKeys, computer: &Computer, number: u64) -> (u16, String) {
+        let endpoint = computer.0.verifying_key().to_bytes();
+        let statement = EndpointStatement::sign(ACCOUNT, device, &endpoint, number);
+        self.send("/circle", &[], &serde_json::to_string(&statement).unwrap())
+    }
+
+    /// The computer's side of a session, or the status that refused it.
+    fn room(&self, computer: &Computer) -> Result<WebSocket<TcpStream>, u16> {
+        let path = format!("/rooms/{}/{SESSION}", computer.id());
+        let mut request = format!("ws://{}{path}", self.host)
+            .into_client_request()
+            .unwrap();
+        for (name, value) in computer.headers(&self.host, "GET", &path, b"") {
+            request.headers_mut().insert(name, value.parse().unwrap());
+        }
+        let stream = TcpStream::connect(&self.host).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        match tungstenite::client(request, stream) {
+            Ok((socket, _)) => Ok(socket),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                Err(response.status().as_u16())
+            }
+            Err(other) => panic!("{other}"),
+        }
+    }
+
+    fn grant(&self, computer: &Computer) -> u16 {
+        let body = json!([{ "id": Computer::new().id(), "at": now(), "until": null,
+            "allowed": true, "turn": false }])
+        .to_string();
+        let headers = computer.headers(&self.host, "POST", "/access", body.as_bytes());
+        self.send("/access", &headers, &body).0
+    }
+}
+
+#[test]
+fn a_computer_on_the_list_is_an_owner_and_owners_no_longer_count() {
+    let owner = owner();
+    let (named, unnamed, old) = (Computer::new(), Computer::new(), Computer::new());
+    let server = Server::start(&owner, &old.id());
+    assert_eq!(server.bind(&owner.second, &named, 1).0, 200);
+    assert_eq!(server.grant(&named), 200);
+    assert!(server.room(&named).is_ok());
+    assert_eq!(server.grant(&unnamed), 403);
+    assert_eq!(server.grant(&old), 403, "OWNERS no longer counts");
+    assert!(server.room(&old).is_err());
+    let health = server.health();
+    assert!(health.contains(r#""admission":"circle""#), "{health}");
+    assert_eq!(server.bind(&support::keys(), &unnamed, 1).0, 403);
+}
+
+#[test]
+fn a_removed_computer_loses_its_open_session() {
+    let mut owner = owner();
+    let computer = Computer::new();
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    let mut socket = server.room(&computer).expect("the session opens");
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    socket.get_ref().set_read_timeout(Some(CHECK_WAIT)).unwrap();
+    loop {
+        match socket.read().expect("the Worker closes the session") {
+            Message::Close(_) => break,
+            _ => continue,
+        }
+    }
+    assert_eq!(server.room(&computer).err(), Some(403));
+}
