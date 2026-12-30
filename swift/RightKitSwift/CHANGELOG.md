@@ -1,5 +1,11 @@
 # RightKitSwift changelog
 
+## 0.21.1 - 2026-12-30
+
+- `VaultItemsModel` reads and writes the vault off the main actor, one request at a time. A request still waiting when the vault locks is not run.
+- A one-time code is verified with its own words, `VaultCopyReasons.oneTimeCode`, not those for a password.
+- `VaultImportPreview` and `VaultImportResult` carry `notes`: what the export holds that was left out.
+
 ## 0.21.0 - 2026-12-30
 
 - Breaking (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): vault provider ABI 9 (`rightkit-vault-provider-ffi` 0.5.0). `VaultCopyItemLibrary` requires `vaultItems(path:key:requestJSON:)`. New `VaultItemsModel`: every item kind, edit, trash, restore, delete, import, password strength and check-up.

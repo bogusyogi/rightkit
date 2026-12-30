@@ -1470,6 +1470,14 @@
       "sha256": "57cb03cfc977a8621a44bb8fe779e36b0c8fe2c5a9b8519dbdeb4ba073fa5503",
       "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 0.20.0..ad462ce155: PASS, nothing blocking. After it only VERSION, the README pin, the changelog date and the removal of a stray inner Package.resolved. Open, not blocking: VaultItemsModel calls the library on the main actor, so a slow vault copy can stop the screen for a moment (inferred); no test locks or overlaps loads; the clipboard is not part of this change and was not judged. The reviewer compiled nothing: right-publish swift publish builds and tests the commit. The Rust side had its own review on pull request 3807.",
       "reviewRef": "agent-review:oracle-rks-0.21.0-ad462ce155-PASS-2026-12-30"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.21.1",
+      "sha256": "b071fa0e6177baf0f2a8157f0a4fd4de09755554840f619c077f8389c47f1e7b",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 2772337199..09d32e4bcf: PASS, nothing blocking. Open, not blocking: a request that waits its turn holds what the person typed as ordinary Swift text until it has run; testALockDuringAWrite orders its steps by yielding twenty times and could fail without cause on a busy computer; import notes can name keys and groups of the file, never values. The reviewer compiled nothing: right-publish swift publish builds and tests the commit. Pull request 3816 had its own review.",
+      "reviewRef": "agent-review:oracle-rks-0.21.1-09d32e4bcf-PASS-2026-12-30"
     }
   ]
 }
