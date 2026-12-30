@@ -84,3 +84,45 @@ The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through 
 ## Not yet proven on a real Cloudflare account
 
 The OAuth scope names, the revoke endpoint, Worker-to-Worker claim over `workers.dev`, and Cloudflare as a level-1 sign-in (not offered).
+
+## On a server
+
+`cargo build --release -p rightkit-account-service --no-default-features --features server` gives one program with SQLite built in. It listens on this machine only, behind the site's web server, which sends it `/api/account/` and nothing else. One program serves one app: Ward and Prana each run their own, with their own `DATA_DIR`.
+
+| Setting | |
+|---|---|
+| `APP_PROFILE` | `ward` or `prana` |
+| `LISTEN` | default `127.0.0.1:8790`. Use a private address when the web server runs in a container; never a public one |
+| `DATA_DIR` | the accounts, `ticket.key` and which app they are for; made private to the user. See Backup |
+| `BUNDLE_DIR` | the packaged vault Worker and its `manifest.json`, as for `BUNDLE` above |
+| `CLIENT_IP_HEADER` | required: the header the web server sets to the caller's address. A request without exactly one address in it is refused; the request limits rest on it |
+| `WEB_ORIGIN`, `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE` | as for the Worker host |
+
+No setting is a secret. `GET /healthz` answers `{"ok":true}`; do not publish it. The program logs no request, address, cookie or token.
+
+**The web server.** Only it may reach `LISTEN`: whoever else can may choose the address the limits count, so close the port to every other program and network. Pass the path on unchanged. Behind Cloudflare the caller's address is in `CF-Connecting-IP`, and is true only from Cloudflare's own addresses; nginx's `$remote_addr` would be Cloudflare's, and strangers would share one limit.
+
+```nginx
+# http:
+limit_conn_zone $binary_remote_addr zone=account:1m;
+
+# server, with `set_real_ip_from` for each of Cloudflare's ranges:
+real_ip_header CF-Connecting-IP;
+client_header_timeout 10s;
+
+location /api/account/ {
+    # LISTEN. With nginx in a container: the host's address on that container's network, not 127.0.0.1.
+    proxy_pass http://127.0.0.1:8790;
+    proxy_set_header X-Real-IP $remote_addr;   # CLIENT_IP_HEADER=X-Real-IP
+    client_max_body_size 40k;
+    client_body_timeout 10s;
+    proxy_read_timeout 300s;
+    limit_conn account 20;
+}
+```
+
+The program has no limit on idle connections of its own; the web server's stand in for it.
+
+**The user and the service.** Run it as a user of its own without a login, which owns `DATA_DIR` and nothing else. `DATA_DIR` needs a file system with hard links, as Linux's own are. Restart it when it ends. Give it five minutes to stop (`TimeoutStopSec=300`): a set-up under way finishes and gives its Cloudflare permission back, even when its caller has left. Killed before that, the permission stays until the person removes it in the Cloudflare dashboard.
+
+**Backup.** Back up `app` and `ticket.key` once and the accounts often, to a private place. Copying `accounts.sqlite` while the program runs loses the newest accounts; use `sqlite3 accounts.sqlite ".backup copy.sqlite"`, or stop the program first. To restore, stop it, put `app`, `ticket.key` and the copy, named `accounts.sqlite`, back together, owned by the service's user, remove `accounts.sqlite-wal` and `-shm`, and start. Without the right key every vault has to be upgraded before it takes a ticket again, so the program does not start when the key is missing beside accounts.

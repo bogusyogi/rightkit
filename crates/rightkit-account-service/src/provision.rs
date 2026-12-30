@@ -42,6 +42,63 @@ pub trait BundleSource {
     async fn load(&self) -> Result<WorkerBundle>;
 }
 
+/// `manifest.json` of the packaged vault Worker: the files a host keeps beside it.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+pub(crate) struct Manifest {
+    main_module: String,
+    compatibility_date: String,
+    #[serde(default)]
+    compatibility_flags: Vec<String>,
+    pub files: Vec<ManifestFile>,
+}
+
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+pub(crate) struct ManifestFile {
+    pub path: String,
+    content_type: String,
+    sha256: String,
+}
+
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+impl Manifest {
+    pub fn read(json: &[u8]) -> Result<Self> {
+        serde_json::from_slice(json).map_err(|_| Error::storage())
+    }
+
+    /// The bundle, given what each of [`Self::files`] holds, in order. The set-up checks the hashes.
+    pub fn bundle(self, contents: Vec<Vec<u8>>) -> WorkerBundle {
+        WorkerBundle {
+            main_module: self.main_module,
+            compatibility_date: self.compatibility_date,
+            compatibility_flags: self.compatibility_flags,
+            parts: self
+                .files
+                .into_iter()
+                .zip(contents)
+                .map(
+                    |(file, content)| rightkit_cloudflare_setup::WorkerModulePart {
+                        content,
+                        name: file.path,
+                        content_type: file.content_type,
+                        sha256: file.sha256,
+                    },
+                )
+                .collect(),
+        }
+    }
+}
+
 /// `rightkit-cloudflare-setup`, making its calls through the host's [`Outbound`].
 pub struct CloudflareSetupProvisioner<O, B> {
     pub outbound: O,
