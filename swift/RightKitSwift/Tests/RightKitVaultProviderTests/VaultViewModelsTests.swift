@@ -1389,7 +1389,6 @@ final class VaultViewModelsTests: XCTestCase {
         }
     }
 
-    @MainActor
     /// Settings of one test alone: a phone set up in another test must not count as set up here.
     private func ownDefaults() throws -> UserDefaults {
         let name = "rightkit.test.phone.\(UUID().uuidString)"
@@ -1398,6 +1397,7 @@ final class VaultViewModelsTests: XCTestCase {
         return defaults
     }
 
+    @MainActor
     private func makePhoneAccount(_ library: FakePhoneVaultLibrary) throws
         -> (VaultPhoneAccount, InMemoryDeviceKeyStore) {
         let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
