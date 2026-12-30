@@ -66,6 +66,13 @@ public final class VaultSessionLockController {
         now: @escaping @Sendable () -> Date = { Date() },
         mustLock: (@Sendable (Date, Date, Date?) -> Bool)? = nil
     ) {
+        // Decided before the first property is set: written as `hasCopy && rootKeys.exists()` after them, Swift 6.4.4 makes
+        // a release build it then refuses itself.
+        var paired = false
+        if let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) {
+            paired = rootKeys.exists()
+        }
+        self.phase = paired ? .locked : .unpaired
         self.mustLock = mustLock
         self.vaultURL = vaultURL
         self.rootKeys = rootKeys
@@ -75,8 +82,6 @@ public final class VaultSessionLockController {
         self.backgroundGraceSeconds = backgroundGraceSeconds
         self.inactivityTimeoutSeconds = inactivityTimeoutSeconds
         self.now = now
-        let hasCopy = vaultURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-        self.phase = (hasCopy && rootKeys.exists()) ? .locked : .unpaired
     }
 
     public var isUnlocked: Bool {
