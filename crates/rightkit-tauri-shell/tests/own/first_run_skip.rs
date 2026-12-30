@@ -85,12 +85,20 @@ fn journey(app: &AppHandle<Wry>) {
             app.get_webview_window("late")
         })
         .expect("the window opens");
-    let (tx, rx) = mpsc::channel();
-    late.eval_with_callback("6 * 7", move |answer| {
-        let _ = tx.send(answer);
-    })
-    .expect("ask the page");
-    assert_eq!(rx.recv_timeout(DEADLINE).as_deref(), Ok("42"));
+    // Asked again until it answers: on macOS a page that is still loading drops the question.
+    let answer = rightkit_wait::named("the late window's answer").poll_until(
+        Instant::now() + DEADLINE,
+        Duration::from_millis(50),
+        || {
+            let (tx, rx) = mpsc::channel();
+            late.eval_with_callback("6 * 7", move |answer| {
+                let _ = tx.send(answer);
+            })
+            .expect("ask the page");
+            rx.recv_timeout(Duration::from_secs(5)).ok()
+        },
+    );
+    assert_eq!(answer.as_deref(), Some("42"));
     assert!(on_main(app, |_| true), "the event loop goes on");
 }
 
