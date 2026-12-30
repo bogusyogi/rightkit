@@ -125,8 +125,19 @@ struct Proxy {
     open: Arc<Mutex<Vec<TcpStream>>>,
 }
 
-fn pump(mut from: TcpStream, mut to: TcpStream) {
+/// `slowly` holds back every piece a little, so that a large file is under way for seconds however fast the computer
+/// is. Progress is reported by time: over a full-speed loopback a file can be there before its first report.
+fn pump(mut from: TcpStream, mut to: TcpStream, slowly: bool) {
     std::thread::spawn(move || {
+        if slowly {
+            let mut piece = vec![0; 64 * 1024];
+            while let Ok(read @ 1..) = from.read(&mut piece) {
+                std::thread::sleep(Duration::from_millis(2));
+                if to.write_all(&piece[..read]).is_err() {
+                    break;
+                }
+            }
+        }
         let _ = io::copy(&mut from, &mut to);
         let _ = to.shutdown(Shutdown::Write);
         let _ = to.flush();
@@ -134,7 +145,7 @@ fn pump(mut from: TcpStream, mut to: TcpStream) {
 }
 
 impl Proxy {
-    fn to(target: u16) -> Proxy {
+    fn to(target: u16, slowly: bool) -> Proxy {
         let listener = TcpListener::bind("127.0.0.1:0").expect("proxy");
         let port = listener.local_addr().expect("address").port();
         let open: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
@@ -151,8 +162,9 @@ impl Proxy {
                 pump(
                     client.try_clone().expect("clone"),
                     server.try_clone().expect("clone"),
+                    slowly,
                 );
-                pump(server, client);
+                pump(server, client, false);
             }
         });
         Proxy { port, open }
@@ -866,7 +878,11 @@ impl World {
             .expect("B starts"),
         );
         let _ = b_slot.set(b_lan.clone());
-        let proxy = Proxy::to(b_lan.bound_port());
+        let slowly = matches!(
+            setup.owner,
+            Owner::ConnectionBreaksMidFile | Owner::LooksAtTheFolder
+        );
+        let proxy = Proxy::to(b_lan.bound_port(), slowly);
         let _ = proxy_slot.set(proxy.clone());
 
         // A's router and local-network service. A starts last: its identity is the one presented.
