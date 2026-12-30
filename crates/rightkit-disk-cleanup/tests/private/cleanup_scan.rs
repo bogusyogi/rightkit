@@ -127,7 +127,8 @@ fn the_intent_is_on_disk_before_the_item_moves() {
     );
 }
 
-/// Undo puts back the item that was moved, never whatever now has its place in the Trash.
+/// Undo puts back the item that was moved, never whatever now has its place in the Trash. Windows has no `.Trash`.
+#[cfg(unix)]
 #[test]
 fn undo_leaves_a_different_item_at_the_trash_location() {
     let home = temporary().join(format!("rk-undo-identity-{}", std::process::id()));
