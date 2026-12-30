@@ -1265,15 +1265,18 @@ impl Vault {
         (self.file.kdf, &self.file.salt)
     }
 
-    /// The id of every head revision of every item that is not a delete, trashed items included. Decrypts nothing, so
-    /// it works locked.
-    pub fn live_head_ids(&self) -> Vec<String> {
+    /// Every head revision of every item, trashed and deleted ones included, as (collection, item, revision, whether
+    /// it is a delete). Decrypts nothing, so it works locked.
+    pub fn head_marks(&self) -> Vec<(String, String, String, bool)> {
         self.file
             .items
             .iter()
-            .flat_map(heads_of)
-            .filter(|revision| !revision.tombstone)
-            .map(|revision| revision.id.clone())
+            .flat_map(|item| {
+                heads_of(item).into_iter().map(|r| {
+                    let collection = r.collection.clone();
+                    (collection, item.id.clone(), r.id.clone(), r.tombstone)
+                })
+            })
             .collect()
     }
 

@@ -34,7 +34,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -563,6 +563,8 @@ pub struct SyncHost {
     moving: Mutex<()>,
     /// The vault is leaving: no sync run starts.
     leaving: AtomicBool,
+    /// Run once a move aside has taken the vault file.
+    gone: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl SyncHost {
@@ -611,12 +613,18 @@ impl SyncHost {
             backing_up: AtomicBool::new(false),
             moving: Mutex::new(()),
             leaving: AtomicBool::new(false),
+            gone: OnceLock::new(),
         });
         // A move aside that a crash cut short. It is tried again before anything that would make a vault here.
         if aside::finish_pending(&host).is_err() {
             (host.notice)("moving the old vault aside could not be finished");
         }
         host
+    }
+
+    /// What else holds a copy of the vault is told before `vault.sync.set_aside` answers. The first one given stays.
+    pub fn on_vault_gone(&self, gone: Arc<dyn Fn() + Send + Sync>) {
+        self.gone.get_or_init(|| gone);
     }
 
     /// Marker written before cross-store mutations during join or restore, and removed once

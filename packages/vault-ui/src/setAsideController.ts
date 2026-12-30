@@ -57,5 +57,5 @@ export function createSetAside({ vault, onChanged }: SetAsideSources) {
 
 /** `createSetAside` for a React view. Keep it above the lock screen, which goes away with the vault. */
 export function useSetAside(sources: SetAsideSources) {
-  return useController(() => createSetAside(sources));
+  return useController<SetAsideState, ReturnType<typeof createSetAside>>(() => createSetAside(sources));
 }

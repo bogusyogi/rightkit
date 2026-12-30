@@ -1200,6 +1200,7 @@ fn leave_sync(host: &SyncHost) -> JobResult<Option<PathBuf>> {
         None
     };
     super::travel::remove(&host.vault_path.with_extension("rkpv.files")).map_err(failed)?;
+    super::travel::remove(&super::files::stored_path(&host.vault_path)).map_err(failed)?;
     super::travel::clear_marker(host)?;
     host.store
         .delete(super::DEVICE_KEY_ACCOUNT)

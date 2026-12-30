@@ -2,7 +2,7 @@
 
 ## 0.8.2
 
-- The window's methods include `vault.sync.set_aside` (`rightkit-vault-sync` 0.3.7): the vault of a removed device or a restored backup is moved aside, so it can sign in again.
+- The window's methods include `vault.sync.set_aside` (`rightkit-vault-sync` 0.3.7): the vault of a removed device or a restored backup is moved aside, so it can sign in again. The AutoFill copy and its key go before the answer.
 
 ## 0.8.1
 

@@ -2,7 +2,10 @@
 
 ## 0.3.7
 
-- `driver`: `vault.sync.set_aside {}` -> `{folder, unsent}` moves the vault of this device, with its sync and recovery state, into a new folder beside it and forgets the device's keys and sync server, so this device can sign in again. Nothing is deleted from disk; the folder holds an `.rkbackup` of the vault that `vault.backup.restore` reads. Allowed on a locked window; refused with `no_vault`, `travel_away`, `join_open` and `password_change_pending`. An interrupted move is finished or undone at the next start.
+- `driver`: `vault.sync.set_aside {}` -> `{folder, unsent}` moves the vault of this device, with its sync and recovery state, into a new folder beside it and forgets the device's keys, sync token and sync server, so this device can sign in again. Nothing is deleted from disk; the folder holds an `.rkbackup` of the vault that `vault.backup.restore` reads. Allowed on a locked window; refused with `no_vault`, `travel_away`, `join_open`, `busy` (another process is moving it) and `password_change_pending`. An interrupted move is finished or undone at the next start.
+- `driver`: `unsent` counts offline deletes and attached files the server is not known to have, which `<vault file>.files-stored` records.
+- `driver`: `SyncHost::on_vault_gone`.
+- `Backup::header_matches` accepts the backup of a locked vault, whose header has no integrity value.
 
 ## 0.3.6
 

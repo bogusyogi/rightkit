@@ -34,6 +34,11 @@ pub(super) struct Files {
 /// Every id an item has referred to, and since when none does (Unix seconds).
 type Known = BTreeMap<String, Option<u64>>;
 
+/// Where the ids of the files here that the server was seen to have are kept.
+pub(super) fn stored_path(vault_path: &Path) -> PathBuf {
+    vault_path.with_extension("rkpv.files-stored")
+}
+
 struct Round {
     waiting: usize,
     /// The round stopped at its byte budget.
@@ -135,6 +140,15 @@ fn load_known(state: &Path) -> Known {
         .unwrap_or_default()
 }
 
+/// Whether an attached file is here that the server is not known to have. Needs no vault.
+pub(super) fn unsent(vault_path: &Path) -> bool {
+    let stored: BTreeSet<String> = std::fs::read(stored_path(vault_path))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    !local_ids(&attachment_dir(vault_path)).is_ok_and(|here| here.is_subset(&stored))
+}
+
 fn round(
     vault_path: &Path,
     state: &Path,
@@ -220,6 +234,13 @@ fn round(
             std::fs::remove_file(dir.join(id)).ok();
         }
     }
+    let stored: BTreeSet<&String> = local
+        .intersection(&remote)
+        .filter(|id| !ended.contains(*id))
+        .collect();
+    let stored = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+    rightkit_fs::atomic::atomic_write_private(&stored_path(vault_path), &stored)
+        .map_err(|e| format!("the list of sent files could not be written: {e}"))?;
     let bytes = serde_json::to_vec(&known).map_err(|e| e.to_string())?;
     rightkit_fs::atomic::atomic_write_private(state, &bytes)
         .map_err(|e| format!("the list of attached files could not be written: {e}"))?;

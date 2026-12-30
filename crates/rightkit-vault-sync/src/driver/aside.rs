@@ -3,8 +3,9 @@
 //!
 //! Nothing is deleted from disk. The files go into a new folder `set-aside-<UTC date>[-n]` beside the vault file, with a
 //! backup file of the vault (`<vault>.rkbackup`, attached files beside it) that `vault.backup.restore` reads. The
-//! device's sync keys and device-unlock keys leave the credential store and the sync server is forgotten. `unsent`: the
-//! server may not have everything this vault has.
+//! device's sync keys and sync token leave the credential store and the sync server is forgotten; a failure to remove
+//! the keys that only open the old vault here is noticed, not fatal. `unsent`: the server may not have everything this
+//! vault has.
 //!
 //! The order, with `<vault file>.set-aside` naming the folder:
 //! 1. folder, backup file, marker: nothing of the vault has moved. A restart removes them.
@@ -12,18 +13,24 @@
 //! 3. the rest is moved, the keys and the sync server are forgotten, the marker is removed. A restart repeats this.
 //!
 //! The install marker of a join or restore cannot serve: it is cleared by the next unlock and undoes by deleting.
+//!
+//! Lock order, outermost first: `recovery::TURN`, `join` / `signing_in`, `moving`, the file lock
+//! `<vault file>.set-aside.lock` (other processes), `backup::RUNNING`, the actor's `turn`, the vault lock, then `ctl`
+//! and the status and settings. A join that finishes takes `moving` while it holds `join`, so a move, which holds
+//! `moving`, only ever tries `join` and `signing_in` and never waits for them.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
+use rightkit_fs::lock::{FileLock, LockKind, LockOptions};
 use rightkit_password_vault::engine::{attachment_dir, forget_device_unlock, EngineUse};
 use rightkit_password_vault::{chooser_index_path, Vault};
 use serde_json::{json, Value};
 
 use super::{
-    backup, device_keys, now_secs, off_status, recovery, refuse, travel, JobError, JobResult,
-    SyncHost, DEVICE_KEY_ACCOUNT,
+    backup, device_keys, files, now_secs, off_status, recovery, refuse, travel, JobError,
+    JobResult, SyncHost, DEVICE_KEY_ACCOUNT, TOKEN_ACCOUNT,
 };
 use crate::mirror::load_state;
 
@@ -73,7 +80,40 @@ fn backup_file(host: &SyncHost, folder: &Path) -> JobResult<PathBuf> {
     within(folder, &host.vault_path.with_extension("rkbackup"))
 }
 
+fn there(path: &Path) -> JobResult<bool> {
+    path.try_exists()
+        .map_err(|e| state("a file of the vault could not be checked", e))
+}
+
+/// Held by the one process that moves the vault or finishes a move, so that no other takes a live one back.
+fn claim(host: &SyncHost) -> JobResult<FileLock> {
+    let path = suffixed(&host.vault_path, ".set-aside.lock");
+    FileLock::acquire_kind(&path, LockKind::Flock, &LockOptions::default())
+        .map_err(|e| refuse("busy", format!("the vault is being moved: {e}")))
+}
+
+/// Whether a join or sign-in is open. One that is being worked on counts, and is not waited for.
+fn under_way<T>(slot: &Mutex<Option<T>>, open: impl FnOnce(&T) -> bool) -> JobResult<bool> {
+    match slot.try_lock() {
+        Ok(held) => Ok(held.as_ref().is_some_and(open)),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Poisoned(_)) => Err(refuse("error", "the sign-in state is unavailable")),
+    }
+}
+
 pub(super) fn set_aside(
+    host: &Arc<SyncHost>,
+    lock_everything: impl FnOnce() -> JobResult<()>,
+) -> JobResult<Value> {
+    let done = move_aside(host, lock_everything);
+    // Also after a failure that came past the commit.
+    if let (Ok(false), Some(gone)) = (host.vault_path.try_exists(), host.gone.get()) {
+        gone();
+    }
+    done
+}
+
+fn move_aside(
     host: &Arc<SyncHost>,
     lock_everything: impl FnOnce() -> JobResult<()>,
 ) -> JobResult<Value> {
@@ -92,12 +132,17 @@ pub(super) fn set_aside(
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let _moving = host.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    let nothing = || refuse("no_vault", "there is no vault on this device");
+    if !there(&marker_path(host))? && !there(&host.vault_path)? {
+        return Err(nothing());
+    }
+    let _claim = claim(host)?;
     // An earlier move that was cut short is this one.
     if let Some(done) = finish_marked(host)? {
         return Ok(done);
     }
-    if !host.vault_path.exists() {
-        return Err(refuse("no_vault", "there is no vault on this device"));
+    if !there(&host.vault_path)? {
+        return Err(nothing());
     }
     if travel::is_away(host) {
         return Err(refuse(
@@ -105,14 +150,8 @@ pub(super) fn set_aside(
             "bring the collections that are away back first",
         ));
     }
-    let unavailable = || refuse("error", "the sign-in state is unavailable");
-    let joining = host
-        .join
-        .lock()
-        .map_err(|_| unavailable())?
-        .as_ref()
-        .is_some_and(super::join::Join::open);
-    if joining || host.signing_in.lock().map_err(|_| unavailable())?.is_some() {
+    let joining = under_way(&host.join, super::join::Join::open)?;
+    if joining || under_way(&host.signing_in, |_| true)? {
         return Err(refuse("join_open", "a join or sign-in is under way"));
     }
     handle.as_engine(EngineUse::Sync, || {
@@ -150,10 +189,15 @@ fn settled(vault: &Vault) -> JobResult<()> {
     Ok(())
 }
 
-/// Whether the server may lack something: a change still queued, or a head in the vault that no accepted operation
-/// carries (saved while sync was not running). A vault with no readable sync state cannot say, so it may.
+/// Whether the server may lack something: a change still queued, an attached file it is not known to have, or a head in
+/// the vault that it has not accepted (saved or deleted while sync was not running). A delete that came from the server
+/// left a head of its own here, so a delete counts as sent when the server's item is deleted. A vault with no readable
+/// sync state cannot say, so it may.
 fn unsent(host: &SyncHost, vault: &Vault) -> bool {
-    let heads = vault.live_head_ids();
+    if files::unsent(&host.vault_path) {
+        return true;
+    }
+    let heads = vault.head_marks();
     let client = std::fs::read(&host.snapshot_path).ok().and_then(|bytes| {
         let keys = device_keys(&host.store).ok()?;
         load_state(&bytes, &host.state_format(), vault.account(), keys).ok()
@@ -172,7 +216,14 @@ fn unsent(host: &SyncHost, vault: &Vault) -> bool {
         .filter(|link| !refused.contains(&link.op_id))
         .map(|link| link.vault_revision)
         .collect();
-    heads.iter().any(|head| !sent.contains(head))
+    heads.iter().any(|(collection, item, revision, deleted)| {
+        if !*deleted {
+            return !sent.contains(revision);
+        }
+        !client.item(collection, item).is_some_and(|view| {
+            view.is_deleted() && view.heads.iter().all(|h| !refused.contains(&h.op_id))
+        })
+    })
 }
 
 /// A new folder that no earlier move has.
@@ -246,7 +297,7 @@ fn prepare(host: &SyncHost, vault: &Vault) -> JobResult<Plan> {
 
 /// The vault file did not move: take back step 1.
 fn abandon(host: &SyncHost, folder: &Path) -> JobResult<()> {
-    if !within(folder, &host.vault_path)?.exists() {
+    if !there(&within(folder, &host.vault_path)?)? {
         // Both may be absent already; a folder that holds anything else stays.
         let _removed = std::fs::remove_file(backup_file(host, folder)?);
         let _removed = std::fs::remove_dir(folder);
@@ -257,6 +308,10 @@ fn abandon(host: &SyncHost, folder: &Path) -> JobResult<()> {
 /// Finishes or takes back a move that was cut short.
 pub(super) fn finish_pending(host: &SyncHost) -> JobResult<()> {
     let _moving = host.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    if !there(&marker_path(host))? {
+        return Ok(());
+    }
+    let _claim = claim(host)?;
     finish_marked(host).map(|_| ())
 }
 
@@ -279,21 +334,31 @@ fn finish_marked(host: &SyncHost) -> JobResult<Option<Value>> {
         account: text("account").ok_or_else(damaged)?.to_string(),
         unsent: marker.get("unsent").and_then(Value::as_bool) != Some(false),
     };
-    if host.vault_path.exists() {
+    if there(&host.vault_path)? {
         abandon(host, &plan.folder)?;
         return Ok(None);
     }
     finish(host, &plan).map(Some)
 }
 
+/// Whether anything, a link too, is at `path`. An error that is not "nothing there" stops the move.
+fn occupied(path: &Path) -> JobResult<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(state("a file of the old vault could not be checked", e)),
+    }
+}
+
 /// Moves `from` to `to` when it is there. Nothing at `to` is overwritten.
 fn take(from: &Path, to: PathBuf) -> JobResult<()> {
-    if from.symlink_metadata().is_err() {
+    if !occupied(from)? {
         return Ok(());
     }
-    let to = match to.symlink_metadata() {
-        Err(_) => to,
-        Ok(_) => suffixed(&to, &format!("-{}", now_secs())),
+    let to = if occupied(&to)? {
+        suffixed(&to, &format!("-{}", now_secs()))
+    } else {
+        to
     };
     std::fs::rename(from, to).map_err(|e| state("a file of the old vault could not be moved", e))
 }
@@ -308,6 +373,7 @@ fn finish(host: &SyncHost, plan: &Plan) -> JobResult<Value> {
         host.snapshot_path.clone(),
         vault.with_extension("rkpv.recovery"),
         vault.with_extension("rkpv.files"),
+        files::stored_path(vault),
         vault.with_extension("rkpv.backup"),
         suffixed(vault, ".device"),
         chooser_index_path(vault),
@@ -338,12 +404,18 @@ fn finish(host: &SyncHost, plan: &Plan) -> JobResult<Value> {
         backup::files_folder(folder, &plan.account),
     )?;
 
-    let key_store = |e: String| refuse("key_store", e);
-    host.store
-        .delete(DEVICE_KEY_ACCOUNT)
-        .map_err(|e| key_store(e.to_string()))?;
-    host.device_key.clear().map_err(key_store)?;
-    forget_device_unlock(host.device_key.as_ref(), vault, &plan.account).map_err(key_store)?;
+    // Either of these left behind would be offered to the next server.
+    for account in [DEVICE_KEY_ACCOUNT, TOKEN_ACCOUNT] {
+        host.store
+            .delete(account)
+            .map_err(|e| refuse("key_store", e.to_string()))?;
+    }
+    // These open only the old vault on this machine: a system that will not remove them must not stop the sign-in.
+    let index = host.device_key.clear();
+    let unlock = forget_device_unlock(host.device_key.as_ref(), vault, &plan.account);
+    if index.is_err() || unlock.is_err() {
+        (host.notice)("a key of the old vault could not be removed from this device");
+    }
     host.apply_host(None)?;
     host.boot_failed.store(false, Ordering::SeqCst);
     host.publish(off_status(

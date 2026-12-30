@@ -4,7 +4,14 @@ use super::driver_support::*;
 use super::{provisioned, sign_in_state};
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use rightkit_credentials::{
+    Backend, Config as StoreConfig, Interaction, Namespace, Result as StoreResult, Secret, Store,
+};
+use rightkit_fs::lock::{FileLock, LockKind, LockOptions};
 use rightkit_vault_sync::{RosterEntry, SyncServer};
 use serde_json::{json, Value};
 
@@ -164,10 +171,213 @@ fn an_open_extension_is_locked_and_may_not_ask() -> R {
     let asked = first.popup(Some(&session), "vault.sync.set_aside", json!({}));
     assert!(asked.is_err_and(|e| e.contains("forbidden")));
     assert!(first.file("rkpv").exists());
+    // The window is locked and the extension is open when the window asks.
     first.run("vault.lock", json!({}))?;
+    let popup = first.popup(Some(&session), "vault.status", json!({}))?;
+    assert_eq!(popup["unlocked"], true, "{popup}");
     set_aside(&first)?;
+    // With a vault here again, the old session must not open it.
+    first.run(
+        "vault.create",
+        json!({ "account_id": ACCOUNT, "password": PASSPHRASE }),
+    )?;
     let popup = first.popup(Some(&session), "vault.status", json!({}))?;
     assert_eq!(popup["unlocked"], false, "{popup}");
+    Ok(())
+}
+
+/// A new item with an attached file.
+fn attach(device: &Device) -> R<String> {
+    let id = device.save(None, &device.first_collection()?, "passport")?;
+    let scan = device.folder.join("scan.pdf");
+    std::fs::write(&scan, b"made-up scan").map_err(|e| e.to_string())?;
+    let item = device.run("vault.get", json!({ "id": id }))?;
+    device.run(
+        "vault.attachment.add",
+        json!({ "id": id, "expected_revision": item["revision"], "path": scan }),
+    )?;
+    Ok(id)
+}
+
+#[test]
+fn a_sent_attachment_is_not_unsent_and_the_folder_brings_it_back() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let id = attach(&first)?;
+    first.sync()?;
+    let (folder, unsent) = set_aside(&first)?;
+    assert!(!unsent);
+
+    let again = Device::new("files-back", &server)?;
+    again.run(
+        "vault.backup.restore",
+        json!({ "path": folder.join("personal.rkbackup"), "password": PASSPHRASE }),
+    )?;
+    again.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    let listed = again.run("vault.attachments", json!({ "id": id }))?;
+    let copy = again.folder.join("copy.pdf");
+    again.run(
+        "vault.attachment.save",
+        json!({ "id": id, "attachment": listed["attachments"][0]["id"], "path": copy }),
+    )?;
+    let back = std::fs::read(&copy).map_err(|e| e.to_string())?;
+    assert_eq!(back, b"made-up scan");
+    Ok(())
+}
+
+#[test]
+fn an_attachment_the_server_never_got_is_unsent() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    held(&server.0).refuse_files = true;
+    attach(&first)?;
+    // The item goes, its file does not.
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["pending_ops"], 0, "{status}");
+    assert!(set_aside(&first)?.1);
+    Ok(())
+}
+
+#[test]
+fn a_delete_made_offline_is_unsent_and_a_delete_from_the_server_is_not() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let id = first.save(None, &first.first_collection()?, "gone")?;
+    first.sync()?;
+    let second = join(&first, &server)?;
+    second.sync()?;
+    second.run("vault.delete", json!({ "id": id }))?;
+    second.sync()?;
+    first.sync()?;
+    assert!(first.titles()?.is_empty());
+    assert!(!set_aside(&first)?.1);
+
+    let other = first_device(&MemServer::default())?;
+    let id = other.save(None, &other.first_collection()?, "gone")?;
+    other.sync()?;
+    other.sync_off()?;
+    other.run("vault.delete", json!({ "id": id }))?;
+    assert!(set_aside(&other)?.1);
+    Ok(())
+}
+
+#[test]
+fn the_old_sync_token_does_not_stay() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    first.run("vault.sync.set_token", json!({ "token": "made-up-token" }))?;
+    assert!(kept(&first, "sync-token")?);
+    set_aside(&first)?;
+    assert!(!kept(&first, "sync-token")?);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_vault_file_that_cannot_be_moved_stays_in_use() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let flag = |flag: &str| {
+        std::process::Command::new("chflags")
+            .arg(flag)
+            .arg(first.file("rkpv"))
+            .status()
+            .map_err(|e| e.to_string())
+    };
+    flag("uchg")?;
+    let answer = refused(&first);
+    flag("nouchg")?;
+    assert_eq!(answer.as_deref(), Some("state"));
+    assert!(first.file("rkpv").exists() && first.file("rkpv.sync").exists());
+    let marker = first.folder.join("data").join("personal.rkpv.set-aside");
+    assert!(!marker.exists());
+    assert!(kept(&first, "device-keys")?);
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    first.sync()?;
+    Ok(())
+}
+
+type Gate = (Sender<()>, Receiver<()>);
+
+/// A credential store that stops inside the first write of the device keys until it is told to go on.
+struct Stops {
+    kept: MemKeychain,
+    gate: Mutex<Option<Gate>>,
+}
+
+impl Backend for Stops {
+    fn name(&self) -> &'static str {
+        "memory that stops"
+    }
+    fn get(&self, n: &Namespace, a: &str, m: Interaction) -> StoreResult<Option<Secret>> {
+        self.kept.get(n, a, m)
+    }
+    fn exists(&self, n: &Namespace, a: &str, m: Interaction) -> StoreResult<bool> {
+        self.kept.exists(n, a, m)
+    }
+    fn set(&self, n: &Namespace, a: &str, v: &Secret, m: Interaction) -> StoreResult<()> {
+        let gate = held(&self.gate).take_if(|_| a == "device-keys");
+        if let Some((entered, release)) = gate {
+            let _told = entered.send(());
+            let _waited = release.recv_timeout(Duration::from_secs(60));
+        }
+        self.kept.set(n, a, v, m)
+    }
+    fn add_if_absent(
+        &self,
+        n: &Namespace,
+        a: &str,
+        v: &Secret,
+        m: Interaction,
+    ) -> StoreResult<bool> {
+        self.kept.add_if_absent(n, a, v, m)
+    }
+    fn delete(&self, n: &Namespace, a: &str, m: Interaction) -> StoreResult<bool> {
+        self.kept.delete(n, a, m)
+    }
+}
+
+#[test]
+fn a_join_being_finished_answers_join_open_and_is_not_waited_for() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let (entered_tx, entered) = channel();
+    let (release, released) = channel();
+    let folder = first.folder.join("joiner");
+    std::fs::create_dir_all(folder.join("data")).map_err(|e| e.to_string())?;
+    let namespace = Namespace::new("app.example.sync-test").map_err(|e| e.to_string())?;
+    let keychain = Arc::new(Stops {
+        kept: MemKeychain::default(),
+        gate: Mutex::new(Some((entered_tx, released))),
+    });
+    let store = Store::open(StoreConfig::new(namespace).backend(keychain));
+    let new = Device::open(folder, store, server.clone())?;
+
+    let (answered_tx, answered) = channel();
+    let code = std::thread::scope(|scope| {
+        let (approver, joiner) = (&first, &new);
+        // It cannot finish: a vault is made here while it is stopped.
+        scope.spawn(move || join_as(approver, joiner));
+        let code = entered
+            .recv_timeout(Duration::from_secs(60))
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                joiner.run(
+                    "vault.create",
+                    json!({ "account_id": ACCOUNT, "password": PASSPHRASE }),
+                )
+            })
+            .and_then(|_| {
+                scope.spawn(move || answered_tx.send(refused(joiner)));
+                answered
+                    .recv_timeout(Duration::from_secs(20))
+                    .map_err(|e| format!("set_aside did not answer: {e}"))
+            });
+        let _released = release.send(());
+        code
+    })?;
+    assert_eq!(code.as_deref(), Some("join_open"));
+    assert!(new.file("rkpv").exists());
     Ok(())
 }
 
@@ -206,6 +416,13 @@ fn each_refusal_leaves_the_vault_where_it_is() -> R {
     Ok(())
 }
 
+/// Locks, and gives the sync run time to write its state: the tests then move files under it.
+fn lock_and_settle(device: &Device) -> R {
+    device.run("vault.lock", json!({}))?;
+    std::thread::sleep(Duration::from_secs(1));
+    Ok(())
+}
+
 /// What a crash leaves: the record of the move and the folder it names.
 fn marked(device: &Device) -> R<PathBuf> {
     let folder = device.folder.join("data").join("set-aside-2000-01-01");
@@ -227,7 +444,7 @@ fn an_interrupted_move_is_undone_or_finished_at_the_next_start() -> R {
     let io = |e: std::io::Error| e.to_string();
     let server = MemServer::default();
     let first = first_device(&server)?;
-    first.run("vault.lock", json!({}))?;
+    lock_and_settle(&first)?;
     let marker = first.folder.join("data").join("personal.rkpv.set-aside");
     let start = || Device::open(first.folder.clone(), first.store.clone(), server.clone());
 
@@ -250,6 +467,55 @@ fn an_interrupted_move_is_undone_or_finished_at_the_next_start() -> R {
     assert_eq!(status["configured"], false, "{status}");
     // They share the first device's folder, which only the first removes.
     std::mem::forget(undone);
+    std::mem::forget(finished);
+    Ok(())
+}
+
+#[test]
+fn a_move_that_another_process_holds_is_not_touched() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    lock_and_settle(&first)?;
+    let folder = marked(&first)?;
+    let data = first.folder.join("data");
+    let marker = data.join("personal.rkpv.set-aside");
+    let lock = data.join("personal.rkpv.set-aside.lock");
+    let theirs = FileLock::acquire_kind(&lock, LockKind::Flock, &LockOptions::default())
+        .map_err(|e| e.to_string())?;
+    let start = || Device::open(first.folder.clone(), first.store.clone(), server.clone());
+    let meanwhile = start()?;
+    assert!(marker.exists() && folder.exists());
+    drop(theirs);
+    let after = start()?;
+    assert!(!marker.exists() && !folder.exists());
+    // They share the first device's folder, which only the first removes.
+    std::mem::forget(meanwhile);
+    std::mem::forget(after);
+    Ok(())
+}
+
+#[test]
+fn a_crash_part_way_through_the_rest_is_finished_at_the_next_start() -> R {
+    let io = |e: std::io::Error| e.to_string();
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    attach(&first)?;
+    first.sync()?;
+    first.run("vault.sync.set_token", json!({ "token": "made-up-token" }))?;
+    lock_and_settle(&first)?;
+    let folder = marked(&first)?;
+    // The vault and its sync state are across; the attached files and the keys are not.
+    std::fs::rename(first.file("rkpv"), folder.join("personal.rkpv")).map_err(io)?;
+    std::fs::rename(first.file("rkpv.sync"), folder.join("personal.rkpv.sync")).map_err(io)?;
+    let data = first.folder.join("data");
+    let attachments = data.join("personal.rkpv.attachments");
+    assert!(attachments.exists());
+
+    let finished = Device::open(first.folder.clone(), first.store.clone(), server.clone())?;
+    assert!(!data.join("personal.rkpv.set-aside").exists());
+    assert!(!attachments.exists() && !first.file("rkpv.files").exists());
+    assert!(folder.join("personal.rkpv.files").exists());
+    assert!(!kept(&first, "device-keys")? && !kept(&first, "sync-token")?);
     std::mem::forget(finished);
     Ok(())
 }
