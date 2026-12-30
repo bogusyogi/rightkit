@@ -1,73 +1,99 @@
 package rightctl
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestAHiddenAppThatWasInFrontFailsItsSession(t *testing.T) {
-	real := frontApp
-	t.Cleanup(func() { frontApp = real })
-	var front atomic.Int64
-	frontApp = func() int { return int(front.Load()) }
-	const person, app = 7, 42
-
-	front.Store(person)
-	b := watchFront(time.Millisecond)
-	if err := b.is(app); err != nil {
-		t.Fatalf("the person's own app in front is no fault: %v", err)
+func TestWhatAPersonCouldSeeEndsTheHiddenApp(t *testing.T) {
+	var ended []int
+	kill := func(pid int) { ended = append(ended, pid) }
+	quiet := func(_ string, ready func(), _ func(sighting), stop <-chan struct{}) error {
+		ready()
+		<-stop
+		return nil
 	}
-	if err := b.end(); err != nil {
-		t.Fatalf("the app never came to the front: %v", err)
+	b, err := startBehind("/app", quiet, kill)
+	if err != nil || b.fault() != nil || b.end() != nil || b.end() != nil || len(ended) != 0 {
+		t.Fatalf("a run that shows nothing: %v, %v, ended %v", err, b.fault(), ended)
 	}
 
-	// In front for a moment as it starts, before right-ctl has told its process, and gone again.
-	front.Store(app)
-	b = watchFront(time.Hour)
-	for deadline := time.Now().Add(10 * time.Second); len(b.seenNow()) == 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("nothing was looked at")
-		}
+	shows := func(folder string, ready func(), see func(sighting), stop <-chan struct{}) error {
+		ready()
+		see(sighting{42, "a window of 64x10"})
+		see(sighting{43, "in front"})
+		<-stop
+		return nil
 	}
-	front.Store(person)
-	if err := b.is(app); err == nil || !strings.Contains(err.Error(), "came to the front") {
-		t.Fatalf("got %v", err)
-	}
-	if b.end() == nil || b.end() == nil {
-		t.Fatal("the end must say it too, however often it is asked")
-	}
-
-	// A look that macOS does not answer is no app.
-	front.Store(0)
-	b = watchFront(time.Millisecond)
-	if err := b.is(0); err != nil {
+	if b, err = startBehind("/app", shows, kill); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.end(); err != nil {
+	if err := b.end(); err == nil || !strings.Contains(err.Error(), "64x10 (process 42)") {
+		t.Fatalf("got %v, want the first sighting", err)
+	}
+	if len(ended) != 2 || ended[0] != 42 || ended[1] != 43 {
+		t.Fatalf("ended %v, want both programs", ended)
+	}
+}
+
+func TestAScreenThatIsNotWatchedFailsTheSession(t *testing.T) {
+	broken := errors.New("no window list")
+	if _, err := startBehind("/app", func(string, func(), func(sighting), <-chan struct{}) error { return broken }, nil); !errors.Is(err, broken) {
+		t.Fatalf("a watch that never began: %v", err)
+	}
+	b, err := startBehind("/app", func(_ string, ready func(), _ func(sighting), _ <-chan struct{}) error { ready(); return nil }, nil)
+	if err != nil {
 		t.Fatal(err)
+	}
+	<-b.done
+	if b.fault() == nil || b.end() == nil {
+		t.Fatal("a watch that ended by itself must fail the session")
 	}
 	var none *behind
-	if none.is(app) != nil || none.end() != nil {
-		t.Fatal("where nobody looks there is no fault")
+	if none.fault() != nil || none.end() != nil {
+		t.Fatal("where nobody watches there is no fault")
 	}
 }
 
-func (b *behind) seenNow() []int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]int(nil), b.seen...)
+func TestTheAppsFolderIsItsWholeBundle(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(root, "A.app")
+	for exe, want := range map[string]string{
+		filepath.Join(bundle, "Contents", "MacOS", "a"):                                                  bundle,
+		filepath.Join(bundle, "Contents", "Library", "LoginItems", "Menu.app", "Contents", "MacOS", "m"): bundle,
+		filepath.Join(root, "release", "a"):                                                              filepath.Join(root, "release"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(exe, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := appFolder(exe); got != want {
+			t.Errorf("%s: %s, want %s", exe, got, want)
+		}
+	}
 }
 
-func TestTheProcessInFrontIsReadInBothForms(t *testing.T) {
-	for told, want := range map[string]int{
-		"\"pid\"=42\n": 42,
-		"[ NULL ]  [ NULL ] \n    bundleID=[ NULL ] \n    pid = 67156 !cgsConnection !signalled type=[ NULL ]\n": 67156,
-		"": 0, "\"pid\"=[ NULL ]": 0,
-	} {
-		if got := pidIn(told); got != want {
-			t.Errorf("%q: %d, want %d", told, got, want)
-		}
+// The real watch of this system, over a folder that no program runs from.
+func TestTheRealWatchStartsAndSeesNothingOfAnAppThatIsNotThere(t *testing.T) {
+	if watchScreen == nil {
+		t.Skipf("no screen is watched on %s", runtime.GOOS)
+	}
+	b, err := stayBehind(filepath.Join(t.TempDir(), "nobody"))
+	if err != nil {
+		t.Skipf("this login has no screen: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := b.end(); err != nil {
+		t.Fatal(err)
 	}
 }
