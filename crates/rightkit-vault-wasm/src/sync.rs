@@ -272,6 +272,7 @@ impl WebSync {
     pub fn pass(&mut self, core: &mut Core, fetch: Fetch<'_>, now_ms: f64) -> Result<String> {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
+        core.in_step = false;
         let server = self.carrier(fetch, now);
         // A change whose outcome was never learned (a lost answer, a closed tab) is settled before anything here uses
         // the root key or publishes the header.
@@ -568,12 +569,17 @@ impl WebSync {
             Some("ok" | "self_revoked") => self.verified_roster()?,
             _ => None,
         };
+        let sent = header_sent && self.all_sent();
+        let taken = ["import_waiting", "import_refused"]
+            .iter()
+            .all(|name| status.get(name).and_then(Value::as_u64) == Some(0));
+        core.in_step = sent && taken;
         let text = json_text(&json!({
             "status": status,
             "roster": roster,
             "state": state,
             "persisted": persisted,
-            "sent": header_sent && self.all_sent(),
+            "sent": sent,
             "header_sent": header_sent,
         }))?;
         Ok(text)

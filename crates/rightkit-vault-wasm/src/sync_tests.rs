@@ -487,3 +487,46 @@ fn a_pass_that_ends_well_is_not_yet_everything_sent() -> TestRes {
     assert_eq!(last.get("header_sent"), Some(&json!(true)));
     Ok(())
 }
+
+/// Passes until the server has everything, which takes a few after a change; the last report.
+fn until_sent(b: &mut Browser, sync: &mut WebSync, from: f64) -> TestRes<Value> {
+    let mut last = Value::Null;
+    for pass in 0..6 {
+        last = b.pass(sync, from + 500.0 * f64::from(pass))?;
+        if last.get("sent") == Some(&json!(true)) {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+#[test]
+fn a_new_folder_a_move_and_the_trash_reach_the_server() -> TestRes {
+    let mut b = browser()?;
+    b.net.0.borrow_mut().takes_header = true;
+    let mut sync = b.open(None)?;
+    assert!(!b.core.in_step);
+    until_sent(&mut b, &mut sync, NOW)?;
+    assert!(b.core.in_step);
+
+    let made = b
+        .core
+        .manage(r#"{"do":"add_folder","name":"Work"}"#, 1002.0)?;
+    let made: Value = serde_json::from_str(&made)?;
+    let folder = field(&made, "folder")?;
+    let steps = [
+        json!({"do": "move", "id": b.item, "folder": folder}),
+        json!({"do": "trash", "id": b.item}),
+        json!({"do": "restore", "id": b.item}),
+        json!({"do": "trash", "id": b.item}),
+        json!({"do": "empty_trash"}),
+    ];
+    for (n, step) in (1_u32..).zip(&steps) {
+        let before = b.net.0.borrow().ops.len();
+        b.core.manage(&step.to_string(), 1002.0 + f64::from(n))?;
+        let report = until_sent(&mut b, &mut sync, NOW + 10_000.0 * f64::from(n))?;
+        assert_eq!(report.get("sent"), Some(&json!(true)), "{step}");
+        assert!(b.net.0.borrow().ops.len() > before, "{step} was pushed");
+    }
+    Ok(())
+}

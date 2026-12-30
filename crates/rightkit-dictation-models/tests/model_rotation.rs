@@ -111,6 +111,11 @@ fn windows_prefers_newest_retired_revision_and_the_current_wins_only_when_activa
         model_paths::windows_tdt_subdir_for_root(root),
         model_paths::WINDOWS_TDT_OLDER_SUBDIR
     );
+    write_windows_tdt(&root.join(model_paths::WINDOWS_TDT_V3_STATIC_SUBDIR));
+    assert_eq!(
+        model_paths::windows_tdt_subdir_for_root(root),
+        model_paths::WINDOWS_TDT_V3_STATIC_SUBDIR
+    );
     write_windows_tdt(&root.join(model_paths::WINDOWS_TDT_PREVIOUS_SUBDIR));
     assert_eq!(
         model_paths::windows_tdt_subdir_for_root(root),
@@ -290,4 +295,33 @@ fn macos_current_readiness_uses_the_coreml_stage_layout() {
         &dir,
         model_paths::MACOS_TDT_CURRENT_SUBDIR
     ));
+}
+
+/// A new archive under an old id left the installed app without any model (30 December 2026): the
+/// store called the old copy broken, and nothing offered the download.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_installed_first_ultra_serves_while_the_new_one_is_on_offer() {
+    use rightkit_dictation_models::ultra_model;
+    assert_ne!(
+        ultra_model::ULTRA_WINDOWS_ID,
+        model_paths::WINDOWS_TDT_PREVIOUS_SUBDIR
+    );
+    let spec = ultra_model::spec();
+    assert!(spec
+        .retired_store_ids
+        .contains(&model_paths::WINDOWS_TDT_PREVIOUS_SUBDIR));
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    write_windows_tdt(&root.join(model_paths::WINDOWS_TDT_PREVIOUS_SUBDIR));
+    fs::write(
+        root.join(model_paths::WINDOWS_TDT_PREVIOUS_ACTIVATED_MARKER),
+        b"verified\n",
+    )
+    .unwrap();
+    assert_eq!(
+        model_paths::windows_tdt_subdir_for_root(root),
+        model_paths::WINDOWS_TDT_PREVIOUS_SUBDIR
+    );
+    assert!(retired_model_cleanup::windows_tdt_replacement_pending_for_root(root));
 }

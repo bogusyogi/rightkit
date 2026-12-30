@@ -32,6 +32,7 @@ mod error;
 mod import;
 mod keys;
 mod lock;
+mod manage;
 mod origin;
 mod prf;
 mod prf_enroll;
@@ -55,6 +56,7 @@ pub use error::{Code, CoreError, Result};
 pub use import::MAX_IMPORT_BYTES;
 pub use keys::{CoreKeys, Made};
 pub use lock::{LockEvent, LockPolicy, LockReason, SessionEvent, SessionPhase, DEFAULT_IDLE_MS};
+pub use manage::{forms, password_strength};
 pub use origin::PinnedOrigin;
 pub use prf::{canary_open, canary_seal, PrfInput};
 pub use prf_enroll::{PrfBegin, PrfEnrollment, PRF_WINDOW_MS};
@@ -77,7 +79,7 @@ pub use sync::{verify_device_ownership, Call, Fetch, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
 /// `pkg.d.ts`.
-pub const ABI_VERSION: u32 = 11;
+pub const ABI_VERSION: u32 = 12;
 
 /// The vault file format a stored header must carry (`web/src/crypto/types.ts` `VAULT_FORMAT`).
 pub const VAULT_FORMAT: &str = "rightkit-password-vault/3";

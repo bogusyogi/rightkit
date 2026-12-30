@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- `Vault::empty_trash` deletes everything in the trash for good, and leaves an item in conflict.
+- `form::form_of_item`: the form of a stored item, with every value it holds that its form does not name. `form::kept_out_of_form` names what the vault keeps for itself, which a save made from the form must keep.
+
 ## 0.4.1
 
 - `worker_auth_transcript_in` and `worker_rotate_transcript_in`: the Worker proof under another app's domain.

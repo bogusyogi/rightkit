@@ -6,7 +6,7 @@
 // browser). Nothing here imports the wasm module or opens a database by path.
 import { accountHttp, driveSignUp, recoverBindEmail, recoverBindSession, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInSession, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
-import { CoreError, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
+import { CoreError, type ManageAction, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
@@ -170,6 +170,20 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   /** Install an opened core as the session, or drop it if the index cannot be built. */
   /** What the last sync step of the open vault said. */
   let headerSent = false;
+  async function manage(adapter: VaultCoreAdapter, action: ManageAction): Promise<ManageResult> {
+    const { delta: changes, ...result } = adapter.manage(action, nowSeconds());
+    if (changes !== undefined) {
+      await persist(changes);
+      rebuildIndex(adapter);
+    }
+    return result;
+  }
+
+  /** The core decides whether anything is due and whether it may go now. */
+  async function purgeDue(adapter: VaultCoreAdapter): Promise<void> {
+    const server = (await (await theStore()).readSync()).syncOrigin !== undefined;
+    if (core === adapter) await manage(adapter, { do: "purge_due", server });
+  }
 
   function adopt(adapter: VaultCoreAdapter, vaultId: string): void {
     headerSent = false;
@@ -607,10 +621,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return reply;
     },
 
-    async import_file({ source, bytes }) {
+    async import_file({ source, bytes, folder }) {
       const adapter = requireCore();
       try {
-        const { report, delta: changes } = adapter.importFile(source, bytes, nowSeconds());
+        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds());
         await persist(changes);
         rebuildIndex(adapter);
         return report;
@@ -625,6 +639,28 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       await persist(removed.delta);
       rebuildIndex(adapter);
       return { deleted: true };
+    },
+
+    async trash() {
+      const adapter = requireCore();
+      await purgeDue(adapter);
+      return adapter.trash(nowSeconds());
+    },
+
+    async manage({ action }) {
+      return manage(requireCore(), action);
+    },
+
+    async item_forms() {
+      return wasm.itemForms();
+    },
+
+    async item_form({ id }) {
+      return requireCore().itemForm(id);
+    },
+
+    async password_strength({ password, about }) {
+      return wasm.passwordStrength(password, about);
     },
 
     async prepare_reveal({ id, field }) {
@@ -648,6 +684,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
           if (reply?.status === 401 || reply?.status === 403) serverRefused = true;
           return reply;
         }, now));
+      await purgeDue(requireCore());
       return { status: report.status, serverRefused, roster: report.roster };
     },
   };

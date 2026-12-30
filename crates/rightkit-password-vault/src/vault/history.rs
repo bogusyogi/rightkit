@@ -353,10 +353,26 @@ impl Vault {
     /// Permanently deletes what has been in the trash for `TRASH_RETENTION_SECS`. Returns the deleted items' ids; an
     /// item in conflict is left for its owner to resolve.
     pub fn purge_trash(&mut self, now: u64) -> Result<Vec<String>> {
+        self.delete_trashed(now, |t| {
+            t.trashed_at.saturating_add(TRASH_RETENTION_SECS) <= now
+        })
+    }
+
+    /// Permanently deletes everything in the trash now. Returns the deleted items' ids; an item in conflict is left for
+    /// its owner to resolve.
+    pub fn empty_trash(&mut self, now: u64) -> Result<Vec<String>> {
+        self.delete_trashed(now, |_| true)
+    }
+
+    fn delete_trashed(
+        &mut self,
+        now: u64,
+        due: impl Fn(&TrashedItem) -> bool,
+    ) -> Result<Vec<String>> {
         let due: Vec<String> = self
             .trashed()?
             .into_iter()
-            .filter(|t| t.trashed_at.saturating_add(TRASH_RETENTION_SECS) <= now)
+            .filter(|t| due(t))
             .map(|t| t.summary.id)
             .collect();
         let mut gone = Vec::new();

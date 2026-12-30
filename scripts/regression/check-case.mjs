@@ -409,6 +409,26 @@ switch (id) {
     pass();
   }
 
+  case "R28": {
+    // A model's id is its folder on every computer that has it, so it names one archive for ever. A new archive gets a
+    // new id, and its line here, in the same change; a line is never edited.
+    const archives = {
+      "parakeet_tdt_ultra_static1500_fp16int4_20261022": "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9",
+      "parakeet_tdt_ultra_static1500_fp16int4_20261230": "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12",
+      "parakeet-tdt-ultra": "23610964221771e5a608c76d87d57802aecdacb549e27127c4d03b8feac2d4ee",
+    };
+    const src = read("crates/rightkit-models/src/suite/catalog.rs") ?? "";
+    for (const system of ["WINDOWS", "MACOS"]) {
+      const model = new RegExp(`PARAKEET_ULTRA_${system}_ID: &str =\\s*"([^"]+)"`).exec(src)?.[1];
+      const archive = new RegExp(`PARAKEET_ULTRA_${system}_PINS:[^{]*\\{\\s*archive_sha256: "([0-9a-f]{64})"`).exec(src)?.[1];
+      if (!model || !archive || archives[model] !== archive) {
+        console.error(`${system}: ${model} is ${archive}, and was published as ${archives[model]}`);
+        fail("a published model id names another archive");
+      }
+    }
+    pass();
+  }
+
   default:
     fail(`unknown regression case id: ${id}`);
 }

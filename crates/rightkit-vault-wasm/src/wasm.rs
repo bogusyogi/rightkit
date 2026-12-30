@@ -37,6 +37,18 @@ fn thrown(error: CoreError) -> JsError {
     JsError::new(&error.to_string())
 }
 
+/// The form of every item type.
+#[wasm_bindgen]
+pub fn item_forms() -> Result<String, JsError> {
+    crate::forms().map_err(thrown)
+}
+
+/// The strength of a typed password. `about` holds the item's title and user name.
+#[wasm_bindgen]
+pub fn password_strength(password: String, about: Vec<String>) -> Result<String, JsError> {
+    crate::password_strength(Zeroizing::new(password), &about).map_err(thrown)
+}
+
 #[wasm_bindgen]
 pub fn abi_version() -> u32 {
     crate::ABI_VERSION
@@ -163,6 +175,22 @@ impl VaultCore {
         self.inner.remove(item_id, now_seconds).map_err(thrown)
     }
 
+    /// What is in the trash (`Core::trash`).
+    pub fn trash(&self, now_seconds: f64) -> Result<String, JsError> {
+        self.inner.trash(now_seconds).map_err(thrown)
+    }
+
+    /// The form of one stored item (`Core::item_form`).
+    #[wasm_bindgen(js_name = itemForm)]
+    pub fn item_form(&self, item_id: &str) -> Result<String, JsError> {
+        self.inner.item_form(item_id).map_err(thrown)
+    }
+
+    /// One action on the trash or a folder (`Core::manage`).
+    pub fn manage(&mut self, action_json: &str, now_seconds: f64) -> Result<String, JsError> {
+        self.inner.manage(action_json, now_seconds).map_err(thrown)
+    }
+
     pub fn collections(&self) -> Result<String, JsError> {
         self.inner.collections().map_err(thrown)
     }
@@ -186,17 +214,18 @@ impl VaultCore {
     }
 
     /// Import another manager's export (`import.rs`). Returns `{ saved, skipped, failed, rejected, delta }`; write
-    /// `delta` in one transaction.
+    /// `delta` in one transaction. Items go to `folder`, or to the first one.
     #[wasm_bindgen(js_name = importFile)]
     pub fn import_file(
         &mut self,
         source: &str,
         bytes: Vec<u8>,
+        folder: Option<String>,
         now_seconds: f64,
     ) -> Result<String, JsError> {
         let bytes = Zeroizing::new(bytes);
         self.inner
-            .import_file(source, &bytes, now_seconds)
+            .import_file(source, &bytes, folder.as_deref(), now_seconds)
             .map_err(thrown)
     }
 

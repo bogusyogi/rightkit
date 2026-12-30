@@ -942,6 +942,15 @@ mod gives_up_tests {
         let temp = tempfile::tempdir().unwrap();
         // A real program under its own path, so the leftover sweep sees only it.
         std::fs::copy(program, temp.path().join("engine")).unwrap();
+        // macOS 27 kills a copy of a system program at once, whatever it would answer. Signed again, it runs.
+        #[cfg(target_os = "macos")]
+        assert!(std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(temp.path().join("engine"))
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success());
         let host: &'static Dying = Box::leak(Box::new(Dying {
             args,
             dir: temp.path().to_path_buf(),

@@ -316,7 +316,7 @@ impl Harness {
         let sessions = SellRightSessions::new(
             world.clone(),
             "https://shop.example.com",
-            "ward",
+            "ward-shop",
             "ward.example.com",
         );
         if let Some(sessions) = sessions {
@@ -1403,7 +1403,11 @@ fn a_caller_chosen_pkce_verifier_reaches_cloudflare_unchanged() -> Outcome {
 #[test]
 fn a_shop_session_gets_what_an_email_login_gets_and_only_its_cookie_is_forwarded() -> Outcome {
     let harness = Harness::new();
-    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.world.shop.sign_in(
+        "tok1",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "a@example.com",
+    );
     let (status, _) = harness.post("/signup/email", &login_body("b@example.com"));
     assert_eq!(status, 200);
     let (_, email) = harness.post("/login/email", &login_body("b@example.com"));
@@ -1424,7 +1428,7 @@ fn a_shop_session_gets_what_an_email_login_gets_and_only_its_cookie_is_forwarded
         [
             ("accept", "application/json".to_owned()),
             ("cookie", "sr_cust=tok1".to_owned()),
-            ("x-store-slug", "ward".to_owned()),
+            ("x-store-slug", "ward-shop".to_owned()),
             ("x-forwarded-host", "ward.example.com".to_owned()),
         ]
     );
@@ -1436,7 +1440,11 @@ fn a_shop_session_gets_what_an_email_login_gets_and_only_its_cookie_is_forwarded
 #[test]
 fn a_forged_host_from_the_caller_changes_nothing_sent_to_the_store() -> Outcome {
     let harness = Harness::new();
-    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.world.shop.sign_in(
+        "tok1",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "a@example.com",
+    );
     let (status, body) = harness.browser(
         "/session",
         &json!({"host": "evil.example.com", "store": "evil", "identity_origin": "https://evil.example.com"}),
@@ -1447,7 +1455,7 @@ fn a_forged_host_from_the_caller_changes_nothing_sent_to_the_store() -> Outcome 
     let seen = harness.world.shop.seen.borrow();
     let headers = seen.first().ok_or("the store was not asked")?;
     assert!(headers.contains(&("x-forwarded-host", "ward.example.com".to_owned())));
-    assert!(headers.contains(&("x-store-slug", "ward".to_owned())));
+    assert!(headers.contains(&("x-store-slug", "ward-shop".to_owned())));
     assert!(!format!("{headers:?}").contains("evil"));
     Ok(())
 }
@@ -1457,36 +1465,62 @@ fn a_shop_account_follows_the_customer_id_in_one_store() -> Outcome {
     let harness = Harness::new();
     let elsewhere = Account {
         account_id: "other-store-account".to_owned(),
-        login_identity: "sellright:other:cus1".to_owned(),
+        login_identity: "sellright:other:1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b".to_owned(),
         sync_worker_url: None,
         password_check: None,
         totp_seed: None,
     };
     assert!(run(harness.service.store().create(&elsewhere))?);
-    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.world.shop.sign_in(
+        "tok1",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "a@example.com",
+    );
     let (_, body) = harness.session("sr_cust=tok1");
     let first = string(&body, "account_id")?;
     assert_ne!(first, "other-store-account");
     let (_, body) = harness.session("sr_cust=tok1");
     assert_eq!(string(&body, "account_id")?, first);
-    harness
-        .world
-        .shop
-        .sign_in("tok2", "cus1", "new@example.com");
+    harness.world.shop.sign_in(
+        "tok2",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "new@example.com",
+    );
     let (_, body) = harness.session("sr_cust=tok2");
     assert_eq!(string(&body, "account_id")?, first);
     let stored = harness.service.store().dump()?;
     assert_eq!(stored.len(), 2);
     assert!(stored
         .iter()
-        .any(|a| a.login_identity == "sellright:ward:cus1"));
+        .any(|a| a.login_identity == "sellright:ward:1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b"));
+    Ok(())
+}
+
+#[test]
+fn a_customer_id_that_another_store_could_also_give_is_refused() -> Outcome {
+    let harness = Harness::new();
+    for id in [
+        "1",
+        "1B4E28BA-2FA1-4D3B-A3F5-EF19B5A7633B",
+        "1b4e28ba2fa14d3ba3f5ef19b5a7633b",
+        "",
+    ] {
+        harness.world.shop.sign_in("tok1", id, "a@example.com");
+        let (status, _) = harness.session("sr_cust=tok1");
+        assert_eq!(status, 502, "{id}");
+    }
+    assert!(harness.service.store().dump()?.is_empty());
     Ok(())
 }
 
 #[test]
 fn a_shop_session_is_refused_without_proof_and_an_outage_is_not_signed_out() -> Outcome {
     let harness = Harness::new();
-    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.world.shop.sign_in(
+        "tok1",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "a@example.com",
+    );
     for origin in [
         None,
         Some(""),
@@ -1507,7 +1541,7 @@ fn a_shop_session_is_refused_without_proof_and_an_outage_is_not_signed_out() -> 
     }
     harness.world.shop.sessions.borrow_mut().insert(
         "sr_cust=unproven".to_owned(),
-        json!({"id": "cus2", "emailVerified": false}),
+        json!({"id": "6f9619ff-8b86-4d01-b42d-00c04fc964ff", "emailVerified": false}),
     );
     let (status, body) = harness.session("sr_cust=unproven");
     assert_eq!((status, code(&body)), (403, "email_unverified"), "{body}");
@@ -1521,7 +1555,11 @@ fn a_shop_session_is_refused_without_proof_and_an_outage_is_not_signed_out() -> 
 #[test]
 fn a_vault_moves_to_a_shop_customer_only_with_both_proofs() -> Outcome {
     let harness = Harness::new();
-    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.world.shop.sign_in(
+        "tok1",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "a@example.com",
+    );
     harness.post("/signup/email", &login_body("old@example.com"));
     let (_, body) = harness.post("/login/email", &login_body("old@example.com"));
     let vault_account = string(&body, "account_id")?;
@@ -1567,7 +1605,11 @@ fn a_vault_moves_to_a_shop_customer_only_with_both_proofs() -> Outcome {
 #[test]
 fn a_changed_sign_in_ends_the_sessions_issued_before_it() -> Outcome {
     let harness = Harness::new();
-    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.world.shop.sign_in(
+        "tok1",
+        "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
+        "a@example.com",
+    );
     let (_, body) = harness.session("sr_cust=tok1");
     let account_id = string(&body, "account_id")?;
     let session = string(&body, "level1_session")?;
@@ -1820,13 +1862,13 @@ fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
     let world = World::default();
     world.shop.sessions.borrow_mut().insert(
         "__Host-sr_cust=mine".to_owned(),
-        json!({"id": "cus1", "email": "a@example.com", "emailVerified": true}),
+        json!({"id": "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b", "email": "a@example.com", "emailVerified": true}),
     );
     let sessions = |name: &str| {
         SellRightSessions::new(
             world.clone(),
             "https://shop.example.com",
-            "ward",
+            "ward-shop",
             "ward.example.com",
         )
         .and_then(|s| s.cookie(name))
@@ -1836,7 +1878,7 @@ fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
     let both = "sr_cust=planted; __Host-sr_cust=mine";
     assert_eq!(
         run(sessions.customer(both))?.map(|c| c.id).as_deref(),
-        Some("cus1")
+        Some("1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b")
     );
     assert_eq!(run(sessions.customer("sr_cust=planted"))?, None);
     Ok(())
