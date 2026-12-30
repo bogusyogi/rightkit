@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- New `process::prefer_over_other_programs`: Windows' high priority class with power throttling off, for a program the person waits on.
+
 ## 0.1.1
 
 - Additive, Windows and macOS not compiled: `heap::SwitchedHeap`, a `TaggedHeap` with a start-time environment opt-out, `heap::tagging`, and an off-by-default periodic reclaim (`heap::{reclaim, start_reclaim, reclaim_state}`).

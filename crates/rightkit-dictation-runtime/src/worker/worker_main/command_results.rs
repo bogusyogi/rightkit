@@ -272,11 +272,9 @@ impl Worker {
                     || tail_text_ends_with_control_verb(trimmed);
             if should_keep_control_candidate_armed(control_intent.is_some(), saw_control_candidate)
             {
-                if session.pending_control_prefix_since.is_none() {
-                    session.pending_control_prefix_since = Some(self.decision_clock.now());
-                    self.asr_executor
-                        .request_keep_warm_burst(KEEP_WARM_WAKE_PASSES);
-                }
+                session
+                    .pending_control_prefix_since
+                    .get_or_insert_with(|| self.decision_clock.now());
             } else {
                 session.pending_control_prefix_since = None;
             }

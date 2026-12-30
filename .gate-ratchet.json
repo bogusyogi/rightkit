@@ -55,7 +55,7 @@
     "crates/rightkit-device-link-core": 20148,
     "crates/rightkit-dictation-inference": 21714,
     "crates/rightkit-dictation-pill": 20347,
-    "crates/rightkit-dictation-runtime": 22559,
+    "crates/rightkit-dictation-runtime": 22548,
     "crates/rightkit-dictation-tauri": 21368,
     "crates/rightkit-disk-cleanup": 26772,
     "crates/rightkit-fs": 29664,

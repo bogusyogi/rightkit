@@ -40,6 +40,7 @@ sys-locale = { version = "0.3" }
 libloading = { version = "0.9" }
 anyhow = { version = "1" }
 rightkit-onnx = { version = "0.3.0", default-features = false, features = ["session"], path = "../rightkit-onnx" }
+rightkit-sys = { version = "0.1.2", path = "../rightkit-sys" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }

@@ -672,10 +672,6 @@ pub(crate) struct MainAsrQueueState {
 /// Back-to-back keep-warm passes queued when a dictation goes silent.
 pub(crate) const KEEP_WARM_BURST_PASSES: u8 = 2;
 
-/// Passes queued when the wake word is heard. "stop" or "send" follows within a second, and an RTX 4070 needs 0.3 s of
-/// work to reach full speed: the final encoder pass then took 37 ms instead of 90.
-pub(crate) const KEEP_WARM_WAKE_PASSES: u8 = 8;
-
 pub(crate) struct MainAsrMailbox {
     pub(crate) state: Mutex<MainAsrQueueState>,
     pub(crate) ready: parking_lot::Condvar,
@@ -822,13 +818,14 @@ impl MainAsrMailbox {
         }
     }
 
-    /// Queue `passes` keep-warm passes for a recording dictation. Never adds to a pending burst.
-    pub(crate) fn request_keep_warm_burst(&self, passes: u8) {
+    /// Queue `KEEP_WARM_BURST_PASSES` keep-warm passes for a recording
+    /// dictation that just went silent. Replaces, never adds to, a pending burst.
+    pub(crate) fn request_keep_warm_burst(&self) {
         let mut state = self.state.lock();
         if !state.dictation_active {
             return;
         }
-        state.keep_warm_burst = state.keep_warm_burst.max(passes);
+        state.keep_warm_burst = KEEP_WARM_BURST_PASSES;
         drop(state);
         self.ready.notify_one();
     }
@@ -2265,8 +2262,8 @@ impl AsrExecutor {
         self.main_mailbox.set_dictation_active(active);
     }
 
-    pub(crate) fn request_keep_warm_burst(&self, passes: u8) {
-        self.main_mailbox.request_keep_warm_burst(passes);
+    pub(crate) fn request_keep_warm_burst(&self) {
+        self.main_mailbox.request_keep_warm_burst();
     }
 
     pub(crate) fn shutdown(&self) {

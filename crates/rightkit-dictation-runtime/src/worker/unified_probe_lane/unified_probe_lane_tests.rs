@@ -270,14 +270,14 @@ fn silence_burst_fires_once_per_silence_run_and_rearms_on_speech() {
 #[cfg(target_os = "windows")]
 fn silence_burst_queues_two_immediate_keep_warm_passes_behind_real_work() {
     let mailbox = MainAsrMailbox::default();
-    mailbox.request_keep_warm_burst(KEEP_WARM_BURST_PASSES);
+    mailbox.request_keep_warm_burst();
     assert_eq!(
         mailbox.state.lock().keep_warm_burst,
         0,
         "no burst outside dictation"
     );
     mailbox.set_dictation_active(true);
-    mailbox.request_keep_warm_burst(KEEP_WARM_BURST_PASSES);
+    mailbox.request_keep_warm_burst();
     mailbox.submit_opening(opening_request(7));
     if !keep_warm_enabled() {
         return; // battery or RIGHTKIT_ASR_KEEP_WARM_DISABLED: burst is gated off
@@ -294,7 +294,7 @@ fn silence_burst_queues_two_immediate_keep_warm_passes_behind_real_work() {
         "burst passes do not wait for idle"
     );
     assert_eq!(mailbox.state.lock().keep_warm_burst, 0);
-    mailbox.request_keep_warm_burst(KEEP_WARM_BURST_PASSES);
+    mailbox.request_keep_warm_burst();
     mailbox.set_dictation_active(false);
     assert_eq!(
         mailbox.state.lock().keep_warm_burst,
@@ -1425,13 +1425,4 @@ fn reset_origin_is_first_sample_actually_fed_not_old_stream_base() {
     // A recovery snapshot forces a reset; timestamp origin is snapshot
     // start, never stale requested stream base.
     assert_eq!(probe_reset_stream_base(6_559, 32_000, None), 32_000);
-}
-
-#[test]
-fn silence_after_the_wake_word_does_not_shorten_its_warm_up() {
-    let mailbox = MainAsrMailbox::default();
-    mailbox.set_dictation_active(true);
-    mailbox.request_keep_warm_burst(KEEP_WARM_WAKE_PASSES);
-    mailbox.request_keep_warm_burst(KEEP_WARM_BURST_PASSES);
-    assert_eq!(mailbox.state.lock().keep_warm_burst, KEEP_WARM_WAKE_PASSES);
 }

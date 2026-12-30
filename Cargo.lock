@@ -13546,6 +13546,7 @@ dependencies = [
  "rightkit-onnx",
  "rightkit-sidecar",
  "rightkit-speech-client",
+ "rightkit-sys",
  "rightkit-text-polish",
  "rightkit-transcript-library",
  "rightkit-voice-commands",
@@ -16151,7 +16152,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc 0.2.191",
  "windows 0.62.2",
