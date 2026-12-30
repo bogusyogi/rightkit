@@ -78,6 +78,29 @@ const KNOWN_COMMANDS: &[(&str, usize)] = &[
     ("insights", 4),
     ("caps", 4),
 ];
+/// Commands with two names people actually type. Typing the start of either one puts the row on
+/// top and shows that name first with the other in brackets: `/quit  (exit)`, `/exit  (quit)`.
+const TWIN_NAMES: &[(&str, &str)] = &[("clear", "new"), ("quit", "exit")];
+
+/// `(shown, other)` when `name` is a twin command and `filter` starts one of its names. The
+/// one-letter aliases count: `/q` is quit.
+fn twin_match(name: &str, filter: &str) -> Option<(&'static str, &'static str)> {
+    if filter.is_empty() {
+        return None;
+    }
+    // The catalog may list the command under either name.
+    let (first, second) = *TWIN_NAMES
+        .iter()
+        .find(|(first, second)| *first == name || *second == name)?;
+    if first.starts_with(filter) {
+        Some((first, second))
+    } else if second.starts_with(filter) {
+        Some((second, first))
+    } else {
+        None
+    }
+}
+
 /// Width of the group-label column in the grouped list.
 const GROUP_LABEL_COLS: usize = 9;
 /// Below this width the grouped list is one column.
@@ -308,6 +331,10 @@ impl CompletionPopup {
             }
         }
 
+        // The twin commands lead their prefix matches: `/c` is clear, `/e` is exit, not effort.
+        prefix.sort_by_key(|(index, _)| {
+            twin_match(&self.catalog[*index].name, &filter_lower).is_none()
+        });
         out.extend(exact);
         // An entry that matched on both name and alias appears once.
         let mut seen = std::collections::HashSet::new();
@@ -527,6 +554,10 @@ impl CompletionPopup {
             .iter()
             .map(|(index, _)| {
                 let candidate = &self.catalog[*index];
+                let filter = self.command_filter.trim().to_lowercase();
+                if let Some((shown, other)) = twin_match(&candidate.name, &filter) {
+                    return format!("/{shown}  ({other})");
+                }
                 match self.matched_alias(candidate) {
                     Some(alias) => format!("/{alias}  ({})", candidate.name),
                     None => format!("/{}", candidate.name),
