@@ -15,6 +15,16 @@ bound in.
 | `expired` | nobody confirmed it in time, and it was dropped |
 | `unknown` | the mailbox does not know the id |
 
+Feature `client` also has the client: it sends, confirms after the [`Inbox`] has stored, reconnects with pauses that
+grow from 1 s to 60 s and sends again what never arrived, goes through `HTTPS_PROXY` (and `NO_PROXY`), and trusts the
+system's certificates (`SSL_CERT_FILE` on Linux). It needs a Tokio runtime.
+
+```rust,ignore
+let client = Client::start(Config::new("https://mailbox.example", identity, trust), inbox)?;
+let envelope = client.seal(&peer, b"text")?;
+let outcome = client.send(envelope); // Pending, Held, Delivered
+```
+
 A message from a cloud session carries the session's credential (`rightkit-circle-key`). The receiver checks it itself
 and must treat the text as a cloud session's, never as the owner's word.
 

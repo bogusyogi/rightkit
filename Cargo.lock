@@ -12571,12 +12571,19 @@ dependencies = [
 name = "rightkit-chat-mailbox"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "hex",
  "hpke",
  "rightkit-circle-key",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]
@@ -12585,10 +12592,13 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
+ "rcgen",
  "rightkit-chat-mailbox",
  "rightkit-circle-key",
  "serde",
  "serde_json",
+ "tokio",
+ "tokio-rustls",
  "tungstenite 0.29.0",
  "wasm-bindgen",
  "worker",
@@ -19804,6 +19814,18 @@ dependencies = [
  "pin-project-lite",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite 0.29.0",
 ]
 
 [[package]]

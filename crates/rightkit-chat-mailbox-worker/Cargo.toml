@@ -31,8 +31,11 @@ getrandom = "0.4"
 [dev-dependencies]
 rightkit-chat-mailbox = { version = "0.1.0", path = "../rightkit-chat-mailbox" }
 rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key" }
+rcgen = "0.14"
 hex = "0.4"
 serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tungstenite = "0.29"
 
 [package.metadata.rightkit]

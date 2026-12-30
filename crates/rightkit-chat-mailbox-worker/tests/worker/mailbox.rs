@@ -1,10 +1,8 @@
 //! The mailbox, driven over real sockets by parties that sign and seal for real.
 
-mod support;
-
+use crate::support::{circle, now, Cloud, Party, Worker};
 use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, Reason, State};
 use rightkit_circle_key::{new_id, Keys, Removals};
-use support::{circle, now, Cloud, Party, Worker};
 
 fn receipt(id: &str, state: State) -> FromMailbox {
     FromMailbox::Receipt {

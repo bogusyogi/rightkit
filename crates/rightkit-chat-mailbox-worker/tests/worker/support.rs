@@ -1,7 +1,5 @@
 //! The built Worker in Cloudflare's local runtime, and the parties of a circle.
 
-#![allow(dead_code)]
-
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::net::TcpStream;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -27,14 +25,24 @@ pub fn now() -> u64 {
 /// A computer or a cloud session.
 pub struct Party {
     pub keys: Keys,
+    pub seeds: ([u8; 32], [u8; 32]),
     pub address: String,
     pub chain: Option<Chain>,
 }
 
+fn made() -> (Keys, ([u8; 32], [u8; 32])) {
+    let mut seeds = ([0; 32], [0; 32]);
+    getrandom::fill(&mut seeds.0).unwrap();
+    getrandom::fill(&mut seeds.1).unwrap();
+    (Keys::from_seeds(&seeds.0, &seeds.1).unwrap(), seeds)
+}
+
 impl Party {
     pub fn device() -> Party {
+        let (keys, seeds) = made();
         Party {
-            keys: Keys::generate().unwrap(),
+            keys,
+            seeds,
             address: new_id().unwrap(),
             chain: None,
         }
@@ -109,11 +117,12 @@ impl Cloud {
     }
 
     pub fn session(&self, ttl: u64) -> Party {
-        let keys = Keys::generate().unwrap();
+        let (keys, seeds) = made();
         let chain = Chain::issue(&self.keys, &self.grant, keys.public(), now(), ttl).unwrap();
         let address = session_id(keys.public());
         Party {
             keys,
+            seeds,
             address,
             chain: Some(chain),
         }

@@ -5,9 +5,14 @@
 //!
 //! * [`protocol`]: what travels, what is signed, and the limits. The Worker needs only this.
 //! * [`seal`] (feature `client`): HPKE to the receiver's X-Wing key, with sender, receiver and id bound in.
+//! * [`client`] (feature `client`): the connection, the receipts and the reconnecting.
 
 pub mod protocol;
 
+#[cfg(feature = "client")]
+pub mod client;
+#[cfg(feature = "client")]
+mod connect;
 #[cfg(feature = "client")]
 pub mod seal;
 
