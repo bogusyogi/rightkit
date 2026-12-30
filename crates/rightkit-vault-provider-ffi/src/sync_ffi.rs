@@ -11,30 +11,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use rightkit_vault_provider::pairing::{
+    ct_eq, device_keys_from_seeds, generate_device_seeds, hex_array, hex_encode, initial_snapshot,
+    map_sync_error, parse_roster_entries, serialize_secret_json, split_seeds, Joiner,
+    SecretJsonString,
+};
 use rightkit_vault_provider::{Failure, Status};
 use rightkit_vault_sync::wire::{base64_decode, base64_encode, error_for_status, push_chunks};
 use rightkit_vault_sync::{
-    chain_link, enroll_with_recovery, generate_recovery_code, open_bundle, recovery_device_keys,
-    refusal_from_worker, sign_session, Action, AppendOutcome, Config as SyncConfig, DeviceId,
-    DeviceKeys, EnrollTranscript, Error as SyncError, Hash, KeyBookMeta, KeyWrap, NewDeviceSession,
-    OpKind, OpPage, PairingOffer, PairingProof, PushItem, PushOutcome, RecoveryKeys, RefusalCode,
-    Roster, RosterEntry, Route, SessionChallenge, SignedCheckpoint, Snapshot, SyncClient,
-    SyncServer, TransportError, MAX_WRONG_CODES, ZERO_HASH,
+    chain_link, enroll_with_recovery, generate_recovery_code, recovery_device_keys,
+    refusal_from_worker, sign_session, AppendOutcome, Config as SyncConfig, DeviceId, DeviceKeys,
+    Error as SyncError, Hash, KeyWrap, OpKind, OpPage, PushItem, PushOutcome, RecoveryKeys,
+    RefusalCode, Roster, RosterEntry, Route, SessionChallenge, SignedCheckpoint, Snapshot,
+    SyncClient, SyncServer, TransportError, ZERO_HASH,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{bytes, clear, json_bytes, publish, run, RkvpBuffer};
 
 /// Largest JSON input accepted by sync/pairing/recovery calls (matches `wire::MAX_ANSWER_BYTES`).
 const MAX_SYNC_INPUT_BYTES: usize = 8 * 1024 * 1024;
-const MAX_ROSTER_ENTRIES: usize = 256;
-const MAX_BUNDLE_BYTES: usize = 256 * 1024;
-const CODE_DIGITS: usize = 6;
-const PASTE_SLOT: &str = "paste";
-const INVITATION_TAG: &str = "RPI1";
 const DEFAULT_PULL_LIMIT: usize = 100;
 const DEFAULT_MAX_PUSH_OPS: usize = 40;
 const DEFAULT_MAX_PUSH_BYTES: usize = 2 * 1024 * 1024;
@@ -55,139 +53,6 @@ pub struct RkvpRecoverySession {
 #[repr(C)]
 pub struct RkvpSyncSession {
     _opaque: [u8; 0],
-}
-
-struct PairingState {
-    account: String,
-    slot: String,
-    seeds: Zeroizing<[u8; 64]>,
-    keys: DeviceKeys,
-    session: NewDeviceSession,
-    offer: Option<PairingOffer>,
-    nonce_new: Option<[u8; 16]>,
-    wrong: u32,
-    burned: bool,
-    confirmed: bool,
-    countersigned: Option<Vec<u8>>,
-    /// SHA-256 digest of the `bundle_json` bytes that produced `finished_reply`, so retries are
-    /// accepted only for the identical bundle and any different bundle is refused.
-    finished_bundle_digest: Option<[u8; 32]>,
-    /// Cached serialized finish reply so the host can retry after a transient Keychain/storage
-    /// failure without losing the already-enrolled device; zeroed when the handle is closed.
-    finished_reply: Option<Zeroizing<Vec<u8>>>,
-}
-
-/// Pre-reserved initial capacity for secret-bearing FFI JSON replies (pairing/recovery).
-const SECRET_JSON_INITIAL_CAP: usize = 4096;
-
-/// Writer that appends secret-bearing JSON bytes into a `Zeroizing<Vec<u8>>` without ever letting
-/// raw `Vec` reallocation free an unzeroed heap block.
-struct ZeroizingWriter(Zeroizing<Vec<u8>>);
-
-impl ZeroizingWriter {
-    fn with_capacity(capacity: usize) -> ZeroizingWriter {
-        ZeroizingWriter(Zeroizing::new(Vec::with_capacity(capacity)))
-    }
-
-    fn into_inner(self) -> Zeroizing<Vec<u8>> {
-        self.0
-    }
-
-    fn grow_zeroing(&mut self, needed: usize) {
-        let target_cap = self
-            .0
-            .capacity()
-            .checked_mul(2)
-            .unwrap_or(needed)
-            .max(needed);
-        let mut next = Zeroizing::new(Vec::with_capacity(target_cap));
-        next.extend_from_slice(self.0.as_slice());
-        let mut old = std::mem::replace(&mut self.0, next);
-        old.zeroize();
-    }
-}
-
-impl std::io::Write for ZeroizingWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let needed = self.0.len().checked_add(buf.len()).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "reply buffer overflow")
-        })?;
-        if needed > self.0.capacity() {
-            self.grow_zeroing(needed);
-        }
-        self.0.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A secret string serialized directly to JSON without passing through `serde_json::Value`.
-/// Its backing heap buffer is zeroed on drop via `Zeroizing<String>`.
-struct SecretJsonString(Zeroizing<String>);
-
-impl SecretJsonString {
-    fn new(text: String) -> SecretJsonString {
-        SecretJsonString(Zeroizing::new(text))
-    }
-
-    fn from_zeroizing(text: Zeroizing<String>) -> SecretJsonString {
-        SecretJsonString(text)
-    }
-}
-
-impl Serialize for SecretJsonString {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.0.as_str())
-    }
-}
-
-impl Zeroize for SecretJsonString {
-    fn zeroize(&mut self) {
-        self.0.zeroize();
-    }
-}
-
-/// Serializes a secret-bearing struct directly into a zeroizing JSON byte buffer via
-/// `ZeroizingWriter`, so no intermediate heap reallocation leaves unzeroed secret bytes behind.
-fn serialize_secret_json<T: Serialize>(value: &T) -> Result<Zeroizing<Vec<u8>>, Failure> {
-    let mut writer = ZeroizingWriter::with_capacity(SECRET_JSON_INITIAL_CAP);
-    serde_json::to_writer(&mut writer, value).map_err(|_| Failure::internal("reply json"))?;
-    Ok(writer.into_inner())
-}
-
-#[derive(Serialize)]
-struct RelayMessageWire<'a> {
-    from: &'static str,
-    kind: &'static str,
-    body: &'a str,
-}
-
-#[derive(Serialize)]
-struct PairBeginReply<'a> {
-    account: &'a str,
-    slot: &'a str,
-    invitation_secret: Option<SecretJsonString>,
-    device_id: &'a str,
-    request: &'a Value,
-    relay_message: RelayMessageWire<'a>,
-}
-
-#[derive(Serialize)]
-struct PairFinishReply<'a> {
-    account: &'a str,
-    device_id: &'a str,
-    root_device: &'a str,
-    roster_seq: u64,
-    roster_hash: String,
-    generation: u64,
-    root_key_b64: SecretJsonString,
-    device_sign_seed_b64: SecretJsonString,
-    device_enc_seed_b64: SecretJsonString,
-    header_json: &'a Value,
-    sync_snapshot_json: &'a str,
 }
 
 #[derive(Serialize)]
@@ -272,14 +137,12 @@ unsafe fn sync_text<'a>(pointer: *const c_char) -> Result<&'a str, Failure> {
 /// # Safety
 ///
 /// `handle` is null or a live pointer returned by `rkvp_pair_join_begin`, used exclusively by this call.
-unsafe fn pairing_mut<'a>(
-    handle: *mut RkvpPairingSession,
-) -> Result<&'a mut PairingState, Failure> {
+unsafe fn pairing_mut<'a>(handle: *mut RkvpPairingSession) -> Result<&'a mut Joiner, Failure> {
     if handle.is_null() {
         return Err(Failure::malformed("pairing session"));
     }
-    // SAFETY: not null; allocated by `Box::into_raw(Box<PairingState>)` and exclusively borrowed here.
-    Ok(unsafe { &mut *handle.cast::<PairingState>() })
+    // SAFETY: not null; allocated by `Box::into_raw(Box<Joiner>)` and exclusively borrowed here.
+    Ok(unsafe { &mut *handle.cast::<Joiner>() })
 }
 
 /// Shared borrow of a recovery handle.
@@ -323,253 +186,8 @@ unsafe fn sync_mut<'a>(handle: *mut RkvpSyncSession) -> Result<&'a mut SyncState
     Ok(unsafe { &mut *handle.cast::<SyncState>() })
 }
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-
-fn hex_encode(input: &[u8]) -> String {
-    let mut out = String::with_capacity(input.len().saturating_mul(2));
-    for &byte in input {
-        if let Some(&hi) = HEX_DIGITS.get(usize::from(byte >> 4)) {
-            out.push(char::from(hi));
-        }
-        if let Some(&lo) = HEX_DIGITS.get(usize::from(byte & 0x0f)) {
-            out.push(char::from(lo));
-        }
-    }
-    out
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    let raw = text.as_bytes();
-    if !raw.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(raw.len() / 2);
-    for &[hi, lo] in raw.as_chunks::<2>().0 {
-        out.push((hex_nibble(hi)? << 4) | hex_nibble(lo)?);
-    }
-    Some(out)
-}
-
-fn hex_array<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let decoded = hex_decode(text)?;
-    <[u8; N]>::try_from(decoded).ok()
-}
-
-fn split_seeds(seeds: &[u8; 64]) -> Result<(&[u8; 32], &[u8; 32]), Failure> {
-    let (sign, rest) = seeds
-        .split_first_chunk::<32>()
-        .ok_or_else(|| Failure::internal("device seeds"))?;
-    let enc = <&[u8; 32]>::try_from(rest).map_err(|_| Failure::internal("device seeds"))?;
-    Ok((sign, enc))
-}
-
-fn generate_device_seeds() -> Result<(Zeroizing<[u8; 64]>, DeviceKeys), Failure> {
-    let mut seeds = Zeroizing::new([0u8; 64]);
-    getrandom::fill(seeds.as_mut_slice()).map_err(|_| Failure::internal("random source"))?;
-    let (sign, enc) = split_seeds(&seeds)?;
-    let keys = DeviceKeys::from_seeds(sign, enc).map_err(|_| Failure::internal("device keys"))?;
-    Ok((seeds, keys))
-}
-
-fn device_keys_from_seeds(seeds: &[u8; 64]) -> Result<DeviceKeys, Failure> {
-    let (sign, enc) = split_seeds(seeds)?;
-    DeviceKeys::from_seeds(sign, enc).map_err(|_| Failure::internal("device keys"))
-}
-
-fn valid_slot(slot: &str) -> bool {
-    slot == PASTE_SLOT
-        || (slot.len() == 32 && slot.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
-}
-
-fn parse_invitation(text: &str) -> Option<(String, String, String)> {
-    let parts: Vec<&str> = text.trim().split('~').collect();
-    match parts.as_slice() {
-        [tag, account, slot, secret]
-            if *tag == INVITATION_TAG
-                && !account.is_empty()
-                && hex_array::<16>(slot).is_some()
-                && hex_array::<16>(secret).is_some() =>
-        {
-            Some((
-                (*account).to_string(),
-                (*slot).to_string(),
-                (*secret).to_string(),
-            ))
-        }
-        _ => None,
-    }
-}
-
-fn parse_roster_entry(mut value: Value) -> Result<RosterEntry, Failure> {
-    if let Some(Value::String(action)) = value.get_mut("action") {
-        *action = action.to_ascii_lowercase();
-    }
-    serde_json::from_value::<RosterEntry>(value)
-        .map_err(|_| Failure::with_status("vault_format", "roster entry", Status::VaultFormat))
-}
-
-fn parse_roster_entries(values: Vec<Value>) -> Result<Vec<RosterEntry>, Failure> {
-    if values.len() > MAX_ROSTER_ENTRIES {
-        return Err(Failure::with_status(
-            "vault_format",
-            "roster too large",
-            Status::VaultFormat,
-        ));
-    }
-    values.into_iter().map(parse_roster_entry).collect()
-}
-
-fn initial_snapshot(
-    account: &str,
-    keys: DeviceKeys,
-    root: &DeviceId,
-    roster: &Roster,
-) -> Result<Snapshot, Failure> {
-    let snap = Snapshot {
-        root: root.clone(),
-        roster: roster.entries().to_vec(),
-        pending_roster: Vec::new(),
-        ops: Vec::new(),
-        pending_cps: Default::default(),
-        purged: Vec::new(),
-        links: Vec::new(),
-        pin_seq: 0,
-        pin_link: ZERO_HASH,
-        pins: Vec::new(),
-        acks: Vec::new(),
-        next_counter: 1,
-        cp_counter: 0,
-        last_cp_seq: 0,
-        keybook: KeyBookMeta::default(),
-        revisions: Vec::new(),
-    };
-    let restored =
-        SyncClient::restore(account, keys, SyncConfig::default(), &snap).map_err(|_| {
-            Failure::with_status("vault_format", "initial sync snapshot", Status::VaultFormat)
-        })?;
-    Ok(restored.snapshot())
-}
-
-fn map_sync_error(error: &SyncError) -> Failure {
-    match error {
-        SyncError::Invalid { .. } => Failure::malformed("sync argument"),
-        SyncError::Pairing(_)
-        | SyncError::NotEnrolled
-        | SyncError::SelfRevoked
-        | SyncError::RotationRequired(_)
-        | SyncError::Refused(_) => Failure::with_status("denied", "sync refused", Status::Denied),
-        SyncError::BadSignature
-        | SyncError::BadKey
-        | SyncError::WrongAccount
-        | SyncError::UntrustedRoot
-        | SyncError::UnknownSigner
-        | SyncError::RevokedSigner
-        | SyncError::BrokenChain
-        | SyncError::RosterReplay
-        | SyncError::RosterReordered
-        | SyncError::RosterFork
-        | SyncError::DeviceIdMismatch
-        | SyncError::DuplicateDevice
-        | SyncError::KeyReuse
-        | SyncError::UnknownDevice
-        | SyncError::AlreadyRevoked
-        | SyncError::LastDevice
-        | SyncError::TooManyDevices
-        | SyncError::LogPositionRegressed
-        | SyncError::BadEntry(_)
-        | SyncError::Rollback
-        | SyncError::Fork
-        | SyncError::NonContiguous
-        | SyncError::CheckpointMismatch
-        | SyncError::WrapInvalid(_)
-        | SyncError::BadSnapshot(_) => Failure::with_status(
-            "vault_format",
-            "sync verification failed",
-            Status::VaultFormat,
-        ),
-        SyncError::UnknownItem
-        | SyncError::ItemConflict
-        | SyncError::ItemTombstoned
-        | SyncError::UnknownCollection
-        | SyncError::TooLarge
-        | SyncError::OutboxFull => Failure::malformed("sync write invalid"),
-        SyncError::ServerContradictsRoster | SyncError::Transport(_) => {
-            Failure::with_status("denied", "sync transport refused", Status::Denied)
-        }
-        SyncError::Random => Failure::internal("random source"),
-    }
-}
-
 // ---- Pairing (New Device Join) -------------------------------------------------------------------
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PairBeginInput {
-    #[serde(default)]
-    account: Option<String>,
-    #[serde(default)]
-    slot: Option<String>,
-    #[serde(default)]
-    invitation: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum NonceInput {
-    Hex(String),
-    Bytes(Vec<u8>),
-}
-
-impl NonceInput {
-    fn into_array(self) -> Option<[u8; 16]> {
-        let raw = match self {
-            NonceInput::Hex(text) => hex_decode(&text)?,
-            NonceInput::Bytes(bytes) => bytes,
-        };
-        <[u8; 16]>::try_from(raw).ok()
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PairOfferInput {
-    approver: String,
-    root: String,
-    #[serde(alias = "nonceApprover", alias = "nonce_approver")]
-    nonce_approver: NonceInput,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PairFinishInput {
-    roster: Vec<Value>,
-    #[serde(alias = "sealed", alias = "sealed_bundle")]
-    sealed_hex: Option<String>,
-    #[serde(default)]
-    sealed_bundle_b64: Option<String>,
-    #[serde(default)]
-    slot: Option<String>,
-}
+// The logic is `rightkit_vault_provider::pairing::Joiner`; these read the arguments and publish the reply.
 
 /// Begins pairing as a new device: generates Ed25519 + X25519 device keys inside Rust, starts a
 /// `rightkit_vault_sync::NewDeviceSession`, and returns the `/v2/pair/{slot}/messages` request JSON
@@ -597,82 +215,12 @@ pub unsafe extern "C" fn rkvp_pair_join_begin(
         }
         // SAFETY: caller promises a NUL-terminated UTF-8 string valid for the call.
         let raw = unsafe { sync_text(request_json) }?;
-        let input: PairBeginInput =
-            serde_json::from_str(raw).map_err(|_| Failure::malformed("pair begin json"))?;
-
-        let (account, slot, invitation_secret) = match (&input.invitation, &input.account) {
-            (Some(inv), maybe_account) => {
-                let (inv_acct, inv_slot, inv_secret) =
-                    parse_invitation(inv).ok_or_else(|| Failure::malformed("invitation"))?;
-                if let Some(acct) = maybe_account {
-                    if acct.trim() != inv_acct {
-                        return Err(Failure::malformed("invitation account mismatch"));
-                    }
-                }
-                (inv_acct, inv_slot, Some(SecretJsonString::new(inv_secret)))
-            }
-            (None, Some(acct)) => {
-                let slot = input
-                    .slot
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(PASTE_SLOT)
-                    .to_string();
-                if !valid_slot(&slot) {
-                    return Err(Failure::malformed("slot"));
-                }
-                (acct.trim().to_string(), slot, None)
-            }
-            (None, None) => return Err(Failure::malformed("account or invitation required")),
-        };
-
-        let (seeds, keys) = generate_device_seeds()?;
-        let (session, request) =
-            NewDeviceSession::start(&keys, &account).map_err(|e| map_sync_error(&e))?;
-        let request_wire = json!({
-            "account": request.account,
-            "signKey": hex_encode(&request.sign_key),
-            "encKey": hex_encode(request.enc_key.as_bytes()),
-            "commit": request.commit,
-        });
-        let request_body =
-            serde_json::to_string(&request_wire).map_err(|_| Failure::internal("request json"))?;
-        let device_id = keys.id().as_str().to_string();
-        let reply = PairBeginReply {
-            account: &account,
-            slot: &slot,
-            invitation_secret,
-            device_id: &device_id,
-            request: &request_wire,
-            relay_message: RelayMessageWire {
-                from: "new",
-                kind: "request",
-                body: &request_body,
-            },
-        };
-        let reply_bytes = serialize_secret_json(&reply)?;
-        drop(reply);
-        let state = PairingState {
-            account,
-            slot,
-            seeds,
-            keys,
-            session,
-            offer: None,
-            nonce_new: None,
-            wrong: 0,
-            burned: false,
-            confirmed: false,
-            countersigned: None,
-            finished_bundle_digest: None,
-            finished_reply: None,
-        };
+        let (state, reply_bytes) = Joiner::begin(raw)?;
         let handle = Box::into_raw(Box::new(state)).cast::<RkvpPairingSession>();
         // SAFETY: `out` is non-null and writable by caller contract.
         if let Err(err) = unsafe { publish(out, reply_bytes) } {
             // SAFETY: `handle` was just created by `Box::into_raw` and has not been exposed.
-            drop(unsafe { Box::from_raw(handle.cast::<PairingState>()) });
+            drop(unsafe { Box::from_raw(handle.cast::<Joiner>()) });
             return Err(err);
         }
         // SAFETY: `out_session` is non-null and writable by caller contract.
@@ -693,7 +241,7 @@ pub unsafe extern "C" fn rkvp_pair_join_close(session: *mut RkvpPairingSession) 
     }
     let _dropped = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: non-null handle created by `Box::into_raw` in `rkvp_pair_join_begin`.
-        drop(unsafe { Box::from_raw(session.cast::<PairingState>()) });
+        drop(unsafe { Box::from_raw(session.cast::<Joiner>()) });
     }));
 }
 
@@ -715,51 +263,8 @@ pub unsafe extern "C" fn rkvp_pair_join_receive_offer(
     run(|| {
         // SAFETY: caller promises an exclusive live handle.
         let state = unsafe { pairing_mut(session) }?;
-        if state.burned {
-            return Err(Failure::with_status(
-                "denied",
-                "pairing session burned",
-                Status::Denied,
-            ));
-        }
-        if state.offer.is_some() {
-            return Err(Failure::malformed("offer already received"));
-        }
         // SAFETY: caller promises a NUL-terminated UTF-8 string.
-        let raw = unsafe { sync_text(offer_json) }?;
-        let wire: PairOfferInput =
-            serde_json::from_str(raw).map_err(|_| Failure::malformed("offer json"))?;
-        let offer = PairingOffer {
-            approver: DeviceId::parse(&wire.approver)
-                .map_err(|_| Failure::malformed("approver id"))?,
-            root: DeviceId::parse(&wire.root).map_err(|_| Failure::malformed("root id"))?,
-            nonce_approver: wire
-                .nonce_approver
-                .into_array()
-                .ok_or_else(|| Failure::malformed("nonce_approver"))?,
-        };
-        let (reveal, code) = state
-            .session
-            .receive_offer(&offer)
-            .map_err(|e| map_sync_error(&e))?;
-        let reveal_wire = json!({
-            "nonceNew": hex_encode(&reveal.nonce_new),
-        });
-        let reveal_body =
-            serde_json::to_string(&reveal_wire).map_err(|_| Failure::internal("reveal json"))?;
-        state.nonce_new = Some(reveal.nonce_new);
-        state.offer = Some(offer.clone());
-        let reply = json!({
-            "reveal": reveal_wire,
-            "relay_message": {
-                "from": "new",
-                "kind": "reveal",
-                "body": reveal_body,
-            },
-            "pairing_code": code,
-            "approver": offer.approver.as_str(),
-            "root_device": offer.root.as_str(),
-        });
+        let reply = state.receive_offer(unsafe { sync_text(offer_json) })?;
         // SAFETY: `out` is null or writable for one `RkvpBuffer`.
         unsafe { publish(out, json_bytes(&reply)?) }
     })
@@ -784,49 +289,10 @@ pub unsafe extern "C" fn rkvp_pair_join_confirm_code(
     run(|| {
         // SAFETY: caller promises an exclusive live handle.
         let state = unsafe { pairing_mut(session) }?;
-        if state.burned {
-            return Err(Failure::with_status(
-                "denied",
-                "pairing session burned",
-                Status::Denied,
-            ));
-        }
-        if state.offer.is_none() {
-            return Err(Failure::malformed("no offer received"));
-        }
-        if state.confirmed {
-            return Err(Failure::malformed("code already confirmed"));
-        }
         // SAFETY: caller promises a NUL-terminated UTF-8 string.
-        let typed = unsafe { sync_text(code) }?.trim();
-        let well_formed = typed.len() == CODE_DIGITS && typed.bytes().all(|b| b.is_ascii_digit());
-        if well_formed && state.session.confirm_code(typed).is_ok() {
-            state.confirmed = true;
-            let root = state
-                .session
-                .root()
-                .map_err(|_| Failure::internal("confirmed root"))?;
-            let reply = json!({
-                "confirmed": true,
-                "root_device": root.as_str(),
-            });
-            // SAFETY: `out` is null or writable for one `RkvpBuffer`.
-            return unsafe { publish(out, json_bytes(&reply)?) };
-        }
-        state.wrong = state.wrong.saturating_add(1);
-        if state.wrong >= MAX_WRONG_CODES {
-            state.burned = true;
-            return Err(Failure::with_status(
-                "denied",
-                "pairing session burned",
-                Status::Denied,
-            ));
-        }
-        Err(Failure::with_status(
-            "verification_required",
-            "pairing code mismatch",
-            Status::NotVerified,
-        ))
+        let reply = state.confirm_code(unsafe { sync_text(code) })?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer`.
+        unsafe { publish(out, json_bytes(&reply)?) }
     })
 }
 
@@ -848,35 +314,8 @@ pub unsafe extern "C" fn rkvp_pair_join_countersign(
     run(|| {
         // SAFETY: caller promises an exclusive live handle.
         let state = unsafe { pairing_mut(session) }?;
-        if state.burned || !state.confirmed {
-            return Err(Failure::with_status(
-                "denied",
-                "pairing code not confirmed",
-                Status::Denied,
-            ));
-        }
-        if state.countersigned.is_some() {
-            return Err(Failure::malformed("draft already countersigned"));
-        }
         // SAFETY: caller promises a NUL-terminated UTF-8 string.
-        let raw = unsafe { sync_text(draft_json) }?;
-        let draft_val: Value =
-            serde_json::from_str(raw).map_err(|_| Failure::malformed("draft json"))?;
-        let draft = parse_roster_entry(draft_val)?;
-        let signature = state
-            .session
-            .countersign(&state.keys, &draft)
-            .map_err(|e| map_sync_error(&e))?;
-        let signature_hex = hex_encode(&signature);
-        state.countersigned = Some(draft.signing_bytes());
-        let reply = json!({
-            "signature_hex": &signature_hex,
-            "relay_message": {
-                "from": "new",
-                "kind": "countersignature",
-                "body": &signature_hex,
-            },
-        });
+        let reply = state.countersign(unsafe { sync_text(draft_json) })?;
         // SAFETY: `out` is null or writable for one `RkvpBuffer`.
         unsafe { publish(out, json_bytes(&reply)?) }
     })
@@ -902,174 +341,10 @@ pub unsafe extern "C" fn rkvp_pair_join_finish(
     run(|| {
         // SAFETY: caller promises an exclusive live handle.
         let state = unsafe { pairing_mut(session) }?;
-        if state.burned || !state.confirmed {
-            return Err(Failure::with_status(
-                "denied",
-                "pairing code not confirmed",
-                Status::Denied,
-            ));
-        }
         // SAFETY: caller promises a NUL-terminated UTF-8 string.
-        let raw = unsafe { sync_text(bundle_json) }?;
-        let bundle_digest: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
-        if let (Some(cached), Some(expected_digest)) =
-            (&state.finished_reply, &state.finished_bundle_digest)
-        {
-            if !ct_eq(&bundle_digest, expected_digest) {
-                return Err(Failure::malformed(
-                    "pairing already finished with a different bundle",
-                ));
-            }
-            let retry_bytes = Zeroizing::new(cached.as_slice().to_vec());
-            // SAFETY: `out` is null or writable for one `RkvpBuffer`.
-            return unsafe { publish(out, retry_bytes) };
-        }
-        let countersigned = state.countersigned.as_ref().ok_or_else(|| {
-            Failure::with_status("denied", "draft not countersigned", Status::Denied)
-        })?;
-        let (offer, nonce_new) = match (&state.offer, state.nonce_new) {
-            (Some(offer), Some(nonce_new)) => (offer, nonce_new),
-            _ => return Err(Failure::malformed("pairing state incomplete")),
-        };
-        let root = state
-            .session
-            .root()
-            .map_err(|_| Failure::with_status("denied", "root not confirmed", Status::Denied))?
-            .clone();
-
-        let input: PairFinishInput =
-            serde_json::from_str(raw).map_err(|_| Failure::malformed("bundle json"))?;
-        let slot = input
-            .slot
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(state.slot.as_str());
-        if !valid_slot(slot) {
-            return Err(Failure::malformed("slot"));
-        }
-        let sealed_bytes = match (&input.sealed_hex, &input.sealed_bundle_b64) {
-            (Some(hex_str), _) => hex_decode(hex_str).ok_or_else(|| {
-                Failure::with_status("vault_format", "sealed bundle hex", Status::VaultFormat)
-            })?,
-            (None, Some(b64_str)) => base64_decode(b64_str).ok_or_else(|| {
-                Failure::with_status("vault_format", "sealed bundle b64", Status::VaultFormat)
-            })?,
-            (None, None) => {
-                return Err(Failure::malformed("sealed bundle required"));
-            }
-        };
-        if sealed_bytes.len() > MAX_BUNDLE_BYTES {
-            return Err(Failure::with_status(
-                "vault_format",
-                "sealed bundle too large",
-                Status::VaultFormat,
-            ));
-        }
-
-        let entries = parse_roster_entries(input.roster)?;
-        if entries.is_empty() {
-            return Err(Failure::with_status(
-                "vault_format",
-                "empty roster",
-                Status::VaultFormat,
-            ));
-        }
-        let mut roster = Roster::new(&state.account, root.clone());
-        for entry in &entries {
-            roster.apply(entry).map_err(|e| map_sync_error(&e))?;
-        }
-        let me = state.keys.id();
-        let record = roster
-            .device(me)
-            .filter(|record| record.revoked.is_none())
-            .ok_or_else(|| {
-                Failure::with_status(
-                    "vault_format",
-                    "device missing from roster",
-                    Status::VaultFormat,
-                )
-            })?;
-        let entry = roster.entry(record.enrolled_seq).ok_or_else(|| {
-            Failure::with_status(
-                "vault_format",
-                "enrollment entry missing",
-                Status::VaultFormat,
-            )
-        })?;
-        let proof = PairingProof {
-            nonce_new,
-            nonce_approver: offer.nonce_approver,
-        };
-        let enrolled_as_paired = entry.action == Action::Enroll
-            && entry.device == *me
-            && entry.signer == offer.approver
-            && entry.pairing == Some(proof)
-            && entry.sign_key == state.keys.sign_public()
-            && entry.enc_key == state.keys.enc_public()
-            && ct_eq(&entry.signing_bytes(), countersigned)
-            && roster.is_active(&offer.approver);
-        if !enrolled_as_paired {
-            return Err(Failure::with_status(
-                "vault_format",
-                "enrollment entry does not match pairing",
-                Status::VaultFormat,
-            ));
-        }
-
-        let transcript = EnrollTranscript {
-            slot,
-            account: &state.account,
-            approver: offer.approver.as_str(),
-            new_device: me.as_str(),
-            root_device: root.as_str(),
-            nonce_new,
-            nonce_approver: offer.nonce_approver,
-            roster_seq: roster.head_seq(),
-            roster_head: roster.head_hash(),
-        };
-        let opened = open_bundle(&state.keys, &transcript, &sealed_bytes).map_err(|_| {
-            Failure::with_status(
-                "vault_format",
-                "enrollment bundle failed authentication",
-                Status::VaultFormat,
-            )
-        })?;
-        let header_value: Value = serde_json::from_slice(&opened.header_json).map_err(|_| {
-            Failure::with_status(
-                "vault_format",
-                "enrollment bundle header json",
-                Status::VaultFormat,
-            )
-        })?;
-
-        let (sign_seed, enc_seed) = split_seeds(&state.seeds)?;
-        let sync_keys = device_keys_from_seeds(&state.seeds)?;
-        let snapshot = initial_snapshot(&state.account, sync_keys, &root, &roster)?;
-        let snapshot_json =
-            serde_json::to_string(&snapshot).map_err(|_| Failure::internal("snapshot json"))?;
-
-        let reply = PairFinishReply {
-            account: &state.account,
-            device_id: me.as_str(),
-            root_device: root.as_str(),
-            roster_seq: roster.head_seq(),
-            roster_hash: hex_encode(&roster.head_hash()),
-            generation: opened.generation,
-            root_key_b64: SecretJsonString::new(base64_encode(opened.root.as_slice())),
-            device_sign_seed_b64: SecretJsonString::new(base64_encode(sign_seed)),
-            device_enc_seed_b64: SecretJsonString::new(base64_encode(enc_seed)),
-            header_json: &header_value,
-            sync_snapshot_json: &snapshot_json,
-        };
-        let reply_bytes = serialize_secret_json(&reply)?;
-        drop(reply);
-        let cached = Zeroizing::new(reply_bytes.as_slice().to_vec());
+        let reply_bytes = state.finish(unsafe { sync_text(bundle_json) })?;
         // SAFETY: `out` is null or writable for one `RkvpBuffer`.
-        unsafe { publish(out, reply_bytes) }?;
-        state.finished_bundle_digest = Some(bundle_digest);
-        state.finished_reply = Some(cached);
-        Ok(())
+        unsafe { publish(out, reply_bytes) }
     })
 }
 
@@ -2417,30 +1692,4 @@ pub unsafe extern "C" fn rkvp_sync_apply_push_response(
         // SAFETY: `out` is null or writable for one `RkvpBuffer`.
         unsafe { publish(out, json_bytes(&reply)?) }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zeroizing_writer_matches_serde_json_across_capacity_growth() -> Result<(), Failure> {
-        #[derive(Serialize)]
-        struct Sample {
-            secret: SecretJsonString,
-            padding: String,
-        }
-        let sample = Sample {
-            secret: SecretJsonString::new("synthetic-secret-material".to_string()),
-            padding: "x".repeat(SECRET_JSON_INITIAL_CAP * 2 + 123),
-        };
-        let mut small_writer = ZeroizingWriter::with_capacity(16);
-        serde_json::to_writer(&mut small_writer, &sample)
-            .map_err(|_| Failure::internal("sample json"))?;
-        let grown = small_writer.into_inner();
-        let serialized = serialize_secret_json(&sample)?;
-        assert_eq!(grown.as_slice(), serialized.as_slice());
-        assert!(serialized.len() > SECRET_JSON_INITIAL_CAP * 2);
-        Ok(())
-    }
 }

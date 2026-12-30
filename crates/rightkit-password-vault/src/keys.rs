@@ -338,6 +338,24 @@ impl MasterKeys {
         }
     }
 
+    /// Both keys, to be kept only inside a sealed record. Capacity leaves room for the caller to append.
+    pub(crate) fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(8 * KEY_LEN));
+        out.extend_from_slice(self.opening.expose());
+        out.extend_from_slice(self.proof_seed.expose());
+        out
+    }
+
+    pub(crate) fn from_bytes_pair(bytes: &[u8]) -> Result<MasterKeys> {
+        let ([opening, proof_seed], []) = bytes.as_chunks::<KEY_LEN>() else {
+            return Err(Error::Format("password keys"));
+        };
+        Ok(MasterKeys {
+            opening: Key::from_slice(opening)?,
+            proof_seed: Key::from_slice(proof_seed)?,
+        })
+    }
+
     fn signing_key(&self) -> SigningKey {
         SigningKey::from_bytes(self.proof_seed.expose())
     }

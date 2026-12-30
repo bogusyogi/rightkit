@@ -577,6 +577,10 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
     inner = hook(aliases.clone(), hook(grants.clone(), inner));
     inner = hook(pairing.clone(), inner);
     if let Some(copy) = autofill_copy(config, data) {
+        copy.serve_backup_state({
+            let sync = Arc::clone(&sync);
+            Arc::new(move || sync.is_backed_up())
+        });
         copy.keep_current(engine.notice)?;
         inner = hook(copy, inner);
     }

@@ -42,6 +42,9 @@ pub struct MetaWire {
     /// The root key wrapped for the printed recovery code (`Vault::recovery_wrap`), as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_wrap: Option<String>,
+    /// The root key wrapped for the recovery passkey's PRF output, as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey_wrap: Option<String>,
 }
 
 /// Bytes inside JSON. Written as standard base64 text (about 1.33 times the size; a number array would be four times).

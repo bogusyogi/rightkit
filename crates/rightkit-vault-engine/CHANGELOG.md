@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Follows the passkey backup state while the AutoFill copy is served.
 - `vault.alias.providers` and `.create` work (`rightkit-email-alias`); `vault.passkey.all` includes `user_handle`; health answers include `checkup`.
 - **Breaking:** `assembly::VaultConfig::passkey_sync`: on Windows the provider program is run with `--sync` after an unlock or a passkey change.
 - Added `vault.account.sign_in`: an existing vault on a new computer with the account and the master password (L2's `vault.sync.sign_in`).

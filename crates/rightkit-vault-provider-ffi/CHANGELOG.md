@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- `cf_begin` and `cf_finish`; pairing calls the shared `rightkit-vault-provider::pairing` behind the same symbols, and a refused step carries `open_screen`.
 - Added phone sign-in, Contracts 1.2 recovery (returning rotated `new_recovery_code`), sync pass, and wipe C ABI entry points (`phone_ffi` / `phone_flow`).
 - Requires `rightkit-vault-provider` 0.1.4 and `rightkit-vault-sync` 0.3.0.
 

@@ -1,2 +1,3 @@
-# Built from crates/rightkit-vault-extension-wasm by scripts/wasm.mjs.
-src/pkg/
+# Built from crates/rightkit-vault-extension-wasm by scripts/wasm.mjs. The declarations are committed: a type check compiles nothing.
+src/pkg/*
+!src/pkg/core.d.ts

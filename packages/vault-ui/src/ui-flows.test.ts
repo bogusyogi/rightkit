@@ -356,6 +356,8 @@ test("only sync_off with nothing configured reads as off", async () => {
   const status = { state: "idle", refused_ops: 1, import_refused: 2 } as SyncStatus;
   assert.deepEqual(syncIssues(status), [{ id: "refused", count: 3 }]);
   assert.deepEqual(syncIssues({ ...status, state: "off" }), []);
+  const missing = { state: "ok", missing_items: [{ collection: "col_1", item: "item_1" }] } as unknown as SyncStatus;
+  assert.deepEqual(syncIssues(missing), [{ id: "missing_items", count: 1 }]);
 });
 
 test("an unchecked breach is not a problem and a found one is", () => {

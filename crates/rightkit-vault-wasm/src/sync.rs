@@ -12,6 +12,7 @@ use rightkit_vault_sync::header::{sha256, Header};
 use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::mirror::Mirror;
 use rightkit_vault_sync::wire::{Answer, Carrier, WireServer};
+use rightkit_vault_sync::worker_auth::settle_rotate;
 use rightkit_vault_sync::{
     header_body, sign_in, sign_in_device_keys, Config as SyncConfig, DeviceId, DeviceKeys,
     RefusalCode, SignInState, SyncClient, SyncServer, TransportError,
@@ -22,6 +23,7 @@ use zeroize::Zeroizing;
 use crate::crypt::{hex_encode, open_device_keys, seeds_of};
 use crate::error::{Code, CoreError, Result};
 use crate::origin::PinnedOrigin;
+use crate::recovery::PendingPasswordRotate;
 use crate::roster::PinWire;
 use crate::session::Core;
 use crate::wire::{EnvelopeWire, MetaWire, PersistedWire};
@@ -116,6 +118,65 @@ fn header_of(core: &mut Core) -> Result<Header> {
     Header::from_file(&skeleton).ok_or_else(CoreError::internal)
 }
 
+/// What the server was last given: the header and both recovery wraps. A new wrap alone is published too.
+fn published_mark(header: &Header, core: &Core) -> [u8; 32] {
+    let wraps = json!([core.recovery_wrap_value(), core.passkey_wrap_value()]);
+    sha256(format!("{}{wraps}", header.stable_value()).as_bytes())
+}
+
+fn silent() -> CoreError {
+    CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+}
+
+fn unconfirmed() -> CoreError {
+    CoreError::new(
+        Code::Sync,
+        "The password change is not confirmed yet. Both passwords open this vault until it is.",
+    )
+}
+
+/// Which password the Worker holds, from a challenge, applied to the vault by the one rule for it
+/// ([`settle_rotate`]). `None`: the answer could not be used. `Some(None)`: the change is still undecided.
+fn settle(
+    core: &mut Core,
+    status: u16,
+    body: &str,
+    refused: bool,
+    now: u64,
+) -> Option<Option<bool>> {
+    if status != 200 {
+        return None;
+    }
+    settle_rotate(core.vault_mut(), Some(body.as_bytes()), refused, now).ok()
+}
+
+/// A password change between two calls of [`WebSync::change_password`].
+enum Change {
+    /// It is in the returned vault; the Worker has not been told.
+    Rotate {
+        rotate: Box<PendingPasswordRotate>,
+        body: Zeroizing<String>,
+        next: Zeroizing<String>,
+    },
+    /// An earlier one turned out to have happened.
+    Settled,
+    /// It was refused and the returned vault no longer holds it.
+    Failed(CoreError),
+}
+
+/// `report` with `fields` set.
+fn with_fields(
+    report: &str,
+    fields: impl IntoIterator<Item = (&'static str, Value)>,
+) -> Result<String> {
+    let mut report: serde_json::Map<String, Value> =
+        serde_json::from_str(report).map_err(|_| CoreError::internal())?;
+    for (name, value) in fields {
+        report.insert(name.to_string(), value);
+    }
+    json_text(&Value::Object(report))
+}
+
 // ---- sync ---------------------------------------------------------------------------------------------------------
 
 /// This browser's sync. Holds the device's keys while the vault is open; drop it with the `Core`.
@@ -130,6 +191,7 @@ pub struct WebSync {
     device_id: String,
     /// The header last checked against the server's, so it is asked again only when this one changes.
     header_checked: Option<[u8; 32]>,
+    change: Option<Change>,
 }
 
 impl WebSync {
@@ -181,6 +243,7 @@ impl WebSync {
             sealed,
             device_id: meta.device_id,
             header_checked: None,
+            change: None,
         })
     }
 
@@ -210,6 +273,13 @@ impl WebSync {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
         let server = self.carrier(fetch, now);
+        // A change whose outcome was never learned (a lost answer, a closed tab) is settled before anything here uses
+        // the root key or publishes the header.
+        if core.vault_mut().password_change_pending() {
+            if let Some((status, body)) = self.challenge(fetch) {
+                let _still_pending = settle(core, status, &body, false, now);
+            }
+        }
         self.mirror.pass(core.vault_mut(), &server, true, now);
         self.check_pin()?;
         self.upkeep(core, &server, now)?;
@@ -229,16 +299,20 @@ impl WebSync {
             sign_in_device_keys(root.expose(), &account).map_err(|_| CoreError::internal())?;
         let listed = self.mirror.client().roster().is_active(sign_in.id());
         let header = header_of(core)?;
-        let mark = sha256(header.stable_value().to_string().as_bytes());
+        let mark = published_mark(&header, core);
         if listed && self.header_checked == Some(mark) {
             return Ok(());
         }
         let Ok(answer) = server.auth_header_get() else {
             return Ok(());
         };
-        let record = answer
-            .and_then(|body| serde_json::from_slice::<SignInState>(&body).ok())
-            .and_then(|state| serde_json::from_value::<SignedHeader>(state.record).ok());
+        let state = answer.and_then(|body| serde_json::from_slice::<SignInState>(&body).ok());
+        let served = state
+            .as_ref()
+            .map(|s| s.recovery_wraps.clone())
+            .unwrap_or_default();
+        let record =
+            state.and_then(|state| serde_json::from_value::<SignedHeader>(state.record).ok());
         let keys = open_keys(root.expose(), &account, &self.device_id, &self.sealed)?;
         let mut client = SyncClient::restore(
             &account,
@@ -254,22 +328,22 @@ impl WebSync {
         if !found.current {
             return Ok(());
         }
+        core.adopt_served_wraps(&served);
         let Some(publish) = found.publish.or(record) else {
             return Ok(());
         };
         let mut header = header_of(core)?;
         let wrap = core.recovery_wrap_value();
         header.recovery_wrap.clone_from(&wrap);
-        let wraps: Vec<Value> = wrap.into_iter().collect();
+        let wraps: Vec<Value> = wrap.into_iter().chain(core.passkey_wrap_value()).collect();
         let value = serde_json::to_value(&publish).map_err(|_| CoreError::internal())?;
         let body = header_body(&header.to_value(), &wraps, &value);
         if !matches!(server.auth_header_put(&body), Ok(true)) {
             return Ok(());
         }
         published(core.vault_mut(), &publish).map_err(|_| CoreError::internal())?;
-        self.header_checked = Some(sha256(
-            header_of(core)?.stable_value().to_string().as_bytes(),
-        ));
+        let header = header_of(core)?;
+        self.header_checked = Some(published_mark(&header, core));
         // The root key may have changed with an adopted header.
         let root = core.root_key()?;
         let sign_in =
@@ -301,9 +375,11 @@ impl WebSync {
         Ok((report, ok))
     }
 
-    /// Change the master password of a synced vault (C2): proves the old password to the Worker via
-    /// `POST /v2/auth/challenge` + signed `POST /v2/auth/rotate` BEFORE committing locally, then runs
-    /// a sync pass to publish the updated signed header.
+    /// Change the master password of a synced vault (C2), one step per call. The caller stores the returned `state` and
+    /// `persisted`, and while `more` is true calls again with the same passwords: so the change is in storage before the
+    /// Worker is told, and again once it is settled. The report of the last step has `password_changed` and `sync_owed`;
+    /// it is returned even when the sync pass after the change fails. An unknown outcome is settled by the salt the
+    /// Worker holds, now or by a later [`WebSync::pass`].
     pub fn change_password(
         &mut self,
         core: &mut Core,
@@ -316,47 +392,115 @@ impl WebSync {
         core.check_open()?;
         // Ensure a valid enrolled device session bearer for POST /v2/auth/challenge.
         let _server = self.carrier(fetch, now);
-        let token = self
-            .token
-            .borrow()
-            .as_ref()
-            .map(|(t, _)| t.clone())
-            .ok_or_else(|| {
-                CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-            })?;
-        let ch_reply = fetch(Call {
+        match self.change.take() {
+            Some(Change::Failed(error)) => return Err(error),
+            Some(Change::Rotate {
+                rotate,
+                body,
+                next: stored,
+            }) if *stored == *next => return self.rotate_step(core, *rotate, &body, fetch, now_ms),
+            // The same change asked again after its answer was lost has just been finished.
+            Some(Change::Settled) if core.vault_mut().confirm_password(&next).is_ok() => {
+                return self.changed(core, fetch, now_ms)
+            }
+            _ => {}
+        }
+        let (status, body) = self.challenge(fetch).ok_or_else(silent)?;
+        if core.vault_mut().password_change_pending() {
+            match settle(core, status, &body, false, now).ok_or_else(silent)? {
+                None => return Err(unconfirmed()),
+                Some(changed) => {
+                    self.change = changed.then_some(Change::Settled);
+                    return self.step(core);
+                }
+            }
+        }
+        let pinned = PinnedOrigin::parse(&self.origin)?;
+        let (rotate, request) =
+            PendingPasswordRotate::prepare(core, &current, &next, &pinned, status, &body, now)?;
+        self.change = Some(Change::Rotate {
+            rotate: Box::new(rotate),
+            body: request.body,
+            next,
+        });
+        self.step(core)
+    }
+
+    /// The second step: the change is stored, so the Worker is told.
+    fn rotate_step(
+        &mut self,
+        core: &mut Core,
+        rotate: PendingPasswordRotate,
+        body: &str,
+        fetch: Fetch<'_>,
+        now_ms: f64,
+    ) -> Result<String> {
+        let now = crate::session::seconds(now_ms)?;
+        let answer = fetch(Call {
+            post: true,
+            path: "/v2/auth/rotate",
+            bearer: None,
+            json: Some(body.as_bytes().to_vec()),
+        })
+        .map(|reply| reply.status);
+        // What is over is stored before it is told, so storage does not keep a change that has ended.
+        if let Some(status @ 200..=299) = answer {
+            if let Err(error) = rotate.commit(core, status) {
+                self.change = Some(Change::Failed(error));
+                return self.step(core);
+            }
+        } else {
+            let refused = matches!(answer, Some(400 | 401 | 403 | 404 | 409 | 410 | 422));
+            let settled = self
+                .challenge(fetch)
+                .and_then(|(status, body)| settle(core, status, &body, refused, now));
+            match settled {
+                Some(Some(true)) => {}
+                Some(Some(false)) => {
+                    let error = match answer {
+                        Some(status) if refused => rotate.commit(core, status).err(),
+                        _ => None,
+                    };
+                    self.change = Some(Change::Failed(error.unwrap_or_else(silent)));
+                    return self.step(core);
+                }
+                _ => return Err(unconfirmed()),
+            }
+        }
+        self.changed(core, fetch, now_ms)
+    }
+
+    /// The report of a step that is to be stored before the next one runs.
+    fn step(&self, core: &mut Core) -> Result<String> {
+        let report = self.report(core)?;
+        with_fields(&report, [("roster", Value::Null), ("more", json!(true))])
+    }
+
+    /// The password is the new one: publish it. A failing pass must not discard the vault that says so.
+    fn changed(&mut self, core: &mut Core, fetch: Fetch<'_>, now_ms: f64) -> Result<String> {
+        self.header_checked = None;
+        let (report, passed) = match self.pass(core, fetch, now_ms) {
+            Ok(report) => (report, true),
+            Err(_) => (self.report(core)?, false),
+        };
+        let changed = [
+            ("password_changed", json!(true)),
+            ("sync_owed", json!(!(passed && self.ok()))),
+        ];
+        let no_roster = (!passed).then_some(("roster", Value::Null));
+        with_fields(&report, changed.into_iter().chain(no_roster))
+    }
+
+    /// `POST /v2/auth/challenge` with this browser's session. `None`: no answer.
+    fn challenge(&self, fetch: Fetch<'_>) -> Option<(u16, String)> {
+        let token = self.token.borrow().as_ref().map(|(t, _)| t.clone())?;
+        let reply = fetch(Call {
             post: true,
             path: "/v2/auth/challenge",
             bearer: Some(token.as_str()),
             json: Some(b"{}".to_vec()),
-        })
-        .ok_or_else(|| {
-            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
         })?;
-        let ch_body = String::from_utf8(ch_reply.body).map_err(|_| {
-            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-        })?;
-        let pinned = PinnedOrigin::parse(&self.origin)?;
-        let (pending, rotate_req) = crate::recovery::PendingPasswordRotate::prepare(
-            core,
-            &current,
-            &next,
-            &pinned,
-            ch_reply.status,
-            &ch_body,
-        )?;
-        let rot_reply = fetch(Call {
-            post: true,
-            path: "/v2/auth/rotate",
-            bearer: None,
-            json: Some(rotate_req.body.as_bytes().to_vec()),
-        })
-        .ok_or_else(|| {
-            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-        })?;
-        pending.commit(core, rot_reply.status)?;
-        self.header_checked = None;
-        self.pass(core, fetch, now_ms)
+        Some((reply.status, String::from_utf8(reply.body).ok()?))
     }
 
     fn ok(&self) -> bool {

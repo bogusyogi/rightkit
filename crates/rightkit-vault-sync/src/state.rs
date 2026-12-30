@@ -279,11 +279,9 @@ pub(crate) fn derive(
         if referenced.contains(op.revision.as_str()) {
             continue;
         }
-        // Only a superseded pulled Put may lose its ciphertext; a live head without ciphertext is refused.
-        if op.kind == OpKind::Put && op.ciphertext.is_empty() {
-            refused.insert(id.clone(), Refusal::BadShape);
-            continue;
-        }
+        // A head may have no content: the server empties by its own verdict, and what superseded this one may be refused
+        // here. It stays a head, so that the digest a checkpoint signs is the same on every device; `pull_ops` refuses one
+        // that nothing superseded, and `SyncClient::items_without_content` tells of the rest.
         let view = items
             .entry((op.collection.clone(), op.item.clone()))
             .or_insert_with(|| ItemView {
