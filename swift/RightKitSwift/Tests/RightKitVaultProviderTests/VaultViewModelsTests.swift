@@ -49,6 +49,9 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
     var storeFailure: ProviderError?
     var removeFails = false
     var storeCount = 0
+    /// The item is written and the call still fails.
+    var storeFailsAfterWriting = false
+    var indexStoreFails = false
     var removals: [String] = []
 
     func store(_ key: Data) throws {
@@ -56,8 +59,13 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
         if let storeFailure { throw storeFailure }
         storedKey = key
         present = true
+        if storeFailsAfterWriting { throw ProviderError.unavailable }
     }
-    func storeIndexKey(_ key: Data) throws { storedIndexKey = key; indexPresent = true }
+    func storeIndexKey(_ key: Data) throws {
+        if indexStoreFails { throw ProviderError.unavailable }
+        storedIndexKey = key
+        indexPresent = true
+    }
     func read(reason: String) async throws -> Data {
         readReasons.append(reason)
         if let readGate { await readGate.pass() }
@@ -2239,7 +2247,9 @@ private final class MockVaultSyncFFIBridge: VaultSyncFFIBridge, @unchecked Senda
 private struct FakeVerifier: UserVerifier {
     var failure: ProviderError?
     var gate: ReadGate?
+    var calls: CallCounter?
     func verify(reason: String) async throws {
+        calls?.add()
         if let gate { await gate.pass() }
         if let failure { throw failure }
     }
@@ -2350,6 +2360,23 @@ final class DeviceUnlockTests: XCTestCase {
             XCTFail("the vault locked")
         } catch {}
         XCTAssertFalse(keys.exists())
+    }
+
+    func testNoUnlockGoesThroughWhileThePersonIsVerified() async throws {
+        let gate = ReadGate()
+        let session = await opened(try vault(), verifier: FakeVerifier(gate: gate))
+        let turningOn = Task { try await session.turnOnDeviceUnlock(reason: "On") }
+        await gate.reached()
+        await session.lock()
+        let again = await session.enrolWithPassphrase(password: "p")
+        XCTAssertFalse(again)
+        await gate.open()
+        do {
+            try await turningOn.value
+            XCTFail("the vault locked")
+        } catch {}
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(session.isUnlocked)
     }
 
     func testAKeyThatCannotBeStoredLeavesItOff() async throws {
@@ -2493,7 +2520,7 @@ final class DeviceUnlockTests: XCTestCase {
         sheet.cancel?()
         XCTAssertEqual(sheet.cancels, 1)
         sheet.submit?("right")
-        for _ in 0..<20 { await Task.yield() }
+        await settle()
         XCTAssertEqual(sheet.answers, [])
     }
 
@@ -2546,6 +2573,12 @@ final class DeviceUnlockTests: XCTestCase {
         sheet.submit?("wrong")
         await eventually { sheet.failures == [.needsApp(.tooManyWrongPasswords)] }
         XCTAssertEqual(sheet.asks.count, 5)
+        sheet.submit?("right")
+        await settle()
+        XCTAssertEqual(sheet.answers, [], "the last password field takes nothing more")
+        requests.run(copyBackend(try vault()), stale: nil, fill(sheet))
+        await eventually { sheet.failures.count == 2 }
+        XCTAssertEqual(sheet.asks.count, 5, "the same sheet does not ask again")
     }
 
     #if os(macOS)
@@ -2690,6 +2723,276 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertTrue(held.exists())
         clock.now += 1
         XCTAssertFalse(held.exists())
+    }
+
+    func testATypedKeyIsNotReadWhenIdleAndIsNeverStored() async throws {
+        final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 0) }
+        let clock = Clock()
+        let held = RequestKey(key, now: { clock.now })
+        XCTAssertThrowsError(try held.store(key))
+        clock.now += 120
+        do {
+            _ = try await held.read(reason: "")
+            XCTFail("idle too long")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .needsApp(.deviceUnlockOff))
+        }
+    }
+
+    func testASheetDismissedWhileThePasswordIsWorkedOnAnswersNothing() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        requests.run(copyBackend(try vault()), stale: nil, fill(sheet))
+        await eventually { sheet.asks.count == 1 }
+        sheet.submit?("right")
+        requests.end()
+        await eventually { library.calls.contains("enrol") }
+        await settle()
+        XCTAssertEqual(sheet.answers, [])
+    }
+
+    private func settle() async {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+    }
+
+    // MARK: Nothing is stored unasked
+
+    private let otherAccount = Data(#"{"account":"other"}"#.utf8)
+
+    private func enrollment(_ url: URL) -> VaultCopyEnrollment {
+        VaultCopyEnrollment(vaultURL: url, indexURL: url.appendingPathExtension("index"), rootKeys: keys)
+    }
+
+    private func installWithIndex(_ url: URL) throws {
+        try enrollment(url).install(sealedVault: try Data(contentsOf: url), rootKey: key,
+                                    sealedIndex: Data([1]), indexKey: Data(repeating: 0x55, count: 32))
+    }
+
+    private func hostless(_ url: URL) -> VaultSessionLockController {
+        VaultSessionLockController(vaultURL: url, rootKeys: keys, syncHost: nil, identityStore: store,
+                                   enrolLibrary: library)
+    }
+
+    func testAnInstallWithAnIndexStoresNoFirstKey() throws {
+        try installWithIndex(try vault())
+        XCTAssertFalse(keys.indexKeyExists())
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    func testAnInstallWhoseIndexKeyCannotBeReplacedLeavesNoKey() throws {
+        turnedOnBefore()
+        keys.indexStoreFails = true
+        let url = try vault()
+        XCTAssertThrowsError(try installWithIndex(url))
+        XCTAssertFalse(keys.exists())
+        XCTAssertFalse(keys.indexKeyExists())
+    }
+
+    func testAnInstallWhoseKeyCannotBeReplacedLeavesNoKey() throws {
+        turnedOnBefore()
+        keys.storeFailsAfterWriting = true
+        let url = try vault()
+        let sealed = try Data(contentsOf: url)
+        XCTAssertThrowsError(try enrollment(url).install(sealedVault: sealed, rootKey: key))
+        XCTAssertFalse(keys.exists())
+        XCTAssertFalse(keys.indexKeyExists())
+    }
+
+    func testAnInstallForAnotherAccountRemovesTheStoredKey() throws {
+        turnedOnBefore()
+        try enrollment(try vault()).install(sealedVault: otherAccount, rootKey: key)
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(keys.exists())
+    }
+
+    func testAnotherAccountsVaultDoesNotTakeTheStoredKeyWithoutASyncHost() async throws {
+        turnedOnBefore()
+        let session = hostless(try vault())
+        try await session.adoptEnrolledVault(sealedVault: otherAccount, rootKey: key)
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(keys.exists())
+    }
+
+    func testSignOutWithoutASyncHostRemovesBothKeys() async throws {
+        turnedOnBefore()
+        let session = hostless(try vault())
+        try await session.signOut()
+        XCTAssertFalse(keys.exists())
+        XCTAssertFalse(keys.indexKeyExists())
+    }
+
+    func testAKeyWrittenByAFailedTurnOnIsRemoved() async throws {
+        let session = await opened(try vault())
+        keys.storeFailsAfterWriting = true
+        do {
+            try await session.turnOnDeviceUnlock(reason: "On")
+            XCTFail("not stored")
+        } catch {}
+        XCTAssertFalse(keys.exists())
+    }
+
+    func testALockedVaultAsksForNoVerification() async throws {
+        let calls = CallCounter()
+        let session = controller(try vault(), verifier: FakeVerifier(calls: calls))
+        do {
+            try await session.turnOnDeviceUnlock(reason: "On")
+            XCTFail("locked")
+        } catch {}
+        XCTAssertEqual(calls.count, 0)
+    }
+
+    func testTurningOffWhileThePersonIsVerifiedStoresNothing() async throws {
+        let gate = ReadGate()
+        let session = await opened(try vault(), verifier: FakeVerifier(gate: gate))
+        let turningOn = Task { try await session.turnOnDeviceUnlock(reason: "On") }
+        await gate.reached()
+        try await session.turnOffDeviceUnlock()
+        await gate.open()
+        do {
+            try await turningOn.value
+            XCTFail("turned off meanwhile")
+        } catch {}
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    func testTurningOffWhileLockedRemovesBothKeys() async throws {
+        turnedOnBefore()
+        let session = controller(try vault())
+        try await session.turnOffDeviceUnlock()
+        XCTAssertFalse(keys.exists())
+        XCTAssertFalse(keys.indexKeyExists())
+        XCTAssertEqual(session.phase, .locked)
+    }
+
+    func testAnEarlierKeyThatCouldNotBeClearedIsTriedAgain() async throws {
+        turnedOnBefore()
+        keys.removeFails = true
+        let session = controller(try vault())
+        let name = "rightkit.test.once.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        do {
+            try await session.turnOffDeviceUnlockOnce(defaults: defaults)
+            XCTFail("not removed")
+        } catch {}
+        keys.removeFails = false
+        try await session.turnOffDeviceUnlockOnce(defaults: defaults)
+        XCTAssertFalse(keys.exists())
+    }
+
+    // MARK: The key is gone, or the faces changed
+
+    private func afterAFaceChange(_ url: URL) async -> VaultSessionLockController {
+        turnedOnBefore()
+        keys.readFailure = .needsApp(.biometricsChanged)
+        let session = controller(url)
+        _ = await session.unlockWithBiometry(reason: "Unlock")
+        XCTAssertEqual(session.phase, .biometricsInvalidated)
+        return session
+    }
+
+    func testAKeyThatIsGoneLeavesTheVaultLocked() async throws {
+        turnedOnBefore()
+        keys.readFailure = .needsApp(.notEnrolled)
+        let session = controller(try vault())
+        let unlocked = await session.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(unlocked)
+        XCTAssertEqual(session.phase, .locked)
+        XCTAssertEqual(session.lastError, "Unlock with your master password.")
+    }
+
+    func testAnotherAccountAfterAFaceChangeStoresNothing() async throws {
+        let session = await afterAFaceChange(try vault())
+        keys.present = false
+        try await session.adoptEnrolledVault(sealedVault: otherAccount, rootKey: key)
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    func testTurningOffAfterAFaceChangeHoldsWhenThePasswordIsTyped() async throws {
+        let session = await afterAFaceChange(try vault())
+        try await session.turnOffDeviceUnlock()
+        let open = await session.enrolWithPassphrase(password: "p")
+        XCTAssertTrue(open)
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    // MARK: A marked key is read by nobody
+
+    private func marked() throws -> URL {
+        turnedOnBefore()
+        let url = try vault()
+        UnownedKeys.mark(true, url)
+        return url
+    }
+
+    private func expectOff(_ body: () async throws -> Void) async {
+        do {
+            try await body()
+            XCTFail("the key is nobody's")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .needsApp(.deviceUnlockOff))
+        }
+    }
+
+    func testTheAppDoesNotOpenWithAMarkedKey() async throws {
+        let session = controller(try marked())
+        let unlocked = await session.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(unlocked)
+        XCTAssertFalse(session.deviceUnlockIsOn)
+        XCTAssertEqual(keys.readReasons, [])
+    }
+
+    func testFillsAndSavesDoNotReadAMarkedKey() async throws {
+        let url = try marked()
+        let backend = VaultCopyBackend(library: library, vaultURL: url, rootKeys: keys)
+        let request = asked
+        await expectOff { _ = try await backend.fillPassword(request) }
+        let writer = VaultWriter(library: library, vaultURL: url, rootKeys: keys)
+        let origin = try XCTUnwrap(PlatformVerifiedOrigin(platformReported: "https://example.com"))
+        await expectOff {
+            _ = try await writer.saveLogin(NewLogin(origin: origin, title: "T", username: "u", password: "made up"))
+        }
+        XCTAssertEqual(keys.readReasons, [])
+        XCTAssertEqual(library.calls, [])
+    }
+
+    func testTheChooserDoesNotReadAMarkedKey() async throws {
+        let url = try marked()
+        let index = url.appendingPathExtension("index")
+        try Data([1]).write(to: index)
+        let backend = VaultCopyBackend(library: IndexedOnlyLibrary(), vaultURL: url, rootKeys: keys, indexURL: index,
+                                       chooserKeys: keys)
+        await expectOff { _ = try await backend.passwordCandidates(forServiceURLs: ["https://example.com"]) }
+        XCTAssertEqual(keys.pairReadReasons, [])
+    }
+
+    func testAnInstallDoesNotReplaceAMarkedKey() throws {
+        let url = try marked()
+        try enrollment(url).install(sealedVault: try Data(contentsOf: url), rootKey: key)
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    func testTurningOnAgainClearsTheMark() async throws {
+        let url = try vault()
+        let session = await opened(url)
+        UnownedKeys.mark(true, url)
+        try await session.turnOnDeviceUnlock(reason: "On")
+        XCTAssertTrue(session.deviceUnlockIsOn)
+    }
+
+    func testAPasskeyIsNotMadeWhenThePersonIsNotVerified() async throws {
+        let url = try vault()
+        let session = await opened(url, verifier: FakeVerifier(failure: .userCancelled))
+        let writer = VaultWriter(library: library, vaultURL: url, rootKeys: keys)
+        let browser = VaultBrowserViewModel(library: library, vaultURL: url, session: session, writer: writer)
+        do {
+            _ = try await browser.createPasskey(VaultPasskeyDraft(rpID: "example.com", userName: "alice",
+                                                                  clientDataHash: Data(repeating: 7, count: 32)))
+            XCTFail("not verified")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .userCancelled)
+        }
+        XCTAssertFalse(library.calls.contains("createPasskey"))
     }
 }
 #endif
