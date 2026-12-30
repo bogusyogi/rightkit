@@ -12,19 +12,16 @@
 //! gone while its marker remains was invalidated (enrolment changed), which is reported as
 //! `Invalidated`, never as missing.
 
-use super::{ProtectedKeyError, Protection, PublicKey, Result, SignatureAlgorithm};
+use super::{Fingerprint, ProtectedKeyError, Protection, PublicKey, Result, SignatureAlgorithm};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 /// `LAPolicyDeviceOwnerAuthenticationWithBiometrics` (an `NSInteger`).
 const POLICY_BIOMETRICS: isize = 1;
-/// `LAErrorBiometryNotAvailable` and `LAErrorBiometryNotEnrolled`.
-const NO_FINGERPRINT: [isize; 2] = [-6, -7];
-
 #[link(name = "LocalAuthentication", kind = "framework")]
 extern "C" {}
 
-pub(super) fn fingerprint_absent() -> bool {
+pub(super) fn fingerprint() -> Fingerprint {
     use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
@@ -33,19 +30,22 @@ pub(super) fn fingerprint_absent() -> bool {
     // A caller's long-lived worker thread has no autorelease pool of its own.
     objc2::rc::autoreleasepool(|_| {
         let Some(class) = AnyClass::get(c"LAContext") else {
-            return false;
+            return Fingerprint::NotNow;
         };
         // SAFETY: `+[LAContext new]` takes no arguments and returns a new LAContext (or nil).
         let context: Option<Retained<AnyObject>> = unsafe { msg_send![class, new] };
         let Some(context) = context else {
-            return false;
+            return Fingerprint::NotNow;
         };
         // SAFETY: `-[LAContext canEvaluatePolicy:error:]` takes an NSInteger policy and an NSError
         // out-parameter and returns BOOL; it never shows UI.
         let can: Result<(), Retained<NSError>> =
             unsafe { msg_send![&*context, canEvaluatePolicy: POLICY_BIOMETRICS, error: _] };
-        can.err()
-            .is_some_and(|error| NO_FINGERPRINT.contains(&error.code()))
+        let refused = can.err().map(|error| error.code());
+        // SAFETY: `-[LAContext biometryType]` takes no arguments and returns an NSInteger. It is set by the question
+        // above; 0 is a computer with no reader.
+        let kind: isize = unsafe { msg_send![&*context, biometryType] };
+        super::fingerprint_of(refused, kind != 0)
     })
 }
 

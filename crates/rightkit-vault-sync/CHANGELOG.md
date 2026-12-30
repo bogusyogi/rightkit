@@ -2,6 +2,7 @@
 
 ## 0.3.4
 
+- `driver`: sync and backup go on while either the window or the extension holds the keys.
 - `backup`: the encrypted backup file, built without the `driver` feature so a browser writes and reads the same one.
 
 ## 0.3.3

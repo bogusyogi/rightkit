@@ -36,6 +36,7 @@ pub(super) const POPUP_METHODS: &[&str] = &[
     "vault.generate",
     "vault.save",
     "vault.collections",
+    "vault.defaults.get",
     "vault.keep_unlocked",
     "vault.keep_unlocked.set",
     "vault.extension.ask",
@@ -61,6 +62,7 @@ const ALWAYS_METHODS: &[&str] = &[
     "vault.extension.ask",
     "vault.extension.unlock",
     "vault.extension.refuse",
+    "vault.extension.decide",
 ];
 
 type SessionDigest = [u8; 32];
@@ -95,6 +97,35 @@ pub(super) fn serving<R>(who: Serving, f: impl FnOnce() -> R) -> R {
 
 pub(super) fn serving_now() -> Option<Serving> {
     SERVING.with(|serving| serving.borrow().clone())
+}
+
+/// The engine's own work that reaches the vault for as long as the keys are held, whichever surface holds them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineUse {
+    Sync,
+    AutofillCopy,
+    Backup,
+}
+
+thread_local! {
+    static OWN: std::cell::Cell<Option<EngineUse>> = const { std::cell::Cell::new(None) };
+}
+
+struct Disown(Option<EngineUse>);
+
+impl Drop for Disown {
+    fn drop(&mut self) {
+        OWN.with(|own| own.set(self.0));
+    }
+}
+
+pub(super) fn own<R>(what: EngineUse, f: impl FnOnce() -> R) -> R {
+    let _before = Disown(OWN.with(|own| own.replace(Some(what))));
+    f()
+}
+
+pub(super) fn owns() -> bool {
+    OWN.with(|own| own.get().is_some())
 }
 
 pub(super) fn digest_of(token: &str) -> SessionDigest {
@@ -174,7 +205,7 @@ impl Surfaces {
         self.sessions.clear();
     }
 
-    fn any(&self) -> bool {
+    pub(super) fn any(&self) -> bool {
         self.window.is_some() || !self.sessions.is_empty()
     }
 
@@ -399,12 +430,67 @@ impl VaultCommands {
         Ok(())
     }
 
-    /// Adds what the window has to answer to its status.
+    /// Adds what the window has to answer to its status. A locked window also has the one-time codes, cards and
+    /// addresses an open extension waits for, told by browser, site and kind only.
     pub(super) fn add_extension_requests(&self, status: &mut Value) {
-        let waiting = state(&self.surfaces).waiting(Instant::now());
+        let now_at = Instant::now();
+        let asked = self
+            .owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .from_extension(now());
+        let mut surfaces = state(&self.surfaces);
+        let waiting = surfaces.waiting(now_at);
+        let locked = !surfaces.admits(None, now_at);
+        surfaces.prune(now_at);
+        let approvals: Vec<Value> = asked
+            .into_iter()
+            .filter(|_| locked)
+            .filter_map(|r| {
+                let session = surfaces.sessions.iter().find(|s| s.digest == r.session)?;
+                Some(json!({
+                    "request": r.id,
+                    "browser": session.host.split(' ').next().unwrap_or_default(),
+                    "site": r.site,
+                    "kind": r.kind,
+                    "expires_in": r.expires_in,
+                }))
+            })
+            .collect();
         if let Some(map) = status.as_object_mut() {
             map.insert("extension_requests".into(), Value::Array(waiting));
+            map.insert("extension_approvals".into(), Value::Array(approvals));
         }
+    }
+
+    /// `vault.extension.decide {request, approve}`: the window's answer to what an open extension session waits for.
+    pub(super) fn decide_extension(
+        &self,
+        caller: &Caller<'_>,
+        slot: &Option<Vault>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        if caller.channel != Channel::Window || serving_now().is_some() {
+            return Err(forbidden("only the window may answer the browser"));
+        }
+        if !slot.as_ref().is_some_and(Vault::is_unlocked) {
+            return Err(vault_error(Error::Locked));
+        }
+        let request = text(params, "request")?;
+        let approve = params
+            .get("approve")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| refuse("invalid", "`approve` must be true or false"))?;
+        let open: Vec<SessionDigest> = {
+            let mut surfaces = state(&self.surfaces);
+            surfaces.prune(Instant::now());
+            surfaces.sessions.iter().map(|s| s.digest).collect()
+        };
+        self.owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .decide_from_extension(request, approve, &open, now())?;
+        Ok(json!({ "approved": approve }))
     }
 
     /// `vault.extension.ask`: a locked pop-up asks for the master password to be typed in the app's window.
@@ -523,7 +609,12 @@ impl VaultCommands {
     }
 
     pub(super) fn lock_window_in(&self, slot: &mut Option<Vault>) {
-        state(&self.surfaces).window = None;
+        {
+            let mut surfaces = state(&self.surfaces);
+            surfaces.window = None;
+            // What waited for the password in this window waits no longer.
+            surfaces.asks.clear();
+        }
         self.window_closed();
         self.drop_unheld(slot);
     }

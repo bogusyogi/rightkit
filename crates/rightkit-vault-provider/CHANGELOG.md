@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- An open app locks after 5 minutes away or unused (the time away was 15 seconds).
+
 ## 0.2.1
 
 - `import_preview` and `import` answer `notes`: what the file holds that was left out, such as rows in the reserved agent folder.

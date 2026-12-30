@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use rightkit_credentials::protected_key::{
-    fingerprint_absent, hello_supported, ProtectedKey, ProtectedKeyError, Protection,
+    fingerprint, hello_supported, Fingerprint, ProtectedKey, ProtectedKeyError, Protection,
 };
 use rightkit_credentials::{Namespace, Secret};
 use serde::{Deserialize, Serialize};
@@ -149,12 +149,13 @@ struct Record {
 /// The record's `protection` for a key the Mac's login password opens.
 const PASSWORD_PROTECTION: &str = "user-presence";
 
-/// The stronger protection wherever a fingerprint can be used.
-fn protection_for(fingerprint_absent: bool) -> Protection {
-    if fingerprint_absent {
-        Protection::UserPresence
-    } else {
-        Protection::BiometryCurrentSet
+/// The fingerprint wherever there is one, the login password where there is none, and nothing while a reader is only
+/// away: an enrolment made then would keep the weaker protection for good.
+fn protection_for(found: Fingerprint) -> Option<Protection> {
+    match found {
+        Fingerprint::Usable => Some(Protection::BiometryCurrentSet),
+        Fingerprint::Absent => Some(Protection::UserPresence),
+        Fingerprint::NotNow => None,
     }
 }
 
@@ -189,7 +190,11 @@ impl Method {
 
 impl Record {
     fn method(&self) -> Method {
-        let protection = protection_for(self.protection.as_deref() == Some(PASSWORD_PROTECTION));
+        let protection = if self.protection.as_deref() == Some(PASSWORD_PROTECTION) {
+            Protection::UserPresence
+        } else {
+            Protection::BiometryCurrentSet
+        };
         Method::of(&self.mechanism, protection)
     }
 }
@@ -311,7 +316,10 @@ impl DeviceUnlock {
     pub fn method(&self) -> Method {
         match self.read_record() {
             Ok(Some(record)) => record.method(),
-            _ => Method::of(MECHANISM, protection_for(fingerprint_absent())),
+            _ => Method::of(
+                MECHANISM,
+                protection_for(fingerprint()).unwrap_or(Protection::BiometryCurrentSet),
+            ),
         }
     }
 
@@ -340,11 +348,13 @@ impl DeviceUnlock {
     /// Seal `root` under a fresh OS key and keep the record. Any earlier enrolment of this vault on this device is
     /// replaced, and is lost if this fails (the password and the Secret Key still unlock). May prompt.
     pub(crate) fn enroll_root(&self, root: &Key) -> Result<(), DeviceError> {
+        // Asked before anything is removed: it cannot be turned on while the reader is away.
+        let protection = protection_for(fingerprint()).ok_or(DeviceError::Unavailable)?;
         // The old record goes first: once the old key is deleted it could only fail.
         self.remove_record()?;
         // A key from an earlier enrolment is never reused: its protection level and history are unknown.
         self.key.delete().map_err(from_protected)?;
-        match self.seal_and_keep(root) {
+        match self.seal_and_keep(root, protection) {
             Ok(()) => Ok(()),
             Err(e) => {
                 let _key_removed = self.key.delete().is_ok();
@@ -353,11 +363,10 @@ impl DeviceUnlock {
         }
     }
 
-    fn seal_and_keep(&self, root: &Key) -> Result<(), DeviceError> {
+    fn seal_and_keep(&self, root: &Key, protection: Protection) -> Result<(), DeviceError> {
         let aad = device_aad(&self.account);
         // Touch ID of the CURRENT set: adding or removing a finger invalidates the key by design. A Mac with no
         // fingerprint to use takes its login password instead, and keeps doing so if a reader is added.
-        let protection = protection_for(fingerprint_absent());
         self.key.create(protection).map_err(from_protected)?;
         let blob = self.key.seal(root.expose(), &aad).map_err(from_protected)?;
         // Open it once before keeping it: a blob that does not open is not an enrolment.
@@ -451,18 +460,19 @@ mod tests {
 
     #[test]
     fn the_password_protects_only_where_no_fingerprint_can_be_used() {
-        assert_eq!(protection_for(false), Protection::BiometryCurrentSet);
-        assert_eq!(protection_for(true), Protection::UserPresence);
-        for (mechanism, absent, method) in [
-            ("secure-enclave", false, "touch_id"),
-            ("secure-enclave", true, "mac_password"),
-            ("windows-hello", false, "hello"),
-            ("none", false, "none"),
+        let usable = Some(Protection::BiometryCurrentSet);
+        assert_eq!(protection_for(Fingerprint::Usable), usable);
+        let absent = Some(Protection::UserPresence);
+        assert_eq!(protection_for(Fingerprint::Absent), absent);
+        // A reader that is only away chooses nothing.
+        assert_eq!(protection_for(Fingerprint::NotNow), None);
+        for (mechanism, protection, method) in [
+            ("secure-enclave", Protection::BiometryCurrentSet, "touch_id"),
+            ("secure-enclave", Protection::UserPresence, "mac_password"),
+            ("windows-hello", Protection::BiometryCurrentSet, "hello"),
+            ("none", Protection::BiometryCurrentSet, "none"),
         ] {
-            assert_eq!(
-                Method::of(mechanism, protection_for(absent)).as_str(),
-                method
-            );
+            assert_eq!(Method::of(mechanism, protection).as_str(), method);
         }
     }
 

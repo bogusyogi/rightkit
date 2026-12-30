@@ -111,6 +111,12 @@ pub fn seconds(value: f64) -> Result<u64> {
     }
 }
 
+/// A time in seconds as milliseconds, rounded up, so that no earlier moment of the same second counts as after it.
+fn milliseconds(seconds_given: f64) -> Result<u64> {
+    seconds(seconds_given)?;
+    Ok((seconds_given * 1000.0).ceil() as u64)
+}
+
 pub(crate) fn to_params(wire: KdfWire) -> Result<KdfParams> {
     let params = KdfParams {
         memory_kib: wire.memory_kib,
@@ -341,7 +347,7 @@ pub struct Core {
     pub(crate) in_step: bool,
     /// What was due in the trash has been deleted since the vault was opened.
     pub(crate) purged: bool,
-    /// When the master password opened this vault, in seconds, if the page said.
+    /// When the master password opened this vault, in milliseconds, if the page said.
     password_at: Option<u64>,
     /// The field the last `save` refused, if it refused one.
     refused: Option<String>,
@@ -401,7 +407,7 @@ impl Core {
         device_id: &str,
         now_seconds: f64,
     ) -> Result<(Core, String)> {
-        let now = seconds(now_seconds)?;
+        let at = milliseconds(now_seconds)?;
         check_password(&password)?;
         check_id(device_id)?;
         if kdf_json.len() > MAX_OPTIONS_BYTES {
@@ -418,7 +424,7 @@ impl Core {
             .map_err(from_vault)?;
         drop(password);
         let mut core = Core::over(vault, device_id.to_string(), None, 0);
-        core.password_at = Some(now);
+        core.password_at = Some(at);
         let persisted = core.persisted_json()?;
         Ok((core, persisted))
     }
@@ -447,9 +453,9 @@ impl Core {
         password: Zeroizing<String>,
         now_seconds: f64,
     ) -> Result<Core> {
-        let now = seconds(now_seconds)?;
+        let at = milliseconds(now_seconds)?;
         let mut core = Core::open(persisted_json, password)?;
-        core.password_at = Some(now);
+        core.password_at = Some(at);
         Ok(core)
     }
 
@@ -458,9 +464,10 @@ impl Core {
         if !self.is_unlocked() {
             return Err(CoreError::locked());
         }
+        // A time before the unlock is too late as well: the clock was set back.
         let fresh = self.password_at.is_some_and(|at| {
             now_ms
-                .checked_sub(at.saturating_mul(1000))
+                .checked_sub(at)
                 .is_some_and(|age| age <= PASSWORD_FRESH_MS)
         });
         if !fresh {

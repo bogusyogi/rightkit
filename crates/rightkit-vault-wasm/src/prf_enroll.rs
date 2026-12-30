@@ -326,6 +326,18 @@ mod tests {
             code(unlocked_begin(&mut machine, &core, &persisted, 1_060_001.0)),
             Some(Code::PasswordRequired)
         );
+        // A clock set back to before the unlock is too late, within the same second as well.
+        let later = Core::open_at(&persisted, password(), 1000.9)?;
+        assert_eq!(
+            code(unlocked_begin(
+                &mut machine,
+                &later,
+                &persisted,
+                1_000_500.0
+            )),
+            Some(Code::PasswordRequired)
+        );
+        unlocked_begin(&mut machine, &later, &persisted, 1_000_901.0)?;
         // Opened without a time, as after a passkey unlock: nothing says when the password was given.
         let untimed = Core::open(&persisted, password())?;
         assert_eq!(

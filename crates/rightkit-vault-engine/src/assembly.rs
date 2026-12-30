@@ -617,7 +617,8 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
     });
     let watching = Arc::clone(&browser);
     pairing.serve_popup(PopupVault {
-        commands: broker.command_set(),
+        // Through sync, so it runs while only the extension is open and sends what the pop-up writes.
+        commands: sync.commands(broker.command_set()),
         never: Box::new(StoredFile(
             data.join(files.vault_dir).join(files.never_file),
         )),
@@ -865,6 +866,7 @@ mod tests {
             "vault.version.reveal",
             "vault.versions",
             "vault.versions.clear",
+            "vault.extension.decide",
             "vault.extension.refuse",
             "vault.extension.unlock",
             "vault.keep_unlocked",

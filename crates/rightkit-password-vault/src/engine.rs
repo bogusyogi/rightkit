@@ -16,6 +16,7 @@
 //! | `vault.lock` | | status (the asking surface only; the command line locks every surface) |
 //! | `vault.extension.unlock` | `{request, password}` (window only, open or locked; requests are `extension_requests` in the window's `vault.status`) | `{}` |
 //! | `vault.extension.refuse` | `{request}` | `{}` |
+//! | `vault.extension.decide` | `{request, approve}` (window only; requests are `extension_approvals` in the status of a locked window) | `{approved}` |
 //! | `vault.keep_unlocked` | | `{window, extension}` (the extension: `{extension}`) |
 //! | `vault.keep_unlocked.set` | `{surface, on}` (the extension: `{on}`) | the same |
 //! | `vault.change_password` | `{current_password, new_password}` | status |
@@ -89,8 +90,8 @@ mod owner;
 mod records;
 mod surfaces;
 
+pub use surfaces::{EngineUse, ASK_LIFE, SESSION_LEASE};
 use surfaces::{Serving, Surfaces};
-pub use surfaces::{ASK_LIFE, SESSION_LEASE};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -217,6 +218,7 @@ pub const METHODS: &[&str] = &[
     "vault.keep_unlocked.set",
     "vault.extension.unlock",
     "vault.extension.refuse",
+    "vault.extension.decide",
     "vault.change_password",
     "vault.collections",
     "vault.collection.add",
@@ -470,12 +472,20 @@ impl VaultAccess<'_> {
         let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
         let held = vault.is_unlocked();
         let who = surfaces::serving_now();
-        if held && !surfaces::state(self.surfaces).admits(who.as_ref(), Instant::now()) {
+        let own = surfaces::owns();
+        let admitted = |state: &mut Surfaces| {
+            if own {
+                state.any()
+            } else {
+                state.admits(who.as_ref(), Instant::now())
+            }
+        };
+        if held && !admitted(&mut surfaces::state(self.surfaces)) {
             return Err(vault_error(Error::Locked));
         }
         let result = f(vault);
         // Only a secret the person gave turns a locked vault into an open one, and that opens the window.
-        if !held && who.is_none() && vault.is_unlocked() {
+        if !held && !own && who.is_none() && vault.is_unlocked() {
             surfaces::state(self.surfaces).open_window();
         }
         if slot.as_ref().is_some_and(Vault::is_invalidated) {
@@ -526,6 +536,17 @@ impl VaultHandle {
     /// Ends the sessions of a browser that is no longer paired.
     pub fn end_browser(&self, browser: &str) {
         surfaces::state(&self.surfaces).drop_browser(browser);
+    }
+
+    /// Runs `f` as the engine's own module: its vault access is for the keys, not for a surface, so it is refused only
+    /// when no surface is open. Not for anything a caller asked for.
+    pub fn as_engine<R>(&self, what: EngineUse, f: impl FnOnce() -> R) -> R {
+        surfaces::own(what, f)
+    }
+
+    /// Whether any surface holds the keys open.
+    pub fn any_surface_open(&self) -> bool {
+        surfaces::state(&self.surfaces).any()
     }
 
     pub fn access(&self) -> VaultAccess<'_> {
@@ -1290,6 +1311,7 @@ impl VaultCommands {
             "vault.extension.unlock" | "vault.extension.refuse" => {
                 self.answer_extension(caller, slot, method, params)
             }
+            "vault.extension.decide" => self.decide_extension(caller, slot, params),
             "vault.keep_unlocked" | "vault.keep_unlocked.set" => {
                 self.keep_unlocked(caller, method, params)
             }
@@ -1509,6 +1531,7 @@ impl VaultCommands {
                         caller.conn,
                         &page.to_string(),
                         &[wanted],
+                        "code",
                         now(),
                     )?;
                 }

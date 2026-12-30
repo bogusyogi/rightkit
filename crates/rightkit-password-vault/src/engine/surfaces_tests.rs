@@ -452,3 +452,87 @@ fn an_extension_changes_only_its_own_setting() -> JobResult<()> {
     assert_eq!(refused(from_host), Some("forbidden".to_string()));
     Ok(())
 }
+
+#[test]
+fn a_window_that_locks_takes_what_waited_for_its_password() -> JobResult<()> {
+    let s = setup()?;
+    let c = &s.commands;
+    ask(c, "one", None)?;
+    assert_eq!(requests(c)?.len(), 1);
+    window(c, "vault.lock")?;
+    assert!(requests(c)?.is_empty());
+    ask(c, "one", None)?;
+    c.lock_for_sleep()?;
+    assert!(requests(c)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_locked_window_answers_only_browser_site_and_kind_for_an_open_extension() -> JobResult<()> {
+    let s = setup()?;
+    let c = &s.commands;
+    let collections = window(c, "vault.collections")?;
+    let saved = c.dispatch(
+        "vault.save",
+        &json!({ "collection": collections["collections"][0]["id"], "kind": "login",
+            "title": "Secret title", "username": "secret-user", "origins": ["https://bank.example"],
+            "secrets": { "password": "made-up", "totp_seed": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" } }),
+    )?;
+    let session = open_extension(c, "one")?;
+    window(c, "vault.lock")?;
+    let page = json!({ "id": saved["id"], "url": "https://bank.example/login" });
+    let code = || extension(c, "vault.totp", Some(&session), page.clone());
+    assert_eq!(refused(code()), Some("approval_pending".to_string()));
+    let status = window(c, "vault.status")?;
+    let shown = status["extension_approvals"][0].clone();
+    let mut names: Vec<&String> = shown
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.keys())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["browser", "expires_in", "kind", "request", "site"]);
+    assert_eq!(shown["browser"], json!("chromium"));
+    assert_eq!(shown["kind"], json!("code"));
+    let told = shown.to_string();
+    assert!(!told.contains("Secret title") && !told.contains("secret-user"));
+    assert_eq!(refused(window(c, "vault.owner.pending")), locked());
+    c.dispatch(
+        "vault.extension.decide",
+        &json!({ "request": shown["request"], "approve": true }),
+    )?;
+    assert!(code().is_ok());
+    // A session that has ended can no longer be answered.
+    assert_eq!(refused(code()), Some("approval_pending".to_string()));
+    let waiting = window(c, "vault.status")?["extension_approvals"][0]["request"].clone();
+    open_extension(c, "two")?;
+    popup(c, "one", Some(&session), "vault.lock", json!({}))?;
+    let late = c.dispatch(
+        "vault.extension.decide",
+        &json!({ "request": waiting, "approve": true }),
+    );
+    assert_eq!(refused(late), Some("not_found".to_string()));
+    assert_eq!(window(c, "vault.status")?["extension_approvals"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn the_engines_own_work_needs_any_surface_and_callers_do_not_get_it() -> JobResult<()> {
+    let s = setup()?;
+    let c = &s.commands;
+    let session = open_extension(c, "one")?;
+    window(c, "vault.lock")?;
+    let path = s.dir.join("vault.rkpv");
+    let access = || VaultAccess {
+        path: &path,
+        vault: &c.vault,
+        surfaces: &c.surfaces,
+        invalidated: None,
+    };
+    let read = || access().with(|v| Ok(json!(v.is_unlocked())));
+    assert_eq!(own(EngineUse::Sync, &read)?, json!(true));
+    assert_eq!(refused(read()), locked());
+    popup(c, "one", Some(&session), "vault.lock", json!({}))?;
+    assert_eq!(own(EngineUse::Sync, &read)?, json!(false));
+    Ok(())
+}

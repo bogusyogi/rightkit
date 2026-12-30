@@ -48,6 +48,10 @@ impl DeviceKeyStore for Memory {
     fn save(&self, key: &[u8]) -> Result<(), String> {
         PairingStore::save(self, key)
     }
+
+    fn save_keep_unlocked(&self, _value: u8) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 struct NoAgent;
@@ -593,4 +597,70 @@ fn owner_approved_agent_fill_reaches_paired_extension_while_agent_is_at_work_and
         json!({ "host": "shop.example", "target": "password" }),
     );
     assert_eq!(reopened["result"]["pending"], false, "{reopened}");
+}
+
+#[test]
+fn every_popup_command_works_with_only_the_extension_open() {
+    let (browser, id) = browser("only-extension");
+    let extension = Extension::new(13);
+    let Some(extension) = extension else { return };
+    browser.pair(&extension);
+    browser.open(&extension);
+    window(&browser.commands, "vault.lock", json!({}));
+    let ok = |method: &str, params: Value| {
+        let answer = browser.signed(&extension, method, params);
+        assert_eq!(answer["ok"], true, "{method}: {answer}");
+        answer["result"].clone()
+    };
+    let click = |origin: &str, item: &str| browser.click(&extension, origin, item);
+
+    assert_eq!(ok("popup.status", json!({}))["unlocked"], true);
+    ok("popup.keep_unlocked", json!({}));
+    let token = click("popup", "keep_unlocked");
+    ok(
+        "popup.keep_unlocked.set",
+        json!({ "on": false, "token": token }),
+    );
+    assert_eq!(ok("popup.unlock_in_app", json!({}))["state"], "open");
+    ok("popup.search", json!({ "text": "shop" }));
+    let item = ok("popup.item", json!({ "id": id }));
+    let token = click("popup", &id);
+    ok(
+        "popup.reveal",
+        json!({ "id": id, "field": "password", "token": token }),
+    );
+    let token = click("popup", &id);
+    ok("popup.totp", json!({ "id": id, "token": token }));
+    let token = click("popup", &id);
+    ok(
+        "popup.save",
+        json!({ "id": id, "expected_revision": item["revision"], "title": "Shop two", "token": token }),
+    );
+    ok("popup.generate", json!({}));
+    let login =
+        |username: &str| json!({ "origin": PAGE, "username": username, "password": "x-made-up" });
+    for username in ["u", "another"] {
+        ok("popup.offer", login(username));
+        let token = click("popup", PAGE);
+        let mut params = login(username);
+        params["token"] = token;
+        ok("popup.keep", params);
+    }
+    ok("popup.never", json!({ "origin": PAGE }));
+    let token = click("popup", "new");
+    ok(
+        "popup.create",
+        json!({ "title": "New one", "username": "n", "password": "typed-made-up-7", "token": token }),
+    );
+    let token = click("popup", &id);
+    ok(
+        "popup.copy",
+        json!({ "id": id, "field": "password", "token": token }),
+    );
+    ok("popup.recent", json!({}));
+    ok(
+        "popup.agent_fill",
+        json!({ "host": "shop.example", "target": "password" }),
+    );
+    ok("popup.lock", json!({}));
 }

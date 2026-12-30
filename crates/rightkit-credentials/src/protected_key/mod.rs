@@ -181,16 +181,54 @@ impl ProtectedKey {
     }
 }
 
-/// Whether this Mac has no fingerprint to ask for: no reader in use, or none enrolled. A locked-out or failing reader
-/// answers `false`, so a failure never reads as a missing one. Always `false` on other platforms. Never prompts.
-pub fn fingerprint_absent() -> bool {
+/// Whether a fingerprint can be asked for on a Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fingerprint {
+    Usable,
+    /// No reader, none paired, or no finger enrolled.
+    Absent,
+    /// There is a reader that cannot be used at this moment (lid closed, keyboard away, locked out).
+    NotNow,
+}
+
+/// What `canEvaluatePolicy` for biometry said: its error code if it refused, and whether it named a reader.
+#[cfg(any(target_os = "macos", test))]
+fn fingerprint_of(refused: Option<isize>, reader: bool) -> Fingerprint {
+    match refused {
+        None => Fingerprint::Usable,
+        // `LAErrorBiometryNotEnrolled` and `LAErrorBiometryNotPaired`.
+        Some(-7 | -12) => Fingerprint::Absent,
+        // `LAErrorBiometryNotAvailable` says both "no reader" and "not now".
+        Some(-6) if !reader => Fingerprint::Absent,
+        Some(_) => Fingerprint::NotNow,
+    }
+}
+
+/// Never prompts. [`Fingerprint::Usable`] on other platforms, where the question does not arise.
+pub fn fingerprint() -> Fingerprint {
     #[cfg(target_os = "macos")]
     {
-        sys::fingerprint_absent()
+        sys::fingerprint()
     }
     #[cfg(not(target_os = "macos"))]
     {
-        false
+        Fingerprint::Usable
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn a_reader_that_is_only_away_is_not_a_missing_one() {
+        assert_eq!(fingerprint_of(None, true), Fingerprint::Usable);
+        for (code, reader) in [(-7, true), (-12, false), (-6, false)] {
+            assert_eq!(fingerprint_of(Some(code), reader), Fingerprint::Absent);
+        }
+        for (code, reader) in [(-6, true), (-13, true), (-8, true), (-5, false)] {
+            assert_eq!(fingerprint_of(Some(code), reader), Fingerprint::NotNow);
+        }
     }
 }
 

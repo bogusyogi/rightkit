@@ -17,6 +17,7 @@ export type VaultCommand =
   | "vault.create"
   | "vault.delete"
   | "vault.enroll_device"
+  | "vault.extension.decide"
   | "vault.extension.refuse"
   | "vault.extension.unlock"
   | "vault.generate"
@@ -57,7 +58,16 @@ export interface VaultStatus {
   keep_unlocked?: KeepUnlocked;
   /** Locked browser extensions asking for the master password here. */
   extension_requests?: ExtensionRequest[];
+  /** What an open extension waits for while this window is locked. */
+  extension_approvals?: ExtensionApproval[];
   account?: string;
+}
+export interface ExtensionApproval {
+  request: string;
+  browser: "chromium" | "firefox";
+  site: string;
+  kind: "code" | "card" | "address";
+  expires_in: number;
 }
 export interface ExtensionRequest {
   request: string;
@@ -157,6 +167,7 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     /** Opens the asking extension, not this window. */
     extensionUnlock: (request: string, password: string) => call<unknown>("vault.extension.unlock", { request, password }),
     extensionRefuse: (request: string) => call<unknown>("vault.extension.refuse", { request }),
+    extensionDecide: (request: string, approve: boolean) => call<unknown>("vault.extension.decide", { request, approve }),
     keepUnlocked: () => call<KeepUnlocked>("vault.keep_unlocked"),
     /** Only while the window is open. */
     setKeepUnlocked: (surface: keyof KeepUnlocked, on: boolean) => call<KeepUnlocked>("vault.keep_unlocked.set", { surface, on }),

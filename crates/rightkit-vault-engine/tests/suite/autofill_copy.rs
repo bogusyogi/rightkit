@@ -6,7 +6,9 @@ use rightkit_password_vault::engine::{
     VaultCommands,
 };
 use rightkit_password_vault::{KdfParams, Vault};
-use rightkit_vault_engine::autofill_copy::{group_container_file, AutofillCopy, AutofillKeySync};
+use rightkit_vault_engine::autofill_copy::{
+    group_container_file, AutofillCopy, AutofillKeySync, Presence,
+};
 use rightkit_vault_engine::hook;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -110,6 +112,64 @@ struct MemoryKeySync {
     key: std::sync::Mutex<Option<[u8; 32]>>,
     stores: std::sync::atomic::AtomicUsize,
     removals: std::sync::atomic::AtomicUsize,
+}
+
+/// The same stand-in, with device unlock turned on or off.
+#[derive(Default)]
+struct Switched {
+    inner: MemoryKeySync,
+    on: std::sync::atomic::AtomicBool,
+}
+
+impl AutofillKeySync for Switched {
+    fn enrolled(&self, _vault_file: &std::path::Path, _account: &str) -> Option<Presence> {
+        self.on
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then_some(Presence::Fingerprint)
+    }
+
+    fn store_root_key(&self, key: &[u8; 32]) -> Result<(), String> {
+        self.inner.store_root_key(key)
+    }
+
+    fn remove_root_key(&self) -> Result<(), String> {
+        self.inner.remove_root_key()
+    }
+}
+
+#[test]
+fn turning_device_unlock_off_removes_the_key_while_the_window_is_locked() {
+    let dir = std::env::temp_dir().join(format!("rk-autofill-off-{}", std::process::id()));
+    let _removed = std::fs::remove_dir_all(&dir).is_ok();
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let source = dir.join("vault");
+    let target = group_container_file(&dir, "TEAM.group.example", "autofill-vault.rkpv");
+    let key_sync = Arc::new(Switched::default());
+    key_sync.on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let copy = AutofillCopy::new_with_key_sync(
+        source.clone(),
+        target,
+        Some(Arc::clone(&key_sync) as Arc<dyn AutofillKeySync>),
+    );
+    let vault = VaultCommands::new(source, KdfParams::minimum(), Box::new(Keys::default()))
+        .with_agent(hook(copy.clone(), Arc::new(NoAgent)));
+    let sink: Sink = Arc::new(|_| {});
+    let run = |method: &str, params: Value| vault.call(method, &params, false, &sink).ok();
+    assert!(run(
+        "vault.create",
+        json!({ "account_id": "made-up-account", "password": "made-up test passphrase 41" })
+    )
+    .is_some());
+    assert_eq!(copy.refresh().ok(), Some(true));
+    let held = || key_sync.inner.key.lock().ok().is_some_and(|k| k.is_some());
+    assert!(held());
+    assert!(run("vault.lock", json!({})).is_some());
+    key_sync
+        .on
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(copy.refresh().ok(), Some(true));
+    assert!(!held());
+    let _removed = std::fs::remove_dir_all(&dir).is_ok();
 }
 
 impl AutofillKeySync for MemoryKeySync {

@@ -19,7 +19,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use rightkit_password_vault::attachment::{Attachment, FIELD_PREFIX, MAX_ATTACHMENT_BYTES};
-use rightkit_password_vault::engine::attachment_dir;
+use rightkit_password_vault::engine::{attachment_dir, EngineUse};
 use rightkit_password_vault::Vault;
 use serde_json::{json, Value};
 
@@ -206,8 +206,12 @@ pub fn start_if_due(host: &Arc<SyncHost>) {
     let spawned = std::thread::Builder::new()
         .name("vault-backup".into())
         .spawn(move || {
-            // A failure is in the record, which the status shows.
-            let _recorded = run(&owner);
+            // A failure is in the record, which the status shows. A backup that has started goes on while either
+            // surface holds the keys.
+            let _recorded = match owner.vault_handle() {
+                Some(handle) => handle.as_engine(EngineUse::Backup, || run(&owner)),
+                None => run(&owner),
+            };
             owner.backing_up.store(false, Ordering::SeqCst);
         });
     if spawned.is_err() {

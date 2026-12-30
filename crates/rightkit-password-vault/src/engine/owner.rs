@@ -61,6 +61,19 @@ struct Request {
     wanted: Vec<Wanted>,
     at: u64,
     state: State,
+    /// The extension session this asks for. The command line's requests have none.
+    session: Option<[u8; 32]>,
+    /// `code`, `card` or `address`, for a request of the extension.
+    kind: &'static str,
+}
+
+/// One request of the extension, as a locked window may see it: nothing of the item.
+pub(super) struct FromExtension {
+    pub(super) id: String,
+    pub(super) session: [u8; 32],
+    pub(super) kind: &'static str,
+    pub(super) site: String,
+    pub(super) expires_in: u64,
 }
 
 #[derive(Default)]
@@ -74,6 +87,50 @@ impl Requests {
     #[cfg(any(feature = "broker", test))]
     pub(super) fn connection_closed(&mut self, conn: u64) {
         self.0.retain(|r| r.conn != conn);
+    }
+
+    /// What the extension is waiting on the person for.
+    pub(super) fn from_extension(&mut self, now: u64) -> Vec<FromExtension> {
+        self.drop_expired(now);
+        self.0
+            .iter()
+            .filter(|r| r.state == State::Waiting)
+            .filter_map(|r| {
+                Some(FromExtension {
+                    id: r.id.clone(),
+                    session: r.session?,
+                    kind: r.kind,
+                    site: r.origin.clone().unwrap_or_default(),
+                    expires_in: REQUEST_SECONDS.saturating_sub(now.saturating_sub(r.at)),
+                })
+            })
+            .collect()
+    }
+
+    /// Answers one request made by one of the `open` sessions, and no other.
+    pub(super) fn decide_from_extension(
+        &mut self,
+        id: &str,
+        approve: bool,
+        open: &[[u8; 32]],
+        now: u64,
+    ) -> JobResult<()> {
+        self.drop_expired(now);
+        let found = self
+            .0
+            .iter_mut()
+            .find(|r| {
+                r.id == id
+                    && r.state == State::Waiting
+                    && r.session.is_some_and(|session| open.contains(&session))
+            })
+            .ok_or_else(|| refuse("not_found", "that request is no longer waiting"))?;
+        found.state = if approve {
+            State::Approved
+        } else {
+            State::Denied
+        };
+        Ok(())
     }
 
     fn drop_expired(&mut self, now: u64) {
@@ -188,11 +245,14 @@ pub(super) fn consent(
     conn: u64,
     origin: &str,
     wanted: &[Wanted],
+    kind: &'static str,
     now: u64,
 ) -> JobResult<()> {
     requests.drop_expired(now);
+    let session = super::surfaces::serving_now().and_then(|who| who.session);
     let same = |r: &Request| {
         r.conn == conn
+            && r.session == session
             && r.origin.as_deref() == Some(origin)
             && r.wanted.len() == wanted.len()
             && r.wanted
@@ -231,6 +291,8 @@ pub(super) fn consent(
         wanted: wanted.to_vec(),
         at: now,
         state: State::Waiting,
+        session,
+        kind,
     });
     Err(pending())
 }
@@ -350,6 +412,8 @@ fn request(
         wanted,
         at: now,
         state: State::Waiting,
+        session: None,
+        kind: "",
     });
     Ok(json!({ "request": id, "expires_in": REQUEST_SECONDS, "names_target": target.is_some() }))
 }

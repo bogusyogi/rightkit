@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rightkit_password_vault::engine::{JobResult, VaultHandle};
+use rightkit_password_vault::engine::{EngineUse, JobResult, VaultHandle};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -124,23 +124,43 @@ impl AutofillCopy {
             }
             return Ok(removed_file || removed_key);
         }
-        let snapshot = self.vault.get()?.access().with(|vault| {
-            if vault.is_unlocked() {
+        // The engine's own work: it goes on while either surface holds the keys.
+        let handle = self.vault.get()?;
+        let (account, snapshot) = handle.as_engine(EngineUse::AutofillCopy, || {
+            handle.access().with(|vault| {
+                let account = vault.account().to_string();
+                if !vault.is_unlocked() {
+                    return Ok((account, None));
+                }
                 let bytes = vault.to_bytes().map_err(vault_error)?;
                 let root_key = if self.key_sync.is_some() {
                     Some(vault.export_root_key().map_err(vault_error)?)
                 } else {
                     None
                 };
-                Ok(Some((bytes, root_key, vault.account().to_string())))
-            } else {
-                Ok(None)
-            }
+                Ok((account, Some((bytes, root_key))))
+            })
         })?;
-        let Some((bytes, root_key, account)) = snapshot else {
-            return Ok(false);
-        };
+        // Device unlock turned off takes the key with it at once, open vault or not.
         let mut changed = false;
+        let mut presence = None;
+        if let Some(sync) = &self.key_sync {
+            presence = sync.enrolled(&self.source, &account);
+            if presence.is_some() {
+                self.cleared.store(false, Ordering::SeqCst);
+            } else {
+                *lock(&self.synced_key) = None;
+                if !self.cleared.load(Ordering::SeqCst) {
+                    sync.remove_root_key()
+                        .map_err(|e| refuse("autofill_keychain", e))?;
+                    self.cleared.store(true, Ordering::SeqCst);
+                    changed = true;
+                }
+            }
+        }
+        let Some((bytes, root_key)) = snapshot else {
+            return Ok(changed);
+        };
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
         if *written != Some(digest) || !self.target.exists() {
             if let Some(folder) = self.target.parent() {
@@ -159,28 +179,15 @@ impl AutofillCopy {
                 .map_err(|e| refuse("autofill_copy", e.to_string()))?;
             changed = true;
         }
-        if let (Some(sync), Some(key)) = (&self.key_sync, root_key) {
+        if let (Some(sync), Some(key), Some(presence)) = (&self.key_sync, root_key, presence) {
             let key_bytes = key.expose();
             let key_digest: [u8; 32] = Sha256::digest(key_bytes).into();
             let mut synced_key = lock(&self.synced_key);
-            match sync.enrolled(&self.source, &account) {
-                Some(presence) => {
-                    self.cleared.store(false, Ordering::SeqCst);
-                    if *synced_key != Some((presence, key_digest)) {
-                        sync.store_root_key_for(key_bytes, presence)
-                            .map_err(|e| refuse("autofill_keychain", e))?;
-                        *synced_key = Some((presence, key_digest));
-                        changed = true;
-                    }
-                }
-                None => {
-                    *synced_key = None;
-                    if !self.cleared.load(Ordering::SeqCst) {
-                        sync.remove_root_key()
-                            .map_err(|e| refuse("autofill_keychain", e))?;
-                        self.cleared.store(true, Ordering::SeqCst);
-                    }
-                }
+            if *synced_key != Some((presence, key_digest)) {
+                sync.store_root_key_for(key_bytes, presence)
+                    .map_err(|e| refuse("autofill_keychain", e))?;
+                *synced_key = Some((presence, key_digest));
+                changed = true;
             }
         }
         Ok(changed)

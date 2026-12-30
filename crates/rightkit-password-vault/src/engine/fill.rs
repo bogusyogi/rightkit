@@ -66,7 +66,12 @@ pub(super) fn call(
                 field: field.clone(),
             })
             .collect();
-        owner::consent(requests, conn, &page, &wanted, now)
+        let asked = if kind == ItemKind::Card {
+            "card"
+        } else {
+            "address"
+        };
+        owner::consent(requests, conn, &page, &wanted, asked, now)
     };
     match kind {
         ItemKind::Card => card(vault, &item, params, approve),

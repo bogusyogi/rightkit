@@ -50,8 +50,8 @@ use crate::{
 };
 use rightkit_credentials::Store;
 use rightkit_password_vault::engine::{
-    AgentHook, Caller, CommandSet, DeviceKeyStore, JobError, JobResult, Sink, VaultAccess,
-    VaultHandle, AGENT_COLLECTION,
+    AgentHook, Caller, CommandSet, DeviceKeyStore, EngineUse, JobError, JobResult, Sink,
+    VaultAccess, VaultHandle, AGENT_COLLECTION,
 };
 use rightkit_password_vault::{RootKey, Vault};
 use serde_json::{json, Value};
@@ -1014,7 +1014,11 @@ impl SyncHost {
         let Some(handle) = host.vault_handle() else {
             return;
         };
-        if !matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true)) {
+        // Sync belongs to the keys: it runs whichever surface holds them.
+        let held = handle.as_engine(EngineUse::Sync, || {
+            matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true))
+        });
+        if !held {
             return;
         }
         // If a prior join or restore crashed right after publishing the vault file, the verified
@@ -1033,7 +1037,12 @@ impl SyncHost {
         let thread_stop = Arc::clone(&stop);
         let spawned = std::thread::Builder::new()
             .name("vault-sync".into())
-            .spawn(move || actor_main(thread_host, id, handle, rx, thread_stop));
+            .spawn(move || {
+                let own = handle.clone();
+                own.as_engine(EngineUse::Sync, || {
+                    actor_main(thread_host, id, handle, rx, thread_stop)
+                })
+            });
         match spawned {
             Ok(thread) => {
                 *ctl = Some(Running {
@@ -1344,7 +1353,14 @@ impl AgentHook for SyncHook {
     }
     fn on_lock(&self) {
         self.inner.on_lock();
-        self.host.stop();
+        // A window that locks while an extension is open leaves the keys, and sync with them.
+        let held = self
+            .host
+            .vault_handle()
+            .is_some_and(|handle| handle.any_surface_open());
+        if !held {
+            self.host.stop();
+        }
     }
 
     fn connection_closed(&self, conn: u64) {
@@ -1438,7 +1454,7 @@ impl CommandSet for SyncCommands {
                 recovery::password_changed(&self.host);
                 Ok(result)
             }
-            "vault.create" | "vault.unlock" | "vault.unlock_device" => {
+            "vault.create" | "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" => {
                 let result = self.inner.call(method, params, dry_run, emit)?;
                 SyncHost::ensure_started(&self.host);
                 Ok(result)
