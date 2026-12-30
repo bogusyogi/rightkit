@@ -152,12 +152,15 @@ impl Worker {
         for (name, value) in extra {
             vars.insert((*name).into(), (*value).into());
         }
+        let scratch = std::env::temp_dir().join(format!("rk-mailbox-{}", new_id().unwrap()));
+        std::fs::create_dir_all(&scratch).unwrap();
         let mut child = Command::new("node")
             .args([
                 "tests/serve.mjs",
                 &serde_json::Value::Object(vars).to_string(),
             ])
             .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("TMPDIR", &scratch)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -180,6 +183,14 @@ impl Worker {
         let orders = server.0.stdin.as_mut().unwrap();
         orders.write_all(b"sleep\n").unwrap();
         said(&mut server.1, "Asleep");
+    }
+
+    /// Runs `query` inside the Durable Object.
+    pub fn sql(&self, query: &str) -> serde_json::Value {
+        let mut server = self.server.lock().unwrap();
+        let orders = server.0.stdin.as_mut().unwrap();
+        writeln!(orders, "sql {}", query.replace('\n', " ")).unwrap();
+        serde_json::from_str(&said(&mut server.1, "Rows ")).unwrap()
     }
 
     fn socket(&self) -> WebSocket<TcpStream> {

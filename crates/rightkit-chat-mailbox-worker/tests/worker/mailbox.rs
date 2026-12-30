@@ -8,6 +8,7 @@ fn receipt(id: &str, state: State) -> FromMailbox {
     FromMailbox::Receipt {
         id: id.into(),
         state,
+        reason: None,
     }
 }
 
@@ -269,6 +270,7 @@ fn a_cloud_session_chats_both_ways_and_is_cut_when_its_key_is_removed() {
         list: removal(2, vec![cloud.grant_id.clone()], &owner.keys),
     });
     assert_eq!(owner_link.read(), FromMailbox::Removed {});
+    assert!(matches!(owner_link.read(), FromMailbox::Removals { .. }));
     assert_eq!(cloud_link.end(), "removed");
     let (_, answer) = worker.sign_in_as(&session, &session.keys);
     assert_eq!(refusal(answer).0, Reason::Removed);
@@ -322,4 +324,40 @@ fn the_sessions_of_one_cloud_key_share_one_allowance() {
     let id = new_id().unwrap();
     link.send(&session.envelope(&owner, &id, "mine"));
     assert_eq!(link.read(), receipt(&id, State::Held));
+}
+
+#[test]
+fn a_removed_keys_messages_are_dropped_and_every_computer_gets_the_list() {
+    let (owner, other) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&owner, true), (&other, false)]), &[]);
+    let cloud = Cloud::new(&owner, 3600);
+    let session = cloud.session(3600);
+    let mut cloud_link = worker.connect(&session);
+    let id = new_id().unwrap();
+    cloud_link.send(&session.envelope(&other, &id, "left behind"));
+    assert_eq!(cloud_link.read(), receipt(&id, State::Held));
+
+    let mut owner_link = worker.connect(&owner);
+    let list = Removals {
+        seq: 1,
+        issued_at: now(),
+        removed: vec![cloud.grant_id.clone()],
+    }
+    .signed(&owner.keys);
+    owner_link.say(&FromClient::Removals { list: list.clone() });
+    assert_eq!(owner_link.read(), FromMailbox::Removed {});
+    assert_eq!(
+        owner_link.read(),
+        FromMailbox::Removals { list: list.clone() }
+    );
+
+    // A computer that was away gets the list before anything else, and nothing of the removed key.
+    let mut other_link = worker.connect(&other);
+    assert_eq!(other_link.read(), FromMailbox::Removals { list });
+    assert!(other_link.is_quiet(), "nothing left behind arrives");
+    let rows = worker.sql("SELECT state, why, envelope FROM messages");
+    assert_eq!(
+        rows,
+        serde_json::json!([{"state": "refused", "why": "removed", "envelope": null}])
+    );
 }

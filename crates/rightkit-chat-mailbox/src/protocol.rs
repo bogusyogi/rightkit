@@ -139,6 +139,8 @@ pub enum State {
     Delivered,
     /// It was not confirmed within the time the mailbox keeps a message, and was dropped.
     Expired,
+    /// Dropped without being delivered; the receipt names why.
+    Refused,
     Unknown,
 }
 
@@ -190,6 +192,13 @@ pub enum FromMailbox {
     Receipt {
         id: String,
         state: State,
+        /// Why it is `refused`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+    },
+    /// One of the signed removal lists, sent to computers when they sign in and when the lists change.
+    Removals {
+        list: Signed,
     },
     Refused {
         reason: Reason,

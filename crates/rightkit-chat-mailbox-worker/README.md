@@ -19,8 +19,11 @@ A party proves its key by signing a fresh challenge that names the mailbox's hos
   `circle::Circle` is the trait it implements. With none set, the Worker refuses everybody.
 - A cloud session presents its `rightkit-circle-key` credential, signed up to an owner computer's key.
 
-An owner's numbered removal list (`Removals` on the socket) is kept, closes what it removes, and an older one is
-refused. A session is closed when its credential ends.
+An owner's removal list (`Removals` on the socket) adds its ids to what is removed; nothing takes one off (an id is
+forgotten 90 days after the last list that named it). Removing closes the connections, drops the messages the removed
+key left here (its record says `refused`, `removed`) and sends the signed lists to every computer of the circle that
+is connected, and to each one when it signs in, before anything that waited for it. A session is closed when its
+credential ends.
 
 ## Limits
 

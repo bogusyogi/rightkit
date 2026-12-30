@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
-use rightkit_circle_key::{new_id, Chain, Checker, Keys, Removed, Sign, Signed, CLOCK_SKEW_SECS};
+use rightkit_circle_key::{
+    new_id, Chain, Checker, Keys, Refused, Removed, Sign, Signed, CLOCK_SKEW_SECS,
+};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout, Instant};
 use tokio_tungstenite::tungstenite::Message;
@@ -92,7 +94,10 @@ pub trait Inbox: Send + 'static {
     fn store(&mut self, message: &Received) -> bool;
 
     /// A receipt for a message sent by an earlier run, which no [`Client::send`] is waiting for.
-    fn receipt(&mut self, _id: &str, _state: State) {}
+    fn receipt(&mut self, _id: &str, _outcome: Outcome) {}
+
+    /// What is removed has grown. Keep it, and give it back in [`Trust::removed`] after a restart.
+    fn removals(&mut self, _removed: &Removed) {}
 
     /// A message that could not be checked or opened. It stays in the mailbox and expires.
     fn not_taken(&mut self, _from: &str, _id: &str, _why: &str) {}
@@ -460,14 +465,18 @@ impl Running {
                 }
                 Ok(())
             }
-            FromMailbox::Receipt { id, state } => {
+            FromMailbox::Receipt { id, state, .. } => {
                 let outcome = match state {
                     State::Held => Outcome::Held,
                     State::Delivered => Outcome::Delivered,
                     State::Expired => Outcome::Expired,
-                    State::Unknown => Outcome::Unknown,
+                    State::Refused | State::Unknown => Outcome::Unknown,
                 };
-                self.settle(&id, outcome, state);
+                self.settle(&id, outcome);
+                Ok(())
+            }
+            FromMailbox::Removals { list } => {
+                self.learn(&list);
                 Ok(())
             }
             FromMailbox::Refused {
@@ -488,7 +497,7 @@ impl Running {
         }
     }
 
-    fn settle(&mut self, id: &str, outcome: Outcome, state: State) {
+    fn settle(&mut self, id: &str, outcome: Outcome) {
         match self.outbox.get(id) {
             Some(sending) => {
                 sending.follow.send_replace(outcome);
@@ -496,7 +505,17 @@ impl Running {
                     self.outbox.remove(id);
                 }
             }
-            None => self.inbox.receipt(id, state),
+            None => self.inbox.receipt(id, outcome),
+        }
+    }
+
+    /// Takes a removal list the mailbox passed on. Only one an owner computer signed counts.
+    fn learn(&mut self, list: &Signed) {
+        let mut checker = Checker::new(self.trust.owners.clone());
+        checker.restore(&self.trust.removed);
+        if checker.apply_removals(list) == Ok(true) {
+            self.trust.removed = checker.removed().clone();
+            self.inbox.removals(&self.trust.removed);
         }
     }
 
@@ -518,13 +537,19 @@ impl Running {
                 // As of when it was sent: it may have waited past the session's end.
                 let session = checker
                     .check(chain, envelope.sent_at)
-                    .map_err(|_| "the sender's credential is not valid")?;
+                    .map_err(|no| match no {
+                        Refused::Removed => "the key was removed",
+                        _ => "the sender's credential is not valid",
+                    })?;
                 if session.id != envelope.from {
                     return Err("the credential is another sender's");
                 }
                 (session.keys.sign, true)
             }
             None => {
+                if self.trust.removed.contains_key(&envelope.from) {
+                    return Err("the key was removed");
+                }
                 let computer = self
                     .trust
                     .computers

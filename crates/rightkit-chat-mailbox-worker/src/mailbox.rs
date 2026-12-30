@@ -35,6 +35,7 @@ struct Seat {
 struct Row {
     digest: String,
     state: String,
+    why: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +53,7 @@ struct Held {
 struct Done {
     id: String,
     state: String,
+    why: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -105,11 +107,16 @@ fn refuse(socket: &WebSocket, reason: Reason, id: Option<&str>, retry_after_secs
     );
 }
 
+fn reason_of(why: Option<&str>) -> Option<Reason> {
+    why.and_then(|why| serde_json::from_value(serde_json::Value::String(why.to_owned())).ok())
+}
+
 fn state_of(text: &str) -> MessageState {
     match text {
         "held" => MessageState::Held,
         "delivered" => MessageState::Delivered,
         "expired" => MessageState::Expired,
+        "refused" => MessageState::Refused,
         _ => MessageState::Unknown,
     }
 }
@@ -235,7 +242,7 @@ impl Mailbox {
         self.run(
             "CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, \
              id TEXT NOT NULL, receiver TEXT NOT NULL, quota TEXT NOT NULL, digest TEXT NOT NULL, envelope TEXT, bytes INTEGER NOT NULL, \
-             state TEXT NOT NULL, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0, UNIQUE (sender, id))",
+             state TEXT NOT NULL, why TEXT, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0, UNIQUE (sender, id))",
             vec![],
         )?;
         self.run(
@@ -325,7 +332,41 @@ impl Mailbox {
                 address: member.address.clone(),
             },
         );
+        if !member.cloud {
+            self.send_removals(socket);
+        }
         self.catch_up(socket, &member.address)
+    }
+
+    fn send_removals(&self, socket: &WebSocket) {
+        for list in self.checker.borrow().removals() {
+            say(socket, &FromMailbox::Removals { list: list.clone() });
+        }
+    }
+
+    /// Drops what a removed key left here, and says so to whoever sent it.
+    fn drop_removed(&self) -> Result<()> {
+        let now = now() as i64;
+        let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
+        for id in ids {
+            let dropped: Vec<Dead> = self.rows(
+                "UPDATE messages SET state = 'refused', why = 'removed', envelope = NULL, bytes = 0, at = ?1 \
+                 WHERE state = 'held' AND (sender = ?2 OR quota = ?2) RETURNING sender, id",
+                vec![now.into(), id.into()],
+            )?;
+            for row in dropped {
+                if let Some(sender) = self.connected(&row.sender).first() {
+                    self.tell(
+                        sender,
+                        &row.sender,
+                        &row.id,
+                        MessageState::Refused,
+                        Some(Reason::Removed),
+                    )?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What waited for this party: the messages to it, then the receipts for what it sent.
@@ -345,21 +386,35 @@ impl Mailbox {
             }
         }
         let done: Vec<Done> = self.rows(
-            "SELECT id, state FROM messages WHERE sender = ? AND state != 'held' AND told = 0 ORDER BY seq",
+            "SELECT id, state, why FROM messages WHERE sender = ? AND state != 'held' AND told = 0 ORDER BY seq",
             vec![address.into()],
         )?;
         for row in done {
-            self.tell(socket, address, &row.id, state_of(&row.state))?;
+            self.tell(
+                socket,
+                address,
+                &row.id,
+                state_of(&row.state),
+                reason_of(row.why.as_deref()),
+            )?;
         }
         Ok(())
     }
 
-    fn tell(&self, socket: &WebSocket, sender: &str, id: &str, state: MessageState) -> Result<()> {
+    fn tell(
+        &self,
+        socket: &WebSocket,
+        sender: &str,
+        id: &str,
+        state: MessageState,
+        reason: Option<Reason>,
+    ) -> Result<()> {
         if say(
             socket,
             &FromMailbox::Receipt {
                 id: id.to_owned(),
                 state,
+                reason,
             },
         ) {
             self.run(
@@ -398,7 +453,7 @@ impl Mailbox {
         let sender = member.address.as_str();
         let digest = envelope.digest();
         let known: Vec<Row> = self.rows(
-            "SELECT digest, state FROM messages WHERE sender = ? AND id = ?",
+            "SELECT digest, state, why FROM messages WHERE sender = ? AND id = ?",
             vec![sender.into(), id.into()],
         )?;
         if let Some(row) = known.first() {
@@ -408,6 +463,7 @@ impl Mailbox {
                     &FromMailbox::Receipt {
                         id: id.to_owned(),
                         state: state_of(&row.state),
+                        reason: reason_of(row.why.as_deref()),
                     },
                 );
             } else {
@@ -447,6 +503,7 @@ impl Mailbox {
             &FromMailbox::Receipt {
                 id: id.to_owned(),
                 state: MessageState::Held,
+                reason: None,
             },
         );
         for receiver in self.connected(&envelope.to) {
@@ -520,7 +577,7 @@ impl Mailbox {
             vec![(now() as i64).into(), from.into(), id.into()],
         )?;
         if let Some(sender) = self.connected(from).first() {
-            self.tell(sender, from, id, MessageState::Delivered)?;
+            self.tell(sender, from, id, MessageState::Delivered, None)?;
         }
         Ok(())
     }
@@ -541,6 +598,7 @@ impl Mailbox {
                 state: rows
                     .first()
                     .map_or(MessageState::Unknown, |row| state_of(&row.value)),
+                reason: None,
             },
         );
         Ok(())
@@ -552,11 +610,23 @@ impl Mailbox {
             refuse(socket, Reason::NotAdmitted, None, None);
             return Ok(());
         }
+        let changed = applied == Ok(true);
         self.save_removals()?;
         say(socket, &FromMailbox::Removed {});
         let now = now();
         for other in self.state.get_websockets() {
             self.close_if_refused(&other, now);
+        }
+        self.drop_removed()?;
+        if changed {
+            for other in self.state.get_websockets() {
+                if seat(&other)
+                    .and_then(|s| s.member)
+                    .is_some_and(|m| !m.cloud)
+                {
+                    self.send_removals(&other);
+                }
+            }
         }
         Ok(())
     }
@@ -599,7 +669,7 @@ impl Mailbox {
                 vec![(now as i64).into(), row.sender.as_str().into(), row.id.as_str().into()],
             )?;
             if let Some(sender) = self.connected(&row.sender).first() {
-                self.tell(sender, &row.sender, &row.id, MessageState::Expired)?;
+                self.tell(sender, &row.sender, &row.id, MessageState::Expired, None)?;
             }
         }
         self.run(

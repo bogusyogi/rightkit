@@ -2,12 +2,14 @@
 
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use rightkit_chat_mailbox::client::{
     Client, Config, Connection, Identity, Inbox, Outcome, Peer, Proxy, Received, Timing, Trust,
 };
-use rightkit_chat_mailbox::protocol::Reason;
-use rightkit_circle_key::{Keys, Removals, Sign};
+use rightkit_chat_mailbox::protocol::{Envelope, FromMailbox, Reason};
+use rightkit_circle_key::{new_id, Keys, Removals, Removed, Sign, Signed};
 use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::net::Forwarder;
 use crate::support::{circle, now, Cloud, Party, Worker, WAIT};
@@ -17,12 +19,17 @@ struct Keep {
     keeps: bool,
     stored: mpsc::UnboundedSender<Received>,
     not_taken: mpsc::UnboundedSender<String>,
+    removed: mpsc::UnboundedSender<Removed>,
 }
 
 impl Inbox for Keep {
     fn store(&mut self, message: &Received) -> bool {
         let _ = self.stored.send(message.clone());
         self.keeps
+    }
+
+    fn removals(&mut self, removed: &Removed) {
+        let _ = self.removed.send(removed.clone());
     }
 
     fn not_taken(&mut self, _: &str, _: &str, why: &str) {
@@ -34,6 +41,7 @@ struct Running {
     client: Client,
     received: mpsc::UnboundedReceiver<Received>,
     refused: mpsc::UnboundedReceiver<String>,
+    removed: mpsc::UnboundedReceiver<Removed>,
 }
 
 impl Running {
@@ -78,6 +86,7 @@ fn trust(computers: &[&Party], owner: &Party) -> Trust {
 fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Proxy) -> Running {
     let (stored, received) = mpsc::unbounded_channel();
     let (not_taken, refused) = mpsc::unbounded_channel();
+    let (gone, removed) = mpsc::unbounded_channel();
     let mut config = Config::new(url, identity(party), trust);
     config.proxy = proxy;
     config.timing = Timing {
@@ -91,6 +100,7 @@ fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Prox
             keeps,
             stored,
             not_taken,
+            removed: gone,
         },
     )
     .unwrap();
@@ -98,6 +108,7 @@ fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Prox
         client,
         received,
         refused,
+        removed,
     }
 }
 
@@ -316,4 +327,58 @@ async fn a_limit_is_told_and_a_removed_session_stops() {
     .await
     .expect("stopped")
     .unwrap();
+}
+
+/// A mailbox that hands a computer a removal list and then a message of the removed key all the same.
+async fn hostile_mailbox(list: Signed, envelope: Envelope) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let say = |message: FromMailbox| Message::text(serde_json::to_string(&message).unwrap());
+        let challenge = FromMailbox::Challenge { nonce: "n".into() };
+        socket.send(say(challenge)).await.unwrap();
+        socket.next().await;
+        let welcome = FromMailbox::Welcome {
+            address: "x".into(),
+        };
+        socket.send(say(welcome)).await.unwrap();
+        socket
+            .send(say(FromMailbox::Removals { list }))
+            .await
+            .unwrap();
+        let deliver = FromMailbox::Deliver {
+            envelope: Box::new(envelope),
+        };
+        socket.send(say(deliver)).await.unwrap();
+        while socket.next().await.is_some() {}
+    });
+    url
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_is_applied_before_the_next_message_and_handed_to_the_app() {
+    let owner = Party::device();
+    let cloud = Cloud::new(&owner, 3600);
+    let session = cloud.session(3600);
+    let list = Removals {
+        seq: 1,
+        issued_at: now(),
+        removed: vec![cloud.grant_id.clone()],
+    }
+    .signed(&owner.keys);
+    let envelope = session.envelope(&owner, &new_id().unwrap(), "after removal");
+    let url = hostile_mailbox(list, envelope).await;
+    let mut computer = start_with(url, &owner, trust(&[], &owner), true, Proxy::None);
+    let kept = tokio::time::timeout(WAIT, computer.removed.recv())
+        .await
+        .expect("the app is handed the list")
+        .unwrap();
+    assert!(kept.contains_key(&cloud.grant_id));
+    let why = tokio::time::timeout(WAIT, computer.refused.recv())
+        .await
+        .unwrap();
+    assert_eq!(why.as_deref(), Some("the key was removed"));
+    assert!(computer.received.try_recv().is_err());
 }

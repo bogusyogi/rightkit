@@ -12590,6 +12590,7 @@ dependencies = [
 name = "rightkit-chat-mailbox-worker"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "getrandom 0.4.3",
  "hex",
  "rcgen",
@@ -12599,6 +12600,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tungstenite 0.29.0",
  "wasm-bindgen",
  "worker",
