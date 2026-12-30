@@ -47,6 +47,15 @@ test("visible: opacity below 0.1 hides the field, and 0.1 itself does not", () =
   assert.equal(visibleToPerson({ ...SHOWN, opacity: "0.5" }), true);
 });
 
+test("visible: a transparent ancestor or an opacity() filter hides the field", () => {
+  for (const opacity of ["1;0", "1;1;0.05", "1;0.3;0.3", "1;opacity(0)", "1;1;blur(2px) opacity(0.05)"]) {
+    assert.equal(visibleToPerson({ ...SHOWN, opacity }), false, opacity);
+  }
+  for (const opacity of ["1;1;1", "1;0.5", "1;blur(2px)", "1;drop-shadow(rgb(0, 0, 0) 0px 0px 0px)", "1;opacity(0.8)"]) {
+    assert.equal(visibleToPerson({ ...SHOWN, opacity }), true, opacity);
+  }
+});
+
 test("visible: an opacity that does not parse is not below the cut-off, as before the move", () => {
   assert.equal(visibleToPerson({ ...SHOWN, opacity: "" }), true);
 });

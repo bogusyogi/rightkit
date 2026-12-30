@@ -38,6 +38,7 @@ pub struct AutofillCopy {
     written: std::sync::Mutex<Option<[u8; 32]>>,
     key_sync: Option<Arc<dyn AutofillKeySync>>,
     synced_key: std::sync::Mutex<Option<[u8; 32]>>,
+    backed_up: std::sync::OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl AutofillCopy {
@@ -57,7 +58,21 @@ impl AutofillCopy {
             written: std::sync::Mutex::new(None),
             key_sync,
             synced_key: std::sync::Mutex::new(None),
+            backed_up: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Reports whether the vault is synced, so the copy carries it and the extension's passkeys report the same
+    /// WebAuthn backup state as the app's.
+    pub fn serve_backup_state(&self, is_backed_up: Arc<dyn Fn() -> bool + Send + Sync>) {
+        self.backed_up.get_or_init(|| is_backed_up);
+    }
+
+    /// The empty file beside the copy that stands for the vault's own sync state (`<vault>.sync`).
+    fn marker(&self) -> PathBuf {
+        let mut name = self.target.as_os_str().to_os_string();
+        name.push(".sync");
+        name.into()
     }
 
     /// Brings the copy (and optional shared-Keychain root key) up to date. Returns whether anything changed.
@@ -80,6 +95,12 @@ impl AutofillCopy {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
                 Err(e) => return Err(refuse("autofill_copy", e.to_string())),
             };
+            match std::fs::remove_file(self.marker()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(refuse("autofill_copy", e.to_string()))
+                }
+                _ => {}
+            }
             return Ok(removed_file || removed_key);
         }
         let snapshot = self.vault.get()?.access().with(|vault| {
@@ -108,6 +129,13 @@ impl AutofillCopy {
             rightkit_fs::atomic_write_private(&self.target, &bytes)
                 .map_err(|e| refuse("autofill_copy", e.to_string()))?;
             *written = Some(digest);
+            changed = true;
+        }
+        // Written once and kept: a passkey's backup state is only ever raised.
+        let marker = self.marker();
+        if self.backed_up.get().is_some_and(|check| check()) && !marker.exists() {
+            rightkit_fs::atomic_write_private(&marker, &[])
+                .map_err(|e| refuse("autofill_copy", e.to_string()))?;
             changed = true;
         }
         if let (Some(sync), Some(key)) = (&self.key_sync, root_key) {

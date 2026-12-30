@@ -80,6 +80,9 @@ fn object(fields: &[(&str, JsValue)]) -> Result<Object, JsError> {
     Ok(out)
 }
 
+// The recovery passkey, the Google / Apple redirect and the passkey-unlock enrolment (`wasm/extra.rs`).
+mod extra;
+
 /// One unlocked vault. Not constructible from JS: `create` and `open` make it.
 #[wasm_bindgen]
 pub struct VaultCore {
@@ -895,16 +898,6 @@ impl SignInMachine {
         request_json(&r.url, None, &r.body)
     }
 
-    #[wasm_bindgen(js_name = oauthRequest)]
-    pub fn oauth_request(
-        provider: &str,
-        id_token: &str,
-        nonce: Option<String>,
-    ) -> Result<JsString, JsError> {
-        let r = SignIn::oauth_request(provider, id_token, nonce.as_deref()).map_err(thrown)?;
-        request_json(&r.url, None, &r.body)
-    }
-
     #[wasm_bindgen(js_name = bindEmailRequest)]
     pub fn bind_email_request(
         &self,
@@ -1096,15 +1089,14 @@ impl RecoveryMachine {
         recovery_step_json(step)
     }
 
-    /// Begin the Rust-driven Contracts 1.2 + 1.4 recovery sequence using a hex-encoded WebAuthn PRF output.
+    /// Begin the Rust-driven Contracts 1.2 + 1.4 recovery sequence with the recovery passkey's 32-byte PRF output.
     #[wasm_bindgen(js_name = beginOpenWithPrf)]
     pub fn begin_open_with_prf(
         &mut self,
-        prf_hex: String,
+        output: Vec<u8>,
         new_password: String,
     ) -> Result<JsString, JsError> {
-        let prf_hex = Zeroizing::new(prf_hex);
-        let unlock = crate::recovery::prf_unlock_from_hex(&prf_hex).map_err(thrown)?;
+        let unlock = crate::recovery::RecoveryUnlock::passkey(output).map_err(thrown)?;
         let step = self
             .inner
             .begin_open(unlock, Zeroizing::new(new_password))
@@ -1145,10 +1137,9 @@ impl RecoveryMachine {
         &mut self,
         status: u16,
         body: &str,
-        prf_hex: String,
+        output: Vec<u8>,
     ) -> Result<JsString, JsError> {
-        let prf_hex = Zeroizing::new(prf_hex);
-        let unlock = crate::recovery::prf_unlock_from_hex(&prf_hex).map_err(thrown)?;
+        let unlock = crate::recovery::RecoveryUnlock::passkey(output).map_err(thrown)?;
         let r = self
             .inner
             .header_challenge_answer(status, body, unlock)

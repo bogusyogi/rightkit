@@ -142,6 +142,20 @@ export function startPageAgent(options: PageAgentOptions): void {
     };
   }
 
+  // What can make a field transparent: the opacity and filter of the field and of everything it is drawn inside (a slot
+  // and its shadow host included). Only gathered here; the core judges the list.
+  function transparencyOf(el: Element): string {
+    const seen: string[] = [];
+    let node: Element | null = el;
+    while (node) {
+      const style = getComputedStyle(node);
+      seen.push(style.opacity);
+      if (style.filter && style.filter !== "none") seen.push(style.filter);
+      node = node.assignedSlot ?? node.parentElement ?? (node.getRootNode?.() as Partial<ShadowRoot> | undefined)?.host ?? null;
+    }
+    return seen.join(";");
+  }
+
   function factsOf(el: HTMLInputElement): Facts {
     const style = getComputedStyle(el);
     return {
@@ -151,7 +165,7 @@ export function startPageAgent(options: PageAgentOptions): void {
       ariaHidden: el.getAttribute("aria-hidden") === "true",
       display: style.display,
       visibility: style.visibility,
-      opacity: style.opacity,
+      opacity: transparencyOf(el),
       hit: hitAtCentre(el),
     };
   }

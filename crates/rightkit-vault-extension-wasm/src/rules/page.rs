@@ -157,6 +157,24 @@ fn leading_number(text: &str) -> Option<f64> {
         .find_map(|end| text[..end].parse::<f64>().ok())
 }
 
+/// The opacity a person sees. `chain` is a `;` separated list of the computed opacity and filter of the field and of
+/// everything it is drawn inside: opacities multiply, and so does each `opacity()` in a filter. Another filter is ignored.
+fn seen_opacity(chain: &str) -> f64 {
+    chain
+        .split(';')
+        .map(|part| {
+            if part.contains("opacity(") {
+                part.split("opacity(")
+                    .skip(1)
+                    .filter_map(leading_number)
+                    .product::<f64>()
+            } else {
+                leading_number(part).unwrap_or(1.0)
+            }
+        })
+        .product()
+}
+
 /// Shown, not transparent, not hidden from assistive technology, and the topmost thing at its centre is the field, part
 /// of it, or its label.
 pub fn visible_to_person(f: &VisibilityFacts) -> bool {
@@ -164,7 +182,7 @@ pub fn visible_to_person(f: &VisibilityFacts) -> bool {
         && !f.aria_hidden
         && f.display != "none"
         && f.visibility == "visible"
-        && !leading_number(&f.opacity).is_some_and(|o| o < MIN_VISIBLE_OPACITY)
+        && seen_opacity(&f.opacity) >= MIN_VISIBLE_OPACITY
         && matches!(f.hit.as_str(), "self" | "inside" | "label")
 }
 

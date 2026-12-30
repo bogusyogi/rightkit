@@ -25,6 +25,14 @@ pub const API_PREFIX: &str = "/api/account/v1";
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 /// A new `workers.dev` route can take a few seconds to answer.
 const CLAIM_ATTEMPTS: usize = 3;
+/// The scope all sign-in routes are counted in.
+const SIGN_IN: &str = "signin";
+/// Sign-in requests a minute from one network, over all sign-in routes. Many people share an address.
+const SIGN_IN_PER_NETWORK: i64 = 60;
+/// Accounts a minute one network may ask to create.
+const SIGN_UP_PER_NETWORK: i64 = 20;
+/// Requests a minute from one IPv6 /48, counted apart for sign-in and for sign-up.
+const PER_SITE: i64 = 300;
 
 pub struct AccountConfig {
     /// Ed25519 seed the tickets are signed with.
@@ -89,6 +97,52 @@ fn bytes32(raw: &str) -> Result<[u8; 32]> {
 
 fn email_of(body: &Body) -> Result<String> {
     normalize_email(text(body, "email")?).ok_or_else(Error::bad_request)
+}
+
+/// What one caller is counted as: an IPv4 address, or the /64 an IPv6 caller can pick any address in.
+fn network(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+            let [a, b, c, d, ..] = v6.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        _ => ip.to_owned(),
+    }
+}
+
+/// The /48 around an IPv6 caller's network; an IPv4 caller has none.
+fn site(ip: &str) -> Option<String> {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+            let [a, b, c, ..] = v6.segments();
+            Some(format!("{a:x}:{b:x}:{c:x}::/48"))
+        }
+        _ => None,
+    }
+}
+
+/// Where a request came from, as the limits count it.
+struct Caller {
+    network: String,
+    site: Option<String>,
+}
+
+fn network_key(scope: &str, from: &Caller) -> String {
+    format!("{scope}|net|{}", digest_hex(&[from.network.as_bytes()]))
+}
+
+fn site_key(scope: &str, from: &Caller) -> Option<String> {
+    let site = from.site.as_ref()?;
+    Some(format!("{scope}|site|{}", digest_hex(&[site.as_bytes()])))
+}
+
+/// Refuse the request while `until` is ahead of `now_ms`.
+fn unblocked(until: i64, now_ms: i64) -> Result<()> {
+    if until > now_ms {
+        let wait = until.saturating_sub(now_ms).saturating_add(999) / 1000;
+        return Err(Error::rate_limited(u64::try_from(wait).unwrap_or(1)));
+    }
+    Ok(())
 }
 
 fn digest_hex(parts: &[&[u8]]) -> String {
@@ -238,33 +292,71 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             Ok(Value::Object(map)) => map,
             _ => return Err(Error::bad_request()),
         };
-        let address = format!(
-            "ip|{}",
-            digest_hex(&[request.client_ip.unwrap_or("unknown").as_bytes()])
-        );
+        let ip = request.client_ip.unwrap_or("unknown");
+        let from = Caller {
+            network: network(ip),
+            site: site(ip),
+        };
         let now = request.now_ms;
         match path {
-            "/signup/email" => self.signup_email(&body, &address, now).await,
-            "/login/email" => self.login_email(&body, &address, now).await,
-            "/login/bind" => self.bind_login(&body, &address, now).await,
-            "/login/oauth" => self.login_oauth(&body, &address, now).await,
-            "/cf/provision" => self.provision(&body, &address, now).await,
-            _ => self.recover(&body, &address, now).await,
+            "/signup/email" => self.signup_email(&body, &from, now).await,
+            "/login/email" => self.login_email(&body, &from, now).await,
+            "/login/bind" => self.bind_login(&body, &from, now).await,
+            "/login/oauth" => self.login_oauth(&body, &from, now).await,
+            "/cf/provision" => self.provision(&body, &from, now).await,
+            _ => self.recover(&body, &from, now).await,
         }
     }
 
-    async fn throttle(&self, key: &str, now_ms: i64) -> Result<()> {
-        let until = self.store.count_attempt(key, now_ms).await?;
-        if until > now_ms {
-            let wait = until.saturating_sub(now_ms).saturating_add(999) / 1000;
-            return Err(Error::rate_limited(u64::try_from(wait).unwrap_or(1)));
+    /// The tight limit: one network's tries at one login identity. Five a minute pass, then the
+    /// block doubles. There is no limit on an identity alone, so its owner is not affected from
+    /// another network, and a success clears nothing.
+    async fn login_limit(
+        &self,
+        route: &str,
+        from: &Caller,
+        identity: &str,
+        now_ms: i64,
+    ) -> Result<()> {
+        // A caller at a shared ceiling is refused before a row is kept for the login it names.
+        let shared = [Some(network_key(SIGN_IN, from)), site_key(SIGN_IN, from)];
+        for key in shared.into_iter().flatten() {
+            unblocked(self.store.blocked_until(&key).await?, now_ms)?;
+        }
+        let digest = digest_hex(&[from.network.as_bytes(), identity.as_bytes()]);
+        let key = format!("{route}|{digest}");
+        unblocked(self.store.count_attempt(&key, now_ms).await?, now_ms)
+    }
+
+    /// The shared ceilings of `scope`: the caller's network, then its IPv6 /48. Each blocks for a
+    /// minute without doubling. A route with a tight limit applies it first, so that a request the
+    /// tight limit refuses is not counted here.
+    async fn ceiling(
+        &self,
+        scope: &str,
+        from: &Caller,
+        per_network: i64,
+        now_ms: i64,
+    ) -> Result<()> {
+        let key = network_key(scope, from);
+        let until = self.store.count_window(&key, per_network, now_ms).await?;
+        unblocked(until, now_ms)?;
+        if let Some(key) = site_key(scope, from) {
+            let until = self.store.count_window(&key, PER_SITE, now_ms).await?;
+            unblocked(until, now_ms)?;
         }
         Ok(())
     }
 
-    async fn signup_email(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
-        // Successful sign-ups count too: this bounds how fast one address creates accounts.
-        self.throttle(&format!("signup|{address}"), now_ms).await?;
+    async fn sign_in_ceiling(&self, from: &Caller, now_ms: i64) -> Result<()> {
+        self.ceiling(SIGN_IN, from, SIGN_IN_PER_NETWORK, now_ms)
+            .await
+    }
+
+    async fn signup_email(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        // Successful sign-ups count too: this bounds how fast one network creates accounts.
+        self.ceiling("signup", from, SIGN_UP_PER_NETWORK, now_ms)
+            .await?;
         let account = email_account(body, HEXLOWER.encode(&random_id()?))?;
         if !self.store.create(&account).await? {
             return Err(Error::new(
@@ -318,18 +410,13 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         Ok((200, reply))
     }
 
-    async fn login_email(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+    async fn login_email(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
         let email = email_of(body)?;
         let verifier = bytes32(text(body, "account_pw_verifier")?)?;
         let code = optional(body, "totp_code")?;
         let identity = format!("email:{email}");
-        let keys = [
-            format!("login|{address}"),
-            format!("login|{}", digest_hex(&[identity.as_bytes()])),
-        ];
-        for key in &keys {
-            self.throttle(key, now_ms).await?;
-        }
+        self.login_limit("login", from, &identity, now_ms).await?;
+        self.sign_in_ceiling(from, now_ms).await?;
         let account = self.store.by_login(&identity).await?;
         let check = account.as_ref().and_then(|a| a.password_check.as_deref());
         if !password_matches(check, &verifier) {
@@ -355,18 +442,13 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 return Err(login_refused());
             }
         }
-        for key in &keys {
-            self.store.clear_attempts(key).await?;
-        }
         self.signed_in(&account, now_ms)
     }
 
-    async fn login_oauth(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
-        self.throttle(&format!("oauth|{address}"), now_ms).await?;
+    async fn login_oauth(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        // The token names nobody until it is verified, so only the shared ceilings apply.
+        self.sign_in_ceiling(from, now_ms).await?;
         let login_identity = self.provider_identity(body, now_ms).await?;
-        self.store
-            .clear_attempts(&format!("oauth|{address}"))
-            .await?;
         if let Some(account) = self.store.by_login(&login_identity).await? {
             return self.signed_in(&account, now_ms);
         }
@@ -432,8 +514,17 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     /// (`level1_session`, Contracts v1.3) or a Cloudflare recovery session (`recovery_session`,
     /// Contracts v1.4), both bound to [`ACCOUNT_SERVICE_ORIGIN`]. Worker-scoped tickets
     /// (`access_ticket`, `recovery_ticket`) are refused.
-    async fn bind_login(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
-        self.throttle(&format!("bind|{address}"), now_ms).await?;
+    async fn bind_login(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        // An address is known before any check; a provider's subject only after its token is.
+        if let Some(email) = body
+            .get("email")
+            .and_then(Value::as_str)
+            .and_then(normalize_email)
+        {
+            let identity = format!("email:{email}");
+            self.login_limit("bind", from, &identity, now_ms).await?;
+        }
+        self.sign_in_ceiling(from, now_ms).await?;
         let (domain, expected_origin, raw) = match (
             optional(body, "level1_session")?,
             optional(body, "recovery_session")?,
@@ -471,9 +562,6 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 "that sign-in belongs to another account",
             ));
         }
-        self.store
-            .clear_attempts(&format!("bind|{address}"))
-            .await?;
         self.signed_in(&account, now_ms)
     }
 
@@ -538,9 +626,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .ok_or_else(ticket_refused)
     }
 
-    async fn provision(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
-        self.throttle(&format!("provision|{address}"), now_ms)
-            .await?;
+    async fn provision(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        // The session ticket is the credential itself: there is no identity to count before it.
+        self.sign_in_ceiling(from, now_ms).await?;
         let account = self
             .ticket_account(
                 LEVEL1_SESSION_DOMAIN,
@@ -566,9 +654,6 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         // A permission left standing is the more urgent thing to say.
         revoked?;
         let url = done?;
-        self.store
-            .clear_attempts(&format!("provision|{address}"))
-            .await?;
         Ok((200, json!({"sync_worker_url": url})))
     }
 
@@ -692,8 +777,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         })
     }
 
-    async fn recover(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
-        self.throttle(&format!("recover|{address}"), now_ms).await?;
+    async fn recover(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        // Who is recovering is known only once Cloudflare has answered.
+        self.sign_in_ceiling(from, now_ms).await?;
         let wanted = optional(body, "account_id")?;
         let grant = self.grant(body).await?;
         let origins = cloudflare::worker_origins(&self.outbound, &grant).await;

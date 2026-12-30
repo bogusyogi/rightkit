@@ -641,6 +641,10 @@ pub fn get_assertion(
         .find(|s| s.credential.credential_id() == chosen.as_slice())
         .ok_or(Failure::new("no_credential", "no_credential"))?;
     let counter_before = entry.credential.sign_count();
+    // Computed per assertion, so a read-only get takes no write lock; it is stored when the record is written anyway.
+    entry
+        .credential
+        .refresh_backup_state(vault_is_synced(vault_path));
     let assertion = pk::get(&options, &context, &mut entry.credential)?;
     let large_blob_written = assertion
         .client_extension_results
@@ -976,6 +980,117 @@ mod tests {
             true
         )
         .is_err());
+        Ok(())
+    }
+
+    /// The BE (0x08) and BS (0x10) bits of a create or get reply.
+    fn backup_bits(reply: &Value) -> Result<u8, Box<dyn std::error::Error>> {
+        let response: Value =
+            serde_json::from_str(at(reply, "/response_json").as_str().ok_or("no response")?)?;
+        let data = Base64UrlUnpadded::decode_vec(
+            at(&response, "/response/authenticatorData")
+                .as_str()
+                .ok_or("no auth data")?,
+        )?;
+        Ok(data.get(32).ok_or("short auth data")? & 0x18)
+    }
+
+    #[test]
+    fn an_assertion_reports_the_current_backup_state_and_never_lowers_it() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("backup-state");
+        let key = make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let caller = browser_caller("https://example.com");
+        let mut state = path.as_os_str().to_os_string();
+        state.push(".sync");
+        let register = || {
+            create_passkey(
+                &path,
+                &layout,
+                &key,
+                &caller,
+                &create_request("example.com"),
+                true,
+            )
+        };
+        let ask = |id: &str| {
+            get_assertion(
+                &path,
+                &layout,
+                &key,
+                &caller,
+                &get_request("example.com", ""),
+                id,
+                true,
+            )
+        };
+        let id_of = |reply: &Value| -> Result<String, Box<dyn std::error::Error>> {
+            let response: Value =
+                serde_json::from_str(at(reply, "/response_json").as_str().ok_or("no response")?)?;
+            Ok(at(&response, "/id").as_str().ok_or("no id")?.to_string())
+        };
+
+        let early = register()?;
+        assert_eq!(backup_bits(&early)?, 0x08);
+        let early = id_of(&early)?;
+        assert_eq!(backup_bits(&ask(&early)?)?, 0x08);
+
+        std::fs::write(&state, b"synced")?;
+        assert_eq!(backup_bits(&ask(&early)?)?, 0x18);
+        let late = id_of(&register()?)?;
+
+        // A copy of the vault with no sync state beside it keeps the stored BS=1.
+        std::fs::remove_file(&state)?;
+        assert_eq!(backup_bits(&ask(&late)?)?, 0x18);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_bound_passkey_is_never_reported_backed_up() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("device-bound");
+        let key = make_vault(&dir)?;
+        let path = layout.vault_path(&dir);
+        let caller = browser_caller("https://example.com");
+        let request = webauthn::parse_create(&create_request("example.com"))?;
+        let established = caller::establish(
+            &CallerFacts::parse(&caller)?,
+            Purpose::Create,
+            Stage::Signing,
+            request.rp_id.as_deref(),
+            &request.challenge,
+        )?;
+        let options = pk::CreationOptions {
+            rp_id: request.rp_id.clone(),
+            user_handle: request.user_handle.clone(),
+            user_name: request.user_name.clone(),
+            user_display_name: request.user_display_name.clone(),
+            algorithms: request.algorithms.clone(),
+            exclude_credentials: Vec::new(),
+            user_verification: pk::UserVerification::Required,
+            backup: pk::Backup::DeviceBound,
+            extensions: request.extensions.clone(),
+        };
+        let context = caller::context(&established, pk::UserProof::Verification);
+        let bound = pk::create(&options, &context, &[])?.credential;
+        let mut session = Session::open(&path, &layout, &key)?;
+        store::store_new(&mut session.vault, &layout, &bound, NOW)?;
+        drop(session);
+
+        let mut state = path.as_os_str().to_os_string();
+        state.push(".sync");
+        std::fs::write(&state, b"synced")?;
+        let signed = get_assertion(
+            &path,
+            &layout,
+            &key,
+            &caller,
+            &get_request("example.com", ""),
+            &Base64UrlUnpadded::encode_string(bound.credential_id()),
+            true,
+        )?;
+        assert_eq!(backup_bits(&signed)?, 0);
         Ok(())
     }
 
