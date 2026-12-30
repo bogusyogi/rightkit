@@ -451,25 +451,33 @@ fn a_frame_over_the_limit_ends_the_connection() {
     assert_eq!(link.end(), "invalid frame");
 }
 
-#[test]
-fn each_bound_on_what_waits_says_full() {
+/// Four messages of one sender against `setting`: the last is refused as `full`.
+fn fills(setting: (&str, &str)) {
     let (a, b) = (Party::device(), Party::device());
-    let list = circle(&[(&a, true), (&b, false)]);
-    for setting in [
-        ("HELD_BYTES_PER_SENDER", "9000"),
-        ("RECORDS_PER_SENDER", "2"),
-        ("HELD_BYTES", "9000"),
-    ] {
-        let worker = Worker::start(&list, &[setting]);
-        let mut sender = worker.connect(&a);
-        let mut last = None;
-        for _ in 0..4 {
-            let id = new_id().unwrap();
-            sender.send(&a.envelope(&worker, &b, &id, &"x".repeat(1000)));
-            last = Some(sender.read());
-        }
-        refused_with(last.unwrap(), Reason::Full);
+    let worker = Worker::start(&circle(&[(&a, true), (&b, false)]), &[setting]);
+    let mut sender = worker.connect(&a);
+    let mut last = None;
+    for _ in 0..4 {
+        let id = new_id().unwrap();
+        sender.send(&a.envelope(&worker, &b, &id, &"x".repeat(1000)));
+        last = Some(sender.read());
     }
+    refused_with(last.unwrap(), Reason::Full);
+}
+
+#[test]
+fn the_bytes_one_sender_has_waiting_are_bounded() {
+    fills(("HELD_BYTES_PER_SENDER", "9000"));
+}
+
+#[test]
+fn the_messages_remembered_of_one_sender_are_bounded() {
+    fills(("RECORDS_PER_SENDER", "2"));
+}
+
+#[test]
+fn the_bytes_waiting_for_everybody_are_bounded() {
+    fills(("HELD_BYTES", "9000"));
 }
 
 #[test]
@@ -705,4 +713,60 @@ fn h2_what_cannot_be_taken_now_comes_again_after_a_growing_pause() {
     }
     assert!(waited[0] >= 500, "not at once: {waited:?}");
     assert!(waited[2] > waited[0] + 1000, "the pause grows: {waited:?}");
+}
+
+#[test]
+fn m3_the_alarm_is_written_only_when_it_must_come_earlier() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&a, true), (&b, false)]), &[]);
+    let mut link = worker.connect(&a);
+    let id = new_id().unwrap();
+    // A message waits, so an alarm is set for the day it expires.
+    link.send(&a.envelope(&worker, &b, &id, "waits"));
+    assert_eq!(link.read(), held(&id));
+    std::thread::sleep(Duration::from_millis(500));
+    worker.alarms("CREATE TABLE writes (n INTEGER)");
+    for event in ["INSERT", "UPDATE", "DELETE"] {
+        worker.alarms(&format!(
+            "CREATE TRIGGER counted_{event} AFTER {event} ON _cf_ALARM BEGIN INSERT INTO writes VALUES (1); END"
+        ));
+    }
+    for _ in 0..10 {
+        link.say(&FromClient::Status { id: id.clone() });
+        link.read();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        worker.alarms("SELECT COUNT(*) AS n FROM writes")[0]["n"],
+        0,
+        "ten frames, no write of the alarm"
+    );
+}
+
+/// A connection the server closed is listed ahead of the live one: the sender opens one, opens and signs in a
+/// second, then signs in the first, which closes the second. A receipt given to the closed one is lost until the
+/// sender comes back.
+#[test]
+fn q_a_receipt_is_not_given_to_a_connection_the_server_has_closed() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&a, true), (&b, false)]), &[]);
+    let mut live = worker.knock();
+    let mut closed = worker.connect(&a);
+    let id = new_id().unwrap();
+    closed.send(&a.envelope(&worker, &b, &id, "x"));
+    assert_eq!(closed.read(), held(&id));
+    let welcomed = worker.enter(&mut live, &a.address, a.who(), |bytes| {
+        a.keys.sign(bytes).to_vec()
+    });
+    assert!(matches!(welcomed, FromMailbox::Welcome { .. }));
+    let mut receiver = worker.connect(&b);
+    let envelope = receiver.delivered_envelope();
+    receiver.confirm(&envelope);
+    assert!(matches!(
+        live.read(),
+        FromMailbox::Receipt {
+            state: State::Delivered,
+            ..
+        }
+    ));
 }

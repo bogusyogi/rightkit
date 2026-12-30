@@ -375,12 +375,10 @@ fn l6_while_the_list_cannot_be_read_nothing_is_forgotten() {
     let entries = first_list(&first, &[&second]);
     let worker = start(&first.device, &entries, &[("CIRCLE_MAX_AGE_SECONDS", "3")]);
     let mut link = worker.connect(&second.party);
-    // A removal old enough that it would be forgotten at the next look.
-    let old = now_ms() as u64 / 1000 - 91 * 24 * 3600;
     link.say(&FromClient::Removals {
         list: Removals {
             seq: 1,
-            issued_at: old,
+            issued_at: now_ms() as u64 / 1000,
             removed: vec!["a".repeat(32)],
         }
         .signed(&second.party.keys),
@@ -397,7 +395,12 @@ fn l6_while_the_list_cannot_be_read_nothing_is_forgotten() {
             _ => std::thread::sleep(Duration::from_secs(1)),
         }
     }
-    std::thread::sleep(Duration::from_secs(62));
+    // A removal is kept from when it arrives, so the stored one is made old, and the mailbox reads it again.
+    worker.sql("UPDATE removed SET until = 1");
+    worker.sleep();
+    // With every connection gone nothing wakes the mailbox. One that never signs in sets the alarm, which forgets.
+    let _stranger = worker.socket();
+    std::thread::sleep(Duration::from_secs(15));
     assert_eq!(
         worker.sql("SELECT COUNT(*) AS n FROM removed")[0]["n"],
         1,

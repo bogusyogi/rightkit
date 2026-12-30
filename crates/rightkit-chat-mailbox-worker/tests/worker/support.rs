@@ -259,6 +259,14 @@ impl Worker {
         serde_json::from_str(&said(&mut server.1, "Rows ")).unwrap()
     }
 
+    /// Runs `query` in the runtime's file of the object's alarms.
+    pub fn alarms(&self, query: &str) -> serde_json::Value {
+        let mut server = self.server.lock().unwrap();
+        let orders = server.0.stdin.as_mut().unwrap();
+        writeln!(orders, "meta {}", query.replace('\n', " ")).unwrap();
+        serde_json::from_str(&said(&mut server.1, "Rows ")).unwrap()
+    }
+
     pub fn socket(&self) -> WebSocket<TcpStream> {
         let request = self.url().into_client_request().unwrap();
         let stream = TcpStream::connect(&self.host).unwrap();
@@ -279,11 +287,27 @@ impl Worker {
         who: Who,
         sign: impl Fn(&[u8]) -> Vec<u8>,
     ) -> (Link, FromMailbox) {
-        let mut link = Link {
+        let mut link = self.knock();
+        let answer = self.enter(&mut link, address, who, sign);
+        (link, answer)
+    }
+
+    /// A connection that has not signed in.
+    pub fn knock(&self) -> Link {
+        Link {
             socket: self.socket(),
             deployment: self.deployment(),
             seeds: None,
-        };
+        }
+    }
+
+    pub fn enter(
+        &self,
+        link: &mut Link,
+        address: &str,
+        who: Who,
+        sign: impl Fn(&[u8]) -> Vec<u8>,
+    ) -> FromMailbox {
         let FromMailbox::Challenge { nonce } = link.read() else {
             panic!("a challenge");
         };
@@ -292,8 +316,7 @@ impl Worker {
             who,
             signature: hex::encode(signature),
         });
-        let answer = link.read();
-        (link, answer)
+        link.read()
     }
 
     pub fn connect(&self, party: &Party) -> Link {
