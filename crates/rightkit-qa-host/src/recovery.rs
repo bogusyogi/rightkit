@@ -304,6 +304,28 @@ fn is_transient_move_lock(error: &FsError) -> bool {
 /// a busy computer, and a restore that gives up leaves the test's data in place of the owner's.
 const RELEASE_WAIT: Duration = Duration::from_secs(60);
 
+/// Moves `from` to `to`, or, where the session made a folder of that name, everything in it that is
+/// not there yet. What has the same name in both stays behind in `from`. It can be repeated.
+fn bring_back(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.exists() {
+        return Ok(());
+    }
+    if !to.exists() {
+        return move_folder(from, to);
+    }
+    if !directory(from)? || !directory(to)? {
+        return Ok(());
+    }
+    for item in fs::read_dir(from).map_err(at(from))? {
+        let name = item.map_err(at(from))?.file_name();
+        let (old, new) = (from.join(&name), to.join(&name));
+        if fs::symlink_metadata(&new).is_err() {
+            fs::rename(&old, &new).map_err(at(&old))?;
+        }
+    }
+    Ok(())
+}
+
 fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
     move_folder_within(from, to, RELEASE_WAIT)
 }
@@ -558,6 +580,10 @@ impl Recovery {
             }
             if !root.live.exists() {
                 return Err(format!("{} is missing", root.live.display()));
+            }
+            // The session never had these folders, so the kept data would lose them.
+            for name in &root.left_out {
+                bring_back(&original.join(name), &root.live.join(name))?;
             }
             let aside = replaced(&root.live)?;
             kept.push(aside.clone());
@@ -1247,6 +1273,37 @@ mod tests {
         assert!(!recovery.pending() && !held(&live).exists());
         for found in [file, working(&live).join("pack.idx")] {
             assert_eq!(fs::metadata(found).unwrap().permissions(), permissions);
+        }
+    }
+
+    #[test]
+    fn data_that_is_kept_gets_the_left_out_folders_back() {
+        for session_made_one in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let live = data(root.path());
+            fs::create_dir_all(live.join("recordings/old")).unwrap();
+            fs::write(live.join("recordings/old/one.wav"), b"mine").unwrap();
+            fs::write(live.join("recordings/two.wav"), b"mine").unwrap();
+            let recovery = recovery(root.path()).leaving_out(&["recordings"]);
+            recovery
+                .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+                .unwrap();
+            if session_made_one {
+                fs::create_dir(live.join("recordings")).unwrap();
+                fs::write(live.join("recordings/new.wav"), b"new").unwrap();
+                fs::write(live.join("recordings/two.wav"), b"new").unwrap();
+            }
+            recovery.keep_present_data().unwrap();
+            let read = |name: &str| fs::read(live.join("recordings").join(name)).ok();
+            assert_eq!(read("old/one.wav").unwrap(), b"mine");
+            if session_made_one {
+                assert_eq!(read("new.wav").unwrap(), b"new");
+                assert_eq!(read("two.wav").unwrap(), b"new");
+                let aside = recovery.session_data()[0].join("recordings/two.wav");
+                assert_eq!(fs::read(aside).unwrap(), b"mine", "nothing is lost");
+            } else {
+                assert_eq!(read("two.wav").unwrap(), b"mine");
+            }
         }
     }
 
