@@ -35,7 +35,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::http::{base64_decode, base64_encode};
+#[cfg(test)]
+use crate::http::base64_encode;
 use crate::recovery as shared_recovery;
 use crate::recovery_wraps;
 use rightkit_http::Request;
@@ -197,7 +198,7 @@ fn state_format(host: &SyncHost) -> String {
 }
 
 pub(super) fn backup_format(host: &SyncHost) -> String {
-    format!("{}-backup/1", host.format_prefix)
+    crate::backup::format(&host.format_prefix)
 }
 
 fn state_path(host: &SyncHost) -> PathBuf {
@@ -988,35 +989,18 @@ pub(super) fn backup_document(
     created_at: u64,
 ) -> JobResult<Vec<u8>> {
     let generation = load_state(host, &facts.account).map_or(0, |s| s.generation);
-    serde_json::to_vec(&json!({
-        "format": backup_format(host),
-        "account": facts.account,
-        "created_at": created_at,
-        "generation": generation,
-        "header": facts.header.to_value(),
-        "vault": base64_encode(&facts.file),
-    }))
-    .map_err(|_| refuse("error", "the backup could not be encoded"))
+    crate::backup::encode(
+        &backup_format(host),
+        &facts.account,
+        created_at,
+        generation,
+        &facts.header,
+        &facts.file,
+    )
+    .ok_or_else(|| refuse("error", "the backup could not be encoded"))
 }
 
-pub(super) struct Backup {
-    account: String,
-    generation: u64,
-    header: Value,
-    pub(super) file: Vec<u8>,
-}
-
-pub(super) fn parse_backup(bytes: &[u8], format: &str) -> Option<Backup> {
-    let doc: Value = serde_json::from_slice(bytes).ok()?;
-    let map = doc.as_object()?;
-    (map.get("format")?.as_str()? == format).then_some(())?;
-    Some(Backup {
-        account: map.get("account")?.as_str()?.to_string(),
-        generation: map.get("generation")?.as_u64()?,
-        header: map.get("header")?.clone(),
-        file: base64_decode(map.get("vault")?.as_str()?)?,
-    })
-}
+pub(super) use crate::backup::{parse as parse_backup, Backup};
 
 fn restore_refusal(error: VaultError) -> JobError {
     match error {
@@ -1065,12 +1049,7 @@ fn open_backup(host: &SyncHost, params: &Value) -> JobResult<OpenedBackup> {
     }
     vault.unlock(&password).map_err(restore_refusal)?;
     let file = vault.to_bytes().map_err(restore_refusal)?;
-    let sound = Header::from_file(&file).is_some_and(|h| {
-        h.vault_id == backup.account
-            && Header::from_value(&backup.header)
-                .is_some_and(|b| b.stable_value() == h.stable_value())
-    });
-    if !sound {
+    if !backup.header_matches(&file) {
         return Err(refuse(
             "invalid",
             "the backup's header does not match its vault",

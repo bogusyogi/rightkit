@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0
+
+- Breaking (`WASM_ABI_VERSION = 14`): needs `rightkit-vault-wasm` 0.10.0.
+- New commands `export_backup`, `restore_backup`, `import_preview` and `check_up`. `import_file` takes `folders`.
+- `manage` takes `rename_folder`. Drafts, summaries and rows have `template`. The status has `firstDownloadDone`.
+- A `field_invalid` error carries `field`.
+- A backup is refused as `stale` in a tab that has not read what another tab saved.
+
+## 0.11.0
+
+- Breaking (`WASM_ABI_VERSION = 13`): needs `rightkit-vault-wasm` 0.9.0. No change of its own.
+
 ## 0.10.0
 
 - Breaking (`WASM_ABI_VERSION = 12`): needs `rightkit-vault-wasm` 0.8.0. `totp` also answers `period`.

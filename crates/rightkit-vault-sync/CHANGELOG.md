@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4
+
+- `backup`: the encrypted backup file, built without the `driver` feature so a browser writes and reads the same one.
+
+## 0.3.3
+
+- `recovery::find_code` takes the one recovery code out of a typed or pasted text, such as a whole recovery sheet.
+
 ## 0.3.2
 
 - `vault.sync.sign_in_begin` and `vault.sync.sign_in_finish`: a host puts the new device on the server before anything is written here, so a lost connection leaves no vault behind. The finish names the device the begin answered. `vault.sync.sign_in` does both at once, as before.

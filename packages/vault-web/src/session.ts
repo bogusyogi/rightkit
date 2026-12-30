@@ -91,7 +91,7 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
   ): Promise<CommandMap[C]["result"]> => {
     // A background sync is not the person: counting it would hold an idle vault open for ever.
     if (command !== "sync.pass") auto?.touch();
-    const opening = command === "unlock" || command === "unlock_prf" || command === "enroll";
+    const opening = command === "unlock" || command === "unlock_prf" || command === "enroll" || command === "restore_backup";
     const seqBefore = guard.lockSeq();
     if (opening) {
       guard.sessionEvent("begin_opening");

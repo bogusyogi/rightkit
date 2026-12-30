@@ -53,6 +53,7 @@ test("a recovery passkey is begun for the stored sync address, stored with its w
   let enabled = false;
   const adapter = {
     list: () => [],
+    firstDownloadDone: () => false,
     dispose: () => undefined,
     recoveryPasskeyBegin: (address: string | undefined) => { asked.push(address); return OPTIONS; },
     recoveryPasskeyFinish: (output: Uint8Array) => {

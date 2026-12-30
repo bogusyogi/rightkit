@@ -9,7 +9,7 @@ use rightkit_vault_health::{assess, WeakReason};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::error::{from_vault, CoreError, Result};
+use crate::error::{from_vault, Code, CoreError, Result};
 use crate::session::{check_id, seconds, to_json, Core};
 use crate::wire::DeltaWire;
 use crate::{MAX_PASSWORD_BYTES, MAX_TITLE_CHARS};
@@ -38,6 +38,14 @@ enum Action {
     AddFolder {
         name: String,
     },
+    /// A device that already holds the folder keeps the name it has.
+    /// `server`: the vault syncs. Sync does not carry a folder's name yet, so the other devices would keep the old one.
+    RenameFolder {
+        id: String,
+        name: String,
+        #[serde(default)]
+        server: bool,
+    },
     Move {
         id: String,
         folder: String,
@@ -48,7 +56,7 @@ enum Action {
 struct Managed {
     /// The items the action changed or deleted.
     items: Vec<String>,
-    /// The id of the folder an `add_folder` made.
+    /// The id of the folder an `add_folder` made or a `rename_folder` renamed.
     folder: Option<String>,
     /// Items the trash still holds because two devices changed them at once.
     kept: usize,
@@ -148,7 +156,8 @@ impl Core {
     }
 
     /// One action on the trash or a folder: `{do: "trash"|"restore", id}`, `{do: "empty_trash"}`,
-    /// `{do: "purge_due", server}`, `{do: "add_folder", name}` or `{do: "move", id, folder}`. Returns `{items, folder, kept, delta}`.
+    /// `{do: "purge_due", server}`, `{do: "add_folder", name}`, `{do: "rename_folder", id, name}`
+    /// or `{do: "move", id, folder}`. Returns `{items, folder, kept, delta}`.
     pub fn manage(&mut self, action_json: &str, now_seconds: f64) -> Result<String> {
         self.check_open()?;
         let now = seconds(now_seconds)?;
@@ -190,6 +199,22 @@ impl Core {
                     made => self.guard(made)?,
                 };
                 out.folder = Some(folder.id);
+            }
+            Action::RenameFolder { id, name, server } => {
+                check_id(&id)?;
+                if server {
+                    return Err(CoreError::new(
+                        Code::FolderSynced,
+                        "A folder of a vault on several devices cannot be renamed yet.",
+                    ));
+                }
+                match self.vault_mut().rename_collection(&id, &name) {
+                    Err(VaultError::AlreadyExists) => {
+                        return Err(CoreError::invalid("A folder with this name exists."))
+                    }
+                    renamed => self.guard(renamed)?,
+                }
+                out.folder = Some(id);
             }
             Action::Move { id, folder } => {
                 check_id(&id)?;

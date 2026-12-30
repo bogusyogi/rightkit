@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.0
+
+- Breaking (`ABI_VERSION = 14`): the additions below. Nothing was renamed or taken away.
+- `exportBackup` and `VaultCore.restoreBackup`: the desktop's backup file. `vault_exists` and `backup_invalid`.
+- `save` checks a changed value against its field: `field_invalid`, with the field's name in `field`.
+- Drafts, summaries and browse rows have `template`.
+- `firstDownloadDone`, and `first_download_done` in a pass report.
+- `importPreview`; `importFile` takes `folders` (`keep` or `flatten`).
+- `checkUp`: `[{id, issues}]`.
+- `manage` takes `rename_folder`.
+- `rename_folder` of a vault that syncs is refused (`folder_synced`): sync does not carry a folder's name yet. A backup too large to be restored in a browser is not made there (`memory`).
+
+## 0.9.0
+
+- Breaking (`ABI_VERSION = 13`): the additions below. Nothing was renamed or taken away, and every sentence is as it was.
+- The sign-up view has `errorCode` beside `error`, and `progress`: the steps known to be done.
+- `SignInMachine.failure()`: why the master password step failed.
+- `RecoveryMachine.passkeyEnrolled`: whether the server lists a recovery passkey.
+- A pass report has `problem_code`: `storage_withdrawn`, `storage_unavailable`, `device_removed` or `device_refused`.
+- Recovery takes a whole pasted recovery sheet. A long text with no code is `recovery_code_missing` and one with different codes `recovery_codes_differ`.
+
 ## 0.8.2
 
 - Fixed: the recovery sheet names the sign-in page as it is, `/login`, and the company as Orthic Labs.

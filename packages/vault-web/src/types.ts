@@ -54,12 +54,16 @@ export interface ItemSummary {
   readonly hasCode: boolean;
   readonly revision: string;
   readonly updatedAt: number;
+  /** The record type, when the item names one. */
+  readonly template?: string;
 }
 
 export interface ItemDraft {
   readonly id?: string;
   readonly collection: string;
   readonly kind: ItemKind;
+  /** The record type of a new item. An item keeps its type, so an edit names none. */
+  readonly template?: string;
   readonly title: string;
   readonly username?: string;
   readonly origins: readonly string[];

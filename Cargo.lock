@@ -10988,7 +10988,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-service"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -15068,7 +15068,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -16614,7 +16614,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "aes 0.9.4",
  "argon2",
@@ -16726,7 +16726,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.2"
+version = "0.3.4"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -16812,7 +16812,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.8.2"
+version = "0.10.0"
 dependencies = [
  "async-trait",
  "chacha20poly1305",

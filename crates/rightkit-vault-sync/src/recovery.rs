@@ -31,6 +31,7 @@ const MAX_SYMBOLS: usize = 52;
 const GENERATED_SYMBOLS: usize = 32; // 160 bits
 const MAX_CODE_BYTES: usize = 128;
 const MAX_MESSAGE_BYTES: usize = 4096;
+const MAX_SHEET_BYTES: usize = 16 * 1024;
 
 fn bad_code(reason: &'static str) -> Error {
     Error::Invalid {
@@ -97,6 +98,88 @@ pub fn canonicalize(code: &str) -> Result<Zeroizing<String>> {
         out.push(char::from(mapped));
     }
     Ok(out)
+}
+
+/// Why no one recovery code could be taken from a text. Carries nothing of the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindCodeError {
+    Missing,
+    /// Two or more different codes.
+    Several,
+}
+
+/// What may sit inside a code without being part of it: spaces, line breaks, and the hyphens and invisible marks that
+/// copying from a document leaves.
+fn separates(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '\u{ad}' | '\u{200b}' | '\u{2010}'..='\u{2015}')
+}
+
+/// A code of the generated length that starts `chars`, canonical, and how many characters it took.
+fn code_at(chars: &[char]) -> Option<(Zeroizing<String>, usize)> {
+    let length = CODE_PREFIX.len() + GENERATED_SYMBOLS;
+    let mut out = Zeroizing::new(String::with_capacity(length));
+    let mut rest = chars.iter().copied();
+    let mut taken = 0;
+    while out.len() < length {
+        let c = rest.next()?;
+        taken += 1;
+        if separates(c) && !out.is_empty() {
+            continue;
+        }
+        let c = c.to_ascii_uppercase();
+        let c = match CODE_PREFIX.as_bytes().get(out.len()) {
+            Some(&wanted) if c == char::from(wanted) => c,
+            Some(_) => return None,
+            None => match c {
+                'O' => '0',
+                'I' | 'L' => '1',
+                other => other,
+            },
+        };
+        if !c.is_ascii() || !ALPHABET.contains(&(c as u8)) {
+            return None;
+        }
+        out.push(c);
+    }
+    // Symbols that run straight on make it a longer code, or no code.
+    let goes_on = match (rest.next(), rest.next()) {
+        (Some(next), _) if next.is_ascii_alphanumeric() => true,
+        (Some('-'), Some(next)) => next.is_ascii_alphanumeric(),
+        _ => false,
+    };
+    (!goes_on).then_some((out, taken))
+}
+
+/// The one recovery code in a typed or pasted text, such as a whole recovery sheet, canonical. A code of the generated
+/// length is found among other words; one of another length is taken only when it is all the text holds.
+pub fn find_code(text: &str) -> core::result::Result<Zeroizing<String>, FindCodeError> {
+    if text.len() > MAX_SHEET_BYTES {
+        return Err(FindCodeError::Missing);
+    }
+    // Room for all of it at once: a vector that grows leaves copies behind.
+    let mut chars: Zeroizing<Vec<char>> = Zeroizing::new(Vec::with_capacity(text.len()));
+    chars.extend(text.chars());
+    let mut found: Option<Zeroizing<String>> = None;
+    let mut at = 0;
+    while let Some(rest) = chars.get(at..).filter(|rest| !rest.is_empty()) {
+        let inside_a_word = at
+            .checked_sub(1)
+            .and_then(|before| chars.get(before))
+            .is_some_and(char::is_ascii_alphanumeric);
+        let Some((code, taken)) = code_at(rest).filter(|_| !inside_a_word) else {
+            at += 1;
+            continue;
+        };
+        if found.as_ref().is_some_and(|first| **first != *code) {
+            return Err(FindCodeError::Several);
+        }
+        found = Some(code);
+        at += taken;
+    }
+    match found {
+        Some(code) => Ok(code),
+        None => canonicalize(text.trim()).map_err(|_| FindCodeError::Missing),
+    }
 }
 
 fn hkdf32(ikm: &[u8], prefix: &[u8], account: &str) -> Result<Zeroizing<[u8; 32]>> {
@@ -222,6 +305,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    const SHEET_CODE: &str = "RPR1-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ";
+    const SHEET_CANONICAL: &str = "RPR10123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+    fn found(text: &str) -> core::result::Result<String, FindCodeError> {
+        find_code(text).map(|code| code.to_string())
+    }
+
+    #[test]
+    fn the_one_code_of_a_pasted_sheet_is_found() {
+        let sheet = format!(
+            "Recovery sheet\r\nEmail: a@example.com\r\nRecovery code\r\n{SHEET_CODE}\r\nThis code is only for a \
+             forgotten master password."
+        );
+        let broken = "rpr1-0123-4567-89ab-\ncdef-ghjk-mn\npq-rstv-\r\nwxyz\nkeep this safe";
+        let twice = format!("{SHEET_CODE} and again {}", SHEET_CODE.to_lowercase());
+        for text in [SHEET_CODE, sheet.as_str(), broken, twice.as_str()] {
+            assert_eq!(found(text).as_deref(), Ok(SHEET_CANONICAL), "{text}");
+        }
+        // A shorter code alone is still taken.
+        let short = "RPR1-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV";
+        assert_eq!(
+            found(short).ok(),
+            canonicalize(short).ok().map(|c| c.to_string())
+        );
+    }
+
+    #[test]
+    fn no_code_and_two_codes_are_refused_apart() {
+        for text in [
+            "",
+            "Recovery sheet with the code torn off",
+            "RPR1-0123-4567",
+            &format!("a word xx{SHEET_CODE}"),
+        ] {
+            assert_eq!(found(text), Err(FindCodeError::Missing), "{text}");
+        }
+        let other = SHEET_CODE.replace("WXYZ", "WXY0");
+        assert_eq!(
+            found(&format!("{SHEET_CODE}\n{other}")),
+            Err(FindCodeError::Several)
+        );
     }
 
     #[test]
