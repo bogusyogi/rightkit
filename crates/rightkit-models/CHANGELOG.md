@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.13
+
+- The Windows Ultra archive has its own id, `parakeet_tdt_ultra_static1500_fp16int4_20261230`; the first export, `parakeet_tdt_ultra_static1500_fp16int4_20261022`, is retired. 0.7.12 reused the id, so an installed copy counted as broken and the app had no model until a download.
+
 ## 0.7.12
 
 - Windows Parakeet Ultra pins name a new archive under the same id: the same weights with the encoder exported for DirectML graph fusion (`dml_fusion_safe`). An installed copy of the earlier archive is replaced. Every app that uses this model must take this version together.

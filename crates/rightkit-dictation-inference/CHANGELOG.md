@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- The default Windows TDT directory is `parakeet_tdt_ultra_static1500_fp16int4_20261230`.
+
 ## 0.4.0
 
 - New `control_cleanup::cut_confirmed_command`: cuts a confirmed "zephyr stop" or "zephyr send" off the transcript from the wake time and the transcript's own word times. No model runs.

@@ -13458,7 +13458,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cc",
  "half",
@@ -13492,7 +13492,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-models"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "dirs",
  "flate2",
@@ -14866,7 +14866,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "base64 0.23.1",
  "block2",

@@ -6502,7 +6502,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "block2",
  "dirs",
