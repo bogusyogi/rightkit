@@ -1498,3 +1498,48 @@ fn a_retry_after_an_interruption_sends_only_the_missing_files() {
         .collect();
     assert_eq!(saved, expected);
 }
+
+// ---- 7. two devices of one name are not guessed between (#1007) ------------
+
+#[test]
+fn two_devices_of_one_name_are_refused_not_guessed_between() {
+    let _turn = lock(&crate::owner_standing_tests::SERVICES);
+    let scratch = Scratch::new();
+    let start = |folder: &str, identity: &str| {
+        let home = scratch.0.join(folder);
+        std::fs::create_dir_all(&home).expect("home");
+        let identity = Identity::generate(identity).expect("identity");
+        Service::start_loopback(config(&home, Policy::default()), identity, Arc::new(|_| {}))
+            .expect("starts")
+    };
+    let (one, two) = (start("one", "one"), start("two", "two"));
+    let a = start("a", "a");
+    for peer in [&one, &two] {
+        lock(&a.inner.devices).push(Seen {
+            device: Device {
+                fingerprint: peer.fingerprint(),
+                alias: "Desk".into(),
+                device_model: None,
+                device_type: None,
+                ip: "127.0.0.1".into(),
+                port: peer.bound_port(),
+                protocol: "https".into(),
+                px: false,
+            },
+            last_seen: Instant::now(),
+            misses: 0,
+        });
+    }
+    // The device list a command-line send reads, as the service publishes it.
+    let state = serde_json::to_value(a.snapshot()).expect("state");
+    let refused = crate::hub_client::find_target(&state, "Desk", "none").expect_err("ambiguous");
+    assert!(refused.contains("more than one"), "{refused}");
+    for peer in [&one, &two] {
+        let picked = crate::hub_client::find_target(&state, &peer.fingerprint(), "none")
+            .expect("the exact device");
+        assert_eq!(picked.fingerprint, peer.fingerprint());
+    }
+    for service in [one, two, a] {
+        service.stop();
+    }
+}
