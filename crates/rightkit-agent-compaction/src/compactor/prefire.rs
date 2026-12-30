@@ -199,7 +199,7 @@ impl Compactor {
     /// At the trigger: the early summary, with the messages it does not cover folded in by one
     /// more call over those messages alone. `pruned` and `removed` are the whole fold-away set as
     /// the summarizer would read it and as it was. `None` when no early summary fits.
-    async fn summary_from_early(
+    pub(super) async fn summary_from_early(
         &self,
         transcript: &Transcript,
         pruned: &[TranscriptMessage],

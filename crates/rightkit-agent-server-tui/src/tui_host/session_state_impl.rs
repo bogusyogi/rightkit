@@ -695,7 +695,7 @@ impl SessionState {
     }
 
     /// `✓ 5 steps · 1 file · 2 commands · 1m 12s`, or None for a turn that used no tool.
-    fn take_turn_summary(&mut self) -> Option<String> {
+    pub(super) fn take_turn_summary(&mut self) -> Option<String> {
         let calls = std::mem::take(&mut self.turn_calls).len();
         let commands = std::mem::take(&mut self.turn_commands).len();
         let files = std::mem::take(&mut self.turn_files).len();

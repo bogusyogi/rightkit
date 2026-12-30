@@ -406,7 +406,7 @@ pub(super) fn tail_budget_message_count(messages: &[TranscriptMessage]) -> usize
 /// block straddling the cut is kept whole by `partition_authoritative_messages`,
 /// so no tool result is orphaned. Only what the user typed
 /// starts a turn.
-pub(super) fn recent_turn_message_count(messages: &[TranscriptMessage], turns: usize) -> usize {
+pub(crate) fn recent_turn_message_count(messages: &[TranscriptMessage], turns: usize) -> usize {
     if turns == 0 {
         // Pressure: the window is exhausted, so nothing is kept verbatim. A fixed byte tail here
         // (40 KB) is larger than a small context window, and it swallows a short transcript whole:

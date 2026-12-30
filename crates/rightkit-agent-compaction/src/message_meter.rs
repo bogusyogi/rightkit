@@ -21,7 +21,7 @@ impl MessageMeter {
     pub fn of(message: &TranscriptMessage) -> Self {
         let one = std::slice::from_ref(message);
         let tokens = crate::compactor::estimate_transcript_tokens(one);
-        let visible_hash = crate::engine::visible_message_hash(message);
+        let visible_hash = crate::prompt_cache_break::provider_visible_message_hash(message);
         let inline_images = crate::image_eviction::inline_image_count(one);
         if inline_images == 0 {
             return Self {

@@ -22,7 +22,7 @@ pub const POST_COMPACTION_CONTINUATION_STRINGS: &[&str] = &[
 
 /// Formats a transcript message for LLM consumption (or statistical digest).
 /// Of a call's arguments the start says which file or command; the rest is mostly file text.
-const MAX_CALL_ARGUMENT_BYTES: usize = 400;
+pub(super) const MAX_CALL_ARGUMENT_BYTES: usize = 400;
 
 pub fn format_message_for_summarizer(msg: &TranscriptMessage) -> String {
     match msg {

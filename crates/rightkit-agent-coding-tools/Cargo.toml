@@ -43,5 +43,8 @@ rightkit-agent-tools-vcs = { version = "0.1.0", path = "../rightkit-agent-tools-
 rightkit-agent-tools-web-cloud = { version = "0.1.0", path = "../rightkit-agent-tools-web-cloud" }
 rightkit-agent-tools-runtime-ext = { version = "0.1.0", path = "../rightkit-agent-tools-runtime-ext" }
 
+[dev-dependencies]
+rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi", features = ["test-support"] }
+
 [target."cfg(unix)".dependencies]
 libc = "0.2"

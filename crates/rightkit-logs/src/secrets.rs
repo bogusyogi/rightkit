@@ -1043,7 +1043,12 @@ pub fn is_code_expression(name: &str, rest: &str) -> bool {
             };
             after[1..].find(close).is_some_and(|end| {
                 let inner = &after[1..=end];
-                inner.is_empty() || inner.bytes().any(|b| b.is_ascii_alphabetic())
+                // What runs on after the closing bracket is a password's (`P(a)ssw0rd9`).
+                (inner.is_empty() || inner.bytes().any(|b| b.is_ascii_alphabetic()))
+                    && after[end + 2..]
+                        .chars()
+                        .next()
+                        .is_none_or(|next| next.is_whitespace() || ".?;,)]}\"'\\<>:".contains(next))
             })
         }
         None | Some(b' ' | b',' | b';' | b')') => ["self.", "this.", "cls."]

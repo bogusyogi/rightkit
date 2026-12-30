@@ -1449,7 +1449,12 @@ mod workspace_grep {
     /// Longest line shown, in characters.
     const COMPACT_LINE: usize = 200;
     /// Longest extra time spent on the exact total of a page that already shows matches.
+    #[cfg(not(test))]
     const COUNT_BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
+    /// A test counts a few hundred small files; a loaded build machine can take longer than the
+    /// budget of a live session to do it, and the test is about the count, not the time.
+    #[cfg(test)]
+    const COUNT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
     /// Files named in the closing line with what they hold back.
     const COMPACT_NAMED: usize = 6;
 

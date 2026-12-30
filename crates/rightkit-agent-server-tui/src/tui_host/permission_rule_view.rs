@@ -1646,12 +1646,12 @@ pub(super) struct SessionState {
     /// In-flight typed projections (reasoning, exec/tool cells).
     pub(super) live_cells: Vec<LiveCell>,
     /// When the open reasoning block began, so its row can say how long it took.
-    reasoning_started: Option<Instant>,
+    pub(super) reasoning_started: Option<Instant>,
     /// What the running turn has done, for the row that closes it: calls seen, shell commands
     /// among them and the files its edits named.
-    turn_calls: std::collections::HashSet<String>,
-    turn_commands: std::collections::HashSet<String>,
-    turn_files: std::collections::HashSet<String>,
+    pub(super) turn_calls: std::collections::HashSet<String>,
+    pub(super) turn_commands: std::collections::HashSet<String>,
+    pub(super) turn_files: std::collections::HashSet<String>,
     /// `call_id` → index into `live_cells` for routing tool updates; the
     /// cells worker's `ExecCell` deliberately exposes no id-membership
     /// probe, so the host tracks the association itself.

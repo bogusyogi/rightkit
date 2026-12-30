@@ -1932,7 +1932,7 @@ pub(super) fn footer_model(host: &impl TurnHost, session: &SessionState) -> Stri
 
 /// The footer's two halves that come from the session: who answers (`gpt-6.1-sol · high`) and
 /// the figures, context first (`14% ctx`, `$0.0123`, `cache 92%`, then what is running).
-fn footer_right(host: &impl TurnHost, session: &SessionState) -> (String, Vec<String>) {
+pub(super) fn footer_right(host: &impl TurnHost, session: &SessionState) -> (String, Vec<String>) {
     let settings = host.tui_settings();
     let show_model = settings.shows("model");
     let mut label = footer_model(host, session);

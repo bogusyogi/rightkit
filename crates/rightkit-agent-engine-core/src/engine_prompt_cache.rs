@@ -241,39 +241,7 @@ impl SessionEngine {
     }
 }
 
-pub(crate) fn provider_visible_message_hash(message: &TranscriptMessage) -> u64 {
-    let mut hash = Fnv::default();
-    match message {
-        TranscriptMessage::System { content, .. } => {
-            hash.write_field(b"system").write_field(content.as_bytes());
-        }
-        TranscriptMessage::User { content, .. } => {
-            hash.write_field(b"user").write_field(content.as_bytes());
-        }
-        TranscriptMessage::Assistant {
-            content,
-            reasoning_content,
-            tool_calls,
-            ..
-        } => {
-            hash.write_field(b"assistant")
-                .write_field(content.as_bytes());
-            if let Some(reasoning) = reasoning_content {
-                hash.write_field(reasoning.as_bytes());
-            }
-            if let Ok(bytes) = serde_json::to_vec(tool_calls) {
-                hash.write_field(&bytes);
-            }
-        }
-        TranscriptMessage::Tool { summary, .. } => {
-            hash.write_field(b"tool").write_field(summary.as_bytes());
-        }
-        TranscriptMessage::Compact { summary, .. } | TranscriptMessage::Fold { summary, .. } => {
-            hash.write_field(b"summary").write_field(summary.as_bytes());
-        }
-    }
-    hash.finish()
-}
+pub(crate) use crate::prompt_cache_break::provider_visible_message_hash;
 
 fn provider_cache_eligible(route: &str) -> bool {
     let route = route.to_ascii_lowercase();

@@ -38,10 +38,8 @@ pub fn uses_single_role_model(config: &HostConfig, split_entitled: bool) -> bool
 
 /// The roles the user gave a model of their own, with it: `(role, model)`, sorted. Empty while
 /// every role runs on the lead's model.
-pub(crate) fn configured_workers(
-    config: &HostConfig,
-    split_entitled: bool,
-) -> Vec<(String, String)> {
+#[doc(hidden)]
+pub fn configured_workers(config: &HostConfig, split_entitled: bool) -> Vec<(String, String)> {
     if uses_single_role_model(config, split_entitled) {
         return Vec::new();
     }
@@ -58,7 +56,8 @@ pub(crate) fn configured_workers(
 
 /// What a lead is told about its workers. Without it a lead never used one: what it reads stays
 /// in its own context and is paid for again on every later step, at the lead's price.
-pub(crate) fn worker_note(workers: &[(String, String)]) -> Option<String> {
+#[doc(hidden)]
+pub fn worker_note(workers: &[(String, String)]) -> Option<String> {
     if workers.is_empty() {
         return None;
     }
