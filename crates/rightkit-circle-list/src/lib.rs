@@ -14,13 +14,16 @@
 //!
 //! The recovery code's entry and the sign-in entry are roster entries and not devices: never admitted.
 //!
+//! A removal wins over any other grant: [`Circle::removed_endpoints`] names what a removed device had
+//! named, and a caller refuses those even where its own access list would let them in.
+//!
 //! The crate reads no clock and no network. With the `worker` feature, [`host::Host`] is the same list
 //! inside a Cloudflare Durable Object.
 
 #[cfg(feature = "worker")]
 pub mod host;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use rightkit_vault_sync::{DeviceId, DeviceKeys, Roster, RosterEntry};
@@ -110,6 +113,8 @@ pub struct Circle {
     pin: Option<Pin>,
     list: Option<List>,
     endpoints: BTreeMap<DeviceId, EndpointStatement>,
+    /// Every endpoint each device has named, kept after it is removed.
+    named: BTreeMap<DeviceId, BTreeSet<String>>,
 }
 
 impl Circle {
@@ -123,6 +128,7 @@ impl Circle {
             pin,
             list: None,
             endpoints: BTreeMap::new(),
+            named: BTreeMap::new(),
         }
     }
 
@@ -174,11 +180,14 @@ impl Circle {
         Some(roster.device(device)?.sign_key)
     }
 
-    /// Takes a device's statement. The same statement again changes nothing.
-    pub fn bind(&mut self, statement: &EndpointStatement) -> Result<(), Error> {
-        let roster = &self.list.as_ref().ok_or(Error::NoList)?.roster;
-        let key = Self::device_key(roster, &statement.device).ok_or(Error::NotADevice)?;
-        if !statement.signed_by(&self.account, &key) {
+    /// Checks that `statement` is `device`'s, signed with `key` and naming an endpoint.
+    fn check(
+        &self,
+        roster: &Roster,
+        statement: &EndpointStatement,
+        key: &[u8; 32],
+    ) -> Result<(), Error> {
+        if !statement.signed_by(&self.account, key) {
             return Err(Error::Signature);
         }
         let mut endpoint = [0; 32];
@@ -187,22 +196,85 @@ impl Circle {
         {
             return Err(Error::Signature);
         }
-        let is_signing_key = roster
+        if roster
             .entries()
             .iter()
-            .any(|entry| entry.sign_key == endpoint);
-        if is_signing_key {
+            .any(|entry| entry.sign_key == endpoint)
+        {
             return Err(Error::SigningKeyAsEndpoint);
         }
+        Ok(())
+    }
+
+    fn take(&mut self, statement: &EndpointStatement) {
+        self.named
+            .entry(statement.device.clone())
+            .or_default()
+            .insert(statement.endpoint.clone());
+        let newer = self
+            .endpoints
+            .get(&statement.device)
+            .is_none_or(|held| held.number < statement.number);
+        if newer {
+            self.endpoints
+                .insert(statement.device.clone(), statement.clone());
+        }
+    }
+
+    /// Takes a device's statement. The same statement again changes nothing.
+    pub fn bind(&mut self, statement: &EndpointStatement) -> Result<(), Error> {
+        let roster = &self.list.as_ref().ok_or(Error::NoList)?.roster;
+        let key = Self::device_key(roster, &statement.device).ok_or(Error::NotADevice)?;
+        self.check(roster, statement, &key)?;
         match self.endpoints.get(&statement.device) {
-            Some(held) if held == statement => {}
-            Some(held) if held.number >= statement.number => return Err(Error::Stale),
+            Some(held) if held != statement && held.number >= statement.number => Err(Error::Stale),
             _ => {
-                self.endpoints
-                    .insert(statement.device.clone(), statement.clone());
+                self.take(statement);
+                Ok(())
             }
         }
+    }
+
+    /// Takes back a statement that [`Circle::bind`] took before, from the caller's own storage. Unlike
+    /// `bind`, a removed device's statement is taken: it names what [`Circle::removed`] must keep out.
+    pub fn restore(&mut self, statement: &EndpointStatement) -> Result<(), Error> {
+        let roster = &self.list.as_ref().ok_or(Error::NoList)?.roster;
+        if roster.is_recovery(&statement.device) || roster.is_sign_in(&statement.device) {
+            return Err(Error::NotADevice);
+        }
+        let key = roster.device(&statement.device).ok_or(Error::NotADevice)?;
+        self.check(roster, statement, &key.sign_key)?;
+        self.take(statement);
         Ok(())
+    }
+
+    /// Has a list been read since this value was made?
+    pub fn has_list(&self) -> bool {
+        self.list.is_some()
+    }
+
+    /// The endpoints a removed device had named that no active device names now.
+    pub fn removed_endpoints(&self) -> BTreeSet<String> {
+        let Some(list) = &self.list else {
+            return BTreeSet::new();
+        };
+        let held: BTreeSet<&String> = self
+            .endpoints
+            .values()
+            .filter(|s| Self::device_key(&list.roster, &s.device).is_some())
+            .map(|s| &s.endpoint)
+            .collect();
+        self.named
+            .iter()
+            .filter(|(device, _)| {
+                list.roster
+                    .device(device)
+                    .is_some_and(|record| record.revoked.is_some())
+            })
+            .flat_map(|(_, endpoints)| endpoints)
+            .filter(|endpoint| !held.contains(endpoint))
+            .cloned()
+            .collect()
     }
 
     /// Until when (ms) `endpoint` may be believed to be an active device of this owner; `None` when it

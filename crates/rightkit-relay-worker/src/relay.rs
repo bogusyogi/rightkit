@@ -293,6 +293,14 @@ impl Relay {
         if self.owner(id, now).await? {
             return Ok(true);
         }
+        // A removal from the device list wins over the access list.
+        if self
+            .circle
+            .as_ref()
+            .is_some_and(|circle| circle.removed(id))
+        {
+            return Ok(false);
+        }
         let rows: Vec<Entry> = self
             .run(
                 "SELECT until, allowed FROM access WHERE id = ?",

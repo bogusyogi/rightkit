@@ -4,11 +4,12 @@ use std::io::{BufRead, BufReader, Lines, Write};
 use std::net::TcpStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rightkit_circle_list::EndpointStatement;
 use rightkit_vault_sync::{Action, DeviceKeys, RosterEntry};
+use sha2::{Digest, Sha256};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::{Message, WebSocket};
 
@@ -87,6 +88,42 @@ impl Relay {
         };
         relay.list(&owner.list);
         relay
+    }
+
+    fn order(&mut self, line: &str, answer: &str) {
+        self.orders
+            .write_all(format!("{line}\n").as_bytes())
+            .unwrap();
+        said(&mut self.lines, answer);
+    }
+
+    /// `owner` lets `endpoints` use the relay, in the signed access list.
+    fn grant(&self, owner: &Endpoint, endpoints: &[&Endpoint]) {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let changes: Vec<_> = endpoints
+            .iter()
+            .map(|e| serde_json::json!({ "id": hex::encode(e.key()), "at": at, "until": null, "allowed": true }))
+            .collect();
+        let body = serde_json::to_string(&changes).unwrap();
+        let digest = hex::encode(Sha256::digest(&body));
+        let message = format!("rightkit-relay-access-v1\n{}\n{digest}", self.host);
+        let response = ureq::post(format!("http://{}/access", self.host))
+            .config()
+            .http_status_as_error(false)
+            .timeout_global(Some(WAIT))
+            .build()
+            .header("host", &self.host)
+            .header("x-relay-key", hex::encode(owner.key()))
+            .header(
+                "x-relay-signature",
+                hex::encode(owner.0.sign(message.as_bytes()).to_bytes()),
+            )
+            .send(&body)
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
     }
 
     fn list(&mut self, entries: &[RosterEntry]) {
@@ -214,4 +251,49 @@ fn a_removed_device_loses_its_open_connection() {
     assert_eq!(reason, "access removed");
     sleep(Duration::from_secs(6));
     assert!(!relay.admitted(&endpoint));
+}
+
+#[test]
+fn a_removed_device_stays_out_even_with_an_access_grant_and_after_a_restart() {
+    let mut owner = owner();
+    let (admin, earlier, later, guest) = (
+        Endpoint::new(),
+        Endpoint::new(),
+        Endpoint::new(),
+        Endpoint::new(),
+    );
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &admin, 1).0, 200);
+    assert_eq!(relay.bind(&owner.second, &earlier, 1).0, 200);
+    assert_eq!(relay.bind(&owner.second, &later, 2).0, 200);
+    relay.grant(&admin, &[&earlier, &later, &guest]);
+    let (answer, mut socket) = relay.join(&later);
+    assert_eq!(answer[0], 2);
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    relay.list(&owner.list);
+    socket.get_ref().set_read_timeout(Some(CHECK_WAIT)).unwrap();
+    loop {
+        match socket.read().expect("the relay closes the connection") {
+            Message::Close(_) => break,
+            _ => continue,
+        }
+    }
+    assert!(
+        !relay.admitted(&later),
+        "the removed device, though granted"
+    );
+    assert!(!relay.admitted(&earlier), "an endpoint it named before");
+    assert!(relay.admitted(&guest), "another grant still counts");
+
+    relay.order("sleep Relay relay", "Asleep");
+    assert!(!relay.admitted(&later), "after a restart");
+    relay.order("break", "Broken");
+    relay.order("sleep Relay relay", "Asleep");
+    assert!(
+        !relay.admitted(&later),
+        "after a restart with no list to read"
+    );
+    assert!(!relay.admitted(&earlier));
+    assert!(relay.admitted(&guest));
 }

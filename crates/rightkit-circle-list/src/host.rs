@@ -14,6 +14,7 @@
 //! | `CIRCLE_MAX_AGE_SECONDS` | How old a read list may be, 900 unless set |
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 use rightkit_vault_sync::{DeviceId, RosterEntry};
 use serde::Deserialize;
@@ -90,18 +91,32 @@ struct Kept {
     statement: String,
 }
 
+#[derive(Deserialize)]
+struct Out {
+    endpoint: String,
+}
+
 /// One owner's circle in one Durable Object.
 pub struct Host {
     setup: Setup,
     env: Env,
     circle: RefCell<Circle>,
     read: Cell<i64>,
+    /// The removed devices' endpoints as last known, for when no list can be read.
+    out: RefCell<BTreeSet<String>>,
 }
 
 impl Host {
     pub fn new(setup: Setup, env: Env, sql: &SqlStorage) -> Result<Host> {
         sql.exec("CREATE TABLE IF NOT EXISTS circle_pin (root TEXT PRIMARY KEY, seq INTEGER NOT NULL, hash TEXT NOT NULL)", None)?;
-        sql.exec("CREATE TABLE IF NOT EXISTS circle_endpoint (root TEXT NOT NULL, device TEXT NOT NULL, statement TEXT NOT NULL, PRIMARY KEY (root, device))", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS circle_endpoint (root TEXT NOT NULL, device TEXT NOT NULL, endpoint TEXT NOT NULL, statement TEXT NOT NULL, PRIMARY KEY (root, device, endpoint))", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS circle_removed (root TEXT NOT NULL, endpoint TEXT NOT NULL, PRIMARY KEY (root, endpoint))", None)?;
+        let out: Vec<Out> = sql
+            .exec(
+                "SELECT endpoint FROM circle_removed WHERE root = ?",
+                Some(vec![setup.root.as_str().into()]),
+            )?
+            .to_array()?;
         let pins: Vec<PinRow> = sql
             .exec(
                 "SELECT seq, hash FROM circle_pin WHERE root = ?",
@@ -122,6 +137,7 @@ impl Host {
             env,
             circle: RefCell::new(circle),
             read: Cell::new(0),
+            out: RefCell::new(out.into_iter().map(|row| row.endpoint).collect()),
         })
     }
 
@@ -178,7 +194,8 @@ impl Host {
         Ok(())
     }
 
-    /// Takes back the statements kept, each checked again against the list now held.
+    /// Takes back the statements kept, each checked again against the list now held, the removed
+    /// devices' with them.
     fn restore(&self, sql: &SqlStorage) -> Result<()> {
         let kept: Vec<Kept> = sql
             .exec(
@@ -186,14 +203,47 @@ impl Host {
                 Some(vec![self.setup.root.as_str().into()]),
             )?
             .to_array()?;
-        let mut circle = self.circle.borrow_mut();
-        for row in kept {
-            if let Ok(statement) = serde_json::from_str::<EndpointStatement>(&row.statement) {
-                // A removed device's statement is refused here, and that is the point.
-                let _ = circle.bind(&statement);
+        {
+            let mut circle = self.circle.borrow_mut();
+            for row in kept {
+                if let Ok(statement) = serde_json::from_str::<EndpointStatement>(&row.statement) {
+                    // One that no longer verifies is left out.
+                    let _ = circle.restore(&statement);
+                }
             }
         }
+        self.keep_removed(sql)
+    }
+
+    fn keep_removed(&self, sql: &SqlStorage) -> Result<()> {
+        let out = self.circle.borrow().removed_endpoints();
+        if *self.out.borrow() == out {
+            return Ok(());
+        }
+        let root = self.setup.root.as_str();
+        sql.exec(
+            "DELETE FROM circle_removed WHERE root = ?",
+            Some(vec![root.into()]),
+        )?;
+        for endpoint in &out {
+            sql.exec(
+                "INSERT INTO circle_removed (root, endpoint) VALUES (?, ?)",
+                Some(vec![root.into(), endpoint.as_str().into()]),
+            )?;
+        }
+        *self.out.borrow_mut() = out;
         Ok(())
+    }
+
+    /// Did a removed device name this endpoint? A caller with its own access list refuses it. Ask
+    /// [`Host::admits`] first, which reads the list.
+    pub fn removed(&self, endpoint: &str) -> bool {
+        let circle = self.circle.borrow();
+        if circle.has_list() {
+            circle.removed_endpoints().contains(endpoint)
+        } else {
+            self.out.borrow().contains(endpoint)
+        }
     }
 
     /// Is this endpoint an active device of the owner?
@@ -225,13 +275,15 @@ impl Host {
         }
         if taken.is_ok() {
             sql.exec(
-                "INSERT OR REPLACE INTO circle_endpoint (root, device, statement) VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO circle_endpoint (root, device, endpoint, statement) VALUES (?, ?, ?, ?)",
                 Some(vec![
                     self.setup.root.as_str().into(),
                     statement.device.as_str().into(),
+                    statement.endpoint.as_str().into(),
                     SqlStorageValue::from(serde_json::to_string(statement)?.as_str()),
                 ]),
             )?;
+            self.keep_removed(sql)?;
         }
         Ok(taken)
     }

@@ -186,9 +186,10 @@ impl Ledger {
         }
         let allowed = owner
             && (id == computer
-                || self
-                    .grant(computer, id)?
-                    .is_some_and(|grant| grant.lets_in(time)));
+                || (!self.removed(id)
+                    && self
+                        .grant(computer, id)?
+                        .is_some_and(|grant| grant.lets_in(time))));
         if !allowed {
             return refused((403, "not_granted"));
         }
@@ -203,6 +204,13 @@ impl Ledger {
             return refused((429, "rate_limited"));
         }
         Response::empty()
+    }
+
+    /// Did a removed device name this id? A removal wins over any grant.
+    fn removed(&self, id: &str) -> bool {
+        self.circle
+            .as_ref()
+            .is_some_and(|circle| circle.removed(id))
     }
 
     /// Ends the relay credentials a computer that is no longer an owner's still holds.
@@ -253,7 +261,8 @@ impl Ledger {
         for session in live {
             let relays = self
                 .grant(computer, &session.phone)?
-                .is_some_and(|grant| grant.lets_relay(time));
+                .is_some_and(|grant| grant.lets_relay(time))
+                && !self.removed(&session.phone);
             if !relays && !self.revoke(&session.id).await? {
                 unresolved += 1;
             }
@@ -286,7 +295,8 @@ impl Ledger {
         };
         let relays = self
             .grant(computer, &ask.phone)?
-            .is_some_and(|grant| grant.lets_relay(time));
+            .is_some_and(|grant| grant.lets_relay(time))
+            && !self.removed(&ask.phone);
         if !relays {
             return Ok(Err((403, "turn_not_granted")));
         }

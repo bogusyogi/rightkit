@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- A removal from the device list wins over the signed access list for the endpoints the removed device had named, also after a restart.
 - Owner devices can be admitted by the account's signed device list (`rightkit-circle-list`) in place of `OWNERS`: a device posts a signed statement of its endpoint to `POST /circle`, and a removed device loses its open connection. A deployment that sets only `OWNERS` behaves as before.
 - Added `GET /health`: how owner devices are admitted, and `moved: false` while that is `OWNERS`.
 - `ed25519-dalek` 3, on the fixed `curve25519-dalek` (RUSTSEC-2026-0620).

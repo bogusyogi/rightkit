@@ -16,6 +16,7 @@ let until = circle.admit(&endpoint, now);
 - The recovery code's entry and the sign-in entry are not devices and are never admitted.
 - A device's roster id is not an iroh endpoint id. The device binds its endpoint with a statement signed by its roster signing key; a higher number replaces a lower one; no device's signing key may be an endpoint.
 - A list read more than `max_age_ms` ago admits nobody.
+- A removal wins over any other grant: an endpoint a removed device had named is refused, also where an access list would let it in, unless an active device names it now. This reaches only endpoints whose statement this Worker has taken.
 
 A roster entry carries no time, so the age is that of the caller's read. A store that keeps answering with an old list cannot be caught by age; the pin catches only a store that goes back.
 

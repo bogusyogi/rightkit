@@ -1,8 +1,10 @@
 //! The built Worker with a circle: an owner computer is one on the signed roster.
 
-use std::io::{BufRead, BufReader, Lines, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::thread::{sleep, spawn};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -70,7 +72,7 @@ impl Computer {
 struct Server {
     child: Child,
     orders: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
+    lines: Receiver<String>,
     host: String,
 }
 
@@ -81,12 +83,17 @@ impl Drop for Server {
     }
 }
 
-fn said(lines: &mut Lines<BufReader<ChildStdout>>, words: &str) -> String {
-    lines
-        .map_while(Result::ok)
-        .inspect(|line| println!("{line}"))
-        .find_map(|line| Some(line.split_once(words)?.1.to_owned()))
-        .unwrap_or_else(|| panic!("the server says {words}"))
+/// What follows `words` on the next line that holds them, within `wait`.
+fn said(lines: &Receiver<String>, words: &str, wait: Duration) -> Option<String> {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        let left = end.checked_duration_since(std::time::Instant::now())?;
+        let line = lines.recv_timeout(left).ok()?;
+        println!("{line}");
+        if let Some((_, rest)) = line.split_once(words) {
+            return Some(rest.to_owned());
+        }
+    }
 }
 
 impl Server {
@@ -97,6 +104,8 @@ impl Server {
             "CIRCLE_ROOT": owner.first.id().as_str(),
             "CIRCLE_ACCOUNT": ACCOUNT,
             "CIRCLE_APP": APP,
+            "TURN_KEY_ID": "test-key",
+            "TURN_KEY_API_TOKEN": "test-token",
         })
         .to_string();
         let mut child = Command::new("node")
@@ -108,8 +117,17 @@ impl Server {
             .spawn()
             .expect("node starts");
         let orders = child.stdin.take().unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let ready = said(&mut lines, "Ready on http://");
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let (sender, lines) = channel();
+        spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let ready =
+            said(&lines, "Ready on http://", Duration::from_secs(60)).expect("the server is ready");
         let mut server = Server {
             child,
             orders,
@@ -120,10 +138,16 @@ impl Server {
         server
     }
 
+    fn order(&mut self, line: &str, answer: &str) {
+        self.orders
+            .write_all(format!("{line}\n").as_bytes())
+            .unwrap();
+        said(&self.lines, answer, Duration::from_secs(60)).expect("the order is carried out");
+    }
+
     fn list(&mut self, entries: &[RosterEntry]) {
-        let line = serde_json::to_string(entries).unwrap() + "\n";
-        self.orders.write_all(line.as_bytes()).unwrap();
-        said(&mut self.lines, "Listed");
+        let line = serde_json::to_string(entries).unwrap();
+        self.order(&line, "Listed");
     }
 
     fn send(&self, path: &str, headers: &[(&'static str, String)], body: &str) -> (u16, String) {
@@ -161,11 +185,16 @@ impl Server {
 
     /// The computer's side of a session, or the status that refused it.
     fn room(&self, computer: &Computer) -> Result<WebSocket<TcpStream>, u16> {
+        self.join(computer, computer)
+    }
+
+    /// `who` joins `computer`'s room.
+    fn join(&self, computer: &Computer, who: &Computer) -> Result<WebSocket<TcpStream>, u16> {
         let path = format!("/rooms/{}/{SESSION}", computer.id());
         let mut request = format!("ws://{}{path}", self.host)
             .into_client_request()
             .unwrap();
-        for (name, value) in computer.headers(&self.host, "GET", &path, b"") {
+        for (name, value) in who.headers(&self.host, "GET", &path, b"") {
             request.headers_mut().insert(name, value.parse().unwrap());
         }
         let stream = TcpStream::connect(&self.host).unwrap();
@@ -180,11 +209,22 @@ impl Server {
     }
 
     fn grant(&self, computer: &Computer) -> u16 {
-        let body = json!([{ "id": Computer::new().id(), "at": now(), "until": null,
-            "allowed": true, "turn": false }])
+        self.grant_to(computer, &Computer::new())
+    }
+
+    fn grant_to(&self, computer: &Computer, phone: &Computer) -> u16 {
+        let body = json!([{ "id": phone.id(), "at": now(), "until": null,
+            "allowed": true, "turn": true }])
         .to_string();
         let headers = computer.headers(&self.host, "POST", "/access", body.as_bytes());
         self.send("/access", &headers, &body).0
+    }
+
+    fn turn(&self, computer: &Computer, phone: &Computer) -> (u16, String) {
+        let body =
+            json!({ "session": SESSION, "phone": phone.id(), "relayed_bytes": 0 }).to_string();
+        let headers = computer.headers(&self.host, "POST", "/turn", body.as_bytes());
+        self.send("/turn", &headers, &body)
     }
 }
 
@@ -222,4 +262,28 @@ fn a_removed_computer_loses_its_open_session() {
         }
     }
     assert_eq!(server.room(&computer).err(), Some(403));
+}
+
+#[test]
+fn a_removed_device_is_not_let_in_as_a_phone_by_a_grant_even_after_a_restart() {
+    let mut owner = owner();
+    let (computer, removed) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.first, &computer, 1).0, 200);
+    assert_eq!(server.bind(&owner.second, &removed, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &removed), 200);
+    let _host = server.room(&computer).expect("the computer joins");
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    sleep(Duration::from_secs(21)); // past the age at which the list is read again
+    assert_eq!(server.join(&computer, &removed).err(), Some(403));
+    assert_eq!(server.turn(&computer, &removed).0, 403);
+    server.order("break", "Broken");
+    server.order("sleep Ledger ledger", "Asleep");
+    assert_eq!(
+        server.join(&computer, &removed).err(),
+        Some(403),
+        "after a restart"
+    );
 }
