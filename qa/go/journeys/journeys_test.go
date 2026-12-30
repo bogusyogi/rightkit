@@ -693,7 +693,7 @@ func TestAFailedSessionKeepsWhatEachTestReported(t *testing.T) {
 }
 
 func TestASignedCopyOfGatesAppQualifiesAndASwappedOneDoesNot(t *testing.T) {
-	gate := digests{app: "app", code: "code", controller: "tool"}
+	gate := digests{app: "app", code: "code", controller: "tool", controllerCode: "tool code"}
 	for name, c := range map[string]struct {
 		under digests
 		s     observation.Session
@@ -702,6 +702,9 @@ func TestASignedCopyOfGatesAppQualifiesAndASwappedOneDoesNot(t *testing.T) {
 		"the stored file":        {gate, observation.Session{AppSHA256: "app", HelperSHA256: "tool"}, true},
 		"signed since":           {gate, observation.Session{AppSHA256: "signed", AppCodeSHA256: "code", HelperSHA256: "tool"}, true},
 		"swapped":                {gate, observation.Session{AppSHA256: "other", AppCodeSHA256: "other", HelperSHA256: "tool"}, false},
+		"a tool signed since":    {gate, observation.Session{AppSHA256: "app", HelperSHA256: "signed", HelperCodeSHA256: "tool code"}, true},
+		"a swapped tool":         {gate, observation.Session{AppSHA256: "app", HelperSHA256: "other", HelperCodeSHA256: "other"}, false},
+		"no tool code in Gate":   {digests{app: "app", controller: "tool"}, observation.Session{AppSHA256: "app", HelperSHA256: "other"}, false},
 		"another tool":           {gate, observation.Session{AppSHA256: "app", AppCodeSHA256: "code", HelperSHA256: "other"}, false},
 		"no code digest in Gate": {digests{app: "app", controller: "tool"}, observation.Session{AppSHA256: "other", HelperSHA256: "tool"}, false},
 	} {

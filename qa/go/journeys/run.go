@@ -86,10 +86,13 @@ type Result struct {
 const usage = `usage:
   qa-journeys check [--root DIR]
   qa-journeys run   [--root DIR] --commit SHA --stored FILE... --out NEWDIR [--id ID]... [--show-output]
+  qa-journeys verify RESULT [--root DIR] --stored FILE...
 
 FILE is the reply of "gate stored --commit SHA --to build --workspace ID" ("-" reads standard input). Give the test program's first,
 then "--stored FILE" again for the app and for right-ctl, whose record may be of another repository or commit. Set the app's own switch
 for journeys in the environment: without it they skip themselves, and a skipped journey is not a pass.
+verify runs nothing. It prints the commit, tree, manifest and passed journeys of RESULT, a result.json in its own folder, only when that is
+a finished pass of the clean checkout in DIR and of the programs in the records. Use it on the host of the run: it reads Gate's files.
 --show-output prints what a program that did not pass said. It can hold private text: it goes to standard error, never into NEWDIR.`
 
 type idList []string
@@ -97,10 +100,11 @@ type idList []string
 func (l *idList) String() string     { return strings.Join(*l, ",") }
 func (l *idList) Set(s string) error { *l = append(*l, s); return nil }
 
-// Main is the command. It returns 0 when every chosen journey passed, 1 when one did not, 2 when nothing was run.
+// Main is the command. run returns 0 when every chosen journey passed, 1 when one did not, 2 when nothing was run. verify returns 0 for
+// a bound pass, 1 for anything else, 2 when it was called wrongly.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	refuse := func(err error) int { fmt.Fprintln(stderr, "qa-journeys:", err); return 2 }
-	if len(args) == 0 || args[0] != "check" && args[0] != "run" {
+	if len(args) == 0 || !slices.Contains([]string{"check", "run", "verify"}, args[0]) {
 		return refuse(errors.New(usage))
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -110,14 +114,23 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var commit, out string
 	var showOutput bool
 	var ids, stored idList
+	rest, result := args[1:], ""
+	if args[0] == "verify" {
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return refuse(errors.New("verify needs a result.json"))
+		}
+		result, rest = rest[0], rest[1:]
+	}
+	if args[0] != "check" {
+		flags.Var(&stored, "stored", "")
+	}
 	if args[0] == "run" {
 		flags.StringVar(&commit, "commit", "", "")
-		flags.Var(&stored, "stored", "")
 		flags.StringVar(&out, "out", "", "")
 		flags.BoolVar(&showOutput, "show-output", false, "")
 		flags.Var(&ids, "id", "")
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(rest); err != nil {
 		return 2
 	}
 	if flags.NArg() > 0 {
@@ -147,12 +160,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%d journeys: %d in Go, %d only declared, %d groups\n", len(m.Journeys), inGo, declared, groups)
 		return 0
 	}
-	if commit == "" || len(stored) == 0 || out == "" {
-		return refuse(errors.New("run needs --commit, --stored and --out"))
+	if args[0] == "run" && (commit == "" || out == "") || len(stored) == 0 {
+		return refuse(errors.New("run needs --commit, --stored and --out; verify needs --stored"))
 	}
-	picked, err := m.Select(ids, Platform())
-	if err != nil {
-		return refuse(err)
+	var picked []Journey
+	if args[0] == "run" {
+		if picked, err = m.Select(ids, Platform()); err != nil {
+			return refuse(err)
+		}
 	}
 	var records []gateoutput.Record
 	for i, file := range stored {
@@ -164,6 +179,17 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return refuse(err)
 		}
 		records = append(records, record)
+	}
+	if args[0] == "verify" {
+		v, err := verify(*root, result, stored, text, records, m)
+		if err != nil {
+			fmt.Fprintln(stderr, "qa-journeys: no verified pass:", err)
+			return 1
+		}
+		if err := printVerified(stdout, v); err != nil {
+			return refuse(err)
+		}
+		return 0
 	}
 	var show io.Writer
 	if showOutput {

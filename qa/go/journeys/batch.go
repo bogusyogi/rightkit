@@ -149,14 +149,14 @@ func checkpoint(out string, r *Result) error {
 	return os.Rename(f.Name(), filepath.Join(out, "result.json"))
 }
 
-// digests are the SHA-256 of the app and the right-ctl a desktop session must run. code is the app's without its signature.
+// digests are the SHA-256 of the app and the right-ctl a desktop session must run. code and controllerCode are theirs without a signature.
 type digests struct {
-	app, code, controller string
+	app, code, controller, controllerCode string
 	// stored holds every SHA-256 the records give for a file name, with that of its code on a Mac.
 	stored map[string][]string
 }
 
-// ran says whether the session ran Gate's app, signed since or not, and Gate's right-ctl. A program beside the app whose name Gate
+// ran says whether the session ran Gate's app and Gate's right-ctl, each signed since or not. A program beside the app whose name Gate
 // stored must be Gate's too; the receipt lists the others.
 func (d digests) ran(s *observation.Session) bool {
 	for name, beside := range s.Beside {
@@ -164,7 +164,8 @@ func (d digests) ran(s *observation.Session) bool {
 			return false
 		}
 	}
-	return s.HelperSHA256 == d.controller && (s.AppSHA256 == d.app || d.code != "" && s.AppCodeSHA256 == d.code)
+	return (s.HelperSHA256 == d.controller || d.controllerCode != "" && s.HelperCodeSHA256 == d.controllerCode) &&
+		(s.AppSHA256 == d.app || d.code != "" && s.AppCodeSHA256 == d.code)
 }
 
 func (d digests) unproven(s *observation.Session) []string {
@@ -209,7 +210,9 @@ func underTest(records []gateoutput.Record, commit string, programs Programs, pi
 	}
 	under := digests{app: app.SHA256, controller: controller.SHA256}
 	if Platform() == "macos" {
-		under.code, _ = observation.CodeDigest(app.Path) // Without one only the exact file qualifies.
+		// Without one only the exact file qualifies.
+		under.code, _ = observation.CodeDigest(app.Path)
+		under.controllerCode, _ = observation.CodeDigest(controller.Path)
 	}
 	under.stored = map[string][]string{}
 	for _, r := range records {

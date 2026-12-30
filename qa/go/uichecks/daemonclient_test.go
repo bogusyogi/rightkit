@@ -20,7 +20,8 @@ const (
 	daemonSettings   = "packages/agent-ui-settings/src/"
 	daemonHooks      = "packages/agent-ui-hooks/src/"
 	daemonWorkbench  = "packages/agent-ui-workbench/src/"
-	daemonCoding     = "crates/rightkit-agent-coding-tools/src/"
+	daemonShell      = "crates/rightkit-agent-tools-fs-exec/src/"
+	daemonRepl       = "crates/rightkit-agent-tools-runtime-ext/src/"
 	daemonGenerated  = daemonCore + "lib/generated/daemon-openapi.ts"
 	daemonStream     = daemonCore + "lib/daemon/messages-stream-readiness.ts"
 )
@@ -510,13 +511,13 @@ func TestSharedSurfacesStayWired(t *testing.T) {
 			`CoreSandboxSettings`,
 			`CoreSandboxTier`,
 		}},
-		{sandbox, files(daemonCoding+"shell.rs", daemonCoding+"shell/*.rs"), []string{
+		{sandbox, files(daemonShell + "shell/implementation/*.rs"), []string{
 			`sandbox_disabled_for_workspace`,
 		}},
-		{sandbox, files(daemonCoding+"repl_tool.rs", daemonCoding+"repl_tool/*.rs"), []string{
+		{sandbox, files(daemonRepl+"repl_tool.rs", daemonRepl+"repl_tool/*.rs"), []string{
 			`sandbox_required = true`,
 		}},
-		{sandbox, files(daemonCoding+"background_shell.rs", daemonCoding+"background_shell/*.rs"), []string{
+		{sandbox, files(daemonShell + "background_shell/implementation/*.rs"), []string{
 			`apply_local_sandbox`,
 		}},
 		{backend, lifecycle, []string{

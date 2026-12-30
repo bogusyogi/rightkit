@@ -725,7 +725,7 @@ dir = "qa/go"
 kind = "go"
 toolchain = "go1.27.5"
 # uichecks reads these from outside the Go module, which Go's test cache does not see: hence -count=1.
-extra_reads = ["packages/agent-ui-approvals", "packages/agent-ui-components", "packages/agent-ui-core", "packages/agent-ui-hooks", "packages/agent-ui-settings", "packages/agent-ui-web", "packages/agent-ui-workbench"]
+extra_reads = ["packages/agent-ui-approvals", "packages/agent-ui-components", "packages/agent-ui-core", "packages/agent-ui-hooks", "packages/agent-ui-settings", "packages/agent-ui-web", "packages/agent-ui-workbench", "crates/rightkit-agent-tools-fs-exec/src", "crates/rightkit-agent-tools-runtime-ext/src"]
 build = [
   { cmd = "go build ./..." },
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/qa-journeys", outputs = ["bin/qa-journeys{exe}"] },

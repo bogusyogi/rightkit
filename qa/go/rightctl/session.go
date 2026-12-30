@@ -175,6 +175,9 @@ func (c Config) rightCtl(args []string, steps any) (json.RawMessage, error) {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if steps != nil {
+				if refusedStep(stdout.Bytes()) {
+					return stdout.Bytes(), nil
+				}
 				var said struct {
 					Error json.RawMessage `json:"error"`
 				}
@@ -189,6 +192,25 @@ func (c Config) rightCtl(args []string, steps any) (json.RawMessage, error) {
 		return nil, fmt.Errorf("%s: its answer is not JSON", what)
 	}
 	return stdout.Bytes(), nil
+}
+
+// refusedStep says whether right-ctl printed a reply for each step it ran and one of them was refused. It exits with a failure
+// then, and the replies say which step and why. A failure beside good replies only is right-ctl's own.
+func refusedStep(printed []byte) bool {
+	var replies []struct {
+		OK *bool `json:"ok"`
+	}
+	if json.Unmarshal(printed, &replies) != nil {
+		return false
+	}
+	refused := false
+	for _, reply := range replies {
+		if reply.OK == nil {
+			return false
+		}
+		refused = refused || !*reply.OK
+	}
+	return refused
 }
 
 // begin is a session for journey that is not open yet: its evidence folder is EvidenceRoot/journey.
