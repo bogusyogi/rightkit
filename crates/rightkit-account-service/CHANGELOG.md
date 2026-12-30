@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Breaking: a shop customer's account is named for the app, not for the store's slug, so that the store can be renamed. No service with accounts of the old form is known. `Sessions::store` is gone.
+
 ## 0.4.0
 
 - Breaking: `BUNDLE_DIR`, and the Worker host's `BUNDLE` bucket, hold the `dist` of `@rightkit/cloudflare-workers` as published. The hand-made `manifest.json` of one Worker is no longer read.

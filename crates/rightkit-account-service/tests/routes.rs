@@ -316,7 +316,7 @@ impl Harness {
         let sessions = SellRightSessions::new(
             world.clone(),
             "https://shop.example.com",
-            "ward",
+            "ward-shop",
             "ward.example.com",
         );
         if let Some(sessions) = sessions {
@@ -1424,7 +1424,7 @@ fn a_shop_session_gets_what_an_email_login_gets_and_only_its_cookie_is_forwarded
         [
             ("accept", "application/json".to_owned()),
             ("cookie", "sr_cust=tok1".to_owned()),
-            ("x-store-slug", "ward".to_owned()),
+            ("x-store-slug", "ward-shop".to_owned()),
             ("x-forwarded-host", "ward.example.com".to_owned()),
         ]
     );
@@ -1447,7 +1447,7 @@ fn a_forged_host_from_the_caller_changes_nothing_sent_to_the_store() -> Outcome 
     let seen = harness.world.shop.seen.borrow();
     let headers = seen.first().ok_or("the store was not asked")?;
     assert!(headers.contains(&("x-forwarded-host", "ward.example.com".to_owned())));
-    assert!(headers.contains(&("x-store-slug", "ward".to_owned())));
+    assert!(headers.contains(&("x-store-slug", "ward-shop".to_owned())));
     assert!(!format!("{headers:?}").contains("evil"));
     Ok(())
 }
@@ -1826,7 +1826,7 @@ fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
         SellRightSessions::new(
             world.clone(),
             "https://shop.example.com",
-            "ward",
+            "ward-shop",
             "ward.example.com",
         )
         .and_then(|s| s.cookie(name))

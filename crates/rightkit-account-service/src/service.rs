@@ -567,7 +567,8 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .await?
             .ok_or(Error::new(401, "signed_out", "sign in first"))?;
         Ok((
-            format!("sellright:{}:{}", sessions.store(), customer.id),
+            // The app, not the store's slug: a renamed store keeps its people.
+            format!("sellright:{}:{}", self.config.app.id, customer.id),
             customer.email,
         ))
     }
