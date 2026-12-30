@@ -30,7 +30,7 @@ The app may share the store's host, as Ward and Prana do, or have one of its own
 
 A lost sign-in is reset at the store. Moving a vault to another customer takes the Cloudflare proof; a shop session alone cannot, and `/login/bind` with its `level1_session` is refused for a shop account.
 
-Settings: `APP_PROFILE` (`ward` or `prana`, required), `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `WEB_ORIGIN`. Without the first three the routes above answer `501 provider_not_available`. Codes: `signed_out`, `origin_refused`, `email_unverified`, `recovery_required`.
+Settings: `APP_PROFILE` (`ward` or `prana`, required), `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `WEB_ORIGIN`. Without all three `IDENTITY_` settings the routes above answer `501 provider_not_available`. Codes: `signed_out`, `origin_refused`, `email_unverified`, `recovery_required`.
 
 ### Limits
 
