@@ -130,7 +130,7 @@ pub struct SignedIn {
     pub access_ticket: String,
     pub ticket_expires_at: u64,
     /// The level-1 session token (Contracts v1.3), bound to `https://ward.orthiclabs.com`, accepted only at
-    /// `/cf/provision` and `/login/bind`. Never sent to a user's vault Worker.
+    /// `/cf/provision`, `/login/bind` and `/login/again`. Never sent to a user's vault Worker.
     #[serde(default)]
     pub level1_session: String,
     #[serde(default)]
@@ -291,6 +291,15 @@ impl AppProfile {
             url: format!("{}/login/bind", self.login_base),
             body: body.to_string(),
         })
+    }
+
+    /// Another access ticket while the sign-in is current (`POST /login/again`). Read the answer with [`read_sign_in`]:
+    /// it carries no session, the one sent stays good until its end.
+    pub fn sign_in_again_request(&self, level1_session: &str) -> Request {
+        Request {
+            url: format!("{}/login/again", self.login_base),
+            body: json!({"level1_session": level1_session}).to_string(),
+        }
     }
 
     /// Replace an account's email login or authenticator using a `level1_session` token (Contracts v1.3).

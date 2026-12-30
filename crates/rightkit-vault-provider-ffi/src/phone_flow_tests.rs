@@ -147,7 +147,10 @@ impl Http for Cloud {
         body: Option<&Value>,
     ) -> Result<(u16, Value), Failure> {
         let mut approver = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if url.ends_with("/login/email") || url.ends_with("/login/app") {
+        if url.ends_with("/login/email")
+            || url.ends_with("/login/app")
+            || url.ends_with("/login/again")
+        {
             return Ok((
                 200,
                 json!({

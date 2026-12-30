@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- `AppProfile::sign_in_again_request`: another access ticket while a sign-in is current.
 - Fixed: `WARD.sign_in_address` is the page people sign in on, `https://ward.orthiclabs.com/login`.
 
 ## 0.1.4

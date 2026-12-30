@@ -8,50 +8,12 @@ use std::path::Path;
 use rightkit_vault_provider::net::{Http, Https};
 use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin};
 use rightkit_vault_provider::{cloudflare, lock, phone, signin, Failure};
-use rightkit_vault_sync::wire::{base64_decode, base64_encode};
-use serde::{Deserialize, Serialize};
+use rightkit_vault_sync::wire::base64_encode;
+use serde::Deserialize;
 use serde_json::{json, Value};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{clear, json_bytes, publish, run, text, RkvpBuffer};
-
-/// The account the website sign-in answered (`site_finish`), as the host carries it to the step that opens the vault.
-/// Encoded, not encrypted: the host keeps it in memory only and never shows or logs it.
-#[derive(Serialize, Deserialize)]
-struct SignedIn {
-    account_id: String,
-    worker_origin: Option<String>,
-    ticket: String,
-}
-
-impl Drop for SignedIn {
-    fn drop(&mut self) {
-        self.ticket.zeroize();
-    }
-}
-
-impl SignedIn {
-    fn seal(account: signin::Account) -> Result<Zeroizing<String>, Failure> {
-        let record = SignedIn {
-            account_id: account.account_id,
-            worker_origin: account.worker_origin,
-            ticket: account.ticket.as_str().to_string(),
-        };
-        let plain = serde_json::to_vec(&record).map_err(|_| Failure::internal("sign-in record"))?;
-        Ok(Zeroizing::new(base64_encode(&Zeroizing::new(plain))))
-    }
-
-    fn open(sealed: &str) -> Result<signin::Account, Failure> {
-        let refused = || Failure::malformed("sign in on the website again");
-        let plain = Zeroizing::new(base64_decode(sealed).ok_or_else(refused)?);
-        let mut record: SignedIn = serde_json::from_slice(&plain).map_err(|_| refused())?;
-        Ok(signin::Account {
-            account_id: std::mem::take(&mut record.account_id),
-            worker_origin: record.worker_origin.take(),
-            ticket: Zeroizing::new(std::mem::take(&mut record.ticket)),
-        })
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -63,8 +25,8 @@ enum Request {
         returned_url: String,
         pending: String,
     },
-    /// Opens the vault of the account [`Request::SiteFinish`] answered. A wrong master password can be tried again with
-    /// the same `signed_in`.
+    /// Opens the vault of the sign-in [`Request::SiteFinish`] answered. A wrong master password (`wrong_password`) can
+    /// be tried again with the same `signed_in`, until that ends (`signed_out`).
     SignIn {
         vault_path: String,
         state_path: String,
@@ -125,8 +87,7 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             pending,
         } => {
             let pending = Zeroizing::new(pending);
-            let account = signin::site_finish(http, &returned_url, &pending)?;
-            let signed_in = SignedIn::seal(account)?;
+            let signed_in = signin::site_finish(http, &returned_url, &pending)?;
             Ok(json!({ "screen": "signed_in", "signed_in": signed_in.as_str() }))
         }
         Request::SignIn {
@@ -136,7 +97,7 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             master_password,
         } => {
             let master = Zeroizing::new(master_password);
-            let account = SignedIn::open(&Zeroizing::new(signed_in))?;
+            let account = signin::current(http, &Zeroizing::new(signed_in))?;
             let files = signin::Files {
                 vault: Path::new(&vault_path),
                 state: Path::new(&state_path),
@@ -269,7 +230,7 @@ impl Join {
     fn begin(http: &dyn Http, request: JoinRequest) -> Result<Join, Failure> {
         PhoneJoin::begin_as(
             http,
-            &SignedIn::open(&Zeroizing::new(request.signed_in))?,
+            &signin::current(http, &Zeroizing::new(request.signed_in))?,
             &request.invitation,
             Path::new(&request.vault_path),
             Path::new(&request.state_path),

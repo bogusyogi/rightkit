@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::Failure;
-use crate::net::{host_of, Http};
+use crate::net::Http;
 use crate::status::Status;
 use crate::{phone, signin};
 

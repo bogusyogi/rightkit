@@ -44,6 +44,9 @@ pub struct Login<'a> {
     pub totp: Option<&'a str>,
 }
 
+/// What [`call`] says of a 401 or a 403.
+const REFUSED: &str = "the server refused";
+
 fn call(
     http: &dyn Http,
     method: &str,
@@ -63,7 +66,7 @@ fn call(
         401 if value.get("error").and_then(Value::as_str) == Some("totp_required") => Err(
             Failure::new("totp_required", "enter the authenticator code"),
         ),
-        401 | 403 => Err(Failure::new("caller_refused", "the server refused")),
+        401 | 403 => Err(Failure::new("caller_refused", REFUSED)),
         429 => Err(Failure::new("caller_refused", "too many tries; wait")),
         _ => Err(Failure::new(
             "unreachable",
@@ -146,9 +149,14 @@ pub fn site_begin() -> Result<SiteSignIn, Failure> {
     })
 }
 
-/// Ends the sign-in [`site_begin`] started: `returned` is the address the browser came back to. An account without a
-/// vault is refused here, before anybody types a master password.
-pub fn site_finish(http: &dyn Http, returned: &str, pending: &str) -> Result<Account, Failure> {
+/// Ends the sign-in [`site_begin`] started: `returned` is the address the browser came back to. Answers the session
+/// [`current`] takes, which lasts minutes. An account without a vault is refused here, before anybody types a master
+/// password.
+pub fn site_finish(
+    http: &dyn Http,
+    returned: &str,
+    pending: &str,
+) -> Result<Zeroizing<String>, Failure> {
     let not_ours = || Failure::caller_refused("that is not the sign-in this app started");
     let mut random = Zeroizing::new([0u8; 64]);
     let read = Base64UrlUnpadded::decode(pending, random.as_mut_slice()).map(<[u8]>::len);
@@ -162,13 +170,32 @@ pub fn site_finish(http: &dyn Http, returned: &str, pending: &str) -> Result<Acc
         .post(&request)
         .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
     let signed = client::read_sign_in(status, &body).map_err(account_refused)?;
-    let account = Account {
+    let session = Zeroizing::new(signed.level1_session);
+    worker(&Account {
         account_id: signed.account_id,
         worker_origin: signed.sync_worker_url,
         ticket: Zeroizing::new(signed.access_ticket),
-    };
-    worker(&account)?;
-    Ok(account)
+    })?;
+    if session.is_empty() {
+        return Err(answered());
+    }
+    Ok(session)
+}
+
+/// The account of a website sign-in that is still current, with a ticket of its own: the Worker takes each one once.
+pub fn current(http: &dyn Http, session: &str) -> Result<Account, Failure> {
+    let (status, body) = Post(http)
+        .post(&WARD.sign_in_again_request(session))
+        .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
+    let signed = client::read_sign_in(status, &body).map_err(|error| match error {
+        ClientError::Refused => Failure::new("signed_out", "sign in on the website again"),
+        other => account_refused(other),
+    })?;
+    Ok(Account {
+        account_id: signed.account_id,
+        worker_origin: signed.sync_worker_url,
+        ticket: Zeroizing::new(signed.access_ticket),
+    })
 }
 
 /// What a Cloudflare recovery proof (`/recover/cf-prove`, Contracts v1.4) returns.
@@ -310,7 +337,11 @@ fn prove(
         &format!("{origin}/v2/auth/prove"),
         None,
         Some(&challenge.prove_body(&keys, target)),
-    )?;
+    )
+    .map_err(|failure| match failure.detail {
+        REFUSED => Failure::new("wrong_password", "that is not your master password"),
+        _ => failure,
+    })?;
     let session = parse_session(reply.to_string().as_bytes()).map_err(|_| answered())?;
     Ok(Zeroizing::new(session.session))
 }
