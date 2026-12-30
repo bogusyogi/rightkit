@@ -56,6 +56,7 @@ pub use error::{Code, CoreError, Result};
 pub use import::MAX_IMPORT_BYTES;
 pub use keys::{CoreKeys, Made};
 pub use lock::{LockEvent, LockPolicy, LockReason, SessionEvent, SessionPhase, DEFAULT_IDLE_MS};
+pub use manage::{forms, password_strength};
 pub use origin::PinnedOrigin;
 pub use prf::{canary_open, canary_seal, PrfInput};
 pub use prf_enroll::{PrfBegin, PrfEnrollment, PRF_WINDOW_MS};
@@ -74,7 +75,6 @@ pub use signup::{
     sign_up_pending, sign_up_takes_over, CreatedVault, Effect, KeyCeremony, SignUp, SignUpConfig,
     Stage, View,
 };
-pub use manage::{forms, password_strength};
 pub use sync::{verify_device_ownership, Call, Fetch, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
