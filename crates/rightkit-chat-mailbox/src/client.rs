@@ -102,6 +102,8 @@ pub struct Received {
     pub text: Vec<u8>,
     /// The keys the sender was checked with: what an answer is sealed to, also for a cloud session.
     pub sender: Peer,
+    /// For a cloud session, the cloud grant it came from and when its own credential ends (seconds).
+    pub session: Option<(String, u64)>,
 }
 
 /// What [`Inbox::store`] did with a message.
@@ -909,7 +911,7 @@ impl Running {
         {
             return Err(Untaken::NotNow("the time it was sent is not possible"));
         }
-        let (sender, cloud) = match &envelope.chain {
+        let (sender, session) = match &envelope.chain {
             Some(chain) => {
                 let mut checker = Checker::new(self.trust.owners.clone());
                 checker.restore(&self.trust.removed);
@@ -930,7 +932,7 @@ impl Running {
                     sign_key: session.keys.sign,
                     enc_key: session.keys.enc,
                 };
-                (sender, true)
+                (sender, Some((session.parent, session.expires_at)))
             }
             None => {
                 if self.trust.removed.contains_key(&envelope.from) {
@@ -942,7 +944,7 @@ impl Running {
                     .iter()
                     .find(|c| c.address == envelope.from)
                     .ok_or(Untaken::UnknownSender)?;
-                (computer.clone(), false)
+                (computer.clone(), None)
             }
         };
         if !envelope.is_well_formed(&sender.sign_key) {
@@ -966,10 +968,11 @@ impl Running {
         Ok(Received {
             id: envelope.id.clone(),
             from: envelope.from.clone(),
-            cloud,
+            cloud: session.is_some(),
             sent_at: envelope.sent_at,
             text,
             sender,
+            session,
         })
     }
 }
