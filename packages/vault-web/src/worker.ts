@@ -488,10 +488,15 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       if (passkeyRun !== run) throw new EnrollError("cancelled");
       if (!persisted) throw new CoreError("invalid", "This browser holds no vault. Enroll first.");
       const { rpName, userLabel } = enrolment;
-      const options = adapter.beginPasskeyUnlock(steps, { persisted, device, syncDeviceKeys, rpName, userLabel }, nowMs());
-      // Drops the held key when the core's window ends, even if no further step arrives.
-      passkeyTimer = setTimeout(endPasskey, steps.remainingMs(nowMs()));
-      return { ...options, run: run.id };
+      try {
+        const options = adapter.beginPasskeyUnlock(steps, { persisted, device, syncDeviceKeys, rpName, userLabel }, nowMs());
+        // Drops the held key when the core's window ends, even if no further step arrives.
+        passkeyTimer = setTimeout(endPasskey, steps.remainingMs(nowMs()));
+        return { ...options, run: run.id };
+      } catch (error) {
+        endPasskey();
+        throw error;
+      }
     },
 
     async prf_register({ run, credentialId, output }) {

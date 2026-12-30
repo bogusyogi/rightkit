@@ -48,7 +48,7 @@ function fakeDatabase(opening: () => Promise<void> | undefined): EnrollDatabase 
   return { factory: { open } as unknown as IDBFactory, name: "enroll-test" };
 }
 
-async function harness(refuse?: string) {
+async function harness(refuse?: string, answer: unknown = OPTIONS) {
   const openedAt: number[] = [];
   const began: { core: unknown; nowMs: number }[] = [];
   const posted: { command: string; params: Record<string, unknown> }[] = [];
@@ -61,7 +61,7 @@ async function harness(refuse?: string) {
     beginUnlocked(handle: unknown, _persisted: string, _device: unknown, _keys: unknown, _names: string, nowMs: number): string {
       if (refuse !== undefined) throw new Error(refuse);
       began.push({ core: handle, nowMs });
-      return JSON.stringify(OPTIONS);
+      return JSON.stringify(answer);
     }
     register(): string { return JSON.stringify({ verifyChallenge: "v" }); }
     verify(): string { return JSON.stringify(RECORD); }
@@ -213,4 +213,12 @@ test("nothing is stored when the open vault is no longer the one the start was m
   });
   await assert.rejects(h.client.call("prf_verify", { run, output: prfOutput() }), refused("locked"));
   assert.equal(await h.stored(), undefined);
+});
+
+test("a start whose answer cannot be read leaves nothing waiting", async () => {
+  const h = await harness(undefined, {});
+  const before = h.resets();
+  await assert.rejects(h.client.call("prf_begin", {}));
+  assert.equal(h.began.length, 1);
+  assert.equal(h.resets(), before + 1);
 });
