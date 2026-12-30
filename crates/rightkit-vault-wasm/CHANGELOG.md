@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.5.1
+## 0.6.0
 
+- Breaking (`ABI_VERSION = 10`): sign-in and sign-up from the session of the account site (`sessionRequest`, `sessionAnswer`, `session`), and `bindSessionRequest` after the Cloudflare proof. Requests say with `withSession` whether the site's cookie goes along.
 - `use_app` (`useApp` in the browser) makes the core serve Prana; Ward where not called.
 
 ## 0.5.0
