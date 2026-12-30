@@ -96,6 +96,7 @@ impl BooleanSetting {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct HostConfig {
+    pub log: LogConfig,
     pub model: ModelConfig,
     pub provider_routes: HashMap<String, ProviderRouteConfig>,
     /// Context limits keyed by provider-route key or model id (`[model-limits]`).
@@ -268,6 +269,16 @@ pub struct TuiConfig {
     pub statusline_command: String,
 }
 
+/// The host's log file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct LogConfig {
+    /// `off`, `error`, `warn`, `info`, `debug` or `trace`. Set: a log file is written under
+    /// `<state root>/logs`. Empty: no log file.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub level: String,
+}
+
 /// Model selection and generation parameters.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "kebab-case")]
@@ -280,6 +291,12 @@ pub struct ModelConfig {
     /// Model id on the session's own connection that answers while the session is in plan mode;
     /// the session's model answers again once the plan is approved. Empty keeps one model.
     pub plan_model: String,
+    /// Models turned off, each `provider/model`: not listed and not used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+    /// Providers turned off: none of their models is listed or used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disabled_providers: Vec<String>,
     pub max_tokens: u32,
     pub temperature: f64,
 }
@@ -857,8 +874,23 @@ pub struct BudgetConfig {
     pub max_escalation_depth: u32,
     pub max_retries_per_role: u32,
     pub max_wall_clock_minutes: u32,
+    /// Model rounds in one turn; `0` (the default) sets no limit.
+    #[serde(
+        deserialize_with = "read_max_iterations",
+        skip_serializing_if = "sets_no_limit"
+    )]
     pub max_iterations: u32,
     pub max_workers: u32,
+}
+
+/// 100 was the default until 0.2.0, and saving any setting wrote it to the file: it is not a limit
+/// the user chose. Any other number is.
+fn read_max_iterations<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+    u32::deserialize(from).map(|limit| if limit == 100 { 0 } else { limit })
+}
+
+fn sets_no_limit(limit: &u32) -> bool {
+    *limit == 0
 }
 
 /// The budget values a [`BudgetConfig`] starts from when a config file does not set them: the
@@ -939,7 +971,7 @@ impl Default for BudgetConfig {
             max_escalation_depth: 3,
             max_retries_per_role: 2,
             max_wall_clock_minutes: defaults.max_wall_clock_minutes,
-            max_iterations: 100,
+            max_iterations: 0,
             max_workers: 4,
         }
     }
