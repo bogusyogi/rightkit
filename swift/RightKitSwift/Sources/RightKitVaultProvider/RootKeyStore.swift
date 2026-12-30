@@ -39,3 +39,64 @@ public protocol ChooserKeySessionStore: RootKeyStore {
     /// Removes the chooser index key item. Throws when it cannot.
     func removeIndexKey() throws
 }
+
+extension RootKeyStore {
+    /// Removes the chooser index key, where the store has one, then the root key: stopped half way, the index key is never
+    /// left beside a switch that reads off. Both are tried; the first failure is thrown.
+    func removeKeys() throws {
+        var failure: Error?
+        if let chooser = self as? ChooserKeySessionStore {
+            do { try chooser.removeIndexKey() } catch { failure = error }
+        }
+        do { try remove() } catch { failure = failure ?? error }
+        if let failure { throw failure }
+    }
+
+    /// Whether a key that belongs to the vault at `vaultURL` is stored. One marked by `discardKeys` is nobody's.
+    func isStored(for vaultURL: URL?) -> Bool {
+        exists() && (self is RequestKey || !UnownedKeys.areMarked(vaultURL))
+    }
+
+    /// Removes keys that no vault here owns. Where that fails they are marked, so nothing reads or renews them.
+    func discardKeys(for vaultURL: URL?) throws {
+        do {
+            try removeKeys()
+            UnownedKeys.mark(false, vaultURL)
+        } catch {
+            UnownedKeys.mark(true, vaultURL)
+            throw error
+        }
+    }
+}
+
+/// An empty file beside the vault, which the app and its extension both see.
+enum UnownedKeys {
+    private static func url(_ vaultURL: URL) -> URL { vaultURL.appendingPathExtension("nokey") }
+
+    static func areMarked(_ vaultURL: URL?) -> Bool {
+        vaultURL.map { FileManager.default.fileExists(atPath: url($0).path) } ?? false
+    }
+
+    static func mark(_ unowned: Bool, _ vaultURL: URL?) {
+        guard let vaultURL else { return }
+        if unowned {
+            try? Data().write(to: url(vaultURL))
+        } else {
+            try? FileManager.default.removeItem(at: url(vaultURL))
+        }
+    }
+}
+
+/// The account a vault file is for. nil where it cannot be read.
+enum VaultAccount {
+    private struct Header: Decodable { let account: String }
+
+    static func of(_ data: Data) -> String? { (try? JSONDecoder().decode(Header.self, from: data))?.account }
+
+    /// Whether `vaultURL` holds a vault of the same account as `sealedVault`.
+    static func isKept(at vaultURL: URL, by sealedVault: Data) -> Bool {
+        guard FileManager.default.fileExists(atPath: vaultURL.path),
+              let old = try? Data(contentsOf: vaultURL, options: .mappedIfSafe) else { return false }
+        return of(old) == of(sealedVault)
+    }
+}

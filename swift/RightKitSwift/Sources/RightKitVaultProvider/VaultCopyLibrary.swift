@@ -34,8 +34,8 @@ public protocol IndexedChooserLibrary: VaultCopyLibrary {
                                    indexKey: Data, serviceURL: String) throws -> Data
 }
 
-/// A `VaultCopyLibrary` that can unwrap the 32-byte Account Root Key once at host-app enrolment (`rkvp_vault_enrol`).
-/// Never called from an AutoFill extension.
+/// A `VaultCopyLibrary` that can unwrap the 32-byte Account Root Key from the master password (`rkvp_vault_enrol`).
+/// The key derivation takes the memory the vault's header asks: an AutoFill extension calls this only up to 64 MiB.
 public protocol VaultCopyEnrolLibrary: VaultCopyLibrary {
     func enrol(path: String, password: String) throws -> Data
 }
