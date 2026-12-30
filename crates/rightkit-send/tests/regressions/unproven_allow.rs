@@ -3,6 +3,7 @@
 //! One test in a file of its own: the identity a process presents is process-wide.
 #![cfg(feature = "transport")]
 
+#[path = "../support/mod.rs"]
 mod support;
 
 use std::time::Duration;

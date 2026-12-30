@@ -81,6 +81,7 @@ fn the_intent_is_on_disk_before_the_item_moves() {
         "id": "test-junk", "name": "Junk", "category": "test", "risk": "safe",
         "paths": [target.to_string_lossy()], "liveness": "age",
         "reason": "test", "action": "trash", "os": [std::env::consts::OS],
+        "platforms": [std::env::consts::OS],
     }))
     .unwrap();
     let request = Request {
@@ -130,6 +131,7 @@ fn undo_leaves_a_different_item_at_the_trash_location() {
         "id": "test-junk", "name": "Junk", "category": "test", "risk": "safe",
         "paths": [target.to_string_lossy()], "liveness": "age",
         "reason": "test", "action": "trash", "os": [std::env::consts::OS],
+        "platforms": [std::env::consts::OS],
     }))
     .unwrap();
     let request = Request {
