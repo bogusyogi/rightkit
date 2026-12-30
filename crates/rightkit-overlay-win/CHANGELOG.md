@@ -3,6 +3,7 @@
 ## 0.1.13
 
 - `offscreen-qa`: a window that is never shown now answers a posted pointer, so its hover and buttons work, and the newest frame of each overlay is written to the folder in `RIGHTKIT_OFFSCREEN_FRAMES`. Installed apps are unchanged.
+- New `pointer_position()` on Windows: the pointer in screen pixels, or in an `offscreen-qa` binary the last one posted to an overlay.
 
 ## 0.1.12
 
