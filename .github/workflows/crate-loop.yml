@@ -48,8 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          mkdir -p "$RUNNER_TEMP/loop"
-          git archive FETCH_HEAD scripts/ci | tar -x -C "$RUNNER_TEMP/loop"
+          # From inside the folder: tar on Windows takes "D:" for the name of another computer.
+          mkdir -p "$RUNNER_TEMP/loop" && git archive --output="$RUNNER_TEMP/loop/ci.tar" FETCH_HEAD scripts/ci
+          (cd "$RUNNER_TEMP/loop" && tar -xf ci.tar)
           echo "LOOP=$RUNNER_TEMP/loop/scripts/ci/crate-loop.mjs" >> "$GITHUB_ENV"
       - name: Install the Rust toolchain rust-toolchain.toml pins
         run: |
