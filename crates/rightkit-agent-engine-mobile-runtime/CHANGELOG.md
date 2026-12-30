@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed: builds with `rightkit-agent-engine-protocol` 0.5.2, whose `ToolCall` has `extra_content`.
+
 ## 0.4.0
 
 - Breaking: needs `rightkit-agent-coding-tools` 0.4 and `rightkit-agent-engine-core` 0.5, whose types this API shows.

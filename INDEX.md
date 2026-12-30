@@ -38,7 +38,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | ok | agent-cli | Agent engine command-line argument model |
 | `rightkit-agent-engine-core` | crates.io | 0.5.1 | 0.5.0 | not yet published | agent-engine | Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents |
 | `rightkit-agent-engine-history` | crates.io | 0.1.8 | 0.1.7 | not yet published | agent-history | Agent engine conversation history store helpers |
-| `rightkit-agent-engine-mobile-runtime` | crates.io | 0.4.0 | 0.4.0 | ok | agent-mobile-runtime | Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile |
+| `rightkit-agent-engine-mobile-runtime` | crates.io | 0.4.1 | 0.4.0 | not yet published | agent-mobile-runtime | Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile |
 | `rightkit-agent-engine-protocol` | crates.io | 0.5.2 | 0.5.1 | not yet published | agent-protocol | Agent engine protocol: events, envelopes, tool calls, trust wrapping and settlement types shared by agent hosts |
 | `rightkit-agent-engine-runtime-middleware` | crates.io | 0.1.9 | 0.1.8 | not yet published | agent-runtime-middleware | Agent engine runtime middleware: request and turn interception hooks |
 | `rightkit-agent-engine-runtime-resources` | crates.io | 0.1.5 | 0.1.5 | ok | agent-runtime-resources | Agent engine runtime resources: resource discovery and limits for agent turns |

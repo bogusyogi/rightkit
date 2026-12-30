@@ -870,6 +870,7 @@ impl ResponsesClient {
                         continue;
                     };
                     tool_calls.push(ToolCall {
+                        extra_content: None,
                         id: id.to_owned(),
                         name: name.to_owned(),
                         arguments_json: item["arguments"].as_str().unwrap_or("{}").to_owned(),
@@ -1303,6 +1304,7 @@ mod tests {
                 content: String::new(),
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
+                    extra_content: None,
                     id: "call-1".into(),
                     name: "read_file".into(),
                     arguments_json: r#"{"path":"main.rs"}"#.into(),
@@ -1388,6 +1390,7 @@ mod tests {
                 content: String::new(),
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
+                    extra_content: None,
                     id: "call-1".into(),
                     name: "read_file".into(),
                     arguments_json: r#"{"path":"a.txt"}"#.into(),
