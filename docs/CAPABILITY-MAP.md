@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 375 (56 with fingerprints, 319 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -98,12 +98,7 @@ Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners 
 | cloud-sync-engine | `rightkit-sync-core` | none | declaration-only | 0 | rightkit-sync-core: published 0.1.0 (crates.io) |
 | cloudflare-worker-bundles | `@rightkit/cloudflare-workers` | none | declaration-only | 0 | @rightkit/cloudflare-workers: published 0.1.0 (npm) |
 | cloudflare-worker-setup | `rightkit-cloudflare-setup` | none | declaration-only | 0 | rightkit-cloudflare-setup: published 0.1.2 (crates.io) |
-| code-audit-commands | `rightkit-code-audit-commands` | none | declaration-only | 0 | rightkit-code-audit-commands: published 0.4.1 (crates.io) |
-| code-audit-engine | `rightkit-code-audit-engine` | none | declaration-only | 0 | rightkit-code-audit-engine: published 0.2.4 (crates.io) |
 | code-audit-provider-sdk | `rightkit-code-audit-provider-sdk` | none | declaration-only | 0 | rightkit-code-audit-provider-sdk: published 0.1.3 (crates.io) |
-| code-audit-providers-security | `rightkit-code-audit-providers-security` | none | declaration-only | 0 | rightkit-code-audit-providers-security: published 0.1.0 (crates.io) |
-| code-audit-qualification | `rightkit-code-audit-qualification` | none | declaration-only | 0 | rightkit-code-audit-qualification: published 0.2.0 (crates.io) |
-| code-audit-review-runtime | `rightkit-code-audit-review-runtime` | none | declaration-only | 0 | rightkit-code-audit-review-runtime: published 0.1.0 (crates.io) |
 | color-contrast | `rightkit-contrast` | none | declaration-only | 0 | rightkit-contrast: published 0.1.1 (crates.io) |
 | command-launcher | `rightkit-launcher` | none | declaration-only | 0 | rightkit-launcher: published 0.2.6 (crates.io) |
 | composition-model | `rightkit-compose` | none | declaration-only | 0 | rightkit-compose: published 0.2.5 (crates.io) |
@@ -171,8 +166,6 @@ Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners 
 | engine-host | `rightkit-engine-host` | none | declaration-only | 0 | rightkit-engine-host: published 0.2.3 (crates.io) |
 | env | `rightkit-env` | none | declaration-only | 0 | rightkit-env: published 0.1.0 (crates.io) |
 | evidence | `rightkit-evidence` | none | declaration-only | 0 | rightkit-evidence: published 0.1.1 (crates.io) |
-| evidence-application | `rightkit-evidence-application` | none | declaration-only | 0 | rightkit-evidence-application: published 0.4.1 (crates.io) |
-| evidence-commands | `rightkit-evidence-commands` | none | declaration-only | 0 | rightkit-evidence-commands: published 0.4.1 (crates.io) |
 | evidence-contracts | `rightkit-evidence-contracts` | none | declaration-only | 0 | rightkit-evidence-contracts: published 0.1.1 (crates.io) |
 | evidence-decisions | `rightkit-evidence-decisions` | none | declaration-only | 0 | rightkit-evidence-decisions: published 0.1.3 (crates.io) |
 | evidence-effects | `rightkit-evidence-effects` | none | declaration-only | 0 | rightkit-evidence-effects: published 0.1.6 (crates.io) |

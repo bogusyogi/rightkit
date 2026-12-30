@@ -1,8 +1,7 @@
 {
   "schema": "gate-ratchet/1",
   "p7_includes": {
-    "crates/rightkit-bot-messaging/src/telegram_poll.rs": 4,
-    "crates/rightkit-code-audit-engine/src/native_providers/architecture/structure.rs": 2
+    "crates/rightkit-bot-messaging/src/telegram_poll.rs": 4
   },
   "p8_test_binaries": {
     "crates/rightkit-adapt": 5,
@@ -51,7 +50,6 @@
     "crates/rightkit-agent-server": 212401,
     "crates/rightkit-browser": 21108,
     "crates/rightkit-child-process": 22718,
-    "crates/rightkit-code-audit-engine": 145697,
     "crates/rightkit-device-link-core": 20148,
     "crates/rightkit-dictation-inference": 21714,
     "crates/rightkit-dictation-pill": 20347,
