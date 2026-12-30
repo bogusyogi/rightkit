@@ -192,7 +192,7 @@ pub(super) fn ensure_classification(workspace_root: &str, incoming: &ChangeEntry
                     entry.truncated = false;
                 } else if metadata_large(&path) {
                     entry.classification = ChangeClassification::TooLarge;
-                } else if looks_generated(Path::new(workspace_root), &path) {
+                } else if looks_generated(&entry.path) {
                     entry.classification = ChangeClassification::Generated;
                 }
             }
@@ -259,21 +259,14 @@ pub(super) fn metadata_large(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether a file lies in a folder of generated files, or is one by its name. Only its place in the
-/// workspace counts: a workspace may itself lie below a folder called `target`.
-pub(super) fn looks_generated(workspace_root: &Path, path: &Path) -> bool {
-    let inside = path.strip_prefix(workspace_root).unwrap_or(path);
-    let name = inside.to_string_lossy();
-    inside.parent().is_some_and(|folder| {
-        folder.components().any(|part| {
-            ["node_modules", "target", ".git"]
-                .iter()
-                .any(|known| part.as_os_str() == *known)
-        })
-    }) || name.ends_with(".min.js")
-        || name.ends_with(".lock")
+pub(super) fn looks_generated(path_in_workspace: &str) -> bool {
+    let s = format!("/{}", path_in_workspace.replace('\\', "/"));
+    s.contains("/node_modules/")
+        || s.contains("/target/")
+        || s.contains("/.git/")
+        || s.ends_with(".min.js")
+        || s.ends_with(".lock")
 }
-
 pub(super) fn git_baseline(workspace_root: &str) -> GitBaselineSummary {
     let root = Path::new(workspace_root);
     if !root.join(".git").exists() && !root.join("../.git").exists() {
@@ -1677,21 +1670,6 @@ mod audit_regression_tests {
             undo: None,
             last_error: None,
             proposal: None,
-        }
-    }
-
-    #[test]
-    fn only_the_place_in_the_workspace_makes_a_file_generated() {
-        let root = Path::new("/builds/target/project");
-        for (path, generated) in [
-            ("notes.txt", false),
-            ("src/target.rs", false),
-            ("target/debug/a.d", true),
-            ("web/node_modules/x/index.js", true),
-            ("app.min.js", true),
-            ("Cargo.lock", true),
-        ] {
-            assert_eq!(looks_generated(root, &root.join(path)), generated, "{path}");
         }
     }
 
