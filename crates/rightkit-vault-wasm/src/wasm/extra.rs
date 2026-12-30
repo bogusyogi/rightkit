@@ -67,8 +67,8 @@ impl SignInMachine {
         client_id: &str,
         redirect_uri: &str,
     ) -> Result<JsString, JsError> {
-        let r = crate::provider::provider_begin(provider, client_id, redirect_uri)
-            .map_err(thrown)?;
+        let r =
+            crate::provider::provider_begin(provider, client_id, redirect_uri).map_err(thrown)?;
         Ok(text(Zeroizing::new(
             serde_json::json!({ "url": r.url, "tabKey": r.tab_key.as_str(), "sealed": r.sealed })
                 .to_string(),

@@ -295,7 +295,10 @@ mod tests {
         assert_eq!(code(machine.verify(output(7), LATE)), Some(Code::Expired));
         begun(&mut machine, &persisted)?;
         machine.register("cred", output(7), NOW)?;
-        assert_eq!(code(machine.verify(output(8), NOW)), Some(Code::Unsupported));
+        assert_eq!(
+            code(machine.verify(output(8), NOW)),
+            Some(Code::Unsupported)
+        );
         assert_eq!(machine.remaining_ms(NOW), 0);
         begun(&mut machine, &persisted)?;
         machine.register("cred", output(7), NOW)?;

@@ -116,11 +116,7 @@ impl MemServer {
     /// Empties every put a later operation names as a parent, as log compaction does.
     fn compact(&self) {
         let mut log = held(&self.0);
-        let named: Vec<String> = log
-            .ops
-            .iter()
-            .flat_map(|s| s.op.parents.clone())
-            .collect();
+        let named: Vec<String> = log.ops.iter().flat_map(|s| s.op.parents.clone()).collect();
         for stored in &mut log.ops {
             if named.contains(&stored.op.revision) {
                 stored.op.ciphertext.clear();

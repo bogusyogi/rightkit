@@ -1321,8 +1321,8 @@ impl Vault {
             kdf: pending.kdf,
             salt: &pending.salt,
         };
-        let root = unwrap_key(next.opening(), &aad, &pending.root_key)
-            .map_err(|_| Error::UnlockFailed)?;
+        let root =
+            unwrap_key(next.opening(), &aad, &pending.root_key).map_err(|_| Error::UnlockFailed)?;
         self.unlock_with_root(root)
     }
 
@@ -1511,9 +1511,7 @@ impl Vault {
         })
         .map_err(|_| Error::Format("vault file"))?;
         let previous = self.file.clone();
-        self.file
-            .extra
-            .insert(PENDING_PASSWORD.to_string(), record);
+        self.file.extra.insert(PENDING_PASSWORD.to_string(), record);
         if let Err(e) = self.persist() {
             self.file = previous;
             return Err(e);
@@ -1556,8 +1554,8 @@ impl Vault {
             self.write_password(pending.root_key, pending.salt, pending.kdf, None)?;
             return Ok(Some(true));
         }
-        let still_in_flight = challenge_expires_at
-            <= pending.expires_at.saturating_add(WORKER_CHALLENGE_SECONDS);
+        let still_in_flight =
+            challenge_expires_at <= pending.expires_at.saturating_add(WORKER_CHALLENGE_SECONDS);
         if still_in_flight && worker_salt.eq_ignore_ascii_case(&self.file.salt) {
             return Ok(None);
         }
@@ -2513,14 +2511,14 @@ impl Vault {
                 let stub = is_missing_stub(known);
                 let same = stub
                     || known.parents == envelope.parents
-                    && known.epoch == envelope.epoch
-                    && known.tombstone == envelope.tombstone
-                    && known.collection == envelope.collection
-                    && known.updated_at == envelope.updated_at
-                    && known.purge_after == envelope.purge_after
-                    && (known.key.is_none()
-                        || known.body.is_none()
-                        || (known.key == envelope.key && known.body == envelope.body));
+                        && known.epoch == envelope.epoch
+                        && known.tombstone == envelope.tombstone
+                        && known.collection == envelope.collection
+                        && known.updated_at == envelope.updated_at
+                        && known.purge_after == envelope.purge_after
+                        && (known.key.is_none()
+                            || known.body.is_none()
+                            || (known.key == envelope.key && known.body == envelope.body));
                 return if same {
                     Ok(ImportReport {
                         item: envelope.item.clone(),

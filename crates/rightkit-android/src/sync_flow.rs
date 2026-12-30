@@ -179,7 +179,8 @@ fn pair(
                     match (open, refused.as_object_mut()) {
                         (Some(open), Some(map)) => {
                             let open = drawn(open);
-                            for (from, to) in [("screen", "open_screen"), ("code", "pairing_code")] {
+                            for (from, to) in [("screen", "open_screen"), ("code", "pairing_code")]
+                            {
                                 if let Some(field) = open.get(from) {
                                     map.insert(to.to_string(), field.clone());
                                 }
@@ -224,8 +225,8 @@ pub fn sign_in_with(
 ) -> Result<Value, Failure> {
     let request: Value = parsed(request_json)?;
     if request.get("op").is_some() {
-        let request = serde_json::from_value(request)
-            .map_err(|_| Failure::malformed("pairing request"))?;
+        let request =
+            serde_json::from_value(request).map_err(|_| Failure::malformed("pairing request"))?;
         return pair(http, vault_path, request, account_password);
     }
     let req: SignInRequest =
@@ -325,14 +326,8 @@ pub fn recover_with(
                 vault: vault_path,
                 state: &state,
             };
-            let enrolled = signin::recover(
-                http,
-                &account,
-                &ticket,
-                recovery_code,
-                new_password,
-                &files,
-            )?;
+            let enrolled =
+                signin::recover(http, &account, &ticket, recovery_code, new_password, &files)?;
             Ok(enrolled_json(&enrolled))
         }
     }

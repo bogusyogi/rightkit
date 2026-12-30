@@ -171,8 +171,12 @@ fn keeping_handle(
     });
     let keep = Keep::default();
     let handle = keep.0.clone();
-    let vault = VaultCommands::new(vault_file, KdfParams::minimum(), Box::new(device.key.clone()))
-        .with_agent(host.hook(Arc::new(keep)));
+    let vault = VaultCommands::new(
+        vault_file,
+        KdfParams::minimum(),
+        Box::new(device.key.clone()),
+    )
+    .with_agent(host.hook(Arc::new(keep)));
     device.commands = host.commands(Arc::new(vault));
     device.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
     Ok((device, handle))
@@ -184,7 +188,9 @@ fn as_after_biometrics(handle: &Mutex<Option<VaultHandle>>) -> R {
     handle
         .access()
         .with(|v| {
-            let root = v.export_root_key().map_err(|e| JobError::new("vault", e.to_string()))?;
+            let root = v
+                .export_root_key()
+                .map_err(|e| JobError::new("vault", e.to_string()))?;
             v.lock();
             v.unlock_with_root_key(root)
                 .map_err(|e| JobError::new("vault", e.to_string()))

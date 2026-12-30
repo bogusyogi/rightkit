@@ -502,8 +502,8 @@ impl Joiner {
         if self.offer.is_some() {
             return Err(Failure::malformed("offer already received"));
         }
-        let wire: PairOfferInput = serde_json::from_str(offer_json?)
-            .map_err(|_| Failure::malformed("offer json"))?;
+        let wire: PairOfferInput =
+            serde_json::from_str(offer_json?).map_err(|_| Failure::malformed("offer json"))?;
         let offer = PairingOffer {
             approver: DeviceId::parse(&wire.approver)
                 .map_err(|_| Failure::malformed("approver id"))?,
@@ -582,8 +582,8 @@ impl Joiner {
         if self.countersigned.is_some() {
             return Err(Failure::malformed("draft already countersigned"));
         }
-        let draft_val: Value = serde_json::from_str(draft_json?)
-            .map_err(|_| Failure::malformed("draft json"))?;
+        let draft_val: Value =
+            serde_json::from_str(draft_json?).map_err(|_| Failure::malformed("draft json"))?;
         let draft = parse_roster_entry(draft_val)?;
         let signature = self
             .session
@@ -957,8 +957,8 @@ impl PhoneJoin {
         }
         let stepped = self.advance(http, typed);
         if let Err(failure) = &stepped {
-            self.over = self.unsent
-                || !matches!(failure.code, "verification_required" | "unreachable");
+            self.over =
+                self.unsent || !matches!(failure.code, "verification_required" | "unreachable");
         }
         stepped
     }

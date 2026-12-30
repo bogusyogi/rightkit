@@ -621,8 +621,9 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     };
     recovered_sync.first_sync(&mut recovered.core, &watched, at)?;
     let body = published.take().ok_or("no header was published")?;
-    let header = rightkit_vault_sync::header::Header::from_value(body.get("header").ok_or("no header")?)
-        .ok_or("not a header")?;
+    let header =
+        rightkit_vault_sync::header::Header::from_value(body.get("header").ok_or("no header")?)
+            .ok_or("not a header")?;
     rightkit_password_vault::Vault::open_from_bytes(&header.to_file())?.unlock(new_master)?;
 
     // A7: /login/bind uses recovery_session (never recovery_ticket) and still works after Worker recovery
@@ -728,8 +729,7 @@ fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten() -> Outco
     assert!(!made.core.recovery_passkey_enabled()?);
     assert!(made.core.recovery_passkey_begin(None).is_err());
     let salt = rightkit_vault_wasm::recovery_prf_salt_hex(made.core.account());
-    let options: Value =
-        serde_json::from_str(&made.core.recovery_passkey_begin(Some(&address))?)?;
+    let options: Value = serde_json::from_str(&made.core.recovery_passkey_begin(Some(&address))?)?;
     assert_eq!(
         options.get("prfSalt").and_then(Value::as_str),
         Some(salt.as_str())

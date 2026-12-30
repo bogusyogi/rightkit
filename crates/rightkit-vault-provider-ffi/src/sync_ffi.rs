@@ -137,9 +137,7 @@ unsafe fn sync_text<'a>(pointer: *const c_char) -> Result<&'a str, Failure> {
 /// # Safety
 ///
 /// `handle` is null or a live pointer returned by `rkvp_pair_join_begin`, used exclusively by this call.
-unsafe fn pairing_mut<'a>(
-    handle: *mut RkvpPairingSession,
-) -> Result<&'a mut Joiner, Failure> {
+unsafe fn pairing_mut<'a>(handle: *mut RkvpPairingSession) -> Result<&'a mut Joiner, Failure> {
     if handle.is_null() {
         return Err(Failure::malformed("pairing session"));
     }
@@ -187,7 +185,6 @@ unsafe fn sync_mut<'a>(handle: *mut RkvpSyncSession) -> Result<&'a mut SyncState
     // SAFETY: not null; allocated by `Box::into_raw(Box<SyncState>)` and exclusively borrowed here.
     Ok(unsafe { &mut *handle.cast::<SyncState>() })
 }
-
 
 // ---- Pairing (New Device Join) -------------------------------------------------------------------
 // The logic is `rightkit_vault_provider::pairing::Joiner`; these read the arguments and publish the reply.

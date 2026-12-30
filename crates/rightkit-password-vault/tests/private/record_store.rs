@@ -230,12 +230,8 @@ fn hot_rollback_journal_refuses_read_only_opens_and_recovers_only_via_owner() ->
     let live = f.path("live.vault");
     let crashed = f.path("crashed.vault");
     let crashed_journal = rollback_journal_path(&crashed);
-    let mut vault = Vault::create_record_store(
-        &live,
-        "synthetic fixture",
-        "Personal",
-        KdfParams::minimum(),
-    )?;
+    let mut vault =
+        Vault::create_record_store(&live, "synthetic fixture", "Personal", KdfParams::minimum())?;
     let collection = vault.collections()?.remove(0).id;
     let saved = vault.save(draft(&collection, None, "committed before crash"), 1)?;
     let committed_bytes = vault.to_bytes()?;
@@ -361,8 +357,7 @@ fn hot_rollback_journal_refuses_read_only_opens_and_recovers_only_via_owner() ->
 
 // rk-test: contract
 #[test]
-fn concurrent_owner_write_with_active_rollback_journal_does_not_fail_readonly_open(
-) -> Result<()> {
+fn concurrent_owner_write_with_active_rollback_journal_does_not_fail_readonly_open() -> Result<()> {
     let f = Fixture::create()?;
     let db = f.path("active-write.vault");
     let mut vault =

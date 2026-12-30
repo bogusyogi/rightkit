@@ -666,8 +666,7 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
             })?;
     }
     // An earlier unconfirmed change is settled first, so this one does not overwrite the only record of it.
-    with_vault(&handle, |v| Ok(super::settle_before_change(host, v)))
-        .map_err(Fail::into_job)??;
+    with_vault(&handle, |v| Ok(super::settle_before_change(host, v))).map_err(Fail::into_job)??;
     let pending = with_vault(&handle, |v| Ok(v.prepare_password_reset(&new_password)?))
         .map_err(Fail::into_job)?;
     let (_, server) = super::connect_server(host, &facts.account)?
@@ -686,8 +685,8 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         .map_err(|_| refused())?
         .ok_or_else(refused)?;
     let keys = super::device_keys(&host.store).map_err(|m| refuse("key_store", m))?;
-    let challenge = crate::worker_auth::RecoveryChallenge::parse(&challenge)
-        .map_err(super::sync_refusal)?;
+    let challenge =
+        crate::worker_auth::RecoveryChallenge::parse(&challenge).map_err(super::sync_refusal)?;
     let body = challenge
         .rotate_body(
             &ticket,

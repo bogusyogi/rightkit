@@ -2194,10 +2194,10 @@ impl Actor {
         self.settle_password();
         // Rotating from a stale header would undo a password changed elsewhere.
         self.sync_header();
-        if with_vault(&self.handle, |v| Ok(v.password_change_pending()))
-            .map_err(Fail::into_job)?
-        {
-            return Err(change_unsettled("remove the device once sync has finished it"));
+        if with_vault(&self.handle, |v| Ok(v.password_change_pending())).map_err(Fail::into_job)? {
+            return Err(change_unsettled(
+                "remove the device once sync has finished it",
+            ));
         }
         // Rotating the root key needs the password's keys, which a device unlock does not leave behind.
         let typed = params.get("password").and_then(Value::as_str);
@@ -2232,10 +2232,7 @@ impl Actor {
         // The sign-in device is made from the root the removed device holds. It ends before any new key is wrapped;
         // the pass below enrolls one made from the new root.
         for sign_in in sign_ins {
-            self.mirror
-                .client
-                .revoke(&sign_in)
-                .map_err(sync_refusal)?;
+            self.mirror.client.revoke(&sign_in).map_err(sync_refusal)?;
         }
         let rotated = match self.mirror.rotations(&mut self.handle) {
             Ok(count) => count,

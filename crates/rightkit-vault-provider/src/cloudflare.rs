@@ -154,7 +154,9 @@ mod tests {
             "https://dash.cloudflare.com/oauth2/auth?response_type=code&client_id=made-up-client&"
         ));
         assert!(url.contains("redirect_uri=ward%3A%2F%2Fcloudflare&"));
-        assert!(url.contains("scope=account-settings.read%20memberships.read%20workers-scripts.read&"));
+        assert!(
+            url.contains("scope=account-settings.read%20memberships.read%20workers-scripts.read&")
+        );
         assert!(!url.contains("write"));
         assert!(!url.contains("offline_access"));
         let challenge = code_challenge(&record.pending_verifier);
@@ -191,9 +193,18 @@ mod tests {
             (format!("{REDIRECT}?code=x"), mismatch),
             (format!("other://cloudflare?code=x&state={state}"), mismatch),
             (format!("ward://elsewhere?code=x&state={state}"), mismatch),
-            (format!("ward://cloudflare.example?code=x&state={state}"), mismatch),
-            (format!("{REDIRECT}?error=access_denied&state={state}"), declined),
-            (format!("{REDIRECT}?code=x&error=access_denied&state={state}"), declined),
+            (
+                format!("ward://cloudflare.example?code=x&state={state}"),
+                mismatch,
+            ),
+            (
+                format!("{REDIRECT}?error=access_denied&state={state}"),
+                declined,
+            ),
+            (
+                format!("{REDIRECT}?code=x&error=access_denied&state={state}"),
+                declined,
+            ),
             (format!("{REDIRECT}?state={state}"), declined),
             (format!("{REDIRECT}?code=&state={state}"), declined),
         ] {
