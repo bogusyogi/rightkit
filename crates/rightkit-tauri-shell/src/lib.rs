@@ -473,6 +473,7 @@ pub struct ShellBuilder {
     webview_data_directory: Option<PathBuf>,
     show_on_ready: Option<bool>,
     state_dir: Option<PathBuf>,
+    window_state_skipped: Vec<String>,
     schemes: Vec<String>,
     menu: Option<MenuSpec>,
     tray: Option<TraySpec>,
@@ -553,6 +554,7 @@ impl Shell {
             webview_data_directory: None,
             show_on_ready: None,
             state_dir: None,
+            window_state_skipped: Vec::new(),
             schemes: Vec::new(),
             menu: None,
             tray: None,
@@ -860,6 +862,13 @@ impl ShellBuilder {
     /// Directory for window-state.json (default: `<app data dir>/shell`).
     pub fn state_dir(mut self, dir: PathBuf) -> Self {
         self.state_dir = Some(dir);
+        self
+    }
+    /// Never save or restore the size and place of a window whose label starts with `prefix`. Name here the prefix of
+    /// sign-in popups: their labels are numbered afresh in each run, and restoring one while its webview is still
+    /// building it can stop the app answering on Windows.
+    pub fn window_state_skip(mut self, prefix: impl Into<String>) -> Self {
+        self.window_state_skipped.push(prefix.into());
         self
     }
     /// Serve in-memory preview documents over `<scheme>://localhost/<token>` (see [`preview`]).
@@ -1817,7 +1826,10 @@ fn setup(
         activation: lifecycle::ActivationTracker::starting(cfg.start_accessory),
         show_policy,
         quit: Arc::new(quit::QuitGate::new(cfg.quit_drain)),
-        windows: Arc::new(window_state::WindowStateStore::new(state_dir)),
+        windows: Arc::new(
+            window_state::WindowStateStore::new(state_dir)
+                .skipping(cfg.window_state_skipped.clone()),
+        ),
         deep: Default::default(),
         schemes: cfg.schemes.clone(),
         frontend_ready: AtomicBool::new(false),

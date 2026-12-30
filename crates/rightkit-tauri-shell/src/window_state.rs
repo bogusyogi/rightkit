@@ -375,6 +375,8 @@ pub struct WindowStateStore {
     io: Mutex<()>,
     /// Labels whose geometry is a passing one (mini mode) and is not saved.
     held: Mutex<HashSet<String>>,
+    /// Label prefixes of windows whose geometry is never saved or restored.
+    skipped: Vec<String>,
     /// The debounced save pending per label: one waiting thread per label, restarted by each event.
     debounce: Mutex<HashMap<String, Debounce>>,
 }
@@ -393,11 +395,31 @@ impl WindowStateStore {
             io: Mutex::new(()),
             held: Mutex::default(),
             debounce: Mutex::new(HashMap::new()),
+            skipped: Vec::new(),
         }
     }
     fn io_lock(&self) -> std::sync::MutexGuard<'_, ()> {
         self.io.lock().unwrap_or_else(|e| e.into_inner())
     }
+    /// Never save or restore a window whose label starts with one of `prefixes`: windows numbered afresh in each run,
+    /// sign-in popups above all, where a saved place belongs to some other window. Entries already saved for them are
+    /// not read and leave the file at the next save.
+    pub fn skipping(mut self, prefixes: Vec<String>) -> Self {
+        self.skipped = prefixes;
+        self
+    }
+
+    fn skips(&self, label: &str) -> bool {
+        self.skipped.iter().any(|prefix| label.starts_with(prefix))
+    }
+
+    /// The saved store as a save changes it: without the windows that are skipped.
+    fn store_to_change(&self) -> Result<PersistedStore, String> {
+        let mut store = load_store_to_change(&self.dir)?;
+        store.states.retain(|label, _| !self.skips(label));
+        Ok(store)
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -427,6 +449,9 @@ impl WindowStateStore {
     /// The state saved for `label`, if any. Reads the file; applies nothing to any window.
     pub fn saved(&self, label: &str) -> Option<WindowState> {
         let _io = self.io_lock();
+        if self.skips(label) {
+            return None;
+        }
         load_store(&self.dir).ok()?.states.remove(label)
     }
 
@@ -506,8 +531,11 @@ impl WindowStateStore {
     /// Record `state` for `label` without touching a window (a host that tracks its own geometry,
     /// or a test).
     pub fn save_state(&self, label: &str, state: WindowState) -> Result<(), String> {
+        if self.skips(label) {
+            return Ok(());
+        }
         let _io = self.io_lock();
-        let mut store = load_store_to_change(&self.dir)?;
+        let mut store = self.store_to_change()?;
         store.states.insert(label.to_owned(), state);
         save_store(&self.dir, &store)
     }
@@ -694,10 +722,13 @@ impl WindowStateStore {
         geometry: Option<(f64, f64, f64, f64)>,
     ) -> Result<(), String> {
         let _io = self.io_lock();
-        if self.generation(label).load(Ordering::SeqCst) != token || self.held().contains(label) {
+        if self.generation(label).load(Ordering::SeqCst) != token
+            || self.held().contains(label)
+            || self.skips(label)
+        {
             return Ok(());
         }
-        let mut store = load_store_to_change(&self.dir)?;
+        let mut store = self.store_to_change()?;
         let state = next_state(
             store.states.get(label),
             monitor,
@@ -864,6 +895,33 @@ fn apply_visibility<T: RestoreTarget>(
 #[cfg(test)]
 mod publication_order_tests {
     use super::*;
+
+    // rk-test: pure
+    #[test]
+    fn a_skipped_window_is_neither_read_nor_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = saved(false);
+        let before = WindowStateStore::new(dir.path().to_owned());
+        before.save_state("main", state.clone()).unwrap();
+        before.save_state("popup-0", state.clone()).unwrap();
+
+        let store = WindowStateStore::new(dir.path().to_owned()).skipping(vec!["popup-".into()]);
+        assert!(store.saved("popup-0").is_none());
+        assert!(store.saved("main").is_some());
+        store.save_state("popup-1", state.clone()).unwrap();
+        store.save_state("main", state).unwrap();
+
+        let file = WindowStateStore::new(dir.path().to_owned());
+        assert!(
+            file.saved("popup-0").is_none(),
+            "the earlier entry left the file"
+        );
+        assert!(
+            file.saved("popup-1").is_none(),
+            "a skipped window is not saved"
+        );
+        assert!(file.saved("main").is_some());
+    }
 
     // rk-test: pure
     #[test]

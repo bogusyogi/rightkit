@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.3
+
+- Additive: `ShellBuilder::window_state_skip(prefix)` keeps the window state module away from windows whose label starts with `prefix`: nothing is restored or saved for them, and entries already in `window-state.json` leave the file at the next save. Name the sign-in popup prefix: popup labels are numbered afresh in each run, so a saved place belongs to an unrelated popup, and restoring it while the webview was still building that popup is the suspected cause of a Windows hang in Stream. 0.10.2 is taken by another open change and is not part of this version.
+
 ## 0.10.1
 
 - Requires `rightkit-pdf` 0.5.0.
