@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::inbound::{InboundSession, LegacySenders, Receipt, Receipts, Sessions, claim};
 use crate::manifest_store::{Kept, ListClaim, ListRefusal, ManifestStore};
-use crate::proto::{reserve_unique, sanitize_relative};
+use crate::proto::{random_hex, reserve_unique, sanitize_relative, target_path};
 use crate::transport::{
     FILES_MAX, ManifestEntry, NameProblem, SMALL_MAX, SmallOf, split_name, strict_relative,
 };
@@ -393,22 +393,27 @@ pub fn begin<H: FileHost>(
             return Ok(Begun::AlreadyCommitted);
         }
     };
-    let final_path = reserve_unique(&dir, &parts).map_err(|e| BeginRefusal::Save(e.to_string()))?;
+    // The name itself is taken only once the file is whole.
+    let wanted = target_path(&dir, &parts).map_err(|e| BeginRefusal::Save(e.to_string()))?;
+    let staging = wanted.with_file_name(format!(".{}.part", random_hex(8)));
     let writer = rightkit_fs::AtomicWriter::create_with(
-        &final_path,
+        &staging,
         rightkit_fs::AtomicWriteOptions {
             privacy: rightkit_fs::Privacy::OwnerOnlyUnixInheritWindows,
             ..rightkit_fs::AtomicOptions::default().into()
         },
     )
     .map_err(|e| {
-        host.discard(&final_path);
+        host.discard(&staging);
         BeginRefusal::Save(e.to_string())
     })?;
     Ok(Begun::Sink(Box::new(FileSink {
         host,
         writer: Some(writer),
-        final_path,
+        dir,
+        parts: parts.clone(),
+        staging,
+        final_path: wanted,
         transfer_id,
         device_id: device_id.to_string(),
         batch: batch.to_string(),
@@ -426,6 +431,10 @@ pub fn begin<H: FileHost>(
 pub struct FileSink<H: FileHost> {
     host: Arc<H>,
     writer: Option<rightkit_fs::AtomicWriter>,
+    dir: PathBuf,
+    parts: Vec<String>,
+    staging: PathBuf,
+    /// Where the file goes; the name may change at commit if it is taken.
     final_path: PathBuf,
     transfer_id: String,
     device_id: String,
@@ -481,22 +490,24 @@ impl<H: FileHost> FileSink<H> {
 
     pub fn abort(mut self) {
         drop(self.writer.take());
-        self.host.discard(&self.final_path);
         self.host.sessions(|s| s.remove(&self.batch));
         self.host.stopped(&self.transfer_id);
     }
 
     /// Commit the file. `false`: stored, but its receipt could not be written.
-    pub fn finish(mut self) -> Result<bool, SinkRefusal> {
+    pub fn finish(self) -> Result<bool, SinkRefusal> {
+        self.finish_at().map(|(receipted, _)| receipted)
+    }
+
+    /// [`FileSink::finish`], also saying where the file went.
+    pub fn finish_at(mut self) -> Result<(bool, PathBuf), SinkRefusal> {
         self.touch();
         if self.host.cancelled(&self.batch) {
             drop(self.writer.take());
-            self.host.discard(&self.final_path);
             return Err(SinkRefusal::Cancelled);
         }
         if !self.host.paired(&self.device_id) {
             drop(self.writer.take());
-            self.host.discard(&self.final_path);
             self.host.sessions(|s| s.remove(&self.batch));
             self.host.removed(&self.transfer_id);
             return Err(SinkRefusal::NotPaired);
@@ -516,6 +527,16 @@ impl<H: FileHost> FileSink<H> {
                 Ok(())
             })
             .map_err(|e| SinkRefusal::Save(e.to_string()))?;
+        self.final_path = reserve_unique(&self.dir, &self.parts)
+            .and_then(|path| {
+                std::fs::rename(&self.staging, &path)
+                    .map(|()| path.clone())
+                    .inspect_err(|_| self.host.discard(&path))
+            })
+            .map_err(|e| {
+                self.host.discard(&self.staging);
+                SinkRefusal::Save(e.to_string())
+            })?;
         if shared {
             self.host.saved_shared(&self.device_id, self.size);
         }
@@ -556,6 +577,6 @@ impl<H: FileHost> FileSink<H> {
             self.host
                 .completed(&self.transfer_id, meta.as_ref(), &self.device_id, &all);
         }
-        Ok(receipt_ok)
+        Ok((receipt_ok, self.final_path))
     }
 }

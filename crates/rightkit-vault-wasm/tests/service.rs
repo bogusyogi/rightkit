@@ -106,6 +106,8 @@ impl Outbound for World {
         if let Some(path) = call.url.strip_prefix(CF_API_BASE) {
             let result = match path {
                 "/accounts?per_page=50" => json!([{"id": "cfaccount1"}]),
+                "/memberships?status=accepted&per_page=50" => json!([{"status": "accepted",
+                    "account": {"id": "cfaccount1"}, "roles": ["Super Administrator - All Privileges"]}]),
                 "/accounts/cfaccount1/workers/subdomain" => json!({"subdomain": "someone"}),
                 "/accounts/cfaccount1/workers/scripts" => json!([{"id": "ward-vault"}]),
                 _ => return reply(404, json!({})),
@@ -240,6 +242,7 @@ impl Harness {
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
             web_origin: "https://ward.example.com".to_owned(),
+            site_sign_in_only: false,
             providers: vec![OidcProvider::google(vec![
                 "made-up-google-client".to_owned()
             ])],

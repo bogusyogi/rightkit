@@ -65,6 +65,11 @@ pub enum BatchNote<'a> {
 
 pub trait BatchHost: Send + Sync + 'static {
     fn hello(&self) -> PeerHello;
+    /// The hello asked for again, before a batch is refused on what [`BatchHost::hello`] said:
+    /// that may be from before the peer was updated. May block.
+    fn hello_again(&self) -> PeerHello {
+        self.hello()
+    }
     /// One small item, live only.
     fn send_live(&self, stage: SmallStage, item: &[u8]) -> Result<(), SmallFailure>;
     fn send_file(
@@ -197,7 +202,13 @@ where
     if entries.is_empty() {
         return Ok(());
     }
-    let view = host.hello();
+    let mut view = host.hello();
+    if matches!(
+        gate(&view, extra),
+        Some(Gate::Older { .. } | Gate::ExtraUnsupported)
+    ) {
+        view = host.hello_again();
+    }
     match gate(&view, extra) {
         None => {}
         Some(Gate::Older { build }) => {

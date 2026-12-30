@@ -57,13 +57,12 @@
     "crates/rightkit-dictation-pill": 20347,
     "crates/rightkit-dictation-runtime": 22547,
     "crates/rightkit-dictation-tauri": 20987,
-    "crates/rightkit-disk-cleanup": 26772,
+    "crates/rightkit-disk-cleanup": 26761,
     "crates/rightkit-fs": 29664,
     "crates/rightkit-license": 20606,
     "crates/rightkit-mail-engine": 24397,
     "crates/rightkit-password-vault": 20644,
     "crates/rightkit-qa": 49793,
-    "crates/rightkit-send": 22153,
     "crates/rightkit-tauri-shell": 69671,
     "crates/rightkit-video-project": 21290
   }

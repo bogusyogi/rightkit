@@ -163,20 +163,38 @@ fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-/// Create (empty) the file `parts` names below `base`, choosing "name (1).ext",
-/// "name (2).ext", … when it exists. `create_new` makes the choice atomic and
-/// never follows a symlink, so an existing file is never overwritten.
-pub fn reserve_unique(base: &Path, parts: &[String]) -> io::Result<PathBuf> {
-    let (dirs, last) = parts
+/// The path `parts` names below `base`, with its folders made. Nothing is created at the path
+/// itself: see [`reserve_unique`].
+pub fn target_path(base: &Path, parts: &[String]) -> io::Result<PathBuf> {
+    let (last, dirs) = parts
         .split_last()
-        .map(|(last, dirs)| (dirs, last))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty file name"))?;
     let mut dir = base.to_path_buf();
     for part in dirs {
         dir.push(sanitize_component(part));
     }
     std::fs::create_dir_all(&dir)?;
-    let last = sanitize_component(last);
+    let path = dir.join(sanitize_component(last));
+    if !path.starts_with(base) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path escapes the save folder",
+        ));
+    }
+    Ok(path)
+}
+
+/// Create (empty) the file `parts` names below `base`, choosing "name (1).ext",
+/// "name (2).ext", … when it exists. `create_new` makes the choice atomic and
+/// never follows a symlink, so an existing file is never overwritten. Call it when the file is
+/// whole, to move it into place: the name must not be seen before that.
+pub fn reserve_unique(base: &Path, parts: &[String]) -> io::Result<PathBuf> {
+    let target = target_path(base, parts)?;
+    let dir = target.parent().unwrap_or(base).to_path_buf();
+    let last = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let (stem, ext) = split_extension(&last);
     for n in 0..10_000u32 {
         let candidate = if n == 0 {

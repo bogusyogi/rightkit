@@ -13171,7 +13171,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.17"
+version = "0.9.18"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -13325,8 +13325,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "iroh",
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
  "rightkit-chat-bridge",
@@ -13635,7 +13636,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",
@@ -14844,7 +14845,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
@@ -15084,7 +15085,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.15"
+version = "0.4.16"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -15872,18 +15873,33 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc 0.2.191",
- "rcgen",
  "rightkit-app-cli",
  "rightkit-child-process",
- "rightkit-credentials",
  "rightkit-device-link-core",
  "rightkit-fs",
+ "rightkit-mesh",
+ "rightkit-send-core",
  "rightkit-signal",
  "rightkit-sys",
  "rightkit-wait",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "rightkit-send-core"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "rcgen",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-fs",
  "rustls",
  "serde",
  "serde_json",
