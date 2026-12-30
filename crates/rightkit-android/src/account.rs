@@ -190,8 +190,14 @@ mod tests {
         let port = server.local_addr()?.port();
         let one_answer = std::thread::spawn(move || -> std::io::Result<usize> {
             let (mut stream, _) = server.accept()?;
-            let mut seen = [0u8; 4096];
-            let read = stream.read(&mut seen)?;
+            // The whole request, body last: a close with bytes unread can take the answer with it.
+            let (mut seen, mut read) = ([0u8; 4096], 0);
+            while !seen[..read].ends_with(b"{}") {
+                match stream.read(&mut seen[read..])? {
+                    0 => break,
+                    more => read += more,
+                }
+            }
             stream.write_all(
                 b"HTTP/1.1 302 Found\r\nlocation: /elsewhere\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
             )?;
