@@ -79,8 +79,10 @@ fn a_header_of_another_root_key_leaves_the_file_as_it_was() -> R {
     handle
         .access()
         .with(|vault| {
+            // The rotation needs the password's keys, which a published header leaves the vault without.
             vault
-                .rotate_root()
+                .confirm_password(PASSPHRASE)
+                .and_then(|()| vault.rotate_root())
                 .map(|_| ())
                 .map_err(|e| rightkit_password_vault::engine::JobError::new("error", e.to_string()))
         })

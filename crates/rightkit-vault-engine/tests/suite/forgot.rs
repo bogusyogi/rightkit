@@ -240,3 +240,60 @@ fn a_forgotten_password_is_for_a_locked_vault_only() -> R {
     assert_eq!(begin(&commands).as_deref(), Some("unlocked"));
     Ok(())
 }
+
+#[test]
+fn an_open_extension_keeps_answering_through_the_reset() -> R {
+    let server = MemServer::default();
+    let (first, second) = two_devices(&server)?;
+    let session = first.open_extension()?;
+    first.run("vault.lock", json!({}))?;
+    reset(&second)?;
+    let commands = AccountCommands::new(Arc::clone(&first.commands), site(&server));
+    sign_in(&commands)?;
+    let status = || first.popup(Some(&session), "vault.status", json!({}));
+    assert_eq!(status()?["unlocked"], true);
+    open(&commands)?;
+    assert!(unlocked(&first)?);
+    assert_eq!(status()?["unlocked"], true);
+    Ok(())
+}
+
+#[test]
+fn what_was_saved_with_sync_off_is_sent_after_the_reset() -> R {
+    let server = MemServer::default();
+    let (first, second) = two_devices(&server)?;
+    let sync_key = || -> R<Vec<u8>> {
+        let kept = first.store.get("device-keys").map_err(|e| e.to_string())?;
+        Ok(kept.ok_or("no sync key")?.expose_bytes().to_vec())
+    };
+    let before = sync_key()?;
+    let collection = first.first_collection()?;
+    first.sync_off()?;
+    first.save(None, &collection, "not sent yet")?;
+    // Sync is turned on again and held as it connects, so the window locks before anything is sent.
+    let (reached, arrived) = std::sync::mpsc::channel();
+    let (release, go_on) = std::sync::mpsc::channel::<()>();
+    let on_connect = held(&server.0).on_connect.clone();
+    *held(&on_connect) = Some(Box::new(move || {
+        let _told = reached.send(());
+        let _waited = go_on.recv_timeout(std::time::Duration::from_secs(30));
+    }));
+    first.sync_on()?;
+    arrived
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .map_err(|e| e.to_string())?;
+    first.run("vault.lock", json!({}))?;
+    release.send(()).map_err(|e| e.to_string())?;
+    reset(&second)?;
+    assert!(second.titles()?.is_empty());
+
+    let commands = AccountCommands::new(Arc::clone(&first.commands), site(&server));
+    sign_in(&commands)?;
+    open(&commands)?;
+    assert_eq!(first.places()?, [("not sent yet".to_string(), collection)]);
+    first.sync()?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["not sent yet"]);
+    assert_eq!(sync_key()?, before);
+    Ok(())
+}

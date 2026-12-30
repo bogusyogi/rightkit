@@ -56,7 +56,8 @@ fn lock_between_saving_and_serving(with_extension: bool) -> R {
     }
     let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
     let (release, released) = std::sync::mpsc::channel::<()>();
-    *held(&first.on_connect) = Some(Box::new(move || {
+    let on_connect = held(&server.0).on_connect.clone();
+    *held(&on_connect) = Some(Box::new(move || {
         let _told = entered_tx.send(());
         let _waited = released.recv_timeout(std::time::Duration::from_secs(30));
     }));
