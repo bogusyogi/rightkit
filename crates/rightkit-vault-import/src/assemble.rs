@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rightkit_password_vault::{ItemKind, ItemMeta, Origin, SecretString};
+use rightkit_password_vault::{ItemKind, ItemMeta, Origin, SecretString, AGENT_COLLECTION};
 
 use crate::error::{Error, Result};
 use crate::model::{
@@ -147,6 +147,7 @@ pub(crate) struct Collector {
     register_again: Vec<RegisterAgain>,
     flagged: Vec<Flagged>,
     notes: Vec<String>,
+    agent_records: usize,
     total_rows: usize,
 }
 
@@ -162,6 +163,7 @@ impl Collector {
             register_again: Vec::new(),
             flagged: Vec::new(),
             notes: Vec::new(),
+            agent_records: 0,
             total_rows: 0,
         }
     }
@@ -227,6 +229,11 @@ impl Collector {
 
     /// Finish one item: check the vault's bounds, reduce URLs to exact https origins, record flags and unmapped fields.
     pub fn accept(&mut self, work: Work) -> Result<()> {
+        // Exports made before 0.2.5 carry the reserved agent collection. Its items never become the owner's.
+        if work.folder.as_deref() == Some(AGENT_COLLECTION) {
+            self.agent_records += 1;
+            return self.tick(&work.source.record);
+        }
         let type_key = kind_key(work.kind);
         let source = work.source.clone();
         let title = work.title.trim().to_string();
@@ -344,6 +351,12 @@ impl Collector {
     }
 
     pub fn finish(mut self) -> ImportBatch {
+        if self.agent_records > 0 {
+            let left = self.agent_records;
+            self.note(format!(
+                "{left} of the app's own agent records are not read"
+            ));
+        }
         let duplicates_exact = self.merge_exact_duplicates();
         let mut duplicates = duplicates_exact;
         duplicates.extend(near_duplicates(&self.items));

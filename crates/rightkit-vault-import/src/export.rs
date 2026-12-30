@@ -353,13 +353,7 @@ fn batch_from_plaintext(plaintext: &[u8], limits: &Limits) -> Result<ImportBatch
     for left in root.leftover("body key ") {
         c.note(format!("{left} is not read"));
     }
-    let mut agents = 0usize;
     for (n, item) in items.iter().enumerate() {
-        // Exports made before 0.2.5 carry the reserved agent collection. Its items never become the owner's.
-        if item.get("collection").and_then(Value::as_str) == Some(AGENT_COLLECTION) {
-            agents += 1;
-            continue;
-        }
         let record = format!("item {}", n + 1);
         let Some(mut w) = Walk::new(item) else {
             c.reject(
@@ -416,11 +410,6 @@ fn batch_from_plaintext(plaintext: &[u8], limits: &Limits) -> Result<ImportBatch
         }
         work.unmapped_all(w.leftover(""));
         c.accept(work)?;
-    }
-    if agents > 0 {
-        c.note(format!(
-            "{agents} items of the app's own agent records are not read"
-        ));
     }
     Ok(c.finish())
 }
@@ -678,9 +667,21 @@ mod tests {
             item.collection = AGENT_COLLECTION.to_string();
         }
         let (sealed, _) = export_encrypted_reported(&items, PASSPHRASE, KdfParams::minimum())?;
-        let back = import_encrypted_export(&sealed, PASSPHRASE, &Limits::default())?;
-        assert!(back.items.is_empty());
-        assert_eq!(back.report.notes.len(), 1);
+        let ack = PlaintextAck::i_understand_this_writes_every_secret_unencrypted();
+        let (cxf, _) = crate::to_cxf(&items, "ward.example", ack)?;
+        for back in [
+            import_encrypted_export(&sealed, PASSPHRASE, &Limits::default())?,
+            crate::import(
+                SourceFormat::CredentialExchangeJson,
+                &cxf,
+                &Limits::default(),
+            )?,
+        ] {
+            assert!(back.items.is_empty());
+            assert!(back.report.totals_reconcile);
+            let told = |note: &String| note.contains("agent records");
+            assert_eq!(back.report.notes.iter().filter(|n| told(n)).count(), 1);
+        }
         Ok(())
     }
 
