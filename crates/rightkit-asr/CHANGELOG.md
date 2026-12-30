@@ -3,6 +3,10 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## 0.7.1
+
+- New `dml_fusion_safe` in a model's `config.json`: DirectML graph fusion stays on for a static encoder that is exported for it. On an RTX 4070 the encoder took 35 ms instead of 72 over 288 recordings, with the same word errors.
+
 ## 0.7.0
 
 - **Breaking**: `kws`, `kws_ffi` and `static_ort` moved to the new `rightkit-kws` crate and are re-exported under the same paths. Fallible `kws` calls now return `rightkit_kws::Error`; `?` into `rightkit_asr::Result` still works. Not compiled.

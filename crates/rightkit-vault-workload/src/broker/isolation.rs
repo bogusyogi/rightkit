@@ -31,6 +31,7 @@ pub(crate) fn check_parents(path: &Path, euid: u32) -> Result<(), String> {
 }
 
 /// The same for an entry that need not exist yet: its directory and all above it.
+#[cfg(target_os = "linux")] // Its callers, the program sockets and the key protection, are there only.
 pub(crate) fn check_parents_of_entry(entry: &Path, euid: u32) -> Result<(), String> {
     let dir = entry
         .parent()

@@ -1242,3 +1242,57 @@ fn l2s_client_proves_reads_the_vault_and_enrols_a_browser() -> Outcome {
     assert!(log.push(&next)?, "compaction made room");
     Ok(())
 }
+
+#[test]
+fn a_worker_refuses_the_other_apps_ticket_and_proof() -> Outcome {
+    use rightkit_vault_sync_server::{proof_transcript_in, PRANA, WARD};
+    let device = DeviceKeys::from_seeds(&[1; 32], &[2; 32])?;
+    let proof = SigningKey::from_bytes(&[5; 32]);
+    for (mine, other) in [(&WARD, &PRANA), (&PRANA, &WARD)] {
+        let mut settings = config(1 << 20);
+        settings.app = mine;
+        let mut worker = Worker::new(MemorySyncStore::default(), 1 << 20);
+        worker.service = SyncService::new(MemorySyncStore::default(), settings);
+        worker.claim(&device, Some(&proof))?;
+
+        let foreign = worker.ticket(other.access_ticket_domain, 1, ACCOUNT, ORIGIN, 600);
+        assert_eq!(worker.challenge(&foreign).status, 401, "{}", mine.id);
+
+        let challenge =
+            worker.challenge(&worker.ticket(mine.access_ticket_domain, 2, ACCOUNT, ORIGIN, 600));
+        assert_eq!(challenge.status, 200, "{}", text(&challenge));
+        for (app, status) in [(other, 401), (mine, 200)] {
+            let challenge = worker.challenge(&worker.ticket(
+                mine.access_ticket_domain,
+                if status == 401 { 3 } else { 4 },
+                ACCOUNT,
+                ORIGIN,
+                600,
+            ));
+            let nonce_hex = field(&challenge, "nonce")?;
+            let nonce: [u8; 16] = HEXLOWER
+                .decode(nonce_hex.as_bytes())?
+                .try_into()
+                .map_err(|_| "nonce length")?;
+            let expires_at = json_of(&challenge)?
+                .get("expires_at")
+                .and_then(Value::as_u64)
+                .ok_or("no expiry")?;
+            let message = proof_transcript_in(
+                app.proof_domain,
+                ACCOUNT,
+                ORIGIN,
+                "prove",
+                &nonce,
+                expires_at,
+            );
+            let body = json!({
+                "nonce": nonce_hex,
+                "signature": HEXLOWER.encode(&proof.sign(&message).to_bytes()),
+            });
+            let res = worker.post("/v2/auth/prove", None, &body);
+            assert_eq!(res.status, status, "{} {}", mine.id, text(&res));
+        }
+    }
+    Ok(())
+}

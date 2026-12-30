@@ -25,6 +25,7 @@
 )]
 
 pub mod account;
+mod app;
 mod browse;
 mod crypt;
 mod error;
@@ -49,6 +50,7 @@ mod wire;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+pub use app::{app, use_app};
 pub use error::{Code, CoreError, Result};
 pub use import::MAX_IMPORT_BYTES;
 pub use keys::{CoreKeys, Made};
@@ -61,6 +63,7 @@ pub use recovery::{
     prf_unlock_from_hex, recovery_prf_salt_hex, CfRedirect, PendingPasswordRotate, Recovery,
     RecoveryStep, RecoveryUnlock,
 };
+pub use rightkit_account_client::{AppProfile, PRANA, WARD};
 pub use roster::roster_verify;
 pub use schedule::{PassEnd, SyncSchedule, CHANGE_DELAY_MS, POLL_MS};
 pub use session::{generate_password, seconds, Core};
@@ -74,7 +77,7 @@ pub use sync::{verify_device_ownership, Call, Fetch, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
 /// `pkg.d.ts`.
-pub const ABI_VERSION: u32 = 9;
+pub const ABI_VERSION: u32 = 10;
 
 /// The vault file format a stored header must carry (`web/src/crypto/types.ts` `VAULT_FORMAT`).
 pub const VAULT_FORMAT: &str = "rightkit-password-vault/3";

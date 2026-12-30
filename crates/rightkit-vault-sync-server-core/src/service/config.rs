@@ -41,6 +41,8 @@ pub struct ServiceConfig {
     pub owner_root_sign_key: Option<[u8; 32]>,
     /// The account service's Ed25519 key; access and recovery tickets are checked against it.
     pub ticket_public_key: Option<[u8; 32]>,
+    /// Whose ticket and proof texts are accepted (`APP_PROFILE`); Ward where not set.
+    pub app: &'static rightkit_account_client::AppProfile,
 }
 
 impl ServiceConfig {
@@ -63,12 +65,19 @@ impl ServiceConfig {
             enrolment_claim_secret: None,
             owner_root_sign_key: None,
             ticket_public_key: None,
+            app: &rightkit_account_client::WARD,
         }
     }
 
     /// Build configuration from a key-value lookup (environment secrets and vars).
     /// Fails closed on any unrecognized `DEPLOYMENT_MODE`.
     pub fn from_env_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        // An unknown app must not fall back to another app's texts.
+        let app = match get("APP_PROFILE").as_deref().map(str::trim) {
+            None | Some("") => &rightkit_account_client::WARD,
+            Some(id) => rightkit_account_client::AppProfile::by_id(id)
+                .ok_or_else(|| ServerError::Encoding("unknown APP_PROFILE value".to_owned()))?,
+        };
         let jwt_secret = get("SYNC_JWT_SECRET").unwrap_or_default();
         let jwt_secret_previous = get("SYNC_JWT_SECRET_PREVIOUS").filter(|s| !s.is_empty());
         let allowed_apps: BTreeSet<String> = get("ALLOWED_APPS")
@@ -182,6 +191,7 @@ impl ServiceConfig {
                         })?,
                 ),
             },
+            app,
         })
     }
 

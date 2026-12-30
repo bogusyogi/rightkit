@@ -458,10 +458,14 @@ pub(crate) fn receive_found(
     acceptance.finish(receipt.state.as_str());
     let took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     // The sender stops waiting 15 s after its first attempt and, after a redial, 45 s in all, and
-    // is then told `unknown`. A delivery that ran that long also sends the sender a
-    // `delivered` update, so it sees the message arrived and does not send it again. A repeat
+    // is then told `unknown`. A delivery that ran that long also sends the sender an
+    // update with how it ended, so it sees what became of the message and does not send it again. A repeat
     // took the first attempt's receipt unless it ran as long as the redial wait itself.
-    let late = !repeat || took_ms >= u64::try_from(REPEAT_WAIT.as_millis()).unwrap_or(u64::MAX);
+    // An `Accepted` receipt is still being delivered: nothing is proven yet, and the hub's worker
+    // sends the final update (`hub::handle_control`).
+    let pending = control::is_accepted(&receipt.detail);
+    let late = !pending
+        && (!repeat || took_ms >= u64::try_from(REPEAT_WAIT.as_millis()).unwrap_or(u64::MAX));
     if late {
         receipts::late_delivered(store, &env.to.session, env, receipt.state, took_ms);
     }
@@ -485,10 +489,7 @@ pub(crate) fn receive_found(
             "durationMs": took_ms,
             "lateReceipt": late
                 && took_ms >= receipts::LATE_AFTER_MS
-                && matches!(
-                    receipt.state,
-                    ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Held
-                ),
+                && !matches!(receipt.state, ReceiptState::Unknown),
             "pid": std::process::id(),
             // `hub` when the hub received it (the device link, or a post a CLI process handed
             // over, `receive_posted`), `cli` when a CLI process did, with no hub to hand it to.
@@ -604,6 +605,27 @@ pub(super) fn receive_inner(
             ));
         }
     };
+    // The turn was not had within `REPEAT_WAIT`: another delivery of this id is still running in
+    // this process, so this computer has the message and the answer is `queued`, not `unknown`.
+    let running_here = turn.is_none();
+    let answer = |receipt: Receipt| {
+        if running_here
+            && receipt.state == ReceiptState::Unknown
+            && receipt.detail.contains(IN_PROGRESS_REPEAT)
+        {
+            Receipt {
+                state: ReceiptState::Queued,
+                detail: brand::branded(&format!(
+                    "{}: @product@ here has the message and is still delivering it; it is not \
+                     delivered twice, and its receipt follows as an update.",
+                    control::ACCEPTED
+                )),
+                ..receipt
+            }
+        } else {
+            receipt
+        }
+    };
     if seen_before {
         *repeat = true;
         match settled_delivery(store, &session.id, env, repeat_until) {
@@ -613,12 +635,12 @@ pub(super) fn receive_inner(
             // wrong while nothing was delivered. `deliver_once` is the at-most-once gate (it marks
             // the id in progress under one lock), so delivering here cannot reach the chat twice.
             store::Delivery::New => {}
-            seen => return repeat_receipt(env, &session.id, seen),
+            seen => return answer(repeat_receipt(env, &session.id, seen)),
         }
     }
     let delivery = trace::start(store, &env.id, "receiver.delivery");
     // A post received from another computer (or a repeat of one): never a local sender's proof.
-    let mut receipt = deliver_here_within(store, session, env, None, verdict, None);
+    let mut receipt = deliver_received(store, session, env, verdict);
     delivery.finish(receipt.state.as_str());
     // Two attempts at the same id that did not take turns (they ran in two processes, or the turn
     // wait ran out) can both look before either claimed the chat's delivery record (pulse#852):
@@ -652,5 +674,5 @@ pub(super) fn receive_inner(
     if receipt.state != ReceiptState::Refused && counted {
         store.note_received(receipt.state.as_str());
     }
-    receipt
+    answer(receipt)
 }

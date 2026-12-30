@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-sync-server-core"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
@@ -13,6 +13,8 @@ categories = ["cryptography", "authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
+# The app whose ticket and proof texts a Worker accepts.
+rightkit-account-client = { version = "0.1.1", path = "../rightkit-account-client" }
 rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 async-trait = "0.1"
 data-encoding = "2"

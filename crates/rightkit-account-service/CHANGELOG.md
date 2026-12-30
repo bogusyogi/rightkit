@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: `AccountConfig::app` and `ProvisionRequest::app` name the app served (`WARD` or `PRANA`). Tickets, password checks, the vault claim and the Cloudflare names all come from it, and one app's sessions are refused by another's service. The Worker host requires the `APP_PROFILE` setting. `VAULT_APP` is gone.
+- `/session` also returns the signed-in `email`; `Sessions::customer` returns a `Customer`.
+- The Worker host gives up on any outgoing call after 30 seconds. Both Cloudflare tokens are given back even when one fails.
+- A `level1_session` ends when the account's sign-in changes. `AccountStore::set_login` takes the login it replaces, so of two changes at once only the first is kept.
+
 ## 0.1.0
 
 - Request limits count per network (IPv6 by /64) and per IPv6 /48, with a tight limit per network and login on the email routes; a successful sign-in does not clear them.

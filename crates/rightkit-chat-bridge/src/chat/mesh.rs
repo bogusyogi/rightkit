@@ -78,6 +78,10 @@ pub fn settle_queued(params: &Value, answer: &Value, store_failed: impl FnOnce(s
         Ok(store) => store,
         Err(error) => return store_failed(error),
     };
+    // Still being delivered there: nothing is proven yet, and its worker sends the update.
+    if super::control::is_accepted(answer["detail"].as_str().unwrap_or("")) {
+        return;
+    }
     match ReceiptState::parse(answer["status"].as_str().unwrap_or("")) {
         Some(state @ (ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Held)) => {
             receipts::late_delivered(

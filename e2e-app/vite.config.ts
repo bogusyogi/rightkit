@@ -6,6 +6,8 @@ import tailwindcss from "@tailwindcss/vite";
 // output stays visible.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // The @rightkit packages are linked, each with a React of its own. Two in one page crash on the first hook.
+  resolve: { dedupe: ["react", "react-dom"] },
   clearScreen: false,
   server: {
     host: "127.0.0.1",

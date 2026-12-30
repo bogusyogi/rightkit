@@ -14,11 +14,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
 use ed25519_dalek::{Signer, SigningKey};
+use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::client::{self, account_pw_verifier};
 use rightkit_account_service::{
-    totp_code, AccountConfig, AccountRequest, AccountService, Error, HttpCall, HttpReply,
-    MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest, Provisioner, Result, CF_API_BASE,
-    CF_REVOKE_URL, CF_TOKEN_URL, CLEANUP_CRON,
+    totp_code, Account, AccountConfig, AccountRequest, AccountService, AccountStore, Browser,
+    Error, HttpCall, HttpReply, MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest,
+    Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL,
+    CLEANUP_CRON,
 };
 use rightkit_account_service::{BundleSource, CloudflareSetupProvisioner};
 use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
@@ -63,6 +65,40 @@ struct World {
     /// The next claim reaches the vault and its answer does not come back.
     lose_claim_reply: Rc<Cell<bool>>,
     jwks: Rc<RefCell<Value>>,
+    shop: Rc<Shop>,
+}
+
+const SHOP_ME: &str = "https://shop.example.com/v1/shop/auth/me";
+const WEB: &str = "https://ward.example.com";
+
+/// The store engine: the forwarded cookie to the `/me` answer.
+#[derive(Default)]
+struct Shop {
+    sessions: RefCell<BTreeMap<String, Value>>,
+    down: Cell<bool>,
+    /// The headers of every `/me` call.
+    seen: RefCell<Vec<Vec<(&'static str, String)>>>,
+}
+
+impl Shop {
+    fn sign_in(&self, token: &str, id: &str, email: &str) {
+        self.sessions.borrow_mut().insert(
+            format!("sr_cust={token}"),
+            json!({"id": id, "email": email, "emailVerified": true}),
+        );
+    }
+
+    fn me(&self, headers: Vec<(&'static str, String)>) -> Result<HttpReply> {
+        self.seen.borrow_mut().push(headers.clone());
+        if self.down.get() {
+            return reply(503, json!({}));
+        }
+        let cookie = headers.iter().find(|(name, _)| *name == "cookie");
+        match cookie.and_then(|(_, value)| self.sessions.borrow().get(value).cloned()) {
+            Some(me) => reply(200, me),
+            None => reply(401, json!({})),
+        }
+    }
 }
 
 impl Clone for World {
@@ -75,6 +111,7 @@ impl Clone for World {
             verifier: self.verifier.clone(),
             lose_claim_reply: self.lose_claim_reply.clone(),
             jwks: self.jwks.clone(),
+            shop: self.shop.clone(),
         }
     }
 }
@@ -98,6 +135,9 @@ impl Outbound for World {
         self.calls
             .borrow_mut()
             .push(format!("{} {}", call.method, call.url));
+        if call.url == SHOP_ME {
+            return self.shop.me(call.headers);
+        }
         if call.url == CF_TOKEN_URL {
             let form = form(call.body);
             let chosen = self.verifier.borrow().clone();
@@ -246,6 +286,10 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::for_app(&WARD)
+    }
+
+    fn for_app(app: &'static AppProfile) -> Self {
         let world = World::default();
         let crons = Rc::new(RefCell::new(Vec::new()));
         let provisioner = FakeProvisioner {
@@ -254,6 +298,7 @@ impl Harness {
             crons: crons.clone(),
         };
         let config = AccountConfig {
+            app,
             ticket_seed: [5; 32],
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
@@ -262,13 +307,23 @@ impl Harness {
                 "made-up-google-client".to_owned()
             ])],
         };
+        let mut service = AccountService::new(
+            MemoryAccountStore::default(),
+            world.clone(),
+            provisioner,
+            config,
+        );
+        let sessions = SellRightSessions::new(
+            world.clone(),
+            "https://shop.example.com",
+            "ward",
+            "ward.example.com",
+        );
+        if let Some(sessions) = sessions {
+            service = service.with_sessions(Box::new(sessions));
+        }
         Self {
-            service: AccountService::new(
-                MemoryAccountStore::default(),
-                world.clone(),
-                provisioner,
-                config,
-            ),
+            service,
             world,
             crons,
             now: Cell::new(NOW),
@@ -294,6 +349,39 @@ impl Harness {
             res.status,
             serde_json::from_slice(&res.body).unwrap_or(Value::Null),
         )
+    }
+
+    fn browser(
+        &self,
+        route: &str,
+        body: &Value,
+        origin: Option<&str>,
+        cookie: &str,
+    ) -> (u16, Value) {
+        let bytes = body.to_string().into_bytes();
+        let path = format!("/api/account/v1{route}");
+        let res = run(self.service.handle_browser(
+            AccountRequest {
+                method: "POST",
+                path: &path,
+                content_type: Some("application/json"),
+                client_ip: Some("192.0.2.1"),
+                body: &bytes,
+                now_ms: self.now.get(),
+            },
+            Browser {
+                origin,
+                cookie: Some(cookie),
+            },
+        ));
+        (
+            res.status,
+            serde_json::from_slice(&res.body).unwrap_or(Value::Null),
+        )
+    }
+
+    fn session(&self, cookie: &str) -> (u16, Value) {
+        self.browser("/session", &json!({}), Some(WEB), cookie)
     }
 
     fn vault(
@@ -1170,6 +1258,7 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
         }),
     };
     let request = ProvisionRequest {
+        app: &WARD,
         bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash)]),
         vars: BTreeMap::from([("DEPLOYMENT_MODE".to_owned(), "single-owner".to_owned())]),
         claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),
@@ -1186,6 +1275,54 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
         "PUT /accounts/0123456789abcdef0123456789abcdef/workers/scripts/ward-vault/schedules",
     ] {
         assert!(made.iter().any(|m| m == expected), "{expected} in {made:?}");
+    }
+    Ok(())
+}
+
+/// Both services sign with the same key here, so only the app's own texts tell them apart.
+#[test]
+fn each_app_opens_its_own_vault_and_refuses_the_others_session() -> Outcome {
+    let made = |app: &'static AppProfile| -> core::result::Result<_, Box<dyn std::error::Error>> {
+        let harness = Harness::for_app(app);
+        let (status, body) = harness.post("/signup/email", &login_body("person@example.com"));
+        assert_eq!(status, 200, "{body}");
+        let account_id = string(&body, "account_id")?;
+        let (status, body) = harness.post("/login/email", &login_body("person@example.com"));
+        assert_eq!(status, 200, "{body}");
+        Ok((harness, account_id, string(&body, "level1_session")?))
+    };
+    let (ward, ward_id, ward_session) = made(&WARD)?;
+    let (prana, prana_id, prana_session) = made(&PRANA)?;
+    let issued = Ticket::decode(PRANA.level1_session_domain, &prana_session)
+        .ok_or("not a session of its app")?;
+    assert!(issued
+        .ticket
+        .worker_origin
+        .starts_with(&format!("{}#", PRANA.account_origin)));
+    assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &prana_session).is_none());
+
+    for (harness, session, id) in [
+        (&ward, &prana_session, &prana_id),
+        (&prana, &ward_session, &ward_id),
+    ] {
+        let (status, body) = harness.post("/cf/provision", &provision_body(session, id)?);
+        assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+    }
+    for (harness, session, id, domain) in [
+        (&ward, &ward_session, &ward_id, WARD.access_ticket_domain),
+        (
+            &prana,
+            &prana_session,
+            &prana_id,
+            PRANA.access_ticket_domain,
+        ),
+    ] {
+        // The claim is answered by the real vault, set up for that app.
+        let (status, body) = harness.post("/cf/provision", &provision_body(session, id)?);
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = harness.post("/login/email", &login_body("person@example.com"));
+        assert_eq!(status, 200, "{body}");
+        assert!(Ticket::decode(domain, &string(&body, "access_ticket")?).is_some());
     }
     Ok(())
 }
@@ -1260,5 +1397,447 @@ fn a_caller_chosen_pkce_verifier_reaches_cloudflare_unchanged() -> Outcome {
         json!({"oauth_code": "good-code", "code_verifier": chosen, "redirect_uri": REDIRECT});
     let (status, body) = harness.post("/recover/cf-prove", &prove);
     assert_eq!((status, code(&body)), (403, "not_proven"), "{body}");
+    Ok(())
+}
+
+#[test]
+fn a_shop_session_gets_what_an_email_login_gets_and_only_its_cookie_is_forwarded() -> Outcome {
+    let harness = Harness::new();
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    let (status, _) = harness.post("/signup/email", &login_body("b@example.com"));
+    assert_eq!(status, 200);
+    let (_, email) = harness.post("/login/email", &login_body("b@example.com"));
+    let (status, body) = harness.session("sr_admin=secret; sr_cust=tok1; other=private");
+    assert_eq!(status, 200, "{body}");
+    let names = |v: &Value| v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>());
+    let mut expected = email.clone();
+    set(&mut expected, "email", json!("a@example.com"));
+    assert_eq!(names(&body), names(&expected));
+    assert_eq!(string(&body, "email")?, "a@example.com");
+    let session = string(&body, "level1_session")?;
+    assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &session).is_some());
+
+    let seen = harness.world.shop.seen.borrow();
+    let headers = seen.first().ok_or("the store was not asked")?;
+    assert_eq!(
+        *headers,
+        [
+            ("accept", "application/json".to_owned()),
+            ("cookie", "sr_cust=tok1".to_owned()),
+            ("x-store-slug", "ward".to_owned()),
+            ("x-forwarded-host", "ward.example.com".to_owned()),
+        ]
+    );
+    Ok(())
+}
+
+/// The service takes no host from a request: what a caller forges, in the body or beside the
+/// session cookie, leaves the store it asks about unchanged.
+#[test]
+fn a_forged_host_from_the_caller_changes_nothing_sent_to_the_store() -> Outcome {
+    let harness = Harness::new();
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    let (status, body) = harness.browser(
+        "/session",
+        &json!({"host": "evil.example.com", "store": "evil", "identity_origin": "https://evil.example.com"}),
+        Some(WEB),
+        "host=evil.example.com; x-forwarded-host=evil.example.com; x-store-slug=evil; sr_cust=tok1",
+    );
+    assert_eq!(status, 200, "{body}");
+    let seen = harness.world.shop.seen.borrow();
+    let headers = seen.first().ok_or("the store was not asked")?;
+    assert!(headers.contains(&("x-forwarded-host", "ward.example.com".to_owned())));
+    assert!(headers.contains(&("x-store-slug", "ward".to_owned())));
+    assert!(!format!("{headers:?}").contains("evil"));
+    Ok(())
+}
+
+#[test]
+fn a_shop_account_follows_the_customer_id_in_one_store() -> Outcome {
+    let harness = Harness::new();
+    let elsewhere = Account {
+        account_id: "other-store-account".to_owned(),
+        login_identity: "sellright:other:cus1".to_owned(),
+        sync_worker_url: None,
+        password_check: None,
+        totp_seed: None,
+    };
+    assert!(run(harness.service.store().create(&elsewhere))?);
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    let (_, body) = harness.session("sr_cust=tok1");
+    let first = string(&body, "account_id")?;
+    assert_ne!(first, "other-store-account");
+    let (_, body) = harness.session("sr_cust=tok1");
+    assert_eq!(string(&body, "account_id")?, first);
+    harness
+        .world
+        .shop
+        .sign_in("tok2", "cus1", "new@example.com");
+    let (_, body) = harness.session("sr_cust=tok2");
+    assert_eq!(string(&body, "account_id")?, first);
+    let stored = harness.service.store().dump()?;
+    assert_eq!(stored.len(), 2);
+    assert!(stored
+        .iter()
+        .any(|a| a.login_identity == "sellright:ward:cus1"));
+    Ok(())
+}
+
+#[test]
+fn a_shop_session_is_refused_without_proof_and_an_outage_is_not_signed_out() -> Outcome {
+    let harness = Harness::new();
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    for origin in [
+        None,
+        Some(""),
+        Some("null"),
+        Some("https://evil.example.com"),
+        Some("https://ward.example.com.evil.example.com"),
+        Some("https://ward.example.com/"),
+        Some("http://ward.example.com"),
+    ] {
+        let (status, body) = harness.browser("/session", &json!({}), origin, "sr_cust=tok1");
+        assert_eq!((status, code(&body)), (403, "origin_refused"), "{body}");
+    }
+    assert!(harness.world.shop.seen.borrow().is_empty());
+
+    for cookie in ["", "sr_cust=unknown", "sr_cust=tok1; sr_cust=planted"] {
+        let (status, body) = harness.session(cookie);
+        assert_eq!((status, code(&body)), (401, "signed_out"), "{body}");
+    }
+    harness.world.shop.sessions.borrow_mut().insert(
+        "sr_cust=unproven".to_owned(),
+        json!({"id": "cus2", "emailVerified": false}),
+    );
+    let (status, body) = harness.session("sr_cust=unproven");
+    assert_eq!((status, code(&body)), (403, "email_unverified"), "{body}");
+    harness.world.shop.down.set(true);
+    let (status, body) = harness.session("sr_cust=tok1");
+    assert_eq!((status, code(&body)), (502, "upstream_error"), "{body}");
+    assert!(harness.service.store().dump()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_vault_moves_to_a_shop_customer_only_with_both_proofs() -> Outcome {
+    let harness = Harness::new();
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    harness.post("/signup/email", &login_body("old@example.com"));
+    let (_, body) = harness.post("/login/email", &login_body("old@example.com"));
+    let vault_account = string(&body, "account_id")?;
+    let session = string(&body, "level1_session")?;
+    let (status, _) = harness.post("/cf/provision", &provision_body(&session, &vault_account)?);
+    assert_eq!(status, 200);
+
+    // Signing in at the store first makes an empty account; it does not block the move.
+    let (_, body) = harness.session("sr_cust=tok1");
+    assert_ne!(string(&body, "account_id")?, vault_account);
+    // The shop session alone, or its level-1 session, moves nothing.
+    let session = string(&body, "level1_session")?;
+    let (status, body) = harness.browser("/login/bind", &json!({}), Some(WEB), "sr_cust=tok1");
+    assert_eq!((status, code(&body)), (400, "bad_request"), "{body}");
+    let mut change = login_body("evil@example.com");
+    set(&mut change, "level1_session", json!(session));
+    let (status, body) = harness.post("/login/bind", &change);
+    assert_eq!((status, code(&body)), (403, "recovery_required"), "{body}");
+
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
+    let (_, body) = harness.post("/recover/cf-prove", &prove);
+    let bind = json!({"recovery_session": string(&body, "recovery_session")?});
+    // The Cloudflare proof alone moves nothing either, and a refusal does not spend it.
+    let (status, body) = harness.browser("/login/bind", &bind, Some(WEB), "");
+    assert_eq!((status, code(&body)), (401, "signed_out"), "{body}");
+    for origin in [None, Some("https://evil.example.com")] {
+        let (status, body) = harness.browser("/login/bind", &bind, origin, "sr_cust=tok1");
+        assert_eq!((status, code(&body)), (403, "origin_refused"), "{body}");
+    }
+    let (status, body) = harness.browser("/login/bind", &bind, Some(WEB), "sr_cust=tok1");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "account_id")?, vault_account);
+    let (_, body) = harness.session("sr_cust=tok1");
+    assert_eq!(string(&body, "account_id")?, vault_account);
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    let (status, _) = harness.post("/login/email", &login_body("old@example.com"));
+    assert_eq!(status, 401);
+    Ok(())
+}
+
+/// A session issued before the account's sign-in changed is refused, however it was issued.
+#[test]
+fn a_changed_sign_in_ends_the_sessions_issued_before_it() -> Outcome {
+    let harness = Harness::new();
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    let (_, body) = harness.session("sr_cust=tok1");
+    let account_id = string(&body, "account_id")?;
+    let session = string(&body, "level1_session")?;
+    let (status, body) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = harness.session("sr_cust=tok1");
+    let from_shop = string(&body, "level1_session")?;
+
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
+    let (_, body) = harness.post("/recover/cf-prove", &prove);
+    let mut bind = login_body("owner@example.com");
+    set(
+        &mut bind,
+        "recovery_session",
+        json!(string(&body, "recovery_session")?),
+    );
+    let (status, body) = harness.post("/login/bind", &bind);
+    assert_eq!(status, 200, "{body}");
+    let from_email = string(&body, "level1_session")?;
+
+    let change = |session: &str, address: &str| {
+        let mut change = login_body(address);
+        set(&mut change, "level1_session", json!(session));
+        harness.post("/login/bind", &change)
+    };
+    let (status, body) = change(&from_shop, "other@example.com");
+    assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+
+    let (_, body) = harness.post("/login/email", &login_body("owner@example.com"));
+    let earlier = string(&body, "level1_session")?;
+    let (status, body) = change(&from_email, "new@example.com");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = change(&earlier, "owner@example.com");
+    assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+    Ok(())
+}
+
+/// Of two changes made from the same login, the second is refused.
+#[test]
+fn a_login_is_replaced_only_while_it_is_the_one_read() -> Outcome {
+    let store = MemoryAccountStore::default();
+    let was = Account {
+        account_id: "acct_1".to_owned(),
+        login_identity: "email:a@example.com".to_owned(),
+        sync_worker_url: None,
+        password_check: Some("00$00".to_owned()),
+        totp_seed: None,
+    };
+    assert!(run(store.create(&was))?);
+    let mut first = was.clone();
+    first.password_check = Some("11$11".to_owned());
+    let mut second = was.clone();
+    second.login_identity = "email:b@example.com".to_owned();
+    assert!(run(store.set_login(&was, &first))?);
+    assert!(!run(store.set_login(&was, &second))?);
+    assert_eq!(run(store.by_id("acct_1"))?.as_ref(), Some(&first));
+    // A vault recorded meanwhile also counts as a change.
+    assert!(run(store.set_worker_url("acct_1", WORKER_URL))?);
+    assert!(!run(store.set_login(&first, &second))?);
+    Ok(())
+}
+
+/// A store where another request changes the login just before this one does.
+struct Overtaken {
+    inner: MemoryAccountStore,
+    by: RefCell<Option<Account>>,
+}
+
+#[async_trait(?Send)]
+impl AccountStore for Overtaken {
+    async fn create(&self, account: &Account) -> Result<bool> {
+        self.inner.create(account).await
+    }
+    async fn by_login(&self, login_identity: &str) -> Result<Option<Account>> {
+        self.inner.by_login(login_identity).await
+    }
+    async fn by_id(&self, account_id: &str) -> Result<Option<Account>> {
+        self.inner.by_id(account_id).await
+    }
+    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
+        self.inner.by_worker_url(url).await
+    }
+    async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
+        let first = self.by.borrow_mut().take();
+        if let Some(mut first) = first {
+            first.account_id = was.account_id.clone();
+            assert!(self.inner.set_login(was, &first).await?);
+        }
+        self.inner.set_login(was, account).await
+    }
+    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
+        self.inner.set_worker_url(account_id, url).await
+    }
+    async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
+        self.inner.insert_once(id, expires_at_ms).await
+    }
+    async fn count_attempt(&self, key: &str, now_ms: i64) -> Result<i64> {
+        self.inner.count_attempt(key, now_ms).await
+    }
+    async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {
+        self.inner.count_window(key, limit, now_ms).await
+    }
+    async fn blocked_until(&self, key: &str) -> Result<i64> {
+        self.inner.blocked_until(key).await
+    }
+}
+
+#[test]
+fn of_two_sign_in_changes_at_once_the_second_is_told_to_sign_in_again() -> Outcome {
+    let world = World::default();
+    let owner = Account {
+        account_id: String::new(),
+        login_identity: "email:owner@example.com".to_owned(),
+        sync_worker_url: None,
+        password_check: None,
+        totp_seed: None,
+    };
+    let service = AccountService::new(
+        Overtaken {
+            inner: MemoryAccountStore::default(),
+            by: RefCell::new(Some(owner)),
+        },
+        world.clone(),
+        FakeProvisioner {
+            vault: world.vault.clone(),
+            database: VaultDb::new(),
+            crons: Rc::default(),
+        },
+        AccountConfig {
+            app: &WARD,
+            ticket_seed: [5; 32],
+            cf_client_id: "made-up-client".to_owned(),
+            cf_redirect_uris: vec![REDIRECT.to_owned()],
+            web_origin: "https://ward.example.com".to_owned(),
+            providers: Vec::new(),
+        },
+    );
+    let post = |route: &str, body: &Value| -> (u16, Value) {
+        let res = run(service.handle(AccountRequest {
+            method: "POST",
+            path: &format!("/api/account/v1{route}"),
+            content_type: Some("application/json"),
+            client_ip: Some("192.0.2.1"),
+            body: &body.to_string().into_bytes(),
+            now_ms: NOW,
+        }));
+        (
+            res.status,
+            serde_json::from_slice(&res.body).unwrap_or(Value::Null),
+        )
+    };
+    post("/signup/email", &login_body("a@example.com"));
+    let (_, body) = post("/login/email", &login_body("a@example.com"));
+    let mut change = login_body("second@example.com");
+    set(
+        &mut change,
+        "level1_session",
+        json!(string(&body, "level1_session")?),
+    );
+    let (status, body) = post("/login/bind", &change);
+    assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+    let kept = run(service.store().by_login("email:owner@example.com"))?;
+    assert!(kept.is_some());
+    assert!(run(service.store().by_login("email:second@example.com"))?.is_none());
+    Ok(())
+}
+
+#[test]
+fn shop_sign_in_needs_all_its_settings() {
+    for (origin, store, host) in [
+        ("", "ward", "ward.example.com"),
+        ("https://shop.example.com", "", "ward.example.com"),
+        ("https://shop.example.com", "ward", ""),
+        ("http://shop.example.com", "ward", "ward.example.com"),
+    ] {
+        assert!(SellRightSessions::new(World::default(), origin, store, host).is_none());
+    }
+    let service = AccountService::new(
+        MemoryAccountStore::default(),
+        World::default(),
+        FakeProvisioner {
+            vault: Vault::default(),
+            database: VaultDb::new(),
+            crons: Rc::default(),
+        },
+        AccountConfig {
+            app: &WARD,
+            ticket_seed: [5; 32],
+            cf_client_id: "made-up-client".to_owned(),
+            cf_redirect_uris: vec![],
+            web_origin: WEB.to_owned(),
+            providers: vec![],
+        },
+    );
+    let res = run(service.handle(AccountRequest {
+        method: "POST",
+        path: "/api/account/v1/session",
+        content_type: Some("application/json"),
+        client_ip: None,
+        body: b"{}",
+        now_ms: NOW,
+    }));
+    assert_eq!(res.status, 501);
+}
+
+#[test]
+fn a_page_of_another_origin_reaches_no_route_and_an_app_without_one_does() {
+    let harness = Harness::new();
+    for route in [
+        "/login/email",
+        "/cf/provision",
+        "/recover/cf-prove",
+        "/signup/email",
+    ] {
+        for origin in ["https://shop.example.com", "null", ""] {
+            let (status, body) = harness.browser(route, &json!({}), Some(origin), "");
+            assert_eq!(
+                (status, code(&body)),
+                (403, "origin_refused"),
+                "{route} {origin}"
+            );
+        }
+        assert_ne!(harness.post(route, &json!({})).0, 403, "{route}");
+        assert_ne!(
+            harness.browser(route, &json!({}), Some(WEB), "").0,
+            403,
+            "{route}"
+        );
+    }
+}
+
+#[test]
+fn cors_names_the_configured_origin_only_and_is_never_a_wildcard() {
+    let headers = rightkit_account_service::cors_headers(WEB);
+    let value = |name: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(value("access-control-allow-origin"), Some(WEB));
+    assert_eq!(value("access-control-allow-credentials"), Some("true"));
+    assert_eq!(value("vary"), Some("Origin"));
+    assert_eq!(value("cache-control"), Some("no-store"));
+}
+
+#[test]
+fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
+    let world = World::default();
+    world.shop.sessions.borrow_mut().insert(
+        "__Host-sr_cust=mine".to_owned(),
+        json!({"id": "cus1", "email": "a@example.com", "emailVerified": true}),
+    );
+    let sessions = |name: &str| {
+        SellRightSessions::new(
+            world.clone(),
+            "https://shop.example.com",
+            "ward",
+            "ward.example.com",
+        )
+        .and_then(|s| s.cookie(name))
+    };
+    assert!(sessions("other").is_none());
+    let sessions = sessions("__Host-sr_cust").ok_or("no sessions")?;
+    let both = "sr_cust=planted; __Host-sr_cust=mine";
+    assert_eq!(
+        run(sessions.customer(both))?.map(|c| c.id).as_deref(),
+        Some("cus1")
+    );
+    assert_eq!(run(sessions.customer("sr_cust=planted"))?, None);
     Ok(())
 }

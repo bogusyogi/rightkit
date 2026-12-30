@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- New `control_cleanup::cut_confirmed_command`: cuts a confirmed "zephyr stop" or "zephyr send" off the transcript from the wake time and the transcript's own word times. No model runs.
+- Breaking: `AsrRuntime::with_inference_lease_until` is gone. Only the replaced search used it.
+
 ## 0.3.7
 
 - Requires `rightkit-asr` 0.7.0, which re-exports keyword spotting from `rightkit-kws`.

@@ -1,6 +1,6 @@
 // Typed messages between the UI thread and the crypto worker. This is the whole surface the UI has onto the vault:
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
-import type { ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
+import type { AccountSession, ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
 import type { BrowsePage, BrowseQuery, ImportFileReport, RecoveryPasskeyOptions } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
 
@@ -48,6 +48,8 @@ export interface CommandMap {
   browse: { params: BrowseQuery; result: BrowsePage };
   /** The unsaved recovery sheet of the sign-up under way. Needs the vault open. */
   recovery_sheet: { params: Record<string, never>; result: RecoverySheetData };
+  /** Who is signed in at the account site, and has that account a vault? With one, go on with `sign_in_prove`. */
+  sign_in_session: { params: Record<string, never>; result: AccountSession };
   /** Level-1 sign-in: finds the vault's address. */
   sign_in: { params: { email: string; password: string; totp: string }; result: { syncAddress: string | null } };
   /** "Continue with Google / Apple": where to send this tab, and the sealed record to keep. `provider` is `google` or `apple`. */
@@ -71,6 +73,8 @@ export interface CommandMap {
   totp_enroll_prepare: { params: { email: string; issuer: string }; result: { seed: string; uri: string } };
   /** Verify a 6-digit TOTP code against a Base32 seed in Rust. */
   totp_enroll_verify: { params: { seed: string; code: string }; result: { valid: boolean } };
+  /** After the Cloudflare proof: give the vault to the person signed in at the account site. */
+  recover_bind_session: { params: Record<string, never>; result: { syncAddress: string | null } };
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */

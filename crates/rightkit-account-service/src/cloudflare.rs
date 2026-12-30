@@ -83,19 +83,22 @@ pub(crate) async fn revoke<O: Outbound>(
         "the Cloudflare permission was not revoked; remove it in the Cloudflare dashboard",
     );
     let tokens = [grant.refresh_token.as_deref(), Some(&grant.access_token)];
+    // Each is tried, also when the other could not be given back.
+    let mut revoked = true;
     for token in tokens.into_iter().flatten() {
         let reply = outbound
             .send(form(
                 CF_REVOKE_URL,
                 &[("token", token), ("client_id", client_id)],
             ))
-            .await
-            .map_err(|_| failed.clone())?;
-        if reply.status != 200 {
-            return Err(failed);
-        }
+            .await;
+        revoked &= reply.is_ok_and(|r| r.status == 200);
     }
-    Ok(())
+    if revoked {
+        Ok(())
+    } else {
+        Err(failed)
+    }
 }
 
 async fn api_get<O: Outbound>(outbound: &O, grant: &Grant, path: &str) -> Result<Value> {
@@ -172,4 +175,50 @@ pub(crate) fn random_secret() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| Error::storage())?;
     Ok(BASE64URL_NOPAD.encode(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::HttpReply;
+
+    /// Never answers for the refresh token.
+    struct HalfDown(RefCell<Vec<String>>);
+
+    #[async_trait(?Send)]
+    impl Outbound for HalfDown {
+        async fn send(&self, call: HttpCall) -> Result<HttpReply> {
+            let body = String::from_utf8(call.body.unwrap_or_default()).unwrap_or_default();
+            let refused = body.contains("made-up-refresh");
+            self.0.borrow_mut().push(body);
+            if refused {
+                return Err(Error::upstream());
+            }
+            Ok(HttpReply {
+                status: 200,
+                body: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_token_is_given_back_even_when_the_other_could_not_be() {
+        let grant = Grant {
+            access_token: "made-up-access".to_owned(),
+            refresh_token: Some("made-up-refresh".to_owned()),
+        };
+        let cloudflare = HalfDown(RefCell::default());
+        let done = pin!(revoke(&cloudflare, "client", &grant))
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(done, Poll::Ready(Err(e)) if e.code == "revoke_failed"));
+        let sent = cloudflare.0.borrow();
+        assert!(sent.iter().any(|b| b.contains("made-up-access")));
+    }
 }

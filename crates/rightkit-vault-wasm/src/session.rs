@@ -31,6 +31,7 @@ use serde::Serialize;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+use crate::app::app;
 use crate::crypt::random_array;
 use crate::crypt::{
     aead_open, aead_seal, hex_encode, hkdf32, open_device_keys, seal_device_keys, seeds_of,
@@ -321,8 +322,6 @@ pub fn generate_password(options_json: &str) -> Result<Zeroizing<String>> {
     let secret = vault_generate_password(options).map_err(from_vault)?;
     Ok(Zeroizing::new(secret.expose().to_string()))
 }
-
-const SYNC_ADDRESS_PURPOSE: &str = "ward/sync-address/1";
 
 /// One unlocked vault held in memory. Dropping it, or `lock`, drops every key (the vault's keys are zeroed on drop).
 pub struct Core {
@@ -803,7 +802,7 @@ impl Core {
     /// The sync address as storage keeps it (P0.4): sealed under this vault's key, so only the address this code was
     /// given by the account service opens again. A plain or foreign value written into storage is refused.
     pub fn seal_sync_address(&self, origin: &PinnedOrigin) -> Result<String> {
-        let sealed = self.seal_note(SYNC_ADDRESS_PURPOSE, origin.as_str().as_bytes())?;
+        let sealed = self.seal_note(app().sync_address_purpose, origin.as_str().as_bytes())?;
         Ok(data_encoding::BASE64URL_NOPAD.encode(&sealed))
     }
 
@@ -813,7 +812,7 @@ impl Core {
             .decode(stored.as_bytes())
             .map_err(|_| refused())?;
         let plain = self
-            .open_note(SYNC_ADDRESS_PURPOSE, &sealed)
+            .open_note(app().sync_address_purpose, &sealed)
             .map_err(|_| refused())?;
         PinnedOrigin::parse(core::str::from_utf8(&plain).map_err(|_| refused())?)
     }

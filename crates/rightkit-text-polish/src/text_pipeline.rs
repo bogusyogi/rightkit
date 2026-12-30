@@ -5,6 +5,7 @@
 //! [`parse_control_command`] and [`parse_ai_transform_command`].
 
 mod capitalize;
+mod command_cut;
 mod control;
 #[cfg(test)]
 mod control_tests;
@@ -15,6 +16,7 @@ mod polish;
 #[cfg(test)]
 mod tests;
 
+pub use command_cut::{find_command_start, CommandStart};
 pub use control::{
     has_trailing_control_wake, is_bare_summarize_trigger, looks_like_wake_word,
     parse_ai_transform_command, parse_control_command, parse_selected_text_ai_transform_command,
