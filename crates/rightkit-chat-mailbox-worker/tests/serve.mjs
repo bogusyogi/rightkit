@@ -8,9 +8,10 @@ import { DatabaseSync } from "node:sqlite";
 import { createTestHarness } from "wrangler";
 
 // The runtime keeps the Durable Object's database under TMPDIR, which the test gives to this process alone.
-function sql(query) {
+// With `alarms`, the runtime's own file, which holds the alarm the object has set.
+function sql(query, alarms = false) {
   const found = readdirSync(tmpdir(), { recursive: true }).find(
-    (name) => name.includes("Mailbox") && name.endsWith(".sqlite") && !name.endsWith("metadata.sqlite"),
+    (name) => name.includes("Mailbox") && name.endsWith(".sqlite") && name.endsWith("metadata.sqlite") === alarms,
   );
   const database = new DatabaseSync(join(tmpdir(), found), { timeout: 5000 });
   try {
@@ -49,6 +50,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (line.startsWith("list ")) {
     await list(JSON.parse(line.slice(5)));
     console.log("Listed");
+  } else if (line.startsWith("meta ")) {
+    console.log(`Rows ${JSON.stringify(sql(line.slice(5), true))}`);
   } else if (line.startsWith("sql ")) {
     console.log(`Rows ${JSON.stringify(sql(line.slice(4)))}`);
   } else {
