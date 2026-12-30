@@ -6,7 +6,7 @@
 #![deny(unsafe_code)]
 
 /// Idle time after which a tab holding keys locks.
-pub const DEFAULT_IDLE_MS: u64 = 5 * 60_000;
+pub const DEFAULT_IDLE_MS: u64 = 30 * 60_000;
 
 /// Why the keys are dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

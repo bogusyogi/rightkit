@@ -3,7 +3,7 @@
 // path. The core does every derivation, signature, key wrap and transcript check, and runs the passkey enrolment. This
 // file converts JSON, validates the shape that comes back and turns a thrown `code: message` into an EnrollError.
 import { encodeForCore } from "../envelope-json.js";
-import { loadedBindings, type VaultCoreHandle, type WasmBindings } from "../wasm.js";
+import { coded, loadedBindings, type VaultCoreHandle, type WasmBindings } from "../wasm.js";
 import { type Envelope, isRecord, type PersistedVault } from "../types.js";
 import { EnrollError, enrollCoded } from "./errors.js";
 import { isHexOf, type DeviceRecord, type PrfRecord, type RosterPin } from "./types.js";
@@ -17,6 +17,7 @@ import type { PrfCreateOptions } from "./protocol.js";
 /** The generated `PrfEnrollmentMachine` (`prf_enroll.rs`): the steps, their order, their deadline and what is held. */
 export interface PrfEnrollmentHandle {
   begin(persistedJson: string, password: string, deviceRecordJson: string | undefined, syncDeviceKeysJson: string | undefined, namesJson: string, nowMs: number): string;
+  beginUnlocked(core: VaultCoreHandle, persistedJson: string, deviceRecordJson: string | undefined, syncDeviceKeysJson: string | undefined, namesJson: string, nowMs: number): string;
   register(credentialId: string, output: Uint8Array, nowMs: number): string;
   verify(output: Uint8Array, nowMs: number): string;
   remainingMs(nowMs: number): number;
@@ -47,9 +48,14 @@ export interface PrfBeginInput {
   readonly userLabel: string;
 }
 
+/** What `beginUnlocked` reads beside the open vault. */
+export type PrfUnlockedInput = Omit<PrfBeginInput, "password">;
+
 /** One passkey-unlock enrolment. The core refuses a step out of order or too late, and drops what it holds. */
 export interface PrfEnrollmentSteps {
   begin(input: PrfBeginInput, nowMs: number): PrfCreateOptions;
+  /** `begin` for the open vault `core`. A refusal is a `CoreError` with the core's code, `password_required` among them. */
+  beginUnlocked(core: VaultCoreHandle, input: PrfUnlockedInput, nowMs: number): PrfCreateOptions;
   register(credentialId: string, output: Uint8Array, nowMs: number): { verifyChallenge: string };
   /** The record to store. */
   verify(output: Uint8Array, nowMs: number): PrfRecord;
@@ -99,6 +105,15 @@ function steps(machine: PrfEnrollmentHandle): PrfEnrollmentSteps {
   return {
     begin: ({ persisted, password, device, syncDeviceKeys, rpName, userLabel }, nowMs) =>
       step(isOptions, () => machine.begin(encodeForCore(persisted), password, device && JSON.stringify(device), syncDeviceKeys && JSON.stringify(syncDeviceKeys), JSON.stringify({ rpName, userLabel }), nowMs)),
+    beginUnlocked: (core, { persisted, device, syncDeviceKeys, rpName, userLabel }, nowMs) => {
+      let json: string;
+      try {
+        json = machine.beginUnlocked(core, encodeForCore(persisted), device && JSON.stringify(device), syncDeviceKeys && JSON.stringify(syncDeviceKeys), JSON.stringify({ rpName, userLabel }), nowMs);
+      } catch (error) {
+        return coded(error);
+      }
+      return parse(json, isOptions);
+    },
     register: (credentialId, output, nowMs) => step(isVerify, () => machine.register(credentialId, output, nowMs)),
     verify: (output, nowMs) => step(isPrfRecord, () => machine.verify(output, nowMs)),
     remainingMs: (nowMs) => machine.remainingMs(nowMs),

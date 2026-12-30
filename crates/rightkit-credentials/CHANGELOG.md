@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.20
+
+- `protected_key::fingerprint`: whether a Mac has a fingerprint to ask for, has none, or cannot ask now. Never prompts.
+
 ## 0.5.19
 - macOS: added `macos::set_group_secret`, `macos::delete_group_secret`, and `macos::GroupPresence` for writing and deleting non-synchronizable, presence-gated items in the Data Protection Keychain under a shared `keychain-access-groups` group (matching `RightKitRootKeyStore` for macOS AutoFill extension root-key sync).
 

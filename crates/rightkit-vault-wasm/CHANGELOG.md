@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0
+
+- Breaking (`ABI_VERSION = 15`): the additions below. Nothing was renamed or taken away.
+- A tab holding keys locks after 30 minutes unused (was 5).
+- `openAt` and `PrfEnrollmentMachine.beginUnlocked`: passkey unlock is turned on without the password within 60 seconds of an unlock with it, once for that unlock, else `password_required`.
+- Fixed: every write failed once the vault file was larger than 8 MiB (about 7,700 logins).
+
 ## 0.10.0
 
 - Breaking (`ABI_VERSION = 14`): the additions below. Nothing was renamed or taken away.

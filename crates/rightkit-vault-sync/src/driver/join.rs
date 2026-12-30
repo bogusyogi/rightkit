@@ -23,11 +23,14 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::header_sync::SignedHeader;
 use crate::http::base64_encode;
+use crate::mirror::load_state;
 use crate::{
     Action, Config as SyncConfig, DeviceId, DeviceKeys, NewDeviceSession, PairingOffer,
     PairingProof, Roster, RosterEntry, SyncClient, MAX_WRONG_CODES,
 };
+use rightkit_password_vault::engine::EngineUse;
 use rightkit_password_vault::{Error as VaultError, RootKey, Vault};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -38,8 +41,8 @@ use super::header::{
 };
 use super::relay::{self, checked_host, Credential, Invitation, Relay, RelayError, Role};
 use super::{
-    encode_state, refuse, sync_refusal, text, with_vault, Fail, JobError, JobResult, SyncHost,
-    DEVICE_KEY_ACCOUNT, PAIRING_TTL,
+    device_keys, encode_state, refuse, sync_refusal, text, with_vault, Fail, JobError, JobResult,
+    SyncHost, DEVICE_KEY_ACCOUNT, PAIRING_TTL,
 };
 use crate::{open_bundle, EnrollTranscript};
 
@@ -279,6 +282,9 @@ pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Val
     }
     if method == "vault.sync.sign_in_finish" {
         return sign_in_finish(host, params);
+    }
+    if method == "vault.sync.take_header" {
+        return take_header(host, params);
     }
     let id = text(params, "session")?;
     let mut guard = host
@@ -860,6 +866,128 @@ fn sign_in_begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         "device_id": device.as_str(),
         "enroll": crate::enroll_body(&entry),
     }))
+}
+
+/// `vault.sync.take_header {account, password, state, lock_generation?}`: the master password was
+/// reset elsewhere, and this vault still
+/// has the forgotten one. `state` is the answer of `GET /v2/auth/header`, fetched with a session the new password proved.
+/// The signed record in it is checked as a sync pass checks one, its header is opened with the password, and the vault
+/// here takes it over when the root key inside opens this vault too. Items, unsent changes, device keys and sync state
+/// stay as they are, and the vault is left locked for the window: the host unlocks it with `vault.unlock`.
+///
+/// `other_account`: not this vault's account. `not_synced`: this vault never synced, so it cannot check the server.
+/// `header_old`: the server's header is not a newer one that the password opens. `header_untrusted`: no member device
+/// signed it. `other_root`: it belongs to another root key. `locked_meanwhile`: there was a lock since the
+/// `lock_generation` given, so nothing is taken.
+fn take_header(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    let account = text(params, "account")?;
+    let password = Zeroizing::new(text(params, "password")?.to_string());
+    if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
+        return Err(refuse("invalid", "the password is empty or too long"));
+    }
+    let state: crate::SignInState = params
+        .get("state")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| refuse("invalid", "the server's answer is not readable"))?;
+    let handle = host
+        .vault_handle()
+        .ok_or_else(|| refuse("error", "the vault is unavailable"))?;
+    let other_account = || refuse("other_account", "that is not this vault's account");
+    handle.as_engine(EngineUse::Sync, || {
+        handle.access().with(|vault| {
+            (vault.account() == account)
+                .then_some(())
+                .ok_or_else(other_account)
+        })
+    })?;
+
+    let not_synced = || {
+        refuse(
+            "not_synced",
+            "this vault has never synced, so the server's header cannot be checked",
+        )
+    };
+    let stale = || {
+        refuse(
+            "header_old",
+            "the sync server does not have the new password yet: open the website once, then try again",
+        )
+    };
+    if !host
+        .store
+        .exists(DEVICE_KEY_ACCOUNT)
+        .map_err(|e| refuse("key_store", e.to_string()))?
+    {
+        return Err(not_synced());
+    }
+    let snapshot = std::fs::read(&host.snapshot_path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => not_synced(),
+        _ => refuse("state", format!("the sync state could not be read: {e}")),
+    })?;
+    let keys = device_keys(&host.store).map_err(|m| refuse("key_store", m))?;
+    // A copy to check with: it is never saved.
+    let (mut client, ..) = load_state(&snapshot, &host.state_format(), account, keys)
+        .map_err(|_| refuse("state", "the sync state file is not readable"))?;
+    let record: SignedHeader = serde_json::from_value(state.record.clone()).map_err(|_| stale())?;
+    let untrusted = |_| {
+        refuse(
+            "header_untrusted",
+            "no device of this account signed the server's header",
+        )
+    };
+    client.follow_roster(&state.roster).map_err(untrusted)?;
+    let header = client.check_record(&record).map_err(untrusted)?;
+    if !header.check(account) {
+        return Err(refuse("invalid", "the vault header is not this account's"));
+    }
+    let mut served = Vault::open_from_bytes(&header.to_file()).map_err(vault_refusal)?;
+    served.unlock(&password).map_err(|_| stale())?;
+    let root = served.export_root_key().map_err(vault_refusal)?;
+    served.lock();
+
+    let other_root = || {
+        refuse(
+            "other_root",
+            "the server's header does not open the vault on this device",
+        )
+    };
+    // As the engine: an open extension keeps the keys and stays open, and the window is not opened.
+    handle.as_engine(EngineUse::Sync, || {
+        handle.access().with(|vault| {
+            if vault.account() != account {
+                return Err(other_account());
+            }
+            // Under the vault lock, as every lock is: none can come between this and the write.
+            if let Some(since) = params.get("lock_generation") {
+                if since.as_u64() != Some(handle.lock_generation()) {
+                    return Err(refuse(
+                        "locked_meanwhile",
+                        "the vault was locked while this was under way",
+                    ));
+                }
+            }
+            let held = vault.is_unlocked();
+            if !held {
+                vault
+                    .unlock_with_root_key(RootKey::from_bytes(root.expose()))
+                    .map_err(|_| other_root())?;
+            }
+            let taken = match vault.export_root_key() {
+                Ok(mine) if mine.expose() == root.expose() => client
+                    .take_checked_header(vault, &record, &header)
+                    .map_err(sync_refusal)
+                    .and_then(|taken| taken.then_some(()).ok_or_else(stale)),
+                Ok(_) => Err(other_root()),
+                Err(error) => Err(vault_refusal(error)),
+            };
+            if !held {
+                vault.lock();
+            }
+            taken
+        })
+    })?;
+    Ok(json!({ "account": account }))
 }
 
 /// What the approver's bundle held, as this device keeps it until the password confirms it.

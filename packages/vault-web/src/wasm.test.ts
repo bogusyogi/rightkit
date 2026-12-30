@@ -30,7 +30,7 @@ function fakeBindings(core: VaultCoreHandle, abi = WASM_ABI_VERSION): WasmBindin
     generate_password: () => "generated",
     VaultCore: {
       create: () => ({ core, resultJson: "{}" }),
-      open: () => core,
+      openAt: () => core,
     },
     VaultSync: {
       open: () => {
@@ -67,33 +67,33 @@ test("a module whose ABI differs from this build is refused before any call", as
 
 test("a core error arrives as its code, with the core's message after the colon", async () => {
   const bindings = fakeBindings(fakeCore());
-  bindings.VaultCore.open = () => {
+  bindings.VaultCore.openAt = () => {
     throw new Error("unlock_failed: The password did not open this vault.");
   };
   const wasm = bindVaultWasm(async () => bindings);
-  await assert.rejects(wasm.openVault(persisted, "pw"), (e: unknown) =>
+  await assert.rejects(wasm.openVault(persisted, "pw", 1), (e: unknown) =>
     e instanceof CoreError && e.code === "unlock_failed" && e.message === "The password did not open this vault.");
 });
 
 test("an unrecognised core error is internal and carries no core text", async () => {
   const bindings = fakeBindings(fakeCore());
-  bindings.VaultCore.open = () => {
+  bindings.VaultCore.openAt = () => {
     throw new Error("panicked at secret/path");
   };
   const wasm = bindVaultWasm(async () => bindings);
-  await assert.rejects(wasm.openVault(persisted, "pw"), (e: unknown) =>
+  await assert.rejects(wasm.openVault(persisted, "pw", 1), (e: unknown) =>
     e instanceof CoreError && e.code === "internal" && !e.message.includes("secret"));
 });
 
 test("a vault in an unknown format is refused before the core is asked", async () => {
   let asked = false;
   const bindings = fakeBindings(fakeCore());
-  bindings.VaultCore.open = () => {
+  bindings.VaultCore.openAt = () => {
     asked = true;
     return fakeCore();
   };
   const wasm = bindVaultWasm(async () => bindings);
-  await expectCode(wasm.openVault({ ...persisted, meta: { ...persisted.meta, format: "other/9" } }, "pw"), "format");
+  await expectCode(wasm.openVault({ ...persisted, meta: { ...persisted.meta, format: "other/9" } }, "pw", 1), "format");
   assert.equal(asked, false);
 });
 
@@ -106,7 +106,7 @@ test("a key derivation cost this build cannot allocate is refused, never lowered
 test("a heap past the ceiling after a call is a memory error", async () => {
   const core = fakeCore({ list: () => "[]", heapBytes: () => WASM_HEAP_CEILING_BYTES + 1 });
   const wasm = bindVaultWasm(async () => fakeBindings(core));
-  const adapter = await wasm.openVault(persisted, "pw");
+  const adapter = await wasm.openVault(persisted, "pw", 1);
   assert.throws(() => adapter.list(), (e: unknown) => e instanceof CoreError && e.code === "memory");
 });
 
@@ -124,7 +124,7 @@ test("a save decodes the revision bytes of its delta, and nothing else", async (
     }),
   });
   const wasm = bindVaultWasm(async () => fakeBindings(core));
-  const adapter = await wasm.openVault(persisted, "pw");
+  const adapter = await wasm.openVault(persisted, "pw", 1);
   const saved = adapter.save({ collection: "Personal", kind: "login", title: "t", origins: [], fields: {}, secrets: {} }, 1);
   assert.deepEqual([...(saved.delta.putRevisions[0]?.bytes ?? [])], [0, 1, 2]);
   assert.equal(saved.delta.enqueue[0]?.opId, "op_1");
@@ -133,7 +133,7 @@ test("a save decodes the revision bytes of its delta, and nothing else", async (
 test("a core answer that is not JSON is internal", async () => {
   const core = fakeCore({ list: () => "{not json" });
   const wasm = bindVaultWasm(async () => fakeBindings(core));
-  const adapter = await wasm.openVault(persisted, "pw");
+  const adapter = await wasm.openVault(persisted, "pw", 1);
   assert.throws(() => adapter.list(), (e: unknown) => e instanceof CoreError && e.code === "internal");
 });
 
@@ -147,7 +147,7 @@ test("a save hands the names of the kept secrets to the core, which reads them i
     },
   });
   const wasm = bindVaultWasm(async () => fakeBindings(core));
-  const adapter = await wasm.openVault(persisted, "pw");
+  const adapter = await wasm.openVault(persisted, "pw", 1);
   adapter.save({ id: "item_1", collection: "c", kind: "login", title: "t", origins: [], fields: {}, secrets: {}, keepSecrets: ["totp_seed"] }, 1);
   assert.deepEqual((JSON.parse(sent) as { keepSecrets: unknown }).keepSecrets, ["totp_seed"]);
 });

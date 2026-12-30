@@ -127,10 +127,31 @@ export function createVaultSession({ vault, approvals, syncStatus, onDrop, clipb
     void syncStatus().then((next) => { if (mine === epoch) set({ syncStatus: next }); }, ignore);
   };
 
-  /** The polls run only while the session is started and unlocked. */
+  // While locked, only for what the window still has to answer: a browser extension asking to be opened.
+  const readLocked = () => {
+    void vault.status().then(
+      (next) => {
+        if (next.unlocked) void refresh();
+        else if (JSON.stringify(next) !== JSON.stringify(state.status)) set({ status: next });
+      },
+      ignore,
+    );
+  };
+
+  /** The polls run only while the session is started. Locked, only an engine that names such requests is asked. */
+  let mode: "open" | "locked" | undefined;
   function watch() {
-    const wanted = running && state.status?.unlocked === true;
-    if (wanted && timers.length === 0) {
+    const status = state.status;
+    const wanted = !running ? undefined
+      : status?.unlocked === true ? "open"
+      : status?.extension_requests ? "locked"
+      : undefined;
+    if (wanted === mode) return;
+    mode = wanted;
+    for (const timer of timers) clearInterval(timer);
+    timers = [];
+    if (wanted === "locked") timers = [setInterval(readLocked, SESSION_POLL_MS.status)];
+    if (wanted === "open") {
       timers = [
         setInterval(readStatus, SESSION_POLL_MS.status),
         setInterval(readApprovals, SESSION_POLL_MS.approvals),
@@ -140,9 +161,6 @@ export function createVaultSession({ vault, approvals, syncStatus, onDrop, clipb
       readApprovals();
       readCaptures();
       readSync();
-    } else if (!wanted && timers.length > 0) {
-      for (const timer of timers) clearInterval(timer);
-      timers = [];
     }
   }
 

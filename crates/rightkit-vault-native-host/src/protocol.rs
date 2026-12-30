@@ -8,7 +8,8 @@
 //! **Signed requests.** The extension sends `hello` and `pair` as they are. Everything else travels inside
 //! `signed {key, body, signature}`, where `body` is the JSON text `{method, params, counter}`. The engine checks the
 //! key, the signature and the counter first; a host that cannot ask passes nothing on. A `fill` also carries the
-//! `token` of a `gesture {page, item_id}` made for a click in the pop-up.
+//! `token` of a `gesture {page, item_id}` made for a click in the pop-up. Every signed request of an unlocked
+//! extension also carries its `session` among the params.
 //!
 //! | method | params | result |
 //! | --- | --- | --- |
@@ -323,6 +324,8 @@ pub struct Host<U: Upstream> {
     caller: Caller,
     lockdown: Option<Box<dyn LockdownProbe>>,
     gate: Option<Box<dyn Gate>>,
+    /// The extension session of the signed request being answered. It goes with every call made for it.
+    session: std::sync::Mutex<Option<Zeroizing<String>>>,
 }
 
 /// The signed text, as far as the host reads it. The engine has already checked it, counter included.
@@ -362,6 +365,7 @@ impl<U: Upstream> Host<U> {
             caller,
             lockdown: None,
             gate: None,
+            session: Default::default(),
         }
     }
 
@@ -369,6 +373,15 @@ impl<U: Upstream> Host<U> {
     pub fn with_gate(mut self, gate: Box<dyn Gate>) -> Host<U> {
         self.gate = Some(gate);
         self
+    }
+
+    /// One call to the engine for the request being answered.
+    fn ask(&self, method: &str, mut params: Value) -> Result<Value, UpstreamError> {
+        let session = self.session.lock().map_err(|_| UpstreamError::Internal)?;
+        if let (Some(session), Some(map)) = (session.as_ref(), params.as_object_mut()) {
+            map.insert("session".into(), Value::String(session.to_string()));
+        }
+        self.upstream.call(method, params)
     }
 
     fn gate(&self, method: &str, params: Value) -> Result<Value, Code> {
@@ -437,13 +450,25 @@ impl<U: Upstream> Host<U> {
     }
 
     /// A request the engine vouches for: checked there first, then served here.
-    fn signed(&self, envelope: Value) -> Result<Value, Code> {
+    fn signed(&self, mut envelope: Value) -> Result<Value, Code> {
         let body = envelope
             .get("body")
             .and_then(Value::as_str)
             .ok_or(Code::BadRequest)?;
         let Signed { method, mut params } =
             serde_json::from_str(body).map_err(|_| Code::BadRequest)?;
+        // What this host itself knows of who started it, over anything the caller put there.
+        if let Some(map) = envelope.as_object_mut() {
+            let browser = match self.caller.browser {
+                Browser::Chromium => "chromium",
+                Browser::Firefox => "firefox",
+            };
+            map.insert("browser".into(), Value::from(browser));
+            map.insert(
+                "extension".into(),
+                Value::from(self.caller.extension_id.as_str()),
+            );
+        }
         let verdict = self.gate(AUTHORIZE, envelope)?;
         if method == "gesture" {
             let token = answer_text(&verdict, "token")?;
@@ -464,6 +489,12 @@ impl<U: Upstream> Host<U> {
                 map.remove("document_id");
             }
         }
+        // Checked with the rest of the signed text; it is not one of the request's own parameters.
+        let session = params
+            .as_object_mut()
+            .and_then(|map| map.remove("session"))
+            .and_then(|value| value.as_str().map(|s| Zeroizing::new(s.to_string())));
+        *self.session.lock().map_err(|_| Code::Internal)? = session;
         self.serve(&method, params)
     }
 
@@ -471,7 +502,7 @@ impl<U: Upstream> Host<U> {
         match method {
             "status" => {
                 no_params(&params)?;
-                let status = self.upstream.call("vault.status", json!({}))?;
+                let status = self.ask("vault.status", json!({}))?;
                 let flag = |name: &str| status.get(name).and_then(Value::as_bool).unwrap_or(false);
                 Ok(json!({ "exists": flag("exists"), "unlocked": flag("unlocked") }))
             }
@@ -498,7 +529,7 @@ impl<U: Upstream> Host<U> {
                     params => parse_params(params)?,
                 };
                 let params = serde_json::to_value(p).map_err(|_| Code::Internal)?;
-                let made = self.upstream.call("vault.generate", params)?;
+                let made = self.ask("vault.generate", params)?;
                 Ok(json!({ "value": answer_text(&made, "value")? }))
             }
             "profiles" => self.profiles(parse_params(params)?),
@@ -512,9 +543,7 @@ impl<U: Upstream> Host<U> {
     /// item whose origins the matcher cannot build is dropped, never guessed at.
     fn offered(&self, page: &WebOrigin) -> Result<Vec<Offered>, Code> {
         let page_text = page.to_string();
-        let result = self
-            .upstream
-            .call("vault.matches", json!({ "url": page_text }))?;
+        let result = self.ask("vault.matches", json!({ "url": page_text }))?;
         let items = result
             .get("items")
             .and_then(Value::as_array)
@@ -574,7 +603,7 @@ impl<U: Upstream> Host<U> {
             .into_iter()
             .find(|o| o.id == p.item_id)
             .ok_or(Code::NoMatch)?;
-        let revealed = self.upstream.call(
+        let revealed = self.ask(
             "vault.reveal",
             json!({ "id": item.id, "field": "password", "url": page.to_string() }),
         )?;
@@ -594,7 +623,7 @@ impl<U: Upstream> Host<U> {
         if !self.offered(&page)?.iter().any(|o| o.id == p.item_id) {
             return Err(Code::NoMatch);
         }
-        let code = self.upstream.call(
+        let code = self.ask(
             "vault.totp",
             json!({ "id": p.item_id, "url": page.to_string() }),
         )?;
@@ -609,7 +638,7 @@ impl<U: Upstream> Host<U> {
     /// The cards or identities to pick from: names, a card's last four digits and an address's city and country, never a value.
     fn profiles(&self, p: ProfilesParams) -> Result<Value, Code> {
         let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
-        let answer = self.upstream.call(
+        let answer = self.ask(
             "vault.fill.list",
             json!({ "url": page.to_string(), "kind": p.kind }),
         )?;
@@ -641,7 +670,7 @@ impl<U: Upstream> Host<U> {
         {
             return Err(Code::BadRequest);
         }
-        let answer = self.upstream.call(
+        let answer = self.ask(
             "vault.fill.reveal",
             json!({ "url": page.to_string(), "kind": p.kind, "id": p.item_id, "address": p.address,
                 "cvc": p.cvc }),
@@ -688,7 +717,7 @@ impl<U: Upstream> Host<U> {
         if let (Some(id), Some(map)) = (&p.item_id, params.as_object_mut()) {
             map.insert("item_id".to_string(), Value::String(id.clone()));
         }
-        self.upstream.call("vault.capture", params)?;
+        self.ask("vault.capture", params)?;
         Ok(json!({ "queued": true }))
     }
 }

@@ -7,13 +7,18 @@
 //!
 //! | Method | Params | Result |
 //! | --- | --- | --- |
-//! | `vault.status` | | `{exists, unlocked, device_unlock: {state, mechanism, less_protected}, account?}` |
+//! | `vault.status` | | `{exists, unlocked, device_unlock: {state, mechanism, method, less_protected}, keep_unlocked, account?}` |
 //! | `vault.create` | `{account_id, password, collection?}` (`account_id`: the level-1 account, which signs up first) | `{account}` |
 //! | `vault.unlock` | `{password}` | status |
 //! | `vault.unlock_device` | | status (prompts Touch ID / Windows Hello; no password) |
 //! | `vault.enroll_device` | | status (vault must be unlocked; prompts) |
 //! | `vault.unenroll_device` | | status |
-//! | `vault.lock` | | status |
+//! | `vault.lock` | | status (the asking surface only; the command line locks every surface) |
+//! | `vault.extension.unlock` | `{request, password}` (window only, open or locked; requests are `extension_requests` in the window's `vault.status`) | `{}` |
+//! | `vault.extension.refuse` | `{request}` | `{}` |
+//! | `vault.extension.decide` | `{request, approve}` (window only; requests are `extension_approvals` in the status of a locked window) | `{approved}` |
+//! | `vault.keep_unlocked` | | `{window, extension}` (the extension: `{extension}`) |
+//! | `vault.keep_unlocked.set` | `{surface, on}` (the extension: `{on}`) | the same |
 //! | `vault.change_password` | `{current_password, new_password}` | status |
 //! | `vault.collections` | | `{collections: [{id, name, items}]}` |
 //! | `vault.collection.add` | `{name}` | collection |
@@ -83,14 +88,16 @@ mod attachments;
 mod fill;
 mod owner;
 mod records;
+mod surfaces;
+
+pub use surfaces::{EngineUse, ASK_LIFE, SESSION_LEASE};
+use surfaces::{Serving, Surfaces};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "protected-unlock")]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub use attachments::attachment_dir;
 pub use rightkit_job_queue::{CommandSet, JobError, JobResult, Sink};
@@ -113,6 +120,16 @@ pub trait DeviceKeyStore: Send + Sync {
     /// Default is a no-op for stores that do not support deletion.
     fn clear(&self) -> Result<(), String> {
         Ok(())
+    }
+
+    /// The stored "keep unlocked" settings. `None`, the default, means both are off.
+    fn load_keep_unlocked(&self) -> Result<Option<u8>, String> {
+        Ok(None)
+    }
+
+    /// Stores the "keep unlocked" settings. The default store keeps none, so they cannot be turned on.
+    fn save_keep_unlocked(&self, _value: u8) -> Result<(), String> {
+        Err("this host keeps no settings".to_string())
     }
 
     /// The OS credential namespace that holds this device's unlock key (feature `protected-unlock`). `None`, the
@@ -165,6 +182,22 @@ impl DeviceKeyStore for OsKeyStore {
             .map_err(|e| e.to_string())
     }
 
+    fn load_keep_unlocked(&self) -> Result<Option<u8>, String> {
+        match self.store.get(&format!("{}-keep-unlocked", self.account)) {
+            Ok(found) => Ok(found.and_then(|secret| secret.expose_bytes().first().copied())),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn save_keep_unlocked(&self, value: u8) -> Result<(), String> {
+        self.store
+            .set(
+                &format!("{}-keep-unlocked", self.account),
+                &rightkit_credentials::Secret::from_bytes(vec![value]),
+            )
+            .map_err(|e| e.to_string())
+    }
+
     #[cfg(feature = "protected-unlock")]
     fn device_namespace(&self) -> Option<rightkit_credentials::Namespace> {
         Some(self.store.namespace().clone())
@@ -179,6 +212,11 @@ pub const METHODS: &[&str] = &[
     "vault.enroll_device",
     "vault.unenroll_device",
     "vault.lock",
+    "vault.keep_unlocked",
+    "vault.keep_unlocked.set",
+    "vault.extension.unlock",
+    "vault.extension.refuse",
+    "vault.extension.decide",
     "vault.change_password",
     "vault.collections",
     "vault.collection.add",
@@ -403,6 +441,7 @@ impl Caller<'static> {
 pub struct VaultAccess<'a> {
     path: &'a Path,
     vault: &'a Mutex<Option<Vault>>,
+    surfaces: &'a Mutex<Surfaces>,
     invalidated: Option<&'a AtomicBool>,
 }
 
@@ -411,6 +450,8 @@ impl VaultAccess<'_> {
         self.path
     }
 
+    /// Runs `f` for the surface this thread serves (the window unless it serves an extension session). While the
+    /// keys are held for the other surface only, it answers `locked` and `f` does not run.
     pub fn with<R>(&self, f: impl FnOnce(&mut Vault) -> JobResult<R>) -> JobResult<R> {
         let mut slot = self
             .vault
@@ -425,8 +466,26 @@ impl VaultAccess<'_> {
         if slot.is_none() && self.path.exists() {
             *slot = Some(Vault::open_owner(self.path).map_err(vault_error)?);
         }
+        surfaces::reconcile(self.surfaces, slot.as_ref());
         let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
+        let held = vault.is_unlocked();
+        let who = surfaces::serving_now();
+        let own = surfaces::owns();
+        let admitted = |state: &mut Surfaces| {
+            if own {
+                state.any()
+            } else {
+                state.admits(who.as_ref(), Instant::now())
+            }
+        };
+        if held && !admitted(&mut surfaces::state(self.surfaces)) {
+            return Err(vault_error(Error::Locked));
+        }
         let result = f(vault);
+        // Only a secret the person gave turns a locked vault into an open one, and that opens the window.
+        if !held && !own && who.is_none() && vault.is_unlocked() {
+            surfaces::state(self.surfaces).open_window();
+        }
         if slot.as_ref().is_some_and(Vault::is_invalidated) {
             *slot = None;
             if let Some(flag) = self.invalidated {
@@ -445,13 +504,75 @@ impl VaultAccess<'_> {
 pub struct VaultHandle {
     path: PathBuf,
     vault: Arc<Mutex<Option<Vault>>>,
+    surfaces: Arc<Mutex<Surfaces>>,
+    lock_epoch: Arc<AtomicU64>,
 }
 
 impl VaultHandle {
+    /// How many locks there have been. Compared inside `access().with`, under the vault lock, it says whether one
+    /// happened since an earlier `vault.status {lock_generation: true}`.
+    pub fn lock_generation(&self) -> u64 {
+        self.lock_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Runs `f` as the extension's pop-up in the browser whose paired key is `browser`: every command and vault
+    /// access on this thread is judged by `session`, not by the window. `host` is what the native host says started
+    /// it (the browser family and the extension id); a kept session comes back only to the same.
+    pub fn as_extension<R>(
+        &self,
+        browser: &str,
+        host: &str,
+        code: &str,
+        session: Option<&str>,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        let who = Serving {
+            browser: Some(browser.to_string()),
+            host: Some(host.to_string()),
+            code: Some(code.to_string()),
+            session: session.map(surfaces::digest_of),
+        };
+        surfaces::serving(who, f)
+    }
+
+    /// Whether `session` was given to a browser other than `browser`.
+    pub fn session_is_anothers(&self, browser: &str, session: &str) -> bool {
+        surfaces::state(&self.surfaces).is_anothers(browser, session)
+    }
+
+    /// Ends the sessions of a browser that is no longer paired.
+    pub fn end_browser(&self, browser: &str) {
+        surfaces::state(&self.surfaces).drop_browser(browser);
+    }
+
+    /// Runs `f` as the engine's own module: its vault access is for the keys, not for a surface, so it is refused only
+    /// when no surface is open. Not for anything a caller asked for.
+    pub fn as_engine<R>(&self, what: EngineUse, f: impl FnOnce() -> R) -> R {
+        surfaces::own(what, f)
+    }
+
+    /// Whether any surface holds the keys open.
+    pub fn any_surface_open(&self) -> bool {
+        surfaces::state(&self.surfaces).any()
+    }
+
+    /// Whether the asker on this thread is the window and it is open. False while the thread serves the extension.
+    pub fn window_open(&self) -> bool {
+        surfaces::serving_now().is_none()
+            && surfaces::state(&self.surfaces).admits(None, Instant::now())
+    }
+
+    /// Runs `f` for the window that asked, on a thread that otherwise works as the engine: its vault access is
+    /// judged by the window's lock, as on the caller's own thread.
+    pub fn as_caller<R>(&self, f: impl FnOnce() -> R) -> R {
+        surfaces::disown(f)
+    }
+
     pub fn access(&self) -> VaultAccess<'_> {
         VaultAccess {
             path: &self.path,
             vault: &self.vault,
+            surfaces: &self.surfaces,
             invalidated: None,
         }
     }
@@ -520,6 +641,8 @@ pub struct VaultCommands {
     kdf: KdfParams,
     keys: Box<dyn DeviceKeyStore>,
     vault: Arc<Mutex<Option<Vault>>>,
+    /// Taken only while the vault lock is held, or alone.
+    surfaces: Arc<Mutex<Surfaces>>,
     agent: Option<Arc<dyn AgentHook>>,
     /// Taken only while the vault lock is held, never the other way round.
     captures: Mutex<CaptureQueue>,
@@ -531,10 +654,10 @@ pub struct VaultCommands {
     /// One device step (enrol, unlock, unenrol) at a time. Never held with `vault` taken first.
     #[cfg(feature = "protected-unlock")]
     device_gate: Mutex<()>,
-    /// Counts locks. A device unlock that was waiting on the person when a lock happened must not open the vault
-    /// afterwards: the lock (session lock, sleep, idle) is the later and stronger decision.
-    #[cfg(feature = "protected-unlock")]
-    lock_epoch: AtomicU64,
+    /// Counts locks, always under the vault lock. An unlock that was waiting when a lock happened (a device unlock on
+    /// the person, a reset password on the network) must not open the vault afterwards: the lock (session lock,
+    /// sleep, idle) is the later and stronger decision.
+    lock_epoch: Arc<AtomicU64>,
 }
 
 impl VaultCommands {
@@ -551,6 +674,10 @@ impl VaultCommands {
             kdf,
             #[cfg(feature = "protected-unlock")]
             device_namespace: keys.device_namespace(),
+            // A setting that cannot be read is off.
+            surfaces: Arc::new(Mutex::new(Surfaces::kept(
+                keys.load_keep_unlocked().ok().flatten(),
+            ))),
             keys,
             vault: Arc::new(Mutex::new(None)),
             agent: None,
@@ -559,8 +686,7 @@ impl VaultCommands {
             events: Pending::new(),
             #[cfg(feature = "protected-unlock")]
             device_gate: Mutex::new(()),
-            #[cfg(feature = "protected-unlock")]
-            lock_epoch: AtomicU64::new(0),
+            lock_epoch: Arc::default(),
         }
     }
 
@@ -588,6 +714,8 @@ impl VaultCommands {
         hook.attach_vault(VaultHandle {
             path: self.path.clone(),
             vault: Arc::clone(&self.vault),
+            surfaces: Arc::clone(&self.surfaces),
+            lock_epoch: Arc::clone(&self.lock_epoch),
         });
         self.agent = Some(hook);
         self
@@ -865,8 +993,8 @@ fn now() -> u64 {
 impl VaultCommands {
     /// Run lock side effects while the vault lock is held.
     fn notify_locked(&self) {
-        #[cfg(feature = "protected-unlock")]
         self.lock_epoch.fetch_add(1, Ordering::SeqCst);
+        surfaces::state(&self.surfaces).close_all_surfaces();
         self.clear_captures();
         if let Some(hook) = &self.agent {
             hook.on_lock();
@@ -1024,6 +1152,7 @@ impl VaultCommands {
         if let Some(vault) = slot {
             out.insert("account".into(), Value::String(vault.account().to_string()));
         }
+        self.surface_status(slot, &mut out)?;
         Ok(Value::Object(out))
     }
 
@@ -1047,8 +1176,12 @@ impl VaultCommands {
     fn observe(&self, method: &str, result: &JobResult<Value>) {
         let ok = result.is_ok();
         let kind = match method {
-            "vault.unlock" | "vault.unlock_device" if ok => EventKind::Unlocked,
-            "vault.unlock" | "vault.unlock_device" => EventKind::UnlockFailed,
+            "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" if ok => {
+                EventKind::Unlocked
+            }
+            "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" => {
+                EventKind::UnlockFailed
+            }
             "vault.lock" if ok => EventKind::Locked,
             "vault.lock" => EventKind::LockFailed,
             "vault.change_password" => EventKind::PasswordChanged,
@@ -1077,6 +1210,22 @@ impl VaultCommands {
     }
 
     fn run_as(&self, caller: &Caller<'_>, method: &str, params: &Value) -> JobResult<Value> {
+        if caller.channel != Channel::Extension {
+            return self.run_checked(caller, method, params);
+        }
+        let who = Serving {
+            browser: None,
+            host: None,
+            code: None,
+            session: params
+                .get("session")
+                .and_then(Value::as_str)
+                .map(surfaces::digest_of),
+        };
+        surfaces::serving(who, || self.run_checked(caller, method, params))
+    }
+
+    fn run_checked(&self, caller: &Caller<'_>, method: &str, params: &Value) -> JobResult<Value> {
         // The channel's own list, checked again here whatever the transport allowed.
         if caller.channel == Channel::Extension && !EXTENSION_METHODS.contains(&method) {
             return Err(forbidden("the extension may not call that method"));
@@ -1103,6 +1252,12 @@ impl VaultCommands {
         if method == "vault.capture.take" && caller.channel != Channel::Window {
             return Err(forbidden("only the window may take captured logins"));
         }
+        if surfaces::serving_now().is_some()
+            && caller.channel != Channel::Extension
+            && !surfaces::POPUP_METHODS.contains(&method)
+        {
+            return Err(forbidden("the extension may not call that method"));
+        }
         // Before the vault lock is taken: the hook takes it in short pieces and holds none while it waits
         // on the network.
         if method.starts_with("vault.agent.") || method.starts_with("vault.grant.") {
@@ -1116,6 +1271,7 @@ impl VaultCommands {
                         &VaultAccess {
                             path: &self.path,
                             vault: &self.vault,
+                            surfaces: &self.surfaces,
                             invalidated: Some(&invalidated),
                         },
                     );
@@ -1147,8 +1303,10 @@ impl VaultCommands {
         if slot.is_none() && self.path.exists() {
             *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
         }
+        surfaces::reconcile(&self.surfaces, slot.as_ref());
         let result = self.run_with_slot(caller, &mut slot, method, params);
         self.drop_if_invalidated(&mut slot);
+        self.drop_unheld(&mut slot);
         result
     }
 
@@ -1159,8 +1317,26 @@ impl VaultCommands {
         method: &str,
         params: &Value,
     ) -> JobResult<Value> {
+        self.admit(caller, slot, method)?;
         match method {
-            "vault.status" => self.status(slot),
+            "vault.status" => {
+                let mut status = self.status(slot)?;
+                if caller.channel == Channel::Window && surfaces::serving_now().is_none() {
+                    self.add_extension_requests(&mut status);
+                }
+                if params.get("lock_generation").and_then(Value::as_bool) == Some(true) {
+                    status["lock_generation"] = json!(self.lock_epoch.load(Ordering::SeqCst));
+                }
+                Ok(status)
+            }
+            "vault.extension.ask" => self.ask_extension(slot),
+            "vault.extension.unlock" | "vault.extension.refuse" => {
+                self.answer_extension(caller, slot, method, params)
+            }
+            "vault.extension.decide" => self.decide_extension(caller, slot, params),
+            "vault.keep_unlocked" | "vault.keep_unlocked.set" => {
+                self.keep_unlocked(caller, method, params)
+            }
             "vault.create" => {
                 let first = params
                     .get("collection")
@@ -1179,22 +1355,34 @@ impl VaultCommands {
                 self.attach_index(&mut vault);
                 let account = vault.account().to_string();
                 *slot = Some(vault);
+                surfaces::state(&self.surfaces).open_window();
                 Ok(json!({ "account": account }))
             }
             "vault.unlock" => {
+                // Asked for after a wait: a lock since then wins. Under the vault lock, as every lock is.
+                if let Some(since) = params.get("lock_generation") {
+                    if since.as_u64() != Some(self.lock_epoch.load(Ordering::SeqCst)) {
+                        return Err(refuse(
+                            "locked_meanwhile",
+                            "the vault was locked while this was under way",
+                        ));
+                    }
+                }
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
                 vault
                     .unlock(text(params, "password")?)
                     .map_err(vault_error)?;
                 self.attach_index(vault);
+                surfaces::state(&self.surfaces).open_window();
                 self.status(slot)
             }
             "vault.lock" => {
                 // Under the vault lock, so a device unlock that finishes later sees that a lock happened.
-                if let Some(vault) = slot.as_mut() {
-                    vault.lock();
+                match surfaces::serving_now() {
+                    Some(who) => self.lock_session_in(slot, &who),
+                    None if caller.channel == Channel::Window => self.lock_window_in(slot),
+                    None => self.lock_all_in(slot),
                 }
-                self.notify_locked();
                 self.status(slot)
             }
             "vault.generate" => {
@@ -1374,6 +1562,7 @@ impl VaultCommands {
                         caller.conn,
                         &page.to_string(),
                         &[wanted],
+                        "code",
                         now(),
                     )?;
                 }
@@ -1530,7 +1719,8 @@ impl VaultCommands {
 #[cfg(not(feature = "protected-unlock"))]
 impl VaultCommands {
     fn device_status(&self, _slot: &Option<Vault>) -> Value {
-        json!({ "state": "unsupported", "mechanism": "none", "less_protected": false })
+        json!({ "state": "unsupported", "mechanism": "none", "method": "none",
+            "less_protected": false })
     }
 
     fn device_call(&self, _method: &str) -> JobResult<Value> {
@@ -1570,6 +1760,7 @@ impl VaultCommands {
         if slot.is_none() && self.path.exists() {
             *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
         }
+        surfaces::reconcile(&self.surfaces, slot.as_ref());
         let result = f(&mut slot);
         self.drop_if_invalidated(&mut slot);
         result
@@ -1585,12 +1776,16 @@ impl VaultCommands {
 
     fn device_status(&self, slot: &Option<Vault>) -> Value {
         use crate::device::{DeviceState, LESS_PROTECTED, MECHANISM};
+        let mut method = "none";
         let state = match (&self.device_namespace, slot) {
             (None, _) => DeviceState::Unsupported,
             (Some(_), None) => DeviceState::Unavailable,
             (Some(namespace), Some(vault)) => {
                 match crate::device::DeviceUnlock::new(namespace, &self.path, vault.account()) {
-                    Ok(device) => device.state(),
+                    Ok(device) => {
+                        method = device.method().as_str();
+                        device.state()
+                    }
                     Err(_) => DeviceState::Unavailable,
                 }
             }
@@ -1599,6 +1794,7 @@ impl VaultCommands {
         json!({
             "state": state.as_str(),
             "mechanism": if supported { MECHANISM } else { "none" },
+            "method": if supported { method } else { "none" },
             "less_protected": supported && LESS_PROTECTED,
         })
     }
@@ -1616,6 +1812,7 @@ impl VaultCommands {
                 .ok_or_else(|| vault_error(Error::NotFound))
         })?;
         let device = self.device_for(&account)?;
+        let mut session = None;
         match method {
             "vault.unenroll_device" => {
                 device.unenroll().map_err(device_error)?;
@@ -1623,6 +1820,12 @@ impl VaultCommands {
             "vault.enroll_device" => {
                 // A copy of the root key, taken under the lock and used with none held. Locked vault: `locked`.
                 let root = self.with_slot(|slot| {
+                    // The keys may be held for the extension alone.
+                    if !surfaces::state(&self.surfaces).admits(None, Instant::now())
+                        && slot.as_ref().is_some_and(Vault::is_unlocked)
+                    {
+                        return Err(vault_error(Error::Locked));
+                    }
                     slot.as_ref()
                         .ok_or_else(|| vault_error(Error::NotFound))?
                         .export_root()
@@ -1631,9 +1834,7 @@ impl VaultCommands {
                 device.enroll_root(&root).map_err(device_error)?;
             }
             _ => {
-                if self.with_slot(|slot| Ok(slot.as_ref().is_some_and(Vault::is_unlocked)))? {
-                    return self.with_slot(|slot| self.status(slot));
-                }
+                // Verified every time, also when the keys are already held for the other surface.
                 let epoch = self.lock_epoch.load(Ordering::SeqCst);
                 // The prompt: no vault lock is held.
                 let root = device.release_root().map_err(device_error)?;
@@ -1645,13 +1846,46 @@ impl VaultCommands {
                         ));
                     }
                     let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                    device.open(vault, root).map_err(device_error)?;
-                    self.attach_index(vault);
+                    let same = vault.is_unlocked()
+                        && crate::keys::keys_equal(
+                            &vault.export_root().map_err(vault_error)?,
+                            &root,
+                        );
+                    if !same {
+                        device.open(vault, root).map_err(device_error)?;
+                        self.attach_index(vault);
+                    }
+                    let asker = surfaces::serving_now()
+                        .and_then(|who| Some((who.browser?, who.host?, who.code?)));
+                    match asker {
+                        Some((browser, host, code)) => {
+                            session = Some(surfaces::state(&self.surfaces).add(
+                                &browser,
+                                &host,
+                                &code,
+                                Instant::now(),
+                            )?);
+                        }
+                        None => surfaces::state(&self.surfaces).open_window(),
+                    }
                     Ok(())
                 })?;
             }
         }
-        self.with_slot(|slot| self.status(slot))
+        let mut status = self.with_slot(|slot| {
+            let who = surfaces::serving_now().map(|who| Serving {
+                session: session.as_deref().map(surfaces::digest_of).or(who.session),
+                ..who
+            });
+            match who {
+                Some(who) => surfaces::serving(who, || self.status(slot)),
+                None => self.status(slot),
+            }
+        })?;
+        if let (Some(session), Some(map)) = (session, status.as_object_mut()) {
+            map.insert("session".into(), Value::String(session));
+        }
+        Ok(status)
     }
 }
 
@@ -1676,185 +1910,5 @@ impl CommandSet for VaultCommands {
 }
 
 #[cfg(test)]
-mod adversarial_tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    struct MemKeyStore(Mutex<Option<[u8; 32]>>);
-    impl DeviceKeyStore for MemKeyStore {
-        fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
-            Ok((*self.0.lock().unwrap_or_else(|e| e.into_inner()))
-                .map(|key| Zeroizing::new(key.to_vec())))
-        }
-        fn save(&self, key: &[u8]) -> core::result::Result<(), String> {
-            let key: [u8; 32] = key
-                .try_into()
-                .map_err(|_| "key is not 32 bytes".to_string())?;
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
-            Ok(())
-        }
-    }
-
-    pub(super) fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "rightkit-pv-ext-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("vault.rkpv");
-        let cmds = VaultCommands::new(
-            path.clone(),
-            KdfParams::minimum(),
-            Box::new(MemKeyStore(Mutex::new(None))),
-        );
-        assert!(cmds
-            .dispatch(
-                "vault.create",
-                &json!({ "account_id": "acct_synthetic", "password": "correct-horse-battery-staple" }),
-            )
-            .is_ok());
-        let col_id = cmds
-            .dispatch("vault.collections", &json!({}))
-            .ok()
-            .and_then(|v| {
-                v.get("collections")?
-                    .as_array()?
-                    .first()?
-                    .get("id")?
-                    .as_str()
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
-        assert!(!col_id.is_empty());
-        (path, cmds, col_id)
-    }
-
-    pub(super) fn remove_temp_vault(path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
-    }
-
-    fn cleanup(path: &Path) {
-        remove_temp_vault(path);
-    }
-
-    fn refused<T>(result: JobResult<T>) -> Option<String> {
-        result.err().map(|e| e.code)
-    }
-
-    #[test]
-    fn engine_totp_enforces_exact_origin_on_extension_channel() {
-        let (path, cmds, col) = setup_commands("totp-origin");
-        let saved = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Bank",
-                "username": "bob",
-                "origins": ["https://bank.example"],
-                "fields": {},
-                "secrets": {
-                    "password": "pw",
-                    "totp_seed": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
-                }
-            }),
-        );
-        assert!(saved.is_ok());
-        let id = saved
-            .ok()
-            .and_then(|v| v.get("id")?.as_str().map(str::to_string))
-            .unwrap_or_default();
-
-        // Window channel can fetch live TOTP without exposing seed.
-        let win = cmds.dispatch("vault.totp", &json!({ "id": id }));
-        assert!(win.is_ok());
-        let win_val = win.ok().unwrap_or(Value::Null);
-        assert_eq!(
-            win_val.get("code").and_then(Value::as_str).map(str::len),
-            Some(6)
-        );
-        assert!(!win_val.to_string().contains("GEZDGNBVGY3TQOJQ"));
-
-        // Extension channel with exact matching origin succeeds once the window approved it; mismatched/subdomain origin is refused.
-        let ext = Caller {
-            channel: Channel::Extension,
-            conn: 1,
-            peer: &NoPeer,
-        };
-        let page = json!({ "id": id, "url": "https://bank.example/login" });
-        for _ in 0..2 {
-            let waiting = cmds.dispatch_as(&ext, "vault.totp", &page);
-            assert_eq!(
-                waiting.err().map(|e| e.code),
-                Some("approval_pending".into())
-            );
-        }
-        let asked = cmds
-            .dispatch("vault.owner.pending", &json!({}))
-            .unwrap_or_default();
-        assert_eq!(
-            asked.pointer("/requests/0/wanted/0/field"),
-            Some(&json!("totp"))
-        );
-        let request = asked.pointer("/requests/0/request").cloned();
-        let decided = cmds.dispatch(
-            "vault.owner.decide",
-            &json!({ "request": request, "approve": true }),
-        );
-        assert!(decided.is_ok());
-        assert!(cmds.dispatch_as(&ext, "vault.totp", &page).is_ok());
-        // One approval is one code.
-        let again = cmds.dispatch_as(&ext, "vault.totp", &page);
-        assert_eq!(again.err().map(|e| e.code), Some("approval_pending".into()));
-        let evil_ext = cmds.dispatch_as(
-            &ext,
-            "vault.totp",
-            &json!({ "id": id, "url": "https://evil.bank.example/login" }),
-        );
-        assert_eq!(
-            evil_ext.err().map(|e| e.code),
-            Some("origin_mismatch".into())
-        );
-        let missing_url = cmds.dispatch_as(&ext, "vault.totp", &json!({ "id": id }));
-        assert_eq!(missing_url.err().map(|e| e.code), Some("invalid".into()));
-
-        remove_temp_vault(&path);
-    }
-
-    #[test]
-    fn the_extension_gets_nothing_while_an_agent_is_at_work() -> JobResult<()> {
-        struct Busy;
-        impl AgentHook for Busy {
-            fn call(
-                &self,
-                _: &Caller<'_>,
-                _: &str,
-                _: &Value,
-                _: &VaultAccess<'_>,
-            ) -> JobResult<Value> {
-                Ok(Value::Null)
-            }
-            fn agent_at_work(&self) -> bool {
-                true
-            }
-        }
-        let (path, cmds, _) = setup_commands("agent-at-work");
-        let cmds = cmds.with_agent(Arc::new(Busy));
-        let ext = Caller {
-            channel: Channel::Extension,
-            conn: 1,
-            peer: &NoPeer,
-        };
-        for method in LOCKED_DOWN_METHODS {
-            let answer = cmds.dispatch_as(&ext, method, &json!({}));
-            assert_eq!(refused(answer), Some("agent_active".to_string()));
-        }
-        assert!(cmds.dispatch_as(&ext, "vault.status", &json!({})).is_ok());
-        cleanup(&path);
-        Ok(())
-    }
-}
+#[path = "../tests/private/engine_adversarial.rs"]
+mod adversarial_tests;

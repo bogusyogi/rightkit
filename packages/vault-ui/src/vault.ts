@@ -10,6 +10,7 @@ export type VaultCommand =
   | "vault.account.browser_finish"
   | "vault.account.browser_open"
   | "vault.account.browser_cancel"
+  | "vault.account.reset_page"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -17,8 +18,13 @@ export type VaultCommand =
   | "vault.create"
   | "vault.delete"
   | "vault.enroll_device"
+  | "vault.extension.decide"
+  | "vault.extension.refuse"
+  | "vault.extension.unlock"
   | "vault.generate"
   | "vault.get"
+  | "vault.keep_unlocked"
+  | "vault.keep_unlocked.set"
   | "vault.list"
   | "vault.lock"
   | "vault.matches"
@@ -37,13 +43,43 @@ export interface DeviceUnlockStatus {
   state: "unsupported" | "available" | "enrolled" | "invalidated" | "unavailable";
   mechanism?: string | null;
   less_protected?: boolean;
+  /** What the person is asked for. */
+  method?: "touch_id" | "mac_password" | "hello" | "none";
+}
+/** "Keep unlocked", one setting for this computer for each surface. */
+export interface KeepUnlocked {
+  window: boolean;
+  extension: boolean;
 }
 export type DeviceUnlockState = DeviceUnlockStatus["state"];
 export interface VaultStatus {
   exists: boolean;
   unlocked: boolean;
   device_unlock?: DeviceUnlockStatus;
+  keep_unlocked?: KeepUnlocked;
+  /** A browser extension is unlocked. Recovery and joining answer `extension_open` until none is. */
+  extension_open?: boolean;
+  /** Locked browser extensions asking for the master password here. */
+  extension_requests?: ExtensionRequest[];
+  /** What an open extension waits for while this window is locked. */
+  extension_approvals?: ExtensionApproval[];
   account?: string;
+}
+export interface ExtensionApproval {
+  request: string;
+  browser: "chromium" | "firefox";
+  site: string;
+  kind: "code" | "card" | "address";
+  /** The pairing code of that browser. */
+  code: string;
+  expires_in: number;
+}
+export interface ExtensionRequest {
+  request: string;
+  browser: "chromium" | "firefox";
+  /** The pairing code of that browser. */
+  code: string;
+  expires_in: number;
 }
 export interface Collection { id: string; name: string; items: number }
 
@@ -121,10 +157,16 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     create: (accountId: string, password: string, collection?: string) =>
       call<{ account: string }>("vault.create", collection ? { account_id: accountId, password, collection } : { account_id: accountId, password }),
     /** Listens on this computer for a sign-in at the site. `page` is to be opened in the person's own browser. */
-    accountBrowserBegin: (isNew = false) => call<{ page: string }>("vault.account.browser_begin", isNew ? { new: true } : {}),
+    accountBrowserBegin: (isNew = false, forgot = false) =>
+      call<{ page: string }>("vault.account.browser_begin", { ...(isNew ? { new: true } : {}), ...(forgot ? { forgot: true } : {}) }),
+    /** Where a forgotten master password is reset, to be opened in the person's own browser. */
+    accountResetPage: () => call<{ page: string }>("vault.account.reset_page"),
     /** Waits until the person has signed in there. */
     accountBrowserFinish: () => call<{ account: string }>("vault.account.browser_finish"),
-    /** Brings that account's vault to this device with the master password. It is left locked. */
+    /**
+     * Brings that account's vault to this device with the master password. It is left locked, except after
+     * `accountBrowserBegin(false, true)`: the vault already here then takes the new password and is unlocked.
+     */
     accountBrowserOpen: (password: string) => call<{ account: string }>("vault.account.browser_open", { password }),
     /** The person left the sign-in: nothing waits for the browser any more. */
     accountBrowserCancel: () => call<unknown>("vault.account.browser_cancel"),
@@ -133,6 +175,13 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     enrollDevice: () => call<VaultStatus>("vault.enroll_device"),
     unenrollDevice: () => call<VaultStatus>("vault.unenroll_device"),
     lock: () => call<VaultStatus>("vault.lock"),
+    /** Opens the asking extension, not this window. */
+    extensionUnlock: (request: string, password: string) => call<unknown>("vault.extension.unlock", { request, password }),
+    extensionRefuse: (request: string) => call<unknown>("vault.extension.refuse", { request }),
+    extensionDecide: (request: string, approve: boolean) => call<unknown>("vault.extension.decide", { request, approve }),
+    keepUnlocked: () => call<KeepUnlocked>("vault.keep_unlocked"),
+    /** Only while the window is open. */
+    setKeepUnlocked: (surface: keyof KeepUnlocked, on: boolean) => call<KeepUnlocked>("vault.keep_unlocked.set", { surface, on }),
     changePassword: (currentPassword: string, newPassword: string) =>
       call<VaultStatus>("vault.change_password", { current_password: currentPassword, new_password: newPassword }),
     collections: async () => (await call<{ collections: Collection[] }>("vault.collections")).collections,

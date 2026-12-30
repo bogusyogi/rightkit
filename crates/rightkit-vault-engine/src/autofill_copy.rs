@@ -1,15 +1,17 @@
 //! The sealed copy of the vault that a macOS AutoFill extension reads from the app's App Group container,
 //! plus optional synchronization of the vault root key into the shared Data Protection Keychain access group
-//! (behind Touch ID / biometry) so the extension can open the copy without asking for the master password.
+//! (behind Touch ID, or the login password where there is no fingerprint) so the extension can open the copy without
+//! asking for the master password. The key is written only while device unlock is turned on.
 //!
 //! The copy is the vault as it is stored, sealed: no key is written to the App Group file. The engine is the
 //! copy's one writer. It looks every [`EVERY`] while it runs and writes only when the vault changed; a locked
 //! vault leaves the last copy where it is, and a vault that is gone takes its copy and synced root key with it.
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rightkit_password_vault::engine::{JobResult, VaultHandle};
+use rightkit_password_vault::engine::{EngineUse, JobResult, VaultHandle};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -24,8 +26,24 @@ pub fn group_container_file(home: &Path, group: &str, file: &str) -> PathBuf {
     home.join("Library/Group Containers").join(group).join(file)
 }
 
+/// How the person asked for this device to open without the master password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Fingerprint,
+    LoginPassword,
+}
+
 /// Synchronizes the vault root key into the shared Keychain access group read by the AutoFill extension.
 pub trait AutofillKeySync: Send + Sync {
+    /// Whether the person turned device unlock on for this vault, and how. `None`: the key is not written, and one
+    /// written earlier is removed.
+    fn enrolled(&self, _vault_file: &Path, _account: &str) -> Option<Presence> {
+        Some(Presence::Fingerprint)
+    }
+    /// Stores the key behind `presence`.
+    fn store_root_key_for(&self, key: &[u8; 32], _presence: Presence) -> Result<(), String> {
+        self.store_root_key(key)
+    }
     fn store_root_key(&self, key: &[u8; 32]) -> Result<(), String>;
     fn remove_root_key(&self) -> Result<(), String>;
 }
@@ -37,7 +55,9 @@ pub struct AutofillCopy {
     vault: Slot,
     written: std::sync::Mutex<Option<[u8; 32]>>,
     key_sync: Option<Arc<dyn AutofillKeySync>>,
-    synced_key: std::sync::Mutex<Option<[u8; 32]>>,
+    synced_key: std::sync::Mutex<Option<(Presence, [u8; 32])>>,
+    /// The key was removed because device unlock is off, so it is not removed every few seconds.
+    cleared: std::sync::atomic::AtomicBool,
     backed_up: std::sync::OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
@@ -58,6 +78,7 @@ impl AutofillCopy {
             written: std::sync::Mutex::new(None),
             key_sync,
             synced_key: std::sync::Mutex::new(None),
+            cleared: Default::default(),
             backed_up: std::sync::OnceLock::new(),
         })
     }
@@ -103,23 +124,43 @@ impl AutofillCopy {
             }
             return Ok(removed_file || removed_key);
         }
-        let snapshot = self.vault.get()?.access().with(|vault| {
-            if vault.is_unlocked() {
+        // The engine's own work: it goes on while either surface holds the keys.
+        let handle = self.vault.get()?;
+        let (account, snapshot) = handle.as_engine(EngineUse::AutofillCopy, || {
+            handle.access().with(|vault| {
+                let account = vault.account().to_string();
+                if !vault.is_unlocked() {
+                    return Ok((account, None));
+                }
                 let bytes = vault.to_bytes().map_err(vault_error)?;
                 let root_key = if self.key_sync.is_some() {
                     Some(vault.export_root_key().map_err(vault_error)?)
                 } else {
                     None
                 };
-                Ok(Some((bytes, root_key)))
-            } else {
-                Ok(None)
-            }
+                Ok((account, Some((bytes, root_key))))
+            })
         })?;
-        let Some((bytes, root_key)) = snapshot else {
-            return Ok(false);
-        };
+        // Device unlock turned off takes the key with it at once, open vault or not.
         let mut changed = false;
+        let mut presence = None;
+        if let Some(sync) = &self.key_sync {
+            presence = sync.enrolled(&self.source, &account);
+            if presence.is_some() {
+                self.cleared.store(false, Ordering::SeqCst);
+            } else {
+                *lock(&self.synced_key) = None;
+                if !self.cleared.load(Ordering::SeqCst) {
+                    sync.remove_root_key()
+                        .map_err(|e| refuse("autofill_keychain", e))?;
+                    self.cleared.store(true, Ordering::SeqCst);
+                    changed = true;
+                }
+            }
+        }
+        let Some((bytes, root_key)) = snapshot else {
+            return Ok(changed);
+        };
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
         if *written != Some(digest) || !self.target.exists() {
             if let Some(folder) = self.target.parent() {
@@ -138,14 +179,14 @@ impl AutofillCopy {
                 .map_err(|e| refuse("autofill_copy", e.to_string()))?;
             changed = true;
         }
-        if let (Some(sync), Some(key)) = (&self.key_sync, root_key) {
+        if let (Some(sync), Some(key), Some(presence)) = (&self.key_sync, root_key, presence) {
             let key_bytes = key.expose();
             let key_digest: [u8; 32] = Sha256::digest(key_bytes).into();
             let mut synced_key = lock(&self.synced_key);
-            if *synced_key != Some(key_digest) {
-                sync.store_root_key(key_bytes)
+            if *synced_key != Some((presence, key_digest)) {
+                sync.store_root_key_for(key_bytes, presence)
                     .map_err(|e| refuse("autofill_keychain", e))?;
-                *synced_key = Some(key_digest);
+                *synced_key = Some((presence, key_digest));
                 changed = true;
             }
         }

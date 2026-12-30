@@ -52,9 +52,15 @@ pub struct MetaWire {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bytes(pub Vec<u8>);
 
+/// The length of `bytes` bytes as padded base64. `BASE64.encode_len` panics on more than 8 MiB where `usize` has 32 bits.
+pub(crate) const fn base64_len(bytes: usize) -> usize {
+    bytes.div_ceil(3).saturating_mul(4)
+}
+
 impl Serialize for Bytes {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&BASE64.encode(&self.0))
+        // Piece by piece: `encode` panics on more than 8 MiB where `usize` has 32 bits, which is the browser.
+        serializer.collect_str(&BASE64.encode_display(&self.0))
     }
 }
 
@@ -271,4 +277,25 @@ pub struct FileProbe {
     pub account: String,
     pub kdf: FileKdf,
     pub salt: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_the_same_base64_at_every_length() -> Result<(), serde_json::Error> {
+        // Around the encoder's own piece size, and past 8 MiB. The panic itself needs a 32-bit `usize`, so not here.
+        for length in (0..=9).chain(760..=776).chain([8 * 1024 * 1024 + 1]) {
+            let bytes: Vec<u8> = (0..=250).cycle().take(length).collect();
+            let text = serde_json::to_string(&Bytes(bytes.clone()))?;
+            assert!(text == format!("\"{}\"", BASE64.encode(&bytes)), "{length}");
+            assert_eq!(base64_len(length) + 2, text.len());
+            assert!(
+                serde_json::from_str::<Bytes>(&text)? == Bytes(bytes),
+                "{length}"
+            );
+        }
+        Ok(())
+    }
 }

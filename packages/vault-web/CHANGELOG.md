@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- Breaking (`WASM_ABI_VERSION = 15`): needs `rightkit-vault-wasm` 0.11.0.
+- `CoreErrorCode` has `password_required`.
+- Turn passkey unlock on just after the password with `enrollPrfUnlocked`; the vault worker takes `passkeyEnrolment`. One start per unlock.
+- A web vault locks after 30 minutes unused (was 5).
+
 ## 0.12.0
 
 - Breaking (`WASM_ABI_VERSION = 14`): needs `rightkit-vault-wasm` 0.10.0.

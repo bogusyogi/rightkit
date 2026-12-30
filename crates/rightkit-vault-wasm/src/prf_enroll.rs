@@ -1,6 +1,8 @@
 //! Turning on passkey (PRF) unlock for a remembered browser, as one state machine: `begin` (the master password opens the
 //! vault), `register` (the first PRF output seals), `verify` (a second, fresh output must open both). Only `verify`
 //! returns the record to store. A step out of order, a late step or a failed one drops everything held, keys included.
+//! `begin_unlocked` starts from a vault already open with the password a moment ago, without asking for it again:
+//! one start for one password, however that start ends.
 #![deny(unsafe_code)]
 
 use data_encoding::BASE64URL_NOPAD;
@@ -10,8 +12,9 @@ use zeroize::Zeroizing;
 
 use crate::crypt::{hex_encode, random_array};
 use crate::error::{Code, CoreError, Result};
-use crate::prf::{self, PrfInput};
+use crate::prf::{self, PrfInput, VaultSeal};
 use crate::session::{seconds, Core};
+use rightkit_password_vault::RootKey;
 
 /// How long the master password's core may be held before the steps must be done.
 pub const PRF_WINDOW_MS: u64 = 2 * 60_000;
@@ -37,8 +40,19 @@ struct DeviceRecordWire {
     keys: Value,
 }
 
+/// What `begin_unlocked` reads beside the open vault.
+pub struct PrfUnlockedBegin<'a> {
+    pub persisted_json: &'a str,
+    pub device_record_json: Option<&'a str>,
+    pub sync_device_keys_json: Option<&'a str>,
+    pub rp_name: &'a str,
+    pub user_label: &'a str,
+}
+
 struct Held {
-    core: Core,
+    account: String,
+    device_id: String,
+    root: RootKey,
     persisted_json: Zeroizing<String>,
     device_keys_json: Option<String>,
     prf_salt: String,
@@ -83,8 +97,8 @@ fn unsupported() -> CoreError {
 fn context(held: &Held, credential_id: &str, purpose: &str) -> String {
     json!({
         "version": 1,
-        "account": held.core.account(),
-        "deviceId": held.core.device_id(),
+        "account": held.account.as_str(),
+        "deviceId": held.device_id.as_str(),
         "credentialId": credential_id,
         "purpose": purpose,
     })
@@ -115,6 +129,38 @@ impl PrfEnrollment {
             return Err(CoreError::invalid("Enter the master password."));
         }
         let core = Core::open(input.persisted_json, input.password)?;
+        self.hold(
+            &core,
+            PrfUnlockedBegin {
+                persisted_json: input.persisted_json,
+                device_record_json: input.device_record_json,
+                sync_device_keys_json: input.sync_device_keys_json,
+                rp_name: input.rp_name,
+                user_label: input.user_label,
+            },
+            now,
+        )
+    }
+
+    /// [`PrfEnrollment::begin`] for a vault the master password opened within the last
+    /// [`crate::PASSWORD_FRESH_MS`]; otherwise `password_required`. A successful start uses that unlock up; a refused
+    /// one does not.
+    pub fn begin_unlocked(
+        &mut self,
+        core: &mut Core,
+        input: PrfUnlockedBegin<'_>,
+        now_ms: f64,
+    ) -> Result<String> {
+        self.reset();
+        let now = seconds(now_ms)?;
+        core.require_fresh_password(now)?;
+        let options = self.hold(core, input, now)?;
+        core.use_up_password();
+        Ok(options)
+    }
+
+    fn hold(&mut self, core: &Core, input: PrfUnlockedBegin<'_>, now: u64) -> Result<String> {
+        let root = core.password_root()?;
         let record = input
             .device_record_json
             .and_then(|json| serde_json::from_str::<DeviceRecordWire>(json).ok())
@@ -135,7 +181,9 @@ impl PrfEnrollment {
         })
         .to_string();
         self.step = Step::Begun(Box::new(Held {
-            core,
+            account: core.account().to_string(),
+            device_id: core.device_id().to_string(),
+            root,
             persisted_json: Zeroizing::new(input.persisted_json.to_string()),
             device_keys_json,
             prf_salt,
@@ -167,12 +215,21 @@ impl PrfEnrollment {
             context_json: &canary_context,
             kdf_salt_hex: &held.kdf_salt,
         })?;
-        let envelope_json = held.core.seal_for_prf(
-            output,
-            &context(&held, credential_id, "vault"),
-            &held.kdf_salt,
-            held.device_keys_json.as_deref(),
+        let vault_context = context(&held, credential_id, "vault");
+        let envelope_json = prf::seal_vault(
+            &PrfInput {
+                output: &output,
+                context_json: &vault_context,
+                kdf_salt_hex: &held.kdf_salt,
+            },
+            &VaultSeal {
+                root: held.root.expose(),
+                device_keys_json: held.device_keys_json.as_deref(),
+                account: &held.account,
+                device_id: Some(&held.device_id),
+            },
         )?;
+        drop(output);
         let answer = json!({ "verifyChallenge": BASE64URL_NOPAD.encode(&random_array::<32>()?) })
             .to_string();
         self.step = Step::Registered(Box::new(Sealed {
@@ -220,8 +277,8 @@ impl PrfEnrollment {
             serde_json::from_str(&sealed.envelope_json).map_err(|_| CoreError::internal())?;
         Ok(json!({
             "version": 1,
-            "account": held.core.account(),
-            "deviceId": held.core.device_id(),
+            "account": held.account.as_str(),
+            "deviceId": held.device_id.as_str(),
             "credentialId": sealed.credential_id.as_str(),
             "prfSalt": held.prf_salt.as_str(),
             "kdfSalt": held.kdf_salt.as_str(),
@@ -237,6 +294,117 @@ mod tests {
     use super::*;
 
     const PASSWORD: &str = "correct horse battery staple";
+
+    fn unlocked_begin(
+        machine: &mut PrfEnrollment,
+        core: &mut Core,
+        persisted: &str,
+        now_ms: f64,
+    ) -> Result<()> {
+        let input = PrfUnlockedBegin {
+            persisted_json: persisted,
+            device_record_json: None,
+            sync_device_keys_json: None,
+            rp_name: "Ward",
+            user_label: "Ward",
+        };
+        machine.begin_unlocked(core, input, now_ms).map(|_| ())
+    }
+
+    #[test]
+    fn without_the_password_only_within_a_minute_of_it() -> Result<()> {
+        let kdf = r#"{"memoryKib":65536,"iterations":3,"lanes":1}"#;
+        let (_, persisted) = Core::create(
+            Zeroizing::new(PASSWORD.to_string()),
+            kdf,
+            "dev_made_up",
+            1.0,
+        )?;
+        let password = || Zeroizing::new(PASSWORD.to_string());
+        let opened = || Core::open_at(&persisted, password(), 1000.0);
+        let mut core = opened()?;
+        let mut machine = PrfEnrollment::default();
+        unlocked_begin(&mut machine, &mut core, &persisted, 1_060_000.0)?;
+        machine.register("cred", output(7), 1_060_001.0)?;
+        machine.verify(output(7), 1_060_002.0)?;
+        let mut stale = opened()?;
+        assert_eq!(
+            code(unlocked_begin(
+                &mut machine,
+                &mut stale,
+                &persisted,
+                1_060_001.0
+            )),
+            Some(Code::PasswordRequired)
+        );
+        // A clock set back to before the unlock is too late, within the same second as well. The refusal uses
+        // nothing up.
+        let mut later = Core::open_at(&persisted, password(), 1000.9)?;
+        assert_eq!(
+            code(unlocked_begin(
+                &mut machine,
+                &mut later,
+                &persisted,
+                1_000_500.0
+            )),
+            Some(Code::PasswordRequired)
+        );
+        unlocked_begin(&mut machine, &mut later, &persisted, 1_000_901.0)?;
+        // Opened without a time, as after a passkey unlock: nothing says when the password was given.
+        let mut untimed = Core::open(&persisted, password())?;
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut untimed, &persisted, NOW)),
+            Some(Code::PasswordRequired)
+        );
+        core.lock();
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut core, &persisted, NOW)),
+            Some(Code::Locked)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_password_allows_one_start_however_it_ends() -> Result<()> {
+        let kdf = r#"{"memoryKib":65536,"iterations":3,"lanes":1}"#;
+        let (mut made, persisted) = Core::create(
+            Zeroizing::new(PASSWORD.to_string()),
+            kdf,
+            "dev_made_up",
+            1000.0,
+        )?;
+        let opened = || Core::open_at(&persisted, Zeroizing::new(PASSWORD.to_string()), 1000.0);
+        let mut machine = PrfEnrollment::default();
+        // Refused before any step: the unlock is still there to use.
+        assert!(unlocked_begin(&mut machine, &mut made, &persisted, f64::NAN).is_err());
+        unlocked_begin(&mut machine, &mut made, &persisted, NOW)?;
+        // Aborted.
+        machine.reset();
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut made, &persisted, NOW)),
+            Some(Code::PasswordRequired)
+        );
+        // Failed.
+        let mut failed = opened()?;
+        unlocked_begin(&mut machine, &mut failed, &persisted, NOW)?;
+        assert_eq!(code(machine.verify(output(7), NOW)), Some(Code::Expired));
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut failed, &persisted, NOW)),
+            Some(Code::PasswordRequired)
+        );
+        // Expired.
+        let mut late = opened()?;
+        unlocked_begin(&mut machine, &mut late, &persisted, NOW)?;
+        assert_eq!(
+            code(machine.register("cred", output(7), LATE)),
+            Some(Code::Expired)
+        );
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut late, &persisted, NOW)),
+            Some(Code::PasswordRequired)
+        );
+        Ok(())
+    }
     const NOW: f64 = 1_000_000.0;
     const LATE: f64 = NOW + PRF_WINDOW_MS as f64 + 1.0;
 

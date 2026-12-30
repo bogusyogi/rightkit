@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- `unlockInApp` asks the app to open the extension with the master password.
+- **Breaking:** the extension has its own lock. It keeps the app's session in `storage.session` and tells the app once a minute that its browser still runs. The manifest needs the `storage` and `alarms` permissions. Needs `rightkit-vault-engine` 0.8.0.
+- `keepUnlocked` and `setKeepUnlocked` on the pop-up's vault.
+
 ## 0.4.0
 
 - The core's declarations (`src/pkg/core.d.ts`) are committed, so a type check compiles nothing; a build whose exports differ from them fails.

@@ -97,7 +97,7 @@ function bindings(probe: Probe): WasmBindings {
       create: () => {
         throw new Error("unused in this test");
       },
-      open: () => fakeCore(probe),
+      openAt: () => fakeCore(probe),
     },
     VaultSync: {
       open: (_core, metaJson, keysJson, pinJson, state, address): VaultSyncHandle => {

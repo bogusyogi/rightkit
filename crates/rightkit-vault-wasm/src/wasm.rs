@@ -126,6 +126,18 @@ impl VaultCore {
         Ok(VaultCore { inner })
     }
 
+    /// `open`, keeping when the password was given (`Core::open_at`).
+    #[wasm_bindgen(js_name = openAt)]
+    pub fn open_at(
+        persisted_json: &str,
+        password: String,
+        now_seconds: f64,
+    ) -> Result<VaultCore, JsError> {
+        let inner =
+            Core::open_at(persisted_json, Zeroizing::new(password), now_seconds).map_err(thrown)?;
+        Ok(VaultCore { inner })
+    }
+
     /// A forgotten master password (`Core::recover`). Returns `{ core, persisted, recoveryCode }`. The caller has had
     /// the Cloudflare account proven first.
     pub fn recover(

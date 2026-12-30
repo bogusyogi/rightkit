@@ -16,6 +16,8 @@ export class VaultCallError extends Error {
   }
 }
 
+const PRF_SESSION: ReadonlySet<CommandName> = new Set<CommandName>(["prf_register", "prf_verify", "prf_abort"]);
+
 /** The worker holds no open vault: it was locked, or it dropped the vault because another tab changed it (`stale`). */
 export const isLockedError = (e: unknown): boolean => e instanceof VaultCallError && (e.code === "locked" || e.code === "stale");
 
@@ -111,6 +113,11 @@ export class VaultClient {
     params: CommandMap[C]["params"],
     secret: readonly Uint8Array[] = [],
   ): Promise<CommandMap[C]["result"]> {
+    // These only continue or end the passkey steps a running worker holds: without one, the vault has locked.
+    if (!this.ready && PRF_SESSION.has(command)) {
+      for (const b of secret) b.fill(0);
+      throw new VaultCallError("locked", "The vault locked.");
+    }
     let worker: Worker;
     try {
       worker = await this.start();

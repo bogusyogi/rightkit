@@ -49,6 +49,8 @@ pub enum Code {
     VaultExists,
     /// The file is not a backup of this app, or it was altered.
     BackupInvalid,
+    /// The master password has to be typed for this.
+    PasswordRequired,
 }
 
 impl Code {
@@ -83,6 +85,7 @@ impl Code {
             Code::FieldInvalid => "field_invalid",
             Code::VaultExists => "vault_exists",
             Code::BackupInvalid => "backup_invalid",
+            Code::PasswordRequired => "password_required",
         }
     }
 }

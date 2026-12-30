@@ -144,9 +144,11 @@ pub fn route(
 }
 
 /// The popup vault requests relayed as they are.
-const RELAYED: [&str; 7] = [
+const RELAYED: [&str; 9] = [
     "popup.status",
+    "popup.keep_unlocked",
     "popup.unlock",
+    "popup.unlock_in_app",
     "popup.lock",
     "popup.search",
     "popup.item",
@@ -154,7 +156,8 @@ const RELAYED: [&str; 7] = [
     "popup.recent",
 ];
 /// The ones that read, copy or change a secret: the app is told about the click first.
-const CLICKED: [&str; 5] = [
+const CLICKED: [&str; 6] = [
+    "popup.keep_unlocked.set",
     "popup.reveal",
     "popup.totp",
     "popup.save",
@@ -178,6 +181,8 @@ pub fn relay(method: &str, params: &Value) -> Result<Relay, &'static str> {
         // A login not yet made has no id: its token is for "new".
         let item_id = if method == "popup.create" {
             Some(Value::from("new"))
+        } else if method == "popup.keep_unlocked.set" {
+            Some(Value::from("keep_unlocked"))
         } else {
             params.get("id").cloned()
         };

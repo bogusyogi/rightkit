@@ -17,7 +17,6 @@
 
 use std::io::Write;
 
-use data_encoding::BASE64;
 use rightkit_password_vault::form::{self, kept_out_of_form};
 use rightkit_password_vault::revealable::{has_totp_seed, is_revealable};
 use rightkit_password_vault::template::first_unfit;
@@ -45,9 +44,9 @@ use crate::prf::{self, Bound, PrfInput, VaultSeal};
 use crate::roster::PinWire;
 use crate::totp;
 use crate::wire::{
-    Bytes, CollectionInfoWire, DeltaWire, DraftWire, EnvelopeWire, FileProbe, ImportResultWire,
-    KdfWire, MetaWire, OptionsWire, PersistedWire, RemoveResultWire, SaveResultWire, SummaryWire,
-    TotpWire,
+    base64_len, Bytes, CollectionInfoWire, DeltaWire, DraftWire, EnvelopeWire, FileProbe,
+    ImportResultWire, KdfWire, MetaWire, OptionsWire, PersistedWire, RemoveResultWire,
+    SaveResultWire, SummaryWire, TotpWire,
 };
 use crate::{
     kdf_capacity_kib, FIRST_COLLECTION, HEAP_CEILING_BYTES, MAX_DRAFT_BYTES, MAX_ENVELOPE_BYTES,
@@ -109,6 +108,12 @@ pub fn seconds(value: f64) -> Result<u64> {
     } else {
         Err(CoreError::invalid("The time is not valid."))
     }
+}
+
+/// A time in seconds as milliseconds, rounded up, so that no earlier moment of the same second counts as after it.
+fn milliseconds(seconds_given: f64) -> Result<u64> {
+    seconds(seconds_given)?;
+    Ok((seconds_given * 1000.0).ceil() as u64)
 }
 
 pub(crate) fn to_params(wire: KdfWire) -> Result<KdfParams> {
@@ -341,9 +346,14 @@ pub struct Core {
     pub(crate) in_step: bool,
     /// What was due in the trash has been deleted since the vault was opened.
     pub(crate) purged: bool,
+    /// When the master password opened this vault, in milliseconds, if the page said and no passkey start has used it.
+    password_at: Option<u64>,
     /// The field the last `save` refused, if it refused one.
     refused: Option<String>,
 }
+
+/// How long after the master password a passkey unlock can be turned on without typing it again.
+pub const PASSWORD_FRESH_MS: u64 = 60_000;
 
 /// The vault record that says a whole first pull has finished here. It is this browser's alone: it never syncs.
 pub(crate) const FIRST_DOWNLOAD: &str = "first-download";
@@ -364,6 +374,7 @@ impl Core {
             passkey_wrap: None,
             in_step: false,
             purged: false,
+            password_at: None,
             refused: None,
         };
         core.stamp_unstamped();
@@ -395,7 +406,7 @@ impl Core {
         device_id: &str,
         now_seconds: f64,
     ) -> Result<(Core, String)> {
-        seconds(now_seconds)?;
+        let at = milliseconds(now_seconds)?;
         check_password(&password)?;
         check_id(device_id)?;
         if kdf_json.len() > MAX_OPTIONS_BYTES {
@@ -411,7 +422,8 @@ impl Core {
         let vault = Vault::create_in_memory_for_account(&account, &password, FIRST_COLLECTION, kdf)
             .map_err(from_vault)?;
         drop(password);
-        let core = Core::over(vault, device_id.to_string(), None, 0);
+        let mut core = Core::over(vault, device_id.to_string(), None, 0);
+        core.password_at = Some(at);
         let persisted = core.persisted_json()?;
         Ok((core, persisted))
     }
@@ -431,6 +443,45 @@ impl Core {
         );
         core.passkey_wrap = persisted.meta.passkey_wrap;
         Ok(core)
+    }
+
+    /// [`Core::open`], keeping when the password was given: for [`PASSWORD_FRESH_MS`] after it, passkey unlock can
+    /// be turned on without asking again.
+    pub fn open_at(
+        persisted_json: &str,
+        password: Zeroizing<String>,
+        now_seconds: f64,
+    ) -> Result<Core> {
+        let at = milliseconds(now_seconds)?;
+        let mut core = Core::open(persisted_json, password)?;
+        core.password_at = Some(at);
+        Ok(core)
+    }
+
+    /// One password, one passkey start: called once a start has succeeded.
+    pub(crate) fn use_up_password(&mut self) {
+        self.password_at = None;
+    }
+
+    /// Refuses with `password_required` unless the master password opened this vault within [`PASSWORD_FRESH_MS`] and
+    /// no start has used that unlock.
+    pub(crate) fn require_fresh_password(&self, now_ms: u64) -> Result<()> {
+        if !self.is_unlocked() {
+            return Err(CoreError::locked());
+        }
+        // A time before the unlock is too late as well: the clock was set back.
+        let fresh = self.password_at.is_some_and(|at| {
+            now_ms
+                .checked_sub(at)
+                .is_some_and(|age| age <= PASSWORD_FRESH_MS)
+        });
+        if !fresh {
+            return Err(CoreError::new(
+                Code::PasswordRequired,
+                "Enter the master password.",
+            ));
+        }
+        Ok(())
     }
 
     /// Open the stored vault with a passkey record: the Account Root Key the authenticator's PRF output unwraps
@@ -573,7 +624,7 @@ impl Core {
     /// The header record for storage: the whole sealed file.
     pub(crate) fn meta(&self) -> Result<MetaWire> {
         let bytes = self.vault.to_bytes().map_err(from_vault)?;
-        check_size(BASE64.encode_len(bytes.len()))?;
+        check_size(base64_len(bytes.len()))?;
         let probe: FileProbe = serde_json::from_slice(&bytes).map_err(|_| CoreError::internal())?;
         Ok(MetaWire {
             format: probe.format,
@@ -625,6 +676,7 @@ impl Core {
 
     /// Drop every key now. Later calls answer `locked`.
     pub fn lock(&mut self) {
+        self.password_at = None;
         self.vault.lock();
     }
 
@@ -638,7 +690,7 @@ impl Core {
     }
 
     /// The root key, only for a core opened with the master password: a passkey record is made from a validated unlock.
-    fn password_root(&self) -> Result<RootKey> {
+    pub(crate) fn password_root(&self) -> Result<RootKey> {
         self.ready()?;
         if !self.vault.is_unlocked() {
             return Err(CoreError::locked());

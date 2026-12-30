@@ -18,8 +18,11 @@
 //! * **The browser extension** ([`BrokerConfig::extension_app`]) gets [`EXTENSION_METHODS`] and nothing else: status,
 //!   matches, a reveal that the engine limits to the password of a login the page matches exactly, the capture queue, a
 //!   generated password, and the form fields of a card or identity the person picked. It can never list, save, delete, lock, unlock, reach an agent method or take the queued captures.
-//! * **Locking.** The keys are dropped after [`BrokerConfig::idle_lock`] without a call (5 minutes by default), on
-//!   [`Broker::lock_now`] (the host calls it on session lock, suspend and user switch), and when the broker stops.
+//! * **Locking.** The window and the extension lock apart, and the keys are dropped when both are locked. The window
+//!   locks after [`BrokerConfig::idle_lock`] without a call of its own (30 minutes by default). An extension session
+//!   has no timer and ends when it stops asking ([`crate::engine::SESSION_LEASE`]). The host calls
+//!   [`Broker::lock_for_sleep`] when the computer locks or sleeps, which spares a surface kept unlocked, and
+//!   [`Broker::lock_now`] on sign-out, which spares none. A stopping broker locks everything.
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -59,8 +62,8 @@ pub const CLI_METHODS: &[&str] = &[
 /// The direct-window profile exposes no stored fields or private metadata to the command line.
 const STDIO_OWNER_CLI_METHODS: &[&str] = &["vault.status", "vault.lock", "vault.generate"];
 
-/// The default idle lock: five minutes without a call (`02_Architecture.md`, memory hygiene).
-pub const DEFAULT_IDLE_LOCK: Duration = Duration::from_secs(5 * 60);
+/// The default idle lock of the window: 30 minutes without a call of its own.
+pub const DEFAULT_IDLE_LOCK: Duration = Duration::from_secs(30 * 60);
 
 /// Methods a program repeats by itself: the window's polls and a command line waiting for its answer. They say nothing
 /// about whether the owner is there, so they never delay the idle lock.
@@ -72,6 +75,9 @@ const PASSIVE_METHODS: &[&str] = &[
     "vault.conflicts",
     // The window asks for the next code when the one it shows runs out.
     "vault.totp",
+    "vault.keep_unlocked",
+    // Turning it off must put the idle limit in force at once.
+    "vault.keep_unlocked.set",
 ];
 
 /// How often the idle lock looks at the clock. A lock happens at most this long after the idle limit.
@@ -294,10 +300,9 @@ fn cli_state(value: Value) -> Result<Value, ServiceError> {
     }
 }
 
+/// Both surfaces, whatever is kept.
 fn lock(commands: &VaultCommands, idle: &Mutex<Idle>) -> Result<(), ServiceError> {
-    commands
-        .dispatch("vault.lock", &Value::Null)
-        .map_err(service_error)?;
+    commands.lock_all().map_err(service_error)?;
     if let Ok(mut idle) = idle.lock() {
         idle.armed = false;
     }
@@ -424,7 +429,10 @@ impl crate::engine::CommandSet for WindowCommands {
             return Ok(json!({ "dry_run": true, "method": method }));
         }
         let result = self.commands.dispatch(method, params);
-        touch(&self.idle, method);
+        // The pop-up reaches the vault through these commands too, and is not the window.
+        if !self.commands.serving_extension() {
+            touch(&self.idle, method);
+        }
         result
     }
 
@@ -434,7 +442,7 @@ impl crate::engine::CommandSet for WindowCommands {
 }
 
 fn lock_commands(commands: &VaultCommands, idle: &Mutex<Idle>) -> Result<(), JobError> {
-    commands.dispatch("vault.lock", &Value::Null)?;
+    commands.lock_all()?;
     if let Ok(mut idle) = idle.lock() {
         idle.armed = false;
     }
@@ -484,12 +492,14 @@ impl Broker {
         let limit = cfg.idle_lock;
         let (tick_commands, tick_idle) = (commands.clone(), idle.clone());
         let ticker = spawn_ticker(IDLE_CHECK, stop.token(), move || {
-            let due = tick_idle
-                .lock()
-                .map(|idle| idle.armed && idle.last_call.elapsed() >= limit)
-                .unwrap_or(true);
-            if due {
-                let _locked = lock(&tick_commands, &tick_idle).is_ok();
+            let last_use = tick_idle.lock().map(|idle| idle.last_call).ok();
+            match last_use {
+                Some(last_use) => {
+                    let _ticked = tick_commands.tick(Instant::now(), limit, last_use).is_ok();
+                }
+                None => {
+                    let _locked = lock(&tick_commands, &tick_idle).is_ok();
+                }
             }
         })
         .ok();
@@ -502,9 +512,14 @@ impl Broker {
         })
     }
 
-    /// Drop the keys now. The host calls it on session lock, suspend and user switch.
+    /// Drop the keys now, on both surfaces. The host calls it on sign-out and user switch.
     pub fn lock_now(&self) -> Result<(), ServiceError> {
         lock(&self.commands, &self.idle)
+    }
+
+    /// The computer locked or went to sleep: each surface locks unless it is kept unlocked.
+    pub fn lock_for_sleep(&self) -> Result<(), ServiceError> {
+        self.commands.lock_for_sleep().map_err(service_error)
     }
 
     /// The same vault as a command set for the window's own channel to the engine. Calls through it keep the idle
@@ -545,162 +560,5 @@ impl Drop for Broker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stdio_owner_cannot_be_selected_by_socket_label() {
-        let cfg = BrokerConfig::new("vault", "1", "window", "cli", PeerPolicy::default())
-            .agent_app("agent")
-            .extension_app("extension")
-            .stdio_owner("vault-extension".to_owned());
-
-        let policy = cfg.allowlist();
-        assert!(!policy.app_known("window"));
-        for method in METHODS {
-            assert!(!policy.permits("window", method), "{method}");
-            assert_eq!(
-                policy.permits("agent", method),
-                AGENT_METHODS.contains(method),
-                "{method}"
-            );
-        }
-        for method in OWNER_LINE_METHODS.iter().copied().chain([
-            "vault.owner.pending",
-            "vault.owner.decide",
-            "vault.unlock",
-        ]) {
-            for app in ["window", "cli", "agent", "extension"] {
-                assert!(!policy.permits(app, method), "{app}: {method}");
-            }
-        }
-        for method in ["vault.list", "vault.matches"] {
-            assert!(!policy.permits("cli", method));
-            assert!(!policy.permits("agent", method));
-        }
-        assert_eq!(cfg.apps_for("vault.status"), vec!["cli", "extension"]);
-        assert_eq!(cfg.apps_for("vault.reveal"), vec!["extension"]);
-        assert_eq!(cfg.apps_for("vault.agent.call"), vec!["agent"]);
-    }
-
-    #[test]
-    fn cli_status_and_lock_projection_exclude_all_owner_details() -> Result<(), ServiceError> {
-        let public = cli_state(json!({
-            "exists": true,
-            "unlocked": false,
-            "account": "owner-fixture",
-            "device_unlock": { "enrolled": true },
-            "future_private_field": "new metadata"
-        }))?;
-        assert_eq!(public, json!({ "exists": true, "unlocked": false }));
-        assert!(cli_state(json!({ "exists": true })).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn direct_window_commands_still_read_a_synthetic_owner_value() -> crate::engine::JobResult<()> {
-        use crate::engine::{CommandSet, DeviceKeyStore, Sink};
-        use crate::KdfParams;
-        use zeroize::Zeroizing;
-
-        #[derive(Default)]
-        struct TestKey(Mutex<Option<Zeroizing<Vec<u8>>>>);
-        impl DeviceKeyStore for TestKey {
-            fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-                self.0
-                    .lock()
-                    .map(|key| key.clone())
-                    .map_err(|e| e.to_string())
-            }
-            fn save(&self, key: &[u8]) -> Result<(), String> {
-                self.0
-                    .lock()
-                    .map(|mut slot| *slot = Some(Zeroizing::new(key.to_vec())))
-                    .map_err(|e| e.to_string())
-            }
-        }
-
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("rk-owner-lane-{}-{nonce}", std::process::id()));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| crate::engine::JobError::new("io", e.to_string()))?;
-        let path = dir.join("vault.rkpv");
-        let commands = WindowCommands {
-            commands: Arc::new(VaultCommands::new(
-                path.clone(),
-                KdfParams::minimum(),
-                Box::<TestKey>::default(),
-            )),
-            idle: Arc::new(Mutex::new(Idle {
-                last_call: Instant::now(),
-                armed: false,
-            })),
-        };
-        let sink: Sink = Arc::new(|_| {});
-        let call = |method, params: Value| commands.call(method, &params, false, &sink);
-        let result = (|| {
-            call(
-                "vault.create",
-                json!({ "account_id": "acct_synthetic", "password": "owner fixture only lorem ipsum" }),
-            )?;
-            let cols = call("vault.collections", json!({}))?;
-            let item = call(
-                "vault.save",
-                json!({
-                    "collection": cols["collections"][0]["id"],
-                    "kind": "login",
-                    "title": "Owner fixture",
-                    "origins": ["https://owner.example"],
-                    "secrets": { "password": "synthetic-window-value" }
-                }),
-            )?;
-            assert_eq!(
-                call(
-                    "vault.reveal",
-                    json!({ "id": item["id"], "field": "password" })
-                )?["value"],
-                "synthetic-window-value"
-            );
-            Ok(())
-        })();
-        commands.shutdown();
-        let _removed = std::fs::remove_dir_all(&dir).is_ok();
-        result
-    }
-
-    #[test]
-    fn only_the_window_delays_the_idle_lock() {
-        assert!(delays_idle_lock(Channel::Window, "vault.list"));
-        for channel in [Channel::Extension, Channel::Agent, Channel::Other] {
-            for method in ["vault.generate", "vault.fill.reveal", "vault.reveal"] {
-                assert!(!delays_idle_lock(channel, method));
-            }
-            assert!(delays_idle_lock(channel, "vault.lock"));
-        }
-    }
-
-    #[test]
-    fn a_poll_never_delays_the_idle_lock() {
-        let long_ago = Instant::now()
-            .checked_sub(Duration::from_secs(60))
-            .unwrap_or_else(Instant::now);
-        let idle = Mutex::new(Idle {
-            last_call: long_ago,
-            armed: true,
-        });
-        let seen = || idle.lock().map(|i| (i.last_call, i.armed)).ok();
-        for method in PASSIVE_METHODS.iter().chain(OWNER_LINE_METHODS) {
-            assert!(METHODS.contains(method), "{method}");
-            touch(&idle, method);
-            assert_eq!(seen(), Some((long_ago, true)), "{method}");
-        }
-        touch(&idle, "vault.list");
-        assert!(seen().is_some_and(|(at, armed)| at > long_ago && armed));
-        touch(&idle, "vault.lock");
-        assert!(seen().is_some_and(|(_, armed)| !armed));
-    }
-}
+#[path = "../tests/private/broker.rs"]
+mod tests;

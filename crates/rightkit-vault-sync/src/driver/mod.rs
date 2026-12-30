@@ -50,8 +50,8 @@ use crate::{
 };
 use rightkit_credentials::Store;
 use rightkit_password_vault::engine::{
-    AgentHook, Caller, CommandSet, DeviceKeyStore, JobError, JobResult, Sink, VaultAccess,
-    VaultHandle, AGENT_COLLECTION,
+    AgentHook, Caller, CommandSet, DeviceKeyStore, EngineUse, JobError, JobResult, Sink,
+    VaultAccess, VaultHandle, AGENT_COLLECTION,
 };
 use rightkit_password_vault::{RootKey, Vault};
 use serde_json::{json, Value};
@@ -205,6 +205,7 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.sync.sign_in",
     "vault.sync.sign_in_begin",
     "vault.sync.sign_in_finish",
+    "vault.sync.take_header",
 ];
 
 /// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
@@ -214,6 +215,25 @@ const WATCHING_METHODS: &[&str] = &[
     "vault.recovery.status",
     "vault.backup.status",
     "vault.travel.status",
+];
+
+/// What a locked window may still ask while the extension holds the keys: what answers without the vault. Every other
+/// method of [`SYNC_METHODS`], one added later included, is refused: recovery and joining with `extension_open`, the
+/// rest as by a locked vault. With nothing open, each method answers as it always has, except [`SETTINGS_METHODS`].
+const LOCKED_WINDOW_METHODS: &[&str] = &[
+    "vault.sync.status",
+    "vault.backup.status",
+    "vault.travel.status",
+];
+
+/// These change the server, the backup folder or what is on this device. Where there is a vault they need the window
+/// open, also when nothing at all is open: a locked vault used to answer them and now refuses with `locked`.
+const SETTINGS_METHODS: &[&str] = &[
+    "vault.sync.configure",
+    "vault.sync.set_token",
+    "vault.backup.configure",
+    "vault.travel.leave",
+    "vault.travel.return",
 ];
 
 /// How often a recovery code's device is put on the device list again after another device changed the list first.
@@ -245,6 +265,7 @@ const JOIN_METHODS: &[&str] = &[
     "vault.sync.sign_in",
     "vault.sync.sign_in_begin",
     "vault.sync.sign_in_finish",
+    "vault.sync.take_header",
 ];
 
 /// The longest bearer token `vault.sync.set_token` stores.
@@ -443,8 +464,15 @@ enum Cmd {
         code: Zeroizing<String>,
         reply: Sender<Result<(), (JobError, bool)>>,
     },
+    /// The server was changed and saved: go to it. The window was judged before the change.
+    Move {
+        host: String,
+        reply: Sender<JobResult<Value>>,
+    },
     /// The vault changed somewhere this driver does not watch.
     Reconcile,
+    /// The window locked while the keys stay held: what it was doing by hand ends.
+    WindowLocked,
     Stop,
 }
 
@@ -848,11 +876,8 @@ impl SyncHost {
             Some(name) => {
                 if host.running() {
                     let (reply, answer) = mpsc::channel();
-                    let cmd = Cmd::Window {
-                        method: "vault.sync.configure".to_string(),
-                        params: json!({ "host": name }),
-                        reply,
-                    };
+                    // The new server is saved, so this is finished and answered even if the window locks now.
+                    let cmd = Cmd::Move { host: name, reply };
                     if host.send(cmd) {
                         if let Ok(Err(error)) = answer.recv_timeout(REPLY_WAIT) {
                             return Err(error);
@@ -913,7 +938,11 @@ impl SyncHost {
     /// The status the window reads: the actor's, plus the configured host (also while sync is off) and whether a token
     /// is stored.
     fn status_report(&self) -> Value {
-        let mut status = self.status_value();
+        self.with_settings(self.status_value())
+    }
+
+    /// `status` with the configured host and whether a token is stored.
+    fn with_settings(&self, mut status: Value) -> Value {
         if let Some(map) = status.as_object_mut() {
             map.insert("token_present".to_string(), json!(self.token_present()));
             if map.get("host").is_none_or(Value::is_null) {
@@ -1014,7 +1043,11 @@ impl SyncHost {
         let Some(handle) = host.vault_handle() else {
             return;
         };
-        if !matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true)) {
+        // Sync belongs to the keys: it runs whichever surface holds them.
+        let held = handle.as_engine(EngineUse::Sync, || {
+            matches!(with_vault(&handle, |v| Ok(v.is_unlocked())), Ok(true))
+        });
+        if !held {
             return;
         }
         // If a prior join or restore crashed right after publishing the vault file, the verified
@@ -1033,7 +1066,12 @@ impl SyncHost {
         let thread_stop = Arc::clone(&stop);
         let spawned = std::thread::Builder::new()
             .name("vault-sync".into())
-            .spawn(move || actor_main(thread_host, id, handle, rx, thread_stop));
+            .spawn(move || {
+                let own = handle.clone();
+                own.as_engine(EngineUse::Sync, || {
+                    actor_main(thread_host, id, handle, rx, thread_stop)
+                })
+            });
         match spawned {
             Ok(thread) => {
                 *ctl = Some(Running {
@@ -1052,6 +1090,42 @@ impl SyncHost {
                 "message": format!("the sync thread did not start: {e}"),
             })),
         }
+    }
+
+    fn window_open(&self) -> bool {
+        self.vault_handle()
+            .is_some_and(|handle| handle.window_open())
+    }
+
+    fn keys_held(&self) -> bool {
+        self.vault_handle()
+            .is_some_and(|handle| handle.any_surface_open())
+    }
+
+    /// Whether the window may ask `method` now.
+    fn admit(&self, method: &str) -> JobResult<()> {
+        // For a forgotten password, so only while the window is locked, whatever else is open.
+        if method == "vault.sync.take_header" {
+            return match self.window_open() {
+                true => Err(refuse("unlocked", "the vault is already unlocked")),
+                false => Ok(()),
+            };
+        }
+        if self.window_open() || LOCKED_WINDOW_METHODS.contains(&method) {
+            return Ok(());
+        }
+        let held = self.keys_held();
+        // A forgotten password is reset or joined afresh only once nothing is open: the person is told what is.
+        if held && (method.starts_with("vault.recovery.") || JOIN_METHODS.contains(&method)) {
+            return Err(refuse(
+                "extension_open",
+                "a browser extension is still unlocked: lock it or close its browser, then try again",
+            ));
+        }
+        if held || (SETTINGS_METHODS.contains(&method) && self.vault_path.exists()) {
+            return Err(refuse("locked", "the vault is locked"));
+        }
+        Ok(())
     }
 
     /// Why a window method cannot run now: locked, or sync is off.
@@ -1073,6 +1147,8 @@ impl SyncHost {
 
     /// One of [`SYNC_METHODS`].
     fn window_call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Value> {
+        // Judged on the asker's own thread, before anything is handed to another.
+        host.admit(method)?;
         if JOIN_METHODS.contains(&method) {
             return join::call(host, method, params);
         }
@@ -1080,6 +1156,13 @@ impl SyncHost {
             return recovery::call(host, method, params);
         }
         match method {
+            "vault.sync.status" if !host.window_open() && host.keys_held() => {
+                SyncHost::ensure_started(host);
+                let mut locked =
+                    off_status(false, "locked", "sync runs while the vault is unlocked");
+                locked["configured"] = json!(host.server_host().is_some());
+                return Ok(host.with_settings(locked));
+            }
             "vault.sync.configure" => return SyncHost::configure(host, params),
             "vault.sync.set_token" => return host.set_token(params),
             "vault.travel.status" => return Ok(travel::status(host)),
@@ -1344,7 +1427,16 @@ impl AgentHook for SyncHook {
     }
     fn on_lock(&self) {
         self.inner.on_lock();
-        self.host.stop();
+        // A window that locks while an extension is open leaves the keys, and sync with them.
+        let held = self
+            .host
+            .vault_handle()
+            .is_some_and(|handle| handle.any_surface_open());
+        if held {
+            self.host.send(Cmd::WindowLocked);
+        } else {
+            self.host.stop();
+        }
     }
 
     fn connection_closed(&self, conn: u64) {
@@ -1438,7 +1530,7 @@ impl CommandSet for SyncCommands {
                 recovery::password_changed(&self.host);
                 Ok(result)
             }
-            "vault.create" | "vault.unlock" | "vault.unlock_device" => {
+            "vault.create" | "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" => {
                 let result = self.inner.call(method, params, dry_run, emit)?;
                 SyncHost::ensure_started(&self.host);
                 Ok(result)
@@ -1665,7 +1757,10 @@ impl Actor {
         }
         // Whatever was queued while the vault was locking still reaches the offline queue (it needs no vault).
         while let Ok(cmd) = rx.try_recv() {
-            if !matches!(cmd, Cmd::Window { .. } | Cmd::Recovery { .. } | Cmd::Stop) {
+            if !matches!(
+                cmd,
+                Cmd::Window { .. } | Cmd::Move { .. } | Cmd::Recovery { .. } | Cmd::Stop
+            ) {
                 self.handle(cmd);
             }
         }
@@ -1700,12 +1795,23 @@ impl Actor {
                 params,
                 reply,
             } => {
-                let result = self.window(&method, &params);
+                let result = self.for_window(
+                    || refuse("locked", "the vault is locked"),
+                    |actor| actor.window(&method, &params),
+                );
                 let _sent = reply.send(result).is_ok();
                 false
             }
             Cmd::Recovery { code, reply } => {
-                let result = self.recovery_code(&code);
+                let result = self.for_window(
+                    || (refuse("locked", "the vault is locked"), false),
+                    |actor| actor.recovery_code(&code),
+                );
+                let _sent = reply.send(result).is_ok();
+                false
+            }
+            Cmd::Move { host, reply } => {
+                let result = self.move_to_host(&host);
                 let _sent = reply.send(result).is_ok();
                 false
             }
@@ -1716,8 +1822,33 @@ impl Actor {
                 self.changed();
                 true
             }
+            Cmd::WindowLocked => {
+                self.pairing = None;
+                false
+            }
             Cmd::Stop => false,
         }
+    }
+
+    /// Serves what the window asked as the window, never as the engine: refused with `locked` once it has locked.
+    fn for_window<R, E>(
+        &mut self,
+        locked: impl FnOnce() -> E,
+        f: impl FnOnce(&mut Actor) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let handle = self.handle.clone();
+        let result = handle.as_caller(|| {
+            if handle.window_open() {
+                f(self)
+            } else {
+                Err(locked())
+            }
+        });
+        // A lock that came while the window was served is the window's: the passes go on while the keys are held.
+        if self.mirror.locked && handle.any_surface_open() {
+            self.mirror.locked = false;
+        }
+        result
     }
 
     fn changed(&mut self) {
@@ -1737,7 +1868,6 @@ impl Actor {
             "vault.sync.pair_begin" => self.pair_begin(params),
             "vault.sync.pair_confirm" => self.pair_confirm(params),
             "vault.sync.revoke" => self.revoke(params),
-            "vault.sync.configure" => self.move_to_host(params),
             other => Err(refuse("unknown_method", format!("unknown method: {other}"))),
         }
     }
@@ -1775,8 +1905,7 @@ impl Actor {
     }
 
     /// Moves a running sync to the host `vault.sync.configure` just saved.
-    fn move_to_host(&mut self, params: &Value) -> JobResult<Value> {
-        let name = text(params, "host")?;
+    fn move_to_host(&mut self, name: &str) -> JobResult<Value> {
         let connect_keys = device_keys(&self.host.store).map_err(|m| refuse("key_store", m))?;
         self.server = (self.host.connect)(
             name,
@@ -2225,13 +2354,14 @@ impl Actor {
                 "Enter your master password to remove this device. Without it the device would keep its access.",
             ));
         }
-        self.mirror.client.revoke(&target).map_err(sync_refusal)?;
-        self.mirror.unsaved = true;
+        // Owed before the revocation takes effect: a lock, a crash or a failure in between cannot lose it.
         if member {
             self.mirror
-                .owe_root_rotation(&mut self.handle)
+                .owe_root_rotation(&mut self.handle, &target)
                 .map_err(Fail::into_job)?;
         }
+        self.mirror.client.revoke(&target).map_err(sync_refusal)?;
+        self.mirror.unsaved = true;
         // The sign-in device is made from the root the removed device holds. It ends before any new key is wrapped;
         // the pass below enrolls one made from the new root.
         for sign_in in sign_ins {

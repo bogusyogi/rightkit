@@ -6,7 +6,9 @@
 //! | --- | --- | --- |
 //! | `popup.status` | `vault.status` | |
 //! | `popup.unlock` | `vault.unlock_device` (Touch ID or Hello, asked by the app) | |
-//! | `popup.lock` | `vault.lock` | |
+//! | `popup.lock` | `vault.lock` (this browser's session only) | |
+//! | `popup.keep_unlocked` | `vault.keep_unlocked` | |
+//! | `popup.keep_unlocked.set {on}` | `vault.keep_unlocked.set` | yes |
 //! | `popup.search {text}` | `vault.search` | |
 //! | `popup.item {id}` | `vault.get` | |
 //! | `popup.reveal {id, field}` | `vault.reveal` | yes |
@@ -19,7 +21,13 @@
 //! | `popup.copy {id, field}` | the clipboard, cleared later | yes |
 //! | `popup.offer`, `popup.keep`, `popup.never` | see [`crate::capture`] | `keep` |
 //!
-//! There is no master password here: it is never typed into the browser.
+//! The extension has its own lock. `popup.unlock` answers a `session` token, which every later request carries as the
+//! parameter `session`. With the extension kept unlocked, `popup.status` without a live token answers a new one to the
+//! browser that had a session.
+//!
+//! There is no master password here: it is never typed into the browser. `popup.unlock_in_app` answers
+//! `{state: "waiting", code, session}` and puts a request before the window, which shows the same pairing `code`;
+//! asked again with that session it answers `waiting`, `refused` or `open`.
 use std::sync::Arc;
 
 use rightkit_password_vault::engine::{CommandSet, JobResult, Sink, VaultHandle};
@@ -64,7 +72,16 @@ const fn call(
 
 const CALLS: &[PopupCall] = &[
     call("popup.status", "vault.status", None, &[]),
+    call("popup.keep_unlocked", "vault.keep_unlocked", None, &[]),
+    call(
+        "popup.keep_unlocked.set",
+        "vault.keep_unlocked.set",
+        Some(Click::Fixed("keep_unlocked")),
+        &["on"],
+    ),
     call("popup.unlock", "vault.unlock_device", None, &[]),
+    // Asks the app's window for the master password.
+    call("popup.unlock_in_app", "vault.extension.ask", None, &[]),
     call("popup.lock", "vault.lock", None, &[]),
     call("popup.search", "vault.search", None, &[]),
     call("popup.item", "vault.get", None, &["id"]),
@@ -163,6 +180,12 @@ impl PopupVault {
                 "an agent is at work, so nothing is given to the browser",
             ));
         }
+        // A fill waiting for the browser does not outlive its Lock button.
+        if call.name == "popup.lock" {
+            if let Some(queue) = &self.fill_queue {
+                queue.clear();
+            }
+        }
         match call.name {
             "popup.offer" => return self.offer(vault, params),
             "popup.keep" => return self.keep(vault, params),
@@ -170,7 +193,17 @@ impl PopupVault {
             "popup.create" => return self.create(params),
             "popup.recent" => return self.recent_items(),
             "popup.copy" => return self.copy_out(params),
-            "popup.agent_fill" => return self.agent_fill(params),
+            "popup.agent_fill" => {
+                // Nothing goes to a locked extension.
+                vault.access().with(|v| {
+                    if v.is_unlocked() {
+                        Ok(())
+                    } else {
+                        Err(crate::locked())
+                    }
+                })?;
+                return self.agent_fill(params);
+            }
             _ => {}
         }
         let passed: Map<String, Value> = if call.command == "vault.search" {

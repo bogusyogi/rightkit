@@ -263,6 +263,13 @@ impl BrowserPairing {
         entry.counter = body.counter;
         self.keep(&paired)?;
         state.tokens.retain(|t| now < t.until);
+        // A session belongs to the browser it was given to.
+        let session = body.params.get("session").and_then(Value::as_str);
+        if let Some(session) = session {
+            if self.vault.get()?.session_is_anothers(key, session) {
+                return Err(crate::locked());
+            }
+        }
         match body.method.as_str() {
             "gesture" => {
                 let origin = text(&body.params, "origin")?.to_string();
@@ -316,7 +323,15 @@ impl BrowserPairing {
                     .get()
                     .ok_or_else(|| refuse("unknown_method", "this app serves no pop-up"))?;
                 let handle = self.vault.get()?;
-                Ok(json!({ "result": popup.run(&handle, call, &body.params)? }))
+                // Who the native host says it is; not part of what the extension signed.
+                let said = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or("-");
+                let host = format!("{} {}", said("browser"), said("extension"));
+                // The window and the pop-up both show the code, so the person can tell two browsers apart.
+                let code = code_of(key);
+                let result = handle.as_extension(key, &host, &code, session, || {
+                    popup.run(&handle, call, &body.params)
+                })?;
+                Ok(json!({ "result": result }))
             }
         }
     }
@@ -387,6 +402,9 @@ impl BrowserPairing {
         paired.retain(|p| p.key != key);
         self.keep(&paired)?;
         state.tokens.retain(|t| t.key != key);
+        if let Ok(handle) = self.vault.get() {
+            handle.end_browser(key);
+        }
         Ok(json!({}))
     }
 }

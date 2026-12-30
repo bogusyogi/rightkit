@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.6
+
+- `driver`: `vault.sync.take_header {account, password, state}` takes the header of a master password reset elsewhere into the locked vault, under the same checks as a sync pass (`other_account`, `not_synced`, `header_old`, `header_untrusted`, `other_root`, `locked_meanwhile`), in one write.
+
+## 0.3.5
+
+- `driver`: sync and backup go on while either the window or the extension holds the keys.
+- `driver`: **changed:** `vault.sync.configure`, `vault.sync.set_token`, `vault.backup.configure`, `vault.travel.leave` and `vault.travel.return` answer `locked` on a locked vault, also with nothing open.
+- `driver`: recovery and joining answer `extension_open` while only the extension is open.
+- `driver`: removing a device records the root key rotation it owes before the removal.
+
 ## 0.3.4
 
 - `backup`: the encrypted backup file, built without the `driver` feature so a browser writes and reads the same one.

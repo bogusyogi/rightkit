@@ -13123,7 +13123,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.19"
+version = "0.5.20"
 dependencies = [
  "block2",
  "getrandom 0.4.3",
@@ -15068,7 +15068,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.3"
+version = "0.4.5"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -16529,9 +16529,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.7.0"
+version = "0.8.1"
 dependencies = [
  "base64ct",
+ "ed25519-dalek",
  "getrandom 0.4.3",
  "p256",
  "psl",
@@ -16567,7 +16568,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-extension-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-encoding",
  "js-sys",
@@ -16659,7 +16660,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",
@@ -16673,7 +16674,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -16726,7 +16727,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.4"
+version = "0.3.6"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -16812,7 +16813,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "async-trait",
  "chacha20poly1305",

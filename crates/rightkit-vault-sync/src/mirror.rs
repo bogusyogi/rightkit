@@ -15,8 +15,8 @@ use rightkit_password_vault::{CollectionKeyExport, Error as VaultError, Revision
 use serde_json::{json, Value};
 
 use crate::{
-    Config as SyncConfig, DeviceKeys, Error as SyncError, KeyWrap, OpKind, RefusalCode, SignedOp,
-    Snapshot, SyncClient, SyncReport, SyncServer, TransportError,
+    Config as SyncConfig, DeviceId, DeviceKeys, Error as SyncError, KeyWrap, OpKind, RefusalCode,
+    SignedOp, Snapshot, SyncClient, SyncReport, SyncServer, TransportError,
 };
 
 /// A full reconcile against the vault every this many passes.
@@ -42,6 +42,14 @@ pub type LoadError = (String, String);
 
 pub(crate) fn load_error(code: &str, message: impl Into<String>) -> LoadError {
     (code.to_string(), message.into())
+}
+
+/// Whether the root key is due for a record of [`Mirror::owe_root_rotation`]: a device it names is no longer active,
+/// or it is the plain mark of a revocation already seen.
+fn rotation_due(record: &[u8], active: impl Fn(&DeviceId) -> bool) -> bool {
+    String::from_utf8_lossy(record)
+        .split(' ')
+        .any(|entry| DeviceId::parse(entry).map_or(true, |id| !active(&id)))
 }
 
 pub struct Mirror {
@@ -625,11 +633,28 @@ impl Mirror {
         }
     }
 
-    /// A device that held the root key was revoked here, so the root key is due. A collection remembers only the last
-    /// revocation it owes a key for: this record keeps an earlier member's from being lost behind a later sign-in
+    /// A device that holds the root key is about to be revoked here, so the root key will be due. Recorded before the
+    /// revocation, so that nothing in between can lose it. The record names the device: while it is still on the list
+    /// the revocation did not happen, and [`Mirror::rotations`] drops the record without rotating (a rotation for
+    /// nothing would end the recovery code, which is made from the root). A collection remembers only the last
+    /// revocation it owes a key for: this record also keeps an earlier member's from being lost behind a later sign-in
     /// device's.
-    pub(crate) fn owe_root_rotation<D: Door>(&mut self, door: &mut D) -> Result<(), Fail> {
-        door.with(|v| Ok(v.set_local_record(ROOT_ROTATION_OWED, Some(b"1"))?))?;
+    pub(crate) fn owe_root_rotation<D: Door>(
+        &mut self,
+        door: &mut D,
+        device: &DeviceId,
+    ) -> Result<(), Fail> {
+        door.with(|v| {
+            let mut owed = v
+                .local_record(ROOT_ROTATION_OWED)?
+                .map(|record| record.to_vec())
+                .unwrap_or_default();
+            if !owed.is_empty() {
+                owed.push(b' ');
+            }
+            owed.extend_from_slice(device.as_str().as_bytes());
+            Ok(v.set_local_record(ROOT_ROTATION_OWED, Some(&owed))?)
+        })?;
         self.root_rotation_owed = true;
         Ok(())
     }
@@ -659,6 +684,13 @@ impl Mirror {
             // The revoked device holds the root key too. Rotating it moves every collection to a new epoch, and needs
             // the password's keys: without them the collections rotate now and the root at the next password unlock.
             let mut fresh = Vec::new();
+            // Every device the record names is still on the list: none of those revocations happened.
+            let stale = v
+                .local_record(ROOT_ROTATION_OWED)?
+                .is_some_and(|record| !rotation_due(&record, |id| roster.is_active(id)));
+            if stale {
+                v.set_local_record(ROOT_ROTATION_OWED, None)?;
+            }
             if v.local_record(ROOT_ROTATION_OWED)?.is_some() && v.master_keys().is_some() {
                 for (collection, epoch) in v.rotate_root()?.epochs {
                     if registered.contains(&collection) {
@@ -1377,6 +1409,55 @@ mod tests {
         }
         assert!(mirror.deferred.is_empty() && mirror.problem.is_none());
         assert_eq!(mirror.client.pending_ops().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rotation_is_owed_from_before_the_revocation_and_only_if_it_happens() -> TestRes {
+        let account = "acct_owed_2";
+        let mut client =
+            SyncClient::create(account, DeviceKeys::generate()?, SyncConfig::default())?;
+        let second = DeviceKeys::generate()?;
+        let entry = crate::recovery_device::enrollment(
+            client.roster(),
+            client.device_keys(),
+            &second,
+            (0, crate::ZERO_HASH),
+            crate::PairingProof {
+                nonce_new: [1; 16],
+                nonce_approver: [2; 16],
+            },
+        );
+        client.finish_enrollment(entry.clone(), entry.subject_signature.clone())?;
+        let mut vault = Vault::create_in_memory_for_account(
+            account,
+            "made up words for a test",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let mut mirror = Mirror::new(client, None);
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        let before = *vault.export_root_key()?.expose();
+
+        // Recorded, and then the revocation never happened.
+        mirror
+            .owe_root_rotation(&mut vault, second.id())
+            .map_err(|_| "owe")?;
+        mirror.rotations(&mut vault).map_err(|_| "rotations")?;
+        assert_eq!(mirror.status()["root_rotation_owed"], false);
+        assert_eq!(*vault.export_root_key()?.expose(), before);
+
+        // Recorded, revoked, and the vault locked before the rotation: it is still owed at the next unlock.
+        mirror
+            .owe_root_rotation(&mut vault, second.id())
+            .map_err(|_| "owe")?;
+        mirror.client.revoke(second.id())?;
+        vault.lock();
+        assert!(mirror.rotations(&mut vault).is_err());
+        vault.unlock("made up words for a test")?;
+        mirror.rotations(&mut vault).map_err(|_| "rotations")?;
+        assert_eq!(mirror.status()["root_rotation_owed"], false);
+        assert_ne!(*vault.export_root_key()?.expose(), before);
         Ok(())
     }
 

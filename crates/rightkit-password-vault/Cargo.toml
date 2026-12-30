@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-password-vault"
-version = "0.4.3"
+version = "0.4.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Local encrypted credential vault for Right Suite apps: master password unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
@@ -44,7 +44,7 @@ root-key = []
 
 [dependencies]
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }
-rightkit-credentials = { version = "0.5.12", path = "../rightkit-credentials", optional = true }
+rightkit-credentials = { version = "0.5.20", path = "../rightkit-credentials", optional = true }
 rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon", optional = true }
 thiserror = "2"
 getrandom = "0.4"

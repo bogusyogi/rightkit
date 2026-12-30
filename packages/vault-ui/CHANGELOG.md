@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.2
+
+- `useAccountForm` serves the lock screen for a forgotten master password: `resetPassword`, the `reset` step and `haveNewPassword`; `accountResetPage` in the client. Needs `rightkit-vault-engine` 0.8.1.
+
+## 0.6.1
+
+- `extensionDecide` and `extension_approvals` in the status.
+- `extension_open` in the status, `EXTENSION_OPEN` and `isExtensionOpen` for the refusal of recovery and joining.
+- `extensionUnlock`, `extensionRefuse` and `extension_requests` in the status.
+- `keepUnlocked`, `setKeepUnlocked`; `keep_unlocked` in the status and `method` in `device_unlock`.
+
 ## 0.6.0
 
 - Breaking: `useAccountForm` goes to the browser first (`start`, with `true` for a new account) and asks for the master password after it (`open`). `step` is `start`, `browser`, `password` or `opening`. Needs `rightkit-vault-engine` 0.7.0.

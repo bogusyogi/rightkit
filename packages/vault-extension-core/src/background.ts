@@ -61,6 +61,14 @@ export interface BackgroundBrowser {
       files: [string];
     }): Promise<Array<{ frameId: number; documentId?: string }>>;
   };
+  // Keeps the session with the app while the browser runs. Without it the extension locks when its worker sleeps.
+  storage?: {
+    session?: {
+      get(key: string): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+      remove(key: string): Promise<void>;
+    };
+  };
   alarms: {
     create(name: string, info: { periodInMinutes: number }): void | Promise<void>;
     onAlarm: { addListener(listener: (alarm: { name: string }) => void): void };
