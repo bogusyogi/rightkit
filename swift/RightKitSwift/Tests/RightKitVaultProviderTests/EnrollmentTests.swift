@@ -9,6 +9,7 @@ private final class FakeRootKeys: RootKeyStore, @unchecked Sendable {
     var storeCalls = 0
     var removeCalls = 0
     var removeFails = false
+    var present = false
     var onStore: () -> Void = {}
 
     init(protection: RootKeyProtection) {
@@ -20,7 +21,7 @@ private final class FakeRootKeys: RootKeyStore, @unchecked Sendable {
         onStore()
     }
     func read(reason: String) async throws -> Data { throw ProviderError.verificationFailed }
-    func exists() -> Bool { false }
+    func exists() -> Bool { present }
     func remove() throws {
         removeCalls += 1
         if removeFails { throw ProviderError.failed("the root key could not be removed") }
@@ -55,9 +56,19 @@ final class EnrollmentTests: XCTestCase {
         XCTAssertEqual(keys.removeCalls, 1)
     }
 
+    func testInstallStoresNoFirstKey() throws {
+        let url = try temporaryVaultURL()
+        let keys = FakeRootKeys(protection: .biometryCurrentSet)
+        try VaultCopyEnrollment(vaultURL: url, rootKeys: keys)
+            .install(sealedVault: Data([1]), rootKey: Data(repeating: 2, count: 32))
+        XCTAssertEqual(keys.storeCalls, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testInstallWritesTheCopyBeforeTheKeyIsStored() throws {
         let url = try temporaryVaultURL()
         let keys = FakeRootKeys(protection: .biometryCurrentSet)
+        keys.present = true
         var copyPresentAtStore = false
         keys.onStore = { copyPresentAtStore = FileManager.default.fileExists(atPath: url.path) }
         try VaultCopyEnrollment(vaultURL: url, rootKeys: keys)

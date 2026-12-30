@@ -5,8 +5,12 @@ import Foundation
 
 /// Why a request cannot be served without the host app.
 public enum NeedsAppReason: String, Equatable, Sendable {
-    /// There is no vault copy or no stored root key yet: the app has not been set up for AutoFill on this device.
+    /// There is no vault copy, or the key asked for is not there: the app has not been set up on this device.
     case notEnrolled
+    /// No root key is stored: the master password opens the vault for this one request.
+    case deviceUnlockOff
+    /// No root key is stored and the password cannot be worked here (the vault asks for too much memory): open the app.
+    case passwordNeedsApp
     /// The root key no longer opens the vault copy (the vault was re-keyed or the file replaced).
     case vaultKeyMismatch
     /// The biometric set changed (`.biometryCurrentSet` invalidated the stored key) or the key item is gone.

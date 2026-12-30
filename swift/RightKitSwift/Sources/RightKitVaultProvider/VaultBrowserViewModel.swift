@@ -177,12 +177,15 @@ public final class VaultBrowserViewModel<Library: VaultCopyItemLibrary> {
               let verified = PlatformVerifiedOrigin(platformReported: normalized) else {
             throw ProviderError.refused("Enter a valid HTTPS site address.")
         }
-        let id = try await writer.saveLogin(NewLogin(
+        let login = NewLogin(
             origin: verified,
             title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
             username: draft.username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: draft.password
-        ))
+        )
+        let id = try await session.withActiveRootKey { key in
+            try await writer.saveLogin(login, rootKey: key)
+        }
         await session.notifyVaultMutated()
         await reload()
         return id
@@ -234,7 +237,11 @@ public final class VaultBrowserViewModel<Library: VaultCopyItemLibrary> {
             userHandle: userHandle,
             supportedAlgorithms: draft.supportedAlgorithms
         )
-        let registration = try await writer.createPasskey(request, verifiedOrigin: origin)
+        guard session.isUnlocked else { throw ProviderError.needsApp(.notEnrolled) }
+        try await session.verifyPerson(reason: writer.reasons.createPasskey(request.rpID))
+        let registration = try await session.withActiveRootKey { key in
+            try await writer.createPasskey(request, verifiedOrigin: origin, rootKey: key)
+        }
         pendingPasskeyHandoff = nil
         await session.notifyVaultMutated()
         await reload()

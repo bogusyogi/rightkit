@@ -195,13 +195,19 @@ public struct EnginePasskeyBackend: CredentialBackend {
 
 /// Tries `primary`; when it says it cannot answer (`ProviderError.unavailable`), asks `fallback`. A refusal, a stale record
 /// or a person's cancellation is final: it is never retried on another path, so a "no" cannot be shopped around.
-public struct FallbackBackend: CredentialBackend {
+public struct FallbackBackend: MasterPasswordBackend {
     private let primary: CredentialBackend
     private let fallback: CredentialBackend
 
     public init(primary: CredentialBackend, fallback: CredentialBackend) {
         self.primary = primary
         self.fallback = fallback
+    }
+
+    /// The typed password opens the vault copy, which is the fallback.
+    public func session(password: String) throws -> MasterPasswordSession {
+        guard let copy = fallback as? any MasterPasswordBackend else { throw ProviderError.needsApp(.deviceUnlockOff) }
+        return try copy.session(password: password)
     }
 
     private func attempt<T>(_ first: () async throws -> T, _ second: () async throws -> T) async throws -> T {

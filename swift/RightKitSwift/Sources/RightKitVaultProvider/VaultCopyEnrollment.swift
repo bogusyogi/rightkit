@@ -1,7 +1,7 @@
 import Foundation
 
-// The host's side of the vault copy: put the sealed vault file in the App Group container and the root key in the Keychain,
-// or take both away. The host is the only writer of the file. It writes atomically (a temporary file renamed over the old
+// The host's side of the vault copy: put the sealed vault file in the App Group container, keep a stored root key current,
+// or take both away. A key is stored for the first time only by `VaultSessionLockController.turnOnDeviceUnlock`. The host is the only writer of the file. It writes atomically (a temporary file renamed over the old
 // one), so the extension, which only reads, sees the whole old file or the whole new one and needs no lock.
 
 public enum EnrollmentError: Error, Equatable, Sendable {
@@ -37,14 +37,14 @@ public struct VaultCopyEnrollment: Sendable {
         self.minimumProtection = minimumProtection
     }
 
-    /// Writes the sealed vault file, then stores the root key. Nothing is stored unless the protection is strong enough.
-    /// A reader that finds the file without the key, or the key without the file, answers "not enrolled", never a fill.
+    /// Writes the sealed vault file, then replaces the stored root key if there is one. It never stores a first key.
+    /// Nothing is written unless the protection is strong enough. A replacement that fails leaves no key.
     public func install(sealedVault: Data, rootKey: Data) throws {
         try install(sealedVault: sealedVault, rootKey: rootKey, sealedIndex: nil, indexKey: nil)
     }
 
-    /// Atomically writes the sealed vault copy and optional paired encrypted chooser index, then stores the
-    /// root key (and optional independently provisioned chooser index key).
+    /// Atomically writes the sealed vault copy and optional paired encrypted chooser index, then, only when a root key
+    /// is already stored, replaces it (and the optional independently provisioned chooser index key).
     public func install(sealedVault: Data, rootKey: Data, sealedIndex: Data?, indexKey: Data?) throws {
         guard rootKeys.protection >= minimumProtection else {
             throw EnrollmentError.protectionTooWeak(have: rootKeys.protection, need: minimumProtection)
@@ -57,9 +57,21 @@ public struct VaultCopyEnrollment: Sendable {
                 throw ProviderError.failed("the key store cannot hold a chooser index key")
             }
             try writeProtectedFile(sealedIndex, to: indexURL)
-            try chooserStore.storeIndexKey(indexKey)
+            guard rootKeys.exists() else { return }
+            do {
+                try chooserStore.storeIndexKey(indexKey)
+            } catch {
+                try? rootKeys.removeKeys()
+                throw error
+            }
         }
-        try rootKeys.store(rootKey)
+        guard rootKeys.exists() else { return }
+        do {
+            try rootKeys.store(rootKey)
+        } catch {
+            try? rootKeys.removeKeys()
+            throw error
+        }
     }
 
     /// Takes the vault copy, optional chooser index, and keys away (sign-out, removal of the account from this device).
@@ -67,16 +79,9 @@ public struct VaultCopyEnrollment: Sendable {
     public func remove() throws {
         var failure: Error?
         do {
-            try rootKeys.remove()
+            try rootKeys.removeKeys()
         } catch {
             failure = error
-        }
-        if let chooserStore = rootKeys as? ChooserKeySessionStore {
-            do {
-                try chooserStore.removeIndexKey()
-            } catch {
-                if failure == nil { failure = error }
-            }
         }
         if let url = vaultURL {
             if FileManager.default.fileExists(atPath: url.path) {

@@ -2,7 +2,8 @@ import Foundation
 
 // The vault-copy path: open the sealed vault file with the root key through the host's C ABI. It works cold, with no engine.
 // Every call opens the vault, does one thing and closes it: nothing stays resident in an extension that has a small memory
-// limit, and no key outlives the request that verified the person.
+// limit, and no key outlives the request that verified the person. With no stored key, the typed master password opens the
+// vault for one request (`session(password:)`).
 
 /// The reasons shown with the person's verification. They default to neutral text; a host replaces them with its own wording.
 public struct VaultCopyReasons: Sendable {
@@ -65,7 +66,7 @@ public struct VaultCopyIdentitySource<Library: VaultCopyLibrary>: IdentitySource
     }
 }
 
-public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
+public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend {
     public let library: Library
     private let vaultURL: URL
     private let rootKeys: RootKeyStore
@@ -90,12 +91,29 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
         self.chooserKeys = chooserKeys
     }
 
+    public func session(password: String) throws -> MasterPasswordSession {
+        try library.checkABI()
+        guard FileManager.default.fileExists(atPath: vaultURL.path) else { throw ProviderError.needsApp(.notEnrolled) }
+        guard MasterPasswordLimit.fits(vaultURL) else { throw ProviderError.needsApp(.passwordNeedsApp) }
+        guard let enrol = library as? any VaultCopyEnrolLibrary else { throw ProviderError.needsApp(.deviceUnlockOff) }
+        // A C string would be cut at a NUL: such a password is simply wrong.
+        guard !password.utf8.contains(0) else { throw ProviderError.needsApp(.vaultKeyMismatch) }
+        var key = try enrol.enrol(path: vaultURL.path, password: password)
+        defer { key.resetBytes(in: 0..<key.count) }
+        guard key.count == 32 else { throw ProviderError.failed("the unwrapped key has the wrong length") }
+        let held = RequestKey(key)
+        let backend = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: held, reasons: reasons,
+                                       writes: writes)
+        return MasterPasswordSession(backend: backend, end: { held.wipe() })
+    }
+
     /// The biometric key read verifies the user for this request. No key outlives it.
     private func withVerifiedKey<T>(reason: String, _ body: (Data) throws -> T) async throws -> T {
         try library.checkABI()
-        guard FileManager.default.fileExists(atPath: vaultURL.path), rootKeys.exists() else {
+        guard FileManager.default.fileExists(atPath: vaultURL.path) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
+        guard rootKeys.exists() else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
         var key = try await rootKeys.read(reason: reason)
         defer { key.resetBytes(in: 0..<key.count) }
         return try body(key)
@@ -106,9 +124,11 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     private func withVerifiedChooserKeys<T>(reason: String, chooserKeys: ChooserKeySessionStore, indexURL: URL,
                                             _ body: (Data, Data) throws -> T) async throws -> T {
         try library.checkABI()
-        guard FileManager.default.fileExists(atPath: vaultURL.path),
-              FileManager.default.fileExists(atPath: indexURL.path),
-              chooserKeys.exists(),
+        guard FileManager.default.fileExists(atPath: vaultURL.path) else {
+            throw ProviderError.needsApp(.notEnrolled)
+        }
+        guard chooserKeys.exists() else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
+        guard FileManager.default.fileExists(atPath: indexURL.path),
               chooserKeys.indexKeyExists() else {
             throw ProviderError.needsApp(.notEnrolled)
         }

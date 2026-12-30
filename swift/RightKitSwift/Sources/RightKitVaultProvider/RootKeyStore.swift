@@ -39,3 +39,15 @@ public protocol ChooserKeySessionStore: RootKeyStore {
     /// Removes the chooser index key item. Throws when it cannot.
     func removeIndexKey() throws
 }
+
+extension RootKeyStore {
+    /// Removes the root key and, where the store has one, the chooser index key. Both are tried; the first failure is thrown.
+    func removeKeys() throws {
+        var failure: Error?
+        do { try remove() } catch { failure = error }
+        if let chooser = self as? ChooserKeySessionStore {
+            do { try chooser.removeIndexKey() } catch { failure = failure ?? error }
+        }
+        if let failure { throw failure }
+    }
+}

@@ -12,6 +12,7 @@ import AppKit
 // the system's requests onto a `CredentialBackend` and maps what the backend answers, or refuses, back onto the system.
 // The host supplies the backend, the words it shows and the views; the rules below are fixed here.
 //
+//  * With no stored key the person types the master password, which counts as the verification for that one request.
 //  * Every fill needs a fresh verification of the person, which needs UI: the "without user interaction" entry point always
 //    answers `userInteractionRequired`, and the interactive one does the work.
 //  * The backend is always wrapped in `VerifiedBackend`, which checks fills and assertions (see it for registrations).
@@ -66,6 +67,13 @@ open class VaultProviderController: ASCredentialProviderViewController {
         cancel(.userInteractionRequired)
     }
 
+    /// Asks for the master password, because no key is stored. `wrongPassword` is true after one that did not open the
+    /// vault. The default ends the request as `presentNeedsApp(.deviceUnlockOff)` does.
+    open func presentMasterPassword(wrongPassword: Bool, onSubmit: @escaping (String) -> Void,
+                                    onCancel: @escaping () -> Void) {
+        presentNeedsApp(.deviceUnlockOff)
+    }
+
     /// Asks before a passkey is made. The default goes ahead: the person already chose this provider in the system sheet.
     open func presentNewPasskey(rpID: String, userName: String, onCreate: @escaping () -> Void,
                                 onCancel: @escaping () -> Void) {
@@ -101,7 +109,28 @@ open class VaultProviderController: ASCredentialProviderViewController {
     open func generatePassword(rules: String?) -> String? { nil }
 
     private var environment: ProviderEnvironment?
-    private var busy = false
+    private lazy var requests = ProviderRequests(
+        askPassword: { [weak self] wrong, submit, cancel in
+            self?.presentMasterPassword(wrongPassword: wrong, onSubmit: { password in
+                self?.showPhase(.verifying)
+                submit(password)
+            }, onCancel: cancel)
+        },
+        cancelled: { [weak self] in self?.cancel(.userCanceled) },
+        failed: { [weak self] error, stale in await self?.fail(error, stale: stale) })
+
+    // A dismissed sheet keeps no key. A subclass that overrides this calls `super`.
+    #if canImport(UIKit)
+    open override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        requests.end()
+    }
+    #elseif canImport(AppKit)
+    open override func viewDidDisappear() {
+        super.viewDidDisappear()
+        requests.end()
+    }
+    #endif
 
     // MARK: Views
 
@@ -219,6 +248,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
                 credentialID: made.credentialID,
                 attestationObject: made.attestationObject
             )
+            self.requests.end()
             await self.extensionContext.completeRegistrationRequest(using: credential)
         }
     }
@@ -263,6 +293,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
     private func completeCode(recordID: String, serviceURL: String, stale: IdentityRecord?) {
         run(stale: stale) { backend in
             let code = try await backend.oneTimeCode(recordID: recordID, serviceURL: serviceURL)
+            self.requests.end()
             await self.extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code))
         }
     }
@@ -293,6 +324,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
             case .oneTimeCode:
                 text = try await backend.oneTimeCode(recordID: entry.recordID, serviceURL: origin)
             }
+            self.requests.end()
             await self.extensionContext.completeRequest(withTextToInsert: text)
         }
     }
@@ -336,7 +368,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
     #if os(iOS) && compiler(>=6.2.3)
     @available(iOS 26.2, *)
     open override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
-        // A save reads the root key, and reading it verifies the person: that needs the sheet.
+        // A save needs the person verified: that needs the sheet.
         cancel(.userInteractionRequired)
     }
 
@@ -364,6 +396,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
                let service = ServiceIdentifierValue(origin: origin) {
                 await self.remember(.password(recordID: id, service: service, user: request.user))
             }
+            self.requests.end()
             await self.extensionContext.completeSavePasswordRequest()
         }
     }
@@ -424,6 +457,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
                 authenticatorData: answer.authenticatorData,
                 credentialID: answer.credentialID
             )
+            self.requests.end()
             await self.extensionContext.completeAssertionRequest(using: credential)
         }
     }
@@ -447,6 +481,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
         run(stale: stale) { backend in
             let answer = try await backend.fillPassword(asked)
             let credential = ASPasswordCredential(user: answer.user, password: answer.password)
+            self.requests.end()
             self.extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
         }
     }
@@ -463,39 +498,26 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     /// Ends the request with a system error code.
     public final func cancel(_ code: ASExtensionError.Code) {
+        requests.end()
         extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
     }
 
     private func run(stale: IdentityRecord?,
                      _ work: @escaping @MainActor (CredentialBackend) async throws -> Void) {
-        guard !busy else {
+        guard let environment = readyEnvironment() else {
             cancel(.failed)
             return
         }
-        if environment == nil { environment = makeEnvironment() }
-        guard let environment else {
-            cancel(.failed)
-            return
-        }
-        busy = true
-        let backend = VerifiedBackend(environment.backend)
-        Task { @MainActor in
-            defer { self.busy = false }
-            do {
-                try await work(backend)
-            } catch {
-                await self.fail(error, stale: stale, sync: environment.identitySync)
-            }
-        }
+        requests.run(environment.backend, stale: stale, work)
     }
 
     @MainActor
-    private func fail(_ error: Error, stale: IdentityRecord?, sync: IdentitySyncCoordinator?) async {
+    private func fail(_ error: Error, stale: IdentityRecord?) async {
         switch error as? ProviderError {
         case .userCancelled?:
             cancel(.userCanceled)
         case .recordNotFound?:
-            if let stale, let sync { await sync.forget(stale) }
+            if let stale, let sync = environment?.identitySync { await sync.forget(stale) }
             cancel(.credentialIdentityNotFound)
         case .needsApp(let reason)?:
             presentNeedsApp(reason)

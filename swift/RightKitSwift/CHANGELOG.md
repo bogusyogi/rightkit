@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Breaking (`RightKitVaultProvider`): the root key is stored only when the person turns it on. Opening, pairing, recovering and typing the master password keep the key in memory until the app locks; `VaultSessionLockController.turnOnDeviceUnlock(reason:)` stores it, `turnOffDeviceUnlock()` removes it and the chooser index key, and `deviceUnlockIsOn` says which. `VaultCopyEnrollment.install` and `ProviderSyncHost` only replace a key that is already stored. A vault copy without a stored key is `.locked`, never `.unpaired`. AutoFill then asks for the master password through the new `VaultProviderController.presentMasterPassword(wrongPassword:onSubmit:onCancel:)` (a host that does not override it ends the request); `NeedsAppReason` has the new cases `deviceUnlockOff` and `passwordNeedsApp` (the vault asks for more than 64 MiB).
+
 ## 0.21.1 - 2026-12-30
 
 - `VaultItemsModel` reads and writes the vault off the main actor, one request at a time. A request still waiting when the vault locks is not run.
