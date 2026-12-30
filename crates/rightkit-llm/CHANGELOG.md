@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4
+
+- More rows in `assets/model-profiles.json`.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.9.3
 
 - Split into `rightkit-agent-llm-providers` and `rightkit-agent-llm-router`; public paths and feature names are unchanged.

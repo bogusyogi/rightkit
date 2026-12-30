@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- A small change to the vendor MCP pipe.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.4.2
 
 - The event model, protocol clients, CLI discovery and driver host core moved to the new `rightkit-agent-driver-host` crate and are re-exported under their existing paths; features are unchanged. Not compiled.

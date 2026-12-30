@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-llm"
-version = "0.9.3"
+version = "0.9.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Brand-neutral BYOK LLM clients: Anthropic Messages and OpenAI-compatible chat, streaming, tool use, route failover with circuit breaker, pricing, and prompt-cache discipline, plus an opt-in provider for installed command-line assistants."
@@ -30,7 +30,7 @@ rightkit-http = { version = "0.4.0", path = "../rightkit-http", features = ["gzi
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-rightkit-agent-llm-providers = { version = "0.1.0", path = "../rightkit-agent-llm-providers" }
+rightkit-agent-llm-providers = { version = "0.2.0", path = "../rightkit-agent-llm-providers" }
 rightkit-agent-llm-router = { version = "0.1.0", path = "../rightkit-agent-llm-router", optional = true }
 tiktoken-rs = {version = "0.12", optional = true}
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }

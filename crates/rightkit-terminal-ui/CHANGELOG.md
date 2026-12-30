@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Rendering of approvals, cells and the command ledger.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.4.0
 
 - **Breaking:** `terminal::history::insert` takes the screen as one `ratatui::layout::Size` instead of a width and a height. Not compiled.

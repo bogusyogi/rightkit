@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- New `session_memory` module and `registry/core_diet`.
+- Re-exports `harness_options`, `syntax` and `test_change_flag` from `rightkit-agent-tool-spi` and `symbol_index` from `rightkit-agent-tools-vcs`, where the modules the comparison added now live.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.4.0
 
 - Breaking: BrowserStore holds type-erased sessions.

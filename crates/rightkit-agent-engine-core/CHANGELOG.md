@@ -1,4 +1,11 @@
 # Changelog
+
+## 0.5.1
+
+- New modules `harness_options`, `loop_tree` (it replaces `tool_loop_idempotency`), `own_files`, `priced_compaction` and `warm_cache`.
+- `record_step` stores each reply as the next request repeats it (`AssistantStepRecorded`), so a resumed session sends its history unchanged.
+- A turn a loop guard ended fails with its own kind. The local skills a user's message triggers are named to the model.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
 ## 0.5.0
 
 - Breaking: needs `rightkit-agent-coding-tools` 0.4, whose types this API shows.
