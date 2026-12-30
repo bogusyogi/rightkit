@@ -322,19 +322,21 @@ gate report names it under "Now green" for removal in next commit.
 Standard way to fix a RightKit crate until it compiles and its tests pass (Adrian, 30 December 2026: "i need this to be standard operating
 process for rk"). The author of the crate runs it; nobody waits for the Mac, the Dell or another chat.
 
-1. Push your branch, then start the loop on that commit:
+1. Push your branch, then start the loop on that commit, with every crate you changed in one run:
 
    ```bash
-   gh workflow run measure-build.yml -R bogusyogi/rightkit --ref main -f commit=<full sha> -f system=linux -f profile=dev -f parallel=10 -f crates="rightkit-a rightkit-b"
+   gh workflow run crate-loop.yml -R bogusyogi/rightkit --ref main -f commit=<full sha> -f system=linux -f crates="rightkit-a rightkit-b"
    ```
 
 2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
 
-Each crate gets its own machine and is built, tested and linted as Gate does (all targets, a warning is an error) with the features
-`.gate.toml` names for it; the job prints them, and a
-crate whose table names none is built with its defaults, so add the features first or its gated code is not compiled. A failed job prints
-the compiler errors and the failed tests.
+One machine takes all the crates together: tests are built, clippy runs with warnings as errors, the test programs run side by side, then
+the examples in the docs. One crate's error does not hide another's. The build is kept, also after a failure, and the next run on that
+system compiles only what changed. A broken file never passes on an old build: only files whose crate finished count as built.
+Measured on 30 December 2026 with the 34 crates of the CodeRight split: Linux 6 minutes 11, Windows 8 minutes 48.
 
+- Never loop with `measure-build.yml`. It is the stopwatch: always cold, one machine per crate, and 34 crates build the same
+  outside libraries 34 times.
 - Name only the crates you changed. GitHub runs about 20 machines at once for the whole account.
 - Fix the crate the others depend on first; a crate whose dependency does not compile fails with the dependency's error.
 - Cancel your own run when you push a newer commit: `gh run cancel <id> -R bogusyogi/rightkit`.
