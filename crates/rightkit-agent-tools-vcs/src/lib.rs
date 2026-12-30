@@ -15,10 +15,6 @@ pub mod git_merge;
 pub mod git_read;
 pub mod git_write;
 pub mod github;
-pub mod list_files;
-pub mod search;
-pub mod symbol_index;
-pub mod symbol_lookup;
 pub mod view_image;
 pub mod workspace_checkpoint;
 #[cfg(feature = "host")]
@@ -26,13 +22,13 @@ pub mod worktree_pool;
 #[cfg(feature = "host")]
 pub mod worktree_tools;
 
-pub(crate) use rightkit_agent_syntax as syntax;
 pub(crate) use rightkit_agent_tool_spi::{
-    context, effect_receipt_store, file_service, harness_options, host_names, http_client,
-    lsp_notify, observed_version, output_compaction, tool_options, tool_trait,
+    context, effect_receipt_store, file_service, host_names, http_client, lsp_notify,
+    observed_version, output_compaction, tool_options, tool_trait,
 };
 #[cfg(test)]
 pub(crate) use rightkit_agent_tools_fs_exec::undo_edit;
 #[cfg(feature = "host")]
 pub(crate) use rightkit_agent_tools_fs_exec::{process_launch, shell};
 pub(crate) use rightkit_agent_tools_fs_exec::{read_file, repository_root};
+pub use rightkit_agent_tools_search::{list_files, search, symbol_index, symbol_lookup};

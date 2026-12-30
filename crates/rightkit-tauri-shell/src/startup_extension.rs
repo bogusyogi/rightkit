@@ -4,20 +4,7 @@
 /// The builder an app's `run` hands to its extension.
 pub type Builder = tauri::Builder<tauri::Wry>;
 
-/// How an extension wants the app's windows presented.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Presentation {
-    pub hidden: bool,
-    pub pill_capturable: bool,
-}
-
-impl Presentation {
-    /// The answer for [`crate::lifecycle::set_owner_reveal`]: a hidden session holds back both
-    /// reveals.
-    pub fn owner_reveal(self) -> (bool, bool) {
-        (self.hidden, self.hidden)
-    }
-}
+pub use rightkit_tauri_window::presentation::{hidden, presentation, Presentation};
 
 pub trait StartupExtension {
     fn attach(&self, builder: Builder) -> Builder;
@@ -27,8 +14,6 @@ pub trait StartupExtension {
     }
 }
 
-static PRESENTATION: std::sync::OnceLock<Option<Presentation>> = std::sync::OnceLock::new();
-
 /// Record the extension's presentation. The first call wins for the life of the process.
 pub fn set_presentation(extension: &dyn StartupExtension) {
     try_set_presentation(extension);
@@ -37,12 +22,7 @@ pub fn set_presentation(extension: &dyn StartupExtension) {
 /// [`set_presentation`], saying whether this call was the first. A `run` that must start the app
 /// only once returns when this is `false`.
 pub fn try_set_presentation(extension: &dyn StartupExtension) -> bool {
-    let mut first = false;
-    PRESENTATION.get_or_init(|| {
-        first = true;
-        extension.presentation()
-    });
-    first
+    rightkit_tauri_window::presentation::try_set(|| extension.presentation())
 }
 
 /// [`try_set_presentation`] for an app's `start`: when the first presentation is hidden (a test
@@ -69,17 +49,6 @@ pub fn apply_hidden_session(app: &mut tauri::App<tauri::Wry>) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
-}
-
-/// Whether the recorded presentation hides the windows: `false` before [`set_presentation`] or when
-/// the extension has no presentation.
-pub fn hidden() -> bool {
-    presentation().is_some_and(|presentation| presentation.hidden)
-}
-
-/// The recorded presentation, `None` before [`set_presentation`] or when the extension has none.
-pub fn presentation() -> Option<Presentation> {
-    PRESENTATION.get().copied().flatten()
 }
 
 /// The extension of the shipped app: adds nothing.

@@ -50,10 +50,7 @@ pub mod sandbox;
 pub mod shell_model;
 #[cfg(feature = "host")]
 pub mod shell_options;
-#[doc(hidden)]
-pub use rightkit_agent_syntax as syntax;
 pub mod task_model;
-pub mod test_change_flag;
 pub mod tool_options;
 pub mod tool_trait;
 pub mod visible_subagent_window;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Re-export workspace search and symbols from `rightkit-agent-tools-search`. Git operations remain here.
+
 ## 0.1.1
 
 - New `symbol_index` and `symbol_lookup`: search by the name of a definition (`symbol`), from an index that only rules files out.

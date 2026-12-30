@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.18
+
+- Register the decomposed packages, including the existing workflow store, process core and server TUI.
+
 ## 0.4.17
 
 - Catalog: added `rightkit-agent-engine-storage-workflow`, `rightkit-child-process-core`, `rightkit-agent-syntax`, `rightkit-agent-tools-fs` and `rightkit-agent-server-tui`.

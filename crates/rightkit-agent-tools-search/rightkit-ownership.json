@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-tools-search",
+  "capabilities": [
+    {
+      "capability": "agent-tools-search",
+      "summary": "Workspace file listing, text search and indexed symbol lookup for agent tools.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Use the search tools without registering Git operations. The VCS crate re-exports the modules for existing callers."
+      ]
+    }
+  ]
+}

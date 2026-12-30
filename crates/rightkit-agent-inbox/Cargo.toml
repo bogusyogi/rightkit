@@ -1,0 +1,30 @@
+[package]
+name = "rightkit-agent-inbox"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Durable attention inbox, quiet hours and delivery decisions for agents"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_agent_inbox"
+path = "src/lib.rs"
+
+[features]
+default = []
+host = ["dep:rightkit-agent-task-journal"]
+
+[dependencies]
+rightkit-fs = { version = ">=0.4.15, <0.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
+rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+
+[dev-dependencies]
+tempfile = "3"

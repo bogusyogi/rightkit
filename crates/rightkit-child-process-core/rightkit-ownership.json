@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-child-process-core",
+  "capabilities": [
+    {
+      "capability": "child-process-core",
+      "summary": "Process-ownership core of rightkit-child-process: spawn, identity, containment, cancellation, wait, capture, reaping and the process table.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Process creation, identity, containment and reaping stay under one owner."
+      ]
+    }
+  ]
+}

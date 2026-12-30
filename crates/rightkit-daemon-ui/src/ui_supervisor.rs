@@ -3,7 +3,7 @@
 //! retire a copy left over from an earlier run. The host builds the command line, names the
 //! events and files, words the states and keeps the records.
 
-use crate::resident_supervisor::REVIVE_EVERY;
+use crate::REVIVE_EVERY;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};

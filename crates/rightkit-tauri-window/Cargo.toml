@@ -1,0 +1,27 @@
+[package]
+name = "rightkit-tauri-window"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Tauri window visibility policy, presentation, geometry persistence and restore"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_tauri_window"
+path = "src/lib.rs"
+
+[features]
+default = []
+multiwebview = ["tauri/unstable"]
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon", "image-png", "image-ico"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"

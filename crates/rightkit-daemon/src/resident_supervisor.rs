@@ -175,7 +175,7 @@ pub struct ResidentSupervisor<H: ResidentHost> {
 }
 
 /// How long after giving up an engine gets one more start.
-pub const REVIVE_EVERY: Duration = Duration::from_secs(24 * 3600);
+pub use rightkit_daemon_ui::REVIVE_EVERY;
 
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Use the parser-independent tool interface.
+
 ## 0.1.1
 
 - The record of a session that left memory is dropped unless its handoff is still going on; background results nobody collected are dropped after a time.

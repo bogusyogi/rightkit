@@ -80,8 +80,8 @@ const STATE_FILE: &str = "window-state.json";
 const DAMAGED_FILE: &str = "window-state.damaged.json";
 const MIN_WIDTH: f64 = 600.0;
 const MIN_HEIGHT: f64 = 400.0;
-pub(crate) const CLAMP_MARGIN_X: f64 = 80.0;
-pub(crate) const CLAMP_MARGIN_Y: f64 = 40.0;
+pub const CLAMP_MARGIN_X: f64 = 80.0;
+pub const CLAMP_MARGIN_Y: f64 = 40.0;
 const SAVE_DEBOUNCE_MS: u64 = 250;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -105,7 +105,7 @@ pub struct MonitorSnapshot {
 }
 
 impl MonitorSnapshot {
-    pub(crate) fn from_monitor(m: &Monitor) -> Self {
+    pub fn from_monitor(m: &Monitor) -> Self {
         let scale = m.scale_factor();
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
@@ -127,7 +127,7 @@ impl MonitorSnapshot {
         snapshot.with_work_area()
     }
     /// The full monitor stands in for a work area that is absent or empty.
-    pub(crate) fn with_work_area(mut self) -> Self {
+    pub fn with_work_area(mut self) -> Self {
         if self.work_width <= 0.0 || self.work_height <= 0.0 {
             self.work_x = self.x;
             self.work_y = self.y;
@@ -338,9 +338,7 @@ pub fn restoreable_state(state: &WindowState, monitors: &[MonitorSnapshot]) -> L
 }
 
 /// Logical size of the window's frame: its outer size less its inner size.
-pub(crate) fn frame_size<R: Runtime>(
-    window: &tauri::WebviewWindow<R>,
-) -> Result<(f64, f64), String> {
+pub fn frame_size<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Result<(f64, f64), String> {
     let scale = window.scale_factor().map_err(|e| format!("scale: {e}"))?;
     let outer = window
         .outer_size()
@@ -994,7 +992,6 @@ mod publication_order_tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/private/window_state_tests.rs"]
 mod tests;
 
 #[cfg(test)]

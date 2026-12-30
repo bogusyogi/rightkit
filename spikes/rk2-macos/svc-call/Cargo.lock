@@ -220,12 +220,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.18"
+version = "0.9.19"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon-client",
  "rightkit-daemon-lan",
+ "rightkit-daemon-ui",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
@@ -234,6 +236,16 @@ dependencies = [
  "serde",
  "serde_json",
  "windows",
+]
+
+[[package]]
+name = "rightkit-daemon-client"
+version = "0.1.0"
+dependencies = [
+ "rightkit-daemon-lan",
+ "rightkit-roots",
+ "rightkit-sidecar",
+ "serde_json",
 ]
 
 [[package]]
@@ -253,6 +265,18 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-daemon-ui"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]
