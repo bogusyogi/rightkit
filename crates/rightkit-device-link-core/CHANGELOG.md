@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Re-export link protocol types from `rightkit-device-link-protocol`. Phone services and administration remain here.
+
 ## 0.2.2
 
 - Additive. Per-phone `desktop_relay` grant, the owner's signaling Worker address (no default) and `relay_admit::sign_signal_post`.

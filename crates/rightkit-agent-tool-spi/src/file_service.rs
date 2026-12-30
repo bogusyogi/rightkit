@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use crate::context::ToolContext;
-use crate::tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};
+use crate::tool_trait::{ToolResult, WorkspaceMutation, WorkspaceMutationKind};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -2290,9 +2290,12 @@ fn sniff_binary_file(path: &Path) -> Option<bool> {
     Some(sniff_binary(&sample[..read]))
 }
 
-fn execute_one(
+/// Execute one authorized file operation. Capture any removal notes after
+/// preflight and apply them to the result only when the mutation succeeded.
+pub fn execute_one<N: FnOnce(&mut String, &Path)>(
     operation: &FileOperation,
     ctx: &ToolContext,
+    prepare_removal: impl FnOnce(&Path) -> N,
 ) -> Result<(String, Vec<WorkspaceMutation>), String> {
     preflight(operation, ctx)?;
     let raw = operation.path.as_deref().expect("preflight requires path");
@@ -2319,14 +2322,14 @@ fn execute_one(
         }
         "copy" | "move" => copy_or_move(operation, path, ctx),
         "trash" | "delete" => {
-            let before = crate::test_change_flag::content_before_removal(&path);
+            let annotate = prepare_removal(&path);
             let note_path = path.clone();
             let (mut message, mutations) = if operation.operation == "trash" {
                 trash_path(path, ctx)
             } else {
                 delete_path(path, operation.recursive, ctx)
             }?;
-            crate::test_change_flag::annotate(&mut message, &note_path, before.as_deref(), None);
+            annotate(&mut message, &note_path);
             Ok((message, mutations))
         }
         _ => Err(format!(

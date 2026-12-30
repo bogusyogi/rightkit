@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking in name only: the tool types are those of `rightkit-agent-tool-spi` 0.2.0, so this version never mixes with crates on 0.1.
+- Re-export workspace search and symbols from `rightkit-agent-tools-search`. Git operations remain here.
+
 ## 0.1.1
 
 - New `symbol_index` and `symbol_lookup`: search by the name of a definition (`symbol`), from an index that only rules files out.

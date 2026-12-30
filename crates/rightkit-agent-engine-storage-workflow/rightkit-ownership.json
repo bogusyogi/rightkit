@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-engine-storage-workflow",
+  "capabilities": [
+    {
+      "capability": "agent-engine-storage-workflow",
+      "summary": "Durable storage for the agent workflow control plane (journal writer, repository, triggers) and the storage error type, over a borrowed SQLite connection.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Workflow persistence borrows the database connection. Storage keeps migration ownership."
+      ]
+    }
+  ]
+}

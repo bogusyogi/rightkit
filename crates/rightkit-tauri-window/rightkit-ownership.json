@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-tauri-window",
+  "capabilities": [
+    {
+      "capability": "tauri-window",
+      "summary": "Tauri window visibility policy, presentation, geometry persistence and restore.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Window restore and direct reveals consult the same policy. The shell owns app state, commands, navigation and restart decisions."
+      ]
+    }
+  ]
+}

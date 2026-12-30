@@ -48,8 +48,8 @@
 mod attach;
 #[cfg(test)]
 mod replay_tests;
+use rightkit_daemon_client as client;
 pub use rightkit_daemon_lan::chunk;
-mod client;
 #[cfg(feature = "companion")]
 pub mod companion;
 pub use rightkit_daemon_lan::contract;
@@ -84,11 +84,11 @@ pub mod lifecycle;
 #[cfg(feature = "remote-loopback")]
 pub use rightkit_daemon_lan::loopback;
 pub use rightkit_daemon_lan::metrics;
-pub mod owner_pipe;
 use rightkit_daemon_lan::peer;
 pub use rightkit_daemon_lan::peer_image;
 use rightkit_daemon_lan::peer_signature;
 pub use rightkit_daemon_lan::private;
+pub use rightkit_daemon_ui::owner_pipe;
 pub mod probe_failure;
 use rightkit_daemon_lan::record;
 mod registration;
@@ -116,9 +116,9 @@ pub mod tool_copies;
 pub mod tool_handover;
 use rightkit_daemon_lan::transport;
 #[cfg(windows)]
-pub mod ui_records;
+pub use rightkit_daemon_ui::ui_records;
 #[cfg(windows)]
-pub mod ui_supervisor;
+pub use rightkit_daemon_ui::ui_supervisor;
 pub mod wake;
 
 pub use attach::{attach_or_fallback, Attached};

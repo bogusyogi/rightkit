@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-device-link-core"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Transport-agnostic device link: pairing, the paired-device registry, the device circle, revocation, resume tickets, per-request authorization, phone policy and host helpers. No iroh, no tokio, no async runtime."
@@ -15,24 +15,13 @@ name = "rightkit_device_link_core"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
-rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
+rightkit-device-link-protocol = { version = "0.1.0", path = "../rightkit-device-link-protocol" }
 rightkit-owner-approvals = { version = "0.1.7", path = "../rightkit-owner-approvals" }
-# Device identity seed in the OS credential store.
-rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
-# Bounded newline-delimited JSON frames for the pairing channel.
-rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
-# Atomic registry writes, hex, and the cross-process lock.
 rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
-# The suite folder name the circle state root sits under.
-rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-thiserror = "2.0.17"
-# Engine failures, receipts and the option rules of the command flows (`admin_cli`, `pair_cli`, `tunnel::connect`).
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
-# Bounded waits for the sudo child and the admin pipe.
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 
 [target.'cfg(unix)'.dependencies]
@@ -48,3 +37,6 @@ rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process
 # The asking account's SID, for the service install.
 rightkit-daemon = { version = "0.9.14", default-features = false, path = "../rightkit-daemon" }
 rightkit-sys = { version = "0.1.1", path = "../rightkit-sys", features = ["windows-api"] }
+
+[dev-dependencies]
+rightkit-device-link-protocol = { version = "0.1.0", path = "../rightkit-device-link-protocol", features = ["test-support"] }

@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-inbox",
+  "capabilities": [
+    {
+      "capability": "agent-inbox",
+      "summary": "Durable attention inbox, quiet hours and delivery decisions for agents.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The inbox owns its files, shared attention state lock and quiet-hours settings. Delivery, HTTP routes and actions stay with rightkit-agent-engine-attention."
+      ]
+    }
+  ]
+}

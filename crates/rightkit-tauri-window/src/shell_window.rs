@@ -7,7 +7,7 @@
 
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Window, Wry};
 
-pub(crate) fn shell_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Window<R>> {
+pub fn shell_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Option<Window<R>> {
     #[cfg(feature = "multiwebview")]
     {
         app.get_window(label)
@@ -20,7 +20,7 @@ pub(crate) fn shell_window<R: Runtime>(app: &AppHandle<R>, label: &str) -> Optio
 }
 
 /// Either kind of handle to a shell window.
-pub(crate) trait ShellWindow {
+pub trait ShellWindow {
     fn as_window(&self) -> Window<Wry>;
 }
 
@@ -44,7 +44,7 @@ impl<T: ShellWindow> ShellWindow for &T {
 
 /// A handle that can queue work on the main thread.
 #[cfg(target_os = "macos")]
-pub(crate) trait MainThread: Manager<Wry> + Clone + Send + 'static {
+pub trait MainThread: Manager<Wry> + Clone + Send + 'static {
     fn on_main(&self, work: impl FnOnce() + Send + 'static) -> tauri::Result<()>;
 }
 

@@ -1,0 +1,38 @@
+[package]
+name = "rightkit-device-link-protocol"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Device link pairing, membership, transport contracts and replay state"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_device_link_protocol"
+path = "src/lib.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
+rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
+rightkit-owner-approvals = { version = "0.1.7", path = "../rightkit-owner-approvals" }
+rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
+rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
+rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.17"
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+
+[target.'cfg(unix)'.dependencies]
+rightkit-sys = { version = "0.1.1", path = "../rightkit-sys" }
+
+[target.'cfg(windows)'.dependencies]
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }

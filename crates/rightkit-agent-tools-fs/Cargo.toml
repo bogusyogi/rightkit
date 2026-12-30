@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools-fs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding tools for reading, editing and patching files: reads, writes, patches, line edits, undo, rich-file parsing and the format check."
@@ -20,6 +20,8 @@ os-keyring = ["rightkit-agent-tool-spi/os-keyring"]
 embeddings = ["rightkit-agent-tool-spi/embeddings"]
 
 [dependencies]
+rightkit-agent-syntax = { version = "0.1.0", path = "../rightkit-agent-syntax" }
+regex = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { workspace = true }
@@ -34,8 +36,8 @@ git2 = { version = "0.22.0", default-features = false, features = ["vendored-lib
 rightkit-agent-engine-history = { version = "0.1.7", path = "../rightkit-agent-engine-history" }
 rightkit-pdf = { version = "0.5.0", path = "../rightkit-pdf", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi" }
+rightkit-agent-tool-spi = { version = "0.2.0", path = "../rightkit-agent-tool-spi" }
 
 
 [dev-dependencies]
-rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi", features = ["test-support"] }
+rightkit-agent-tool-spi = { version = "0.2.0", path = "../rightkit-agent-tool-spi", features = ["test-support"] }

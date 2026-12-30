@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.5
+
+- Share update logic with the updater. Move geometry, restore and reveal policy to `rightkit-tauri-window`.
+
 ## 0.10.4
 
 - Fixed: a hidden test session put its icon in the tray or the menu bar of the person at the computer. The icon is made, so its menu can be tested, and not shown.

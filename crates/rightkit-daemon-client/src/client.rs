@@ -1,8 +1,8 @@
-use crate::error::*;
-use crate::host_identity::{HostConnectError, HostExpectation, HostProcess};
-use crate::private::PrivateSecret;
-use crate::record::{try_read_record, ServiceRecord, PROTOCOL_MAJOR};
-use crate::transport::{connect, connect_expecting, Conn};
+use rightkit_daemon_lan::error::*;
+use rightkit_daemon_lan::host_identity::{HostConnectError, HostExpectation, HostProcess};
+use rightkit_daemon_lan::private::PrivateSecret;
+use rightkit_daemon_lan::record::{try_read_record, ServiceRecord, PROTOCOL_MAJOR};
+use rightkit_daemon_lan::transport::{connect, connect_expecting, Conn};
 use rightkit_roots::{Suite, SuiteError};
 use rightkit_sidecar::{
     read_json_line, read_json_line_or_oversized_observed, write_json_line, FrameError, Incoming,
@@ -347,7 +347,7 @@ impl Client {
     /// (`getpeereid`, `LOCAL_PEERPID`, `proc_pidpath`), Linux (`SO_PEERCRED`, `/proc/<pid>/exe`),
     /// Windows (the pipe's server process: its token user, a held process handle,
     /// `QueryFullProcessImageNameW`); elsewhere the refusal is
-    /// [`HostIdentityReason::Unverified`](crate::HostIdentityReason::Unverified) and nothing is
+    /// [`HostIdentityReason::Unverified`](rightkit_daemon_lan::HostIdentityReason::Unverified) and nothing is
     /// sent. See the README, "Verifying the host".
     ///
     /// **Order.** The check runs after the kernel has completed the socket `connect` and before
@@ -586,7 +586,7 @@ impl Client {
         Ok(frame["result"].take())
     }
 
-    /// Call `method` with `secret` as its payload, for [`crate::Handler::call_secret`]. The bytes
+    /// Call `method` with `secret` as its payload, for [`rightkit_daemon_lan::Handler::call_secret`]. The bytes
     /// follow the request line only once the host asks for them, and neither side holds them in a
     /// JSON value. A host that refuses the call, or predates this, is never sent them.
     pub fn call_secret(&self, method: &str, secret: &[u8]) -> Result<Value, ServiceError> {
@@ -770,7 +770,7 @@ impl Client {
     /// Like [`Client::call_events`] for a request or a result that may be larger than one frame
     /// (issue #294). The frame limit stays the cap on every frame; a message above it is cut into
     /// pieces and assembled by the other side under the host's separate message bound
-    /// ([`HostOptions::max_message`](crate::HostOptions::max_message)), as the `chunk` module
+    /// ([`HostOptions::max_message`](rightkit_daemon_lan::HostOptions::max_message)), as the `chunk` module
     /// describes.
     ///
     /// * Params that fit in half the host's frame go as one ordinary request, and a result that
@@ -820,7 +820,9 @@ impl Client {
                     self.call_frame_until(method, params, chunked, None, Some(d), sink)
                 }
             };
-        use crate::chunk::{boundaries, CHUNK_TEXT_BYTES, METHOD_FETCH, METHOD_UPLOAD};
+        use rightkit_daemon_lan::chunk::{
+            boundaries, CHUNK_TEXT_BYTES, METHOD_FETCH, METHOD_UPLOAD,
+        };
         let advertised = |key: &str| {
             self.hello[key]
                 .as_u64()
@@ -1414,13 +1416,13 @@ mod tests {
 
     struct Echo;
 
-    impl crate::server::Handler for Echo {
+    impl rightkit_daemon_lan::server::Handler for Echo {
         fn call(
             &self,
-            _cx: &crate::server::CallContext,
+            _cx: &rightkit_daemon_lan::server::CallContext,
             method: &str,
             params: &Value,
-            _emit: &crate::server::Emit,
+            _emit: &rightkit_daemon_lan::server::Emit,
         ) -> Result<Value, ServiceError> {
             match method {
                 "echo" => Ok(params.clone()),
@@ -1431,8 +1433,8 @@ mod tests {
 
     #[test]
     fn the_pool_reuses_a_healthy_client_discards_a_closed_one_and_retries_a_failed_connect() {
-        use crate::record::Allowlist;
-        use crate::server::{host, ServiceConfig};
+        use rightkit_daemon_lan::record::Allowlist;
+        use rightkit_daemon_lan::server::{host, ServiceConfig};
         use std::sync::atomic::AtomicU32;
         let dir = tempfile::tempdir().unwrap();
         let suite = Suite::at(dir.path().join("suite")).unwrap();
@@ -1502,13 +1504,13 @@ mod tests {
         calls: AtomicUsize,
     }
 
-    impl crate::server::Handler for PoolGate {
+    impl rightkit_daemon_lan::server::Handler for PoolGate {
         fn call(
             &self,
-            _cx: &crate::server::CallContext,
+            _cx: &rightkit_daemon_lan::server::CallContext,
             method: &str,
             params: &Value,
-            _emit: &crate::server::Emit,
+            _emit: &rightkit_daemon_lan::server::Emit,
         ) -> Result<Value, ServiceError> {
             if method == "block" {
                 self.calls.fetch_add(1, Ordering::SeqCst);
@@ -1525,8 +1527,8 @@ mod tests {
 
     #[test]
     fn pooled_reuse_obeys_current_short_deadline_without_replaying_uncertain_request() {
-        use crate::record::Allowlist;
-        use crate::server::{host, ServiceConfig};
+        use rightkit_daemon_lan::record::Allowlist;
+        use rightkit_daemon_lan::server::{host, ServiceConfig};
         for (previous, request_deadline, give_up_after) in [
             (
                 None,
@@ -1597,8 +1599,8 @@ mod tests {
 
     #[test]
     fn busy_pool_wait_is_bounded_without_aborting_active_stream() {
-        use crate::record::Allowlist;
-        use crate::server::{host, ServiceConfig};
+        use rightkit_daemon_lan::record::Allowlist;
+        use rightkit_daemon_lan::server::{host, ServiceConfig};
         let dir = tempfile::tempdir().unwrap();
         let suite = Suite::at(dir.path().join("suite")).unwrap();
         let (entered, entered_rx) = mpsc::channel();
