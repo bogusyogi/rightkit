@@ -3,8 +3,8 @@
 // The app decides what locking means (it ends its own exposures and drops its keys in `lockHere`); this file decides when.
 // The cross-tab message carries the word "lock" and nothing else.
 
-/** Default idle auto-lock timeout for browser vaults (5 minutes). The rule itself is the wasm package's. */
-export const DEFAULT_AUTO_LOCK_MS = 5 * 60_000;
+/** Default idle auto-lock timeout for browser vaults (30 minutes). The rule itself is the wasm package's. */
+export const DEFAULT_AUTO_LOCK_MS = 30 * 60_000;
 
 /** The wasm package's `LockGuard`: owns both lock timing and session phase transitions in Rust. */
 export interface LockGuardLike {

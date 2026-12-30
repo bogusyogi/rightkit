@@ -1,7 +1,7 @@
 //! When an open app locks itself. Pure: the host passes the clock and what it remembers.
 
 /// Away for this long, the app locks on return.
-pub const BACKGROUND_GRACE_SECONDS: u64 = 15;
+pub const BACKGROUND_GRACE_SECONDS: u64 = 300;
 /// Untouched for this long, the app locks.
 pub const IDLE_SECONDS: u64 = 300;
 
@@ -20,8 +20,8 @@ mod tests {
     fn it_locks_when_idle_when_long_away_and_when_the_clock_goes_back() {
         assert!(!must_lock(1_299, 1_000, None));
         assert!(must_lock(1_300, 1_000, None));
-        assert!(!must_lock(1_014, 1_000, Some(1_000)));
-        assert!(must_lock(1_015, 1_000, Some(1_000)));
+        assert!(!must_lock(1_299, 1_200, Some(1_000)));
+        assert!(must_lock(1_300, 1_200, Some(1_000)));
         assert!(must_lock(999, 1_000, None));
     }
 }
