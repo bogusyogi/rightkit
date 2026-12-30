@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Additive: `ContentViews::popups_hidden(true)` builds popup windows hidden and unfocused, so a hidden test run does not put a sign-in popup in front of the person using the machine. Off by default.
+
 ## 0.2.1
 
 - Fix, Windows: pass a non-empty no-op script (`";"`) to `AddScriptToExecuteOnDocumentCreated` when stripping host scripts on popups (empty string returned `E_INVALIDARG` / `0x80070057`), and set explicit white `background_color` on popup windows so WebView2 does not paint a black surface before the sign-in page renders.

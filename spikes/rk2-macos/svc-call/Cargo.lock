@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.17"
+version = "0.9.18"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "windows",

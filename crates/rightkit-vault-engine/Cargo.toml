@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."
@@ -28,6 +28,7 @@ assembly = [
     "dep:rightkit-child-process",
     "dep:rightkit-agent-tools",
     "dep:rightkit-http",
+    "dep:rightkit-oauth",
     "dep:unicode-normalization",
     "dep:rightkit-clipboard",
     "dep:rightkit-crash",
@@ -43,7 +44,8 @@ assembly = [
 rightkit-agent-tools = { version = "0.5.0", path = "../rightkit-agent-tools", default-features = false, optional = true }
 rightkit-email-alias = { version = "0.1.1", path = "../rightkit-email-alias" }
 rightkit-child-process = { version = "0.5.23", path = "../rightkit-child-process", optional = true }
-rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+rightkit-oauth = { version = "0.11.3", path = "../rightkit-oauth", default-features = false, optional = true }
+rightkit-account-client = { version = "0.1.4", path = "../rightkit-account-client", optional = true }
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", optional = true }
 unicode-normalization = { version = "0.1.26", optional = true }
 rightkit-clipboard = { version = "0.1.3", path = "../rightkit-clipboard", optional = true }

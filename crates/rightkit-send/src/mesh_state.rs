@@ -510,4 +510,68 @@ mod tests {
         assert_eq!(of("dev_b").len(), 1);
         assert_eq!(of("dev_b")[0]["lastSeenMs"], 0);
     }
+    #[test]
+    fn a_bound_twin_stands_as_its_paired_device_does() {
+        use crate::Standing;
+        let (trust, _, dir) = store("standing");
+        let one = "a".repeat(64);
+        trust.note_share_fingerprint("dev_a", &one);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+        let paired = |answer: Option<bool>| move |_: &str| answer;
+
+        assert_eq!(
+            trust.lan_standing(&one, paired(Some(true))),
+            Standing::Clear
+        );
+        assert_eq!(
+            trust.lan_standing(&"b".repeat(64), paired(None)),
+            Standing::Clear,
+            "a device that is nobody's twin is left to the local-network record"
+        );
+        assert_eq!(
+            trust.lan_standing(&one, paired(Some(false))),
+            Standing::Refused
+        );
+        assert_eq!(trust.lan_standing(&one, paired(None)), Standing::Unknown);
+        trust.set_trust("dev_a", TrustState::Deny).expect("deny");
+        assert_eq!(
+            trust.lan_standing(&one, paired(Some(true))),
+            Standing::Refused
+        );
+
+        for file in ["trust.json", "twins.linked.json"] {
+            let held = std::fs::read(dir.join(file)).expect("the file");
+            std::fs::write(dir.join(file), "{").expect("damaged file");
+            assert_eq!(
+                trust.lan_standing(&one, paired(Some(true))),
+                Standing::Unknown,
+                "{file}"
+            );
+            std::fs::write(dir.join(file), held).expect("restored");
+        }
+    }
+
+    #[test]
+    fn a_removed_device_stays_refused_on_the_local_network() {
+        use crate::Standing;
+        let (trust, _, _) = store("removed");
+        let one = "a".repeat(64);
+        trust.note_share_fingerprint("dev_a", &one);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+        let gone = |_: &str| Some(false);
+
+        trust.unbind_lan_twin("dev_a");
+        assert_eq!(trust.lan_standing(&one, gone), Standing::Refused);
+        assert_eq!(
+            trust.lan_standing(&one, |_| Some(true)),
+            Standing::Clear,
+            "paired again"
+        );
+        trust.lan_trust_written(&one, TrustState::Ask);
+        assert_eq!(
+            trust.lan_standing(&one, gone),
+            Standing::Clear,
+            "the owner's later choice on the local-network record is kept"
+        );
+    }
 }

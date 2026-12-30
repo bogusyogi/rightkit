@@ -48,7 +48,7 @@ pub use spec::{
     PREVIOUS_TURN_KEY_UID_BINDING,
 };
 
-pub use connect::{ConnectError, ConsentRequest, CONNECT_SCOPES};
+pub use connect::{ConnectError, ConsentRequest, CONNECT_SCOPES, RECOVERY_SCOPES};
 pub use drive::{apply_over, Call, Reply};
 pub use http::Secret;
 

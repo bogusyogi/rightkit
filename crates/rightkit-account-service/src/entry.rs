@@ -1,7 +1,11 @@
 //! Cloudflare Workers host: D1 (`DB`), `fetch` for outbound calls, secrets from the environment.
 //!
-//! Secrets: `TICKET_SIGNING_KEY` (64 hex). Vars: `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `WEB_ORIGIN`,
-//! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated).
+//! Secrets: `TICKET_SIGNING_KEY` (64 hex). Vars: `APP_PROFILE` (`ward` or `prana`), `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `WEB_ORIGIN`,
+//! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated), and for shop sign-in
+//! `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE`.
+
+use std::future::Future;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
@@ -9,17 +13,22 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::{
-    event, Context, D1Database, Date, Env, Fetch, Headers, Method, Request, RequestInit,
-    RequestRedirect, Response, Result as WorkerResult, ScheduleContext, ScheduledEvent,
+    event, AbortController, AbortSignal, Context, D1Database, Date, Delay, Env, Fetch, Headers,
+    Method, Request, RequestInit, RequestRedirect, Response, Result as WorkerResult,
+    ScheduleContext, ScheduledEvent,
 };
 
 use crate::error::{Error, Result};
+use crate::limit::within;
+use crate::provision::Manifest;
 use crate::store::{sql, Account, AccountStore};
 use crate::{
-    AccountConfig, AccountRequest, AccountService, BundleSource, CloudflareSetupProvisioner,
-    HttpCall, HttpReply, OidcProvider, Outbound, MAX_BODY_BYTES,
+    cors_headers, AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
+    CloudflareSetupProvisioner, HttpCall, HttpReply, OidcProvider, Outbound, SellRightSessions,
+    MAX_BODY_BYTES,
 };
-use rightkit_cloudflare_setup::{WorkerBundle, WorkerModulePart};
+use rightkit_account_client::AppProfile;
+use rightkit_cloudflare_setup::WorkerBundle;
 
 fn storage<E>(_: E) -> Error {
     Error::storage()
@@ -92,10 +101,14 @@ impl D1AccountStore {
     }
 
     async fn select(&self, column: &str, value: &str) -> Result<Vec<Account>> {
+        self.rows(&sql::select_by(column), &[text(value)]).await
+    }
+
+    async fn rows(&self, query: &str, values: &[JsValue]) -> Result<Vec<Account>> {
         let rows: Vec<AccountRow> = self
             .0
-            .prepare(sql::select_by(column))
-            .bind(&[text(value)])
+            .prepare(query)
+            .bind(values)
             .map_err(storage)?
             .all()
             .await
@@ -140,11 +153,12 @@ impl AccountStore for D1AccountStore {
             .next())
     }
 
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
-        self.select("sync_worker_url", url).await
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>> {
+        self.rows(sql::SELECT_WORKER, &[text(url), text(cloudflare_account)])
+            .await
     }
 
-    async fn set_login(&self, account: &Account) -> Result<bool> {
+    async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
         let written: Option<serde_json::Value> = self
             .first(
                 sql::SET_LOGIN,
@@ -153,15 +167,27 @@ impl AccountStore for D1AccountStore {
                     text(&account.login_identity),
                     optional(account.password_check.as_deref()),
                     optional(account.totp_seed.as_deref()),
+                    text(&was.login_identity),
+                    optional(was.password_check.as_deref()),
+                    optional(was.totp_seed.as_deref()),
+                    optional(was.sync_worker_url.as_deref()),
                 ],
             )
             .await?;
         Ok(written.is_some())
     }
 
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool> {
         let written: Option<serde_json::Value> = self
-            .first(sql::SET_WORKER_URL, &[text(account_id), text(url)])
+            .first(
+                sql::SET_WORKER,
+                &[text(account_id), text(url), text(cloudflare_account)],
+            )
             .await?;
         Ok(written.is_some())
     }
@@ -181,57 +207,110 @@ impl AccountStore for D1AccountStore {
             .ok_or_else(Error::storage)
     }
 
-    async fn clear_attempts(&self, key: &str) -> Result<()> {
-        self.run(sql::CLEAR_ATTEMPTS, &[text(key)]).await
+    async fn blocked_until(&self, key: &str) -> Result<i64> {
+        let row: Option<Blocked> = self.first(sql::BLOCKED_UNTIL, &[text(key)]).await?;
+        Ok(row.map_or(0, |r| r.blocked_until as i64))
+    }
+
+    async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {
+        let row: Option<Blocked> = self
+            .first(
+                sql::COUNT_WINDOW,
+                &[text(key), number(now_ms), number(limit)],
+            )
+            .await?;
+        row.map(|r| r.blocked_until as i64)
+            .ok_or_else(Error::storage)
     }
 }
 
 struct FetchOutbound;
 
+/// Long enough to upload the vault Worker; a call that stalls must not hold a set-up open.
+const CALL_TIMEOUT_MS: u64 = 30_000;
+
+/// Make a call with the signal it gets, and cancel it once it fails or `timeout_ms` has passed.
+async fn cancelled_after<T, F: Future<Output = Result<T>>>(
+    timeout_ms: u64,
+    call: impl FnOnce(AbortSignal) -> F,
+) -> Result<T> {
+    let controller = AbortController::default();
+    let limit = Delay::from(Duration::from_millis(timeout_ms));
+    let answer = within(call(controller.signal()), limit).await;
+    if answer.is_err() {
+        controller.abort();
+    }
+    answer
+}
+
+fn upstream<E>(_: E) -> Error {
+    Error::upstream()
+}
+
+async fn fetch_call(call: HttpCall, signal: &AbortSignal) -> Result<Response> {
+    let headers = Headers::new();
+    for (name, value) in &call.headers {
+        headers.set(name, value).map_err(upstream)?;
+    }
+    let mut init = RequestInit::new();
+    // The set-up also uses PUT, PATCH and DELETE.
+    init.with_method(Method::from(call.method.to_owned()))
+        .with_headers(headers)
+        // A redirect would carry the token, code or cookie elsewhere.
+        .with_redirect(RequestRedirect::Manual);
+    if let Some(body) = call.body {
+        init.with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
+    }
+    let request = Request::new_with_init(&call.url, &init).map_err(upstream)?;
+    Fetch::Request(request)
+        .send_with_signal(signal)
+        .await
+        .map_err(upstream)
+}
+
+/// The status, and the body of a `200` read no further than `max_bytes`.
+async fn fetch_capped(call: HttpCall, max_bytes: usize, signal: AbortSignal) -> Result<HttpReply> {
+    let mut response = fetch_call(call, &signal).await?;
+    let status = response.status_code();
+    let mut body = Vec::new();
+    if status == 200 {
+        let mut stream = response.stream().map_err(upstream)?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(upstream)?;
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(Error::upstream());
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+    Ok(HttpReply { status, body })
+}
+
 #[async_trait(?Send)]
 impl Outbound for FetchOutbound {
     async fn send(&self, call: HttpCall) -> Result<HttpReply> {
-        let upstream = |_| Error::upstream();
-        let headers = Headers::new();
-        for (name, value) in &call.headers {
-            headers.set(name, value).map_err(upstream)?;
-        }
-        let mut init = RequestInit::new();
-        // The set-up also uses PUT, PATCH and DELETE.
-        init.with_method(Method::from(call.method.to_owned()))
-            .with_headers(headers)
-            // A redirect would carry the token or code elsewhere.
-            .with_redirect(RequestRedirect::Manual);
-        if let Some(body) = call.body {
-            init.with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
-        }
-        let request = Request::new_with_init(&call.url, &init).map_err(upstream)?;
-        let mut response = Fetch::Request(request).send().await.map_err(upstream)?;
-        Ok(HttpReply {
-            status: response.status_code(),
-            body: response.bytes().await.map_err(upstream)?,
+        cancelled_after(CALL_TIMEOUT_MS, |signal| async move {
+            let mut response = fetch_call(call, &signal).await?;
+            Ok(HttpReply {
+                status: response.status_code(),
+                body: response.bytes().await.map_err(upstream)?,
+            })
         })
+        .await
+    }
+
+    async fn send_bounded(
+        &self,
+        call: HttpCall,
+        max_bytes: usize,
+        timeout_ms: u64,
+    ) -> Result<HttpReply> {
+        cancelled_after(timeout_ms, |signal| fetch_capped(call, max_bytes, signal)).await
     }
 }
 
-/// The vault Worker bundle, in the `BUNDLE` bucket: `manifest.json` and the files it names.
+/// The vault Worker in the `BUNDLE` bucket, which holds the `dist` of `@rightkit/cloudflare-workers`.
 struct R2Bundle(Env);
-
-#[derive(Deserialize)]
-struct Manifest {
-    main_module: String,
-    compatibility_date: String,
-    #[serde(default)]
-    compatibility_flags: Vec<String>,
-    files: Vec<ManifestFile>,
-}
-
-#[derive(Deserialize)]
-struct ManifestFile {
-    path: String,
-    content_type: String,
-    sha256: String,
-}
 
 impl R2Bundle {
     async fn object(&self, key: &str) -> Result<Vec<u8>> {
@@ -250,23 +329,12 @@ impl R2Bundle {
 #[async_trait(?Send)]
 impl BundleSource for R2Bundle {
     async fn load(&self) -> Result<WorkerBundle> {
-        let manifest: Manifest =
-            serde_json::from_slice(&self.object("manifest.json").await?).map_err(storage)?;
-        let mut parts = Vec::with_capacity(manifest.files.len());
-        for file in manifest.files {
-            parts.push(WorkerModulePart {
-                content: self.object(&file.path).await?,
-                name: file.path,
-                content_type: file.content_type,
-                sha256: file.sha256,
-            });
+        let manifest = Manifest::read(&self.object("manifest.json").await?)?;
+        let mut contents = Vec::with_capacity(manifest.files.len());
+        for file in &manifest.files {
+            contents.push(self.object(&Manifest::place(file)).await?);
         }
-        Ok(WorkerBundle {
-            main_module: manifest.main_module,
-            compatibility_date: manifest.compatibility_date,
-            compatibility_flags: manifest.compatibility_flags,
-            parts,
-        })
+        Ok(manifest.bundle(contents))
     }
 }
 
@@ -297,10 +365,17 @@ fn config(env: &Env) -> Result<AccountConfig> {
             .ok_or_else(missing)
     };
     Ok(AccountConfig {
+        app: AppProfile::by_id(&one("APP_PROFILE")?).ok_or_else(missing)?,
         ticket_seed,
         cf_client_id: one("CF_CLIENT_ID")?,
         cf_redirect_uris: list(env, "CF_REDIRECT_URIS"),
         web_origin: one("WEB_ORIGIN")?,
+        // Anything but the one word is a mistake that would leave the other routes open.
+        site_sign_in_only: match one("SITE_SIGN_IN_ONLY").ok().as_deref() {
+            None | Some("") => false,
+            Some("yes") => true,
+            Some(_) => return Err(missing()),
+        },
         providers: vec![
             OidcProvider::google(list(env, "GOOGLE_CLIENT_IDS")),
             OidcProvider::apple(list(env, "APPLE_CLIENT_IDS")),
@@ -327,7 +402,25 @@ fn refuse(err: &Error) -> WorkerResult<Response> {
 }
 
 #[event(fetch)]
-pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Response> {
+pub async fn fetch(req: Request, env: Env, _ctx: Context) -> WorkerResult<Response> {
+    let web_origin = env
+        .var("WEB_ORIGIN")
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let mut response = if req.method() == Method::Options {
+        // A preflight reads nothing and is the same for everyone; the browser compares the origin.
+        Response::empty()?.with_status(204)
+    } else {
+        answer(req, env).await?
+    };
+    let headers = response.headers_mut();
+    for (name, value) in cors_headers(&web_origin) {
+        headers.set(name, &value)?;
+    }
+    Ok(response)
+}
+
+async fn answer(mut req: Request, env: Env) -> WorkerResult<Response> {
     let config = match config(&env) {
         Ok(config) => config,
         Err(err) => return refuse(&err),
@@ -346,6 +439,8 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
     let path = req.url()?.path().to_owned();
     let content_type = req.headers().get("content-type")?;
     let client_ip = req.headers().get("cf-connecting-ip")?;
+    let origin = req.headers().get("origin")?;
+    let cookie = req.headers().get("cookie")?;
     // Read with a limit: a chunked request declares no length.
     let mut body = Vec::new();
     if method == "POST" {
@@ -359,7 +454,15 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
             }
         }
     }
-    let service = AccountService::new(
+    let setting = |name: &str| env.var(name).map(|v| v.to_string()).unwrap_or_default();
+    let sessions = SellRightSessions::new(
+        FetchOutbound,
+        &setting("IDENTITY_ORIGIN"),
+        &setting("IDENTITY_STORE"),
+        &setting("IDENTITY_STORE_HOST"),
+    )
+    .and_then(|sessions| sessions.cookie(&setting("IDENTITY_COOKIE")));
+    let mut service = AccountService::new(
         D1AccountStore(env.d1("DB")?),
         FetchOutbound,
         CloudflareSetupProvisioner {
@@ -368,15 +471,24 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
         },
         config,
     );
+    if let Some(sessions) = sessions {
+        service = service.with_sessions(Box::new(sessions));
+    }
     let response = service
-        .handle(AccountRequest {
-            method,
-            path: &path,
-            content_type: content_type.as_deref(),
-            client_ip: client_ip.as_deref(),
-            body: &body,
-            now_ms: i64::try_from(Date::now().as_millis()).unwrap_or(0),
-        })
+        .handle_browser(
+            AccountRequest {
+                method,
+                path: &path,
+                content_type: content_type.as_deref(),
+                client_ip: client_ip.as_deref(),
+                body: &body,
+                now_ms: i64::try_from(Date::now().as_millis()).unwrap_or(0),
+            },
+            Browser {
+                origin: origin.as_deref(),
+                cookie: cookie.as_deref(),
+            },
+        )
         .await;
     respond(response.status, response.body, response.retry_after_s)
 }

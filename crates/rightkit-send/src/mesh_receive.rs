@@ -426,6 +426,13 @@ impl<H: MeshHost> MeshSink for FileSink<Files<H>> {
         FileSink::finish(*self).map_err(|r| words.0.sink_words(r))
     }
 
+    fn finish_at(self: Box<Self>) -> Result<String, String> {
+        let words = self.host();
+        FileSink::finish_at(*self)
+            .map(|(_, path)| path.to_string_lossy().into_owned())
+            .map_err(|r| words.0.sink_words(r))
+    }
+
     fn abort(self: Box<Self>) {
         FileSink::abort(*self);
     }

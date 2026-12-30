@@ -2,12 +2,15 @@
 //! how each is entered, what is concealed, required or generated is decided here. `field.name` is the key of the
 //! wording and the key the value is saved under (`secrets` when `secret`, `fields` otherwise).
 
+use std::collections::BTreeSet;
+
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::revealable::PASSKEY_RECORD_FIELD;
-use crate::template::{template_of, templates, FieldSpec, Template};
-use crate::vault::{CustomField, FieldKind, ItemKind, ItemMeta};
+use crate::names::APP_BINDINGS_FIELD;
+use crate::revealable::{is_revealable, PASSKEY_RECORD_FIELD};
+use crate::template::{template_of, templates, FieldSpec, Template, MANAGED_FIELDS};
+use crate::vault::{CustomField, FieldKind, ItemKind, ItemMeta, ItemSummary};
 
 /// The template id of an item that defines a type of the owner's own. Its sections are the fields.
 pub const TYPE_DEFINITION: &str = "type_definition";
@@ -180,6 +183,55 @@ pub fn form_of(kind: ItemKind, meta: &ItemMeta) -> Form {
             .map(custom),
     );
     form
+}
+
+/// The form of a stored item: [`form_of`], then every value it holds that the form does not name, so that nothing kept is
+/// out of its owner's sight. What the vault keeps for itself is left out: [`kept_out_of_form`] names it.
+pub fn form_of_item(item: &ItemSummary) -> Form {
+    let mut form = form_of(item.kind, &item.meta);
+    if form.editable {
+        for (name, secret) in unnamed(item, &form).filter(|(name, secret)| !own(name, *secret)) {
+            form.fields.push(FormField {
+                name: name.clone(),
+                label: None,
+                input: if secret { Input::Secret } else { Input::Text },
+                secret,
+                required: false,
+                generate: None,
+            });
+        }
+    }
+    form
+}
+
+/// The stored values [`form_of_item`] does not show, as names and whether each is a secret. A save made from the form must
+/// keep them.
+pub fn kept_out_of_form(item: &ItemSummary) -> Vec<(String, bool)> {
+    let form = form_of_item(item);
+    unnamed(item, &form)
+        .map(|(name, secret)| (name.clone(), secret))
+        .collect()
+}
+
+fn unnamed<'a>(
+    item: &'a ItemSummary,
+    form: &Form,
+) -> impl Iterator<Item = (&'a String, bool)> + use<'a> {
+    let named: BTreeSet<String> = form.fields.iter().map(|f| f.name.clone()).collect();
+    let addresses = form.addresses;
+    let plain = item.fields.keys().map(|name| (name, false));
+    let secret = item.secret_fields.iter().map(|name| (name, true));
+    plain.chain(secret).filter(move |(name, _)| {
+        !named.contains(*name) && !(addresses && crate::template::is_address(name))
+    })
+}
+
+/// Whether the vault, not the owner, writes this value.
+fn own(name: &str, secret: bool) -> bool {
+    HIDDEN.contains(&name)
+        || MANAGED_FIELDS.contains(&name)
+        || name == APP_BINDINGS_FIELD
+        || (secret && !is_revealable(name))
 }
 
 /// The details a new item of an owner's own type starts with: the definition's sections, under the template id

@@ -5,7 +5,8 @@ use rightkit_account_client::{Request, Transport};
 use rightkit_password_vault::engine::{CommandSet, DeviceKeyStore, Sink, VaultCommands};
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_engine::account::{
-    AccountCommands, Worker, WorkerCall, ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
+    AccountCommands, Worker, WorkerCall, ACCOUNT_BROWSER_BEGIN, ACCOUNT_BROWSER_FINISH,
+    ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -32,6 +33,8 @@ impl DeviceKeyStore for Keys {
 #[derive(Clone, Default)]
 struct Service {
     taken: bool,
+    /// Where the account's vault is; none when unset.
+    vault_at: Option<&'static str>,
     sent: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -49,7 +52,8 @@ impl Transport for Service {
         } else {
             (
                 200,
-                json!({ "account_id": "made-up-account", "access_ticket": "t", "ticket_expires_at": 1 }),
+                json!({ "account_id": "made-up-account", "access_ticket": "t", "ticket_expires_at": 1,
+                    "sync_worker_url": self.vault_at }),
             )
         };
         Ok((answer.0, answer.1.to_string().into_bytes()))
@@ -144,4 +148,82 @@ fn signing_in_needs_a_server_and_writes_nothing_when_it_refuses() {
     );
     assert!(!dir.join("vault").exists());
     let _removed = std::fs::remove_dir_all(&dir).is_ok();
+}
+
+/// The browser coming back to this computer with `query`.
+fn come_back(port: &str, query: &str) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))?;
+    write!(
+        stream,
+        "GET /signed-in?{query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+    )?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    Ok(answer)
+}
+
+#[test]
+fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password() {
+    for (vault_at, refusal) in [
+        (None, "no_vault"),
+        // The stand-in for the sync server refuses the ticket: the sign-in itself went through.
+        (Some("https://vault.example.workers.dev"), "login_refused"),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "rk-browser-{}-{}",
+            std::process::id(),
+            vault_at.is_some()
+        ));
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let service = Service {
+            vault_at,
+            ..Service::default()
+        };
+        let vault = VaultCommands::new(
+            dir.join("vault"),
+            KdfParams::minimum(),
+            Box::new(Keys::default()),
+        );
+        let commands = AccountCommands::new(Arc::new(vault), service.clone());
+        let sink: Sink = Arc::new(|_| {});
+        let call = |method: &str, params: Value| {
+            commands
+                .call(method, &params, false, &sink)
+                .map_err(|e| e.code.to_string())
+        };
+        let finish = || call(ACCOUNT_BROWSER_FINISH, json!({ "password": MASTER }));
+        assert_eq!(finish().err().as_deref(), Some("browser"), "none was begun");
+
+        let begun = call(ACCOUNT_BROWSER_BEGIN, json!({})).unwrap_or_default();
+        let page = begun["page"].as_str().unwrap_or_default().to_string();
+        assert!(page.starts_with(
+            "https://ward.orthiclabs.com/sign-in/app?redirect_uri=http%3A%2F%2F127.0.0.1%3A"
+        ));
+        let after = |mark: &str| page.split(mark).nth(1).unwrap_or_default().to_string();
+        let port: String = after("127.0.0.1%3A")
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let state = after("state=");
+        let browser = std::thread::spawn(move || {
+            let other = come_back(&port, "code=stolen&state=another-sign-ins-state-0000");
+            let own = come_back(&port, &format!("code=made-up-code&state={state}"));
+            (other, own)
+        });
+        assert_eq!(finish().err().as_deref(), Some(refusal));
+        assert!(browser.join().is_ok_and(|(_, own)| own.is_ok()));
+
+        let sent = service.sent.lock().map(|s| s.clone()).unwrap_or_default();
+        let asked = sent.first().cloned().unwrap_or_default();
+        assert_eq!(
+            asked.0,
+            "https://ward.orthiclabs.com/api/account/v1/login/app"
+        );
+        assert!(asked.1.contains("made-up-code") && !asked.1.contains("stolen"));
+        assert!(sent.iter().all(|(_, body)| !body.contains(MASTER)));
+        assert!(!dir.join("vault").exists(), "nothing was written");
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+    }
 }

@@ -324,6 +324,29 @@ impl PendingPassword {
     }
 }
 
+/// Where an unconfirmed password change is kept in the file. It is outside the sealed local records so a locked vault
+/// can open with the new password; the integrity value covers it, and it holds a wrap of the root key only.
+const PENDING_PASSWORD: &str = "pending-password";
+/// How long a Worker challenge, and so a rotate request signed over it, stays usable.
+const WORKER_CHALLENGE_SECONDS: u64 = 60;
+/// Local record: the keys of the password in the unconfirmed change.
+const PENDING_KEYS: &str = "pending-password-keys";
+/// Local record: the keys of a changed password until the server has its header, then the salts it replaced, each after
+/// a space. A header another device wrote on one of those is put under the new password.
+const PASSWORD_KEYS: &str = "password-keys";
+const KEYS_LEN: usize = 64;
+
+/// A password change the Worker was told about and has not been seen to take: everything needed to finish it.
+#[derive(Serialize, Deserialize)]
+struct UnconfirmedPassword {
+    salt: String,
+    kdf: KdfParams,
+    root_key: Envelope,
+    replaces: Envelope,
+    /// When the signed rotate can no longer be accepted, by this device's clock.
+    expires_at: u64,
+}
+
 /// The two sets of password keys around a change, for re-registering the Worker proof key.
 pub struct PasswordChange {
     /// The keys of the old password. The new ones are [`Vault::master_keys`].
@@ -727,6 +750,47 @@ fn heads_of(item: &StoredItem) -> Vec<&StoredRevision> {
 /// The head the item reads as: the newest live one. `None` when every head is a tombstone.
 fn primary_live(item: &StoredItem) -> Option<&StoredRevision> {
     heads_of(item).into_iter().rev().find(|r| !r.tombstone)
+}
+
+/// A stub made for a revision this vault never received. No author writes at time zero.
+fn is_missing_stub(revision: &StoredRevision) -> bool {
+    revision.updated_at == 0 && !revision.tombstone && revision.key.is_none()
+}
+
+/// The stubs that link `envelope` to the `ancestors` the item holds: one for each parent it does not hold. A stub
+/// takes at most `MAX_PARENTS` of them; any left over stay heads, which shows as a conflict rather than hiding one.
+fn missing_stubs(
+    item: &StoredItem,
+    envelope: &RevisionEnvelope,
+    ancestors: &[String],
+) -> Vec<StoredRevision> {
+    let find = |id: &String| item.revisions.iter().find(|r| &r.id == id);
+    let link: BTreeSet<&String> = ancestors
+        .iter()
+        .filter(|a| find(a).is_some() && !envelope.parents.contains(a))
+        .collect();
+    let link: Vec<&String> = link.into_iter().collect();
+    let Some(depth) = link.iter().filter_map(|a| find(a)).map(|r| r.n).max() else {
+        return Vec::new();
+    };
+    let mut over = link.chunks(MAX_PARENTS);
+    envelope
+        .parents
+        .iter()
+        .filter(|p| find(p).is_none() && **p != envelope.revision)
+        .map(|missing| {
+            let parents = over.next().unwrap_or_default();
+            StoredRevision::unsealed(
+                missing.clone(),
+                &envelope.collection,
+                parents.iter().map(|p| (*p).clone()).collect(),
+                envelope.epoch,
+                depth.saturating_add(1),
+                0,
+                None,
+            )
+        })
+        .collect()
 }
 
 /// Drop the sealed content of every revision that is not a head, and compact old stubs.
@@ -1245,7 +1309,34 @@ impl Vault {
         self.ensure_record_current()?;
         let master =
             MasterKeys::derive_hex(password, &self.file.salt, self.file.kdf, &self.file.account)?;
-        self.unlock_with_master_keys(master)
+        match self.unlock_with_master_keys(master) {
+            Err(Error::UnlockFailed) => self.unlock_with_pending_password(password),
+            other => other,
+        }
+    }
+
+    /// The new password of an unconfirmed change opens the vault through its pending wrap. Nothing is committed, and
+    /// its keys are not kept: [`Vault::settle_password_change`] decides which password this vault has.
+    fn unlock_with_pending_password(&mut self, password: &str) -> Result<()> {
+        let pending = self.unconfirmed_password().ok_or(Error::UnlockFailed)?;
+        pending.kdf.validate()?;
+        let account = &self.file.account;
+        let next = MasterKeys::derive_hex(password, &pending.salt, pending.kdf, account)?;
+        let aad = RootAad {
+            account,
+            kdf: pending.kdf,
+            salt: &pending.salt,
+        };
+        let root =
+            unwrap_key(next.opening(), &aad, &pending.root_key).map_err(|_| Error::UnlockFailed)?;
+        self.unlock_with_root(root)
+    }
+
+    /// The unconfirmed change, unless the header it was made from has since been replaced.
+    fn unconfirmed_password(&self) -> Option<UnconfirmedPassword> {
+        let value = self.file.extra.get(PENDING_PASSWORD)?;
+        let pending: UnconfirmedPassword = serde_json::from_value(value.clone()).ok()?;
+        (pending.replaces == self.file.root_key).then_some(pending)
     }
 
     /// `unlock` for a host that already derived the keys, to answer a Worker challenge before it had the vault.
@@ -1316,8 +1407,12 @@ impl Vault {
     }
 
     /// The password's keys, for registering and using the Worker proof key. `None` when the vault was opened another
-    /// way; [`Vault::confirm_password`] brings them back.
+    /// way; [`Vault::confirm_password`] brings them back. Also `None` while a password change is unconfirmed, so
+    /// nothing is registered or wrapped under a password that may already be replaced.
     pub fn master_keys(&self) -> Option<&MasterKeys> {
+        if self.password_change_pending() {
+            return None;
+        }
         self.unlocked.as_ref().and_then(|u| u.master.as_ref())
     }
 
@@ -1359,6 +1454,9 @@ impl Vault {
         new_password: &str,
     ) -> Result<PendingPassword> {
         crate::strength::check_master_password(new_password)?;
+        if self.password_change_pending() {
+            return Err(Error::Conflict);
+        }
         self.confirm_password(current_password)?;
         let previous = self.master_keys().map(MasterKeys::copy);
         self.pending(previous, new_password)
@@ -1399,36 +1497,197 @@ impl Vault {
         })
     }
 
-    /// Write a prepared password. `Conflict` if the root key was rotated or the password changed since it was
-    /// prepared.
-    pub fn commit_password(&mut self, pending: PendingPassword) -> Result<()> {
+    /// Write `pending` into the vault before the Worker is told, so that no lost answer, crash or failed write can
+    /// leave the Worker with a key this vault cannot reproduce. Both passwords open the vault until it is settled.
+    /// `now` is this device's clock in seconds.
+    pub fn record_password_change(&mut self, pending: &PendingPassword, now: u64) -> Result<()> {
         self.keys()?;
         if pending.replaces != self.file.root_key {
             return Err(Error::Conflict);
         }
+        let record = serde_json::to_value(UnconfirmedPassword {
+            salt: pending.salt.clone(),
+            kdf: pending.kdf,
+            root_key: pending.root_key.clone(),
+            replaces: pending.replaces.clone(),
+            expires_at: now.saturating_add(WORKER_CHALLENGE_SECONDS),
+        })
+        .map_err(|_| Error::Format("vault file"))?;
+        let previous = self.file.clone();
+        self.file.extra.insert(PENDING_PASSWORD.to_string(), record);
+        let written = self
+            .set_local_record_in_memory(PENDING_KEYS, Some(&pending.next.to_bytes()))
+            .and_then(|()| self.persist());
+        if written.is_err() {
+            self.file = previous;
+        }
+        written
+    }
+
+    /// Whether a password change is waiting for the Worker to say which password it holds.
+    pub fn password_change_pending(&self) -> bool {
+        self.unconfirmed_password().is_some()
+    }
+
+    /// Give up the unconfirmed change: the Worker does not hold it.
+    pub fn drop_password_change(&mut self) -> Result<()> {
+        self.keys()?;
+        let previous = self.file.clone();
+        if self.file.extra.remove(PENDING_PASSWORD).is_none() {
+            return Ok(());
+        }
+        let written = self
+            .set_local_record_in_memory(PENDING_KEYS, None)
+            .and_then(|()| self.persist());
+        if written.is_err() {
+            self.file = previous;
+        }
+        written
+    }
+
+    /// Settle an unconfirmed change against the salt the Worker holds now. `Some(true)`: it has the new password, which
+    /// is now this vault's. `Some(false)`: it does not and will not, and the change is gone. `None`: nothing to settle,
+    /// or the request can still arrive, so the change is kept. `now` is this device's clock in seconds; `u64::MAX` when
+    /// the request was answered and so cannot arrive later.
+    pub fn settle_password_change(&mut self, worker_salt: &str, now: u64) -> Result<Option<bool>> {
+        let Some(pending) = self.unconfirmed_password() else {
+            return Ok(None);
+        };
+        if worker_salt.eq_ignore_ascii_case(&pending.salt) {
+            self.finish_password_change(pending)?;
+            return Ok(Some(true));
+        }
+        // Bounded on both sides, so a clock set back cannot keep it pending.
+        let in_flight = pending
+            .expires_at
+            .checked_sub(now)
+            .is_some_and(|left| left <= WORKER_CHALLENGE_SECONDS);
+        if in_flight && worker_salt.eq_ignore_ascii_case(&self.file.salt) {
+            return Ok(None);
+        }
+        self.drop_password_change()?;
+        Ok(Some(false))
+    }
+
+    /// With no Worker to ask: the password the person types as the current one is the one kept.
+    pub fn resolve_password_change(&mut self, password: &str) -> Result<()> {
+        let Some(pending) = self.unconfirmed_password() else {
+            return Ok(());
+        };
+        if self.confirm_password(password).is_ok() {
+            return self.drop_password_change();
+        }
+        let account = &self.file.account;
+        let next = MasterKeys::derive_hex(password, &pending.salt, pending.kdf, account)?;
+        let (held, _) = self.kept_keys(PENDING_KEYS)?.ok_or(Error::UnlockFailed)?;
+        if held.proof_public_key() != next.proof_public_key() {
+            return Err(Error::UnlockFailed);
+        }
+        self.finish_password_change(pending)
+    }
+
+    fn finish_password_change(&mut self, pending: UnconfirmedPassword) -> Result<()> {
+        let lost = Error::Format("pending password");
+        let (keys, _) = self.kept_keys(PENDING_KEYS)?.ok_or(lost)?;
+        self.write_password(pending.root_key, pending.salt, pending.kdf, keys)
+    }
+
+    /// The keys a local record holds, and what follows them.
+    fn kept_keys(&self, name: &str) -> Result<Option<(MasterKeys, Zeroizing<Vec<u8>>)>> {
+        let Some(record) = self.local_record(name)? else {
+            return Ok(None);
+        };
+        let bad = Error::Format("password keys");
+        let (keys, rest) = record.split_at_checked(KEYS_LEN).ok_or(bad)?;
+        let rest = Zeroizing::new(rest.to_vec());
+        Ok(Some((MasterKeys::from_bytes_pair(keys)?, rest)))
+    }
+
+    /// `header` was written on a password this vault has since replaced, and the server may not have the new one yet:
+    /// put the new password over `root` in it. The keys returned are the new password's.
+    fn rewrap_replaced_password(
+        &self,
+        root: &Key,
+        header: &mut VaultFile,
+    ) -> Result<Option<MasterKeys>> {
+        let Some((keys, replaced)) = self.kept_keys(PASSWORD_KEYS)? else {
+            return Ok(None);
+        };
+        let mut replaced = replaced.split(|b| *b == b' ');
+        if !replaced.any(|salt| salt == header.salt.as_bytes()) {
+            return Ok(None);
+        }
+        // Kept from an older change than the password this vault has now: they must not go under its salt.
+        let current = RootAad {
+            account: &self.file.account,
+            kdf: self.file.kdf,
+            salt: &self.file.salt,
+        };
+        if unwrap_key(keys.opening(), &current, &self.file.root_key).is_err() {
+            return Ok(None);
+        }
+        header.salt = self.file.salt.clone();
+        header.kdf = self.file.kdf;
+        let aad = RootAad {
+            account: &self.file.account,
+            kdf: header.kdf,
+            salt: &header.salt,
+        };
+        header.root_key = wrap_key(keys.opening(), &aad, root)?;
+        Ok(Some(keys))
+    }
+
+    /// The server has this vault's header: the keys kept for a password change are no longer needed.
+    pub fn forget_password_keys(&mut self) -> Result<()> {
+        if self.local_record(PASSWORD_KEYS)?.is_some() {
+            self.set_local_record(PASSWORD_KEYS, None)?;
+        }
+        Ok(())
+    }
+
+    /// Write a prepared password. `Conflict` if the root key was rotated or the password changed since it was
+    /// prepared. A change that was already settled answers `Ok`.
+    pub fn commit_password(&mut self, pending: PendingPassword) -> Result<()> {
+        self.keys()?;
+        if pending.root_key == self.file.root_key {
+            return Ok(());
+        }
+        if pending.replaces != self.file.root_key {
+            return Err(Error::Conflict);
+        }
+        self.write_password(pending.root_key, pending.salt, pending.kdf, pending.next)
+    }
+
+    /// Replace the password wrap, record the header it replaces and clear any unconfirmed change, in one write.
+    fn write_password(
+        &mut self,
+        root_key: Envelope,
+        salt: String,
+        kdf: KdfParams,
+        keys: MasterKeys,
+    ) -> Result<()> {
         let replaced = self.replaced_headers_with_current()?;
-        let old_key = std::mem::replace(&mut self.file.root_key, pending.root_key);
-        let old_salt = std::mem::replace(&mut self.file.salt, pending.salt);
-        let old_local = self.file.extra.get(rotation::LOCAL_RECORDS).cloned();
+        let mut kept = keys.to_bytes();
+        if let Some((_, salts)) = self.kept_keys(PASSWORD_KEYS)? {
+            kept.extend_from_slice(&salts);
+        }
+        kept.push(b' ');
+        kept.extend_from_slice(self.file.salt.as_bytes());
+        let previous = self.file.clone();
+        self.file.root_key = root_key;
+        self.file.salt = salt;
+        self.file.kdf = kdf;
+        self.file.extra.remove(PENDING_PASSWORD);
         let write_result = self
             .set_local_record_in_memory(rotation::REPLACED_HEADERS, Some(&replaced))
+            .and_then(|()| self.set_local_record_in_memory(PASSWORD_KEYS, Some(&kept)))
+            .and_then(|()| self.set_local_record_in_memory(PENDING_KEYS, None))
             .and_then(|()| self.persist());
         if let Err(e) = write_result {
-            self.file.root_key = old_key;
-            self.file.salt = old_salt;
-            match old_local {
-                Some(v) => {
-                    self.file
-                        .extra
-                        .insert(rotation::LOCAL_RECORDS.to_string(), v);
-                }
-                None => {
-                    self.file.extra.remove(rotation::LOCAL_RECORDS);
-                }
-            }
+            self.file = previous;
             return Err(e);
         }
-        self.keys_mut()?.master = Some(pending.next);
+        self.keys_mut()?.master = Some(keys);
         Ok(())
     }
 
@@ -2307,6 +2566,20 @@ impl Vault {
         envelope: &RevisionEnvelope,
         now: u64,
     ) -> Result<ImportReport> {
+        self.import_revision_after(envelope, now, &[])
+    }
+
+    /// [`Vault::import_revision`] for a revision with replaced revisions between it and this vault whose content no
+    /// longer exists (the server's log compaction emptied them). `ancestors` are revisions the caller has
+    /// authenticated as coming before it, across any number of the missing ones. Each parent this vault does not hold
+    /// becomes a stub over the ancestors it does hold, so those stop being heads. A stub is never a head, holds no
+    /// content, and stays as it is if its revision arrives later. Any other head stays a conflict.
+    pub fn import_revision_after(
+        &mut self,
+        envelope: &RevisionEnvelope,
+        now: u64,
+        ancestors: &[String],
+    ) -> Result<ImportReport> {
         self.keys()?;
         envelope.check_shape()?;
         if envelope.vault != self.file.account {
@@ -2322,15 +2595,18 @@ impl Vault {
         if let Some(at) = existing {
             let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
             if let Some(known) = item.revisions.iter().find(|r| r.id == envelope.revision) {
-                let same = known.parents == envelope.parents
-                    && known.epoch == envelope.epoch
-                    && known.tombstone == envelope.tombstone
-                    && known.collection == envelope.collection
-                    && known.updated_at == envelope.updated_at
-                    && known.purge_after == envelope.purge_after
-                    && (known.key.is_none()
-                        || known.body.is_none()
-                        || (known.key == envelope.key && known.body == envelope.body));
+                // A stub for a revision never received has nothing to compare with.
+                let stub = is_missing_stub(known);
+                let same = stub
+                    || known.parents == envelope.parents
+                        && known.epoch == envelope.epoch
+                        && known.tombstone == envelope.tombstone
+                        && known.collection == envelope.collection
+                        && known.updated_at == envelope.updated_at
+                        && known.purge_after == envelope.purge_after
+                        && (known.key.is_none()
+                            || known.body.is_none()
+                            || (known.key == envelope.key && known.body == envelope.body));
                 return if same {
                     Ok(ImportReport {
                         item: envelope.item.clone(),
@@ -2359,9 +2635,14 @@ impl Vault {
             }
         }
         self.verify_envelope(envelope)?;
+        let mut stubs = Vec::new();
         let (n, attached) = match existing {
             Some(at) => {
-                let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+                let held = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+                stubs = missing_stubs(held, envelope, ancestors);
+                let mut linked = held.clone();
+                linked.revisions.extend(stubs.iter().cloned());
+                let item = &linked;
                 if would_cycle(item, &envelope.revision, &envelope.parents) {
                     return Err(Error::Invalid {
                         what: "revision",
@@ -2413,6 +2694,7 @@ impl Vault {
                 let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
                 let previous = item.clone();
                 item.collection = envelope.collection.clone();
+                item.revisions.append(&mut stubs);
                 item.revisions.push(revision);
                 prune(item);
                 (Some((at, previous)), heads_of(item).len())
@@ -2784,113 +3066,5 @@ fn write_file(_path: &Path, _bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn draft(collection: &str, id: Option<String>) -> ItemDraft {
-        ItemDraft {
-            id,
-            collection: collection.to_string(),
-            kind: ItemKind::Password,
-            title: "Synthetic login".into(),
-            username: None,
-            origins: Vec::new(),
-            fields: BTreeMap::new(),
-            secrets: BTreeMap::from([(
-                "password".to_string(),
-                SecretString::new("synthetic-password-1".into()),
-            )]),
-            meta: None,
-            keep_history: true,
-        }
-    }
-
-    /// The envelope as the JSON object a transport carries, so a test can add or remove one part.
-    fn as_map(envelope: &RevisionEnvelope) -> Result<serde_json::Map<String, serde_json::Value>> {
-        match serde_json::from_slice(&envelope.to_bytes()?) {
-            Ok(serde_json::Value::Object(map)) => Ok(map),
-            _ => Err(Error::Format("test envelope")),
-        }
-    }
-
-    fn as_bytes(map: serde_json::Map<String, serde_json::Value>) -> Result<Vec<u8>> {
-        serde_json::to_vec(&map).map_err(|_| Error::Format("test envelope"))
-    }
-
-    #[test]
-    fn an_item_moved_on_another_device_moves_here_and_takes_later_changes() -> Result<()> {
-        let mut here = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
-        let personal = here.collections()?.remove(0).id;
-        let work = here.add_collection("Work")?.id;
-        let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
-        there.unlock("correct horse")?;
-        let item = here.save(draft(&personal, None), 1)?.id;
-        let mut sent = Vec::new();
-        for (at, collection, password) in [
-            (2, &personal, "synthetic-password-1"),
-            (3, &work, "synthetic-password-1"),
-            (4, &work, "synthetic-password-2"),
-        ] {
-            let mut next = draft(collection, Some(item.clone()));
-            next.secrets.insert(
-                "password".to_string(),
-                SecretString::new(password.to_string()),
-            );
-            here.save(next, at)?;
-            let head = here.primary_revision(&item)?;
-            sent.push(here.export_revision(&item, &head)?);
-        }
-        let [before, moved, after] = sent.as_slice() else {
-            return Err(Error::Format("test envelopes"));
-        };
-        there.import_revision(before, 5)?;
-        // Not following the head held there, so not a move it can place.
-        assert!(there.import_revision(after, 5).is_err());
-        there.import_revision(moved, 5)?;
-        there.import_revision(after, 5)?;
-        assert_eq!(there.collection_of(&item)?, work);
-        assert!(there.conflicts()?.is_empty());
-        assert!(there.reveal(&item, "password")?.expose() == "synthetic-password-2");
-        // A revision from before the move changes nothing when it comes again.
-        there.import_revision(before, 6)?;
-        assert_eq!(there.collection_of(&item)?, work);
-        Ok(())
-    }
-
-    #[test]
-    fn a_tombstone_carries_no_key_and_no_payload() -> Result<()> {
-        let mut vault = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
-        let collection = vault.collections()?.remove(0).id;
-        let first = vault.save(draft(&collection, None), 1_000)?;
-        let second = vault.save(draft(&collection, Some(first.id.clone())), 2_000)?;
-        let live_revision = vault.heads(&second.id)?.remove(0).revision;
-        let live = as_map(&vault.export_revision(&second.id, &live_revision)?)?;
-        let tombstone_revision = vault.delete_at(&second.id, 3_000)?;
-        let tombstone = as_map(&vault.export_revision(&second.id, &tombstone_revision)?)?;
-
-        assert!(RevisionEnvelope::from_bytes(&as_bytes(live.clone())?).is_ok());
-        assert!(RevisionEnvelope::from_bytes(&as_bytes(tombstone.clone())?)?.is_tombstone());
-
-        // A tombstone that still carries the live revision's key or body is refused.
-        for part in ["key", "body"] {
-            let mut map = tombstone.clone();
-            map.insert(part.to_string(), live[part].clone());
-            assert!(
-                RevisionEnvelope::from_bytes(&as_bytes(map)?).is_err(),
-                "a tombstone with its {part}"
-            );
-        }
-        // A tombstone needs a parent.
-        let mut no_parent = tombstone.clone();
-        no_parent.insert("parents".to_string(), serde_json::json!([]));
-        assert!(RevisionEnvelope::from_bytes(&as_bytes(no_parent)?).is_err());
-        // A live revision without its sealed key is refused, and the tombstone flag cannot be set on it.
-        let mut no_key = live.clone();
-        no_key.remove("key");
-        assert!(RevisionEnvelope::from_bytes(&as_bytes(no_key)?).is_err());
-        let mut flagged = live.clone();
-        flagged.insert("tombstone".to_string(), serde_json::json!(true));
-        assert!(RevisionEnvelope::from_bytes(&as_bytes(flagged)?).is_err());
-        Ok(())
-    }
-}
+#[path = "../tests/private/vault.rs"]
+mod tests;

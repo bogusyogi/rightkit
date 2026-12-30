@@ -26,7 +26,7 @@ const GO_STEP = { uses: "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644
 // The step has no env: the tool is built where no token is set. It lies outside the checkout, which must stay clean.
 const TOOL_STEP = { name: "Build right-publish from this commit (no token)", run: 'go build -C right-publish -trimpath -buildvcs=false -o "$RUNNER_TEMP/right-publish" .' };
 const xcodebuild = (platform) => `xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=${platform} -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO`;
-export const SWIFT_QUALIFY = ["set -euo pipefail", "swift build", "swift test", "node scripts/mesh-ffi-header.mjs", xcodebuild("iOS"), xcodebuild("watchOS")];
+export const SWIFT_QUALIFY = ["set -euo pipefail", "swift build", "swift build -c release", "swift test", "node scripts/mesh-ffi-header.mjs", xcodebuild("iOS"), xcodebuild("watchOS")];
 const PNPM_STEP = { uses: "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413", with: { version: "12.29.0", package_json_file: "package.json", run_install: "false" } };
 const CHECKOUT_STEP = { uses: CHECKOUT, with: { ref: "${{ github.sha }}", "fetch-depth": "0", "persist-credentials": "false", submodules: "false" } };
 

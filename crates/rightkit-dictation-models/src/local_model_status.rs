@@ -110,7 +110,7 @@ pub fn local_asr_label<'a>(subdir: &str, labels: &LocalAsrLabels<'a>) -> &'a str
         "parakeet-tdt-v3"
         | model_paths::WINDOWS_TDT_OLDEST_SUBDIR
         | model_paths::WINDOWS_TDT_OLDER_SUBDIR
-        | model_paths::WINDOWS_TDT_PREVIOUS_SUBDIR => labels.intermediate,
+        | model_paths::WINDOWS_TDT_V3_STATIC_SUBDIR => labels.intermediate,
         _ => labels.retired,
     }
 }

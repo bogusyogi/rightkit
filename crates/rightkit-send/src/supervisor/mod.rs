@@ -14,7 +14,7 @@ use crate::handoff::{self, BundleFailure, EntryNames};
 use crate::job_queue::{JobQueue, QueueHooks, Refused};
 use crate::mesh::{self, Mesh, MeshHost};
 use crate::mesh_host::{HostBase, LanSide};
-use crate::{Config, Event, Service, Transfer, TrustState, ZeroizingIdentity};
+use crate::{Config, Event, Service, Standing, Transfer, TrustState, ZeroizingIdentity};
 use rightkit_wait::Wake;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -94,6 +94,13 @@ pub trait ShareHost: Send + Sync + 'static {
     fn chat_state(&self) -> Value;
     /// The control signal fired.
     fn control_requested(&self);
+    /// Whether the host's own records let the local-network device with this certificate
+    /// fingerprint send now. The service asks at every offer, before every file and while one
+    /// arrives, so a device denied or removed is stopped at once. The default has no say.
+    fn lan_standing(&self, fingerprint: &str) -> Standing {
+        let _ = fingerprint;
+        Standing::Clear
+    }
 }
 
 /// The supervisor. One per process: its methods take `&'static self` because they start threads.
@@ -113,6 +120,8 @@ pub struct Supervisor<H: ShareHost> {
     notice_seq: AtomicU64,
     dirty: AtomicBool,
     requests: Mutex<VecDeque<(String, String)>>,
+    /// Why each send that never got a transfer failed, by its request.
+    failures: Mutex<VecDeque<(String, String)>>,
     repoints: Mutex<VecDeque<(String, String)>>,
     queue: OnceLock<JobQueue<commands::RoutePeer>>,
     written: Mutex<Option<(Vec<u8>, Instant)>>,
@@ -136,6 +145,7 @@ impl<H: ShareHost> Supervisor<H> {
             notice_seq: AtomicU64::new(0),
             dirty: AtomicBool::new(true),
             requests: Mutex::new(VecDeque::new()),
+            failures: Mutex::new(VecDeque::new()),
             repoints: Mutex::new(VecDeque::new()),
             queue: OnceLock::new(),
             written: Mutex::new(None),
@@ -174,6 +184,19 @@ impl<H: ShareHost> Supervisor<H> {
                 .host
                 .failed("share.event_failed", error.to_string()),
         }
+    }
+
+    /// A send that never got a transfer: its own request is told why, and the surfaces are told.
+    fn send_failed(&self, request: &str, message: String) {
+        if !request.is_empty()
+            && let Ok(mut failures) = self.failures.lock()
+        {
+            failures.push_back((request.to_string(), message.clone()));
+            while failures.len() > 32 {
+                failures.pop_front();
+            }
+        }
+        self.notice(message);
     }
 
     fn record_send_request(&self, request: &str, transfer: &str) {
@@ -355,3 +378,6 @@ impl<H: ShareHost> LanSide for Supervisor<H> {
         self.host.emit(event, payload);
     }
 }
+
+#[cfg(test)]
+mod send_result_tests;

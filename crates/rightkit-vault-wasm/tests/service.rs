@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use rightkit_account_service::client::{self};
+use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::{
     AccountConfig, AccountRequest, AccountService, Error, HttpCall, HttpReply, MemoryAccountStore,
     OidcProvider, Outbound, ProvisionRequest, Provisioner, Result, CF_API_BASE, CF_REVOKE_URL,
@@ -106,6 +106,8 @@ impl Outbound for World {
         if let Some(path) = call.url.strip_prefix(CF_API_BASE) {
             let result = match path {
                 "/accounts?per_page=50" => json!([{"id": "cfaccount1"}]),
+                "/memberships?status=accepted&per_page=50" => json!([{"status": "accepted",
+                    "account": {"id": "cfaccount1"}, "roles": ["Super Administrator - All Privileges"]}]),
                 "/accounts/cfaccount1/workers/subdomain" => json!({"subdomain": "someone"}),
                 "/accounts/cfaccount1/workers/scripts" => json!([{"id": "ward-vault"}]),
                 _ => return reply(404, json!({})),
@@ -226,7 +228,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new() -> Self {
+    fn new(app: &'static AppProfile) -> Self {
         let world = World::default();
         let crons = Rc::new(RefCell::new(Vec::new()));
         let provisioner = FakeProvisioner {
@@ -235,10 +237,12 @@ impl Harness {
             crons: crons.clone(),
         };
         let config = AccountConfig {
+            app,
             ticket_seed: [5; 32],
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
             web_origin: "https://ward.example.com".to_owned(),
+            site_sign_in_only: false,
             providers: vec![OidcProvider::google(vec![
                 "made-up-google-client".to_owned()
             ])],
@@ -297,9 +301,19 @@ impl Harness {
 
 #[test]
 fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
-    let harness = Harness::new();
+    sign_up_provision_and_a_new_browsers_proof_are_accepted_in(&WARD)
+}
+
+#[test]
+fn sign_up_provision_and_a_new_browsers_proof_are_accepted_for_prana() -> Outcome {
+    sign_up_provision_and_a_new_browsers_proof_are_accepted_in(&PRANA)
+}
+
+fn sign_up_provision_and_a_new_browsers_proof_are_accepted_in(app: &'static AppProfile) -> Outcome {
+    rightkit_vault_wasm::use_app(app);
+    let harness = Harness::new(app);
     let send = |url: &str, body: &str| -> (u16, String) {
-        let route = url.strip_prefix(client::ACCOUNT_BASE).unwrap_or("?");
+        let route = url.strip_prefix(app.account_base).unwrap_or("?");
         let (status, value) =
             harness.post(route, &serde_json::from_str(body).unwrap_or(Value::Null));
         (status, value.to_string())
@@ -478,6 +492,44 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     let listed = joined.core.browse("{}")?;
     assert!(listed.contains("Made up entry"), "{listed} {report}");
 
+    // A recovery whose tab closes after the Worker took the new key strands nothing: the recovery code still opens the
+    // vault, and the run below resets the password again.
+    {
+        let cf = rightkit_vault_wasm::Recovery::cf_consent("made-up-client", REDIRECT)?;
+        let cf_state = cf
+            .url
+            .split("state=")
+            .nth(1)
+            .and_then(|s| s.split('&').next())
+            .ok_or("no cf state")?;
+        let cf_req = rightkit_vault_wasm::Recovery::cf_returned(
+            &format!("?code=good-code&state={cf_state}"),
+            &cf.tab_key,
+            &cf.sealed,
+            REDIRECT,
+        )?;
+        let (status, body) = send(&cf_req.url, &cf_req.body);
+        let mut closed = rightkit_vault_wasm::Recovery::default();
+        closed.cf_answer(status, &body)?;
+        let mut step = closed.begin_open(
+            rightkit_vault_wasm::RecoveryUnlock::Code(initial_recovery_code.clone()),
+            text("a passphrase typed into a tab that closed 7"),
+        )?;
+        while let rightkit_vault_wasm::RecoveryStep::Request(req) = step {
+            // Asked for only after the rotate was accepted.
+            if req.url.ends_with("/v2/auth/challenge") {
+                break;
+            }
+            let (st, reply_body) = if req.body.is_empty() {
+                get(&req)
+            } else {
+                vault(&req)
+            };
+            assert_eq!(st, 200, "{reply_body}");
+            step = closed.step_open(st, &reply_body)?;
+        }
+    }
+
     // End-to-end R9 Contracts 1.2 + 1.4 recovery WITHOUT rebind first (A1 + A7 + A3):
     // Cloudflare proof alone returns account_id, sync_worker_url, recovery_session, recovery_ticket,
     // and access_ticket (never level1_session), and alone opens zero sealed vault data.
@@ -486,6 +538,7 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
         .is_err());
 
     let cf = rightkit_vault_wasm::Recovery::cf_consent("made-up-client", REDIRECT)?;
+    assert!(!cf.url.contains("write"), "recovery only reads: {}", cf.url);
     let cf_state = cf
         .url
         .split("state=")
@@ -541,8 +594,51 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
         assert_eq!(st, 200, "{reply_body}");
         step = rec.step_open(st, &reply_body)?;
     }
-    let (_recovered, _addr, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
+    let (mut recovered, _addr, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
     assert!(fresh_code.starts_with("RPR1-"));
+    // The code is in what storage was given, sealed, until the person says it was seen: a reload still shows it.
+    assert!(!recovered.persisted.contains(fresh_code.as_str()));
+    let mut reloaded = rightkit_vault_wasm::Core::open(&recovered.persisted, text(new_master))?;
+    assert_eq!(
+        reloaded.unshown_recovery_code()?.as_deref(),
+        Some(&*fresh_code)
+    );
+    reloaded.recovery_code_shown()?;
+    assert!(reloaded.unshown_recovery_code()?.is_none());
+    // The recovered browser publishes the new password's header over the one the server held.
+    let recovered_meta = serde_json::from_str::<Value>(&recovered.persisted)?
+        .get("meta")
+        .ok_or("no meta")?
+        .to_string();
+    let recovered_address = recovered
+        .core
+        .seal_sync_address(&PinnedOrigin::parse(WORKER_URL)?)?;
+    let mut recovered_sync = WebSync::open(
+        &recovered.core,
+        &recovered_meta,
+        &recovered.device_keys,
+        &recovered.pin,
+        None,
+        &recovered_address,
+    )?;
+    let at = u64::try_from(NOW)? as f64 + 4000.0;
+    let published = std::cell::RefCell::new(None);
+    let watched = |call: Call<'_>| {
+        if call.post && call.path == "/v2/auth/header" {
+            published.replace(
+                call.json
+                    .as_deref()
+                    .and_then(|j| serde_json::from_slice::<Value>(j).ok()),
+            );
+        }
+        fetch(call)
+    };
+    recovered_sync.first_sync(&mut recovered.core, &watched, at)?;
+    let body = published.take().ok_or("no header was published")?;
+    let header =
+        rightkit_vault_sync::header::Header::from_value(body.get("header").ok_or("no header")?)
+            .ok_or("not a header")?;
+    rightkit_password_vault::Vault::open_from_bytes(&header.to_file())?.unlock(new_master)?;
 
     // A7: /login/bind uses recovery_session (never recovery_ticket) and still works after Worker recovery
     // because the two tickets are separate single-use domains.
@@ -552,5 +648,171 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     let (status, body) = send(&bind_req.url, &bind_req.body);
     assert_eq!(status, 200, "{body}");
     assert_eq!(rec.bind_answer(status, &body)?.as_deref(), Some(WORKER_URL));
+    Ok(())
+}
+
+/// A recovery passkey made with the vault open reaches the server with the next header, and opens and resets the vault
+/// for someone who forgot the master password and has no code.
+#[test]
+fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten() -> Outcome {
+    a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_in(&WARD)
+}
+
+#[test]
+fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_for_prana() -> Outcome {
+    a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_in(&PRANA)
+}
+
+fn a_recovery_passkey_opens_the_vault_after_the_password_is_forgotten_in(
+    app: &'static AppProfile,
+) -> Outcome {
+    rightkit_vault_wasm::use_app(app);
+    let harness = Harness::new(app);
+    let send = |url: &str, body: &str| -> (u16, String) {
+        let route = url.strip_prefix(app.account_base).unwrap_or("?");
+        let (status, value) =
+            harness.post(route, &serde_json::from_str(body).unwrap_or(Value::Null));
+        (status, value.to_string())
+    };
+    let text = |s: &str| Zeroizing::new(s.to_owned());
+    let (email, account_pw, master) = (
+        "ward-dev@example.com",
+        "made up account pw",
+        "a different made up master",
+    );
+    let mut keys = CoreKeys::new(None);
+    let mut signup = SignUp::new(SignUpConfig {
+        cloudflare_client_id: "made-up-client".into(),
+        redirect_uri: REDIRECT.into(),
+        worker_bundle_hashes: json!({"index.js": "ab".repeat(32)}),
+    });
+    signup.account(email, account_pw)?;
+    let Effect::SignUp(r) = signup.master_password(text(master), &keys)? else {
+        return Err("no sign-up request".into());
+    };
+    let (status, body) = send(&r.url, &r.body);
+    signup.signup_answer(status, &body, &mut keys)?;
+    signup.sheet_saved()?;
+    let Effect::SignIn(r) = signup.connect()? else {
+        return Err(format!("{:?}", signup.view()).into());
+    };
+    let (status, body) = send(&r.url, &r.body);
+    let Effect::Redirect {
+        url,
+        tab_key,
+        sealed,
+    } = signup.sign_in_answer(status, &body)?
+    else {
+        return Err(format!("{:?}", signup.view()).into());
+    };
+    let state = url
+        .split("state=")
+        .nth(1)
+        .and_then(|s| s.split('&').next())
+        .ok_or("no state")?;
+    let back = format!("?code=good-code&state={state}");
+    let now = u64::try_from(NOW / 1000)?;
+    let Effect::Provision(r) = signup.returned(&back, &tab_key, &sealed, now)? else {
+        return Err(format!("{:?}", signup.view()).into());
+    };
+    let (status, body) = send(&r.url, &r.body);
+    assert_eq!(status, 200, "{body}");
+    signup.provision_answer(status, &body)?;
+
+    let mut made = keys.made.take().ok_or("no vault was made")?;
+    let persisted: Value = serde_json::from_str(&made.persisted)?;
+    let meta = persisted.get("meta").ok_or("no meta")?.to_string();
+    let address = made
+        .core
+        .seal_sync_address(&PinnedOrigin::parse(WORKER_URL)?)?;
+    let fetch = |call: Call<'_>| {
+        let auth = call
+            .bearer
+            .map(|b| format!("Bearer {b}"))
+            .unwrap_or_default();
+        let method = if call.post { "POST" } else { "GET" };
+        let body = call.json.and_then(|j| serde_json::from_slice(&j).ok());
+        let res = harness.vault(method, call.path, &auth, body);
+        Some(Reply {
+            status: res.status,
+            body: res.body,
+            retry_after_seconds: None,
+        })
+    };
+    let mut sync = WebSync::open(
+        &made.core,
+        &meta,
+        &made.device_keys,
+        &made.pin,
+        None,
+        &address,
+    )?;
+    let started = u64::try_from(NOW)? as f64;
+    let (report, sent) = sync.first_sync(&mut made.core, &fetch, started)?;
+    assert!(sent, "{report}");
+
+    // Added after the first publish: the header is unchanged, and the new wrap still has to reach the server.
+    assert!(!made.core.recovery_passkey_enabled()?);
+    assert!(made.core.recovery_passkey_begin(None).is_err());
+    let salt = rightkit_vault_wasm::recovery_prf_salt_hex(made.core.account());
+    let options: Value = serde_json::from_str(&made.core.recovery_passkey_begin(Some(&address))?)?;
+    assert_eq!(
+        options.get("prfSalt").and_then(Value::as_str),
+        Some(salt.as_str())
+    );
+    let prf = vec![7u8; 32];
+    let delta: Value = serde_json::from_str(
+        &made
+            .core
+            .recovery_passkey_finish(Zeroizing::new(prf.clone()), 1002.0)?,
+    )?;
+    assert!(delta.pointer("/meta/passkeyWrap").is_some(), "{delta}");
+    assert!(
+        delta.pointer("/meta/recoveryWrap").is_some(),
+        "the recovery code's wrap stays"
+    );
+    assert!(made.core.recovery_passkey_enabled()?);
+    sync.pass(&mut made.core, &fetch, started + 2000.0)?;
+
+    let cf = rightkit_vault_wasm::Recovery::cf_consent("made-up-client", REDIRECT)?;
+    let cf_state = cf
+        .url
+        .split("state=")
+        .nth(1)
+        .and_then(|s| s.split('&').next())
+        .ok_or("no cf state")?;
+    let cf_req = rightkit_vault_wasm::Recovery::cf_returned(
+        &format!("?code=good-code&state={cf_state}"),
+        &cf.tab_key,
+        &cf.sealed,
+        REDIRECT,
+    )?;
+    let (status, body) = send(&cf_req.url, &cf_req.body);
+    assert_eq!(status, 200, "{body}");
+    let mut rec = rightkit_vault_wasm::Recovery::default();
+    rec.cf_answer(status, &body)?;
+    assert_eq!(rec.prf_salt_hex()?, salt);
+
+    let mut step = rec.begin_open(
+        rightkit_vault_wasm::RecoveryUnlock::passkey(prf)?,
+        text("freshly recovered master passphrase 99"),
+    )?;
+    while let rightkit_vault_wasm::RecoveryStep::Request(req) = step {
+        let path = req.url.strip_prefix(WORKER_URL).unwrap_or("?").to_owned();
+        let auth = req
+            .bearer
+            .as_ref()
+            .map(|b| format!("Bearer {}", b.as_str()))
+            .unwrap_or_default();
+        let method = if req.body.is_empty() { "GET" } else { "POST" };
+        let res = harness.vault(method, &path, &auth, serde_json::from_str(&req.body).ok());
+        let reply = String::from_utf8_lossy(&res.body).into_owned();
+        assert_eq!(res.status, 200, "{reply}");
+        step = rec.step_open(res.status, &reply)?;
+    }
+    let (recovered, _address, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
+    assert!(fresh_code.starts_with("RPR1-"));
+    // The root key is the same one, so the passkey still opens it after the recovery and the new code.
+    assert!(recovered.core.recovery_passkey_enabled()?);
     Ok(())
 }

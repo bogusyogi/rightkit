@@ -256,3 +256,52 @@ mod reading_tests {
         assert_eq!(size(2 * 1024 * 1024 * 1024), "2.0 GB");
     }
 }
+
+#[cfg(test)]
+mod sustained_tests {
+    use super::*;
+    use crate::process_window::Sample;
+    use std::time::Instant;
+
+    const BUDGETS: Budgets = Budgets {
+        cpu_percent: 10.0,
+        minutes: 10,
+        footprint_mb: 1024.0,
+        threads: 200.0,
+        write_mb_per_hour: 500.0,
+    };
+
+    fn sample(start: Instant, minute: u64, cpu_secs: f64, footprint_mb: u64) -> Sample {
+        Sample {
+            at: start + Duration::from_secs(minute * 60),
+            cpu_secs,
+            footprint: Some(footprint_mb * 1024 * 1024),
+            threads: Some(if footprint_mb > 1024 { 300 } else { 20 }),
+            written: Some(0),
+        }
+    }
+
+    #[test]
+    fn one_busy_reading_never_trips_and_a_full_span_of_load_does() {
+        let start = Instant::now();
+        let mut window = Window::new(KEEP);
+        // Ten quiet minutes, then one minute at 100% CPU with a large footprint and many threads.
+        for minute in 0..=10 {
+            window.push(sample(start, minute, 0.0, 100));
+        }
+        window.push(sample(start, 11, 60.0, 4096));
+        assert!(breaches(&window, &BUDGETS).is_empty());
+        // The same load for the whole span.
+        let mut window = Window::new(KEEP);
+        for minute in 0..=10 {
+            window.push(sample(start, minute, 60.0 * minute as f64, 4096));
+        }
+        assert_eq!(breaches(&window, &BUDGETS).len(), 3);
+        // A history shorter than the span judges nothing.
+        let mut window = Window::new(KEEP);
+        for minute in 0..=5 {
+            window.push(sample(start, minute, 60.0 * minute as f64, 4096));
+        }
+        assert!(breaches(&window, &BUDGETS).is_empty());
+    }
+}

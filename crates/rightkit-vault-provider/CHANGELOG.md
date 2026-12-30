@@ -1,7 +1,15 @@
 # Changelog
 
+## 0.1.5
+
+- `signin::site_begin` and `site_finish`: level-1 sign-in at the site, in the person's own browser. An account without a vault is refused before a master password is asked for. `signin::current` gives each try of the master password a ticket of its own.
+- A wrong master password is the refusal `wrong_password`.
+- `pairing::PhoneJoin::begin_as`: a pairing for an account that is signed in already.
+
 ## 0.1.4
 
+- `pairing`: joining from an invitation, one implementation for iOS and Android. A refused step of an open pairing says which screen it is on.
+- Cloudflare sign-in: the address, the pending record and the return are made and checked here.
 - Added `sync` feature (`signin`, `phone`) for phone level-2 sign-in, Contracts 1.2 recovery (`GET /v2/auth/header`, `POST /v2/auth/recover`, signed `POST /v2/auth/rotate`) with single-use `RPR1-` recovery code rotation (R9), and sync passes over `rightkit-account-client` 0.1.0, `rightkit-vault-sync` 0.3.0, and `rightkit-password-vault` 0.4.0.
 - Wired per-site password rules (`options_for_rules`) into `ops::generate` and set synced passkeys to `Backup::Synced { backed_up: true }`.
 

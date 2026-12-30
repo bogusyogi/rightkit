@@ -8,17 +8,16 @@ use zeroize::Zeroizing;
 
 use crate::error::{from_vault, CoreError, Result};
 
-/// The item's current code and the seconds it stays valid.
-pub fn current(vault: &Vault, item_id: &str, now_seconds: u64) -> Result<(String, u64)> {
-    let out = vault
+/// The item's current code, the seconds it stays valid and how long each code lasts.
+pub fn current(vault: &Vault, item_id: &str, now_seconds: u64) -> Result<vault_totp::TotpCode> {
+    vault
         .totp(item_id, now_seconds)
         .map_err(|error| match error {
             VaultError::Invalid { .. } => {
                 CoreError::invalid("The one-time code seed is not readable.")
             }
             other => from_vault(other),
-        })?;
-    Ok((out.code, out.valid_for_seconds))
+        })
 }
 
 fn percent_encode(input: &str) -> String {

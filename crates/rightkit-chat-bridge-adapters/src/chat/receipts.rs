@@ -2,7 +2,8 @@
 //! These updates say what happened later, once the receiving side learns it:
 //! * `delivered`: the receiving chat had the message, but only after the sender stopped waiting
 //!   for the send's answer (it was told `unknown`, #437, contract G-C2). Sent by the receiver
-//!   only when its delivery ran past `LATE_AFTER_MS`;
+//!   only when its delivery ran past `LATE_AFTER_MS` or the sender was answered `queued` first;
+//! * `sent`, `held`: that late end when the send was only posted, or is in the chat inbox;
 //! * `seen`: the chat's hook claimed the message and wrote it into its output for the chat's model
 //!   (persisted -> claimed -> emitted; a claim whose output was never written is recovered after
 //!   120 s and handed over again, so delivery is at least once). The harness may still have
@@ -41,6 +42,9 @@ use super::store::Store;
 pub use rightkit_chat_bridge_core::chat::receipts::*;
 use serde::Deserialize;
 use serde::Serialize;
+
+/// How `post_receipt`'s error names a computer's `invalid-receipt` answer.
+const UNREADABLE_RECEIPT: &str = "(invalid-receipt)";
 
 /// The hub's background pass: report picked-up or expired watches, then post queued updates.
 pub fn background(store: &Store) {
@@ -133,10 +137,18 @@ pub fn drain_outbox(store: &Store) {
             .and_then(|device| links::find(store, &device));
         let linked = link.is_some();
         let span = super::trace::start(store, &item.update.msg_id, "receipt_post");
-        let posted = match link {
-            Some(link) => links::post_receipt(&link, &item.update).is_ok(),
-            None => false,
-        };
+        let answer = link.map(|link| links::post_receipt(&link, &item.update));
+        // That computer cannot read this update (an older build has no `sent` or `held`) and
+        // will answer the same every time: drop it rather than post it again.
+        if answer
+            .as_ref()
+            .is_some_and(|a| matches!(a, Err(why) if why.contains(UNREADABLE_RECEIPT)))
+        {
+            span.finish("unreadable");
+            discard_outbox(store, &path, &item.update);
+            continue;
+        }
+        let posted = answer.is_some_and(|a| a.is_ok());
         span.finish(if posted {
             "posted"
         } else if linked {
@@ -370,7 +382,7 @@ pub fn apply_checked_inner(
     // A late `delivered` is only news to a sender that heard nothing: once any other update for
     // the message is stored the sender knows it arrived, and the update (which may be posted
     // after a later one, the outbox has no order) is dropped without a refusal.
-    if update.state == DELIVERED && !earlier.is_empty() {
+    if matches!(update.state.as_str(), DELIVERED | SENT | HELD) && !earlier.is_empty() {
         return Ok(false);
     }
     if earlier.len() >= RECEIPTS_PER_MESSAGE {

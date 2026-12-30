@@ -400,7 +400,7 @@ pub fn parakeet_spec() -> ModelSpec {
 // ---------------------------------------------------------------------------
 
 /// Store id of the Windows Ultra entry (and its archive's top directory).
-pub const PARAKEET_ULTRA_WINDOWS_ID: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261022";
+pub const PARAKEET_ULTRA_WINDOWS_ID: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261230";
 
 /// Store id of the macOS Ultra entry (and its archive's top directory).
 pub const PARAKEET_ULTRA_MACOS_ID: &str = "parakeet-tdt-ultra";
@@ -439,6 +439,7 @@ pub const PARAKEET_ULTRA_NOTICE: &str =
 /// The store ids Ultra supersedes: the Parakeet TDT v3 entries of both platforms. Ultra is not in
 /// [`all_models`], so the store reads this list directly when it prunes after a release.
 pub const PARAKEET_ULTRA_RETIRED_STORE_IDS: &[&str] = &[
+    "parakeet_tdt_ultra_static1500_fp16int4_20261022",
     "parakeet_tdt_v3_static1500_qint8_20260722",
     "parakeet-tdt-v3-coreml-compiled-5f8888117f47",
     "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720",
@@ -452,6 +453,7 @@ pub const SPEECH_OWNER_APP: &str = "heardright";
 /// Every retired Parakeet TDT store id of both platforms: the TDT v3 entries Ultra supersedes
 /// plus the older variants. [`crate::suite::store::retire_speech_models`] removes them all.
 pub const PARAKEET_TDT_RETIRED_STORE_IDS: &[&str] = &[
+    "parakeet_tdt_ultra_static1500_fp16int4_20261022",
     "parakeet_tdt_v3_static1500_qint8_20260722",
     "parakeet-tdt-v3-coreml-compiled-5f8888117f47",
     "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720",
@@ -534,13 +536,13 @@ pub struct ParakeetUltraPins {
 const PARAKEET_ULTRA_WINDOWS_FILES: &[SpecFile] = &[
     SpecFile {
         path: "config.json",
-        sha256: Some("0cfca69c4ae6930ecfa1ccc863f846a3e5a40e120d858161c31ece009dbe9734"),
-        size: Some(125),
+        sha256: Some("ea8bc6aff33d3c8f4eb3ce781596afb7cb434c40d02229fe1c246ecfbb7710c8"),
+        size: Some(131),
     },
     SpecFile {
         path: "encoder-model.onnx",
-        sha256: Some("e722a24615f5467496eea50a3f1cbb43636b7a0ec01999a1bfbe1656aaf5fd7b"),
-        size: Some(343_814_723),
+        sha256: Some("9e0a2b0ba99e3de4167cec7ae764ad2e1f591844ba7c94b9a8a1068bf6041a10"),
+        size: Some(343_818_153),
     },
     SpecFile {
         path: "decoder_joint-model.onnx",
@@ -569,15 +571,15 @@ const PARAKEET_ULTRA_WINDOWS_FILES: &[SpecFile] = &[
     },
 ];
 
-/// Windows Ultra pins: `parakeet_tdt_ultra_static1500_fp16int4_20261022.tar.gz`, sealed by the
+/// Windows Ultra pins: `parakeet_tdt_ultra_static1500_fp16int4_20261230.tar.gz`, sealed by the
 /// archive owner 2026-10-22 (issue #897), top directory
-/// `parakeet_tdt_ultra_static1500_fp16int4_20261022/`. The archive also carries a
+/// `parakeet_tdt_ultra_static1500_fp16int4_20261230/`. The archive also carries a
 /// 1,252-byte `manifest.json` that is deliberately not listed (the store writes its own).
 pub const PARAKEET_ULTRA_WINDOWS_PINS: Option<ParakeetUltraPins> = Some(ParakeetUltraPins {
-    archive_sha256: "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9",
-    archive_size: 316_610_098,
+    archive_sha256: "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12",
+    archive_size: 317_169_600,
     files: PARAKEET_ULTRA_WINDOWS_FILES,
-    installed_size_bytes: 363_322_003,
+    installed_size_bytes: 363_325_439,
 });
 
 const PARAKEET_ULTRA_MACOS_FILES: &[SpecFile] = &[

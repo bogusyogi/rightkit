@@ -51,7 +51,7 @@ fn sample_pins() -> ParakeetUltraPins {
 fn ids_routes_and_urls_follow_the_live_workers_fixed_routes() {
     assert_eq!(
         PARAKEET_ULTRA_WINDOWS_ID,
-        "parakeet_tdt_ultra_static1500_fp16int4_20261022"
+        "parakeet_tdt_ultra_static1500_fp16int4_20261230"
     );
     assert_eq!(PARAKEET_ULTRA_MACOS_ID, "parakeet-tdt-ultra");
     assert_eq!(
@@ -89,19 +89,19 @@ fn the_windows_pins_are_the_sealed_archive_values_and_cover_the_layout() {
     let pins = PARAKEET_ULTRA_WINDOWS_PINS.expect("the Windows archive is sealed");
     assert_eq!(
         pins.archive_sha256,
-        "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9"
+        "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12"
     );
-    assert_eq!(pins.archive_size, 316_610_098);
+    assert_eq!(pins.archive_size, 317_169_600);
     let expected: [(&str, u64, &str); 7] = [
         (
             "config.json",
-            125,
-            "0cfca69c4ae6930ecfa1ccc863f846a3e5a40e120d858161c31ece009dbe9734",
+            131,
+            "ea8bc6aff33d3c8f4eb3ce781596afb7cb434c40d02229fe1c246ecfbb7710c8",
         ),
         (
             "encoder-model.onnx",
-            343_814_723,
-            "e722a24615f5467496eea50a3f1cbb43636b7a0ec01999a1bfbe1656aaf5fd7b",
+            343_818_153,
+            "9e0a2b0ba99e3de4167cec7ae764ad2e1f591844ba7c94b9a8a1068bf6041a10",
         ),
         (
             "decoder_joint-model.onnx",
@@ -135,7 +135,7 @@ fn the_windows_pins_are_the_sealed_archive_values_and_cover_the_layout() {
         assert_eq!(file.size, Some(*size), "{path}");
         assert_eq!(file.sha256, Some(*sha), "{path}");
     }
-    assert_eq!(pins.installed_size_bytes, 363_322_003);
+    assert_eq!(pins.installed_size_bytes, 363_325_439);
     assert_eq!(
         pins.installed_size_bytes,
         pins.files.iter().filter_map(|f| f.size).sum::<u64>()
@@ -436,11 +436,11 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     assert_eq!(spec.id, PARAKEET_ULTRA_WINDOWS_ID);
     assert_eq!(
         spec.version,
-        "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9"
+        "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12"
     );
     assert!(spec.can_download() && spec.requires_grant());
     assert_eq!(spec.files.len(), 7);
-    assert_eq!(spec.size_hint_bytes, 363_322_003);
+    assert_eq!(spec.size_hint_bytes, 363_325_439);
     let SpecSource::Archive {
         url,
         sha256,
@@ -453,9 +453,9 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     assert_eq!(*url, Some(PARAKEET_ULTRA_WINDOWS_URL));
     assert_eq!(
         *sha256,
-        Some("0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9")
+        Some("e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12")
     );
-    assert_eq!(*size, Some(316_610_098));
+    assert_eq!(*size, Some(317_169_600));
     assert!(*requires_auth);
 }
 
@@ -477,6 +477,7 @@ fn explicit_well_formed_pins_make_the_spec_on_this_platform() {
     assert_eq!(
         spec.retired_store_ids,
         [
+            "parakeet_tdt_ultra_static1500_fp16int4_20261022",
             "parakeet_tdt_v3_static1500_qint8_20260722",
             "parakeet-tdt-v3-coreml-compiled-5f8888117f47",
             "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720"

@@ -4,9 +4,9 @@
 //
 // The app's worker entry calls `startVaultWorker` with the wasm bindings it loaded and a store backend (IndexedDB in a
 // browser). Nothing here imports the wasm module or opens a database by path.
-import { accountHttp, driveSignUp, recoverBindEmail, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInOAuth, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignUpMachineHandle, type SignUpReply } from "./signup.js";
+import { accountHttp, driveSignUp, recoverBindEmail, recoverBindSession, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInSession, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
-import { CoreError, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
+import { CoreError, type ManageAction, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
@@ -74,6 +74,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   let machine: SignUpMachineHandle | undefined;
   let signIn: SignInMachineHandle | undefined;
   let recovery: { staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle } | undefined;
+
+  async function signInStatic(): Promise<SignInMachineStatic> {
+    if (wasm.signInStatic === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+    return wasm.signInStatic();
+  }
 
   async function theStore(): Promise<CiphertextStore> {
     store ??= new CiphertextStore(await deps.openBackend());
@@ -163,7 +168,25 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   };
 
   /** Install an opened core as the session, or drop it if the index cannot be built. */
+  /** What the last sync step of the open vault said. */
+  let headerSent = false;
+  async function manage(adapter: VaultCoreAdapter, action: ManageAction): Promise<ManageResult> {
+    const { delta: changes, ...result } = adapter.manage(action, nowSeconds());
+    if (changes !== undefined) {
+      await persist(changes);
+      rebuildIndex(adapter);
+    }
+    return result;
+  }
+
+  /** The core decides whether anything is due and whether it may go now. */
+  async function purgeDue(adapter: VaultCoreAdapter): Promise<void> {
+    const server = (await (await theStore()).readSync()).syncOrigin !== undefined;
+    if (core === adapter) await manage(adapter, { do: "purge_due", server });
+  }
+
   function adopt(adapter: VaultCoreAdapter, vaultId: string): void {
+    headerSent = false;
     try {
       rebuildIndex(adapter);
     } catch (error) {
@@ -203,7 +226,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
 
   /**
    * One sync step: one at a time, and a rollback stops the rest until the vault is locked and unlocked. The step's result
-   * and its sync state are written in one storage write, whole even when a lock lands during it.
+   * and its sync state are written in one storage write, whole even when a lock lands during it. While the core answers
+   * `more`, that write lands first and the step runs again.
    */
   async function syncStep<R extends SyncReport>(
     adapter: VaultCoreAdapter,
@@ -218,12 +242,17 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       let taken = false;
       let report: R;
       try {
-        report = await (await theStore()).syncStep(() => {
-          if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
-          const result = run(opened, makeSyncFetch(opened.origin), nowMs());
-          taken = true;
-          return result;
-        });
+        const db = await theStore();
+        do {
+          report = await db.syncStep(() => {
+            if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+            const result = run(opened, makeSyncFetch(opened.origin), nowMs());
+            taken = true;
+            return result;
+          });
+          // Written: a later step that fails leaves storage no further behind than any failed step does.
+          taken = false;
+        } while (report.more === true);
       } catch (error) {
         const stale = error instanceof StoreError && error.code === "stale";
         if (core === adapter) {
@@ -232,7 +261,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
         }
         throw error;
       }
-      if (core === adapter) rebuildIndex(adapter);
+      if (core === adapter) {
+        headerSent = report.headerSent;
+        rebuildIndex(adapter);
+      }
       return report;
     } finally {
       passing = false;
@@ -240,20 +272,39 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   }
 
   /** The vault sign-up, sign-in, or recovery made is stored in one write and kept open. */
-  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">): Promise<string | undefined> {
+  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">, replace = false, onMade = (): void => undefined): Promise<string | undefined> {
     const made = await wasm.takeSignedUp(running);
     if (made === undefined) return undefined;
+    onMade();
     try {
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const db = await theStore();
-      await db.beginJoined(made.meta, made.deviceKeys, made.pin);
-      if (made.address !== undefined) await db.setSyncOrigin(made.address);
+      if (replace) await db.replaceJoined(made.meta, made.deviceKeys, made.pin, made.address);
+      else await db.beginJoined(made.meta, made.deviceKeys, made.pin, made.address);
     } catch (error) {
       made.adapter.dispose();
       throw error;
     }
     adopt(made.adapter, made.meta.vaultId);
     return made.newRecoveryCode;
+  }
+
+  /**
+   * A joined vault's items come by sync. A pass that fails, or cannot run at all, is tried again by the background sync:
+   * the vault is open and stored, and the caller still has its answer to give.
+   */
+  async function firstPasses(adapter: VaultCoreAdapter): Promise<SyncReport | undefined> {
+    let last: SyncReport | undefined;
+    for (let pass = 0; pass < 2; pass += 1) {
+      last = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now)).catch(() => undefined);
+      if (last?.status["code"] !== "ok") break;
+    }
+    return last;
+  }
+
+  /** Refused before anything reaches a server: what the server accepts could not be stored here afterwards. */
+  async function assertNoVaultHeld(): Promise<void> {
+    if ((await (await theStore()).readMeta()) !== undefined) throw new CoreError("conflict", "This browser already holds a vault.");
   }
 
   /** The first sync of a new vault. The core decides the passes and whether sign-up is done. */
@@ -391,17 +442,48 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return requireCore().recoverySheet(machine);
     },
 
+    async sign_in_session() {
+      signIn?.free();
+      signIn = await wasm.signInMachine();
+      return signInSession(signIn, deps.signUp?.http ?? accountHttp);
+    },
+
     async sign_in({ email, password, totp }) {
       signIn?.free();
       signIn = await wasm.signInMachine();
       return signInAccount(signIn, email, password, totp, deps.signUp?.http ?? accountHttp);
     },
 
-    async sign_in_oauth({ provider, idToken, nonce }) {
+    async sign_in_provider_begin({ provider, clientId, redirectUri }) {
+      return signInProviderBegin(await signInStatic(), provider, clientId, redirectUri);
+    },
+
+    async sign_in_provider_returned({ callback, tabKey, sealed }) {
       signIn?.free();
       signIn = await wasm.signInMachine();
-      const staticHandle = wasm.signInStatic ? await wasm.signInStatic() : undefined;
-      return signInOAuth(signIn, staticHandle, provider, idToken, nonce, deps.signUp?.http ?? accountHttp);
+      return signInProviderReturned(signIn, await signInStatic(), callback, tabKey, sealed, deps.signUp?.http ?? accountHttp);
+    },
+
+    async recovery_passkey_begin() {
+      const adapter = requireCore();
+      return adapter.recoveryPasskeyBegin((await (await theStore()).readSync()).syncOrigin);
+    },
+
+    async recovery_passkey_finish({ output }) {
+      try {
+        if (!(output instanceof Uint8Array)) throw new CoreError("invalid", "The passkey output is not valid.");
+        const adapter = requireCore();
+        await persist(adapter.recoveryPasskeyFinish(output, nowSeconds()));
+        // Publishes the new wrap now. A pass that fails is tried again by the background sync.
+        await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now)).catch(() => undefined);
+        return { enabled: true };
+      } finally {
+        if (output instanceof Uint8Array) output.fill(0);
+      }
+    },
+
+    async recovery_passkey_status() {
+      return { enabled: requireCore().recoveryPasskeyEnabled() };
     },
 
     async sign_in_bind_email({ email, password, totpSeed }) {
@@ -412,16 +494,13 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     async sign_in_prove({ password }) {
       if (signIn === undefined) throw new CoreError("invalid", "Sign in to your account first.");
       if (core) throw new CoreError("invalid", "A vault is already open.");
+      await assertNoVaultHeld();
       const http = deps.signUp?.http ?? accountHttp;
       await signInProve(signIn, password, http);
       await signInJoin(signIn, password, http);
       await keepSignedUp(signIn);
       const adapter = requireCore();
-      // The items come by sync. A pass that fails now is tried again by the background sync.
-      for (let pass = 0; pass < 2; pass += 1) {
-        const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now));
-        if (report.status["code"] !== "ok") break;
-      }
+      await firstPasses(adapter);
       return { account: account ?? "" };
     },
 
@@ -450,11 +529,20 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       bounded(newPassword, LIMITS.passwordChars, "The new password");
       const hasSync = (await (await theStore()).readSync()).syncOrigin !== undefined;
       if (hasSync) {
-        await syncStep(adapter, (opened, fetch, now) => opened.changePassword(currentPassword, newPassword, fetch, now));
-      } else {
-        await persist(adapter.changePasswordLocal(currentPassword, newPassword));
+        const report = await syncStep(adapter, (opened, fetch, now) => opened.changePassword(currentPassword, newPassword, fetch, now));
+        return { changed: true, passwordChanged: report.passwordChanged === true, syncOwed: report.syncOwed === true };
       }
-      return { changed: true };
+      await persist(adapter.changePasswordLocal(currentPassword, newPassword));
+      return { changed: true, passwordChanged: true, syncOwed: false };
+    },
+
+    async recovery_code_pending() {
+      return { code: requireCore().unshownRecoveryCode() ?? null };
+    },
+
+    async recovery_code_saved() {
+      await persist(requireCore().recoveryCodeShown());
+      return { saved: true };
     },
 
     async totp_enroll_prepare({ email, issuer }) {
@@ -467,25 +555,59 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return { valid: await wasm.totpEnrollVerify(seed, code, nowSeconds()) };
     },
 
+    async recover_bind_session() {
+      if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
+      return recoverBindSession(recovery.instance, deps.signUp?.http ?? accountHttp);
+    },
+
     async recover_bind_email({ email, password, totpSeed }) {
       if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
       return recoverBindEmail(recovery.instance, email, password, totpSeed, deps.signUp?.http ?? accountHttp);
     },
 
-    async recover_complete({ method, secret, newPassword }) {
+    async recover_local() {
+      const proven = recovery?.instance.accountId();
+      const held = await (await theStore()).held();
+      if (held === undefined) return { held: null };
+      return { held: { otherAccount: proven === undefined ? null : held.vaultId !== proven, synced: held.synced, unsent: held.unsent } };
+    },
+
+    async recovery_code_active() {
+      requireCore();
+      return { active: headerSent };
+    },
+
+    async forget_vault() {
+      if (core) throw new CoreError("invalid", "Lock the vault first.");
+      await (await theStore()).wipe();
+      return { forgotten: true };
+    },
+
+    async recover_complete(params) {
       if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const http = deps.signUp?.http ?? accountHttp;
-      await recoverOpenVault(recovery.instance, method, secret, newPassword, http);
-      const newRecoveryCode = await keepSignedUp(recovery.instance) ?? "";
-      const adapter = requireCore();
-      for (let pass = 0; pass < 2; pass += 1) {
-        const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now));
-        if (report.status["code"] !== "ok") break;
+      try {
+        if (params.replace !== true) await assertNoVaultHeld();
+        await recoverOpenVault(recovery.instance, params, params.newPassword, http);
+      } finally {
+        if (params.method === "prf") params.output.fill(0);
+      }
+      // The server holds the new password. The new code works only once the vault's header has been sent from here; until
+      // then the old one does. A browser that cannot keep the vault never sends it, so its code is not shown.
+      const recovered = recovery.instance.accountId();
+      let answer = { account: recovered, newRecoveryCode: "", stored: false, codeActive: false };
+      let made = false;
+      try {
+        const newRecoveryCode = await keepSignedUp(recovery.instance, params.replace === true, () => { made = true; }) ?? "";
+        const last = await firstPasses(requireCore());
+        answer = { account: recovered, newRecoveryCode, stored: true, codeActive: last?.headerSent === true };
+      } catch (error) {
+        if (!made) throw error;
       }
       recovery.instance.free();
       recovery = undefined;
-      return { account: account ?? "", newRecoveryCode };
+      return answer;
     },
 
     async signup({ action, checkpoint }) {
@@ -499,10 +621,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return reply;
     },
 
-    async import_file({ source, bytes }) {
+    async import_file({ source, bytes, folder }) {
       const adapter = requireCore();
       try {
-        const { report, delta: changes } = adapter.importFile(source, bytes, nowSeconds());
+        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds());
         await persist(changes);
         rebuildIndex(adapter);
         return report;
@@ -517,6 +639,28 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       await persist(removed.delta);
       rebuildIndex(adapter);
       return { deleted: true };
+    },
+
+    async trash() {
+      const adapter = requireCore();
+      await purgeDue(adapter);
+      return adapter.trash(nowSeconds());
+    },
+
+    async manage({ action }) {
+      return manage(requireCore(), action);
+    },
+
+    async item_forms() {
+      return wasm.itemForms();
+    },
+
+    async item_form({ id }) {
+      return requireCore().itemForm(id);
+    },
+
+    async password_strength({ password, about }) {
+      return wasm.passwordStrength(password, about);
     },
 
     async prepare_reveal({ id, field }) {
@@ -540,6 +684,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
           if (reply?.status === 401 || reply?.status === 403) serverRefused = true;
           return reply;
         }, now));
+      await purgeDue(requireCore());
       return { status: report.status, serverRefused, roster: report.roster };
     },
   };

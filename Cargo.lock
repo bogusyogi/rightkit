@@ -328,6 +328,7 @@ dependencies = [
  "blake2",
  "cpufeatures 0.3.1",
  "password-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -10975,7 +10976,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-client"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -10987,9 +10988,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-service"
-version = "0.1.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
+ "axum",
  "data-encoding",
  "ed25519-dalek",
  "futures-util",
@@ -10998,6 +11000,8 @@ dependencies = [
  "js-sys",
  "rightkit-account-client",
  "rightkit-cloudflare-setup",
+ "rightkit-db",
+ "rightkit-http",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",
  "rsa",
@@ -12331,7 +12335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "half",
  "hound",
@@ -12571,7 +12575,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.12"
+version = "0.3.13"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12579,6 +12583,7 @@ dependencies = [
  "rightkit-chat-bridge-adapters",
  "rightkit-chat-bridge-core",
  "rightkit-child-process",
+ "rightkit-db",
  "rightkit-device-link-types",
  "rightkit-file-watch",
  "rightkit-fs",
@@ -12591,7 +12596,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
@@ -12617,7 +12622,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12708,65 +12713,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-code-audit-commands"
-version = "0.4.1"
-dependencies = [
- "clap",
- "hex",
- "rightkit-code-audit-engine",
- "rightkit-code-audit-provider-sdk",
- "rightkit-evidence-application",
- "rightkit-evidence-commands",
- "rightkit-evidence-contracts",
- "rightkit-evidence-effects",
- "rightkit-evidence-report",
- "rightkit-policy-rules",
- "rightkit-review",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "rightkit-code-audit-engine"
-version = "0.2.4"
-dependencies = [
- "async-trait",
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hex",
- "hmac",
- "image",
- "regex",
- "rightkit-agent-tools",
- "rightkit-agents",
- "rightkit-browser",
- "rightkit-cache",
- "rightkit-child-process",
- "rightkit-code-audit-provider-sdk",
- "rightkit-code-audit-providers-security",
- "rightkit-code-audit-review-runtime",
- "rightkit-evidence-contracts",
- "rightkit-evidence-effects",
- "rightkit-evidence-report",
- "rightkit-fs",
- "rightkit-ownership",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.2.0+spec-1.1.0",
- "walkdir",
-]
-
-[[package]]
 name = "rightkit-code-audit-provider-sdk"
 version = "0.1.3"
 dependencies = [
@@ -12783,48 +12729,6 @@ dependencies = [
  "sha2 0.11.1",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "rightkit-code-audit-providers-security"
-version = "0.1.0"
-dependencies = [
- "hex",
- "regex",
- "rightkit-evidence-contracts",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "toml 1.2.0+spec-1.1.0",
-]
-
-[[package]]
-name = "rightkit-code-audit-qualification"
-version = "0.2.0"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "rightkit-child-process",
- "rightkit-code-audit-engine",
- "rightkit-evidence-contracts",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "walkdir",
-]
-
-[[package]]
-name = "rightkit-code-audit-review-runtime"
-version = "0.1.0"
-dependencies = [
- "hex",
- "hmac",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -12899,7 +12803,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-views"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "block2",
  "objc2",
@@ -13252,7 +13156,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.17"
+version = "0.9.18"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -13406,8 +13310,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "iroh",
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
  "rightkit-chat-bridge",
@@ -13503,7 +13408,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "libc 0.2.191",
@@ -13539,7 +13444,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.3.7"
+version = "0.4.1"
 dependencies = [
  "cc",
  "half",
@@ -13573,7 +13478,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-models"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "dirs",
  "flate2",
@@ -13611,7 +13516,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -13632,6 +13537,7 @@ dependencies = [
  "rightkit-onnx",
  "rightkit-sidecar",
  "rightkit-speech-client",
+ "rightkit-sys",
  "rightkit-text-polish",
  "rightkit-transcript-library",
  "rightkit-voice-commands",
@@ -13646,7 +13552,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "objc2",
  "rightkit-app-settings",
@@ -13692,7 +13598,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-text-pipeline"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "chrono",
  "iana-time-zone",
@@ -13715,7 +13621,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",
@@ -13898,42 +13804,6 @@ name = "rightkit-evidence"
 version = "0.1.1"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "rightkit-evidence-application"
-version = "0.4.1"
-dependencies = [
- "async-trait",
- "rightkit-agent-orchestration",
- "rightkit-code-audit-engine",
- "rightkit-code-audit-provider-sdk",
- "rightkit-evidence-contracts",
- "rightkit-evidence-report",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "rightkit-evidence-commands"
-version = "0.4.1"
-dependencies = [
- "clap",
- "hex",
- "rightkit-child-process",
- "rightkit-code-audit-engine",
- "rightkit-evidence-application",
- "rightkit-evidence-contracts",
- "rightkit-evidence-decisions",
- "rightkit-evidence-governance",
- "rightkit-policy-rules",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio-util",
 ]
 
 [[package]]
@@ -14924,7 +14794,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
@@ -14946,7 +14816,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.11"
+version = "0.7.13"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -15164,7 +15034,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.15"
+version = "0.4.16"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -15200,7 +15070,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.0"
+version = "0.4.2"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -15952,18 +15822,33 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc 0.2.191",
- "rcgen",
  "rightkit-app-cli",
  "rightkit-child-process",
- "rightkit-credentials",
  "rightkit-device-link-core",
  "rightkit-fs",
+ "rightkit-mesh",
+ "rightkit-send-core",
  "rightkit-signal",
  "rightkit-sys",
  "rightkit-wait",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "rightkit-send-core"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "rcgen",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-fs",
  "rustls",
  "serde",
  "serde_json",
@@ -16237,7 +16122,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc 0.2.191",
  "windows 0.62.2",
@@ -16297,7 +16182,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "block2",
  "image",
@@ -16400,7 +16285,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "regex",
  "rightkit-fs",
@@ -16646,7 +16531,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -16663,6 +16548,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-http",
  "rightkit-job-queue",
+ "rightkit-oauth",
  "rightkit-passkeys",
  "rightkit-password-vault",
  "rightkit-power",
@@ -16718,6 +16604,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "hkdf",
+ "rightkit-db",
  "rightkit-http",
  "rightkit-password-vault",
  "rightkit-vault-sync",
@@ -16788,13 +16675,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "psl",
  "rightkit-account-client",
+ "rightkit-cloudflare-setup",
  "rightkit-http",
  "rightkit-passkeys",
  "rightkit-password-vault",
@@ -16808,9 +16696,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.4.3",
+ "rightkit-android",
  "rightkit-password-vault",
  "rightkit-vault-provider",
  "rightkit-vault-sync",
@@ -16837,13 +16726,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hkdf",
  "hpke",
+ "rightkit-account-client",
  "rightkit-credentials",
  "rightkit-db",
  "rightkit-fs",
@@ -16863,7 +16753,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -16888,13 +16778,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "data-encoding",
  "ed25519-dalek",
  "hmac",
  "p256",
+ "rightkit-account-client",
  "rightkit-vault-sync",
  "rsa",
  "serde",
@@ -16921,7 +16812,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.5.0"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -16934,7 +16825,9 @@ dependencies = [
  "rightkit-account-client",
  "rightkit-account-service",
  "rightkit-cloudflare-setup",
+ "rightkit-db",
  "rightkit-password-vault",
+ "rightkit-vault-health",
  "rightkit-vault-import",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",

@@ -624,6 +624,8 @@ pub struct ContentViews<R: Runtime> {
     /// Whether the parent window's theme changes are being listened to.
     following_theme: AtomicBool,
     shared: Arc<Shared<R>>,
+    /// Popup windows are built hidden and unfocused: see [`ContentViews::popups_hidden`].
+    popups_hidden: bool,
 }
 
 fn held(set: &Mutex<HashSet<String>>) -> MutexGuard<'_, HashSet<String>> {
@@ -649,7 +651,15 @@ impl<R: Runtime> ContentViews<R> {
             held: Arc::default(),
             following_theme: AtomicBool::new(false),
             shared,
+            popups_hidden: false,
         }
+    }
+
+    /// Build popup windows hidden and unfocused, for a hidden test run, where a popup must not come to the front. Off by
+    /// default: a person has to see a sign-in popup.
+    pub fn popups_hidden(mut self, hidden: bool) -> Self {
+        self.popups_hidden = hidden;
+        self
     }
 
     pub fn label(&self, key: &str) -> String {
@@ -830,6 +840,7 @@ impl<R: Runtime> ContentViews<R> {
             popup_prefix: self.config.popup_prefix.clone(),
             max_popups: self.config.max_popups,
             popup_title: spec.popup_title,
+            popups_hidden: self.popups_hidden,
             strip_host_scripts,
             shared: Arc::clone(&self.shared),
         });
@@ -1495,6 +1506,7 @@ struct Guard<R: Runtime> {
     popup_title: String,
     strip_host_scripts: bool,
     shared: Arc<Shared<R>>,
+    popups_hidden: bool,
 }
 
 /// macOS asks before every frame's navigation and does not say which frame.
@@ -1573,7 +1585,7 @@ impl<R: Runtime> Guard<R> {
         );
         let (refused_label, page_label) = (label.clone(), label.clone());
         let closing = AtomicBool::new(false);
-        let built =
+        let mut popup =
             WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::External(blank))
                 .window_features(features)
                 .title(self.popup_title.clone())
@@ -1592,8 +1604,11 @@ impl<R: Runtime> Guard<R> {
                         guard_page.committed(page.url(), &page_label, &closing);
                     }
                 })
-                .on_download(|_wv, event| allows_download(&event))
-                .build();
+                .on_download(|_wv, event| allows_download(&event));
+        if self.popups_hidden {
+            popup = popup.visible(false).focused(false);
+        }
+        let built = popup.build();
         match built {
             // Messages ran during the build, so the view may be gone: its popup must not outlive it.
             Ok(window) => {

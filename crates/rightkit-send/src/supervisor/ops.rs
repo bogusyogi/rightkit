@@ -97,10 +97,11 @@ impl<H: ShareHost> Supervisor<H> {
 
     /// [`retry`](Self::retry) whose transfer is named in `sendRequests` under `request`.
     pub(super) fn retry_for(&'static self, id: String, request: String) {
-        self.queue_route(RoutePeer::RetryOf(id.clone()), move || {
+        let asked = request.clone();
+        self.queue_route(RoutePeer::RetryOf(id.clone()), &asked, move || {
             match self.mesh().retry(&id) {
                 Ok(transfer) => self.record_send_request(&request, &transfer),
-                Err(message) => self.notice(message),
+                Err(message) => self.send_failed(&request, message),
             }
         });
     }

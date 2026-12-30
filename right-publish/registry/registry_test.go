@@ -131,7 +131,13 @@ func (b *bench) cargo(args []string) (string, error) {
 	name := filepath.Base(filepath.Dir(manifest))
 	b.calls = append(b.calls, args[0]+" "+name)
 	if args[0] == "package" {
-		file := filepath.Join(args[slices.Index(args, "--target-dir")+1], "package", name+"-0.1.0.crate")
+		version := "0.1.0"
+		if text, err := os.ReadFile(manifest); err != nil {
+			return "", err
+		} else if strings.Contains(string(text), ClaimVersion) {
+			version = ClaimVersion
+		}
+		file := filepath.Join(args[slices.Index(args, "--target-dir")+1], "package", name+"-"+version+".crate")
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			return "", err
 		}
@@ -181,7 +187,7 @@ func (b *bench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		http.NotFound(out, r)
 		return
 	}
-	fmt.Fprintf(out, "{\"vers\":\"0.0.9\",\"cksum\":\"old\"}\n{\"vers\":\"0.1.0\",\"cksum\":%q}\n", b.live[name])
+	fmt.Fprintf(out, "{\"vers\":\"0.0.1\",\"cksum\":%q}\n{\"vers\":\"0.0.9\",\"cksum\":\"old\"}\n{\"vers\":\"0.1.0\",\"cksum\":%[1]q}\n", b.live[name])
 }
 
 func (b *bench) published() []string {

@@ -25,15 +25,25 @@ database_name = "REPLACE_WITH_D1_DATABASE_NAME"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
-# The vault Worker to install in users' accounts: its packaged files and `manifest.json` (see README).
+# The vault Worker to install in users' accounts: the `dist` of `@rightkit/cloudflare-workers` (see README).
 [[r2_buckets]]
 binding = "BUNDLE"
 bucket_name = "REPLACE_WITH_BUNDLE_BUCKET_NAME"
 
 [vars]
+# The app served: `ward` or `prana`. Without it every request answers 503.
+APP_PROFILE = "ward"
+# The app's own origin, a host apart from the store's: the only browser page that may call this service.
 WEB_ORIGIN = "https://ward.orthiclabs.com"
 CF_CLIENT_ID = "REPLACE_WITH_CLOUDFLARE_OAUTH_CLIENT_ID"
 CF_REDIRECT_URIS = "https://ward.orthiclabs.com/REPLACE_WITH_CONNECT_PATH"
 # Comma separated. Empty turns that sign-in off.
 GOOGLE_CLIENT_IDS = ""
 APPLE_CLIENT_IDS = ""
+# Shop sign-in (`/session`). All three, or it stays off. The engine's https origin, the store's
+# slug and the store's public host name.
+IDENTITY_ORIGIN = ""
+IDENTITY_STORE = ""
+IDENTITY_STORE_HOST = ""
+# `sr_cust` when empty, or `__Host-sr_cust` once the store sets that one.
+IDENTITY_COOKIE = ""

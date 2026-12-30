@@ -29,7 +29,7 @@ extern "C" {
 // rkvp_password_fill_at, rkvp_password_candidates_at, rkvp_save_login and rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
 // Version 6 adds sans-IO pairing, recovery, and sync FFI over rightkit-vault-sync.
 // Version 7 adds the phone's vault (install, sync, password unlock of a bundle header), one-time codes and passkey signals.
-#define RKVP_ABI_VERSION 7
+#define RKVP_ABI_VERSION 8
 
 // Status codes. Never renumbered or reused (the provider's Status).
 enum {
@@ -245,11 +245,15 @@ int32_t rkvp_login_entries(const RkvpVault *vault, const char *request_json, Rkv
 // {"kind":"renamed",rp_id,user_handle,name}.
 int32_t rkvp_signal_queue(const char *vault_path, const char *signal_json);
 
-// Getting in (request_json.op: "sign_up", "sign_in", "recover", "wipe"). out: {screen, ...}; a refusal is the screen
+// Getting in (request_json.op: "site_begin", "site_finish", "sign_in", "cf_begin", "cf_finish", "recover", "wipe").
+// site_begin {} answers {url, pending}: open url in the person's browser. site_finish {returned_url, pending} answers
+// {signed_in}, which sign_in {vault_path, state_path, signed_in, master_password} and rkvp_join_begin take.
+// cf_begin {client_id, redirect_uri} answers {url, pending}; cf_finish {callback_url, pending} answers {proof}, which
+// recover takes. pending, signed_in and proof are secrets: never shown or logged. out: {screen, ...}; a refusal is the screen
 // "refused" with code and message. Blocks: never on the main thread.
 int32_t rkvp_phone_account(const char *request_json, RkvpBuffer *out);
 
-// Pairing with another device. request_json: {vault_path, state_path, email, account_password, totp?, invitation}.
+// Pairing with another device. request_json: {vault_path, state_path, signed_in, invitation}.
 typedef struct RkvpJoin RkvpJoin;
 int32_t rkvp_join_begin(const char *request_json, RkvpJoin **out_join, RkvpBuffer *out);
 int32_t rkvp_join_step(RkvpJoin *join, const char *typed_code, RkvpBuffer *out);

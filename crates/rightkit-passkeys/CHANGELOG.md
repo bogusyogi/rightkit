@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- `refresh_backup_state`: a sign-in reports the credential's current backup state.
 - `ExchangedPasskey`, `PasskeyCredential::from_exchange` and `to_exchange`: the FIDO Credential Exchange passkey members (PKCS#8 key, `hmacCredentials`, DEFLATE largeBlob). A device-bound credential is not exported; an algorithm other than ES256 is `UnsupportedAlgorithm`.
 - Plugin: a creation against a locked vault asks `vault.passkey.unlock` once, after the OS signature verified; the status call Windows polls is unchanged. The vault connection sends that method with a 120 second deadline.
 - Plugin: several matching passkeys open an account chooser (`Prompter::choose`, on Windows one Yes/No/Cancel box per account, closed if Windows cancels the request) instead of declining.

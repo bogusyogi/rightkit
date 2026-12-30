@@ -1,7 +1,26 @@
 # Changelog
 
+## 0.10.0
+
+- Breaking (`WASM_ABI_VERSION = 12`): needs `rightkit-vault-wasm` 0.8.0. `totp` also answers `period`.
+- `browse` takes `offset` and `limit`, and says how many items are in the trash.
+- New commands `trash`, `manage`, `item_forms`, `item_form` and `password_strength`. `import_file` takes a `folder`. `delete_item` stays the deletion for good.
+- `save_item` keeps what `item_form` does not show, whatever the draft says of it.
+- An item leaves the trash for good after its retention time: once an unlock, after a sync that sent everything, or when the trash is opened in a vault without a server.
+
+## 0.9.0
+
+- Breaking (`WASM_ABI_VERSION = 11`): `recover_complete` is refused (`conflict`) before anything is sent where a vault is held, unless `replace: true`. The new `recover_local` says whose vault that is, whether it was ever synced and whether changes may be unsent. The answer has `stored` and `codeActive`: the old recovery code works until the new one has been sent (`recovery_code_active`), and no code is given that never would. `forget_vault` removes a locked vault from this browser.
+- Fixed: a recovery in a browser that holds a vault changed the password on the server and then could not store the vault. The recovered vault now takes its place in one write, sync address included.
+- Fixed: `sign_in_prove` is refused before anything is sent where a vault is held.
+
+## 0.8.0
+
+- Breaking (`WASM_ABI_VERSION = 10`): `sign_in_session`, `recover_bind_session` and the sign-up action `session` use the session of the account site, on a host of its own; its cookie is sent only where the core says so. `SignUpView.fromSession`.
+
 ## 0.7.0
 
+- Breaking (`WASM_ABI_VERSION = 9`): passkey enrolment, the Google and Apple redirect and the recovery passkey are the core's; the worker stores each step. New commands `recovery_code_pending` and `recovery_code_saved`; `change_password` reports `passwordChanged` and `syncOwed`.
 - Breaking: vault format 3 (`VaultMeta.file`), no Secret Key, wasm ABI 8. `unlock(password)`. `signup` gains
   `first_sync`; `sign_in_prove`.
 - Removed: pairing, recovery-code sign-in and their transport, `reset_empty_vault`, `acknowledge_revision`,

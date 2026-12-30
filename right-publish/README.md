@@ -4,6 +4,7 @@ Puts RightKit's own crates on crates.io and its packages on npm, from a commit o
 
 ```
 right-publish crates --commit SHA [--check] [--resume] rightkit-NAME...
+right-publish claim --commit SHA [--check] rightkit-NAME...
 right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME
 right-publish swift digest --commit SHA
 ```
@@ -15,6 +16,7 @@ right-publish swift digest --commit SHA
 - It refuses a unit that `ci/known-red.json` names, and any file that is or holds a key or a token: a crate's own files, and the packed npm archive. A reviewed test value is admitted by a record in `.rightkit/secret-scan-records.json`.
 - Some tests skip when a model or tool is missing, and still pass. It refuses a crate that `ci/asset-gated.json` lists for that, unless `--without-assets NAME,...` names it.
 - It refuses crates while an entry in either list has no match in the other, or while `deny.toml` ignores a security advisory that `.rightkit/advisory-exceptions.json` does not explain, whose review date has passed, or whose crate has a version or a user in `Cargo.lock` that the review does not name.
+- `claim` puts a new crate name on crates.io as `0.0.1`, in whatever state its code is, because crates.io takes one new name per ten minutes ([docs/CI.md](../docs/CI.md), "New names go out first"). It asks only whether the name is new: no Gate pass, no test, no place on `main`; the commit must be on some branch of `origin`. The code goes out without its dependencies. A name that is taken is left alone. It still refuses a secret, a crate with `publish = false`, and one without any code.
 - `--check` does every check and publishes nothing. `--resume` leaves crates alone that are already live, to finish a run that stopped.
 - A pre-release npm package needs its own `--tag`, never `latest`.
 - On the Mac the tokens come from the keychain; on Windows from the account's own `cargo login` and `npm login`. No token is printed.

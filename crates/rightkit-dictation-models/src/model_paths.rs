@@ -5,29 +5,38 @@
 
 use std::path::{Path, PathBuf};
 
-// Windows TDT rotation. CURRENT is Parakeet Ultra (2026-10-22). Retired ids,
-// newest first: PREVIOUS (static1500/QInt8, 2026-07-22), OLDER (dynamic fp16
+// Windows TDT rotation. CURRENT is Parakeet Ultra exported for DirectML graph fusion (2026-12-30).
+// A changed archive always gets a new id: under an old id an installed copy counts as broken and
+// nothing serves until a download. Retired ids, newest first: PREVIOUS (the first Ultra export,
+// 2026-10-22), V3_STATIC (static1500/QInt8, 2026-07-22), OLDER (dynamic fp16
 // storage, 2026-07-20), OLDEST (b64 bits4 protect). Same scheme as the
 // 2026-07-22 switch: the activating marker is transaction-local, and only the
 // activated marker written after a successful native load makes CURRENT win
 // over a retired model that is still on disk.
-// The three retired directory names are compiled on every host: `local_asr_label` classifies a
+// The retired directory names are compiled on every host: `local_asr_label` classifies a
 // directory name wherever it runs.
 pub const WINDOWS_TDT_OLDEST_SUBDIR: &str = "parakeet_tdt_v3_b64_sym_bits4_protect";
 pub const WINDOWS_TDT_OLDER_SUBDIR: &str = "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720";
-pub const WINDOWS_TDT_PREVIOUS_SUBDIR: &str = "parakeet_tdt_v3_static1500_qint8_20260722";
+pub const WINDOWS_TDT_PREVIOUS_SUBDIR: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261022";
+pub const WINDOWS_TDT_V3_STATIC_SUBDIR: &str = "parakeet_tdt_v3_static1500_qint8_20260722";
 #[cfg(not(target_os = "macos"))]
 pub const WINDOWS_TDT_CURRENT_SUBDIR: &str = crate::ultra_model::ULTRA_WINDOWS_ID;
 #[cfg(not(target_os = "macos"))]
-pub const WINDOWS_TDT_ACTIVATED_MARKER: &str = ".windows-tdt-ultra-fp16int4-activated-20261022";
+pub const WINDOWS_TDT_ACTIVATED_MARKER: &str = ".windows-tdt-ultra-fp16int4-activated-20261230";
 #[cfg(not(target_os = "macos"))]
-pub const WINDOWS_TDT_ACTIVATING_MARKER: &str = ".windows-tdt-ultra-fp16int4-activating-20261022";
+pub const WINDOWS_TDT_ACTIVATING_MARKER: &str = ".windows-tdt-ultra-fp16int4-activating-20261230";
 // Markers of the retired revisions; removed once the retired directories are.
 #[cfg(not(target_os = "macos"))]
 pub const WINDOWS_TDT_PREVIOUS_ACTIVATED_MARKER: &str =
-    ".windows-tdt-static1500-qint8-activated-20260722";
+    ".windows-tdt-ultra-fp16int4-activated-20261022";
 #[cfg(not(target_os = "macos"))]
 pub const WINDOWS_TDT_PREVIOUS_ACTIVATING_MARKER: &str =
+    ".windows-tdt-ultra-fp16int4-activating-20261022";
+#[cfg(not(target_os = "macos"))]
+pub const WINDOWS_TDT_V3_STATIC_ACTIVATED_MARKER: &str =
+    ".windows-tdt-static1500-qint8-activated-20260722";
+#[cfg(not(target_os = "macos"))]
+pub const WINDOWS_TDT_V3_STATIC_ACTIVATING_MARKER: &str =
     ".windows-tdt-static1500-qint8-activating-20260722";
 #[cfg(not(target_os = "macos"))]
 pub const WINDOWS_TDT_OLDER_ACTIVATED_MARKER: &str = ".windows-tdt-compact-activated-20260720";
@@ -47,6 +56,7 @@ pub const MACOS_TDT_PREVIOUS_STORE_ID: &str = "parakeet-tdt-v3-coreml-compiled-5
 #[cfg(not(target_os = "macos"))]
 pub const RETIRED_TDT_MODELS: &[(&str, &str)] = &[
     (WINDOWS_TDT_PREVIOUS_SUBDIR, WINDOWS_TDT_PREVIOUS_SUBDIR),
+    (WINDOWS_TDT_V3_STATIC_SUBDIR, WINDOWS_TDT_V3_STATIC_SUBDIR),
     (WINDOWS_TDT_OLDER_SUBDIR, WINDOWS_TDT_OLDER_SUBDIR),
     (WINDOWS_TDT_OLDEST_SUBDIR, WINDOWS_TDT_OLDEST_SUBDIR),
 ];
@@ -240,9 +250,11 @@ pub fn local_asr_ready(dir: &Path, subdir: &str) -> bool {
                 && dir.join("decoder_joint-model.int8.onnx").is_file()
                 && dir.join("tokenizer.model").is_file()
         }
-        crate::ultra_model::ULTRA_WINDOWS_ID => crate::ultra_model::ULTRA_WINDOWS_REQUIRED_FILES
-            .iter()
-            .all(|file| dir.join(file).is_file()),
+        crate::ultra_model::ULTRA_WINDOWS_ID | WINDOWS_TDT_PREVIOUS_SUBDIR => {
+            crate::ultra_model::ULTRA_WINDOWS_REQUIRED_FILES
+                .iter()
+                .all(|file| dir.join(file).is_file())
+        }
         "parakeet_tdt_v3_b64_sym_bits4_protect"
         | "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720" => {
             dir.join("config.json").is_file()

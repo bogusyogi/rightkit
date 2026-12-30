@@ -7,6 +7,11 @@ use rightkit_disk_cleanup::storage_index::{Config, Host, StorageIndex};
 use rightkit_disk_cleanup::storage_search::{Changed, Search};
 use std::path::{Path, PathBuf};
 
+#[path = "live_first_search/live_refresh.rs"]
+mod live_refresh;
+#[path = "live_first_search/scan_failed.rs"]
+mod scan_failed;
+
 struct Scratch(PathBuf);
 
 impl Scratch {

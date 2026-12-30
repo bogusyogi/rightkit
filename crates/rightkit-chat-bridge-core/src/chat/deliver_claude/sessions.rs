@@ -397,7 +397,30 @@ pub fn start_check(
             });
         }
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        // Claude writes `procStart` on Linux as the start in clock ticks after boot (field 22 of
+        // `/proc/<pid>/stat`), and `pidDomain` as `linux:<id>:pid:[<namespace>]`. A pid of another
+        // namespace names another process here, so it is not compared; nor is a start of another
+        // shape.
+        let ours = domain.is_none_or(|d| {
+            d.starts_with("linux")
+                && d.find("pid:[").is_none_or(|at| {
+                    std::fs::read_link("/proc/self/ns/pid")
+                        .is_ok_and(|own| own.to_str() == Some(&d[at..]))
+                })
+        });
+        if ours && let Some(want) = recorded_start.and_then(|r| r.parse::<u64>().ok()) {
+            // SAFETY: sysconf has no preconditions.
+            let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+            let hz = u32::try_from(hz).ok().filter(|hz| *hz > 0)?;
+            return Some(match super::super::roster::process_start_ticks(pid) {
+                Some(have) => Ok(want.abs_diff(have) as f64 / f64::from(hz)),
+                None => Err("the live process's start time could not be read"),
+            });
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = (pid, recorded_start, domain);
     }
@@ -738,19 +761,23 @@ pub fn agent_text(env: &Envelope) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(64)
         .collect();
+    // Between body markers, so the chat's transcript can be asked for the whole body
+    // (`receipts::picked_up_in_transcript`). Defused here, as `wrap_content` will not then
+    // change a byte the markers count.
+    let body = super::super::envelope::marked_body(
+        &id,
+        &defuse_tags(&super::super::envelope::defuse_product_lines(
+            shim::env_text(env),
+        )),
+    );
     if super::super::envelope::is_chatgpt(env) {
-        return format!(
-            "{}\n{}",
-            super::super::envelope::chatgpt_header(&id),
-            super::super::envelope::defuse_product_lines(shim::env_text(env))
-        );
+        return format!("{}\n{body}", super::super::envelope::chatgpt_header(&id));
     }
     let origin = super::super::origin_of(env);
     let first = super::super::first_contact_pending(&env.to.session);
     format!(
-        "{}\n{}",
-        super::super::envelope::message_header(&origin, &id, first),
-        super::super::envelope::defuse_product_lines(shim::env_text(env))
+        "{}\n{body}",
+        super::super::envelope::message_header(&origin, &id, first)
     )
 }
 

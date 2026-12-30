@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- New example `command_cut_replay`: the cut and the alignment it replaces on the same recordings.
+- New example `kws_bench`: times the keyword spotter on the worker's schedule and counts what it detects, per switch.
+
 ## 0.4.2
 
 - Requires rightkit-dictation-runtime 0.4.9, which loads the macOS speech detector again. The example uses its public setup call. (bogusyogi/rightkit#3725)

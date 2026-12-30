@@ -29,7 +29,7 @@ jobs:
   verify:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60 # 0.18.0 built and passed its tests in 28 minutes and was cut off right after
     permissions:
       contents: read
       actions: read
@@ -80,10 +80,11 @@ jobs:
           restore-keys: |
             publish-swift-swiftpm-${{ hashFiles('Package.swift', '**/Package.resolved', 'swift/**/Package.swift') }}-
             publish-swift-swiftpm-
-      - name: Qualify the root package read-only (swift build, swift test, iOS and watchOS builds)
+      - name: Qualify the root package read-only (swift build for debug and release, swift test, iOS and watchOS builds)
         run: |
           set -euo pipefail
           swift build
+          swift build -c release
           swift test
           node scripts/mesh-ffi-header.mjs
           xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO

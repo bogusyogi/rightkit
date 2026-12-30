@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/vault-web",
-  "version": "0.7.0",
+  "version": "0.10.0",
   "description": "Browser vault client for Right Suite apps: the wasm vault core behind a crypto worker, a ciphertext-only store and a typed UI client.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -18,7 +18,7 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/*.test.js bin/*.test.mjs"
+    "test": "node -e \"fs.rmSync('dist-test', { recursive: true, force: true })\" && tsc -p tsconfig.test.json && node --test dist-test/*.test.js bin/*.test.mjs"
   },
   "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public" },
   "repository": { "type": "git", "url": "git+https://github.com/bogusyogi/rightkit.git", "directory": "packages/vault-web" },

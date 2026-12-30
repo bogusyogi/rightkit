@@ -27,10 +27,17 @@ pub use rightkit_account_client as client;
 mod cloudflare;
 #[cfg(feature = "service")]
 mod error;
+#[cfg(any(
+    all(feature = "service", test),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+mod limit;
 #[cfg(feature = "service")]
 mod oidc;
 #[cfg(feature = "service")]
 mod provision;
+#[cfg(feature = "service")]
+mod sellright;
 #[cfg(feature = "service")]
 mod service;
 #[cfg(feature = "service")]
@@ -40,6 +47,8 @@ mod totp;
 
 #[cfg(all(feature = "worker-host", target_arch = "wasm32"))]
 mod entry;
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+pub mod server;
 
 #[cfg(feature = "service")]
 pub use cloudflare::{CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL};
@@ -50,11 +59,13 @@ pub use oidc::OidcProvider;
 #[cfg(feature = "service")]
 pub use provision::{
     BundleSource, CloudflareSetupProvisioner, ProvisionRequest, Provisioner, CLEANUP_CRON,
-    VAULT_APP,
 };
 #[cfg(feature = "service")]
+pub use sellright::{Customer, SellRightSessions, Sessions};
+#[cfg(feature = "service")]
 pub use service::{
-    AccountConfig, AccountRequest, AccountResponse, AccountService, API_PREFIX, MAX_BODY_BYTES,
+    cors_headers, AccountConfig, AccountRequest, AccountResponse, AccountService, Browser,
+    API_PREFIX, MAX_BODY_BYTES,
 };
 #[cfg(feature = "service")]
 pub use store::{sql, Account, AccountStore, MemoryAccountStore, SCHEMA_SQL};
@@ -83,4 +94,19 @@ pub struct HttpReply {
 #[async_trait(?Send)]
 pub trait Outbound {
     async fn send(&self, call: HttpCall) -> Result<HttpReply>;
+
+    /// [`Outbound::send`] for a call that must answer soon with little. A host reaching a real
+    /// network overrides this to stop reading at `max_bytes` and to give up after `timeout_ms`.
+    async fn send_bounded(
+        &self,
+        call: HttpCall,
+        max_bytes: usize,
+        _timeout_ms: u64,
+    ) -> Result<HttpReply> {
+        let reply = self.send(call).await?;
+        if reply.body.len() > max_bytes {
+            return Err(Error::upstream());
+        }
+        Ok(reply)
+    }
 }

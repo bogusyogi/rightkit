@@ -9,7 +9,8 @@
 
 use std::path::Path;
 
-use rightkit_account_client::{self as client, ClientError, Request, Transport};
+use base64ct::{Base64UrlUnpadded, Encoding};
+use rightkit_account_client::{self as client, AppSignIn, ClientError, Request, Transport, WARD};
 
 use rightkit_password_vault::{RecoveryMethod, RecoveryWrap, Vault, AGENT_COLLECTION};
 use rightkit_vault_sync::header::Header;
@@ -18,7 +19,7 @@ use rightkit_vault_sync::mirror::Mirror;
 use rightkit_vault_sync::session::sign_in as device_sign_in;
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, RecoveryChallenge, WorkerTarget};
 use rightkit_vault_sync::{
-    enroll_body, generate_recovery_code, header_body, recovery, sign_in_browser,
+    enroll_body, generate_recovery_code, header_body, recovery, recovery_wraps, sign_in_browser,
     sign_in_device_keys, Config, DeviceKeys, SignInState, SyncClient,
 };
 use serde_json::{json, Value};
@@ -43,6 +44,9 @@ pub struct Login<'a> {
     pub totp: Option<&'a str>,
 }
 
+/// What [`call`] says of a 401.
+const REFUSED: &str = "the server refused";
+
 fn call(
     http: &dyn Http,
     method: &str,
@@ -62,7 +66,11 @@ fn call(
         401 if value.get("error").and_then(Value::as_str) == Some("totp_required") => Err(
             Failure::new("totp_required", "enter the authenticator code"),
         ),
-        401 | 403 => Err(Failure::new("caller_refused", "the server refused")),
+        401 => Err(Failure::new("caller_refused", REFUSED)),
+        403 => Err(Failure::new(
+            "caller_refused",
+            "the server does not allow this",
+        )),
         429 => Err(Failure::new("caller_refused", "too many tries; wait")),
         _ => Err(Failure::new(
             "unreachable",
@@ -121,6 +129,72 @@ pub fn log_in(
     }
     let signed = client::sign_in(&Post(http), login.email, login.account_password, login.totp)
         .map_err(account_refused)?;
+    Ok(Account {
+        account_id: signed.account_id,
+        worker_origin: signed.sync_worker_url,
+        ticket: Zeroizing::new(signed.access_ticket),
+    })
+}
+
+/// A sign-in under way in the person's own browser: open `page`, and keep `pending` until the browser comes back.
+/// `pending` is what only this sign-in knows; a host never shows or logs it.
+pub struct SiteSignIn {
+    pub page: String,
+    pub pending: Zeroizing<String>,
+}
+
+/// Starts a level-1 sign-in at the site. The page comes back to the address only the phone's app can claim.
+pub fn site_begin() -> Result<SiteSignIn, Failure> {
+    let mut random = Zeroizing::new([0u8; 64]);
+    getrandom::fill(random.as_mut_slice()).map_err(|_| Failure::internal("random source"))?;
+    Ok(SiteSignIn {
+        page: AppSignIn::on_a_phone(&WARD, &random).page(),
+        pending: Zeroizing::new(Base64UrlUnpadded::encode_string(random.as_slice())),
+    })
+}
+
+/// Ends the sign-in [`site_begin`] started: `returned` is the address the browser came back to. Answers the session
+/// [`current`] takes, which lasts minutes. An account without a vault is refused here, before anybody types a master
+/// password.
+pub fn site_finish(
+    http: &dyn Http,
+    returned: &str,
+    pending: &str,
+) -> Result<Zeroizing<String>, Failure> {
+    let not_ours = || Failure::caller_refused("that is not the sign-in this app started");
+    let mut random = Zeroizing::new([0u8; 64]);
+    let read = Base64UrlUnpadded::decode(pending, random.as_mut_slice()).map(<[u8]>::len);
+    if read != Ok(64) {
+        return Err(not_ours());
+    }
+    let request = AppSignIn::on_a_phone(&WARD, &random)
+        .finish(returned)
+        .map_err(|_| not_ours())?;
+    let (status, body) = Post(http)
+        .post(&request)
+        .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
+    let signed = client::read_sign_in(status, &body).map_err(account_refused)?;
+    let session = Zeroizing::new(signed.level1_session);
+    worker(&Account {
+        account_id: signed.account_id,
+        worker_origin: signed.sync_worker_url,
+        ticket: Zeroizing::new(signed.access_ticket),
+    })?;
+    if session.is_empty() {
+        return Err(answered());
+    }
+    Ok(session)
+}
+
+/// The account of a website sign-in that is still current, with a ticket of its own: the Worker takes each one once.
+pub fn current(http: &dyn Http, session: &str) -> Result<Account, Failure> {
+    let (status, body) = Post(http)
+        .post(&WARD.sign_in_again_request(session))
+        .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
+    let signed = client::read_sign_in(status, &body).map_err(|error| match error {
+        ClientError::Refused => Failure::new("signed_out", "sign in on the website again"),
+        other => account_refused(other),
+    })?;
     Ok(Account {
         account_id: signed.account_id,
         worker_origin: signed.sync_worker_url,
@@ -205,7 +279,7 @@ pub struct Enrolled {
     pub new_recovery_code: Option<Zeroizing<String>>,
 }
 
-fn worker(account: &Account) -> Result<&str, Failure> {
+pub(crate) fn worker(account: &Account) -> Result<&str, Failure> {
     let origin = account
         .worker_origin
         .as_deref()
@@ -267,7 +341,11 @@ fn prove(
         &format!("{origin}/v2/auth/prove"),
         None,
         Some(&challenge.prove_body(&keys, target)),
-    )?;
+    )
+    .map_err(|failure| match failure.detail {
+        REFUSED => Failure::new("wrong_password", "that is not your master password"),
+        _ => failure,
+    })?;
     let session = parse_session(reply.to_string().as_bytes()).map_err(|_| answered())?;
     Ok(Zeroizing::new(session.session))
 }
@@ -516,8 +594,21 @@ pub fn recover(
     let fresh_canonical = recovery::canonicalize(&fresh_code)
         .map_err(|_| Failure::internal("recovery code format"))?;
     let fresh_wrap = vault.recovery_wrap(RecoveryMethod::Code, fresh_canonical.as_bytes())?;
+    // Sealed as the newest one: another device joins what the server holds with its own and keeps the newest.
+    let root = vault.export_root_key()?;
+    let next = state
+        .recovery_wraps
+        .iter()
+        .filter_map(|served| recovery_wraps::verified(root.expose(), &account.account_id, served))
+        .max();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let next = recovery_wraps::next_number(next, now);
     let fresh_wrap_val = serde_json::to_value(&fresh_wrap)
-        .map_err(|_| Failure::internal("recovery wrap encoding"))?;
+        .ok()
+        .and_then(|wrap| recovery_wraps::stamp(root.expose(), &account.account_id, &wrap, next))
+        .ok_or(Failure::internal("recovery wrap encoding"))?;
     let mut updated_wraps: Vec<Value> = state
         .recovery_wraps
         .iter()

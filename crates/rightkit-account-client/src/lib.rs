@@ -13,12 +13,16 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+mod app_sign_in;
+mod profile;
+pub use app_sign_in::AppSignIn;
+pub use profile::{AppProfile, PRANA, WARD};
+
 /// Where the service lives; [`Request::url`] is built on it.
-pub const ACCOUNT_BASE: &str = "https://ward.orthiclabs.com/api/account/v1";
+pub const ACCOUNT_BASE: &str = WARD.account_base;
 
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
 
-const SALT_DOMAIN: &[u8] = b"ward.orthiclabs.com/l1-account-password/v1\0";
 const MEMORY_KIB: u32 = 19 * 1024;
 const ITERATIONS: u32 = 2;
 const LANES: u32 = 1;
@@ -36,15 +40,20 @@ pub fn normalize_email(email: &str) -> Option<String> {
     shaped.then_some(email)
 }
 
+/// Ward's verifier; another app's is [`AppProfile::account_pw_verifier`].
+pub fn account_pw_verifier(email: &str, password: &str) -> Option<String> {
+    verifier_for(&WARD, email, password)
+}
+
 /// 32 bytes as lower-case hex: Argon2id over the NFC password, salted by the address. `None` for an
 /// address or a password that is refused. Takes a while and 19 MiB.
-pub fn account_pw_verifier(email: &str, password: &str) -> Option<String> {
+fn verifier_for(app: &AppProfile, email: &str, password: &str) -> Option<String> {
     if password.len() > MAX_ACCOUNT_PASSWORD_BYTES {
         return None;
     }
     let email = normalize_email(email)?;
     let mut salted = Sha256::new();
-    salted.update(SALT_DOMAIN);
+    salted.update(app.account_password_salt);
     salted.update(u32::try_from(email.len()).ok()?.to_be_bytes());
     salted.update(email.as_bytes());
     let digest = salted.finalize();
@@ -121,7 +130,7 @@ pub struct SignedIn {
     pub access_ticket: String,
     pub ticket_expires_at: u64,
     /// The level-1 session token (Contracts v1.3), bound to `https://ward.orthiclabs.com`, accepted only at
-    /// `/cf/provision` and `/login/bind`. Never sent to a user's vault Worker.
+    /// `/cf/provision`, `/login/bind` and `/login/again`. Never sent to a user's vault Worker.
     #[serde(default)]
     pub level1_session: String,
     #[serde(default)]
@@ -162,32 +171,193 @@ impl std::fmt::Debug for CfProved {
     }
 }
 
-fn request(
-    path: &str,
-    email: &str,
-    password: &str,
-    code: Option<&str>,
-    totp_seed: Option<&str>,
-) -> Result<Request, ClientError> {
-    let email = normalize_email(email).ok_or(ClientError::InvalidInput)?;
-    let verifier = account_pw_verifier(&email, password).ok_or(ClientError::InvalidInput)?;
-    let mut body = json!({"email": email, "account_pw_verifier": verifier});
-    if let (Some(code), Some(map)) = (
-        code.map(str::trim).filter(|c| !c.is_empty()),
-        body.as_object_mut(),
-    ) {
-        map.insert("totp_code".to_owned(), json!(code));
+impl AppProfile {
+    /// Argon2id over the NFC password, salted by this app and the address.
+    pub fn account_pw_verifier(&self, email: &str, password: &str) -> Option<String> {
+        verifier_for(self, email, password)
     }
-    if let (Some(seed), Some(map)) = (
-        totp_seed.map(str::trim).filter(|s| !s.is_empty()),
-        body.as_object_mut(),
-    ) {
-        map.insert("totp_seed".to_owned(), json!(seed));
+
+    fn request(
+        &self,
+        path: &str,
+        email: &str,
+        password: &str,
+        code: Option<&str>,
+        totp_seed: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        let email = normalize_email(email).ok_or(ClientError::InvalidInput)?;
+        let verifier = self
+            .account_pw_verifier(&email, password)
+            .ok_or(ClientError::InvalidInput)?;
+        let mut body = json!({"email": email, "account_pw_verifier": verifier});
+        if let (Some(code), Some(map)) = (
+            code.map(str::trim).filter(|c| !c.is_empty()),
+            body.as_object_mut(),
+        ) {
+            map.insert("totp_code".to_owned(), json!(code));
+        }
+        if let (Some(seed), Some(map)) = (
+            totp_seed.map(str::trim).filter(|s| !s.is_empty()),
+            body.as_object_mut(),
+        ) {
+            map.insert("totp_seed".to_owned(), json!(seed));
+        }
+        Ok(Request {
+            url: format!("{}{path}", self.login_base),
+            body: body.to_string(),
+        })
     }
-    Ok(Request {
-        url: format!("{ACCOUNT_BASE}{path}"),
-        body: body.to_string(),
-    })
+
+    pub fn sign_up_request(
+        &self,
+        email: &str,
+        account_password: &str,
+    ) -> Result<Request, ClientError> {
+        self.sign_up_with_totp_request(email, account_password, None)
+    }
+
+    /// Sign-up with an optional Base32 authenticator seed (Contracts v1.3).
+    pub fn sign_up_with_totp_request(
+        &self,
+        email: &str,
+        account_password: &str,
+        totp_seed: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        self.request("/signup/email", email, account_password, None, totp_seed)
+    }
+
+    pub fn sign_in_request(
+        &self,
+        email: &str,
+        account_password: &str,
+        totp_code: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        self.request("/login/email", email, account_password, totp_code, None)
+    }
+
+    /// OAuth sign-in (`POST /login/oauth`).
+    pub fn login_oauth_request(
+        &self,
+        provider: &str,
+        id_token: &str,
+        nonce: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        let provider = provider.trim();
+        let id_token = id_token.trim();
+        if provider.is_empty() || id_token.is_empty() {
+            return Err(ClientError::InvalidInput);
+        }
+        let mut body = json!({"provider": provider, "id_token": id_token});
+        if let (Some(nonce), Some(map)) = (
+            nonce.map(str::trim).filter(|n| !n.is_empty()),
+            body.as_object_mut(),
+        ) {
+            map.insert("nonce".to_owned(), json!(nonce));
+        }
+        Ok(Request {
+            url: format!("{}/login/oauth", self.login_base),
+            body: body.to_string(),
+        })
+    }
+
+    fn bind_email_request(
+        &self,
+        credential_field: &str,
+        credential: &str,
+        email: &str,
+        account_password: &str,
+        totp_seed: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        let credential = credential.trim();
+        if credential.is_empty() {
+            return Err(ClientError::InvalidInput);
+        }
+        let email = normalize_email(email).ok_or(ClientError::InvalidInput)?;
+        let verifier = self
+            .account_pw_verifier(&email, account_password)
+            .ok_or(ClientError::InvalidInput)?;
+        let mut body = json!({
+            credential_field: credential,
+            "email": email,
+            "account_pw_verifier": verifier,
+        });
+        if let (Some(seed), Some(map)) = (
+            totp_seed.map(str::trim).filter(|s| !s.is_empty()),
+            body.as_object_mut(),
+        ) {
+            map.insert("totp_seed".to_owned(), json!(seed));
+        }
+        Ok(Request {
+            url: format!("{}/login/bind", self.login_base),
+            body: body.to_string(),
+        })
+    }
+
+    /// Another access ticket while the sign-in is current (`POST /login/again`). Read the answer with [`read_sign_in`]:
+    /// it carries no session, the one sent stays good until its end.
+    pub fn sign_in_again_request(&self, level1_session: &str) -> Request {
+        Request {
+            url: format!("{}/login/again", self.login_base),
+            body: json!({"level1_session": level1_session}).to_string(),
+        }
+    }
+
+    /// Replace an account's email login or authenticator using a `level1_session` token (Contracts v1.3).
+    pub fn bind_email_with_session_request(
+        &self,
+        level1_session: &str,
+        email: &str,
+        account_password: &str,
+        totp_seed: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        self.bind_email_request(
+            "level1_session",
+            level1_session,
+            email,
+            account_password,
+            totp_seed,
+        )
+    }
+
+    /// Replace an account's email login or authenticator using a Cloudflare `recovery_session` (R9, Contracts v1.4).
+    pub fn bind_email_with_recovery_request(
+        &self,
+        recovery_session: &str,
+        email: &str,
+        account_password: &str,
+        totp_seed: Option<&str>,
+    ) -> Result<Request, ClientError> {
+        self.bind_email_request(
+            "recovery_session",
+            recovery_session,
+            email,
+            account_password,
+            totp_seed,
+        )
+    }
+
+    /// Build `POST /recover/cf-prove`.
+    pub fn cf_prove_request(
+        &self,
+        oauth_code: &str,
+        code_verifier: &str,
+        redirect_uri: &str,
+    ) -> Result<Request, ClientError> {
+        let (oauth_code, code_verifier, redirect_uri) =
+            (oauth_code.trim(), code_verifier.trim(), redirect_uri.trim());
+        if oauth_code.is_empty() || code_verifier.is_empty() || redirect_uri.is_empty() {
+            return Err(ClientError::InvalidInput);
+        }
+        Ok(Request {
+            url: format!("{}/recover/cf-prove", self.account_base),
+            body: json!({
+                "oauth_code": oauth_code,
+                "code_verifier": code_verifier,
+                "redirect_uri": redirect_uri,
+            })
+            .to_string(),
+        })
+    }
 }
 
 fn answer<T: serde::de::DeserializeOwned>(status: u16, body: &[u8]) -> Result<T, ClientError> {
@@ -214,7 +384,7 @@ fn answer<T: serde::de::DeserializeOwned>(status: u16, body: &[u8]) -> Result<T,
 }
 
 pub fn sign_up_request(email: &str, account_password: &str) -> Result<Request, ClientError> {
-    sign_up_with_totp_request(email, account_password, None)
+    WARD.sign_up_request(email, account_password)
 }
 
 /// Sign-up with an optional Base32 authenticator seed (Contracts v1.3).
@@ -223,7 +393,7 @@ pub fn sign_up_with_totp_request(
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<Request, ClientError> {
-    request("/signup/email", email, account_password, None, totp_seed)
+    WARD.sign_up_with_totp_request(email, account_password, totp_seed)
 }
 
 /// The new account's id.
@@ -240,7 +410,7 @@ pub fn sign_in_request(
     account_password: &str,
     totp_code: Option<&str>,
 ) -> Result<Request, ClientError> {
-    request("/login/email", email, account_password, totp_code, None)
+    WARD.sign_in_request(email, account_password, totp_code)
 }
 
 /// OAuth sign-in (`POST /login/oauth`).
@@ -249,53 +419,7 @@ pub fn login_oauth_request(
     id_token: &str,
     nonce: Option<&str>,
 ) -> Result<Request, ClientError> {
-    let provider = provider.trim();
-    let id_token = id_token.trim();
-    if provider.is_empty() || id_token.is_empty() {
-        return Err(ClientError::InvalidInput);
-    }
-    let mut body = json!({"provider": provider, "id_token": id_token});
-    if let (Some(nonce), Some(map)) = (
-        nonce.map(str::trim).filter(|n| !n.is_empty()),
-        body.as_object_mut(),
-    ) {
-        map.insert("nonce".to_owned(), json!(nonce));
-    }
-    Ok(Request {
-        url: format!("{ACCOUNT_BASE}/login/oauth"),
-        body: body.to_string(),
-    })
-}
-
-fn bind_email_request(
-    credential_field: &str,
-    credential: &str,
-    email: &str,
-    account_password: &str,
-    totp_seed: Option<&str>,
-) -> Result<Request, ClientError> {
-    let credential = credential.trim();
-    if credential.is_empty() {
-        return Err(ClientError::InvalidInput);
-    }
-    let email = normalize_email(email).ok_or(ClientError::InvalidInput)?;
-    let verifier =
-        account_pw_verifier(&email, account_password).ok_or(ClientError::InvalidInput)?;
-    let mut body = json!({
-        credential_field: credential,
-        "email": email,
-        "account_pw_verifier": verifier,
-    });
-    if let (Some(seed), Some(map)) = (
-        totp_seed.map(str::trim).filter(|s| !s.is_empty()),
-        body.as_object_mut(),
-    ) {
-        map.insert("totp_seed".to_owned(), json!(seed));
-    }
-    Ok(Request {
-        url: format!("{ACCOUNT_BASE}/login/bind"),
-        body: body.to_string(),
-    })
+    WARD.login_oauth_request(provider, id_token, nonce)
 }
 
 /// Replace an account's email login or authenticator using a `level1_session` token (Contracts v1.3).
@@ -305,13 +429,7 @@ pub fn bind_email_with_session_request(
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<Request, ClientError> {
-    bind_email_request(
-        "level1_session",
-        level1_session,
-        email,
-        account_password,
-        totp_seed,
-    )
+    WARD.bind_email_with_session_request(level1_session, email, account_password, totp_seed)
 }
 
 /// Replace an account's email login or authenticator using a Cloudflare `recovery_session` (R9, Contracts v1.4).
@@ -321,13 +439,7 @@ pub fn bind_email_with_recovery_request(
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<Request, ClientError> {
-    bind_email_request(
-        "recovery_session",
-        recovery_session,
-        email,
-        account_password,
-        totp_seed,
-    )
+    WARD.bind_email_with_recovery_request(recovery_session, email, account_password, totp_seed)
 }
 
 /// Build `POST /recover/cf-prove`.
@@ -336,20 +448,7 @@ pub fn cf_prove_request(
     code_verifier: &str,
     redirect_uri: &str,
 ) -> Result<Request, ClientError> {
-    let (oauth_code, code_verifier, redirect_uri) =
-        (oauth_code.trim(), code_verifier.trim(), redirect_uri.trim());
-    if oauth_code.is_empty() || code_verifier.is_empty() || redirect_uri.is_empty() {
-        return Err(ClientError::InvalidInput);
-    }
-    Ok(Request {
-        url: format!("{ACCOUNT_BASE}/recover/cf-prove"),
-        body: json!({
-            "oauth_code": oauth_code,
-            "code_verifier": code_verifier,
-            "redirect_uri": redirect_uri,
-        })
-        .to_string(),
-    })
+    WARD.cf_prove_request(oauth_code, code_verifier, redirect_uri)
 }
 
 /// Parse the response of `POST /recover/cf-prove` (Contracts v1.4).

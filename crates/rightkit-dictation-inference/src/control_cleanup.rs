@@ -1,9 +1,10 @@
 //! Cleanup of a confirmed terminal control, retaining original ASR context.
 //! Call only after KWS stop/send; manual stops & spoken cancel use their own paths.
-use crate::trigger_audio_cut::CutResolverSwitches;
+use crate::trigger_audio_cut::{drop_words_from_boundary, CutResolverSwitches};
 use crate::{TimedToken, TranscriptionResult};
 use rightkit_text_polish::text_pipeline::{
-    parse_control_command, strip_fired_control_tail, ControlIntent,
+    find_command_start, parse_control_command, strip_fired_control_tail, CommandStart,
+    ControlIntent,
 };
 
 pub struct Alignment {
@@ -41,6 +42,46 @@ pub fn strip_explicit_control_tail(text: &str, intent: ControlIntent) -> Option<
             (ControlIntent::Stop, "stop") | (ControlIntent::Send, "send")
         );
     literal_match.then_some(command.clean_text)
+}
+
+/// Cut a confirmed command off a finished transcript from the spotter's wake time and the words' own times.
+/// Returns the method, and whether nothing of the command is known to be left.
+pub fn cut_confirmed_command(
+    mut full: TranscriptionResult,
+    intent: ControlIntent,
+    wake_sample: usize,
+) -> (CleanupResult, bool) {
+    let done = |transcript, method, boundary_sec, resolved| {
+        let result = CleanupResult {
+            transcript,
+            method,
+            boundary_sec,
+            score: None,
+            joint_calls: 0,
+            error: None,
+        };
+        (result, resolved)
+    };
+    if let Some(text) = strip_explicit_control_tail(&full.text, intent) {
+        replace_text(&mut full, text);
+        return done(full, "text_strip", None, true);
+    }
+    let tokens = full.tokens.iter().map(|t| (t.text.as_str(), t.start));
+    match find_command_start(tokens, intent, wake_sample as f32 / 16_000.0) {
+        CommandStart::At { start_sec, method } => {
+            match drop_words_from_boundary(&full.text, &full.tokens, start_sec) {
+                Some((text, tokens)) => done(
+                    TranscriptionResult { text, tokens },
+                    method,
+                    Some(start_sec),
+                    true,
+                ),
+                None => done(full, "text_and_times_differ", None, false),
+            }
+        }
+        CommandStart::NotTranscribed => done(full, "not_transcribed", None, true),
+        CommandStart::Unknown(why) => done(full, why, None, false),
+    }
 }
 
 // TDT word starts trail the acoustic command onset by up to two encoder frames.
@@ -82,7 +123,7 @@ fn cleaned_text(
 ) -> String {
     let boundary =
         snap_boundary_to_straddling_word(tokens, boundary, switches.straddle_tolerance_sec);
-    let trimmed = crate::trigger_audio_cut::drop_words_from_boundary(original, tokens, boundary)
+    let trimmed = drop_words_from_boundary(original, tokens, boundary)
         .map(|(text, _)| text)
         .unwrap_or_else(|| original.to_string());
     recover_rendering(original, tokens, intent, boundary).unwrap_or(trimmed)

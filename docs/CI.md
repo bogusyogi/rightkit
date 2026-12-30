@@ -359,6 +359,33 @@ the compiler errors and the failed tests.
 
 ## Publishing
 
+### New names go out first
+
+Owner's rule, 30 December 2026 (OD-52): "We are not going to wait for the crates to be ready to then start queuing the
+publish. If it is a new name, it starts getting published as soon as it comes to you in whatever shape or size or form."
+
+crates.io gives one account a new slot for a crate name every 10 minutes, and unused slots add up to a few: on
+30 December four names went out within 33 seconds after two hours without one. In a steady queue it is one per 10 minutes. A new version of a crate that is already there
+does not wait. On 30 December 46 new names held up a finished batch for most of a day.
+
+1. Whoever adds a crate sends its name and commit to the RightKit merger the same day, before the crate is finished. A split
+   sends all its new names at once.
+2. The merger puts the name in the queue at once and publishes it as `0.0.1`, one every 10 minutes, all day, next to
+   other work. It does not wait for the batch, for the crate's users, for the second machine or for a finished API.
+3. The only check is whether the name is new. "It doesn't need to be green, it doesn't need to pass tests, it doesn't need
+   to be anything." No test, no Gate pass, no review: `right-publish claim --commit SHA rightkit-NAME...`, from any pushed
+   branch. The claim holds the crate's code without its dependencies, so nothing has to be live first.
+4. The first release that others use is `0.1.0` and goes out like every update, with the usual checks on both machines.
+   Nothing depends on a `0.0.x`.
+
+Two limits, because a version can never be taken back:
+
+- Publish the crate's real code, however small or unfinished. crates.io forbids a name held with nothing behind it and may
+  remove it. The README says "early, in development".
+- No secrets, no private names, and no detail of a security fault that is not fixed yet.
+
+npm has no such limit; a new npm package goes out with its batch.
+
 After a publish, refresh the record of what the registries serve and commit it: `node scripts/refresh-registry-record.mjs`
 (`--check` reports drift without writing). It sets `registry` in `ci/published-versions.json` and its byte copy
 from npm and crates.io; the record had been edited by hand and had fallen behind (it said `@rightkit/release` 0.6.104 at 0.6.118).

@@ -78,6 +78,7 @@ if (process.platform !== "win32") {
         'const fs = require("node:fs");',
         'const net = require("node:net");',
         `const name = ${JSON.stringify(name)};`,
+        'if (process.env.CARGO_MANIFEST_DIR !== process.argv[1].replace(/[^/]*$/, "crate")) process.exit(3); // cargo gives every test its crate folder',
         'fs.appendFileSync("events.log", `start ${name}\\n`);',
         'const server = net.createServer();',
         'server.once("error", () => { fs.appendFileSync("events.log", `refused ${name}\\n`); process.exit(1); });',

@@ -6012,7 +6012,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "half",
  "hound",
@@ -6220,7 +6220,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.17"
+version = "0.9.18"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -6511,7 +6511,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.11"
+version = "0.7.13"
 dependencies = [
  "block2",
  "dirs",
@@ -6617,7 +6617,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.15"
+version = "0.4.16"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -6783,15 +6783,29 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.3"
+version = "0.6.4"
+dependencies = [
+ "libc",
+ "rightkit-app-cli",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-send-core",
+ "rightkit-wait",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "rightkit-send-core"
+version = "0.1.0"
 dependencies = [
  "libc",
  "rcgen",
- "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-credentials",
  "rightkit-fs",
- "rightkit-wait",
  "rustls",
  "serde",
  "serde_json",
@@ -6876,7 +6890,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "windows 0.62.2",
@@ -6898,7 +6912,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "block2",
  "libc",

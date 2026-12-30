@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readObjects } from "./ci/source-tree.mjs";
+import { regressionProblems } from "./ci/regressions-hold.mjs";
 import { PENDING_TEST_BACKFILL, unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
 import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules, SHARED_BEHAVIOR } from "./preflight.mjs";
 
@@ -513,4 +514,29 @@ test("G46: unit-tests-present requires a valid, frozen schema 1 regressions.json
 test("every shared-behavior file exists, so none drops out of the check unseen", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   assert.deepEqual([...SHARED_BEHAVIOR].filter((file) => !fs.existsSync(path.join(root, file))), []);
+});
+
+test("G47: a past failure that is back is refused, and an open one is listed only while it is open", () => {
+  const check = { command: ["node", "scripts/regression/check-case.mjs"] };
+  const register = { cases: [{ id: "R1", check }, { id: "R2", check }, { id: "R3" }] };
+  const problems = (failing, known = {}) =>
+    regressionProblems({ register, known, run: (id) => ({ ok: !failing.includes(id), text: `FAIL ${id}` }) }).map((p) => `${p.subject}: ${p.problem}`);
+  assert.deepEqual(problems([]), []);
+  assert.deepEqual(problems(["R2"]), ["R2: a past failure is back: FAIL R2"]);
+  assert.deepEqual(problems(["R2"], { R2: "owner" }), []);
+  assert.deepEqual(problems([], { R2: "owner" }), ["R2: R2 holds again"]);
+  assert.deepEqual(problems([], { R3: "owner" }), ["R3: R3 is listed as open but has no check in regressions.json"]);
+});
+
+test("G48: tests behind a feature that no build turns on are refused, and pass once .gate.toml names it", (t) => {
+  const crate = {
+    ...RIGHTKIT,
+    "crates/rightkit-a/Cargo.toml": '[package]\nname = "rightkit-a"\nversion = "0.1.0"\n[features]\nserver = []\n',
+    "crates/rightkit-a/src/lib.rs": "",
+    "crates/rightkit-a/tests/server.rs": '#![cfg(feature = "server")]\n#[test]\nfn answers() {}\n',
+  };
+  const refused = run("feature-tests-run", t, { ...crate, ".gate.toml": "" });
+  assert.equal(refused.length, 1);
+  assert.match(refused[0].problem, /rightkit-a: the gate never runs the tests behind server/);
+  assert.deepEqual(run("feature-tests-run", t, { ...crate, ".gate.toml": '[workspace.rightkit-a]\nfeatures = "server"\n' }), []);
 });

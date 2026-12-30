@@ -187,7 +187,35 @@ pub fn expand(items: &[SendItem]) -> Result<Vec<Entry>, Error> {
     if entries.is_empty() {
         return Err(Error::NothingToSend);
     }
+    number_repeats(&mut entries);
     Ok(entries)
+}
+
+/// Gives each later file of a name already in the selection "name (1).ext", "name (2).ext", …: a
+/// receiver refuses a file list with one name twice.
+fn number_repeats(entries: &mut [Entry]) {
+    let mut taken: std::collections::HashSet<String> =
+        entries.iter().map(|e| e.name.clone()).collect();
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        if seen.insert(entry.name.clone()) {
+            continue;
+        }
+        let leaf = entry.name.rfind('/').map_or(0, |slash| slash + 1);
+        let dot = match entry.name[leaf..].rfind('.') {
+            Some(dot) if dot > 0 => leaf + dot,
+            _ => entry.name.len(),
+        };
+        let (stem, extension) = entry.name.split_at(dot);
+        let free = (1..)
+            .map(|n| format!("{stem} ({n}){extension}"))
+            .find(|name| !taken.contains(name));
+        if let Some(name) = free {
+            taken.insert(name.clone());
+            seen.insert(name.clone());
+            entry.name = name;
+        }
+    }
 }
 
 fn push_file(entries: &mut Vec<Entry>, path: &Path, name: String, size: u64) {

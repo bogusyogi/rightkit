@@ -1,7 +1,7 @@
 // Typed messages between the UI thread and the crypto worker. This is the whole surface the UI has onto the vault:
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
-import type { RecoverySheetData, SignUpAction, SignUpReply } from "./signup.js";
-import type { BrowsePage, BrowseQuery, ImportFileReport } from "./wasm.js";
+import type { AccountSession, ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
+import type { BrowsePage, BrowseQuery, ImportFileReport, ItemForm, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
 
 /** Bounds enforced on both sides. Anything larger is refused before it is parsed. */
@@ -43,15 +43,29 @@ export interface CommandMap {
   delete_item: { params: { id: string }; result: { deleted: true } };
   /** One secret field, on a deliberate user action. The caller shows it briefly, copies it, drops it. */
   prepare_reveal: { params: { id: string; field: string }; result: { value: string } };
-  totp: { params: { id: string }; result: { code: string; validForSeconds: number } };
+  totp: { params: { id: string }; result: TotpCode };
   generate: { params: { options: PasswordOptions }; result: { value: string } };
   browse: { params: BrowseQuery; result: BrowsePage };
+  /** What is in the trash, most recently trashed first. */
+  trash: { params: Record<string, never>; result: Trash };
+  /** One action on the trash or a folder. `delete_item` stays the deletion for good. */
+  manage: { params: { action: ManageAction }; result: ManageResult };
+  /** The form of every item type, for a new item. */
+  item_forms: { params: Record<string, never>; result: readonly ItemForm[] };
+  /** The form of a stored item: names every value it holds. No value. */
+  item_form: { params: { id: string }; result: ItemForm };
+  /** `about`: the item's title and user name, which a guesser tries first. */
+  password_strength: { params: { password: string; about: readonly string[] }; result: PasswordStrength };
   /** The unsaved recovery sheet of the sign-up under way. Needs the vault open. */
   recovery_sheet: { params: Record<string, never>; result: RecoverySheetData };
+  /** Who is signed in at the account site, and has that account a vault? With one, go on with `sign_in_prove`. */
+  sign_in_session: { params: Record<string, never>; result: AccountSession };
   /** Level-1 sign-in: finds the vault's address. */
   sign_in: { params: { email: string; password: string; totp: string }; result: { syncAddress: string | null } };
-  /** Level-1 OAuth sign-in (Google / Apple): finds the vault's address. */
-  sign_in_oauth: { params: { provider: string; idToken: string; nonce?: string }; result: { syncAddress: string | null } };
+  /** "Continue with Google / Apple": where to send this tab, and the sealed record to keep. `provider` is `google` or `apple`. */
+  sign_in_provider_begin: { params: { provider: string; clientId: string; redirectUri: string }; result: ProviderRedirect };
+  /** The provider's answer (`location.search + location.hash`), checked once against the sealed record. */
+  sign_in_provider_returned: { params: { callback: string; tabKey: string; sealed: string }; result: { syncAddress: string | null } };
   /** Level-1 email/password rebind under the active level-1 session. */
   sign_in_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** Level 2: proves the master password to the vault's server, joins the vault and syncs it down. */
@@ -60,20 +74,50 @@ export interface CommandMap {
   recover_cf_consent: { params: Record<string, never>; result: { url: string; tabKey: string; sealed: string } };
   /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
   recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
+  /**
+   * What a recovery, or `forget_vault`, would take from this browser. `held` is null when there is no vault here.
+   * `otherAccount`: it is not the vault of the Cloudflare proof; null before one. `synced`: false means it exists nowhere but here. `unsent`: changes made
+   * here may not have been sent. Say it to the person and pass `replace` only on their yes.
+   */
+  recover_local: { params: Record<string, never>; result: { held: { otherAccount: boolean | null; synced: boolean; unsent: boolean } | null } };
   /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
-  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true } };
+  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true; passwordChanged: boolean; syncOwed: boolean } };
+  /** The new recovery code of a password reset, until `recovery_code_saved`: it survives a reload. */
+  recovery_code_pending: { params: Record<string, never>; result: { code: string | null } };
+  recovery_code_saved: { params: Record<string, never>; result: { saved: true } };
   /** Generate a Base32 TOTP seed and otpauth URI in Rust for account authenticator enrolment. */
   totp_enroll_prepare: { params: { email: string; issuer: string }; result: { seed: string; uri: string } };
   /** Verify a 6-digit TOTP code against a Base32 seed in Rust. */
   totp_enroll_verify: { params: { seed: string; code: string }; result: { valid: boolean } };
+  /** After the Cloudflare proof: give the vault to the person signed in at the account site. */
+  recover_bind_session: { params: Record<string, never>; result: { syncAddress: string | null } };
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */
-  recover_complete: { params: { method: "code" | "prf"; secret: string; newPassword: string }; result: { account: string; newRecoveryCode: string } };
+  /**
+   * The new master password holds in every case.
+   * `stored` false: this browser could not keep the vault; what it held is untouched, there is no new recovery code and
+   * the old one still works. Use another browser, or `forget_vault` here and sign in.
+   * `codeActive` false: the new code works only after the next sync that reaches the server. Say to keep the old one until
+   * `recovery_code_active` says yes.
+   */
+  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string; stored: boolean; codeActive: boolean } };
+  /** Has the server the vault's header as it is here, so that the newest recovery code works? Asked with the vault open. */
+  recovery_code_active: { params: Record<string, never>; result: { active: boolean } };
+  /**
+   * Remove this browser's vault, on the person's yes; `recover_local` says what is lost. The vault must be locked. Another
+   * open tab cannot write it back. The passkey record of the enrolment database is erased by the page, as for a revocation.
+   */
+  forget_vault: { params: Record<string, never>; result: { forgotten: true } };
+  /** With the vault open: create options for a recovery passkey. Refused for a vault that does not sync. */
+  recovery_passkey_begin: { params: Record<string, never>; result: RecoveryPasskeyOptions };
+  /** The new passkey's 32-byte PRF output. The buffer is zeroed on every path. */
+  recovery_passkey_finish: { params: { output: Uint8Array }; result: { enabled: true } };
+  recovery_passkey_status: { params: Record<string, never>; result: { enabled: boolean } };
   /** One step of sign-up. `checkpoint` is what the last reply asked to keep; it is read only when no setup is under way. */
   signup: { params: { action: SignUpAction; checkpoint?: string }; result: SignUpReply };
   /** Import another manager's export file. `bytes` is zeroed by the worker once read. */
-  import_file: { params: { source: string; bytes: Uint8Array }; result: ImportFileReport };
+  import_file: { params: { source: string; bytes: Uint8Array; folder?: string }; result: ImportFileReport };
   /**
    * One sync pass with the server. Refused while another runs, and after a rollback until the vault is locked and
    * unlocked. Needs the vault unlocked and a browser that is a device of the account. `serverRefused` is true only when

@@ -1,6 +1,8 @@
 //! The few Cloudflare calls the service makes itself: exchange the code, list what the account
 //! holds (recovery proof) and revoke the permission.
 
+use std::collections::BTreeSet;
+
 use data_encoding::BASE64URL_NOPAD;
 use serde_json::Value;
 use url::form_urlencoded::Serializer;
@@ -14,6 +16,8 @@ pub const CF_REVOKE_URL: &str = "https://dash.cloudflare.com/oauth2/revoke";
 pub const CF_API_BASE: &str = "https://api.cloudflare.com/client/v4";
 /// Accounts and scripts examined for one recovery proof.
 const MAX_ACCOUNTS: usize = 10;
+/// Cloudflare's name for the role of an account's owner.
+const OWNER_ROLE: &str = "Super Administrator - All Privileges";
 
 /// The permission of one consent. Lives in memory for one request.
 pub(crate) struct Grant {
@@ -83,19 +87,22 @@ pub(crate) async fn revoke<O: Outbound>(
         "the Cloudflare permission was not revoked; remove it in the Cloudflare dashboard",
     );
     let tokens = [grant.refresh_token.as_deref(), Some(&grant.access_token)];
+    // Each is tried, also when the other could not be given back.
+    let mut revoked = true;
     for token in tokens.into_iter().flatten() {
         let reply = outbound
             .send(form(
                 CF_REVOKE_URL,
                 &[("token", token), ("client_id", client_id)],
             ))
-            .await
-            .map_err(|_| failed.clone())?;
-        if reply.status != 200 {
-            return Err(failed);
-        }
+            .await;
+        revoked &= reply.is_ok_and(|r| r.status == 200);
     }
-    Ok(())
+    if revoked {
+        Ok(())
+    } else {
+        Err(failed)
+    }
 }
 
 async fn api_get<O: Outbound>(outbound: &O, grant: &Grant, path: &str) -> Result<Value> {
@@ -124,17 +131,57 @@ fn segment(raw: &str) -> Option<&str> {
     .then_some(raw)
 }
 
-/// The `workers.dev` origin of every Worker the consenting user can see.
-pub(crate) async fn worker_origins<O: Outbound>(
+/// A Worker of the consenting user, and the Cloudflare account it is in.
+pub(crate) struct OwnedWorker {
+    pub origin: String,
+    pub cloudflare_account: String,
+}
+
+/// The Cloudflare accounts this consent covers and the consenting user owns: has the role of `Super Administrator` in.
+/// Whoever is only a member of an account, with whatever other rights, does not speak for the vault in it. A membership
+/// that does not name its role counts as none.
+pub(crate) async fn owned_accounts<O: Outbound>(
     outbound: &O,
     grant: &Grant,
-) -> Result<Vec<String>> {
-    let accounts = api_get(outbound, grant, "/accounts?per_page=50").await?;
-    let mut origins = Vec::new();
-    for account in accounts.as_array().into_iter().flatten().take(MAX_ACCOUNTS) {
-        let Some(id) = account.get("id").and_then(Value::as_str).and_then(segment) else {
-            continue;
-        };
+) -> Result<BTreeSet<String>> {
+    let id_of = |account: Option<&Value>| {
+        let id = account?.get("id")?.as_str()?;
+        segment(id).map(str::to_owned)
+    };
+    let covered = api_get(outbound, grant, "/accounts?per_page=50").await?;
+    let covered: BTreeSet<String> = covered
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|account| id_of(Some(account)))
+        .collect();
+    let memberships = api_get(outbound, grant, "/memberships?status=accepted&per_page=50").await?;
+    let owns = |membership: &Value| {
+        let roles = membership.get("roles").and_then(Value::as_array);
+        membership.get("status").and_then(Value::as_str) == Some("accepted")
+            && roles
+                .into_iter()
+                .flatten()
+                .any(|role| role.as_str() == Some(OWNER_ROLE))
+    };
+    Ok(memberships
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| owns(m))
+        .filter_map(|m| id_of(m.get("account")))
+        .filter(|id| covered.contains(id))
+        .take(MAX_ACCOUNTS)
+        .collect())
+}
+
+/// Every Worker in the accounts the consenting user owns, by its `workers.dev` origin.
+pub(crate) async fn owned_workers<O: Outbound>(
+    outbound: &O,
+    grant: &Grant,
+) -> Result<Vec<OwnedWorker>> {
+    let mut owned = Vec::new();
+    for id in owned_accounts(outbound, grant).await? {
         let subdomain = api_get(
             outbound,
             grant,
@@ -151,12 +198,14 @@ pub(crate) async fn worker_origins<O: Outbound>(
         let scripts = api_get(outbound, grant, &format!("/accounts/{id}/workers/scripts")).await?;
         for script in scripts.as_array().into_iter().flatten() {
             if let Some(name) = script.get("id").and_then(Value::as_str).and_then(segment) {
-                origins
-                    .push(format!("https://{name}.{subdomain}.workers.dev").to_ascii_lowercase());
+                owned.push(OwnedWorker {
+                    origin: format!("https://{name}.{subdomain}.workers.dev").to_ascii_lowercase(),
+                    cloudflare_account: id.clone(),
+                });
             }
         }
     }
-    Ok(origins)
+    Ok(owned)
 }
 
 /// A PKCE verifier is 43 to 128 unreserved characters.
@@ -172,4 +221,50 @@ pub(crate) fn random_secret() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| Error::storage())?;
     Ok(BASE64URL_NOPAD.encode(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::HttpReply;
+
+    /// Never answers for the refresh token.
+    struct HalfDown(RefCell<Vec<String>>);
+
+    #[async_trait(?Send)]
+    impl Outbound for HalfDown {
+        async fn send(&self, call: HttpCall) -> Result<HttpReply> {
+            let body = String::from_utf8(call.body.unwrap_or_default()).unwrap_or_default();
+            let refused = body.contains("made-up-refresh");
+            self.0.borrow_mut().push(body);
+            if refused {
+                return Err(Error::upstream());
+            }
+            Ok(HttpReply {
+                status: 200,
+                body: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_token_is_given_back_even_when_the_other_could_not_be() {
+        let grant = Grant {
+            access_token: "made-up-access".to_owned(),
+            refresh_token: Some("made-up-refresh".to_owned()),
+        };
+        let cloudflare = HalfDown(RefCell::default());
+        let done = pin!(revoke(&cloudflare, "client", &grant))
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(done, Poll::Ready(Err(e)) if e.code == "revoke_failed"));
+        let sent = cloudflare.0.borrow();
+        assert!(sent.iter().any(|b| b.contains("made-up-access")));
+    }
 }

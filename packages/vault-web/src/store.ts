@@ -52,6 +52,8 @@ export const SYNC_KEYS = {
   pin: "pin",
   generation: "generation",
   origin: "syncOrigin",
+  /** "1" from the first change after a sync that sent everything, "0" after such a sync. Absent counts as "1". */
+  unsent: "unsent",
 } as const;
 
 /** What the `sync` store holds. Each field is absent until this browser has joined. */
@@ -66,6 +68,8 @@ export interface SyncRecords {
 export interface SyncResult {
   readonly persisted: Omit<PersistedVault, "queue">;
   readonly state: string;
+  /** The core's word that the server has everything that is here. */
+  readonly sent?: boolean;
 }
 
 /** One change inside a write. `put` without a key is for stores keyed by a field of the record. */
@@ -154,7 +158,9 @@ export class CiphertextStore {
       const generation = await this.generationNow();
       const current = held === this.seen?.vaultId && generation === this.seen?.generation;
       const other = this.seen !== undefined && held !== this.seen.vaultId;
-      if (delta.meta ? held !== undefined && !current : other) throw staleError();
+      // A vault this store read and that is gone was removed in another tab: writing it again would bring it back.
+      const removed = this.seen !== undefined && held === undefined;
+      if (removed || (delta.meta ? held !== undefined && !current : other)) throw staleError();
 
       // The queue as it will be once this write lands. A revision still in it keeps its row.
       const leaving = new Set(delta.dequeue);
@@ -178,6 +184,7 @@ export class CiphertextStore {
       for (const p of delta.enqueue) ops.push({ op: "put", store: "pending", value: p });
       for (const id of delta.dequeue) ops.push({ op: "delete", store: "pending", key: id });
       if (ops.length === 0) return;
+      ops.push({ op: "put", store: "sync", key: SYNC_KEYS.unsent, value: "1" });
       const written = await this.writeNext(ops);
       const vaultId = delta.meta?.vaultId ?? held;
       // A store that had missed another tab's write still has.
@@ -239,22 +246,50 @@ export class CiphertextStore {
   }
 
   /**
-   * Hold a vault sign-up made: the header record, this browser's sealed device keys and the roster pin, in one write. A
+   * Hold a vault sign-up made: the header record, this browser's sealed device keys, the roster pin and the
+   * sync address when there is one, in one write. A
    * sync pass opens from these. Refused when a vault is already held.
    */
-  beginJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
-    return this.alone(() => this.begin(meta, deviceKeys, pin));
+  beginJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, origin?: string): Promise<void> {
+    return this.alone(() => this.begin(meta, deviceKeys, pin, origin));
   }
 
-  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
+  /**
+   * What a recovery here would replace, readable while locked. `unsent` is true unless the last thing that happened was a
+   * sync that sent everything.
+   */
+  held(): Promise<{ vaultId: string; synced: boolean; unsent: boolean } | undefined> {
+    return this.serial(async () => {
+      const meta = await this.readMetaNow();
+      if (meta === undefined) return undefined;
+      return {
+        vaultId: meta.vaultId,
+        synced: (await this.backend.get("sync", SYNC_KEYS.origin)) !== undefined,
+        unsent: (await this.backend.get("sync", SYNC_KEYS.unsent)) !== "0",
+      };
+    });
+  }
+
+  /**
+   * Put a recovered vault in the place of the one held here, in one write: nothing of the old one stays, and a write that
+   * fails leaves the old one whole.
+   */
+  replaceJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, origin?: string): Promise<void> {
+    return this.alone(() => this.begin(meta, deviceKeys, pin, origin, true));
+  }
+
+  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, origin?: string, replace = false): Promise<void> {
     check(meta, isVaultMeta, "vault header");
     check(deviceKeys, isEnvelope, "device keys");
     check(pin, isSyncPin, "pin");
-    if ((await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
+    if (origin !== undefined) check(origin, isSyncText, "sync address");
+    if (!replace && (await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
     const generation = await this.writeNext([
+      ...(replace ? STORE_NAMES.map((store): StoreOp => ({ op: "clear", store })) : []),
       { op: "put", store: "meta", key: META_KEY, value: meta },
       { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
       { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
+      ...(origin === undefined ? [] : [{ op: "put", store: "sync", key: SYNC_KEYS.origin, value: origin } satisfies StoreOp]),
     ]);
     this.seen = { vaultId: meta.vaultId, generation };
   }
@@ -285,6 +320,7 @@ export class CiphertextStore {
       for (const c of vault.collections) ops.push({ op: "put", store: "collections", value: c });
       for (const r of vault.revisions) ops.push({ op: "put", store: "revisions", value: r });
       ops.push({ op: "put", store: "sync", key: SYNC_KEYS.state, value: state });
+      if (result.sent === true) ops.push({ op: "put", store: "sync", key: SYNC_KEYS.unsent, value: "0" });
       this.seen = { vaultId: vault.meta.vaultId, generation: await this.writeNext(ops) };
       return result;
     });
@@ -296,7 +332,10 @@ export class CiphertextStore {
 
   /** Remove every record, in one write. For sign-out on a shared computer. */
   wipe(): Promise<void> {
-    return this.alone(() => this.clearNow());
+    return this.alone(async () => {
+      await this.clearNow();
+      this.seen = undefined;
+    });
   }
 
   /** Stored collections, read and checked. Used by the vault's own readers and by tests. */

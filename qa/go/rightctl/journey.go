@@ -308,9 +308,9 @@ func (s *Session) ScrollRows(rows string, want int, total func() int, box func()
 // FocusByTab presses Tab until the keyboard focus is on a match, as a keyboard user would.
 func (s *Session) FocusByTab(selector string) {
 	s.t.Helper()
-	focused := strings.ReplaceAll(selector, ",", ":focus,") + ":focus"
 	for range 200 {
-		if s.Count(focused) > 0 {
+		// Not `:focus`, which matches nothing in a hidden window.
+		if slices.ContainsFunc(s.Dom(selector), func(m Match) bool { return m.State.Focused }) {
 			return
 		}
 		s.Key("tab")

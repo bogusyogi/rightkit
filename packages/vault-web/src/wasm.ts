@@ -27,7 +27,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 8;
+export const WASM_ABI_VERSION = 12;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -62,10 +62,18 @@ export interface VaultCoreHandle {
   collections(): string;
   importRevision(bytes: Uint8Array, nowSeconds: number): string;
   exportRevision(itemId: string, revisionId: string): Uint8Array;
-  importFile?(source: string, bytes: Uint8Array, nowSeconds: number): string;
+  importFile?(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number): string;
   browse?(queryJson: string): string;
+  trash?(nowSeconds: number): string;
+  itemForm?(itemId: string): string;
+  manage?(actionJson: string, nowSeconds: number): string;
   openSyncAddress(sealed: string): string;
   changePasswordLocal?(currentPassword: string, newPassword: string): string;
+  recoveryPasskeyBegin?(sealedAddress: string | undefined): string;
+  recoveryPasskeyFinish?(output: Uint8Array, nowSeconds: number): string;
+  recoveryPasskeyStatus?(): boolean;
+  unshownRecoveryCode?(): string | undefined;
+  recoveryCodeShown?(): string;
   heapBytes(): number;
   free(): void;
 }
@@ -101,6 +109,8 @@ export interface WasmBindings {
   abi_version(): number;
   kdf_capacity_kib(): number;
   generate_password(optionsJson: string): string;
+  item_forms?(): string;
+  password_strength?(password: string, about: string[]): string;
   VaultCore: VaultCoreStatic;
   VaultSync: VaultSyncStatic;
   SignUpMachine?: SignUpMachineStatic;
@@ -120,6 +130,15 @@ export interface SyncReport {
   readonly roster: string | null;
   readonly state: string;
   readonly persisted: Omit<PersistedVault, "queue">;
+  /** The server has everything that is here. */
+  readonly sent: boolean;
+  /** The server has the vault's header as it is here: a new recovery code works from then on. */
+  readonly headerSent: boolean;
+  /** The core has more to do: store this answer, then run the same step again. */
+  readonly more?: boolean;
+  readonly passwordChanged?: boolean;
+  /** The password changed and the server has not yet been given everything. */
+  readonly syncOwed?: boolean;
 }
 
 /** One vault's sync with the server. Opened on first use after unlock; dispose it with the vault. */
@@ -167,7 +186,7 @@ export interface VaultCoreAdapter {
   get(itemId: string): ItemSummary;
   /** One secret field of one item. The only call that returns a secret value; the core refuses the names it uses itself. */
   reveal(itemId: string, field: string): string;
-  totp(itemId: string, nowSeconds: number): { code: string; validForSeconds: number };
+  totp(itemId: string, nowSeconds: number): TotpCode;
   save(draft: ItemDraft & { readonly keepSecrets?: readonly string[] }, nowSeconds: number): SaveResult;
   remove(itemId: string, nowSeconds: number): RemoveResult;
   collections(): { id: string; name: string; items: number }[];
@@ -177,8 +196,12 @@ export interface VaultCoreAdapter {
   recoverySheet(machine: SignUpMachineHandle): Promise<RecoverySheetData>;
   /** The vault screen's list. Counting and matching are the core's. */
   browse(query: BrowseQuery): BrowsePage;
+  trash(nowSeconds: number): Trash;
+  itemForm(itemId: string): ItemForm;
+  /** `delta` is absent when nothing changed. */
+  manage(action: ManageAction, nowSeconds: number): ManageResult & { delta?: PersistDelta };
   /** Import another manager's export. `delta` is written in one transaction. */
-  importFile(source: string, bytes: Uint8Array, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
+  importFile(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
   /** This vault's sync for this browser: its device keys, roster pin and saved state. `origin` is `https://host`. */
   openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, sealedAddress: string): SyncAdapter;
   /** The sealed address sign-up's first sync goes to, to store before the sync is opened. */
@@ -186,14 +209,118 @@ export interface VaultCoreAdapter {
   /** The address behind a stored sealed one, to show it. */
   openSyncAddress(sealed: string): string;
   changePasswordLocal(currentPassword: string, newPassword: string): PersistDelta;
+  /** WebAuthn create options for a recovery passkey. The core refuses a vault that does not sync. */
+  recoveryPasskeyBegin(sealedAddress: string | undefined): RecoveryPasskeyOptions;
+  recoveryPasskeyFinish(output: Uint8Array, nowSeconds: number): PersistDelta;
+  recoveryPasskeyEnabled(): boolean;
+  /** A password reset's new recovery code the person has not confirmed seeing. */
+  unshownRecoveryCode(): string | undefined;
+  recoveryCodeShown(): PersistDelta;
   heapBytes(): number;
   dispose(): void;
+}
+
+/** What the core asks the page to create a recovery passkey with. */
+export interface RecoveryPasskeyOptions {
+  readonly rpName: string;
+  readonly userId: string;
+  readonly userName: string;
+  readonly challenge: string;
+  readonly prfSalt: string;
+}
+
+/** An item's current one-time code. `period`: how long each code lasts, in seconds. */
+export interface TotpCode {
+  readonly code: string;
+  readonly validForSeconds: number;
+  readonly period: number;
+}
+
+export interface TrashRow {
+  readonly id: string;
+  readonly kind: ItemKind;
+  readonly title: string;
+  readonly username: string | null;
+  readonly origin: string | null;
+  /** Unix seconds. */
+  readonly trashedAt: number;
+  /** Whole days until it is deleted for good, rounded up. */
+  readonly daysLeft: number;
+}
+
+export interface Trash {
+  /** How long an item stays before it is deleted for good. */
+  readonly retentionDays: number;
+  readonly rows: readonly TrashRow[];
+}
+
+export type ManageAction =
+  | { readonly do: "trash" | "restore"; readonly id: string }
+  | { readonly do: "empty_trash" }
+  /** The worker asks this itself. */
+  | { readonly do: "purge_due"; readonly server: boolean }
+  | { readonly do: "add_folder"; readonly name: string }
+  | { readonly do: "move"; readonly id: string; readonly folder: string };
+
+export interface ManageResult {
+  /** The items the action changed or deleted. */
+  readonly items: readonly string[];
+  /** The folder an `add_folder` made. */
+  readonly folder: string | null;
+  /** Items an `empty_trash` left, because two devices changed them at once. */
+  readonly kept: number;
+}
+
+export type FieldInput =
+  | "text" | "multiline" | "date" | "month" | "url" | "email" | "phone" | "number" | "country" | "reference"
+  | "secret" | "card_number" | "card_expiry" | "pin" | "one_time_seed";
+
+export interface FormField {
+  /** The key of the value: in the draft's `secrets` when `secret`, in `fields` otherwise. */
+  readonly name: string;
+  /** The owner's own label; null for a field of the vault, which the app words. */
+  readonly label: string | null;
+  readonly input: FieldInput;
+  readonly secret: boolean;
+  readonly required: boolean;
+  /** What a Generate control makes; absent where there is none. */
+  readonly generate?: "password" | "pin" | "username";
+}
+
+/** Which fields an item type has, in the order an editor shows them. */
+export interface ItemForm {
+  readonly template: string;
+  readonly kind: ItemKind;
+  readonly username: boolean;
+  readonly websites: boolean;
+  readonly addresses: boolean;
+  readonly custom_fields: boolean;
+  readonly editable: boolean;
+  readonly fields: readonly FormField[];
+}
+
+export type WeakReason =
+  | "too_short" | "few_character_classes" | "common_password" | "keyboard_pattern" | "sequence" | "repetition"
+  | "low_variety" | "contains_account_name";
+
+export interface PasswordStrength {
+  /** 0 to 4. */
+  readonly score: number;
+  /** Check-up would report it. */
+  readonly weak: boolean;
+  readonly reasons: readonly WeakReason[];
+  /** Whether the vault would take it as a master password. */
+  readonly master: boolean;
 }
 
 export interface BrowseQuery {
   readonly text?: string;
   readonly kind?: ItemKind;
   readonly collection?: string;
+  /** How many matches to pass over. */
+  readonly offset?: number;
+  /** Rows at most: 200 without one, and never more. */
+  readonly limit?: number;
 }
 
 export interface BrowseRow {
@@ -208,6 +335,8 @@ export interface BrowseRow {
 
 export interface BrowsePage {
   readonly total: number;
+  /** Items in the trash. They are in none of the other numbers. */
+  readonly trashed: number;
   /** `kind: null` is the list without a type filter. */
   readonly tabs: readonly { readonly kind: ItemKind | null; readonly count: number }[];
   readonly folders: readonly { readonly id: string; readonly name: string; readonly count: number }[];
@@ -230,6 +359,8 @@ export interface VaultWasm {
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
   openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
+  itemForms(): Promise<readonly ItemForm[]>;
+  passwordStrength(password: string, about: readonly string[]): Promise<PasswordStrength>;
   startSignUp(clientId: string, redirectUri: string, workerHashesJson: string, checkpoint: string | undefined): Promise<SignUpMachineHandle>;
   signInMachine(): Promise<SignInMachineHandle>;
   signInStatic?(): Promise<SignInMachineStatic>;
@@ -316,7 +447,19 @@ function syncReport(raw: unknown): SyncReport {
   const state = raw["state"];
   const roster = raw["roster"];
   if (!isRecord(status) || typeof state !== "string" || (roster !== null && typeof roster !== "string")) throw unreadable();
-  return { status, roster, state, persisted: decodePersisted(raw["persisted"]) };
+  const flag = <K extends string>(name: string, key: K): { [P in K]?: boolean } =>
+    typeof raw[name] === "boolean" ? ({ [key]: raw[name] } as { [P in K]?: boolean }) : {};
+  return {
+    status,
+    roster,
+    state,
+    persisted: decodePersisted(raw["persisted"]),
+    sent: raw["sent"] === true,
+    headerSent: raw["header_sent"] === true,
+    ...flag("more", "more"),
+    ...flag("password_changed", "passwordChanged"),
+    ...flag("sync_owed", "syncOwed"),
+  };
 }
 
 function wrapSync(handle: VaultSyncHandle, core: VaultCoreHandle): SyncAdapter {
@@ -349,7 +492,7 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
     list: () => guard(core, () => parse<ItemSummary[]>(core.list())),
     get: (id) => guard(core, () => parse<ItemSummary>(core.get(id))),
     reveal: (id, field) => guard(core, () => core.reveal(id, field)),
-    totp: (id, now) => guard(core, () => parse<{ code: string; validForSeconds: number }>(core.totp(id, now))),
+    totp: (id, now) => guard(core, () => parse<TotpCode>(core.totp(id, now))),
     save: (draft, now) => guard(core, () => {
       const raw = parse<{ item: ItemSummary }>(core.save(encodeForCore(draft), now));
       return { item: raw.item, delta: delta(raw) };
@@ -367,11 +510,25 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
       }
       return parse<BrowsePage>(core.browse(JSON.stringify(query)));
     }),
-    importFile: (source, bytes, now) => guard(core, () => {
+    itemForm: (id) => guard(core, () => {
+      if (typeof core.itemForm !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
+      return parse<ItemForm>(core.itemForm(id));
+    }),
+    trash: (now) => guard(core, () => {
+      if (typeof core.trash !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
+      return parse<Trash>(core.trash(now));
+    }),
+    manage: (action, now) => guard(core, () => {
+      if (typeof core.manage !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
+      const raw = parse<ManageResult & { delta: unknown }>(core.manage(JSON.stringify(action), now));
+      const { items, folder, kept } = raw;
+      return { items, folder, kept, ...(raw.delta === null ? {} : { delta: delta(raw) }) };
+    }),
+    importFile: (source, bytes, folder, now) => guard(core, () => {
       if (typeof core.importFile !== "function") {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
-      const raw = parse<ImportFileReport>(core.importFile(source, bytes, now));
+      const raw = parse<ImportFileReport>(core.importFile(source, bytes, folder, now));
       const { saved, skipped, failed, rejected } = raw;
       return { report: { saved, skipped, failed, rejected }, delta: delta(raw) };
     }),
@@ -384,6 +541,31 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
       return wholeDelta(parse<unknown>(core.changePasswordLocal(currentPassword, newPassword)));
+    }),
+    recoveryPasskeyBegin: (address) => guard(core, () => {
+      if (typeof core.recoveryPasskeyBegin !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return parse<RecoveryPasskeyOptions>(core.recoveryPasskeyBegin(address));
+    }),
+    recoveryPasskeyFinish: (output, now) => guard(core, () => {
+      if (typeof core.recoveryPasskeyFinish !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return wholeDelta(parse<unknown>(core.recoveryPasskeyFinish(output, now)));
+    }),
+    recoveryPasskeyEnabled: () => guard(core, () => {
+      if (typeof core.recoveryPasskeyStatus !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return core.recoveryPasskeyStatus();
+    }),
+    unshownRecoveryCode: () => guard(core, () => core.unshownRecoveryCode?.()),
+    recoveryCodeShown: () => guard(core, () => {
+      if (typeof core.recoveryCodeShown !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return wholeDelta(parse<unknown>(core.recoveryCodeShown()));
     }),
     heapBytes: () => core.heapBytes(),
     dispose: () => core.free(),
@@ -463,6 +645,24 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
       const wasm = await bindings();
       try {
         return wasm.generate_password(JSON.stringify(options));
+      } catch (error) {
+        return coded(error);
+      }
+    },
+    async itemForms() {
+      const wasm = await bindings();
+      if (wasm.item_forms === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      try {
+        return parse<ItemForm[]>(wasm.item_forms());
+      } catch (error) {
+        return coded(error);
+      }
+    },
+    async passwordStrength(password, about) {
+      const wasm = await bindings();
+      if (wasm.password_strength === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      try {
+        return parse<PasswordStrength>(wasm.password_strength(password, [...about]));
       } catch (error) {
         return coded(error);
       }
