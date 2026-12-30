@@ -3,7 +3,7 @@
 ## 0.7.0
 
 - `/login/again`: another access ticket for a sign-in that is still current, so a mistyped master password does not send the person back to the website.
-- Fixed: the session cookie is read by the browser's own rules. A `Cookie` header with anything but ASCII is no credential.
+- Fixed: the name of the session cookie is compared by the browser's own rules.
 
 ## 0.6.0
 

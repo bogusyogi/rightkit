@@ -82,10 +82,7 @@ impl<O: Outbound> SellRightSessions<O> {
 /// The one session cookie of a `Cookie` header. Two different values are no credential: a cookie
 /// planted by another host of the same domain must not choose who is signed in.
 fn session_cookie<'h>(header: &'h str, cookie: &str) -> Option<&'h str> {
-    // The browser's own rules for the name hold only for the bytes it knows: nothing else may pass for them.
-    if !header.is_ascii() {
-        return None;
-    }
+    // Only what the browser itself leaves out of a name: with any other sign in it, it is another cookie.
     let blank = [' ', '\t'];
     let mut found = None;
     for part in header.split(';') {

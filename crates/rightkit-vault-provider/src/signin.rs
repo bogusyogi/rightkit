@@ -44,7 +44,7 @@ pub struct Login<'a> {
     pub totp: Option<&'a str>,
 }
 
-/// What [`call`] says of a 401 or a 403.
+/// What [`call`] says of a 401.
 const REFUSED: &str = "the server refused";
 
 fn call(
@@ -66,7 +66,11 @@ fn call(
         401 if value.get("error").and_then(Value::as_str) == Some("totp_required") => Err(
             Failure::new("totp_required", "enter the authenticator code"),
         ),
-        401 | 403 => Err(Failure::new("caller_refused", REFUSED)),
+        401 => Err(Failure::new("caller_refused", REFUSED)),
+        403 => Err(Failure::new(
+            "caller_refused",
+            "the server does not allow this",
+        )),
         429 => Err(Failure::new("caller_refused", "too many tries; wait")),
         _ => Err(Failure::new(
             "unreachable",

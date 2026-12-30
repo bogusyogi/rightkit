@@ -727,10 +727,22 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let account = self
             .bound_account(&ticket, |account| session_origin(self.config.app, account))
             .await?;
-        let (_, mut reply) = self.signed_in(&account, now_ms)?;
-        if let Some(map) = reply.as_object_mut() {
-            map.remove("level1_session");
-            map.remove("session_expires_at");
+        // The new ticket ends with the session.
+        let left = ticket.expires_at.saturating_sub(seconds(now_ms));
+        let (access_ticket, expires_at) = self.ticket(
+            self.config.app.access_ticket_domain,
+            &account.account_id,
+            account.sync_worker_url.as_deref().unwrap_or(""),
+            left.min(TICKET_MAX_LIFETIME_S),
+            now_ms,
+        )?;
+        let mut reply = json!({
+            "account_id": account.account_id,
+            "access_ticket": access_ticket,
+            "ticket_expires_at": expires_at,
+        });
+        if let (Some(url), Some(map)) = (&account.sync_worker_url, reply.as_object_mut()) {
+            map.insert("sync_worker_url".to_owned(), json!(url));
         }
         Ok((200, reply))
     }

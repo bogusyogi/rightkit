@@ -1653,8 +1653,39 @@ fn a_current_sign_in_gives_another_ticket_and_nothing_longer() -> Outcome {
     // The ticket itself is no session, and a session ends when it says.
     let ticket = json!({"level1_session": string(&first, "access_ticket")?});
     assert_eq!(harness.post("/login/again", &ticket).0, 401);
-    harness.now.set(harness.now.get() + 601_000);
+    // A ticket given late ends with the session.
+    harness.now.set(harness.now.get() + 590_000);
+    let (_, late) = harness.post("/login/again", &session);
+    assert_eq!(
+        late.get("ticket_expires_at"),
+        first.get("session_expires_at")
+    );
+    harness.now.set(harness.now.get() + 11_000);
     assert_eq!(harness.post("/login/again", &session).0, 401);
+    Ok(())
+}
+
+#[test]
+fn a_changed_sign_in_ends_the_sessions_before_it() -> Outcome {
+    let harness = Harness::new();
+    let email = |address: &str, password: &str| -> core::result::Result<Value, String> {
+        let verifier = account_pw_verifier(address, password).ok_or("verifier")?;
+        Ok(json!({"email": address, "account_pw_verifier": verifier}))
+    };
+    let first = email("a@example.com", "made up one")?;
+    harness.post("/signup/email", &first);
+    let (_, old) = harness.post("/login/email", &first);
+    let (_, other) = harness.post("/login/email", &first);
+    let old = json!({"level1_session": string(&old, "level1_session")?});
+    assert_eq!(harness.post("/login/again", &old).0, 200);
+    let mut changed = email("a@example.com", "made up two")?;
+    set(
+        &mut changed,
+        "level1_session",
+        json!(string(&other, "level1_session")?),
+    );
+    assert_eq!(harness.post("/login/bind", &changed).0, 200);
+    assert_eq!(harness.post("/login/again", &old).0, 401);
     Ok(())
 }
 
@@ -1673,6 +1704,8 @@ fn a_cookie_name_with_anything_added_is_another_cookie() -> Outcome {
         }
     }
     assert_eq!(harness.session("other=1; \tsr_cust=tok1 ").0, 200);
+    // Another site's cookie may hold anything; it signs nobody out.
+    assert_eq!(harness.session("x=\u{e9}\u{fffd}; sr_cust=tok1").0, 200);
     Ok(())
 }
 
