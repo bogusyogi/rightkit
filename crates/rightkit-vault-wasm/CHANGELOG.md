@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Fixed: leaving Cloudflare without approving no longer ends on a screen with no way on; Connect is offered again.
 - Breaking (`ABI_VERSION = 10`): sign-in and sign-up from the session of the account site (`sessionRequest`, `sessionAnswer`, `session`), and `bindSessionRequest` after the Cloudflare proof. Requests say with `withSession` whether the site's cookie goes along.
 - `use_app` (`useApp` in the browser) makes the core serve Prana; Ward where not called.
 

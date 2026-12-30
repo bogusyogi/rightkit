@@ -355,3 +355,43 @@ fn a_checkpoint_from_before_the_session_path_still_opens() -> Result<()> {
     );
     Ok(())
 }
+
+/// Back from Cloudflare without an answer: Connect is offered again. With one, the set-up goes on.
+#[test]
+fn a_tab_that_left_for_cloudflare_is_never_stuck() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    let (state, tab_key, sealed) = away(&mut s)?;
+    let kept = s.checkpoint()?.ok_or_else(CoreError::internal)?;
+
+    let mut back = SignUp::resume(config(), &kept)?;
+    assert_eq!(back.view().stage, Stage::Connect);
+    back.connect()?;
+    assert_eq!(back.view().stage, Stage::SignInAgain);
+
+    let mut answered = SignUp::resume(config(), &kept)?;
+    let query = format!("?code=good&state={state}");
+    assert!(matches!(
+        answered.returned(&query, &tab_key, &sealed, 1)?,
+        Effect::Provision(_)
+    ));
+    assert_eq!(answered.view().stage, Stage::Provisioning);
+    Ok(())
+}
+
+#[test]
+fn putting_off_an_upgrade_keeps_the_vaults_home() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    let (state, tab_key, sealed) = away(&mut s)?;
+    s.returned(&format!("?code=good&state={state}"), &tab_key, &sealed, 1)?;
+    s.provision_answer(
+        200,
+        r#"{"sync_worker_url":"https://w.example.workers.dev"}"#,
+    )?;
+    s.first_sync_done()?;
+    s.upgrade_worker()?;
+    s.later()?;
+    assert_eq!(s.view().stage, Stage::Done);
+    assert!(!s.view().local_only);
+    assert!(s.sync_origin().is_some());
+    Ok(())
+}
