@@ -123,7 +123,9 @@ function run(cmd, args, { cwd, env, log }) {
 export async function loop({ crates, root, target, out, cargo = "cargo", lanes = Math.max(2, Math.floor(os.cpus().length / 2)) }) {
   fs.mkdirSync(out, { recursive: true });
   fs.mkdirSync(target, { recursive: true });
-  const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_TERM_COLOR: "never" };
+  const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_TERM_COLOR: "never",
+    // Rust's own linker: faster than Microsoft's, and it leaves no helper running.
+    ...(process.platform === "win32" ? { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: "rust-lld.exe" } : {}) };
   const metadata = JSON.parse(execFileSync(cargo, ["metadata", "--no-deps", "--format-version", "1"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }));
   const missing = crates.filter((crate) => !metadata.packages.some((p) => p.name === crate));
   if (missing.length > 0) throw new Error(`not packages of this commit: ${missing.join(", ")}`);
