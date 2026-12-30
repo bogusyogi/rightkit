@@ -5,20 +5,20 @@
 
 use std::future::Future;
 use std::io::{Read as _, Write as _};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use axum::body::{to_bytes, Body};
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use data_encoding::HEXLOWER;
 use rightkit_account_client::AppProfile;
-use rightkit_cloudflare_setup::WorkerBundle;
+use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle};
 use rightkit_db::rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
 use rightkit_db::{DbOptions, DurabilityProfile};
 use rightkit_http::netpolicy::AddressPolicy;
@@ -45,6 +45,7 @@ const MAX_CONCURRENT: usize = 64;
 const PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
 const TICKET_KEY_FILE: &str = "ticket.key";
 const DATABASE_FILE: &str = "accounts.sqlite";
+const APP_FILE: &str = "app";
 
 fn storage<E>(_: E) -> Error {
     Error::storage()
@@ -80,7 +81,7 @@ pub struct ServerConfig {
     /// The packaged vault Worker with its `manifest.json`.
     pub bundle_dir: PathBuf,
     /// The header the site's web server puts the caller's address in, replacing what the caller sent.
-    pub client_ip_header: Option<HeaderName>,
+    pub client_ip_header: HeaderName,
     pub app: &'static AppProfile,
     pub web_origin: String,
     pub cf_client_id: String,
@@ -148,13 +149,10 @@ impl ServerConfig {
                 .map_err(|_| ConfigError("LISTEN", "must be an address and a port"))?,
             data_dir: need("DATA_DIR")?.into(),
             bundle_dir: need("BUNDLE_DIR")?.into(),
-            client_ip_header: value("CLIENT_IP_HEADER")
-                .map(|name| {
-                    name.to_ascii_lowercase()
-                        .parse()
-                        .map_err(|_| ConfigError("CLIENT_IP_HEADER", "is not a header name"))
-                })
-                .transpose()?,
+            client_ip_header: need("CLIENT_IP_HEADER")?
+                .to_ascii_lowercase()
+                .parse()
+                .map_err(|_| ConfigError("CLIENT_IP_HEADER", "is not a header name"))?,
             app: AppProfile::by_id(&need("APP_PROFILE")?)
                 .ok_or(ConfigError("APP_PROFILE", "is not a known app"))?,
             web_origin: origin("WEB_ORIGIN")?,
@@ -215,13 +213,22 @@ impl SqliteAccountStore {
         Ok(Self(Arc::new(Mutex::new(connection))))
     }
 
-    fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
-        self.0.lock().map_err(storage)
+    /// Usable after a panic elsewhere: every write here is one statement, whole or not at all.
+    fn connection(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_empty(&self) -> Result<bool> {
+        self.connection()
+            .query_row("SELECT NOT EXISTS (SELECT 1 FROM accounts)", [], |row| {
+                row.get(0)
+            })
+            .map_err(storage)
     }
 
     /// Did the statement write a row?
     fn wrote(&self, statement: &str, values: &[&dyn ToSql]) -> Result<bool> {
-        self.connection()?
+        self.connection()
             .query_row(statement, values, |_| Ok(()))
             .optional()
             .map(|row| row.is_some())
@@ -229,16 +236,16 @@ impl SqliteAccountStore {
     }
 
     fn blocked(&self, statement: &str, values: &[&dyn ToSql]) -> Result<Option<i64>> {
-        self.connection()?
+        self.connection()
             .query_row(statement, values, |row| row.get("blocked_until"))
             .optional()
             .map_err(storage)
     }
 
     fn select(&self, column: &str, value: &str) -> Result<Vec<Account>> {
-        let connection = self.connection()?;
+        let connection = self.connection();
         let mut statement = connection
-            .prepare_cached(&sql::select_by(column))
+            .prepare(&sql::select_by(column))
             .map_err(storage)?;
         let rows = statement
             .query_map(params![value], account_of)
@@ -249,7 +256,7 @@ impl SqliteAccountStore {
 
     /// Drop expired one-use ids and idle attempt counters.
     pub fn prune(&self, now_ms: i64) -> Result<()> {
-        let connection = self.connection()?;
+        let connection = self.connection();
         connection
             .execute(sql::PRUNE_ONCE, params![now_ms])
             .map_err(storage)?;
@@ -417,7 +424,16 @@ impl FolderBundle {
             }
             contents.push(std::fs::read(self.0.join(path)).map_err(missing)?);
         }
-        Ok(manifest.bundle(contents))
+        let bundle = manifest.bundle(contents);
+        // Also checked at the start, so that a damaged file does not wait for the first set-up.
+        if bundle
+            .parts
+            .iter()
+            .any(|p| sha256_hex(&p.content) != p.sha256)
+        {
+            return Err(Error::storage());
+        }
+        Ok(bundle)
     }
 }
 
@@ -428,36 +444,69 @@ impl BundleSource for FolderBundle {
     }
 }
 
-/// The key tickets are signed with: made at the first start, and never replaced.
-fn ticket_seed(data_dir: &Path) -> std::io::Result<[u8; 32]> {
-    let path = data_dir.join(TICKET_KEY_FILE);
+/// Write a file whole, or not at all, where none is. A crash part-way leaves no half of one.
+fn write_new(dir: &Path, name: &str, content: &[u8]) -> std::io::Result<()> {
+    let draft = dir.join(format!("{name}.new"));
+    match std::fs::remove_file(&draft) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    match options.open(&path) {
-        Ok(mut file) => {
-            let mut seed = [0u8; 32];
-            getrandom::fill(&mut seed).map_err(std::io::Error::other)?;
-            file.write_all(HEXLOWER.encode(&seed).as_bytes())?;
-            file.sync_all()?;
-            Ok(seed)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+    let mut file = options.open(&draft)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    // Unlike a rename, a link never takes the place of a file that is there.
+    let linked = std::fs::hard_link(&draft, dir.join(name));
+    std::fs::remove_file(&draft)?;
+    linked?;
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+fn read_small(path: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::File::open(path) {
+        Ok(file) => {
             let mut text = String::new();
-            std::fs::File::open(&path)?
-                .take(128)
-                .read_to_string(&mut text)?;
-            HEXLOWER
-                .decode(text.trim().as_bytes())
-                .ok()
-                .and_then(|bytes| bytes.try_into().ok())
-                .ok_or_else(|| {
-                    std::io::Error::other("the ticket key file does not hold a key; restore it")
-                })
+            file.take(128).read_to_string(&mut text)?;
+            Ok(Some(text))
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// A folder belongs to one app for good: another app's accounts and key are no use to it.
+fn one_app(data_dir: &Path, app: &AppProfile) -> std::io::Result<()> {
+    match read_small(&data_dir.join(APP_FILE))? {
+        Some(held) if held.trim() == app.id => Ok(()),
+        Some(_) => Err(std::io::Error::other("DATA_DIR belongs to another app")),
+        None => write_new(data_dir, APP_FILE, app.id.as_bytes()),
+    }
+}
+
+/// The key tickets are signed with: made when there is no account yet, and never replaced. A new key would lock every
+/// vault out, so a key that is missing beside accounts stops the start.
+fn ticket_seed(data_dir: &Path, no_accounts: bool) -> std::io::Result<[u8; 32]> {
+    if let Some(text) = read_small(&data_dir.join(TICKET_KEY_FILE))? {
+        return HEXLOWER
+            .decode(text.trim().as_bytes())
+            .ok()
+            .and_then(|bytes| bytes.try_into().ok())
+            .ok_or_else(|| std::io::Error::other("ticket.key does not hold a key; restore it"));
+    }
+    if !no_accounts {
+        return Err(std::io::Error::other(
+            "ticket.key is missing beside existing accounts; restore it from the backup",
+        ));
+    }
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(std::io::Error::other)?;
+    write_new(data_dir, TICKET_KEY_FILE, HEXLOWER.encode(&seed).as_bytes())?;
+    Ok(seed)
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {
@@ -555,10 +604,11 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// All `Cookie` headers as one: an HTTP/2 proxy may split them, and a planted second one must be seen.
 fn cookies(headers: &HeaderMap) -> Option<String> {
-    let all: Vec<&str> = headers
+    let all: Vec<_> = headers
         .get_all("cookie")
         .iter()
-        .filter_map(|v| v.to_str().ok())
+        // Another site's cookie may hold any byte; it must not hide the session.
+        .map(|v| String::from_utf8_lossy(v.as_bytes()))
         .collect();
     (!all.is_empty()).then(|| all.join("; "))
 }
@@ -578,7 +628,10 @@ fn response(web_origin: &str, answer: AccountResponse) -> Response {
     *response.status_mut() =
         StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let headers = response.headers_mut();
-    headers.insert("content-type", HeaderValue::from_static("application/json"));
+    headers.insert(
+        "content-type",
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
     headers.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
@@ -596,17 +649,15 @@ fn response(web_origin: &str, answer: AccountResponse) -> Response {
 
 async fn handle<O: Outbound + Clone + Send + Sync + 'static>(
     State(host): State<Arc<Host<O>>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     request: Request<Body>,
 ) -> Response {
     let web_origin = host.config.web_origin.clone();
-    let answer = work(host, peer, request).await;
+    let answer = work(host, request).await;
     response(&web_origin, answer)
 }
 
 async fn work<O: Outbound + Clone + Send + Sync + 'static>(
     host: Arc<Host<O>>,
-    peer: SocketAddr,
     request: Request<Body>,
 ) -> AccountResponse {
     let (parts, body) = request.into_parts();
@@ -639,13 +690,11 @@ async fn work<O: Outbound + Clone + Send + Sync + 'static>(
         Ok(Err(_)) => return refusal(413, "body_too_large", "request body too large"),
         Err(_) => return refusal(408, "body_timeout", "the request did not arrive"),
     };
-    let client_ip = match &host.config.client_ip_header {
-        // The web server sets it. Without it the request did not come through that server.
-        Some(name) => match header(&parts.headers, name.as_str()) {
-            Some(ip) if ip.trim().parse::<std::net::IpAddr>().is_ok() => ip.trim().to_owned(),
-            _ => return refusal(400, "bad_request", "the request is not valid"),
-        },
-        None => peer.ip().to_string(),
+    // The web server sets it, once. Without it the request did not come through that server.
+    let mut given = parts.headers.get_all(&host.config.client_ip_header).iter();
+    let client_ip = match (given.next().and_then(|v| v.to_str().ok()), given.next()) {
+        (Some(ip), None) if ip.trim().parse::<IpAddr>().is_ok() => ip.trim().to_owned(),
+        _ => return refusal(400, "bad_request", "the request is not valid"),
     };
     let incoming = Incoming {
         method: if parts.method == Method::POST {
@@ -697,9 +746,10 @@ pub async fn serve_over<O: Outbound + Clone + Send + Sync + 'static>(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<Running> {
     private_dir(&config.data_dir)?;
-    let seed = ticket_seed(&config.data_dir)?;
-    let store = SqliteAccountStore::open(&config.data_dir.join(DATABASE_FILE))
-        .map_err(|_| std::io::Error::other("the account database does not open"))?;
+    one_app(&config.data_dir, config.app)?;
+    let closed = |_| std::io::Error::other("the account database does not open");
+    let store = SqliteAccountStore::open(&config.data_dir.join(DATABASE_FILE)).map_err(closed)?;
+    let seed = ticket_seed(&config.data_dir, store.is_empty().map_err(closed)?)?;
     let bundle = FolderBundle(Arc::from(config.bundle_dir.as_path()));
     bundle
         .read()
@@ -729,12 +779,9 @@ pub async fn serve_over<O: Outbound + Clone + Send + Sync + 'static>(
     });
     let routes = Router::new().fallback(handle::<O>).with_state(host);
     let server = tokio::spawn(async move {
-        let done = axum::serve(
-            listener,
-            routes.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(stop)
-        .await;
+        let done = axum::serve(listener, routes)
+            .with_graceful_shutdown(stop)
+            .await;
         prune.abort();
         done
     });

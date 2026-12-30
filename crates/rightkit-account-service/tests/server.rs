@@ -155,7 +155,7 @@ async fn a_shop_customer_signs_in_and_is_the_same_after_a_restart() -> Outcome {
     let mut keys = Vec::new();
     for _ in 0..2 {
         let (running, stop) = start(&folder, shop.clone()).await?;
-        let cookie = ("cookie", "other=private; sr_cust=tok1");
+        let cookie = ("cookie", "other=priv\u{e9}; sr_cust=tok1");
         let answer = send(&running, SESSION, &[JSON, IP, WEB, cookie], "{}").await?;
         assert_eq!(answer.status, 200, "{}", answer.body);
         assert!(answer
@@ -232,6 +232,13 @@ async fn what_does_not_come_from_the_site_is_refused() -> Outcome {
         (
             SESSION,
             vec![JSON, WEB, signed_in],
+            "{}",
+            400,
+            Some("bad_request"),
+        ),
+        (
+            SESSION,
+            vec![JSON, IP, ("x-real-ip", "198.51.100.9"), WEB, signed_in],
             "{}",
             400,
             Some("bad_request"),
@@ -400,6 +407,7 @@ fn wrong_settings_stop_the_start_and_never_show_a_value() -> Outcome {
             "IDENTITY_ORIGIN",
         ),
         ("IDENTITY_COOKIE", Some("other"), "IDENTITY_ORIGIN"),
+        ("CLIENT_IP_HEADER", None, "CLIENT_IP_HEADER"),
         ("LISTEN", Some("everywhere"), "LISTEN"),
         ("CF_CLIENT_ID", Some(" "), "CF_CLIENT_ID"),
     ] {
@@ -409,31 +417,35 @@ fn wrong_settings_stop_the_start_and_never_show_a_value() -> Outcome {
     Ok(())
 }
 
-/// A caller cannot make the service reach into the machine it runs on.
+/// A caller cannot make the service reach into the machine it runs on: nothing even connects.
 #[tokio::test(flavor = "multi_thread")]
 async fn outgoing_calls_reach_the_public_web_only() -> Outcome {
-    let call = |url: &str| HttpCall {
-        method: "GET",
-        url: url.to_owned(),
-        headers: Vec::new(),
-        body: None,
-    };
+    let inside = std::net::TcpListener::bind("127.0.0.1:0")?;
+    inside.set_nonblocking(true)?;
+    let port = inside.local_addr()?.port();
+    let calls = [
+        format!("https://127.0.0.1:{port}/"),
+        format!("https://localhost:{port}/"),
+        format!("http://127.0.0.1:{port}/"),
+        "http://example.com/".to_owned(),
+    ];
     let refused = tokio::task::spawn_blocking(move || {
         let outbound = NativeOutbound::new(Some("https://prana.example.com"));
-        [
-            "http://example.com/",
-            "https://127.0.0.1:1/",
-            "https://169.254.169.254/",
-            "https://10.0.0.1/",
-        ]
-        .map(|url| {
+        calls.map(|url| {
+            let call = HttpCall {
+                method: "GET",
+                url,
+                headers: Vec::new(),
+                body: None,
+            };
             tokio::runtime::Handle::current()
-                .block_on(outbound.send(call(url)))
+                .block_on(outbound.send(call))
                 .is_err()
         })
     })
     .await?;
     assert_eq!(refused, [true; 4]);
+    assert!(inside.accept().is_err(), "something connected");
     Ok(())
 }
 
@@ -445,5 +457,47 @@ async fn a_damaged_key_file_stops_the_start_and_is_not_replaced() -> Outcome {
     std::fs::write(key, "not a key")?;
     assert!(start(&folder, Shop::default()).await.is_err());
     assert_eq!(std::fs::read_to_string(key)?, "not a key");
+    Ok(())
+}
+
+/// A new key would lock every vault out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_missing_beside_accounts_stops_the_start() -> Outcome {
+    let folder = Folder::new()?;
+    let (running, stop) = start(&folder, Shop::default()).await?;
+    let cookie = ("cookie", "sr_cust=tok1");
+    let answer = send(&running, SESSION, &[JSON, IP, WEB, cookie], "{}").await?;
+    assert_eq!(answer.status, 200);
+    let _ = stop.send(());
+    running.stopped().await?;
+    let key = folder.0.join("data/ticket.key");
+    let kept = std::fs::read(&key)?;
+    std::fs::remove_file(&key)?;
+    assert!(start(&folder, Shop::default()).await.is_err());
+    assert!(!key.exists());
+    std::fs::write(&key, kept)?;
+    let (running, stop) = start(&folder, Shop::default()).await?;
+    let _ = stop.send(());
+    running.stopped().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_folder_serves_one_app_and_a_whole_bundle() -> Outcome {
+    let folder = Folder::new()?;
+    let (running, stop) = start(&folder, Shop::default()).await?;
+    let _ = stop.send(());
+    running.stopped().await?;
+    let ward = ServerConfig::from_lookup(|name| match name {
+        "APP_PROFILE" => Some("ward".to_owned()),
+        _ => folder.setting(name),
+    })?;
+    assert!(serve_over(ward, Shop::default(), async {}).await.is_err());
+    std::fs::write(folder.0.join("bundle/index.js"), "changed")?;
+    assert!(start(&folder, Shop::default()).await.is_err());
+    let manifest = folder.0.join("bundle/manifest.json");
+    let outside = std::fs::read_to_string(&manifest)?.replace("index.js", "../data/ticket.key");
+    std::fs::write(&manifest, outside)?;
+    assert!(start(&folder, Shop::default()).await.is_err());
     Ok(())
 }
