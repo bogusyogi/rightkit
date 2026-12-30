@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 381 (56 with fingerprints, 325 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -250,6 +250,7 @@ Capabilities: 381 (56 with fingerprints, 325 declaration-only). Internal owners 
 | motion-takes | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.2 (crates.io) |
 | mpv-playback | `rightkit-mpv` | none | declaration-only | 0 | rightkit-mpv: published 0.3.0 (crates.io) |
 | nearby-sharing | `rightkit-send` | none | declaration-only | 0 | rightkit-send: published 0.6.3 (crates.io) |
+| nearby-sharing-core | `rightkit-send-core` | none | declaration-only | 0 | rightkit-send-core: none recorded |
 | notch-app-settings | `rightkit-notch-settings` | none | declaration-only | 0 | rightkit-notch-settings: published 0.2.0 (crates.io) |
 | notch-ui | `rightkit-notch-ui` | none | declaration-only | 0 | rightkit-notch-ui: published 0.2.7 (crates.io) |
 | notifications | `rightkit-notifications` | none | declaration-only | 0 | rightkit-notifications: published 0.1.5 (crates.io) |
