@@ -173,9 +173,13 @@ async fn a_shop_customer_signs_in_and_is_the_same_after_a_restart() -> Outcome {
         let _ = stop.send(());
         running.stopped().await?;
     }
-    assert!(accounts[0].is_some());
-    assert_eq!(accounts[0], accounts[1]);
-    assert_eq!(keys[0], keys[1]);
+    let ([Some(account), Some(account_again)], [key, key_again]) =
+        (accounts.as_slice(), keys.as_slice())
+    else {
+        return Err("no account id".into());
+    };
+    assert_eq!(account, account_again);
+    assert!(key == key_again, "the ticket key was made again");
     let seen = shop.0.lock().map_err(|_| "poisoned")?.clone();
     assert_eq!(seen, ["sr_cust=tok1", "sr_cust=tok1"]);
     #[cfg(unix)]
