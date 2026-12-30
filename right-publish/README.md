@@ -23,8 +23,10 @@ right-publish swift digest --commit SHA
 
 ## RightKitSwift
 
-A Swift release is one tag on GitHub, and it cannot be taken back. Start it with `gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=SHA`; it is a dry run unless you add `-f dry_run=false`.
+A Swift release is one tag on GitHub, and it cannot be taken back. Make it on the Mac, in a clean checkout at the commit: `right-publish swift publish --commit SHA`; with `--check` it does everything but the tag. It runs every guard, the builds and tests of the workflow, and every guard again.
 
-- The workflow runs `right-publish swift verify`, builds and tests the package, then runs `right-publish swift tag` in a second job that needs the `release` environment. Neither command runs anywhere else.
-- Both check everything: the workflow, `main` and the commit; a clean checkout of this repository; `VERSION`; a dated changelog heading; that the two `Package.swift` files match; that the tag is free; and the reviewer's approval.
+GitHub can do the same: `gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=SHA`, a dry run unless you add `-f dry_run=false`. It needs a free Mac at GitHub.
+
+- The workflow runs `right-publish swift verify`, builds and tests the package, then runs `right-publish swift tag` in a second job that needs the `release` environment. Those two commands run nowhere else.
+- All of them check: `main` and the commit; a clean checkout of this repository; `VERSION`; a dated changelog heading; that the two `Package.swift` files match; that the tag is free; and the reviewer's approval.
 - The approval is an entry in `ci/approved-artifacts.json`. Its `sha256` is what `right-publish swift digest` prints for the reviewed commit.

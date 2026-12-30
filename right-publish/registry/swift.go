@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// A Swift release is one tag on GitHub, permanent for every app that resolves it: no yank, no overwrite, no reuse. So only the
-// workflow publish-swift.yml makes one, from main, with the approval of the "release" environment, after each guard here held twice.
+// A Swift release is one tag on GitHub, permanent for every app that resolves it: no yank, no overwrite, no reuse. So each guard here
+// must hold twice, around the builds and tests: on a Mac with "publish", or in the workflow publish-swift.yml with "verify" and "tag".
 const (
 	swiftRepository = "bogusyogi/rightkit"
 	swiftWorkflow   = swiftRepository + "/.github/workflows/publish-swift.yml@refs/heads/main"
@@ -25,7 +25,19 @@ const (
 	approvals       = "ci/approved-artifacts.json"
 )
 
-const SwiftUsage = "right-publish swift verify | tag | digest --commit SHA    only publish-swift.yml verifies and tags"
+const SwiftUsage = `right-publish swift publish --commit SHA [--check]    on a Mac: every guard, the builds and tests, the guards again, the tag
+right-publish swift digest --commit SHA
+right-publish swift verify | tag    only for publish-swift.yml`
+
+// swiftSteps are the builds and tests of publish-swift.yml, in its order.
+var swiftSteps = []string{
+	"swift build",
+	"swift build -c release",
+	"swift test",
+	"node scripts/mesh-ffi-header.mjs",
+	"xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO",
+	"xcodebuild build -scheme RightKitSwift-Package -destination generic/platform=watchOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO",
+}
 
 var (
 	plainVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -48,6 +60,9 @@ func (p *Publisher) Swift(args []string) error {
 			fmt.Println(sum)
 		}
 		return err
+	}
+	if check := len(args) == 4 && args[3] == "--check"; (len(args) == 3 || check) && args[0] == "publish" && args[1] == "--commit" {
+		return p.publishSwift(args[2], check)
 	}
 	if len(args) != 1 || args[0] != "verify" && args[0] != "tag" {
 		return errors.New("\n" + SwiftUsage)
@@ -75,17 +90,63 @@ func (p *Publisher) verifySwift(env func(string) string) (*swiftRelease, error) 
 	if err != nil {
 		return nil, err
 	}
+	return r, p.guardSwift(r)
+}
+
+// guardSwift holds every guard that does not depend on who asks.
+func (p *Publisher) guardSwift(r *swiftRelease) (err error) {
 	if err := p.swiftCheckout(r); err != nil {
-		return nil, err
+		return err
 	}
 	if r.digest, err = p.swiftDigest(r.commit); err != nil {
-		return nil, err
+		return err
 	}
 	if r.date, err = p.swiftDate(r.version); err != nil {
-		return nil, err
+		return err
 	}
 	r.review, err = p.swiftReview(r)
-	return r, err
+	return err
+}
+
+// publishSwift is the whole release on a Mac, as crates and npm packages go out from one. The version is the commit's own, and the
+// push signs in as this machine's git does.
+func (p *Publisher) publishSwift(commit string, check bool) error {
+	if p.System != "darwin" {
+		return errors.New("a Swift release is built and tested on a Mac")
+	}
+	if !fullCommit.MatchString(commit) {
+		return errors.New("the commit must be 40 lowercase hex digits")
+	}
+	version, err := p.swiftGit(nil, "show", commit+":"+swiftFolder+"/VERSION")
+	if err != nil {
+		return err
+	}
+	r := &swiftRelease{version: strings.TrimSpace(version), commit: commit, dryRun: check}
+	if !plainVersion.MatchString(r.version) {
+		return fmt.Errorf("the version must be plain X.Y.Z, not %q", r.version)
+	}
+	if err := p.guardSwift(r); err != nil {
+		return err
+	}
+	for _, step := range swiftSteps {
+		p.Log(step)
+		words := strings.Fields(step)
+		if _, err := p.Run(Command{Name: words[0], Args: words[1:], Dir: p.Repo, Env: withoutSecrets(), Limit: time.Hour}); err != nil {
+			return fmt.Errorf("%s: %w", step, err)
+		}
+	}
+	if err := p.guardSwift(r); err != nil {
+		return fmt.Errorf("after the builds and tests: %w", err)
+	}
+	if check {
+		p.Log(fmt.Sprintf("%s %s at %s (tree %s) is ready; nothing was tagged", swiftName, r.version, r.commit, r.digest))
+		return nil
+	}
+	if err := p.tagSwift(r, ""); err != nil {
+		return err
+	}
+	p.Log(fmt.Sprintf("tagged %s at %s on https://github.com/%s, tree %s, review %s", r.version, r.commit, swiftRepository, r.digest, r.review))
+	return nil
 }
 
 // askedSwift reads the request, and holds the run to this repository's own workflow, started from main at that commit.
@@ -114,13 +175,16 @@ func askedSwift(env func(string) string) (*swiftRelease, error) {
 	return r, nil
 }
 
-// swiftGit runs git without the job's token or any git setting from the environment. Only extra can carry a credential.
-func (p *Publisher) swiftGit(extra []string, args ...string) (string, error) {
-	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+func withoutSecrets() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return secretName.MatchString(name)
 	})
-	out, err := p.Run(Command{Name: "git", Args: args, Dir: p.Repo, Env: append(append(env, "GIT_TERMINAL_PROMPT=0"), extra...), Limit: 5 * time.Minute})
+}
+
+// swiftGit runs git without the job's token or any git setting from the environment. Only extra can carry a credential.
+func (p *Publisher) swiftGit(extra []string, args ...string) (string, error) {
+	out, err := p.Run(Command{Name: "git", Args: args, Dir: p.Repo, Env: append(append(withoutSecrets(), "GIT_TERMINAL_PROMPT=0"), extra...), Limit: 5 * time.Minute})
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
@@ -270,13 +334,17 @@ func pushCredential(token string) []string {
 		"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))}
 }
 
-// tagSwift makes the tag, pushes exactly it without force, and reads it back from origin.
+// tagSwift makes the tag, pushes exactly it without force, and reads it back from origin. Without a token git signs in as it always does.
 func (p *Publisher) tagSwift(r *swiftRelease, token string) error {
 	tag := "refs/tags/" + r.version
 	if _, err := p.swiftGit(nil, "tag", r.version, r.commit); err != nil {
 		return err
 	}
-	if _, err := p.swiftGit(pushCredential(token), "push", "origin", tag+":"+tag); err != nil {
+	var signIn []string
+	if token != "" {
+		signIn = pushCredential(token)
+	}
+	if _, err := p.swiftGit(signIn, "push", "origin", tag+":"+tag); err != nil {
 		_, undo := p.swiftGit(nil, "tag", "-d", r.version)
 		return errors.Join(fmt.Errorf("tag %s was not pushed: %w", r.version, err), undo)
 	}
