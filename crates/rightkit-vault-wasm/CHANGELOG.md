@@ -2,6 +2,8 @@
 
 ## 0.5.0
 
+- Breaking (`ABI_VERSION = 9`): `PrfEnrollmentMachine`, `providerBegin`, `providerReturned`, `recoveryPasskeyBegin`, `recoveryPasskeyFinish`, `unshownRecoveryCode`, `recoveryCodeShown`. `changePassword` runs in steps and answers `more` until the last.
+- Recovery wraps carry a rising number and the newest is published, whichever browser syncs.
 - Sign-up and sign-in are `rightkit-account-service`'s client (verifier in hex). `/cf/provision` sends `public_key`, `salt` and `kdf` beside `owner_claim: {entry}`.
 
 - Breaking: vault format 3 (no Secret Key). The browser stores the whole sealed file in its header record; every write

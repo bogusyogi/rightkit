@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- The page's visibility is part of what the core is asked before a fill; `scripts/attack-pages.mjs` holds the test pages.
 - Every rule is Rust compiled to WebAssembly (`rightkit-vault-extension-wasm`); TypeScript loads it, passes messages and draws. **Breaking:**
   - An extension's `extension_pages` CSP needs `'wasm-unsafe-eval'` in `script-src`, and `buildExtension` vendors `pkg/core.js` and `pkg/core_bg.wasm`.
   - The rule functions that answer at once need `await loadCore()` first; `startBackground`, `startPopup`, `createPopupVault`, `webCryptoSigner` and `HostClient` load it themselves.

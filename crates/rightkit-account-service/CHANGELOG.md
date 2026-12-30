@@ -2,5 +2,6 @@
 
 ## 0.1.0
 
+- Sign-in limits count per network (IPv6 by /64) and a successful sign-in does not clear them.
 - Contracts 1.1: `client` feature with `account_pw_verifier`; hex only; `/cf/provision` takes `public_key`, `salt`, `kdf`; `/login/bind`; the Worker host runs the set-up with `apply_over`.
 - First version: email, Google and Apple sign-in; access and recovery tickets; Cloudflare provisioning seam and ownership proof.
