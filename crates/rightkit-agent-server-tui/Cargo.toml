@@ -16,7 +16,7 @@ name = "rightkit_agent_server_tui"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-agent-server-contract = { version = "0.1.0", path = "../rightkit-agent-server-contract" }
+rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-server-contract" }
 rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
