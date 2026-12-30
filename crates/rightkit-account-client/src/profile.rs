@@ -75,7 +75,7 @@ pub const WARD: AppProfile = AppProfile {
     passkey_rp_id: "ward.orthiclabs.com",
     login_base: "https://ward.orthiclabs.com/api/account/v1",
     login_store: None,
-    sign_in_address: "https://ward.orthiclabs.com/sign-in",
+    sign_in_address: "https://ward.orthiclabs.com/login",
     app_return: "https://ward.orthiclabs.com/signed-in/app",
     account_password_salt: b"ward.orthiclabs.com/l1-account-password/v1\0",
     password_check_domain: "ward-l1-password-check/v1",

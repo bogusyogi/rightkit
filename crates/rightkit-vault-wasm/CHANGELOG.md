@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- Fixed: the recovery sheet names the sign-in page as it is, `/login`, and the company as Orthic Labs.
+
 ## 0.8.1
 
 - Fixed: a refused Cloudflare set-up or recovery proof said "already has a vault" or "did not answer" for refusals of another kind. Each named refusal has its own sentence now; one that leaves a permission in Cloudflare says to remove it.
