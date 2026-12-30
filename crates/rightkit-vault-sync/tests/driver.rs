@@ -19,6 +19,11 @@ use rightkit_vault_sync::{
 };
 use serde_json::{json, Value};
 
+#[path = "driver_cases/forgot.rs"]
+mod forgotten_password;
+
+#[path = "driver_cases/locks.rs"]
+mod locked_window;
 /// Password changes with an unknown outcome, and removing a device without the password.
 #[path = "driver_cases/password.rs"]
 mod password_change;

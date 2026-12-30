@@ -1,7 +1,5 @@
 //! The driver tests' vault devices and their server in memory, which can turn hostile. Nothing leaves the process:
 //! the credential store, the server and the vaults are synthetic and live in a temporary folder.
-// Each test program uses a part of this.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

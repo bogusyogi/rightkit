@@ -1,9 +1,7 @@
 //! A master password reset elsewhere, taken into the vault that still has the forgotten one (`vault.sync.take_header`).
 //! The reset is stood in for by a second device that changes the password and publishes the header.
 
-mod driver_support;
-
-use driver_support::*;
+use super::driver_support::*;
 
 use serde_json::{json, Value};
 

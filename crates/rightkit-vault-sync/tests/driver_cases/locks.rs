@@ -1,8 +1,6 @@
-//! The driver with the window locked and an extension open. A program of its own: each of these waits on sync.
+//! The driver with the window locked and an extension open.
 
-mod driver_support;
-
-use driver_support::*;
+use super::driver_support::*;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +22,7 @@ fn a_locked_window_is_refused_every_command_while_the_extension_is_open() -> R {
         "vault.travel.status",
     ];
     for method in SYNC_METHODS {
-        // Made for a locked window (`driver_forgot.rs`).
+        // Made for a locked window (`forgot.rs`).
         if *method == "vault.sync.take_header" {
             continue;
         }
