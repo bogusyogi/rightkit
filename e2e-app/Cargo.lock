@@ -6692,7 +6692,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "blake3",
  "cairo-rs",
