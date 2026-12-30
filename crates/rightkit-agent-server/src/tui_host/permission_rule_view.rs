@@ -644,6 +644,42 @@ pub trait TurnHost: Send + Sync + 'static {
         Err("settings are unavailable for this host".into())
     }
 
+    /// Every model of every provider that is ready: provider, model, on. What `model list --all`
+    /// prints.
+    async fn model_rows(&self) -> Vec<(String, String, bool)> {
+        Vec::new()
+    }
+
+    /// Keep a model as the default, and use it now.
+    async fn keep_default_model(&self, _provider: &str, _model: &str) -> Result<String, String> {
+        Err("settings are unavailable for this host".into())
+    }
+
+    /// The rows of `/config` above the look of the terminal: text and what Enter does.
+    async fn settings_rows(&self) -> Vec<(String, crate::tui_projects::PickAction)> {
+        Vec::new()
+    }
+
+    /// Write one key of the settings file (or take it out) and apply it to this chat.
+    async fn apply_setting(&self, _key: &str, _value: Option<&str>) -> Result<String, String> {
+        Err("settings are unavailable for this host".into())
+    }
+
+    /// Turn one model off or on again, as `model disable` / `enable` do.
+    async fn switch_model(&self, _provider: &str, _model: &str, _off: bool) -> Result<(), String> {
+        Err("settings are unavailable for this host".into())
+    }
+
+    /// The end of the newest log file, or why there is none.
+    fn log_tail(&self) -> String {
+        "no log in this host".to_string()
+    }
+
+    /// Write a server of one's own into the settings file, as `provider add` does.
+    async fn add_server(&self, _address: &str, _model: &str) -> Result<String, String> {
+        Err("settings are unavailable for this host".into())
+    }
+
     /// D6: the footer chip for the active chat's goal, if one is open.
     fn goal_chip(&self) -> Option<String> {
         None
@@ -757,6 +793,8 @@ pub enum PickerRequest {
     Home,
     /// D5: the `/config` settings screen.
     Config,
+    /// The one screen a start with no provider opens.
+    FirstRun,
 }
 
 /// `/trust` command helper. It targets the active workspace and reports the
@@ -1606,6 +1644,13 @@ pub(super) struct SessionState {
     pub(super) resumed_from_suspend: bool,
     /// In-flight typed projections (reasoning, exec/tool cells).
     pub(super) live_cells: Vec<LiveCell>,
+    /// When the open reasoning block began, so its row can say how long it took.
+    reasoning_started: Option<Instant>,
+    /// What the running turn has done, for the row that closes it: calls seen, shell commands
+    /// among them and the files its edits named.
+    turn_calls: std::collections::HashSet<String>,
+    turn_commands: std::collections::HashSet<String>,
+    turn_files: std::collections::HashSet<String>,
     /// `call_id` → index into `live_cells` for routing tool updates; the
     /// cells worker's `ExecCell` deliberately exposes no id-membership
     /// probe, so the host tracks the association itself.

@@ -176,6 +176,10 @@ impl SessionState {
             clear_screen_requested: false,
             resumed_from_suspend: false,
             live_cells: Vec::new(),
+            reasoning_started: None,
+            turn_calls: Default::default(),
+            turn_commands: Default::default(),
+            turn_files: Default::default(),
             exec_started: std::collections::HashMap::new(),
             exec_output_streamed: std::collections::HashSet::new(),
             model_picker: None,
@@ -423,7 +427,11 @@ impl SessionState {
                 }
             }
             if !text.trim().is_empty() {
-                let cell = ReasoningCell::new(text, false);
+                let took = self
+                    .reasoning_started
+                    .take()
+                    .map(|started| started.elapsed());
+                let cell = ReasoningCell::new(text, false).took(took);
                 self.expandable = Some(cell.transcript_lines(self.width_hint, &self.theme));
                 self.expandable_serial = None;
                 transcript.push_cell(Box::new(cell), &self.theme);
@@ -686,6 +694,32 @@ impl SessionState {
         transcript.append_stream(text);
     }
 
+    /// `✓ 5 steps · 1 file · 2 commands · 1m 12s`, or None for a turn that used no tool.
+    fn take_turn_summary(&mut self) -> Option<String> {
+        let calls = std::mem::take(&mut self.turn_calls).len();
+        let commands = std::mem::take(&mut self.turn_commands).len();
+        let files = std::mem::take(&mut self.turn_files).len();
+        if calls == 0 {
+            return None;
+        }
+        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let mut parts = vec![plural(calls, "step")];
+        if files > 0 {
+            parts.push(plural(files, "file"));
+        }
+        if commands > 0 {
+            parts.push(plural(commands, "command"));
+        }
+        if let Some(secs) = self.working_started.map(|at| at.elapsed().as_secs()) {
+            parts.push(if secs < 60 {
+                format!("{secs}s")
+            } else {
+                format!("{}m {:02}s", secs / 60, secs % 60)
+            });
+        }
+        Some(format!("\u{2713} {}", parts.join(" \u{b7} ")))
+    }
+
     pub(super) fn record(&mut self, transcript: &mut Transcript, event: DaemonEvent) {
         // Anything but another delta ends the pacing: queued answer text goes first, so order holds.
         if !matches!(event, DaemonEvent::AssistantDelta { .. }) && self.pacer.pending() {
@@ -792,8 +826,29 @@ impl SessionState {
                         .poll_ci(&std::env::current_dir().unwrap_or_default(), false);
                 }
             }
-            DaemonEvent::ToolStarted { call_id, name, .. } if self.working_started.is_some() => {
+            DaemonEvent::ToolStarted {
+                call_id,
+                name,
+                args_preview,
+            } if self.working_started.is_some() => {
                 self.panes.tool_started(call_id, name);
+                self.turn_calls.insert(call_id.clone());
+                if matches!(previewed_tool(name), Some(PreviewedTool::Shell)) {
+                    self.turn_commands.insert(call_id.clone());
+                }
+                if let Some(
+                    PreviewedTool::Write { path_key }
+                    | PreviewedTool::Edit { path_key }
+                    | PreviewedTool::MultiEdit { path_key },
+                ) = previewed_tool(name)
+                {
+                    if let Some(path) = serde_json::from_str::<serde_json::Value>(args_preview)
+                        .ok()
+                        .and_then(|args| args.get(path_key)?.as_str().map(str::to_string))
+                    {
+                        self.turn_files.insert(path);
+                    }
+                }
             }
             DaemonEvent::ToolUpdated {
                 call_id, status, ..
@@ -1066,13 +1121,17 @@ impl SessionState {
                     text,
                     settled: false,
                 }) => text.push_str(token),
-                _ => self.push_live_cell(
-                    LiveCell::Reasoning {
-                        text: token.clone(),
-                        settled: false,
-                    },
-                    Vec::new(),
-                ),
+                _ => {
+                    // A replayed block arrives outside a turn: its duration is not known.
+                    self.reasoning_started = self.working_started.map(|_| Instant::now());
+                    self.push_live_cell(
+                        LiveCell::Reasoning {
+                            text: token.clone(),
+                            settled: false,
+                        },
+                        Vec::new(),
+                    )
+                }
             },
             DaemonEvent::ReasoningSettled => self.settle_reasoning(transcript),
             DaemonEvent::ToolStarted {

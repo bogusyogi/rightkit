@@ -25,7 +25,7 @@ pub struct ScreenProvider {
 /// Exactly the providers `/providers` and `/model` show, in screen order.
 /// minimax / opencode / custom are intentionally absent: their code and
 /// stored keys stay, they are just not offered.
-pub const SCREEN_PROVIDERS: [ScreenProvider; 6] = [
+pub const SCREEN_PROVIDERS: [ScreenProvider; 7] = [
     ScreenProvider {
         id: "openai",
         display: "OpenAI (ChatGPT sign-in)",
@@ -56,6 +56,11 @@ pub const SCREEN_PROVIDERS: [ScreenProvider; 6] = [
         display: "OpenRouter (API key)",
         kind: ProviderKind::ApiKey,
     },
+    ScreenProvider {
+        id: "anthropic",
+        display: "Anthropic (API key)",
+        kind: ProviderKind::ApiKey,
+    },
 ];
 
 pub fn screen_provider(id: &str) -> Option<&'static ScreenProvider> {
@@ -72,11 +77,14 @@ pub fn screen_route_choices() -> Vec<RouteChoice> {
         .iter()
         .filter(|provider| provider.kind != ProviderKind::VendorCli)
         .filter_map(|provider| {
-            let catalog = rightkit_llm::agent_providers::find_provider(provider.id)?;
+            let base_url = match rightkit_llm::agent_providers::find_provider(provider.id) {
+                Some(catalog) => catalog.base_url,
+                None => super::unlisted_provider_base_url(provider.id)?,
+            };
             Some(RouteChoice {
-                provider: catalog.id.to_string(),
+                provider: provider.id.to_string(),
                 model: String::new(),
-                base_url: catalog.base_url.to_string(),
+                base_url: base_url.to_string(),
                 display_name: provider.display.to_string(),
                 native_subscription: provider.kind == ProviderKind::OAuth,
             })
@@ -250,6 +258,17 @@ pub fn store_key(provider_id: &str, key: &str) -> Result<(), String> {
     rightkit_llm::agent_providers::host_credentials::store_provider_key(provider_id, key.trim())
 }
 
+/// Where `store_key` just put the key, said truthfully.
+fn saved_where() -> String {
+    if rightkit_llm::agent_providers::host_credentials::host().has_store() {
+        return "Key saved to the OS keychain.".to_string();
+    }
+    let file = rightkit_agent_config::state_root()
+        .map(|root| root.join(".env").display().to_string())
+        .unwrap_or_else(|| ".env in the state folder".to_string());
+    format!("Key saved in plain text, readable by you only (this machine has no keychain): {file}")
+}
+
 pub fn remove_key(provider_id: &str) -> Result<(), String> {
     rightkit_llm::agent_providers::host_credentials::remove_provider_key(provider_id)
 }
@@ -265,10 +284,12 @@ pub struct ProbeRequest {
 }
 
 pub fn test_request(provider_id: &str) -> Result<ProbeRequest, String> {
-    let catalog = rightkit_llm::agent_providers::find_provider(provider_id)
-        .filter(|p| !p.base_url.is_empty())
-        .ok_or_else(|| format!("{provider_id} has no API endpoint to test"))?;
-    let base = catalog.base_url.trim_end_matches('/');
+    let base = rightkit_llm::agent_providers::find_provider(provider_id)
+        .map(|p| p.base_url)
+        .filter(|url| !url.is_empty())
+        .or_else(|| super::unlisted_provider_base_url(provider_id))
+        .ok_or_else(|| format!("{provider_id} has no API endpoint to test"))?
+        .trim_end_matches('/');
     // OpenRouter's /models is public (it would pass with no key), so use
     // its authenticated key-info route; the others list models with auth.
     let path = if provider_id == "openrouter" {
@@ -332,13 +353,18 @@ pub async fn perform_action(
     let screen = screen_provider(provider_id)
         .ok_or_else(|| format!("{provider_id} is not available on this screen"))?;
     match (screen.kind, action) {
+        (_, ProviderAction::ToggleProvider) => {
+            let off = !super::provider_is_off(&super::load_current_merged_config(), provider_id);
+            super::set_provider_off(provider_id, off)?;
+            Ok(format!("{provider_id} is {}.", if off { "off" } else { "on" }))
+        }
         (ProviderKind::ApiKey, ProviderAction::AddKey | ProviderAction::ReplaceKey) => {
             let key = secret
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
                 .ok_or_else(|| "No key entered; nothing saved.".to_string())?;
             store_key(provider_id, key)?;
-            Ok("Key saved to the OS keychain.".to_string())
+            Ok(saved_where())
         }
         (ProviderKind::ApiKey, ProviderAction::RemoveKey) => {
             remove_key(provider_id)?;
@@ -351,8 +377,9 @@ pub async fn perform_action(
             let provider = provider_id.to_string();
             // The browser flow can take minutes; run it detached so the TUI
             // stays responsive. Status updates the next time the screen opens.
+            let (shown, instructions) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
-                if crate::api_provider_auth::quiet_login(&provider)
+                if crate::api_provider_auth::quiet_login(&provider, shown)
                     .await
                     .is_ok()
                 {
@@ -361,7 +388,11 @@ pub async fn perform_action(
                     );
                 }
             });
-            Ok("Opened your browser to sign in to ChatGPT. Finish there, then reopen this screen to see the new status.".to_string())
+            // The address and short code work from any device, so a server over SSH can sign in.
+            match tokio::time::timeout(Duration::from_secs(20), instructions).await {
+                Ok(Ok(text)) => Ok(text),
+                _ => Err("The sign-in did not start. Try `login openai` on the command line.".to_string()),
+            }
         }
         (ProviderKind::OAuth, ProviderAction::SignOut) => {
             crate::api_provider_auth::terminal_logout(provider_id).await?;

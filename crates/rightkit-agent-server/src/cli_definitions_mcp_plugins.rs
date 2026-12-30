@@ -250,6 +250,33 @@ pub enum PermissionCommand {
 
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum ProviderCommand {
+    /// Add an OpenAI-compatible (or Anthropic-compatible) server of your own.
+    Add {
+        name: String,
+        #[arg(long = "base-url")]
+        base_url: String,
+        /// A model the server serves.
+        #[arg(long)]
+        model: String,
+        /// `openai` (the default) or `anthropic`.
+        #[arg(long, value_parser = ["openai", "anthropic"])]
+        protocol: Option<String>,
+        /// The NAME of the environment variable that holds its key.
+        #[arg(long = "key-env")]
+        key_env: Option<String>,
+    },
+    /// Remove a server you added.
+    Remove { name: String },
+    /// Turn a provider on: its models are listed and used again.
+    Enable { provider: String },
+    /// Turn a provider off: none of its models is listed or used. Its key stays.
+    Disable { provider: String },
+    /// Every provider: signed in or not, where its key comes from, and whether it is on.
+    List {
+        /// Print one JSON object with a `providers` array.
+        #[arg(long)]
+        json: bool,
+    },
     /// Read provider key configuration status.
     Status {
         /// Provider id: one of anthropic, openai, openrouter, opencode, opencode-go, commandcode, minimax, tinyfish, google, mistral, claude-code, antigravity.
@@ -325,6 +352,50 @@ pub enum ProviderCommand {
     },
 }
 
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum ConfigCommand {
+    /// Print one setting, or all of them.
+    Get { key: Option<String> },
+    /// Save a setting in your config.toml, checked first.
+    Set { key: String, value: String },
+    /// Remove a setting from your config.toml.
+    Unset { key: String },
+    /// Print where your config.toml is.
+    Path,
+    /// Write your settings, without any key or sign-in, to a file or the screen.
+    Export { file: Option<String> },
+    /// Replace your settings with a file's, after checking it.
+    Import { file: String },
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum ModelCommand {
+    /// Models of the providers you have set up.
+    List {
+        /// One provider only.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Show the models that are turned off too.
+        #[arg(long)]
+        all: bool,
+        /// Print one JSON object with a `models` array.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn models on again.
+    Enable {
+        /// `provider/model`, one or more.
+        #[arg(required = true)]
+        models: Vec<String>,
+    },
+    /// Turn models off: not listed, not offered, not used.
+    Disable {
+        /// `provider/model`, one or more.
+        #[arg(required = true)]
+        models: Vec<String>,
+    },
+}
+
 /// Every provider id the credential resolver and the `/providers` screen know
 /// (`host_credentials::provider_env_names`, `provider_setup::SCREEN_PROVIDERS`).
 pub(super) const PROVIDER_IDS: &[&str] = &[
@@ -341,6 +412,11 @@ pub(super) const PROVIDER_IDS: &[&str] = &[
     "claude-code",
     "antigravity",
 ];
+
+/// The built-in provider ids, in the order `provider list` shows them.
+pub(crate) fn cli_provider_ids() -> &'static [&'static str] {
+    PROVIDER_IDS
+}
 
 pub(super) fn parse_provider_key_provider(value: &str) -> Result<String, String> {
     if PROVIDER_IDS.contains(&value) {

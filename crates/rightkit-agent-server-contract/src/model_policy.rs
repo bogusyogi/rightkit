@@ -36,6 +36,42 @@ pub fn uses_single_role_model(config: &HostConfig, split_entitled: bool) -> bool
     role_model_mode(config, split_entitled) == ROLE_MODEL_MODE_SINGLE
 }
 
+/// The roles the user gave a model of their own, with it: `(role, model)`, sorted. Empty while
+/// every role runs on the lead's model.
+pub(crate) fn configured_workers(
+    config: &HostConfig,
+    split_entitled: bool,
+) -> Vec<(String, String)> {
+    if uses_single_role_model(config, split_entitled) {
+        return Vec::new();
+    }
+    let mut workers = config
+        .orchestration
+        .agents
+        .iter()
+        .map(|(role, worker)| (role.clone(), worker.model_id.trim().to_string()))
+        .filter(|(_, model)| !model.is_empty())
+        .collect::<Vec<_>>();
+    workers.sort();
+    workers
+}
+
+/// What a lead is told about its workers. Without it a lead never used one: what it reads stays
+/// in its own context and is paid for again on every later step, at the lead's price.
+pub(crate) fn worker_note(workers: &[(String, String)]) -> Option<String> {
+    if workers.is_empty() {
+        return None;
+    }
+    let list = workers
+        .iter()
+        .map(|(role, model)| format!("`{role}` ({model})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "Workers on another, cheaper model: {list}; name the role in `spawn_subagent`. What you read yourself stays in your context and is paid for again on every later step. So when a step needs more than about 500 lines that you will not edit (surveying a codebase, checking modules for faults, tracing callers, digesting a long log), do not read them yourself: spawn workers in one reply, without `background`, one for each module; they run at the same time and each call returns its report. Tell each the paths, the question and the answer you want: `path:line`, the finding and the line quoted, 30 lines at most. Then read only the lines they point at and judge the findings yourself. Do small lookups and all edits yourself."
+    ))
+}
+
 pub fn resolve_configured_model_alias(configured: &str, registry: &AgentRegistry) -> String {
     let trimmed = configured.trim();
     if trimmed.is_empty() {

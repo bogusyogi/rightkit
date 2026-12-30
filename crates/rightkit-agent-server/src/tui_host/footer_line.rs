@@ -1,8 +1,8 @@
 use super::*;
 
-/// The one persistent footer row: `<cwd> · <branch> · <Mode>` on the left,
-/// `<model> · <effort>` on the right. The cwd truncates from the left at
-/// narrow widths. Startup progress, a vendor warning, or the agent
+/// The one persistent footer row: `<Mode> · <model> · <effort> · <folder> (<branch>)` on the
+/// left — the mode first, because it decides what the agent may do — and context, cost and cache
+/// on the right. Startup progress, a vendor warning, or the agent
 /// breadcrumb appends after the mode; `shortcuts` (F1) swaps in the key list.
 pub(super) fn footer_line(
     width: u16,
@@ -15,6 +15,7 @@ pub(super) fn footer_line(
         cwd,
         branch,
         model,
+        figures,
         mode,
         readiness,
         crumb,
@@ -66,165 +67,120 @@ pub(super) fn footer_line(
             .fg(theme.color(Role::Failure))
             .add_modifier(Modifier::BOLD),
     };
-    // The directory outranks the figures: when the row is tight, drop the
-    // right block's trailing parts (cache, cost, context, effort) one at a
-    // time until the last two folders of the path fit. The model never drops.
-    let model = {
-        let shown = home_relative(&rightkit_terminal_ui::render::sanitize(cwd));
-        let tail: String = {
-            let parts: Vec<&str> = shown.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
-            match parts.len() {
-                0..=2 => shown.clone(),
-                n => format!("\u{2026}/{}/{}", parts[n - 2], parts[n - 1]),
-            }
-        };
-        let left_floor = 1
-            + display_width(&tail)
-            + branch.map(|b| display_width(b) + 3).unwrap_or(0)
-            + 3
-            + display_width(permission_mode_footer_label(mode))
-            + 2;
-        let mut parts: Vec<&str> = model.split(" \u{b7} ").collect();
-        while parts.len() > 1
-            && left_floor + display_width(&parts.join(" \u{b7} ")) + 1 > usize::from(width)
-        {
-            parts.pop();
+    let shown = home_relative(&rightkit_terminal_ui::render::sanitize(cwd));
+    // A long path is its folder: the name is what tells projects apart.
+    let mut folder = shown.clone();
+    if display_width(&folder) > 32 {
+        if let Some(name) = shown.rsplit(['/', '\\']).find(|p| !p.is_empty()) {
+            folder = name.to_string();
         }
-        parts.join(" \u{b7} ")
-    };
-    let model = model.as_str();
-    let (model_name, effort) = match model.split_once(" · ") {
+    }
+    let branch = branch.map(str::to_string);
+    let (mut model_name, mut effort) = match model.split_once(" \u{b7} ") {
         Some((m, e)) => (m.to_string(), Some(e.to_string())),
         None => (model.to_string(), None),
     };
-    let mut right = vec![Span::styled(model_name, dim)];
-    if let Some(effort) = effort {
-        right.push(Span::styled(format!(" · {effort}"), dim));
+    if let Some(goal) = goal {
+        extra = Some(match extra {
+            Some((text, role)) => (format!("{text} \u{b7} {goal}"), role),
+            None => (goal.to_string(), Role::Dim),
+        });
     }
-    right.push(Span::raw(" "));
-    let right_width: usize = right
-        .iter()
-        .map(|s| display_width(s.content.as_ref()))
-        .sum();
-    let mut left: Vec<Span<'static>>;
+    let mut figures: Vec<String> = figures.to_vec();
+    let mut branch = branch;
     if shortcuts {
-        left = vec![Span::styled(
-            " Enter queue/send · Tab push · Shift+Tab mode · Esc cancel · ctrl+↑ c copy answer · ctrl+x unqueue · /help"
-                .to_string(),
-            dim,
-        )];
-    } else {
-        let branch_text = branch.map(|b| format!(" · {b}")).unwrap_or_default();
-        // The route/model/usage block outranks the status note: when the row
-        // cannot hold both, clip the note (keeping a short cwd) instead of
-        // dropping the right block.
-        const MIN_CWD: usize = 8;
-        let reserved = 1
-            + MIN_CWD
-            + display_width(&branch_text)
-            + 3
-            + display_width(mode_label)
-            + 3
-            + right_width
-            + 1;
-        let room = usize::from(width).saturating_sub(reserved).max(4);
-        // The goal outranks the status note (e.g. "context off"): clip the
-        // note first so the goal stays readable, dropping it when no room
-        // is left for even a short fragment.
-        if let Some(goal) = goal {
-            let status_room = room.saturating_sub(display_width(goal) + 3);
-            let drop_status = extra
-                .as_ref()
-                .is_some_and(|(text, _)| display_width(text) > status_room && status_room < 4);
-            if drop_status {
-                extra = None;
-            } else if let Some((text, _)) = extra
-                .as_mut()
-                .filter(|(text, _)| display_width(text) > status_room)
-            {
-                let mut clipped = String::new();
-                let mut used = 0usize;
-                for ch in text.chars() {
-                    let w = display_width(&ch.to_string());
-                    if used + w + 1 > status_room {
-                        break;
-                    }
-                    used += w;
-                    clipped.push(ch);
-                }
-                clipped.push('…');
-                *text = clipped;
-            }
-            match extra.as_mut() {
-                Some((text, _)) => {
-                    text.push_str(" · ");
-                    text.push_str(goal);
-                }
-                None => extra = Some((goal.to_string(), Role::Dim)),
-            }
-        }
-        if let Some((text, _)) = extra.as_mut() {
-            if display_width(text) > room {
-                let mut clipped = String::new();
-                let mut used = 0usize;
-                for ch in text.chars() {
-                    let w = display_width(&ch.to_string());
-                    if used + w + 1 > room {
-                        break;
-                    }
-                    used += w;
-                    clipped.push(ch);
-                }
-                clipped.push('…');
-                *text = clipped;
-            }
-        }
-        let extra_text = extra
-            .as_ref()
-            .map(|(t, _)| format!(" · {t}"))
-            .unwrap_or_default();
-        let fixed = 1
-            + display_width(&branch_text)
-            + 3
-            + display_width(mode_label)
-            + display_width(&extra_text)
-            + right_width
-            + 1;
-        // Two columns always separate the left block from the right one.
-        let cwd_budget = usize::from(width).saturating_sub(fixed + 2).max(4);
-        let cwd = left_truncate(
-            &home_relative(&rightkit_terminal_ui::render::sanitize(cwd)),
-            cwd_budget,
+        let keys = " Enter queue/send · Tab push · Shift+Tab mode · Esc cancel · ctrl+↑ c copy answer · ctrl+x unqueue · /help";
+        return rightkit_terminal_ui::render::cell::clipped_line(
+            Line::from(Span::styled(keys.to_string(), dim)),
+            width,
         );
-        left = vec![
-            Span::raw(" "),
-            Span::styled(format!("{cwd}{branch_text} · "), dim),
-            Span::styled(mode_label.to_string(), mode_style),
-        ];
-        if let Some((text, role)) = extra {
-            // Startup progress leads with its glyph in the dim tone.
-            match text.strip_prefix(STARTUP_GLYPH) {
-                Some(rest) => {
-                    left.push(Span::styled(" · ".to_string(), dim));
-                    left.push(Span::styled(STARTUP_GLYPH.to_string(), dim));
-                    left.push(Span::styled(
-                        rest.to_string(),
-                        Style::default().fg(theme.color(role)),
-                    ));
+    }
+    // Too narrow: give up, in this order, the reason behind a warning, the branch, the effort,
+    // the figures from the end (context is the first of them and the last to go).
+    let width_of = |model_name: &str,
+                    effort: &Option<String>,
+                    folder: &str,
+                    branch: &Option<String>,
+                    extra: &Option<(String, Role)>,
+                    figures: &[String]| {
+        let mut left = 1 + display_width(mode_label);
+        for part in [Some(model_name), effort.as_deref(), Some(folder)]
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+        {
+            left += 3 + display_width(part);
+        }
+        left += branch.as_deref().map_or(0, |b| 3 + display_width(b));
+        left += extra.as_ref().map_or(0, |(t, _)| 3 + display_width(t));
+        let right = if figures.is_empty() {
+            0
+        } else {
+            3 + display_width(&figures.join(" \u{b7} "))
+        };
+        left + right
+    };
+    let room = usize::from(width);
+    let mut step = 0;
+    while width_of(&model_name, &effort, &folder, &branch, &extra, &figures) > room {
+        match step {
+            0 => {
+                if let Some((text, _)) = extra.as_mut() {
+                    if let Some(at) = text.find(" \u{b7} ") {
+                        text.truncate(at);
+                    }
                 }
-                None => left.push(Span::styled(
-                    format!(" · {text}"),
-                    Style::default().fg(theme.color(role)),
-                )),
             }
+            1 => branch = None,
+            2 => effort = None,
+            3 => {
+                let over =
+                    width_of(&model_name, &effort, &folder, &branch, &extra, &figures) - room;
+                let keep = display_width(&folder).saturating_sub(over).max(12);
+                folder = left_truncate(&folder, keep);
+            }
+            _ if figures.len() > 1 => {
+                figures.pop();
+                step -= 1;
+            }
+            _ if !model_name.is_empty() && extra.is_some() => {
+                model_name = String::new();
+            }
+            _ => break,
+        }
+        step += 1;
+    }
+    let mut left: Vec<Span<'static>> = vec![
+        Span::raw(" "),
+        Span::styled(mode_label.to_string(), mode_style),
+    ];
+    for part in [Some(model_name), effort].into_iter().flatten() {
+        if !part.is_empty() {
+            left.push(Span::styled(format!(" \u{b7} {part}"), dim));
         }
     }
+    if !folder.is_empty() {
+        left.push(Span::styled(format!(" \u{b7} {folder}"), dim));
+    }
+    if let Some(branch) = branch {
+        left.push(Span::styled(format!(" ({branch})"), dim));
+    }
+    if let Some((text, role)) = extra {
+        left.push(Span::styled(" \u{b7} ".to_string(), dim));
+        left.push(Span::styled(text, Style::default().fg(theme.color(role))));
+    }
+    let right = figures.join(" \u{b7} ");
     let left_width: usize = left.iter().map(|s| display_width(s.content.as_ref())).sum();
-    let gap = usize::from(width).saturating_sub(left_width + right_width);
+    let right_width = if right.is_empty() {
+        0
+    } else {
+        display_width(&right) + 1
+    };
     let mut spans = left;
-    if gap > 0 && right_width > 1 {
+    let gap = room.saturating_sub(left_width + right_width);
+    if right_width > 0 && gap > 0 {
         spans.push(Span::raw(" ".repeat(gap)));
-        spans.extend(right);
+        spans.push(Span::styled(right, dim));
     }
     rightkit_terminal_ui::render::cell::clipped_line(Line::from(spans), width)
 }
@@ -504,14 +460,18 @@ pub(super) fn render(
                     let mut out = io::stdout().lock();
                     let _ = erase_released_rows(&mut out, old, rect, slide);
                     if slide == 0 {
-                        let _ = rightkit_terminal_ui::terminal::history::close_released_band(
-                            &mut out,
-                            screen.1,
-                            old.y,
-                            old.height,
-                            rect.y,
-                            rect.height,
-                        );
+                        if let Ok(blank) =
+                            rightkit_terminal_ui::terminal::history::close_released_band(
+                                &mut out,
+                                screen.1,
+                                old.y,
+                                old.height,
+                                rect.y,
+                                rect.height,
+                            )
+                        {
+                            surface.note_blank_top(blank);
+                        }
                     }
                     let _ = out.flush();
                 }
@@ -912,12 +872,14 @@ pub(super) fn render(
                         let cwd = rightkit_terminal_ui::render::display_path_str(&cwd);
                         let branch = settings.shows("branch").then(|| git_branch(&cwd)).flatten();
                         let goal_chip = settings.shows("goal").then(|| host.goal_chip()).flatten();
+                        let (identity, figures) = footer_right(host, session);
                         footer_line(
                             area.width,
                             FooterContent {
                                 cwd: &cwd,
                                 branch: branch.as_deref(),
-                                model: &footer_right(host, session),
+                                model: &identity,
+                                figures: &figures,
                                 mode: host.permission_mode(),
                                 readiness: session.readiness.as_ref(),
                                 crumb: crumb.as_deref(),

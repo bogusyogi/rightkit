@@ -941,7 +941,11 @@ impl SubagentFork {
                 resolved.pack.role
             )
         })?;
-        self.effort = Some(resolved.pack.reasoning.clone());
+        // The pack's effort is for a child that has none: what the spawn or the role's settings
+        // named, and what the parent runs at (`run --effort high`), stay.
+        if self.effort.is_none() {
+            self.effort = Some(resolved.pack.reasoning.clone());
+        }
         self.max_iterations = Some(
             self.max_iterations
                 .map(|limit| limit.min(resolved.pack.max_turns))

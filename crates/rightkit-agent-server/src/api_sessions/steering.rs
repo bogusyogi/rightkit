@@ -22,6 +22,9 @@ pub struct QueuedSteer {
     pub id: String,
     pub text: String,
     pub dispatched: bool,
+    /// The session's last stored event when this was queued: a delivery of it comes later.
+    #[serde(skip)]
+    pub after_seq: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,10 +50,17 @@ impl SteeringQueue {
             id: format!("steer-{}", self.next_id),
             text,
             dispatched: false,
+            after_seq: 0,
         };
         self.next_id = self.next_id.wrapping_add(1);
         self.items.push_back(item.clone());
         Ok(item)
+    }
+
+    pub fn set_after_seq(&mut self, id: &str, after_seq: i64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.after_seq = after_seq;
+        }
     }
 
     pub fn list(&self) -> Vec<QueuedSteer> {
@@ -140,6 +150,15 @@ pub fn with_session<T>(session_id: &str, f: impl FnOnce(&mut SteeringQueue) -> T
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(all.entry(session_id.to_owned()).or_default())
+}
+
+/// Whether the session has queued input its engine has not received.
+pub fn has_undelivered(session_id: &str) -> bool {
+    queues()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(session_id)
+        .is_some_and(|queue| queue.items.iter().any(|item| !item.dispatched))
 }
 
 /// Drop a deleted session's queue, so the process-wide map holds no entry for a session that is gone.

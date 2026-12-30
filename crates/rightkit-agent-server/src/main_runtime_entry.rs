@@ -58,6 +58,64 @@ where
     Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
 }
 
+/// One short word of ASCII letters and `-`, the shape of a command name.
+fn looks_like_command(word: &str) -> bool {
+    (2..=32).contains(&word.len())
+        && word.starts_with(|c: char| c.is_ascii_alphabetic())
+        && word.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+}
+
+/// Up to three command names a mistyped `word` could be: one holds the other, or they are at most
+/// two letters apart. Closest first.
+fn nearest_commands<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let word = word.to_ascii_lowercase();
+    let mut near: Vec<(usize, &str)> = names
+        .filter_map(|name| {
+            let apart = letters_apart(&word, name);
+            let part = word.len() >= 4 && name.len() >= 4 && (name.contains(&word) || word.contains(name));
+            (apart <= 2 || part).then_some((apart, name))
+        })
+        .collect();
+    near.sort();
+    near.into_iter().take(3).map(|(_, name)| name).collect()
+}
+
+/// The number of single-letter changes, additions and removals between two words.
+fn letters_apart(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.bytes().enumerate() {
+        let mut before = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.bytes().enumerate() {
+            let next = (before + usize::from(x != y)).min(row[j] + 1).min(row[j + 1] + 1);
+            before = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()]
+}
+
+#[cfg(test)]
+mod lone_word_tests {
+    #[test]
+    fn the_nearest_commands_are_named() {
+        let names = ["models", "model", "provider", "doctor", "run"];
+        assert_eq!(super::nearest_commands("providers", names.into_iter()), ["provider"]);
+        assert_eq!(super::nearest_commands("modle", names.into_iter())[0], "model");
+        assert!(super::nearest_commands("usage", names.into_iter()).is_empty());
+    }
+
+    #[test]
+    fn a_lone_word_is_a_command_and_a_sentence_is_not() {
+        for word in ["usage", "providers", "set-model"] {
+            assert!(super::looks_like_command(word), "{word}");
+        }
+        for text in ["fix the bug", "why?", "x", "src/main.rs", "-v"] {
+            assert!(!super::looks_like_command(text), "{text}");
+        }
+    }
+}
+
 /// Parse a bare launch (flags only) through the host-localized launch command, exiting with the
 /// usage or help text like `Parser::parse_from`.
 pub(super) fn parse_launch_cli<I, T>(args: I) -> LaunchCli
@@ -295,6 +353,9 @@ pub(super) fn run_main() {
         rightkit_onnx::agent_ort::configure_embed_model_dir();
     }
     let raw_args = lossy_args();
+    crate::session_release::bound_allocator(
+        std::env::args_os().nth(1).is_some_and(|arg| arg == "run"),
+    );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -309,6 +370,21 @@ pub(super) fn run_main() {
         // Parsed from the real `args_os`, so an argument that is not valid Unicode is a clap
         // usage error (exit 2), never a panic or a silently altered value.
         let mut launch = parse_launch_cli(cli_args_os());
+        // A lone word is a mistyped command far more often than a prompt, and a prompt is billed.
+        if let Some(word) = launch.prompt.as_deref().filter(|word| looks_like_command(word)) {
+            let app = crate::host_identity::app();
+            let command = crate::cli::localized_command();
+            let near = nearest_commands(word, command.get_subcommands().filter(|sub| !sub.is_hide_set()).map(clap::Command::get_name));
+            let meant = if near.is_empty() {
+                String::new()
+            } else {
+                format!(" Did you mean: {}?", near.join(", "))
+            };
+            eprintln!(
+                "error: `{word}` is not a command (see `{app} help`); nothing was sent to a model.{meant} To send it as a prompt: {app} -p {word}"
+            );
+            cli_exit(2);
+        }
         apply_config_flags_or_exit(
             &launch.config_override,
             launch.ignore_user_config,
@@ -316,6 +392,8 @@ pub(super) fn run_main() {
             launch.ignore_rules,
             launch.workspace.as_deref(),
         );
+        stop_on_broken_user_config();
+        stop_on_bad_permission_rules(launch.workspace.as_deref());
         if launch.search {
             apply_search_flag(&mut launch.tools);
         }
@@ -457,6 +535,10 @@ pub(super) fn run_main() {
         cli.ignore_rules,
         None,
     );
+    if let Command::Run { args, .. } = &cli.command {
+        stop_on_broken_user_config();
+        stop_on_bad_permission_rules(args.workspace.as_deref());
+    }
     runtime.block_on(Box::pin(async_main(cli)));
 }
 
@@ -1070,7 +1152,7 @@ pub(super) async fn async_main(mut cli: Cli) {
             // R6/R8/R38/R40: `run`, `exec` and `-p` are `spend` with approval
             // `none`: they do the work with no flag under `auto-safe`.
             // `--dry-run` prints the receipt; `--yes` changes nothing here
-            // except that `bypass` needs it; `bypass` needs recorded trust.
+            // except that `bypass` needs it; `bypass` needs trust too.
             let mut args = *args;
             hosted_run_session::SCHEMA_RETRIES
                 .store(args.schema_retries, std::sync::atomic::Ordering::Relaxed);
@@ -1098,7 +1180,13 @@ pub(super) async fn async_main(mut cli: Cli) {
                     crate::cli::effective_auto_approve(args.auto_approve, yes)
                         .then_some(rightkit_agent_policy::PermissionMode::AcceptEdits)
                 });
-            if let Some(reason) = cli_gate::bypass_refusal(named_mode, yes, gate_trust) {
+            let run_trust = if args.trust_workspace {
+                rightkit_agent_policy::WorkspaceTrust::Trusted
+            } else {
+                gate_trust
+            };
+            if let Some(reason) = cli_gate::bypass_refusal(named_mode, yes || args.yolo, run_trust)
+            {
                 cli_exit(cli_gate::refuse_exit(
                     "run",
                     RunExitCode::RefusedByPolicy,
@@ -1333,6 +1421,7 @@ pub(super) async fn async_main(mut cli: Cli) {
                 control,
             )
             .await;
+            say_abandoned_background_commands();
             if let Some(presence) = presence {
                 presence.detach().await;
             }
@@ -1355,7 +1444,7 @@ pub(super) async fn async_main(mut cli: Cli) {
             }
             cli_exit(doctor::run(json, verbose, clipboard, network_only))
         }
-        Command::Config { schema: true } => cli_exit(print_config_schema()),
+        Command::Config { schema: true, .. } => cli_exit(print_config_schema()),
         Command::Execpolicy {
             command:
                 ExecpolicyCommand::Check {
@@ -1380,7 +1469,11 @@ pub(super) async fn async_main(mut cli: Cli) {
             trust_workspace,
             workspace.as_deref(),
         )),
-        Command::Config { schema: false } => match redacted_merged_config_view() {
+        Command::Config {
+            command: Some(command),
+            ..
+        } => cli_exit(cli_config(command)),
+        Command::Config { .. } => match redacted_merged_config_view() {
             Ok(cfg) => println!("{}", serde_json::to_string_pretty(&cfg).unwrap_or_default()),
             Err(error) => {
                 eprintln!("Failed to render redacted config: {error}");
@@ -1638,7 +1731,10 @@ pub(super) async fn async_main(mut cli: Cli) {
             let code = daemon_session(command).await;
             cli_exit(code);
         }
-        Command::Logs { session_id } => {
+        Command::Logs { session_id: None } => cli_exit(show_log_file()),
+        Command::Logs {
+            session_id: Some(session_id),
+        } => {
             let code = daemon_logs(&session_id).await;
             cli_exit(code);
         }
@@ -1791,6 +1887,7 @@ pub(super) async fn async_main(mut cli: Cli) {
             print!("{}", render_registry_help(all));
             cli_exit(0);
         }
+        Command::Model { command } => cli_exit(cli_model(command).await),
         Command::Provider { command } => {
             let code = cli_provider(command).await;
             cli_exit(code);

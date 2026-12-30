@@ -160,6 +160,30 @@ where
     ) {
         return run_error_exit(output_mode, RunExitCode::ProviderAuthFailure, &message);
     }
+    {
+        let env_vars: std::collections::HashMap<String, String> = std::env::vars().collect();
+        let config = crate::main_runtime::load_merged_config_for_workspace(
+            std::path::Path::new(&workspace_root),
+            &env_vars,
+        );
+        let (provider, model) = match vendor_route_for_args(&args) {
+            Some((kind, model)) => (kind.provider_id().to_string(), model.unwrap_or_default()),
+            None => crate::main_runtime::requested_route(
+                &config,
+                args.model.as_deref(),
+                args.provider.as_deref(),
+            ),
+        };
+        if let Err(message) =
+            crate::api::normalize_effort(Some(config.session.effort.clone()))
+        {
+            let message = format!("config.toml `session.effort`: {message}");
+            return run_error_exit(output_mode, RunExitCode::Usage, &message);
+        }
+        if let Some(message) = crate::main_runtime::switched_off(&config, &provider, &model) {
+            return run_error_exit(output_mode, RunExitCode::ProviderAuthFailure, &message);
+        }
+    }
     // A headless run with no resolvable provider would otherwise get the
     // engine's canned "no model provider is active" reply and exit 0, so
     // a script would read it as success. Resolve the route the same way
@@ -180,10 +204,7 @@ where
         {
             let routes = config.provider_routes.keys().cloned().collect::<Vec<_>>();
             let message = if routes.is_empty() {
-                format!(
-                    "no model provider is configured: add a provider key (`{app} onboard` or Settings > Providers) or a provider route in config.toml",
-                    app = crate::host_identity::app()
-                )
+                nothing_set_up()
             } else {
                 format!(
                     "no model provider resolved for this run: configured routes are {}; pick one with `--model <route>::<model>` or set it as the default",
@@ -220,6 +241,12 @@ where
         }
     };
 
+    if matches!(host, SessionExecutionHost::Inline(_))
+        && !matches!(output_mode, RunOutputMode::Silent)
+    {
+        rightkit_agent_engine_core::set_one_shot_process();
+    }
+
     // A headless resume of a stored session whose workspace folder is gone would continue in
     // whatever folder the caller happens to be in; say so and name the way out instead. The
     // terminal (Silent) draws its own three-way choice.
@@ -227,19 +254,51 @@ where
         && !RUN_FORKED_SESSION.load(std::sync::atomic::Ordering::Relaxed)
     {
         if let Ok(Some(row)) = host.session_snapshot(&session_id).await {
+            RUN_CONTINUED.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(message) = missing_session_workspace_message(&row, &workspace_root) {
                 return run_error_exit(output_mode, RunExitCode::Usage, &message);
             }
         }
     }
+    // The terminal (Silent) switches its own chat's model; only a headless run does it here.
+    let before = if matches!(output_mode, RunOutputMode::Silent) {
+        None
+    } else {
+        host.session_snapshot(&session_id).await.ok().flatten()
+    };
     if let Err(error) = host
         .ensure_session(&args, &session_id, &workspace_root)
         .await
     {
         return run_error_exit(output_mode, RunExitCode::Generic, &error);
     }
+    if let Some(row) = before {
+        if let Err(error) = host.apply_named_route(&args, &session_id, &row).await {
+            return run_error_exit(output_mode, RunExitCode::Usage, &error);
+        }
+    }
     if control.requested.is_cancelled() {
         return interrupted_exit(output_mode);
+    }
+    // `run --continue "/compact [focus]"` compacts the chat, as the terminal does: the words are a
+    // command, not a message for the model.
+    if !matches!(output_mode, RunOutputMode::Silent)
+        && prompt.split_whitespace().next() == Some("/compact")
+    {
+        let done = match host.execute_command(&prompt, Some(&session_id)).await {
+            Ok(done) => done,
+            Err(error) => return run_error_exit(output_mode, RunExitCode::Generic, &error),
+        };
+        let said = done["output"].as_str().unwrap_or_default();
+        if done["success"] != true {
+            return run_error_exit(output_mode, RunExitCode::Generic, said);
+        }
+        if output_mode.is_machine() {
+            emit_cli_json_line(&done);
+        } else {
+            println!("{said}");
+        }
+        return RunExitCode::Success.as_i32();
     }
     // Do not race cancellation against POST: the request may already have
     // admitted a turn before its response reaches this presentation.

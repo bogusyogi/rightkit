@@ -102,6 +102,8 @@ pub struct PaneState {
     ci_note: Option<String>,
     tool_starts: HashMap<String, (String, Instant)>,
     input_total: u64,
+    /// A cumulative usage event has arrived: the totals are its figures.
+    totals_seen: bool,
     output_total: u64,
     cached_total: u64,
     cost_usd: f64,
@@ -141,8 +143,18 @@ impl PaneState {
             micros: cost_micros,
             reported: cost_reported,
         } = cost;
-        self.input_total += prompt.max(0) as u64;
-        self.cached_total += cache_read.max(0) as u64;
+        // The cumulative event carries the chat's totals so far: adding them to the running sum
+        // counted every earlier response again.
+        // The per-reply event may arrive on either side of it, so once totals are seen only they
+        // move the figures.
+        if cost_reported {
+            self.totals_seen = true;
+            self.input_total = prompt.max(0) as u64;
+            self.cached_total = cache_read.max(0) as u64;
+        } else if !self.totals_seen {
+            self.input_total += prompt.max(0) as u64;
+            self.cached_total += cache_read.max(0) as u64;
+        }
         // Only the cumulative event carries session-wide output; the per-response
         // one would double count against it.
         if cost_reported {

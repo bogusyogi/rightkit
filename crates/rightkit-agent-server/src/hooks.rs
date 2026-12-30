@@ -98,7 +98,12 @@ pub(crate) fn configure_session_hooks(bus: &HookBus, workspace_root: &Path) {
     let trusted = rightkit_agent_config::is_workspace_trusted(workspace_root);
     let config =
         rightkit_agent_config::ConfigLoader::new().load_files_for_workspace(workspace_root);
-    let mut hooks = ConfiguredHooks::new(config.hooks.as_document(), None);
+    let configured = if crate::harness_options::run_tests() {
+        crate::completion_tests::with_stop_gate(config.hooks.as_document())
+    } else {
+        config.hooks.as_document()
+    };
+    let mut hooks = ConfiguredHooks::new(configured.clone(), None);
     let pin_error = if trusted {
         project_hook_pin_error(workspace_root)
     } else {
@@ -108,7 +113,7 @@ pub(crate) fn configure_session_hooks(bus: &HookBus, workspace_root: &Path) {
         hooks = hooks.with_error(error);
     } else {
         match rightkit_hooks::agent_hooks::chain::load_project_hook_file(workspace_root, trusted) {
-            Ok(project) => hooks = ConfiguredHooks::new(config.hooks.as_document(), project),
+            Ok(project) => hooks = ConfiguredHooks::new(configured, project),
             Err(error) => hooks = hooks.with_error(error),
         }
     }

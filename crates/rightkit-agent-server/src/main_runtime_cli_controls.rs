@@ -486,6 +486,17 @@ pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
     use rightkit_terminal_ui::nav::ProviderKind;
     let kind_of = |provider: &str| screen_provider(provider).map(|screen| screen.kind);
     match command {
+        ProviderCommand::List { json } => cli_provider_list(json).await,
+        ProviderCommand::Add {
+            name,
+            base_url,
+            model,
+            protocol,
+            key_env,
+        } => cli_provider_add(&name, &base_url, &model, protocol.as_deref(), key_env.as_deref()),
+        ProviderCommand::Remove { name } => cli_provider_remove(&name),
+        ProviderCommand::Enable { provider } => cli_provider_switch(&provider, false),
+        ProviderCommand::Disable { provider } => cli_provider_switch(&provider, true),
         ProviderCommand::Status { provider } => {
             let status = match kind_of(&provider) {
                 Some(ProviderKind::OAuth) => crate::api_provider_auth::terminal_status(&provider)
@@ -557,10 +568,16 @@ pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
                 }
             }
             _ => {
-                eprintln!(
-                    "{provider} uses an API key: run `{app} provider connect {provider}`.",
-                    app = crate::host_identity::app()
-                );
+                let app = crate::host_identity::app();
+                if parse_provider_key_provider(&provider).is_ok() {
+                    eprintln!(
+                        "{provider} uses an API key: printf %s \"$KEY\" | {app} login {provider} --with-api-key --yes"
+                    );
+                } else {
+                    eprintln!(
+                        "unknown provider `{provider}`: `{app} provider list` shows the built-in ones; any other OpenAI-compatible server is a [provider-routes.NAME] table in config.toml"
+                    );
+                }
                 2
             }
         },
@@ -630,8 +647,8 @@ pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
             match set_model_hidden(&provider, &model, !visible) {
                 Ok(()) => {
                     println!(
-                        "{provider}/{model} is now {} in /model.",
-                        if visible { "shown" } else { "hidden" }
+                        "{provider}/{model} is now {}.",
+                        if visible { "on" } else { "off" }
                     );
                     0
                 }
@@ -642,6 +659,266 @@ pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
             }
         }
     }
+}
+
+/// One row of `provider list`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderRow {
+    id: String,
+    kind: &'static str,
+    status: String,
+    signed_in: bool,
+    /// Where the credential comes from; never the credential.
+    credential: Option<String>,
+    /// `false` when the provider is turned off.
+    enabled: bool,
+}
+
+async fn provider_rows() -> Vec<ProviderRow> {
+    use provider_setup::{screen_provider, vendor_facts};
+    use rightkit_llm::agent_providers::host_credentials::{host, HostKeySource};
+    use rightkit_terminal_ui::nav::ProviderKind;
+    let credentials = host();
+    let mut rows = Vec::new();
+    for id in cli_provider_ids() {
+        let row = match screen_provider(id).map(|screen| screen.kind) {
+            Some(ProviderKind::OAuth) => {
+                let signed_in = crate::api_provider_auth::terminal_status(id)
+                    .await
+                    .ok()
+                    .is_some_and(|status| status["subscription_auth_state"] == "authenticated");
+                ProviderRow {
+                    id: id.to_string(),
+                    kind: "subscription",
+                    status: provider_setup::project_status(ProviderKind::OAuth, false, signed_in, None)
+                        .to_string(),
+                    signed_in,
+                    credential: signed_in.then(|| "subscription sign-in".to_string()),
+                    enabled: true,
+                }
+            }
+            Some(ProviderKind::VendorCli) => {
+                let facts = vendor_facts(id);
+                ProviderRow {
+                    id: id.to_string(),
+                    kind: "vendor-cli",
+                    status: provider_setup::project_status(
+                        ProviderKind::VendorCli,
+                        false,
+                        false,
+                        Some(&facts),
+                    )
+                    .to_string(),
+                    signed_in: facts.signed_in == Some(true),
+                    credential: facts.installed.then(|| "the vendor program".to_string()),
+                    enabled: true,
+                }
+            }
+            _ => {
+                let key_set = provider_setup::key_is_set(id);
+                let credential = key_set.then(|| {
+                    if credentials.has_store() {
+                        return "keychain".to_string();
+                    }
+                    match credentials.provider_key(id) {
+                        Ok(Some(key)) => match key.source {
+                            HostKeySource::Environment => "environment variable".to_string(),
+                            HostKeySource::DotEnv => ".env file".to_string(),
+                        },
+                        _ => "stored".to_string(),
+                    }
+                });
+                ProviderRow {
+                    id: id.to_string(),
+                    kind: "api-key",
+                    status: provider_setup::project_status(ProviderKind::ApiKey, key_set, false, None)
+                        .to_string(),
+                    signed_in: key_set,
+                    credential,
+                    enabled: true,
+                }
+            }
+        };
+        rows.push(row);
+    }
+    let config = load_current_merged_config();
+    let mut routes: Vec<_> = config.provider_routes.iter().collect();
+    routes.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, route) in routes {
+        let env = route.api_key_env.clone().filter(|name| !name.is_empty());
+        let has_key = env
+            .as_deref()
+            .is_some_and(|name| matches!(credentials.route_key(name), Ok(Some(_))));
+        let ready = !route.api_key_required || has_key;
+        rows.push(ProviderRow {
+            id: name.clone(),
+            kind: "route",
+            status: if ready { "ready" } else { "key missing" }.to_string(),
+            signed_in: ready,
+            credential: env.filter(|_| has_key),
+            enabled: true,
+        });
+    }
+    for row in &mut rows {
+        row.enabled = !provider_is_off(&config, &row.id);
+    }
+    rows
+}
+
+async fn cli_provider_list(json: bool) -> i32 {
+    let rows = provider_rows().await;
+    if json {
+        println!("{}", serde_json::json!({ "providers": rows }));
+        return 0;
+    }
+    println!("{:<16} {:<4} {:<13} {:<26} KEY FROM", "PROVIDER", "ON", "KIND", "STATUS");
+    for row in rows {
+        println!(
+            "{:<16} {:<4} {:<13} {:<26} {}",
+            row.id,
+            if row.enabled { "yes" } else { "no" },
+            row.kind,
+            row.status,
+            row.credential.as_deref().unwrap_or("-")
+        );
+    }
+    0
+}
+
+/// A built-in provider or a configured route.
+fn known_provider(config: &rightkit_agent_config::HostConfig, provider: &str) -> bool {
+    config.provider_routes.contains_key(provider) || cli_provider_ids().contains(&provider)
+}
+
+fn unknown_provider(provider: &str) -> String {
+    format!(
+        "unknown provider `{provider}`: `{} provider list` shows the ones there are",
+        crate::host_identity::app()
+    )
+}
+
+fn cli_provider_switch(provider: &str, off: bool) -> i32 {
+    let config = load_current_merged_config();
+    if !known_provider(&config, provider) {
+        eprintln!("{}", unknown_provider(provider));
+        return 2;
+    }
+    if let Err(error) = set_provider_off(provider, off) {
+        eprintln!("{error}");
+        return 1;
+    }
+    if !off && provider_is_off(&load_current_merged_config(), provider) {
+        eprintln!("`{provider}` is still turned off by this workspace's config.toml");
+        return 1;
+    }
+    println!("Provider {provider} is {}.", if off { "off" } else { "on" });
+    0
+}
+
+/// The models of one provider: a configured route's own, or the catalog's.
+async fn provider_model_ids(
+    config: &rightkit_agent_config::HostConfig,
+    provider: &str,
+) -> Result<Vec<String>, String> {
+    match config.provider_routes.get(provider) {
+        Some(route) => Ok(vec![route.model.clone()]),
+        None => interactive_session::models_for_provider(provider).await,
+    }
+}
+
+async fn cli_model(command: ModelCommand) -> i32 {
+    let config = load_current_merged_config();
+    match command {
+        ModelCommand::List {
+            provider,
+            all,
+            json,
+        } => {
+            let providers = match provider {
+                Some(provider) if known_provider(&config, &provider) => vec![provider],
+                Some(provider) => {
+                    eprintln!("{}", unknown_provider(&provider));
+                    return 2;
+                }
+                None => provider_rows()
+                    .await
+                    .into_iter()
+                    .filter(|row| row.signed_in)
+                    .map(|row| row.id)
+                    .collect(),
+            };
+            let mut rows = Vec::new();
+            for provider in providers {
+                for model in provider_model_ids(&config, &provider).await.unwrap_or_default() {
+                    let enabled = !provider_is_off(&config, &provider)
+                        && !model_is_off(&config, &provider, &model);
+                    if enabled || all {
+                        rows.push((provider.clone(), model, enabled));
+                    }
+                }
+            }
+            if json {
+                let rows: Vec<_> = rows
+                    .iter()
+                    .map(|(provider, model, enabled)| {
+                        serde_json::json!({"provider": provider, "model": model, "id": format!("{provider}/{model}"), "enabled": enabled})
+                    })
+                    .collect();
+                println!("{}", serde_json::json!({ "models": rows }));
+                return 0;
+            }
+            if rows.is_empty() {
+                eprintln!(
+                    "no model to show: set a provider up (`{app} provider list`), or add --all",
+                    app = crate::host_identity::app()
+                );
+            }
+            for (provider, model, enabled) in rows {
+                println!("{}{provider}/{model}", if enabled { "" } else { "off  " });
+            }
+            0
+        }
+        ModelCommand::Enable { models } => cli_model_switch(&config, models, false).await,
+        ModelCommand::Disable { models } => cli_model_switch(&config, models, true).await,
+    }
+}
+
+async fn cli_model_switch(
+    config: &rightkit_agent_config::HostConfig,
+    models: Vec<String>,
+    off: bool,
+) -> i32 {
+    // Every name is checked before any is written.
+    let mut parsed = Vec::new();
+    for name in &models {
+        let Some((provider, model)) = name.split_once('/') else {
+            eprintln!("`{name}`: write it as provider/model");
+            return 2;
+        };
+        if !known_provider(config, provider) {
+            eprintln!("{}", unknown_provider(provider));
+            return 2;
+        }
+        let known = provider_model_ids(config, provider).await.unwrap_or_default();
+        // A model already listed as off may be turned on again whether or not it still exists.
+        if off && !known.is_empty() && !known.iter().any(|have| have == model) {
+            eprintln!(
+                "`{provider}` has no model `{model}`: `{app} model list --provider {provider} --all` shows its models",
+                app = crate::host_identity::app()
+            );
+            return 2;
+        }
+        parsed.push((provider.to_string(), model.to_string()));
+    }
+    for (provider, model) in parsed {
+        if let Err(error) = set_model_hidden(&provider, &model, off) {
+            eprintln!("{error}");
+            return 1;
+        }
+        println!("{provider}/{model} is {}.", if off { "off" } else { "on" });
+    }
+    0
 }
 
 pub(super) fn cli_provider_key_remove(provider: &str) -> i32 {

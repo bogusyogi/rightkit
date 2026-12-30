@@ -41,6 +41,13 @@ pub(crate) fn default_db_path() -> Result<String, String> {
             }
         }
     }
+    if !isolated {
+        // Stored command output goes where the database goes, not to the account's home when
+        // the environment names another data folder.
+        rightkit_agent_coding_tools::output_compaction::set_session_store_root(
+            dir.join("sessions"),
+        );
+    }
     rightkit_fs::ensure_private_dir(&dir).map_err(|error| {
         format!(
             "cannot create the private database directory {}: {error}",
@@ -440,6 +447,19 @@ pub(super) fn render_model_visibility(
 /// `BTreeMap` keeps the file stable across rewrites; a missing or
 /// malformed file means "nothing hidden".
 pub(crate) fn load_model_visibility() -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut map = load_legacy_model_visibility();
+    for off in load_current_merged_config().model.disabled {
+        if let Some((provider, model)) = off.split_once('/') {
+            let entry = map.entry(provider.to_string()).or_default();
+            if !entry.iter().any(|have| have == model) {
+                entry.push(model.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn load_legacy_model_visibility() -> std::collections::BTreeMap<String, Vec<String>> {
     let Some(path) = model_visibility_path() else {
         return Default::default();
     };
@@ -468,8 +488,15 @@ pub(super) fn save_model_visibility_at(
 /// The ONE visibility writer: the `/providers` screen and
 /// `{app} provider set-visibility` both call this.
 pub(crate) fn set_model_hidden(provider: &str, model: &str, hidden: bool) -> Result<(), String> {
-    let path = model_visibility_path().ok_or("no home directory for model visibility")?;
-    set_model_hidden_at(&path, provider, model, hidden)
+    set_model_off(provider, model, hidden)?;
+    // A model hidden by an older version is also listed in the old file.
+    if !hidden {
+        let path = model_visibility_path().ok_or("no home directory for model visibility")?;
+        if path.exists() {
+            set_model_hidden_at(&path, provider, model, false)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn set_model_hidden_at(
@@ -525,11 +552,58 @@ pub(crate) fn engine_route_provider(
     (!model.is_empty() && model == engine_model.trim()).then(|| provider.to_string())
 }
 
+/// The API address of a key provider that the catalog of OpenAI-compatible hosts does not list.
+/// Its saved key goes only to this host (`saved_key_binding`).
+pub(crate) fn unlisted_provider_base_url(provider_id: &str) -> Option<&'static str> {
+    match provider_id {
+        // Served with the native Messages protocol (`provider_client`).
+        "anthropic" => Some("https://api.anthropic.com/v1"),
+        "google" => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
+        "mistral" => Some("https://api.mistral.ai/v1"),
+        _ => None,
+    }
+}
+
+pub(crate) fn provider_base_url(provider_id: &str) -> Option<&'static str> {
+    rightkit_llm::agent_providers::find_provider(provider_id)
+        .map(|provider| provider.base_url)
+        .or_else(|| unlisted_provider_base_url(provider_id))
+}
+
+/// The provider and model a request names, before anything is built for them.
+pub(crate) fn requested_route(
+    config: &rightkit_agent_config::HostConfig,
+    requested_model: Option<&str>,
+    requested_provider: Option<&str>,
+) -> (String, String) {
+    let model = requested_model.map(str::trim).filter(|v| !v.is_empty());
+    if let Some(provider) = requested_provider.map(str::trim).filter(|v| !v.is_empty()) {
+        let model = model.map(str::to_string).or_else(|| {
+            config.provider_routes.get(provider).map(|route| route.model.clone())
+        });
+        return (provider.to_string(), model.unwrap_or_default());
+    }
+    let model = model.unwrap_or(config.model.default_model.trim());
+    if let Some((provider, model)) = model.split_once("::") {
+        return (provider.to_string(), model.to_string());
+    }
+    let provider = config
+        .provider_routes
+        .iter()
+        .find(|(_, route)| route.model.trim().eq_ignore_ascii_case(model))
+        .map_or(DEFAULT_HOSTED_PROVIDER_PRIORITY[0], |(name, _)| name.as_str());
+    (provider.to_string(), model.to_string())
+}
+
 pub(crate) fn resolve_engine_config(
     config: &rightkit_agent_config::HostConfig,
     requested_model: Option<&str>,
     requested_provider: Option<&str>,
 ) -> Option<api::EngineConfig> {
+    let (provider, model) = requested_route(config, requested_model, requested_provider);
+    if switched_off(config, &provider, &model).is_some() {
+        return None;
+    }
     // `--model provider::model` (the picker's route-qualified selection id)
     // names one route; the bare model id is what the provider and the model
     // catalog know.
@@ -538,10 +612,13 @@ pub(crate) fn resolve_engine_config(
         .filter(|v| !v.is_empty())
         .is_none()
     {
-        if let Some((provider_id, model)) = requested_model.and_then(|m| m.trim().split_once("::"))
-        {
+        let named = requested_model
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(config.model.default_model.trim());
+        if let Some((provider_id, model)) = named.split_once("::") {
             let known = config.provider_routes.contains_key(provider_id)
-                || rightkit_llm::agent_providers::find_provider(provider_id).is_some();
+                || provider_base_url(provider_id).is_some();
             if known && !model.is_empty() {
                 return resolve_engine_config(config, Some(model), Some(provider_id));
             }
@@ -554,7 +631,7 @@ pub(crate) fn resolve_engine_config(
         if let Some(route) = config.provider_routes.get(provider_id) {
             return engine_config_from_configured_route(provider_id, route, requested_model);
         }
-        let provider = rightkit_llm::agent_providers::find_provider(provider_id)?;
+        let base_url = provider_base_url(provider_id)?;
         // OpenAI's catalog route is authenticated by the native ChatGPT OAuth
         // broker in `provider_client`; it must not be rejected because no API
         // key exists in the legacy key store.
@@ -570,7 +647,7 @@ pub(crate) fn resolve_engine_config(
                 .map(str::trim)
                 .filter(|value| !value.is_empty())?
                 .to_string(),
-            base_url: provider.base_url.to_string(),
+            base_url: base_url.to_string(),
             fallback_models: config.model.fallback_models.clone(),
         });
     }

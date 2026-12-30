@@ -37,6 +37,32 @@ pub enum PickAction {
     OpenChat(String),
     /// Change one `[tui]` setting: key, new value.
     SetConfig(String, String),
+    /// Open the provider screen (keys, sign-in, vendor programs).
+    OpenProviders,
+    /// Start the ChatGPT sign-in: an address and a code, no browser needed.
+    SignInChatGpt,
+    /// Ask for the address of a server of one's own.
+    AddServer,
+    /// The address was asked; the model name is next.
+    ServerAddress,
+    /// The model was asked for the server at this address: add it.
+    ServerModel(String),
+    /// Keep this model as the default: `provider`, `model`.
+    DefaultModel(String, String),
+    /// Open the list where models are turned on and off.
+    OpenModels,
+    /// Turn one model off (`true`) or on again: `provider`, `model`.
+    ModelSwitch(String, String, bool),
+    /// Choose the model kept under this settings key.
+    ChooseModel(String),
+    /// Write one key of the settings file, or take it out, as `config set` / `unset` do.
+    SetSetting(String, Option<String>),
+    /// Show a line; nothing changes.
+    Show(String),
+    /// Show the end of the newest log file.
+    ShowLog,
+    /// Leave the first screen without setting anything up.
+    Skip,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +70,14 @@ pub enum PickKind {
     Home,
     Sidebar,
     Config,
+    /// The one screen a start with no provider opens.
+    FirstRun,
+    /// One typed line (a server address or a model name).
+    Prompt,
+    /// Pick the default model.
+    DefaultModel,
+    /// Models on and off, under `/config`.
+    Models,
 }
 
 /// A [`ListPicker`] plus the action each row carries.
@@ -410,6 +444,8 @@ pub struct ProjUi {
     pub settings_dirty: bool,
     /// The home screen opened before any chats were known; refill when ready.
     pub home_refresh: bool,
+    /// The first screen of a machine with no provider is being answered.
+    pub first_run: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -687,6 +723,84 @@ pub fn build_sidebar(
 }
 
 // ---------------------------------------------------------------------------
+// First screen of a machine with no provider
+// ---------------------------------------------------------------------------
+
+/// Add a key, sign in, use a vendor program, or add a server of one's own.
+pub fn build_first_run() -> ActionPicker {
+    let rows = [
+        (
+            "Add an API key          OpenRouter, Anthropic and others",
+            PickAction::OpenProviders,
+        ),
+        (
+            "Sign in with ChatGPT    shows an address and a code",
+            PickAction::SignInChatGpt,
+        ),
+        (
+            "Use Claude Code or AGY  your own install of their program",
+            PickAction::OpenProviders,
+        ),
+        (
+            "Add my own server       an OpenAI-compatible address",
+            PickAction::AddServer,
+        ),
+        ("Skip", PickAction::Skip),
+    ];
+    let mut params = PickerParams::picker(
+        43,
+        "No model provider is set up yet",
+        rows.iter()
+            .map(|(label, _)| SelectionItem::new(*label))
+            .collect(),
+    );
+    params.is_searchable = false;
+    params.footer_hint = Some("↑/↓ select · Enter choose · Esc skip".to_string());
+    ActionPicker {
+        kind: PickKind::FirstRun,
+        picker: ListPicker::new(params),
+        actions: rows.into_iter().map(|(_, action)| action).collect(),
+    }
+}
+
+/// One line to type, on the list widget: what is typed is the answer, and the single row stays
+/// under any answer because every character matches it.
+pub fn build_prompt(title: &str, help: &str, then: PickAction) -> ActionPicker {
+    let any: String = (' '..='~').collect();
+    let mut params = PickerParams::picker(
+        44,
+        title,
+        vec![SelectionItem::new("Enter to continue").search_value(any.repeat(96))],
+    );
+    params.subtitle = Some(help.to_string());
+    params.footer_hint = Some("type, then Enter · Esc cancel".to_string());
+    ActionPicker {
+        kind: PickKind::Prompt,
+        picker: ListPicker::new(params),
+        actions: vec![then],
+    }
+}
+
+/// The models that are on, to keep one as the default. Type to filter.
+pub fn build_default_model(rows: &[(String, String, bool)], notice: Option<&str>) -> ActionPicker {
+    let mut items = Vec::new();
+    let mut actions = Vec::new();
+    for (provider, model, on) in rows.iter().filter(|row| row.2) {
+        debug_assert!(*on);
+        items.push(SelectionItem::new(format!("{provider}/{model}")));
+        actions.push(PickAction::DefaultModel(provider.clone(), model.clone()));
+    }
+    let mut params = PickerParams::picker(45, "Default model", items);
+    params.subtitle = notice.map(str::to_string);
+    params.footer_hint = Some("type to filter · Enter keeps it · Esc later".to_string());
+    ActionPicker {
+        kind: PickKind::DefaultModel,
+        picker: ListPicker::new(params),
+        actions,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // /config screen
 // ---------------------------------------------------------------------------
 
@@ -698,15 +812,87 @@ fn next_in<'a>(values: &[&'a str], current: &str) -> &'a str {
     values[(at + 1) % values.len()]
 }
 
-/// `/config`: each row shows `key: value`; Enter cycles/toggles it and
-/// persists to `[tui]` in the user `config.toml`.
-pub fn build_config(settings: &TuiSettings) -> ActionPicker {
-    build_config_with_notice(settings, None)
+/// One row of `/config`: section, name, value, and the layer the value comes from.
+pub fn setting_row(section: &str, name: &str, value: &str, from: &str) -> String {
+    let value: String = if value.chars().count() > 46 {
+        value.chars().take(45).chain(['…']).collect()
+    } else {
+        value.to_string()
+    };
+    format!("{section:<12} {name:<22} {value:<46} {from}")
+        .trim_end()
+        .to_string()
 }
 
-/// `/config` screen that also shows the outcome of the change just made (the transcript notice
-/// can sit behind the overlay, so the confirmation is rendered inside it).
-pub fn build_config_with_notice(settings: &TuiSettings, notice: Option<&str>) -> ActionPicker {
+/// `/config`: the one settings screen. The host's rows (providers, models, defaults, permissions,
+/// logging, usage) come first, then how the terminal looks. Typing filters every row.
+pub fn build_settings(
+    rows: Vec<(String, PickAction)>,
+    settings: &TuiSettings,
+    notice: Option<&str>,
+) -> ActionPicker {
+    let (mut items, mut actions): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .map(|(text, action)| (SelectionItem::new(text), action))
+        .unzip();
+    let (look_items, look_actions) = look_rows(settings);
+    items.extend(look_items);
+    actions.extend(look_actions);
+    let mut params = PickerParams::picker(42, "Settings", items);
+    params.subtitle = notice.map(str::to_string);
+    params.footer_hint = Some("type to filter · ↑/↓ select · Enter change · Esc close".to_string());
+    ActionPicker {
+        kind: PickKind::Config,
+        picker: ListPicker::new(params),
+        actions,
+    }
+}
+
+/// Models on and off. Enter or Space flips the row.
+pub fn build_models(rows: &[(String, String, bool)]) -> ActionPicker {
+    let mut items = Vec::new();
+    let mut actions = Vec::new();
+    for (provider, model, on) in rows {
+        items.push(SelectionItem::new(format!("{provider}/{model}")).checked(*on));
+        actions.push(PickAction::ModelSwitch(
+            provider.clone(),
+            model.clone(),
+            *on,
+        ));
+    }
+    let mut params = PickerParams::picker(46, "Settings · Models", items);
+    params.subtitle = Some(if rows.is_empty() {
+        "No provider is ready yet: add a key or sign in first.".to_string()
+    } else {
+        "A model that is off is not listed and not used.".to_string()
+    });
+    params.footer_hint = Some("type to filter · Space on/off · Esc back".to_string());
+    ActionPicker {
+        kind: PickKind::Models,
+        picker: ListPicker::new(params),
+        actions,
+    }
+}
+
+/// The helper or the plan model: any model that is on, or none.
+pub fn build_choose_model(key: &str, title: &str, rows: &[(String, String, bool)]) -> ActionPicker {
+    let mut items = vec![SelectionItem::new("none (leave it to the default)")];
+    let mut actions = vec![PickAction::SetSetting(key.to_string(), None)];
+    for (provider, model, _) in rows.iter().filter(|row| row.2) {
+        items.push(SelectionItem::new(format!("{provider}/{model}")));
+        actions.push(PickAction::SetSetting(key.to_string(), Some(model.clone())));
+    }
+    let mut params = PickerParams::picker(47, title, items);
+    params.footer_hint = Some("type to filter · Enter keeps it · Esc back".to_string());
+    ActionPicker {
+        kind: PickKind::DefaultModel,
+        picker: ListPicker::new(params),
+        actions,
+    }
+}
+
+/// The `[tui]` rows: Enter cycles or toggles one and persists it in the user `config.toml`.
+fn look_rows(settings: &TuiSettings) -> (Vec<SelectionItem>, Vec<PickAction>) {
     let theme = if settings.theme.is_empty() {
         "auto"
     } else {
@@ -740,43 +926,40 @@ pub fn build_config_with_notice(settings: &TuiSettings, notice: Option<&str>) ->
             settings.agents_view_default,
         ),
     ] {
-        items.push(
-            SelectionItem::new(format!("{label}: {}", if enabled { "on" } else { "off" }))
-                .description("Enter toggles · persisted in [tui]"),
-        );
+        items.push(SelectionItem::new(setting_row(
+            "Look",
+            label,
+            if enabled { "on" } else { "off" },
+            "",
+        )));
         actions.push(PickAction::SetConfig(
             key.into(),
             if enabled { "off" } else { "on" }.into(),
         ));
     }
-    items.push(
-        SelectionItem::new(format!("theme: {theme}"))
-            .description("auto / dark / light — Enter cycles"),
-    );
+    items.push(SelectionItem::new(setting_row("Look", "theme", theme, "")));
     actions.push(PickAction::SetConfig(
         "theme".into(),
         next_in(&["auto", "dark", "light"], theme).to_string(),
     ));
-    items.push(
-        SelectionItem::new(format!("notify: {notify}"))
-            .description("auto / bel / osc9 / off — Enter cycles"),
-    );
+    items.push(SelectionItem::new(setting_row(
+        "Look", "notify", notify, "",
+    )));
     actions.push(PickAction::SetConfig(
         "notify".into(),
         next_in(&["auto", "bel", "osc9", "off"], notify).to_string(),
     ));
-    items.push(
-        SelectionItem::new(format!("vim: {vim}"))
-            .description("Vim editing in the composer — Enter toggles"),
-    );
+    items.push(SelectionItem::new(setting_row("Look", "vim", vim, "")));
     actions.push(PickAction::SetConfig(
         "vim".into(),
         if settings.vim { "off" } else { "on" }.to_string(),
     ));
-    items.push(
-        SelectionItem::new(format!("statusline: {status_now}"))
-            .description("footer items — Enter shows all / hides optional ones"),
-    );
+    items.push(SelectionItem::new(setting_row(
+        "Look",
+        "statusline",
+        &status_now,
+        "",
+    )));
     let status_next =
         if settings.statusline.is_empty() || settings.statusline.iter().any(|v| v == "all") {
             "model,ctx,goal".to_string()
@@ -795,28 +978,13 @@ pub fn build_config_with_notice(settings: &TuiSettings, notice: Option<&str>) ->
         } else {
             spec.default.to_string()
         };
-        items.push(
-            SelectionItem::new(format!("key {action}: {current}")).description(format!(
-                "{} Enter flips default/{}; set [tui.keymap] in config.toml for any key",
-                spec.summary,
-                if current == spec.default {
-                    next.as_str()
-                } else {
-                    spec.default
-                }
-            )),
-        );
+        items.push(SelectionItem::new(setting_row(
+            "Keys", action, &current, "",
+        )));
+        let _ = spec.summary;
         actions.push(PickAction::SetConfig(format!("keymap.{action}"), next));
     }
-    let mut params = PickerParams::picker(42, "Settings · [tui]", items);
-    params.is_searchable = false;
-    params.subtitle = notice.map(str::to_string);
-    params.footer_hint = Some("↑/↓ select · Enter change · Esc close".to_string());
-    ActionPicker {
-        kind: PickKind::Config,
-        picker: ListPicker::new(params),
-        actions,
-    }
+    (items, actions)
 }
 
 /// Applies one validated TUI setting to `config`; the error names an unknown key or bad value.

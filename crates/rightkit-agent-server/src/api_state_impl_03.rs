@@ -123,6 +123,8 @@ impl DaemonState {
             SessionSeed {
                 seed: None,
                 engine_seed: None,
+                stored_task_graph: Vec::new(),
+                stored_accepted_todos: None,
                 high_water: 0,
                 compaction_epoch: 0,
             },

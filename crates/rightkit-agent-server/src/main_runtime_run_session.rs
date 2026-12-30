@@ -48,7 +48,16 @@ pub(super) fn persistence_failed_message(event: &serde_json::Value) -> Option<St
 /// Shared CLI/TUI execution entry. Host selection is deliberately beneath
 /// presentation so both surfaces acquire InlineHost by default.
 pub(super) async fn run_session(args: RunArgs) -> i32 {
-    run_session_controlled(args, RunCancellation::new()).await
+    let code = run_session_controlled(args, RunCancellation::new()).await;
+    say_abandoned_background_commands();
+    code
+}
+
+/// A background command of a run without a daemon ends with this process: name each on screen.
+fn say_abandoned_background_commands() {
+    for command in rightkit_agent_engine_core::take_abandoned_background_commands() {
+        eprintln!("warning: the run ended while a background command was still running; it is stopped: {command}");
+    }
 }
 
 pub(super) async fn run_session_controlled(
@@ -115,4 +124,17 @@ pub(super) async fn run_session_controlled(
     rightkit_hooks::agent_hooks::wait_session_ends(std::time::Duration::from_secs(3)).await;
     rightkit_hooks::agent_hooks::wait_pending(std::time::Duration::from_secs(10)).await;
     code
+}
+
+/// What a run with no screen prints when nothing is set up: the commands to type.
+fn nothing_set_up() -> String {
+    let app = crate::host_identity::app();
+    format!(
+        "no model provider is configured. Do one of:\n  \
+         printf %s \"$KEY\" | {app} login openrouter --with-api-key --yes   (or anthropic, google)\n  \
+         {app} login openai   (ChatGPT subscription: shows an address and a code)\n  \
+         {app} provider add myserver --base-url http://HOST:PORT/v1 --model MODEL --yes\n\
+         then see the models with `{app} model list`, and keep one with:\n  \
+         {app} config set model.default-model PROVIDER/MODEL --yes"
+    )
 }

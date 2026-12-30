@@ -985,6 +985,12 @@ pub(super) async fn handle_event(
             requester.schedule_immediate();
             return;
         }
+        // F2 is the settings screen, the same one `/config` opens.
+        if key.code == KeyCode::F(2) && key.kind == KeyEventKind::Press {
+            host.execute_command("/config", "").await;
+            requester.schedule_immediate();
+            return;
+        }
         if is_ctrl_c(key) && turn.is_some() {
             if let Err(error) = cancel_active_turn(host, turn).await {
                 session.notice(transcript, error);
@@ -1750,6 +1756,16 @@ pub(super) async fn handle_event(
             let done = picker.is_done();
             if done {
                 session.providers_picker = None;
+                if std::mem::take(&mut session.proj.first_run) {
+                    let rows = host.model_rows().await;
+                    if rows.iter().any(|row| row.2) {
+                        session.proj.picker = Some(crate::tui_projects::build_default_model(
+                            &rows,
+                            Some("Keep one as the default."),
+                        ));
+                        requester.schedule_immediate();
+                    }
+                }
             }
             for intent in intents {
                 match intent {

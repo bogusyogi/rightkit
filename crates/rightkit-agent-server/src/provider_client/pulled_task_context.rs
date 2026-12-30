@@ -1720,9 +1720,9 @@ pub struct ProviderLlmClient {
     /// `tool_search` has scoped into visibility. Evaluated only at turn
     /// boundaries (once per `complete_with_metadata` call), never demoted.
     pub(super) promoted_tools: Mutex<PromotedToolState>,
-    /// Every deferred tool's definition for the current registry, refreshed each turn. Handed to the
-    /// native Anthropic client so promoted tools are surfaced inline rather than by editing `tools`.
-    pub(super) deferred_tool_defs: Mutex<Vec<serde_json::Value>>,
+    /// What the tool-schema telemetry has read of the transcript so far, so a request reads only
+    /// the messages added since the last one.
+    transcript_tally: Mutex<TranscriptToolTally>,
     /// P0-C 2c/2d: tracks the combined (system-prefix + tool-schema) cache
     /// prefix hash across turns so a change can be attributed to a reason
     /// and reported as a prefix-generation bump in telemetry.

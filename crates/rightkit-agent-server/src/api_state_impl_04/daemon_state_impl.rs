@@ -9,7 +9,7 @@ impl DaemonState {
         mut options: SessionRuntimeOptions,
     ) -> Arc<LiveSession> {
         let SessionIdentity { id, role, workspace_root, title, parent_session_id } = identity;
-        let SessionSeed { seed, engine_seed, high_water, compaction_epoch } = seed;
+        let SessionSeed { seed, engine_seed, stored_task_graph, stored_accepted_todos, high_water, compaction_epoch } = seed;
         // CR3 single-flight: the existence check and the final registry insert
         // below must be one critical section. Without it two concurrent
         // creates of the same id both pass the check, both spawn an engine
@@ -70,7 +70,7 @@ impl DaemonState {
         if explicit_native_provider.is_none() {
             if let Some((provider, model)) = selected_model.and_then(|m| m.split_once("::")) {
                 let known = workspace_config.provider_routes.contains_key(provider)
-                    || rightkit_llm::agent_providers::find_provider(provider).is_some();
+                    || crate::main_runtime::provider_base_url(provider).is_some();
                 if known && !model.is_empty() {
                     explicit_native_provider = Some(provider);
                     selected_model = Some(model);
@@ -246,7 +246,11 @@ impl DaemonState {
         // worktree nested inside it would hide the child's files from the parent and from the
         // `worktree` its result trailer reports.
         let already_isolated = parent_session_id.is_some() && is_engine_isolation_worktree(std::path::Path::new(workspace_root.trim()));
-        let requires_isolation = !already_isolated && rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
+        // `--yolo` names both the mode and the trust for this run: it works in the folder it was
+        // started in, where the caller looks for the result. So does its sub-agent (a config grant
+        // without a trust grant), which would not see uncommitted edits in a checkout of HEAD; one
+        // that writes beside another already has its own worktree.
+        let requires_isolation = !already_isolated && !config_grant && rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
         // A resume comes back in Ask or Plan, but the session's earlier edits are in the worktree
         // it was isolated in, so it goes on there whatever the mode.
         let resumes_in_worktree = seed.is_some() && !workspace_root.trim().is_empty() && is_engine_isolation_worktree(&std::path::Path::new(workspace_root.trim()).join(rightkit_agent_config::state_dir_name()).join("worktrees").join(id));
@@ -419,6 +423,9 @@ impl DaemonState {
             };
             effective_session_budget_ceiling(options.budget_ceiling_usd, configured)
         };
+        // Only a limit asked for this run refuses a model without a price.
+        let budget_needs_price = parent_session_id.is_none()
+            && options.budget_ceiling_usd.is_some_and(|limit| limit > 0.0);
         let requested_lineage_budget = options.lineage_budget.clone().or_else(|| {
         parent_session_id.and_then(|parent_id| self.get_session(parent_id).map(|parent| parent.lineage_budget.clone()))
         }).unwrap_or_else(|| rightkit_agent_engine_core::LineageBudget::from_usd(
@@ -462,11 +469,12 @@ impl DaemonState {
         let row_clone = row.clone();
         let id_clone = id_for_tombstone.clone();
         let result = tokio::task::spawn_blocking(move || {
-        let deleted = lock_recover(&deleted_clone, "deleted_session_ids");
-        if deleted.contains(&id_clone) {
+        // The store first: whoever starts a session takes `deleted_session_ids` on its own thread, and would
+        // stand still for as long as this waits for the store.
+        let s = store_clone.blocking_lock();
+        if lock_recover(&deleted_clone, "deleted_session_ids").contains(&id_clone) {
         return Ok(());
         }
-        let s = store_clone.blocking_lock();
         s.create_session(&row_clone).map_err(|e| e.to_string())
         })
         .await;
@@ -584,6 +592,15 @@ impl DaemonState {
             &mcp_channel,
         );
         }
+        if crate::harness_options::run_tests() && parent_session_id.is_none() && !options.safe_mode {
+            crate::completion_tests::watch_session(id, crate::completion_tests::Watched {
+                workspace: std::path::PathBuf::from(&effective_workspace_root),
+                trust: workspace_trust,
+                mode: permission_mode_rx.clone(),
+                stop: interrupt_rx.clone(),
+                conduit: Arc::downgrade(&conduit),
+            });
+        }
         let hook_bus_for_engine = hook_bus.clone();
         // Each `--add-dir` root takes effect with the session: tell `DirectoryAdded` hooks.
         if user_surfaces_enabled && !options.add_dir.is_empty() {
@@ -610,7 +627,7 @@ impl DaemonState {
         let pending_credential_requests: Arc<Mutex<rightkit_agent_engine_core::credential_request::PendingCredentialRequests>> = Arc::new(Mutex::new(rightkit_agent_engine_core::credential_request::PendingCredentialRequests::new()));
         let pending_plans: crate::plan_exit::PendingPlans = Arc::new(Mutex::new(HashMap::new()));
         let transcript: Arc<Mutex<Vec<TranscriptMessage>>> = Arc::new(Mutex::new(seed.clone().unwrap_or_default()));
-        let tasks: Arc<Mutex<Vec<rightkit_agent_engine_protocol::TaskNode>>> = Arc::new(Mutex::new(Vec::new()));
+        let tasks: Arc<Mutex<Vec<rightkit_agent_engine_protocol::TaskNode>>> = Arc::new(Mutex::new(stored_task_graph));
         let background_shells: rightkit_agent_coding_tools::background_shell::BgStore = Arc::new(Mutex::new(HashMap::new()));
         let process_launch_adapter = crate::main_runtime::governed_child_process_launcher().ok();
         let process_launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
@@ -643,7 +660,15 @@ impl DaemonState {
         let (catalog_requested_allowed_tools, catalog_requested_disallowed_tools) =
             own_tool_limit(&options, &workspace_config);
         let catalog_lazy_tool_loading = workspace_config.tools.lazy_tool_loading();
-        let catalog_eager_tools = workspace_config.tools.eager_tools.clone();
+        let mut catalog_eager_tools = workspace_config.tools.eager_tools.clone();
+        let lead_workers = if parent_session_id.is_none() && !options.safe_mode && !options.bare {
+            crate::model_policy::configured_workers(&workspace_config, split_available)
+        } else {
+            Vec::new()
+        };
+        if !lead_workers.is_empty() {
+            catalog_eager_tools.push("spawn_subagent".to_string());
+        }
         let catalog_model_interface = crate::session_tool_catalog::model_interface_from_config(
             workspace_config.tools.model_interface(),
         );
@@ -779,6 +804,19 @@ impl DaemonState {
                     fallback_models: Vec::new(),
                 })
         });
+        // A deny rule that cannot be applied would let through what it names: such a session
+        // runs nothing and answers with the fault (the daemon's answer to `run`'s exit 2).
+        if isolation_refusal.is_none() {
+            let problems = crate::permission_rules_check::permission_rule_problems(
+                std::path::Path::new(workspace_root.trim()),
+            );
+            if !problems.is_empty() {
+                isolation_refusal = Some(format!(
+                    "Session refused: permission rules cannot be applied, so nothing runs: {}. Correct the file and start a new session.",
+                    problems.join("; ")
+                ));
+            }
+        }
         // A refused session gets no engine.
         let session_engine_cfg = session_engine_cfg.filter(|_| isolation_refusal.is_none());
         {
@@ -794,7 +832,12 @@ impl DaemonState {
         let engine_cfg_for_auto = session_engine_cfg.clone();
         let session_id_for_auto = id.to_string();
         let workspace_root_for_auto = workspace_root.to_string();
-        let conduit_for_auto = conduit.clone();
+        // Weak: this task ends when the conduit closes, which its own reference would prevent. It then
+        // kept every ended session's conduit, transcript and tasks for the daemon's life.
+        let conduit_for_auto = Arc::downgrade(&conduit);
+        let approval_contexts_bg = pending_approval_contexts.clone();
+        let tool_catalog_bg = tool_catalog.clone();
+        let effective_workspace_bg = effective_workspace_root.clone();
         let is_top_level_session = parent_session_id.is_none();
         let cost_usd_bg = cost_usd.clone();
         let cost_billed_bg = cost_billed.clone();
@@ -895,10 +938,24 @@ impl DaemonState {
             )
             && session_title_prompt(&lock_recover(&transcript_bg, "session.transcript"))
                 .is_some();
-        if title_eligible && auto_title_started.compare_exchange( false, true, Ordering::SeqCst, Ordering::SeqCst, ).is_ok() {
+        if let Some(title_conduit) = title_eligible.then(|| conduit_for_auto.upgrade()).flatten() {
+        if auto_title_started.compare_exchange( false, true, Ordering::SeqCst, Ordering::SeqCst, ).is_ok() {
         let transcript_snapshot = lock_recover(&transcript_bg, "session.transcript").clone();
-        spawn_auto_title_task( AutoTitleSession { session_id: session_id_for_auto.clone(), title: title_for_auto.clone(), updated_at: updated_at_for_auto.clone(), workspace_root: workspace_root_for_auto.clone() }, conduit_for_auto.clone(), storage_for_auto.clone(), { let mut title_cfg = engine_cfg_for_auto.clone().unwrap(); if !small_model_for_title.is_empty() { title_cfg.model_id = small_model_for_title.clone(); } title_cfg }, transcript_snapshot, );
+        spawn_auto_title_task( AutoTitleSession { session_id: session_id_for_auto.clone(), title: title_for_auto.clone(), updated_at: updated_at_for_auto.clone(), workspace_root: workspace_root_for_auto.clone() }, title_conduit, storage_for_auto.clone(), { let mut title_cfg = engine_cfg_for_auto.clone().unwrap(); if !small_model_for_title.is_empty() { title_cfg.model_id = small_model_for_title.clone(); } title_cfg }, transcript_snapshot, );
         }
+        }
+        }
+        // What the files of an approval card hold, taken as the card is shown: an answer given later
+        // counts only while they still hold it.
+        ProtocolEvent::ToolApprovalRequested { call, .. } => {
+        let context = lock_recover(&approval_contexts_bg, "session.pending_approval_contexts").get(&call.id).cloned();
+        if let Some(context) = context {
+        let tools = tool_catalog_bg.snapshot();
+        crate::approval_binding::record(&h8_session_id, &call.id, &effective_workspace_bg, &context, tools.as_deref()).await;
+        }
+        }
+        ProtocolEvent::ToolApprovalResolved { tool_call_id, .. } => {
+        crate::approval_binding::forget(&h8_session_id, &tool_call_id);
         }
         ProtocolEvent::ToolResultAdded {
         session_id, created_at, result, .. } => {
@@ -1155,13 +1212,13 @@ impl DaemonState {
         // Credentials belong to the route they were issued for: the global
         // key is only paired with the global base URL, never with another
         // provider's catalog route.
-        let catalog_provider = rightkit_llm::agent_providers::find_provider(&d.provider_id);
+        let catalog_provider = crate::main_runtime::provider_base_url(&d.provider_id);
         let api_key = if catalog_provider.is_some() {
             rightkit_llm::agent_providers::load_api_key(&d.provider_id).unwrap_or_default()
         } else {
             global_cfg.api_key.clone()
         };
-        let base_url = catalog_provider .map(|p| p.base_url.to_string()) .unwrap_or_else(|| global_cfg.base_url.clone());
+        let base_url = catalog_provider .map(str::to_string) .unwrap_or_else(|| global_cfg.base_url.clone());
         (rightkit_llm::agent_providers::provider_model_id(&d.provider_id, &d.model_id), base_url, api_key, false, Default::default()) }
         }
         }
@@ -1323,12 +1380,26 @@ impl DaemonState {
         let (max_iterations, max_worker_tool_calls, budget_ceiling_usd) = {
         let s = lock_recover(&self.settings, "settings");
         let ceiling = effective_budget_ceiling_usd;
-        ( options.max_iterations.unwrap_or(s.max_iterations), crate::daemon_state::engine_worker_call_cap(s.max_workers as usize), ceiling, ) };
+        ( crate::api::round_limit(options.max_iterations.unwrap_or(s.max_iterations), parent_session_id.is_some()), crate::daemon_state::engine_worker_call_cap(s.max_workers as usize), ceiling, ) };
         let learned_lessons = if is_subagent && !zero_context {
         self.learning.lessons() } else {
         Vec::new() };
         let instinct_block = (!zero_context).then(|| instinct_guidance_block(self)).flatten();
         let environment_snapshot = (!zero_context).then(|| build_session_environment_snapshot(&workspace)).flatten();
+        // `stable_prefix`: what another task here would not share leaves the system prompt. A
+        // context fork sends its parent's prompt, so it sends its parent's context too.
+        let (environment_snapshot, instinct_block, session_context) = if rightkit_agent_engine_core::harness_options::stable_prefix() {
+            let own = crate::api::session_context_block(environment_snapshot.as_deref(), instinct_block.as_deref());
+            let inherited = parent_session_id
+                .filter(|_| options.fork_system_prompt.is_some())
+                .and_then(crate::api::session_context_of);
+            (None, None, inherited.or(own))
+        } else {
+            (environment_snapshot, instinct_block, None)
+        };
+        if let Some(context) = session_context.as_deref() {
+            crate::api::remember_session_context(id, context);
+        }
         let environment_snapshot = (!zero_context).then(|| {
             let posture = crate::api::session_posture_block(&options.mcp_channel, max_iterations as usize, options.wall_clock_limit_s);
             match environment_snapshot.as_deref() {
@@ -1377,6 +1448,7 @@ impl DaemonState {
         let mcp_disallowed_tools = options.disallowed_tools.clone();
         let tool_catalog_for_engine = tool_catalog.clone();
         let mcp_channel_for_engine = mcp_channel.clone();
+        let configured_max_tokens = workspace_config.model.max_tokens;
         let engine_task = tokio::spawn(async move {
         use crate::provider_client::ProviderLlmClient;
         use rightkit_agent_engine_core::engine::{SessionEngine, SessionEngineConfig};
@@ -1394,7 +1466,16 @@ impl DaemonState {
         // Tell a delegating session its sub-agent caps up front (W2-02/W2-04).
         let spawn_budget_note = tools.get("spawn_subagent").is_some().then(|| {
             let budget = crate::daemon_state::effective_run_budget(&daemon_state_for_provider, &session_id);
-            format!(
+            let workers = crate::model_policy::worker_note(&lead_workers)
+                .map(|note| format!("{note}\n"))
+                .unwrap_or_default();
+            if crate::harness_options::short_system() {
+                return format!(
+                    "{workers}Sub-agents: at most {} at once (background and read-only ones wait for a slot; another is refused) and {} in total.",
+                    budget.concurrent_max, budget.cumulative_max
+                );
+            }
+            workers + &format!(
                 "Sub-agent budget for this session: at most {} sub-agents run at once (extra background spawns queue for a free slot; a blocking spawn over the cap is refused); at most {} sub-agents in total. Plan your delegation to fit within {}.",
                 budget.concurrent_max, budget.cumulative_max, budget.cumulative_max
             )
@@ -1443,13 +1524,21 @@ impl DaemonState {
         // ORCH-17: a parented session created with no mode (reachable over `POST /sessions`) must not run unguarded.
         PermissionMode::AutoSafe } else {
         PermissionMode::Ask }),
-        workspace_trust, workspace_root: std::path::PathBuf::from(&workspace), max_iterations: max_iterations as usize, auto_post_edit_diagnostics: true, max_worker_tool_calls, budget_ceiling_usd, effort: requested_effort, permission_rules: Some(permission_rules_for_engine), abac_pdp: abac_pdp_for_engine, deny_globs: deny_globs_for_config(&workspace_config), skill_dirs: skill_dirs_for_engine, execution_backend: requested_execution_backend, execution_workspace_id: requested_execution_workspace_id, execution_workspace_path: requested_execution_workspace_path, execution_network_profile: requested_execution_network_profile, execution_resource_limits: requested_execution_resource_limits, execution_backend_registry: Some(execution_backend_registry_for_engine), mcp_channel: requested_mcp_channel, toolset: requested_toolset, runtime_middleware: runtime_middleware_for_engine, background_shells: Some(background_shells_for_engine), browser_sessions: Some(browser_sessions_for_engine), task_store: Some(task_store_for_engine), day_key: String::new(), context_fold_enabled: fold_archive_dir.is_some(), fold_archive_dir, loop_detector_config: loop_detector_config_for(&workspace_config), denial_tracker: Some(denial_tracker_for_engine), compaction_route_resolver, };
+        workspace_trust, workspace_root: std::path::PathBuf::from(&workspace), max_iterations: max_iterations as usize, auto_post_edit_diagnostics: true, max_worker_tool_calls, budget_ceiling_usd, budget_needs_price, effort: requested_effort, permission_rules: Some(permission_rules_for_engine), abac_pdp: abac_pdp_for_engine, deny_globs: deny_globs_for_config(&workspace_config), skill_dirs: skill_dirs_for_engine, execution_backend: requested_execution_backend, execution_workspace_id: requested_execution_workspace_id, execution_workspace_path: requested_execution_workspace_path, execution_network_profile: requested_execution_network_profile, execution_resource_limits: requested_execution_resource_limits, execution_backend_registry: Some(execution_backend_registry_for_engine), mcp_channel: requested_mcp_channel, toolset: requested_toolset, runtime_middleware: runtime_middleware_for_engine, background_shells: Some(background_shells_for_engine), browser_sessions: Some(browser_sessions_for_engine), task_store: Some(task_store_for_engine), day_key: String::new(), context_fold_enabled: fold_archive_dir.is_some(), fold_archive_dir, loop_detector_config: loop_detector_config_for(&workspace_config), denial_tracker: Some(denial_tracker_for_engine), compaction_route_resolver, };
         // Set up self-review fork (needs its own conduit handle before conduit_clone moves into the engine).
         // The review fork sends the transcript to the provider, so it gets the same secret-redacting
         // wrapper the engine puts around its own client; the raw client would send secrets unredacted.
         let self_review_llm: Arc<dyn rightkit_agent_engine_core::llm::LlmClient> = Arc::new(rightkit_agent_engine_core::secret_redaction::RedactingLlm::new(llm.clone(), Arc::new(rightkit_agent_engine_core::secret_redaction::SecretRedactor::new())));
         let self_review_fork = crate::daemon_self_review::DaemonSelfReviewFork::new(self_review_llm, conduit_clone.clone());
         let mut engine = SessionEngine::new(llm.clone(), tools, conduit_clone.clone(), engine_cfg);
+        engine.set_configured_output_cap(configured_max_tokens);
+        if let Some((call_id, tasks)) = stored_accepted_todos {
+            if let Some(tasks) = tasks {
+                engine.restore_accepted_todo_snapshot(call_id, tasks);
+            } else {
+                engine.restore_accepted_todo_snapshot_overflow(call_id);
+            }
+        }
         if let Ok(Ok(Some(token))) = tokio::task::spawn_blocking(
             crate::github_signin::resolve_access_token,
         ).await {
@@ -1573,37 +1662,15 @@ impl DaemonState {
             ));
         }
         // Loaded before the system prompt so the prompt can name the configured servers.
-        let mut mcp_manager = if options.no_mcp || options.bare {
-            rightkit_mcp::agent_mcp::McpManager::new()
-        } else {
-            // Canonical pooling (master-change 3.4): sessions in this
-            // workspace that configure the same server share one transport.
-            let launcher = crate::main_runtime::governed_mcp_process_launcher()
-                .expect("MCP process authority must be installed by host composition");
-            let launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
-                workspace_root: workspace.clone(),
-                sandbox_profile: options.safe_mode.then(|| "mcp".to_string()),
-                sandbox_required: options.safe_mode,
-                network_required: false,
-            };
-            // A203: project-scoped MCP declarations (`.mcp.json`,
-            // `<state folder>/mcp.json`) load only for a workspace this session
-            // resolved as explicitly Trusted; every other posture is fail-closed.
-            let project_trust = if workspace_trust == rightkit_agent_policy::WorkspaceTrust::Trusted {
-                rightkit_mcp::agent_mcp::ProjectTrust::Trusted
-            } else {
-                rightkit_mcp::agent_mcp::ProjectTrust::Untrusted
-            };
-            rightkit_mcp::agent_mcp::load_for_session(
-                Some(std::path::Path::new(&workspace)),
-                options.mcp_config.as_deref().map(std::path::Path::new),
-                &mcp_pool_for_engine,
-                launcher,
-                launch_context,
-                project_trust,
-            )
-            .await
-        };
+        let mut mcp_manager = load_session_mcp(
+            &workspace,
+            options.no_mcp || options.bare,
+            options.safe_mode,
+            options.mcp_config.as_deref(),
+            workspace_trust,
+            &mcp_pool_for_engine,
+        )
+        .await;
         // `expose = "direct"` servers: wait for them (bounded) and put their tools in the model's tool
         // list from the first request; the catalog adopts the replacement at its next provider boundary.
         let mut direct_defs = mcp_manager.direct_tools().await;
@@ -1653,6 +1720,20 @@ impl DaemonState {
         *lock_recover(&rendered_system_prompt_for_task, "session.system_prompt") = combined_system.clone();
         if let Some(prompt) = combined_system.as_ref() {
         engine.set_system_prompt(prompt.clone());
+        }
+        // `--system-prompt` replaces the environment part too, wherever it stands.
+        if let Some(context) = session_context.filter(|_| user_system_prompt.is_none()) {
+            engine.set_session_context(context);
+        }
+        if rightkit_agent_engine_core::harness_options::rules() {
+            if let Some(storage) = storage_for_marker.as_ref() {
+                engine.set_standing_rules(crate::user_rules::projection(
+                    storage,
+                    &workspace,
+                    &session_id,
+                    seed_for_engine.as_deref().is_some_and(crate::user_rules::is_shortened),
+                ));
+            }
         }
         if let Some(msgs) = seed_for_engine {
         engine.seed_transcript(msgs);
@@ -1835,6 +1916,7 @@ impl DaemonState {
         while let Ok(request) = rewind_rx.try_recv() {
         request.apply(&mut engine);
         }
+        let cache_ping_in = engine.cache_ping_in();
         tokio::select! {
         _ = compaction_wake_notify.notified() => {
         compaction_wake_pending = true;
@@ -1884,6 +1966,7 @@ impl DaemonState {
             std::sync::atomic::Ordering::Acquire,
             |count| count.checked_sub(1),
         );
+        crate::completion_tests::begin_turn(&session_id);
         let file_turn = rightkit_agent_coding_tools::shell::new_file_tracking_turn();
         rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id, file_turn).await;
         if turn_checkpoints_enabled {
@@ -2137,6 +2220,24 @@ impl DaemonState {
         tracing::warn!(session_id = %session_id, error = %error, "failed to persist session status");
         }
         }
+        if rightkit_agent_engine_storage::harness_options::bounded_resume() {
+            if let Some(store) = storage_for_marker.clone() {
+                // The turn's last events are on their way to storage. A checkpoint covers what is
+                // stored, so one taken without them is only shorter.
+                let _ = conduit_clone.durable_settled(std::time::Duration::from_secs(5)).await;
+                let checkpoint_session_id = session_id.clone();
+                let advanced = tokio::task::spawn_blocking(move || {
+                    crate::api::advance_resume_checkpoint(&store, &checkpoint_session_id)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+                match advanced {
+                    Ok(Some(through_seq)) => tracing::info!(session_id = %session_id, through_seq, "resume checkpoint stored"),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(session_id = %session_id, %error, "the resume checkpoint was not stored"),
+                }
+            }
+        }
         // F-11: wake event-driven `wait_for_subagents` waiters now that the
         // terminal status write has been attempted (store guard is dropped).
         SUBAGENT_STATUS_CHANGED.notify_waiters();
@@ -2182,6 +2283,9 @@ impl DaemonState {
         Err(error) => Err(error),
         };
         let _ = command.response.send(result);
+        }
+        () = tokio::time::sleep(cache_ping_in.unwrap_or_default()), if cache_ping_in.is_some() => {
+        engine.keep_cache_warm().await;
         }
         Some(command) = side_question_rx.recv() => {
         let result = engine.answer_side_question(&command.question).await;
@@ -2263,7 +2367,8 @@ impl DaemonState {
             );
         }
         });
-        crate::daemon_state::supervise_session_engine_task_persisting(engine_task, panic_watch_conduit, panic_watch_session_id, storage_for_supervisor.clone());
+        let engine_ended = crate::daemon_state::supervise_session_engine_task_persisting(engine_task, panic_watch_conduit, panic_watch_session_id, storage_for_supervisor.clone());
+        crate::session_release::release_when_ended(self.clone(), id.to_string(), engine_ended, removed_tx.subscribe());
         Some(tx) } else {
         rightkit_agent_telemetry::record_remaining_context_ceiling(
             rightkit_agent_telemetry::RemainingContextInput::unavailable_for_session(
@@ -2322,17 +2427,33 @@ impl DaemonState {
         let storage_for_run_origin_driver = self.storage.clone();
         let typed_mutations_for_driver = typed_mutations.clone();
         let workspace_trust_for_driver = workspace_trust;
+        let mcp_pool_for_driver = self.mcp_pool.clone();
+        let (no_mcp_for_driver, safe_mode_for_driver) =
+            (options.no_mcp || options.bare, options.safe_mode);
+        let mcp_config_for_driver = options.mcp_config.clone();
+        // `--tools` / `--exclude-tools` entries naming qualified MCP tools, as in the other engine.
+        let mcp_names = |names: &[String]| {
+            names
+                .iter()
+                .filter(|name| name.starts_with("mcp__"))
+                .cloned()
+                .collect()
+        };
+        let mcp_filter_for_driver = rightkit_mcp::agent_mcp::McpToolNameFilter {
+            include: mcp_names(&options.allowed_tools),
+            exclude: mcp_names(&options.disallowed_tools),
+        };
         let is_subagent_for_driver = parent_session_id.is_some();
         let role_for_driver = role.map(|s| s.to_string());
         let skill_dirs_for_driver = self.session_skill_dirs(workspace_root, workspace_trust);
         let (max_iterations_for_driver, max_worker_tool_calls_for_driver) = {
             let settings = lock_recover(&self.settings, "settings");
             (
-                options.max_iterations.unwrap_or(settings.max_iterations) as usize,
+                crate::api::round_limit(options.max_iterations.unwrap_or(settings.max_iterations), is_subagent_for_driver) as usize,
                 crate::daemon_state::engine_worker_call_cap(settings.max_workers as usize),
             )
         };
-        tokio::spawn(async move {
+        let driver_task = tokio::spawn(async move {
             use rightkit_agent_engine_core::engine::{SessionEngine, SessionEngineConfig};
             use rightkit_agent_policy::PermissionMode;
 
@@ -2354,6 +2475,7 @@ impl DaemonState {
                 auto_post_edit_diagnostics: true,
                 max_worker_tool_calls: max_worker_tool_calls_for_driver,
                 budget_ceiling_usd: effective_budget_ceiling_usd,
+                budget_needs_price,
                 effort: requested_effort_for_driver,
                 permission_rules: Some(permission_rules_for_driver),
                 skill_dirs: skill_dirs_for_driver,
@@ -2393,6 +2515,12 @@ impl DaemonState {
             if let Some(diagnostics) = mutation_diagnostics_for_driver {
                 engine.set_mutation_diagnostics(diagnostics);
             }
+            // Without these the calls of a wrapped CLI are judged as if no sandbox confined them.
+            engine.set_os_sandbox_enforced(os_sandbox_enforced_for_engine);
+            engine.set_run_scoped_workspace_trust(trust_grant);
+            if let Some(config) = web_search_config_from_config(&workspace_config_for_driver) {
+                engine.set_web_search_config(config);
+            }
             engine.set_hook_bus(hook_bus_for_driver);
             if is_subagent_for_driver {
                 engine.set_subagent_role(role_for_driver.clone().unwrap_or_else(|| "subagent".to_string()));
@@ -2425,7 +2553,34 @@ impl DaemonState {
                 pending: plan_pending_for_driver,
                 context_reset: Default::default(),
             }));
-            while let Some(request) = driver_tool_rx.recv().await {
+            // The CLI's `mcp_call` and `list_mcp_tools` reach the user's servers through this.
+            let mut mcp_manager = load_session_mcp(
+                &workspace,
+                no_mcp_for_driver,
+                safe_mode_for_driver,
+                mcp_config_for_driver.as_deref(),
+                workspace_trust_for_driver,
+                &mcp_pool_for_driver,
+            )
+            .await;
+            mcp_manager.set_tool_name_filter(mcp_filter_for_driver);
+            // A call may come at once: wait (bounded by each server's start-up limit) until the
+            // servers have said what they offer.
+            for name in mcp_manager.server_names() {
+                mcp_manager.wait_for_server(&name).await;
+            }
+            // A tool is callable by name once it has been listed.
+            mcp_manager.discover_all().await;
+            engine.set_mcp(Arc::new(mcp_manager));
+            loop {
+                let request = tokio::select! {
+                    // Changed when the session is removed, an error once it is gone.
+                    _ = removed_rx.changed() => break,
+                    request = driver_tool_rx.recv() => match request {
+                        Some(request) => request,
+                        None => break,
+                    },
+                };
                 let call_id = request.call.id.clone();
                 let mut response = request.response;
                 let result = if request.permission_only {
@@ -2446,6 +2601,7 @@ impl DaemonState {
                 }
             }
         });
+        crate::session_release::release_when_ended(self.clone(), id.to_string(), driver_task, removed_tx.subscribe());
         None };
         let compact_tx = msg_tx.as_ref().map(|_| compact_tx);
         let compaction_policy_tx = msg_tx.as_ref().map(|_| compaction_policy_tx);

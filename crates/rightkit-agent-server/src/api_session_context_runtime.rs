@@ -26,7 +26,23 @@ pub(crate) fn session_posture_block(
         max_iterations,
         wall_clock_limit_s,
         crate::host_options::posture_states_limits(),
+        crate::harness_options::short_system(),
     )
+}
+
+/// The value of [`round_limit`] for a turn without one.
+pub(crate) const NO_ROUND_LIMIT: u32 = u32::MAX;
+/// A sub-agent has nobody watching its rounds, so it keeps a limit when none is set.
+const SUBAGENT_ROUNDS: u32 = 100;
+
+/// The model rounds a turn may take. `0` is "no limit": as in Codex, OpenCode and Pi, a turn ends
+/// when the model is done, on the spending limit, or on the no-progress limits.
+pub(crate) fn round_limit(configured: u32, subagent: bool) -> u32 {
+    match (configured, subagent) {
+        (0, false) => NO_ROUND_LIMIT,
+        (0, true) => SUBAGENT_ROUNDS,
+        (set, _) => set,
+    }
 }
 
 /// [`session_posture_block`] with the host option passed in.
@@ -35,11 +51,30 @@ fn posture_block_text(
     max_iterations: usize,
     wall_clock_limit_s: Option<u64>,
     states_limits: bool,
+    short: bool,
 ) -> String {
+    if short {
+        return short_posture_block_text(
+            mcp_channel,
+            max_iterations,
+            wall_clock_limit_s.filter(|_| states_limits),
+            states_limits,
+        );
+    }
     let attached = if matches!(mcp_channel, "schedule" | "webhook") {
         "no person is attached to this session; a call that needs approval is denied at once as `unattended` and you are told, an `ask_user` question is declined, and a plan cannot be approved"
     } else {
         "a person is normally attached; a call that needs approval waits for them, and when nobody is attached it is denied at once as `unattended`"
+    };
+    let rounds = if max_iterations >= NO_ROUND_LIMIT as usize {
+        String::new()
+    } else {
+        let charge = if states_limits {
+            ", where a round that only runs read-only tools and writes no text counts as a quarter"
+        } else {
+            ""
+        };
+        format!("\nIteration budget: at most {max_iterations} model rounds per turn{charge}; the turn stops when it is spent, so plan the work to fit.")
     };
     if states_limits {
         let time_limit = wall_clock_limit_s
@@ -51,19 +86,47 @@ fn posture_block_text(
             })
             .unwrap_or_default();
         return format!(
-            "<session_posture>\nApproval: {attached}.\nIteration budget: at most {max_iterations} model rounds per turn, where a round that only runs read-only tools and writes no text counts as a quarter; the turn stops when it is spent, so plan the work to fit.{time_limit}\nThe permission mode and the shell sandbox (and whether it allows network) are stated in a `Session state` line of the system reminder at the end of a user message, the first time and again whenever they change.\n</session_posture>"
+            "<session_posture>\nApproval: {attached}.{rounds}{time_limit}\nThe permission mode and the shell sandbox (and whether it allows network) are stated in a `Session state` line of the system reminder at the end of a user message, the first time and again whenever they change.\n</session_posture>"
         );
     }
     format!(
-        "<session_posture>\nApproval: {attached}.\nIteration budget: at most {max_iterations} model rounds per turn; the turn stops when it is spent, so plan the work to fit.\nThe permission mode and the shell sandbox (and whether it allows network) are stated in a `Session state` line of the system reminder at the end of a user message, the first time and again whenever they change.\n</session_posture>"
+        "<session_posture>\nApproval: {attached}.{rounds}\nThe permission mode and the shell sandbox (and whether it allows network) are stated in a `Session state` line of the system reminder at the end of a user message, the first time and again whenever they change.\n</session_posture>"
     )
 }
 
-/// Whole seconds from `start` to `end` (both RFC 3339), or `None` when either does not parse or `end` is earlier.
-fn seconds_between(start: &str, end: &str) -> Option<u64> {
-    let start = rightkit_time::DateTime::parse_rfc3339(start)?.unix_seconds();
-    let end = rightkit_time::DateTime::parse_rfc3339(end)?.unix_seconds();
-    u64::try_from(end.checked_sub(start)?).ok()
+/// `short_system`: the same facts as [`posture_block_text`], each said once.
+fn short_posture_block_text(
+    mcp_channel: &str,
+    max_iterations: usize,
+    wall_clock_limit_s: Option<u64>,
+    quarter_rounds: bool,
+) -> String {
+    let approval = if matches!(mcp_channel, "schedule" | "webhook") {
+        "No person is attached: a call that needs approval is denied at once as `unattended`, `ask_user` is declined and a plan cannot be approved."
+    } else {
+        "A call that needs approval waits for the person; with nobody attached it is denied at once as `unattended`."
+    };
+    let rounds = if max_iterations >= NO_ROUND_LIMIT as usize {
+        String::new()
+    } else {
+        let quarter = if quarter_rounds {
+            " (one that only reads and writes no text counts as a quarter)"
+        } else {
+            ""
+        };
+        format!(" A turn has at most {max_iterations} model rounds{quarter}.")
+    };
+    let time_limit = wall_clock_limit_s
+        .map(|seconds| {
+            format!(
+                " The run is stopped {} after it starts: finish or report before that.",
+                duration_phrase(seconds)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "<session_posture>\n{approval}{rounds}{time_limit} The permission mode and shell sandbox are in the `Session state` line of a user message's system reminder, and again when they change.\n</session_posture>"
+    )
 }
 
 /// `seconds` as the posture and the reminder state it: "45 s", "5 min", "5 min 30 s", "1 h 5 min".
@@ -149,6 +212,14 @@ pub(crate) fn seed_told_session_state(session_id: &str, told: ToldSessionState) 
         .unwrap_or_else(|error| error.into_inner())
         .entry(session_id.to_string())
         .or_insert(told);
+}
+
+/// Drop what a session that ended told the model. A resume loads it again from the stored session.
+pub(crate) fn forget_told_session_state(session_id: &str) {
+    told_session_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(session_id);
 }
 
 /// The `Session state` text for the user turn sent at `created_at`, or `None` when it is what the model was last
@@ -431,37 +502,7 @@ pub(crate) fn user_turn_reminder_with_state_at(
     learned_lessons: &[String],
     session_state: Option<&str>,
 ) -> String {
-    user_turn_reminder_in_session(created_at, learned_lessons, session_state, None)
-}
-
-/// [`user_turn_reminder_with_state_at`] for a live session that started at `session_started_at`: with host
-/// option `posture_states_limits` the reminder also says how long the session has run when the turn was sent.
-/// Both times come from stored events, so the line reads the same whenever the turn is rebuilt from them.
-pub(crate) fn user_turn_reminder_in_session(
-    created_at: &str,
-    learned_lessons: &[String],
-    session_state: Option<&str>,
-    session_started_at: Option<&str>,
-) -> String {
-    reminder_text(
-        created_at,
-        learned_lessons,
-        session_state,
-        session_started_at.filter(|_| crate::host_options::posture_states_limits()),
-    )
-}
-
-/// The reminder; the elapsed line is added when `session_started_at` is given.
-fn reminder_text(
-    created_at: &str,
-    learned_lessons: &[String],
-    session_state: Option<&str>,
-    session_started_at: Option<&str>,
-) -> String {
     let mut sections = vec![format!("Current UTC time: {created_at}")];
-    if let Some(seconds) = session_started_at.and_then(|start| seconds_between(start, created_at)) {
-        sections.push(format!("Session running for {}.", duration_phrase(seconds)));
-    }
     if let Some(state) = session_state {
         sections.push(state.to_string());
     }
@@ -987,9 +1028,9 @@ mod snapshot_cap_tests {
 #[cfg(test)]
 mod session_posture_tests {
     use super::{
-        duration_phrase, first_told_session_state, posture_block_text, reminder_text,
-        sandbox_phrase, seed_told_session_state, session_posture_block, told_session_state_at,
-        told_turn_key, ToldSessionState, TOLD_SESSION_STATE_KEY,
+        duration_phrase, first_told_session_state, posture_block_text, sandbox_phrase,
+        seed_told_session_state, session_posture_block, told_session_state_at, told_turn_key,
+        ToldSessionState, TOLD_SESSION_STATE_KEY,
     };
     use rightkit_agent_policy::SandboxTier;
 
@@ -1023,14 +1064,14 @@ mod session_posture_tests {
 
     #[test]
     fn with_limits_stated_the_posture_names_the_quarter_round_and_the_time_limit() {
-        let plain = posture_block_text("schedule", 16, Some(120), false);
+        let plain = posture_block_text("schedule", 16, Some(120), false, false);
         assert_eq!(
             plain,
-            posture_block_text("schedule", 16, None, false),
+            posture_block_text("schedule", 16, None, false, false),
             "off: no time limit line"
         );
         assert!(!plain.contains("quarter"));
-        let stated = posture_block_text("schedule", 16, Some(120), true);
+        let stated = posture_block_text("schedule", 16, Some(120), true, false);
         assert!(stated.contains(
             "a round that only runs read-only tools and writes no text counts as a quarter"
         ));
@@ -1038,7 +1079,25 @@ mod session_posture_tests {
             stated.contains("Time limit: this run is stopped 2 min after it starts"),
             "{stated}"
         );
-        assert!(!posture_block_text("cli", 16, None, true).contains("Time limit"));
+        assert!(!posture_block_text("cli", 16, None, true, false).contains("Time limit"));
+    }
+
+    #[test]
+    fn the_short_posture_states_the_same_limits() {
+        let scheduled = posture_block_text("schedule", 16, Some(120), true, true);
+        for fact in [
+            "No person is attached",
+            "16 model rounds",
+            "a quarter",
+            "2 min",
+            "Session state",
+        ] {
+            assert!(scheduled.contains(fact), "{fact}: {scheduled}");
+        }
+        let attended = posture_block_text("cli", 16, Some(120), false, true);
+        assert!(attended.contains("waits for the person"));
+        assert!(!attended.contains("2 min") && !attended.contains("quarter"));
+        assert!(scheduled.len() < posture_block_text("schedule", 16, Some(120), true, false).len());
     }
 
     #[test]
@@ -1140,28 +1199,6 @@ mod session_posture_tests {
         assert!(ToldSessionState::from_config_json("not json")
             .turns
             .is_empty());
-    }
-
-    #[test]
-    fn the_reminder_says_how_long_the_session_has_run_from_stored_times() {
-        let at = "2026-12-09T10:07:30Z";
-        let with = reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z"));
-        assert!(with.contains("Session running for 7 min 30 s."), "{with}");
-        assert_eq!(
-            with,
-            reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z")),
-            "rebuilds byte for byte"
-        );
-        let without = reminder_text(at, &[], None, None);
-        assert!(!without.contains("Session running"));
-        assert_eq!(
-            without,
-            super::user_turn_reminder_with_state_at(at, &[], None)
-        );
-        assert!(!reminder_text(at, &[], None, Some("not a time")).contains("Session running"));
-        assert!(
-            !reminder_text(at, &[], None, Some("2026-12-09T11:00:00Z")).contains("Session running")
-        );
     }
 
     #[test]

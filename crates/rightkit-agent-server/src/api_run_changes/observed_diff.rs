@@ -275,9 +275,10 @@ pub(super) fn git_baseline(workspace_root: &str) -> GitBaselineSummary {
     }
     // One launch for both values: `--abbrev-ref` applies to the arguments
     // that follow it, so the output is the full sha then the branch name.
-    let (head_sha, branch) = match run_git(
+    let (head_sha, branch) = match run_git_cached(
         workspace_root,
         &["rev-parse", "HEAD", "--abbrev-ref", "HEAD"],
+        git_head_stamp(root),
     ) {
         Some(out) => {
             let mut lines = out.lines();
@@ -288,10 +289,8 @@ pub(super) fn git_baseline(workspace_root: &str) -> GitBaselineSummary {
         }
         None => (None, None),
     };
-    let untracked_count = run_git(workspace_root, &["status", "--porcelain"])
-        .map(|s| s.lines().filter(|line| line.starts_with("??")).count())
-        .unwrap_or(0);
-    let index_fingerprint = run_git(workspace_root, &["write-tree"]);
+    let untracked_count = untracked_count(workspace_root).unwrap_or(0);
+    let index_fingerprint = run_git_cached(workspace_root, &["write-tree"], git_index_stamp(root));
     GitBaselineSummary {
         present: head_sha.is_some(),
         head_sha: head_sha.filter(|s| !s.is_empty()),
@@ -299,6 +298,91 @@ pub(super) fn git_baseline(workspace_root: &str) -> GitBaselineSummary {
         index_fingerprint: index_fingerprint.filter(|s| !s.is_empty()),
         untracked_count,
     }
+}
+
+/// The files and folders `git status` calls untracked. Listing them starts no program of the
+/// repository's configuration, so it needs none of the containment of [`run_git`], whose launch cost
+/// more than the rest of a short task.
+fn untracked_count(workspace_root: &str) -> Option<usize> {
+    let mut git = std::process::Command::new("git");
+    git.args(["-c", "core.fsmonitor=false", "--no-optional-locks"])
+        .args(["ls-files", "-z", "--others", "--exclude-standard"])
+        .args(["--directory", "--no-empty-directory"])
+        .current_dir(workspace_root)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (done, listing) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("untracked-count".into())
+        .spawn(move || done.send(git.output()))
+        .ok()?;
+    let output = listing
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .ok()?
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| output.stdout.iter().filter(|byte| **byte == 0).count())
+}
+
+/// What `git rev-parse HEAD` depends on: the text of `HEAD`, of the ref it names and the stamp of
+/// `packed-refs`. `None` (a linked worktree, or anything unreadable) means "ask git".
+fn git_head_stamp(root: &Path) -> Option<String> {
+    let git = root.join(".git");
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let named = head
+        .strip_prefix("ref: ")
+        .map(|name| std::fs::read_to_string(git.join(name.trim())).unwrap_or_default());
+    Some(format!(
+        "{head}|{named:?}|{:?}",
+        file_stamp(&git.join("packed-refs"))
+    ))
+}
+
+/// What `git write-tree` depends on: the index file.
+fn git_index_stamp(root: &Path) -> Option<String> {
+    file_stamp(&root.join(".git").join("index"))
+}
+
+fn file_stamp(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let changed = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}:{}", meta.len(), changed.as_nanos()))
+}
+
+/// [`run_git`], answered from the last run while `stamp` is unchanged. An edit of a working file
+/// changes neither stamp, so an edit no longer starts these two processes.
+fn run_git_cached(workspace_root: &str, args: &[&str], stamp: Option<String>) -> Option<String> {
+    type Answers = HashMap<(String, String), (String, Option<String>)>;
+    static ANSWERS: std::sync::OnceLock<std::sync::Mutex<Answers>> = std::sync::OnceLock::new();
+    let Some(stamp) = stamp else {
+        return run_git(workspace_root, args);
+    };
+    let answers = ANSWERS.get_or_init(Default::default);
+    let key = (workspace_root.to_string(), args.join(" "));
+    if let Some((seen, answer)) = answers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+    {
+        if *seen == stamp {
+            return answer.clone();
+        }
+    }
+    let answer = run_git(workspace_root, args);
+    let mut held = answers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if held.len() >= 64 {
+        held.clear();
+    }
+    held.insert(key, (stamp, answer.clone()));
+    answer
 }
 
 pub(super) fn run_git(workspace_root: &str, args: &[&str]) -> Option<String> {

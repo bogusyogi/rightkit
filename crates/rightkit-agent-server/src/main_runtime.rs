@@ -1,8 +1,9 @@
 use crate::api::{self, build_router, now_iso, DaemonState, SharedStorage};
 use crate::cli::{
-    AppCommand, Cli, Command, CompletionShell, DebugCommand, DiagnosticsCommand, ExecpolicyCommand,
-    ExecutionCommand, FeaturesCommand, HooksCommand, ImportSource, LaunchCli, LearningCommand,
-    LocalModelCommand, McpCommand, OutputFormat, PermissionCommand, PluginCommand, ProviderCommand,
+    cli_provider_ids, parse_provider_key_provider, AppCommand, Cli, Command, CompletionShell,
+    ConfigCommand, DebugCommand, DiagnosticsCommand, ExecpolicyCommand, ExecutionCommand,
+    FeaturesCommand, HooksCommand, ImportSource, LaunchCli, LearningCommand, LocalModelCommand,
+    McpCommand, ModelCommand, OutputFormat, PermissionCommand, PluginCommand, ProviderCommand,
     RecipeCommand, RemoteCommand, ScheduleCommand, SessionCommand, SkillCommand, SpecCommand,
     ToolsetCommand,
 };
@@ -141,6 +142,12 @@ pub(crate) use main_runtime_server::*;
 #[path = "main_runtime_config.rs"]
 mod main_runtime_config;
 pub(crate) use main_runtime_config::*;
+#[path = "main_runtime_model_switch.rs"]
+mod main_runtime_model_switch;
+pub(crate) use main_runtime_model_switch::*;
+#[path = "main_runtime_config_cmd.rs"]
+mod main_runtime_config_cmd;
+pub(crate) use main_runtime_config_cmd::*;
 
 #[cfg(test)]
 #[path = "main_runtime_vendor_initialize_tests.rs"]

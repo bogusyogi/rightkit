@@ -646,6 +646,7 @@ pub async fn drive(host: impl TurnHost) -> i32 {
             (result, panicked) = wait_turn(&mut turn), if turn.is_some() => {
                 turn = None;
                 composer.set_streaming(false);
+                let summary = session.take_turn_summary();
                 session.working_started = None;
                 session.live_tail_until = Some(Instant::now() + Duration::from_secs(10));
                 session.working_signal = None;
@@ -782,6 +783,9 @@ pub async fn drive(host: impl TurnHost) -> i32 {
                             pending_followups.clear();
                         }
                     }
+                }
+                if let Some(summary) = summary {
+                    session.notice(&mut transcript, summary);
                 }
                 // S:I10 — nothing is in flight now (unless a steer just
                 // spawned a follow-up), so the popup's disabled reasons are
@@ -1751,12 +1755,29 @@ pub(super) async fn try_open_overlay_chord(
         open_project_picker(host, session, PickKind::Home).await;
     } else if config {
         session.proj.settings = host.tui_settings();
-        session.proj.picker = Some(crate::tui_projects::build_config(&session.proj.settings));
+        open_settings(host, session, None, None).await;
     } else {
         return false;
     }
     requester.schedule_immediate();
     true
+}
+
+/// Build `/config` from what the settings files say now, keeping the typed filter and the row.
+async fn open_settings(
+    host: &impl TurnHost,
+    session: &mut SessionState,
+    notice: Option<&str>,
+    at: Option<(String, usize)>,
+) {
+    session.proj.settings = host.tui_settings();
+    let rows = host.settings_rows().await;
+    let mut screen = crate::tui_projects::build_settings(rows, &session.proj.settings, notice);
+    if let Some((query, row)) = at {
+        screen.picker.push_query(&query);
+        screen.picker.select(row);
+    }
+    session.proj.picker = Some(screen);
 }
 
 /// Drive the open project/sidebar/config overlay with one event. Returns
@@ -1781,6 +1802,15 @@ pub(super) async fn handle_action_picker(
     use crate::tui_projects::{
         expand_path, key_matches, looks_like_path, project_label, same_root, PickAction, PickKind,
     };
+    // An address or a model name is pasted more often than typed.
+    if let TuiEvent::Paste(text) = event {
+        let Some(active) = session.proj.picker.as_mut() else {
+            return false;
+        };
+        active.picker.push_query(text.trim());
+        requester.schedule_immediate();
+        return true;
+    }
     let TuiEvent::Key(key) = event else {
         return false;
     };
@@ -1806,10 +1836,18 @@ pub(super) async fn handle_action_picker(
     {
         typed_path = Some(expand_path(active.picker.query()));
     }
-    if typed_path.is_none() {
+    let digit = match key.code {
+        KeyCode::Char(c) if kind == PickKind::Prompt && c.is_ascii_digit() => Some(c),
+        _ => None,
+    };
+    if let Some(digit) = digit {
+        active.picker.push_query(&digit.to_string());
+    } else if typed_path.is_none() {
         let _ = active.picker.handle(event);
         for action in active.picker.drain_actions() {
-            if let rightkit_terminal_ui::nav::PickerAction::Accepted { index, .. } = action {
+            if let rightkit_terminal_ui::nav::PickerAction::Accepted { index, .. }
+            | rightkit_terminal_ui::nav::PickerAction::Toggled { index, .. } = action
+            {
                 chosen = active
                     .picker
                     .filtered_idx(index)
@@ -1818,6 +1856,7 @@ pub(super) async fn handle_action_picker(
             }
         }
     }
+    let typed = active.picker.query().trim().to_string();
     if !(active.picker.is_done() || chosen.is_some() || typed_path.is_some()) {
         session.proj.picker = Some(active);
         requester.schedule_immediate();
@@ -1910,17 +1949,137 @@ pub(super) async fn handle_action_picker(
                     reason
                 }
             };
-            let selected = active.picker.selected();
-            let mut refreshed = crate::tui_projects::build_config_with_notice(
-                &session.proj.settings,
-                Some(&outcome),
-            );
-            if let Some(selected) = selected {
-                refreshed.picker.select(selected);
-            }
-            session.proj.picker = Some(refreshed);
+            let at = (typed.clone(), active.picker.selected().unwrap_or(0));
+            open_settings(host, session, Some(&outcome), Some(at)).await;
         }
-        None => {}
+        Some(PickAction::OpenModels) => {
+            let rows = host.model_rows().await;
+            session.proj.picker = Some(crate::tui_projects::build_models(&rows));
+        }
+        Some(PickAction::ModelSwitch(provider, model, on)) => {
+            if let Err(reason) = host.switch_model(&provider, &model, on).await {
+                session.notice(transcript, reason);
+            }
+            let row = active.picker.selected().unwrap_or(0);
+            let rows = host.model_rows().await;
+            let mut screen = crate::tui_projects::build_models(&rows);
+            screen.picker.push_query(&typed);
+            screen.picker.select(row);
+            session.proj.picker = Some(screen);
+        }
+        Some(PickAction::ChooseModel(key)) => {
+            let rows = host.model_rows().await;
+            let title = match key.as_str() {
+                "model.small-model" => "Helper model",
+                "model.plan-model" => "Plan model",
+                _ => "Default model",
+            };
+            session.proj.picker = Some(if key == "model.default-model" {
+                crate::tui_projects::build_default_model(&rows, None)
+            } else {
+                crate::tui_projects::build_choose_model(&key, title, &rows)
+            });
+        }
+        Some(PickAction::SetSetting(key, value)) => {
+            let outcome = host
+                .apply_setting(&key, value.as_deref())
+                .await
+                .unwrap_or_else(|reason| reason);
+            let at = (kind == PickKind::Config)
+                .then(|| (typed.clone(), active.picker.selected().unwrap_or(0)));
+            open_settings(host, session, Some(&outcome), at).await;
+        }
+        Some(PickAction::Show(line)) => {
+            let at = (typed.clone(), active.picker.selected().unwrap_or(0));
+            open_settings(host, session, Some(&line), Some(at)).await;
+        }
+        Some(PickAction::ShowLog) => {
+            session.notice(transcript, host.log_tail());
+        }
+        Some(PickAction::OpenProviders) => {
+            open_route_picker(
+                host,
+                session,
+                transcript,
+                PickerRequest::Providers,
+                requester,
+            )
+            .await;
+        }
+        Some(PickAction::SignInChatGpt) => {
+            let message = host
+                .provider_action(
+                    "openai",
+                    rightkit_terminal_ui::nav::ProviderAction::SignIn,
+                    None,
+                )
+                .await
+                .unwrap_or_else(|reason| reason);
+            session.notice(transcript, message);
+            session.notice(
+                transcript,
+                "After signing in, choose a model with /model.".to_string(),
+            );
+        }
+        Some(PickAction::AddServer) => {
+            session.proj.picker = Some(crate::tui_projects::build_prompt(
+                "Server address",
+                "An OpenAI-compatible address, for example http://10.0.0.5:8000/v1",
+                PickAction::ServerAddress,
+            ));
+        }
+        Some(PickAction::ServerAddress) => {
+            if typed.starts_with("http://") || typed.starts_with("https://") {
+                session.proj.picker = Some(crate::tui_projects::build_prompt(
+                    "Model name",
+                    "The model the server serves, as it names it",
+                    PickAction::ServerModel(typed),
+                ));
+            } else {
+                session.proj.picker = Some(crate::tui_projects::build_prompt(
+                    "Server address",
+                    "The address starts with http:// or https://",
+                    PickAction::ServerAddress,
+                ));
+            }
+        }
+        Some(PickAction::ServerModel(address)) => {
+            if typed.is_empty() {
+                session.proj.picker = Some(crate::tui_projects::build_prompt(
+                    "Model name",
+                    "Type the model's name",
+                    PickAction::ServerModel(address),
+                ));
+            } else {
+                let message = host
+                    .add_server(&address, &typed)
+                    .await
+                    .unwrap_or_else(|reason| reason);
+                session.proj.first_run = false;
+                session.notice(transcript, message);
+            }
+        }
+        Some(PickAction::DefaultModel(provider, model)) => {
+            let message = host
+                .keep_default_model(&provider, &model)
+                .await
+                .unwrap_or_else(|reason| reason);
+            session.notice(transcript, message);
+        }
+        Some(PickAction::Skip) | None => {
+            // Esc on a list opened from `/config` goes back to it, one level.
+            if matches!(kind, PickKind::Models) {
+                open_settings(host, session, None, None).await;
+            }
+            if matches!(kind, PickKind::FirstRun) {
+                session.proj.first_run = false;
+                session.notice(
+                    transcript,
+                    "No provider yet: /providers adds one, /config shows every setting."
+                        .to_string(),
+                );
+            }
+        }
     }
     requester.schedule_immediate();
     true
@@ -2131,9 +2290,14 @@ pub(super) async fn service_picker_request(
             open_project_picker(host, session, crate::tui_projects::PickKind::Home).await;
             requester.schedule_immediate();
         }
+        PickerRequest::FirstRun => {
+            session.proj.first_run = true;
+            session.proj.picker = Some(crate::tui_projects::build_first_run());
+            requester.schedule_immediate();
+        }
         PickerRequest::Config => {
             session.proj.settings = host.tui_settings();
-            session.proj.picker = Some(crate::tui_projects::build_config(&session.proj.settings));
+            open_settings(host, session, None, None).await;
             requester.schedule_immediate();
         }
         other => open_route_picker(host, session, transcript, other, requester).await,

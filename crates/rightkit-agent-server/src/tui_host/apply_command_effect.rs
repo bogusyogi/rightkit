@@ -1930,9 +1930,9 @@ pub(super) fn footer_model(host: &impl TurnHost, session: &SessionState) -> Stri
     }
 }
 
-/// The right-hand footer text: the model label plus the context gauge once the
-/// runtime has reported usage (`gpt-6.1-sol · high · 14% ctx`).
-pub(super) fn footer_right(host: &impl TurnHost, session: &SessionState) -> String {
+/// The footer's two halves that come from the session: who answers (`gpt-6.1-sol · high`) and
+/// the figures, context first (`14% ctx`, `$0.0123`, `cache 92%`, then what is running).
+fn footer_right(host: &impl TurnHost, session: &SessionState) -> (String, Vec<String>) {
     let settings = host.tui_settings();
     let show_model = settings.shows("model");
     let mut label = footer_model(host, session);
@@ -1947,10 +1947,10 @@ pub(super) fn footer_right(host: &impl TurnHost, session: &SessionState) -> Stri
             };
         }
     }
-    let mut parts = Vec::new();
-    if show_model && !label.is_empty() {
-        parts.push(label);
+    if !show_model {
+        label.clear();
     }
+    let mut parts = Vec::new();
     if settings.shows("ctx") {
         if let Some(fraction) = session.context_fraction {
             // Never show a hollow 0%; round up so a started window reads >= 1%.
@@ -2003,7 +2003,7 @@ pub(super) fn footer_right(host: &impl TurnHost, session: &SessionState) -> Stri
             parts.push(part);
         }
     }
-    parts.join(" \u{b7} ")
+    (label, parts)
 }
 
 /// `cache 92%`: the provider cache hit rate of the latest usage report.
@@ -2107,6 +2107,7 @@ pub(super) struct FooterContent<'a> {
     pub(super) cwd: &'a str,
     pub(super) branch: Option<&'a str>,
     pub(super) model: &'a str,
+    figures: &'a [String],
     pub(super) mode: rightkit_agent_policy::PermissionMode,
     pub(super) readiness: Option<&'a HostReadiness>,
     pub(super) crumb: Option<&'a str>,

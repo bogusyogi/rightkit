@@ -371,6 +371,7 @@ pub(crate) async fn governed_tool_call(
     };
     let (response, receiver) = tokio::sync::oneshot::channel();
     let call = ToolCall {
+        extra_content: None,
         id: format!("driver:{session_id}:{call_id}"),
         name,
         arguments_json: arguments.to_string(),

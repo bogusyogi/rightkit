@@ -740,6 +740,8 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
     }
 
     async fn execute_command(&self, name: &str, rest: &str) -> bool {
+        // `/models` printed where to find the model list instead of showing it.
+        let name = if name == "/models" { "/model" } else { name };
         self.execute_command_inner(name, rest).await
     }
 
@@ -1821,6 +1823,249 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
         crate::tui_projects::TuiSettings::from_config(
             &super::super::load_current_merged_config().tui,
         )
+    }
+
+    async fn model_rows(&self) -> Vec<(String, String, bool)> {
+        let config = super::load_current_merged_config();
+        let mut rows = Vec::new();
+        for provider in super::provider_rows().await {
+            if !provider.signed_in {
+                continue;
+            }
+            let models = super::provider_model_ids(&config, &provider.id)
+                .await
+                .unwrap_or_default();
+            for model in models {
+                let on = provider.enabled && !super::model_is_off(&config, &provider.id, &model);
+                rows.push((provider.id.clone(), model, on));
+            }
+        }
+        rows
+    }
+
+    async fn keep_default_model(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> Result<String, String> {
+        let (value, path) =
+            super::set_config("model.default-model", &format!("{provider}/{model}"))?;
+        let used = crate::tui_host::TurnHost::select_model(self, &format!("{provider}::{model}"))
+            .await;
+        let kept = format!(
+            "Default model: {} (saved in {})",
+            value.as_str().unwrap_or(model),
+            path.display()
+        );
+        match used {
+            Ok(()) => Ok(kept),
+            Err(reason) => Ok(format!("{kept}. Not used in this chat: {reason}")),
+        }
+    }
+
+    async fn settings_rows(&self) -> Vec<(String, crate::tui_projects::PickAction)> {
+        use crate::tui_projects::{setting_row, PickAction};
+        let config = super::load_current_merged_config();
+        let workspace = crate::tui_host::TurnHost::active_directory(self);
+        let from = |key: &str| super::setting_source(key, workspace.as_deref());
+        let mut rows = Vec::new();
+
+        // Only what is set up, turned off or the user's own: the rest is one row.
+        let providers = super::provider_rows().await;
+        let mine = |p: &&super::ProviderRow| p.signed_in || !p.enabled || p.kind == "route";
+        for p in providers.iter().filter(mine) {
+            let mut value = p.status.clone();
+            if !p.enabled {
+                value = format!("off · {value}");
+            }
+            let origin = p.credential.clone().unwrap_or_default();
+            rows.push((
+                setting_row("Providers", &p.id, &value, &origin),
+                PickAction::OpenProviders,
+            ));
+        }
+        rows.push((
+            setting_row(
+                "Providers",
+                "add or sign in",
+                &format!("{} not set up", providers.iter().filter(|p| !mine(p)).count()),
+                "",
+            ),
+            PickAction::OpenProviders,
+        ));
+        rows.push((
+            setting_row("Providers", "add your own server", "", ""),
+            PickAction::AddServer,
+        ));
+
+        let models = crate::tui_host::TurnHost::model_rows(self).await;
+        let on = models.iter().filter(|row| row.2).count();
+        rows.push((
+            setting_row(
+                "Models",
+                "on and off",
+                &format!("{on} on · {} off", models.len() - on),
+                "",
+            ),
+            PickAction::OpenModels,
+        ));
+
+        for (name, key, value) in [
+            ("model", "model.default-model", &config.model.default_model),
+            ("helper model", "model.small-model", &config.model.small_model),
+            ("plan model", "model.plan-model", &config.model.plan_model),
+        ] {
+            let shown = if value.is_empty() { "not set" } else { value };
+            rows.push((
+                setting_row("Defaults", name, shown, from(key)),
+                PickAction::ChooseModel(key.to_string()),
+            ));
+        }
+        let efforts = ["low", "medium", "high", "xhigh", "max"];
+        let effort = config.session.effort.as_str();
+        let next = efforts
+            .iter()
+            .position(|have| *have == effort)
+            .and_then(|at| efforts.get(at + 1))
+            .copied()
+            .unwrap_or(if effort == "max" { "" } else { "low" });
+        rows.push((
+            setting_row(
+                "Defaults",
+                "effort",
+                if effort.is_empty() { "the model's own" } else { effort },
+                from("session.effort"),
+            ),
+            PickAction::SetSetting(
+                "session.effort".to_string(),
+                (!next.is_empty()).then(|| next.to_string()),
+            ),
+        ));
+
+        let mode = match config.permissions.mode.as_str() {
+            "" => "ask",
+            set => set,
+        };
+        for (name, value, means) in [
+            ("ask first", "ask", "ask before edits and commands"),
+            ("edit freely", "accept-edits", "edit files; ask before commands"),
+            ("work alone", "auto-safe", "run safe actions; refuse destructive ones"),
+            ("plan only", "plan", "change nothing until a plan is approved"),
+        ] {
+            let chosen = value == mode;
+            rows.push((
+                setting_row(
+                    "Permissions",
+                    &format!("{} {name}", if chosen { "●" } else { "○" }),
+                    means,
+                    if chosen { from("permissions.mode") } else { "" },
+                ),
+                PickAction::SetSetting("permissions.mode".to_string(), Some(value.to_string())),
+            ));
+        }
+
+        let levels = ["off", "error", "warn", "info", "debug", "trace"];
+        let level = match config.log.level.as_str() {
+            "" => "off",
+            set => set,
+        };
+        let at = levels.iter().position(|have| *have == level).unwrap_or(0);
+        rows.push((
+            setting_row("Logging", "level", level, from("log.level")),
+            PickAction::SetSetting(
+                "log.level".to_string(),
+                Some(levels[(at + 1) % levels.len()].to_string()),
+            ),
+        ));
+        let folder = crate::cli_log::log_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default();
+        rows.push((
+            setting_row("Logging", "folder", &folder, ""),
+            PickAction::Show(folder),
+        ));
+        rows.push((
+            setting_row("Logging", "last lines", "show them in the chat", ""),
+            PickAction::ShowLog,
+        ));
+        rows.push((
+            setting_row("Usage", "this chat", "/usage and /cost", ""),
+            PickAction::Show(
+                "Type /usage or /cost in the chat. Totals over days are not built.".to_string(),
+            ),
+        ));
+        let file = super::user_config_file()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        rows.push((
+            setting_row("File", "config.toml", &file, ""),
+            PickAction::Show(file),
+        ));
+        rows
+    }
+
+    async fn apply_setting(&self, key: &str, value: Option<&str>) -> Result<String, String> {
+        let path = match value {
+            Some(value) => {
+                let value = match key {
+                    // The list hands over the model's own name.
+                    "model.small-model" | "model.plan-model" => {
+                        let (table, name) = super::split_key(key)?;
+                        super::write_user_config_key(
+                            table,
+                            name,
+                            Some(&toml::Value::String(value.to_string())),
+                        )?
+                    }
+                    _ => super::set_config(key, value)?.1,
+                };
+                value
+            }
+            None => {
+                let (table, name) = super::split_key(key)?;
+                super::write_user_config_key(table, name, None)?
+            }
+        };
+        match (key, value) {
+            ("permissions.mode", Some(mode)) => {
+                if let Some(mode) = preset_permission_mode(mode) {
+                    self.store_permission_mode(mode);
+                }
+            }
+            ("session.effort", Some(effort)) => {
+                let _ = crate::tui_host::TurnHost::select_effort(self, effort).await;
+            }
+            _ => {}
+        }
+        let workspace = crate::tui_host::TurnHost::active_directory(self);
+        if super::setting_source(key, workspace.as_deref()) == "workspace" {
+            return Ok(format!(
+                "Saved, but this folder's own config.toml sets `{key}` and wins here."
+            ));
+        }
+        Ok(match value {
+            Some(value) => format!("{key} = {value}, saved in {}", path.display()),
+            None => format!("{key} removed from {}", path.display()),
+        })
+    }
+
+    async fn switch_model(&self, provider: &str, model: &str, off: bool) -> Result<(), String> {
+        super::set_model_hidden(provider, model, off)
+    }
+
+    fn log_tail(&self) -> String {
+        super::log_tail(12)
+    }
+
+    async fn add_server(&self, address: &str, model: &str) -> Result<String, String> {
+        let config = super::load_current_merged_config();
+        let name = std::iter::once("myserver".to_string())
+            .chain((2..).map(|n| format!("myserver{n}")))
+            .find(|name| !config.provider_routes.contains_key(name))
+            .unwrap_or_default();
+        super::add_provider(&name, address, model, None, None)?;
+        let kept = self.keep_default_model(&name, model).await?;
+        Ok(format!("Server `{name}` added. {kept}"))
     }
 
     async fn set_tui_setting(&self, key: &str, value: &str) -> Result<String, String> {

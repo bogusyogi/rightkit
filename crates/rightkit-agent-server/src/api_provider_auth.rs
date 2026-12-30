@@ -208,15 +208,16 @@ pub(crate) async fn terminal_logout(provider: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Browser sign-in for hosts that own the terminal (the TUI): opens the auth
-/// URL in the default browser, never prompts or prints, and relies on the
-/// loopback callback. Bounded to five minutes.
-pub(crate) async fn quiet_login(provider: &str) -> Result<(), String> {
-    let interaction = QuietAuthInteraction {
-        signal: AuthSignal::default(),
-    };
+/// Sign-in for hosts that own the terminal (the TUI): never prompts or prints. What the person
+/// has to do is sent once on `shown`; the address is also opened in a browser when there is one.
+/// Bounded to fifteen minutes, the life of the short code.
+pub(crate) async fn quiet_login(
+    provider: &str,
+    shown: tokio::sync::oneshot::Sender<String>,
+) -> Result<(), String> {
+    let interaction = QuietAuthInteraction::new(shown);
     match tokio::time::timeout(
-        std::time::Duration::from_secs(300),
+        std::time::Duration::from_secs(900),
         broker().login(provider, &interaction),
     )
     .await
@@ -229,8 +230,37 @@ pub(crate) async fn quiet_login(provider: &str) -> Result<(), String> {
     }
 }
 
+/// How long the short code is waited for before the address alone is shown.
+const SHORT_CODE_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
+type Shown = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<String>>>>;
+
 struct QuietAuthInteraction {
     signal: AuthSignal,
+    shown: Shown,
+}
+
+impl QuietAuthInteraction {
+    fn new(shown: tokio::sync::oneshot::Sender<String>) -> Self {
+        Self {
+            signal: AuthSignal::default(),
+            shown: Arc::new(std::sync::Mutex::new(Some(shown))),
+        }
+    }
+}
+
+fn show_once(shown: &Shown, text: String) {
+    if let Some(sender) = shown.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = sender.send(text);
+    }
+}
+
+fn short_code_text(uri: &str, code: &str) -> String {
+    format!("Open {uri} on any device and enter {code}. Then reopen this screen.")
+}
+
+fn address_text(url: &str) -> String {
+    format!("Open this address to sign in, then reopen this screen: {url}")
 }
 
 impl AuthInteraction for QuietAuthInteraction {
@@ -245,8 +275,21 @@ impl AuthInteraction for QuietAuthInteraction {
     }
 
     fn notify(&self, event: AuthEvent) {
-        if let AuthEvent::AuthUrl { url, .. } = event {
-            open_in_browser(&url);
+        match event {
+            AuthEvent::AuthUrl { url, .. } => {
+                open_in_browser(&url);
+                let shown = self.shown.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(SHORT_CODE_WAIT).await;
+                    show_once(&shown, address_text(&url));
+                });
+            }
+            AuthEvent::DeviceCode {
+                user_code,
+                verification_uri,
+                ..
+            } => show_once(&self.shown, short_code_text(&verification_uri, &user_code)),
+            _ => {}
         }
     }
 }
@@ -257,6 +300,17 @@ fn open_in_browser(url: &str) {
     }
     if let Err(error) = crate::open_url::open_url(url) {
         tracing::warn!(%error, "could not open the browser for the provider login");
+    }
+}
+
+#[cfg(test)]
+mod quiet_login_tests {
+    #[test]
+    fn the_person_is_told_where_to_go_and_what_to_type() {
+        let text = super::short_code_text("https://auth.example/device", "AB12-CD34");
+        assert!(text.contains("https://auth.example/device") && text.contains("AB12-CD34"));
+        assert!(super::address_text("https://auth.example/a?b=1")
+            .ends_with("https://auth.example/a?b=1"));
     }
 }
 

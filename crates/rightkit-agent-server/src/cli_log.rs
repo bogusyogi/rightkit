@@ -30,11 +30,33 @@ pub(crate) fn log_dir() -> Option<std::path::PathBuf> {
     rightkit_agent_config::state_root().map(|root| root.join("logs"))
 }
 
+/// `log.level` of the user's config file, when it names a level. Read before any config layer is
+/// loaded, so a workspace cannot set it.
+pub(crate) fn configured_level() -> Option<String> {
+    let text =
+        std::fs::read_to_string(rightkit_agent_config::state_root()?.join("config.toml")).ok()?;
+    level_in(&text)
+}
+
+fn level_in(text: &str) -> Option<String> {
+    let level = text
+        .parse::<toml::Table>()
+        .ok()?
+        .get("log")?
+        .get("level")?
+        .as_str()?
+        .to_ascii_lowercase();
+    ["off", "error", "warn", "info", "debug", "trace"]
+        .contains(&level.as_str())
+        .then_some(level)
+}
+
 /// The tracing settings for `dir`.
 pub(crate) fn file_config(dir: &std::path::Path) -> rightkit_logs::TracingFileConfig {
     // The stem of the daily tracing files: `{app}.<date>.jsonl`.
     let mut config = rightkit_logs::TracingFileConfig::new(dir, crate::host_identity::app());
     config.max_files = LOG_FILES;
+    config.env_filter = configured_level();
     config
 }
 
@@ -310,4 +332,18 @@ pub(crate) fn open_stderr_sink() -> Option<std::fs::File> {
         .append(true)
         .open(path)
         .ok()
+}
+
+#[cfg(test)]
+mod level_tests {
+    #[test]
+    fn only_a_level_turns_the_file_on() {
+        assert_eq!(
+            super::level_in("[log]\nlevel = \"Debug\"\n").as_deref(),
+            Some("debug")
+        );
+        for text in ["", "[log]\n", "[log]\nlevel = \"loud\"\n", "[log"] {
+            assert_eq!(super::level_in(text), None, "{text}");
+        }
+    }
 }

@@ -97,7 +97,8 @@ pub(super) async fn open_route_picker(
         | PickerRequest::ResumeSession(_)
         | PickerRequest::FolderGone { .. }
         | PickerRequest::Home
-        | PickerRequest::Config => {}
+        | PickerRequest::Config
+        | PickerRequest::FirstRun => {}
         PickerRequest::Repository => {
             let choices = host.repository_catalog();
             if choices.is_empty() {

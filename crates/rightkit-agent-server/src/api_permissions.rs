@@ -59,6 +59,10 @@ pub fn permission_routes() -> Router<DaemonState> {
 #[derive(Deserialize)]
 pub struct SetPermissionMode {
     pub mode: String,
+    /// The caller names the trust with the mode, as `--yolo` does: the session goes on in the
+    /// folder it works in, trusted or not.
+    #[serde(default, rename = "trustWorkspace")]
+    pub trust_workspace: bool,
 }
 
 #[derive(Deserialize)]
@@ -135,13 +139,14 @@ pub(crate) use handlers::*;
 /// `permission-mode` route performs, without an HTTP round trip.
 ///
 /// Tools rule 62: `Bypass` in an untrusted workspace is refused with a message naming the trust
-/// state; the live mode is left unchanged.
+/// state; the live mode is left unchanged. `granted`: the caller named the trust too (`--yolo`).
 pub(crate) fn apply_live_permission_mode(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
+    granted: bool,
 ) -> Result<(), String> {
-    if let Some(message) = permission_mode_refusal(state, live, mode) {
+    if let Some(message) = permission_mode_refusal(state, live, mode, granted) {
         return Err(message);
     }
     set_permission_mode_and_tighten_descendants(state, live, mode);

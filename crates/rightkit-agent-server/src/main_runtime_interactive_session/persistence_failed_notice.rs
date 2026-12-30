@@ -1338,10 +1338,16 @@ impl EngineTurnHost {
             let events = std::sync::Arc::clone(&self.host_events);
             let conversations = std::sync::Arc::clone(&self.vendor_conversations);
             let permission_mode = self.current_permission_mode();
+            let effort = self
+                .selected_effort
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             return tokio::spawn(async move {
                 let code = super::super::run_vendor_turn(
                     vendor_kind,
                     super::super::VendorTurn {
+                        effort,
                         model: model_for_turn,
                         workspace,
                         prompt,
@@ -1795,6 +1801,34 @@ impl EngineTurnHost {
                 id.clone()
             }
         });
+        // A chat is stored when its first message is sent, and these commands read it: before
+        // that they answered with "no live session" and an internal id. Store it now, in the
+        // mode the footer shows.
+        if matches!(name.as_str(), "/permissions" | "/usage" | "/debug-config") {
+            if let (Some(id), Some(root), Ok(host)) = (
+                active.as_deref(),
+                self.active_workspace_root(),
+                super::SessionExecutionHost::select().await,
+            ) {
+                if matches!(host.session_snapshot(id).await, Ok(None)) {
+                    let (provider, model, effort) = self.next_repository_route();
+                    let mut args = build_turn_args(
+                        String::new(),
+                        id,
+                        &provider,
+                        model.as_deref(),
+                        Some(root.clone()),
+                        effort,
+                        true,
+                    );
+                    args.permission_mode = Some(self.current_permission_mode());
+                    if let Err(reason) = host.ensure_session(&args, id, &root).await {
+                        self.enqueue_text(&reason);
+                        return false;
+                    }
+                }
+            }
+        }
         let result = if crate::main_runtime::service_host_explicitly_selected() {
             match self.daemon_client().await {
                 Ok(client) => client.execute_slash(&input, active.as_deref()).await,
