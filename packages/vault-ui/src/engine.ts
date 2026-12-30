@@ -35,6 +35,10 @@ export const errorText = (e: unknown): string => {
 /** True when the engine refused because the vault is locked. */
 export const isLocked = (e: unknown): boolean => e instanceof EngineError && e.code === "locked";
 
+/** The refusal of recovery and joining while a browser extension is still unlocked. */
+export const EXTENSION_OPEN = "extension_open";
+export const isExtensionOpen = (e: unknown): boolean => e instanceof EngineError && e.code === EXTENSION_OPEN;
+
 /** A host shell that carries engine calls, such as the one `@rightkit/tauri-shell` makes. */
 export interface EngineShell {
   engine: { call: (method: string, params?: unknown) => Promise<unknown> };

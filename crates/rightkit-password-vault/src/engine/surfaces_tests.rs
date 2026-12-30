@@ -543,3 +543,28 @@ fn the_engines_own_work_needs_any_surface_and_callers_do_not_get_it() -> JobResu
     assert_eq!(own(EngineUse::Sync, &read)?, json!(false));
     Ok(())
 }
+
+#[test]
+fn a_window_that_locks_before_it_is_served_is_refused() -> JobResult<()> {
+    let s = setup()?;
+    let c = &s.commands;
+    open_extension(c, "one")?;
+    let path = s.dir.join("vault.rkpv");
+    let access = VaultAccess {
+        path: &path,
+        vault: &c.vault,
+        surfaces: &c.surfaces,
+        invalidated: None,
+    };
+    let read = || access.with(|_| Ok(json!(true)));
+    // The window was judged; it locks; then the engine's thread serves it.
+    assert!(window_open(c));
+    window(c, "vault.lock")?;
+    own(EngineUse::Sync, || {
+        assert_eq!(refused(disown(read)), locked());
+        assert!(read().is_ok());
+    });
+    let status = window(c, "vault.status")?;
+    assert_eq!(status["extension_open"], json!(true));
+    Ok(())
+}

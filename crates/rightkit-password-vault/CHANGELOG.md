@@ -3,6 +3,7 @@
 ## 0.4.3
 
 - `VaultHandle::as_engine` for the engine's own work, refused only when no surface is open; `vault.extension.decide` for what an open extension waits for while the window is locked.
+- The window's `vault.status` has `extension_open`.
 - Device unlock cannot be turned on while a Mac's fingerprint reader is only unavailable.
 - A locked extension can ask for the master password in the app's window: `vault.extension.unlock`, `vault.extension.refuse` and `extension_requests` in the window's status. It opens the asking session, not the window.
 - The window and the browser extension lock apart over one set of keys, which are dropped when both are locked. Opening either one verifies the person, also when the keys are held. A locked surface is answered as a locked vault; agents and the command line need the window open.

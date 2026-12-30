@@ -482,6 +482,9 @@ impl VaultCommands {
         if let Some(map) = status.as_object_mut() {
             map.insert("extension_requests".into(), Value::Array(waiting));
             map.insert("extension_approvals".into(), Value::Array(approvals));
+            // Why recovery and joining wait: that one is open, not which or how many.
+            let open = !surfaces.sessions.is_empty();
+            map.insert("extension_open".into(), Value::Bool(open));
         }
     }
 

@@ -3,6 +3,9 @@
 ## 0.3.4
 
 - `driver`: sync and backup go on while either the window or the extension holds the keys.
+- `driver`: **changed:** `vault.sync.configure`, `vault.sync.set_token`, `vault.backup.configure`, `vault.travel.leave` and `vault.travel.return` answer `locked` on a locked vault, also with nothing open.
+- `driver`: recovery and joining answer `extension_open` while only the extension is open.
+- `driver`: removing a device records the root key rotation it owes before the removal.
 - `backup`: the encrypted backup file, built without the `driver` feature so a browser writes and reads the same one.
 
 ## 0.3.3

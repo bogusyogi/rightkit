@@ -56,6 +56,8 @@ export interface VaultStatus {
   unlocked: boolean;
   device_unlock?: DeviceUnlockStatus;
   keep_unlocked?: KeepUnlocked;
+  /** A browser extension is unlocked. Recovery and joining answer `extension_open` until none is. */
+  extension_open?: boolean;
   /** Locked browser extensions asking for the master password here. */
   extension_requests?: ExtensionRequest[];
   /** What an open extension waits for while this window is locked. */

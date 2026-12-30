@@ -3,6 +3,7 @@
 ## 0.6.1
 
 - `extensionDecide` and `extension_approvals` in the status.
+- `extension_open` in the status, `EXTENSION_OPEN` and `isExtensionOpen` for the refusal of recovery and joining.
 - `extensionUnlock`, `extensionRefuse` and `extension_requests` in the status.
 - `keepUnlocked`, `setKeepUnlocked`; `keep_unlocked` in the status and `method` in `device_unlock`.
 

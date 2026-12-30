@@ -492,6 +492,9 @@ type Kept = Arc<Mutex<Option<VaultHandle>>>;
 
 struct Keeps(Kept);
 
+/// Run once, when sync next connects to a server.
+type OnConnect = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 impl AgentHook for Keeps {
     fn call(
         &self,
@@ -530,6 +533,7 @@ struct Device {
     key: MemKey,
     commands: Arc<dyn CommandSet>,
     handle: Kept,
+    on_connect: OnConnect,
 }
 
 impl Device {
@@ -554,6 +558,8 @@ impl Device {
 
     fn open(folder: PathBuf, store: Store, key: MemKey, server: MemServer) -> R<Device> {
         let vault_file = folder.join("data").join("personal.rkpv");
+        let on_connect = OnConnect::default();
+        let connecting = Arc::clone(&on_connect);
         let host = SyncHost::new(DriverConfig {
             vault_file: vault_file.clone(),
             settings_dir: folder.join("data").join("sync"),
@@ -561,7 +567,13 @@ impl Device {
             device_key: Arc::new(key.clone()),
             format_prefix: "example".into(),
             notice: |_| {},
-            connect: Arc::new(move |_, _, _, _| Ok(Box::new(server.clone()))),
+            connect: Arc::new(move |_, _, _, _| {
+                let run = held(&connecting).take();
+                if let Some(run) = run {
+                    run();
+                }
+                Ok(Box::new(server.clone()))
+            }),
         });
         let kdf = KdfParams::minimum();
         let handle = Kept::default();
@@ -573,6 +585,7 @@ impl Device {
             key,
             commands: host.commands(Arc::new(vault)),
             handle,
+            on_connect,
         })
     }
 
@@ -783,9 +796,33 @@ fn a_locked_window_is_refused_every_command_while_the_extension_is_open() -> R {
             }
         } else {
             let code = answer.err().map(|e| e.code);
-            assert_eq!(code.as_deref(), Some("locked"), "{method}");
+            let told = method.starts_with("vault.recovery.")
+                || method.starts_with("vault.sync.join_")
+                || method.starts_with("vault.sync.sign_in");
+            let expected = if told { "extension_open" } else { "locked" };
+            assert_eq!(code.as_deref(), Some(expected), "{method}");
         }
     }
+    let status = first.run("vault.status", json!({}))?;
+    assert_eq!(status["extension_open"], true, "{status}");
+    Ok(())
+}
+
+#[test]
+fn a_window_that_locks_while_the_server_changes_is_answered_with_the_new_one() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let commands = Arc::clone(&first.commands);
+    *held(&first.on_connect) = Some(Box::new(move || {
+        let sink: Sink = Arc::new(|_| {});
+        let _locked = commands.call("vault.lock", &json!({}), false, &sink);
+    }));
+    let answer = first.run(
+        "vault.sync.configure",
+        json!({ "host": "other.example.com" }),
+    )?;
+    assert_eq!(answer["host"], "other.example.com", "{answer}");
+    assert_eq!(first.run("vault.status", json!({}))?["unlocked"], false);
     Ok(())
 }
 
@@ -2617,6 +2654,7 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
         key,
         commands: host.commands(Arc::new(vault)),
         handle: Kept::default(),
+        on_connect: OnConnect::default(),
     };
 
     dev.run(
