@@ -312,13 +312,19 @@ impl<R: Runtime> Control<R> {
         } else {
             builder
         };
-        builder.plugin(self.build())
+        builder.plugin(self.service())
     }
 
-    /// The service alone. A plugin cannot keep a hidden session behind the person's own app on a
-    /// Mac: use [`Control::attach`] or [`Control::attach_in_owner_session`] instead.
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[deprecated(
+        since = "0.4.2",
+        note = "a plugin alone lets a hidden session take the front of a Mac: use attach or attach_in_owner_session"
+    )]
     pub fn build(self) -> TauriPlugin<R> {
+        self.service()
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    fn service(self) -> TauriPlugin<R> {
         let Control {
             app,
             commands,
@@ -356,7 +362,7 @@ impl<R: Runtime> Control<R> {
     }
 
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    pub fn build(self) -> TauriPlugin<R> {
+    fn service(self) -> TauriPlugin<R> {
         let Control {
             app,
             commands,

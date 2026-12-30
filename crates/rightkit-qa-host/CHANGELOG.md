@@ -2,7 +2,7 @@
 
 ## 0.4.2
 
-- Fixed: on a Mac a hidden session took the front as it started, and the keyboard from the person at the computer, unless the app's dev entry turned that off itself. `attach_in_owner_session` does it now, and the new `attach` for an entry that runs only as an admitted session. `build` gives the service alone and cannot: move to one of the two.
+- Fixed: on a Mac a hidden session took the front as it started, and the keyboard from the person at the computer, unless the app's dev entry turned that off itself. `attach_in_owner_session` does it now, and the new `attach` for an entry that runs only as an admitted session. `build` cannot do it and is deprecated, which Gate refuses in an app: move to one of the two.
 
 ## 0.4.1
 
