@@ -143,6 +143,9 @@ pub fn release(
                 let why = &pushed.detail;
                 receipts::stopped_outcome(store, session, env, receipts::REFUSED, why);
             }
+            // The chat did not take it. The push's own inbox write was skipped (holding the
+            // message made its delivery record), so write it here; the claim stays until then.
+            ReceiptState::Held if !recover_claim(store, &held) => continue,
             // Held in the chat inbox, or not known: the inbox reports its own release.
             _ => {}
         }

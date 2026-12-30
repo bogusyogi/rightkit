@@ -223,11 +223,12 @@ pub fn offline_claude_reply_target(
     .then(|| wanted.to_string())
 }
 
-/// Keep a reply for the Claude chat `target` (`offline_claude_reply_target`) in that chat's own
-/// inbox, once: the envelope is built as every send builds it (`outgoing_envelope`), the message
-/// goes through the chat's delivery record (`deliver_once`) and the inbox write under its lock
-/// (`Store::append_inbox`), and the receipt is `held` only after that write. The chat reads it
-/// with `<cli> chat inbox` once it runs again; nothing is pushed to a process.
+/// Keep a reply for the Claude chat `target` (`offline_claude_reply_target`), once: the envelope
+/// is built as every send builds it (`outgoing_envelope`), and the receipt is `held` only after
+/// the write. While a hub runs, the reply is held as a post for a stopped chat is
+/// (`stopped::keep_post`): the hub hands it over once when the chat with that id is back. With no
+/// hub nothing would hand it over, so it goes to that chat's own inbox (`deliver_once`,
+/// `Store::append_inbox`) for `<cli> chat inbox`.
 pub fn send_offline_reply(
     store: &Store,
     me: &Identity,
@@ -269,7 +270,7 @@ pub fn send_offline_reply(
         raw: serde_json::Value::Null,
     };
     let delivery = trace::start(store, id, "delivery.local");
-    let receipt = deliver_once(store, target, &env, || {
+    let keep_in_inbox = || {
         // The route for `<cli> chat reply <id>` once the chat reads this; best effort, as for any
         // message kept in an inbox, so a route that cannot be saved never loses the message.
         let _ = save_reply_route_for(store, &session, &env);
@@ -295,7 +296,14 @@ pub fn send_offline_reply(
                 false,
             ),
         }
-    });
+    };
+    let receipt = if control::hub_running(store) {
+        // The chat was proven stopped just above, so its idle age does not refuse the reply.
+        let now = envelope::now_ms();
+        stopped::keep_post(store, &env, now, now)
+    } else {
+        deliver_once(store, target, &env, keep_in_inbox)
+    };
     delivery.finish(receipt.state.as_str());
     if receipt.state != ReceiptState::Refused {
         store.note_sent(receipt.state.as_str());

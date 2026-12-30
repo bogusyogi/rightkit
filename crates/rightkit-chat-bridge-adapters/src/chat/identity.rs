@@ -954,6 +954,26 @@ pub fn registry_chat_with(
     (None, notes)
 }
 
+/// Whether the live process `pid` started when its Linux registry file says: `procStart` there is
+/// the start in clock ticks (`/proc/<pid>/stat` field 22), which `start_check` does not compare,
+/// so no sender's process was ever recorded on Linux (bogusyogi/prana#793).
+#[cfg(target_os = "linux")]
+fn linux_start_matches(pid: u32, start: &str, domain: Option<&str>) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // The command name may hold spaces and parentheses: after the last `)`, field 22 is 20th.
+    let ticks = stat
+        .rsplit_once(')')
+        .and_then(|(_, after)| after.split_whitespace().nth(19));
+    domain.is_none_or(|d| d.starts_with("linux")) && ticks == Some(start)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn linux_start_matches(_: u32, _: &str, _: Option<&str>) -> bool {
+    false
+}
+
 /// One read of `<dir>/<pid>.json` (`registry_chat_with`).
 pub fn registry_read(
     sessions: &[LocalSession],
@@ -1036,10 +1056,10 @@ pub fn registry_read(
     if CAPTURING_SENDER.get()
         && pid != 0
         && let Some(start) = registry_start(&value)
-        && matches!(
+        && (matches!(
             start_check(pid, Some(start.as_str()), domain.as_deref()),
             Some(Ok(gap)) if gap <= 2.0
-        )
+        ) || linux_start_matches(pid, &start, domain.as_deref()))
     {
         SENDER_PROCESSES.with(|found| {
             let mut found = found.borrow_mut();

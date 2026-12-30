@@ -103,6 +103,9 @@ mod notify_tests;
 #[cfg(test)]
 mod forged_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+mod offline_reply_tests;
+
 #[cfg(test)]
 mod retry_push_tests;
 
