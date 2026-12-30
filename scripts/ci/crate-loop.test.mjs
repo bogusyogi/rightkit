@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { builtSources, changedSince, featureList, finished, freshen, testPrograms, told } from "./crate-loop.mjs";
+
+const root = path.resolve("/w");
+const pkg = (name, ...deps) => ({ name, id: `id-${name}`, manifest_path: path.join(root, "crates", name, "Cargo.toml"), dependencies: deps.map((d) => ({ name: d })) });
+const packages = [pkg("a"), pkg("b", "a"), pkg("c", "b"), pkg("d")];
+const artifact = (name, extra = {}) => JSON.stringify({ reason: "compiler-artifact", package_id: `id-${name}`, target: { name, kind: ["lib"] }, profile: { test: false }, ...extra });
+
+test("a file that changed, came or went makes its folders new too, and nothing else", () => {
+  const { files, folders } = changedSince({ "x/a.rs": "1", "x/b.rs": "1", "y/gone.rs": "1", "z/same.rs": "1" }, { "x/a.rs": "2", "x/b.rs": "1", "x/new.rs": "1", "z/same.rs": "1" });
+  assert.deepEqual([...files].sort(), ["x/a.rs", "x/new.rs"]);
+  assert.deepEqual([...folders].sort(), [".", "x", "y"]);
+});
+
+test("a package that failed, in either call, takes everything that rests on it with it", () => {
+  const all = ["a", "b", "c", "d"].map((n) => artifact(n)).join("\n");
+  assert.deepEqual([...finished(all, "", packages)], ["a", "b", "c", "d"]);
+  assert.deepEqual([...finished(all, "error: could not compile `b` (lib) due to 1 previous error", packages)], ["a", "d"]);
+  assert.deepEqual([...finished(`${artifact("d")}\nerror: could not compile \`a\` (lib)`, "", packages)], ["d"], "what was never built is not finished");
+});
+
+test("a broken file is never kept as built, however often it is run", () => {
+  const good = { "crates/a/src/lib.rs": "good", "crates/d/src/lib.rs": "1", "README.md": "1" };
+  const broken = { ...good, "crates/a/src/lib.rs": "broken" };
+  let kept = builtSources({}, good, new Set(["a", "b", "c", "d"]), packages, root);
+  assert.deepEqual(kept, good);
+  for (let n = 0; n < 3; n++) {
+    kept = builtSources(kept, broken, new Set(["d"]), packages, root);
+    assert.ok(changedSince(kept, broken).files.has("crates/a/src/lib.rs"), `run ${n}: Cargo would take the last good build for the broken file`);
+  }
+  assert.ok(changedSince(kept, good).files.has("crates/a/src/lib.rs"), "nor is the way back taken for built");
+});
+
+test("a run that did not build a package keeps nothing new about it", () => {
+  const kept = builtSources({ "crates/a/src/lib.rs": "1" }, { "crates/a/src/lib.rs": "2", "notes.md": "2" }, new Set(["d"]), packages, root);
+  assert.deepEqual(kept, {});
+});
+
+test("only what differs from the kept build looks new to Cargo", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-loop-"));
+  const git = (...args) => execFileSync("git", args, { cwd: dir });
+  git("init", "-q");
+  for (const [file, text] of [["one/a.rs", "a"], ["two/b.rs", "b"]]) {
+    fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  git("add", "-A");
+  const target = path.join(dir, "target");
+  fs.mkdirSync(target);
+  assert.equal(freshen(dir, target).kept, false);
+  const year = (file) => fs.statSync(path.join(dir, file)).mtime.getUTCFullYear();
+  assert.ok(year("one/a.rs") > 2020);
+  const hash = (file) => git("hash-object", file).toString().trim();
+  fs.writeFileSync(path.join(target, "crate-loop-sources.json"), JSON.stringify({ "one/a.rs": hash("one/a.rs"), "two/b.rs": "other" }));
+  assert.deepEqual(freshen(dir, target), { kept: true, changed: 1 });
+  assert.equal(year("one/a.rs"), 2020);
+  assert.equal(year("one"), 2020);
+  assert.ok(year("two/b.rs") > 2020 && year("two") > 2020);
+});
+
+test("Gate's features go to their own package in a call that names several", () => {
+  const toml = '[workspace.rightkit-a]\nfeatures = "x,y"\n\n[workspace.rightkit-b]\ndir = "."\n\n[workspace.rightkit-c]\nfeatures = "z rightkit-a/w"\n';
+  assert.deepEqual(featureList(toml, ["rightkit-a", "rightkit-b", "rightkit-c"]), ["rightkit-a/x", "rightkit-a/y", "rightkit-c/z", "rightkit-a/w"]);
+});
+
+test("the test programs come with their package and its folder, each once", () => {
+  const line = artifact("a", { profile: { test: true }, executable: "/t/a-1", target: { name: "suite", kind: ["test"] } });
+  assert.deepEqual(testPrograms(`${line}\n${line}\nnoise\n${artifact("b")}`, packages), [{ crate: "a", dir: path.join(root, "crates", "a"), name: "suite (test)", exe: "/t/a-1" }]);
+});
+
+test("a failed log is told by its errors, or by the tests that failed", () => {
+  assert.equal(told("Compiling a\nerror[E0425]: no name\n --> x.rs:1\n\nwarning: other"), "error[E0425]: no name\n --> x.rs:1\n");
+  assert.equal(told("running\nfailures:\n    one"), "failures:\n    one");
+});

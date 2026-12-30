@@ -107,8 +107,11 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
     var calls: [String] = []
     var itemsAnswer = "{}"
     var itemsRequests: [String] = []
+    /// Runs inside the call, on the thread that makes it.
+    var onItems: (@Sendable () -> Void)?
 
     func vaultItems(path: String, key: Data, requestJSON: Data) throws -> Data {
+        onItems?()
         itemsRequests.append(String(decoding: requestJSON, as: UTF8.self))
         return Data(itemsAnswer.utf8)
     }
@@ -174,6 +177,13 @@ private actor RecordingIdentityStore: IdentityStoreClient {
 }
 
 // MARK: - Tests
+
+private final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    var count: Int { lock.withLock { calls } }
+    func add() { lock.withLock { calls += 1 } }
+}
 
 @available(iOS 17.0, macOS 14.0, *)
 final class VaultViewModelsTests: XCTestCase {
@@ -734,6 +744,131 @@ final class VaultViewModelsTests: XCTestCase {
         let generator = VaultPasswordGeneratorViewModel(library: library)
         generator.generate()
         XCTAssertEqual(generator.generatedPassword, "Synthetic!Gen99")
+    }
+
+    /// Holds each call inside the library until `release` is signalled.
+    private func holdItems(_ library: FullFakeVaultLibrary) -> (entered: XCTestExpectation, release: DispatchSemaphore) {
+        let entered = expectation(description: "inside the library")
+        entered.assertForOverFulfill = false
+        let release = DispatchSemaphore(value: 0)
+        library.onItems = {
+            XCTAssertFalse(Thread.isMainThread)
+            entered.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+        }
+        return (entered, release)
+    }
+
+    @MainActor
+    private func unlockedItems() async throws
+        -> (VaultItemsModel<FullFakeVaultLibrary>, FullFakeVaultLibrary, VaultSessionLockController) {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        try Data([3]).write(to: vaultURL)
+        let library = FullFakeVaultLibrary()
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil,
+                                                 identityStore: RecordingIdentityStore())
+        _ = await session.unlockWithBiometry(reason: "Unlock")
+        return (VaultItemsModel(library: library, vaultURL: vaultURL, session: session), library, session)
+    }
+
+    @MainActor
+    func testALockDuringALoadLeavesNothingInTheModelAndThrows() async throws {
+        let (model, library, session) = try await unlockedItems()
+        library.itemsAnswer = #"{"tabs":[],"folders":[],"rows":[],"total":0,"trashed":0,"more":0}"#
+        try await model.browse()
+        XCTAssertNotNil(model.page)
+        let held = holdItems(library)
+        let load = Task { @MainActor in try await model.browse() }
+        await fulfillment(of: [held.entered], timeout: 5)
+        await session.lock()
+        held.release.signal()
+        do {
+            try await load.value
+            XCTFail("expected the load to throw")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .needsApp(.notEnrolled))
+        }
+        XCTAssertNil(model.page)
+    }
+
+    @MainActor
+    func testALockDuringAWriteKeepsItsAnswerAndAWaitingWriteIsNotRun() async throws {
+        let (model, library, session) = try await unlockedItems()
+        library.itemsAnswer = #"{"id":"item_1"}"#
+        let held = holdItems(library)
+        let first = Task { @MainActor in try await model.save(VaultItemDraft(kind: "note", title: "One")) }
+        await fulfillment(of: [held.entered], timeout: 5)
+        let second = Task { @MainActor in try await model.trash("item_2") }
+        // Lets the second reach its wait.
+        for _ in 0..<20 { await Task.yield() }
+        await session.lock()
+        _ = await session.unlockWithBiometry(reason: "Unlock")
+        held.release.signal()
+        let saved = try await first.value
+        XCTAssertEqual(saved, "item_1")
+        XCTAssertEqual(session.vaultMutations, 1)
+        do {
+            try await second.value
+            XCTFail("expected the waiting write to be refused")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .needsApp(.notEnrolled))
+        }
+        XCTAssertEqual(library.itemsRequests.count, 1)
+        XCTAssertNil(model.page)
+        XCTAssertNil(model.detail)
+        XCTAssertTrue(model.revealed.isEmpty)
+    }
+
+    @MainActor
+    func testARequestWaitsForTheOneBeforeIt() async throws {
+        let (model, library, _) = try await unlockedItems()
+        library.itemsAnswer = #"{"id":"item_1"}"#
+        let held = holdItems(library)
+        // Counted as it enters: one that did not wait would be seen here while the first is held.
+        let entered = CallCounter()
+        let hold = library.onItems
+        library.onItems = {
+            entered.add()
+            hold?()
+        }
+        let first = Task { @MainActor in try await model.trash("item_1") }
+        await fulfillment(of: [held.entered], timeout: 5)
+        let second = Task { @MainActor in try await model.restore("item_1") }
+        let givenUp = Task { @MainActor in try await model.trash("item_2") }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(entered.count, 1)
+        givenUp.cancel()
+        held.release.signal()
+        held.release.signal()
+        try await first.value
+        try await second.value
+        do {
+            try await givenUp.value
+            XCTFail("a request that was given up while it waited must not run")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(library.itemsRequests.map { $0.contains(#""op":"trash""#) }, [true, false])
+    }
+
+    func testAOneTimeCodeIsVerifiedWithWordsOfItsOwn() async throws {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        try Data([3]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        let backend = VaultCopyBackend(library: FakePhoneVaultLibrary(), vaultURL: vaultURL, rootKeys: keys)
+        _ = try? await backend.oneTimeCode(recordID: "login_1", serviceURL: "https://github.com")
+        XCTAssertEqual(keys.readReasons, ["Verify to fill a one-time code"])
+    }
+
+    func testImportAnswersReadWithAndWithoutNotes() throws {
+        let preview = #"{"counts":[],"already_present":0,"other_content":0,"unreadable":0,"failed":0"#
+        let done = #"{"saved":0,"skipped":0,"failed":[],"rejected":0"#
+        let decoder = JSONDecoder()
+        XCTAssertNil(try decoder.decode(VaultImportPreview.self, from: Data((preview + "}").utf8)).notes)
+        XCTAssertNil(try decoder.decode(VaultImportResult.self, from: Data((done + "}").utf8)).notes)
+        let told = #","notes":["left out"]}"#
+        XCTAssertEqual(try decoder.decode(VaultImportPreview.self, from: Data((preview + told).utf8)).notes, ["left out"])
+        XCTAssertEqual(try decoder.decode(VaultImportResult.self, from: Data((done + told).utf8)).notes, ["left out"])
     }
 
     @MainActor
