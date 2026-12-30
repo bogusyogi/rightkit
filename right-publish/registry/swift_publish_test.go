@@ -42,7 +42,7 @@ func TestAMacBuildsAndTestsThenTags(t *testing.T) {
 	t.Setenv("SOME_TOKEN", "s3cret")
 	b := newSwiftBench(t)
 	head := b.git("rev-parse", "HEAD")
-	want := slices.Concat([]string{"node scripts/preflight.mjs --commit " + head}, swiftSteps, []string{"swift package describe --type json"})
+	want := slices.Concat([]string{"pnpm install --filter rightkit-shared --frozen-lockfile --ignore-scripts", "node scripts/preflight.mjs --commit " + head}, swiftSteps, []string{"swift package describe --type json"})
 	// Somebody else works in the shared checkout the whole time: another commit is out, and a file of the package has changes.
 	b.write("other.txt", "x")
 	b.commitAll()
@@ -102,6 +102,16 @@ func TestNothingIsTaggedWhenAGuardOrAStepFails(t *testing.T) {
 		"a push address":    {before: func(b *swiftBench) { b.git("config", "remote.origin.pushurl", "https://example.com/x.git") }, want: "push somewhere else"},
 		"a push rewrite": {before: func(b *swiftBench) {
 			b.git("config", "url.https://example.com/.pushInsteadOf", "https://github.com/")
+		}, want: "push somewhere else"},
+		"a second address": {before: func(b *swiftBench) {
+			b.git("remote", "set-url", "--add", "--push", "origin", "https://github.com/"+swiftRepository+".git")
+			b.git("remote", "set-url", "--add", "--push", "origin", "https://example.com/x.git")
+		}, want: "push somewhere else"},
+		"a rewrite of both ways": {before: func(b *swiftBench) {
+			elsewhere := filepath.ToSlash(filepath.Join(b.t.TempDir(), "elsewhere.git"))
+			b.git("clone", "-q", "--bare", b.origin, elsewhere)
+			b.git("config", "--unset", "url."+b.origin+".insteadOf")
+			b.git("config", "url."+elsewhere+".insteadOf", "https://github.com/"+swiftRepository+".git")
 		}, want: "push somewhere else"},
 	} {
 		t.Run(name, func(t *testing.T) {
