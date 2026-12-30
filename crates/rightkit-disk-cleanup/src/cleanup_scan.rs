@@ -3305,5 +3305,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "cleanup_scan_regressions.rs"]
+#[path = "../tests/private/cleanup_scan.rs"]
 mod regressions;

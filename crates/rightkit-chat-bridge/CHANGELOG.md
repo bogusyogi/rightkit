@@ -1,4 +1,8 @@
 # Changelog
+## 0.3.14
+
+- Tests only: past breakages stay caught. The code is the same.
+
 ## 0.3.13
 
 - Fixed (bogusyogi/prana#905): the `peers` column now reads `wakes when idle`, `read at its next turn`, `held for its user's approval` or `not reachable: <why>` for a live chat.

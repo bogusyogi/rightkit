@@ -35,7 +35,12 @@ fn hook(home: &Path, id: &str) -> String {
         "prompt": wake_line_from("a chat", id),
     });
     let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "child_hook", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "wake_line::child_hook",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env_clear()
         .env(CHILD, "1")
         .env("HOME", home)

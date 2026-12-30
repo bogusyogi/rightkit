@@ -62,7 +62,7 @@ fn an_unchanged_muse_index_is_not_read_again() {
     let done = Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "--exact",
-            "child_listing",
+            "muse_reads::child_listing",
             "--nocapture",
             "--test-threads=1",
         ])

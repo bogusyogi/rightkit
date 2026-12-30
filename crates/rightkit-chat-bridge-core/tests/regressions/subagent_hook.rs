@@ -29,7 +29,12 @@ fn child_hook() {
 
 fn hook(home: &Path, event: &str) {
     let mut child = Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", "child_hook", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "subagent_hook::child_hook",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env_clear()
         .env(CHILD, "1")
         .env("HOME", home)

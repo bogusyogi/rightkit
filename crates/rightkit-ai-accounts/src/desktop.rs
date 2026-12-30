@@ -2736,5 +2736,5 @@ pub fn account_label(id: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "desktop_regressions.rs"]
+#[path = "../tests/private/desktop.rs"]
 mod running_slot;

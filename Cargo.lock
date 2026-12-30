@@ -12139,7 +12139,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-accounts"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-app-host",
@@ -12573,7 +12573,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -13619,7 +13619,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",

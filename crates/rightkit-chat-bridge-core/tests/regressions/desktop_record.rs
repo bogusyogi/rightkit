@@ -2,7 +2,7 @@
 #![cfg(unix)]
 
 use rightkit_chat_bridge_core::chat::roster::{
-    desktop_cache, desktop_record, DESKTOP_REPARSE_AFTER,
+    DESKTOP_REPARSE_AFTER, desktop_cache, desktop_record,
 };
 
 /// A change seen too soon after a full parse is deferred, and must still be read later even

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use rightkit_chat_bridge_core::chat::deliver_claude::{
-    is_claude_code, wrap_content, MAX_WRAPPED_TEXT_BYTES,
+    MAX_WRAPPED_TEXT_BYTES, is_claude_code, wrap_content,
 };
 
 /// Claude's bundled binary also runs as its search tools; such a process is not a chat.

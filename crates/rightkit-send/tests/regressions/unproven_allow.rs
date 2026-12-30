@@ -7,9 +7,9 @@ mod support;
 
 use std::time::Duration;
 
-use rightkit_send::{net, proto, Identity, TrustState};
+use rightkit_send::{Identity, TrustState, net, proto};
 use serde_json::json;
-use support::{start, Scratch};
+use support::{Scratch, start};
 
 #[test]
 fn an_allowed_fingerprint_claimed_without_its_key_is_still_asked_about() {

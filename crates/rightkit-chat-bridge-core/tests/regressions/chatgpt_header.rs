@@ -3,7 +3,7 @@
 
 use rightkit_chat_bridge_core::chat::deliver_claude::agent_text;
 use rightkit_chat_bridge_core::chat::deliver_codex::thread_text;
-use rightkit_chat_bridge_core::chat::envelope::{chatgpt_header, Envelope, Sender, Target};
+use rightkit_chat_bridge_core::chat::envelope::{Envelope, Sender, Target, chatgpt_header};
 
 fn from_chatgpt() -> Envelope {
     Envelope::new(

@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::time::{Duration, SystemTime};
 
-use rightkit_disk_cleanup::cleanup_scan::{apply_run_with_rules, BinLookup, CleanupRule, Request};
+use rightkit_disk_cleanup::cleanup_scan::{BinLookup, CleanupRule, Request, apply_run_with_rules};
 
 #[test]
 fn a_recent_write_deep_inside_keeps_an_old_folder() {
