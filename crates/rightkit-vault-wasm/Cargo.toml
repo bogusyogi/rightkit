@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-wasm"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "WebAssembly binding of the RightPass vault core for the web vault (W3-06, W3-07): the exact surface of web/src/crypto/pkg.d.ts (VaultCore, generate_password, abi_version, kdf_capacity_kib) and web/src/enroll/pkg-enroll.d.ts (pairing as the new device, recovery proof, roster verification, passkey PRF unlock) over rightkit-password-vault and rightkit-vault-sync with no filesystem. Keys live in wasm linear memory and are zeroed on lock and on drop; a secret crosses the boundary only as the return value of an explicit reveal or generate call; the browser stores ciphertext only. The same API builds natively as a plain Rust library."
@@ -26,7 +26,7 @@ sha1 = { version = "0.11", default-features = false }
 data-encoding = "2"
 getrandom = "0.4"
 # The level-1 account client (contract C4): the service's own verifier and sign-up and sign-in requests.
-rightkit-account-client = { version = "0.1.2", path = "../rightkit-account-client" }
+rightkit-account-client = { version = "0.1.3", path = "../rightkit-account-client" }
 rightkit-vault-health = { version = "0.2.1", path = "../rightkit-vault-health" }
 rightkit-vault-import = { version = "0.2.4", path = "../rightkit-vault-import" }
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false }

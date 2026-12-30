@@ -312,28 +312,79 @@ fn refusal_code(body: &str) -> Option<String> {
         .map(|b| b.error.code)
 }
 
+/// The sentence for a refusal the service names. One that asks the person to do something says what.
+fn named_refusal(code: &str) -> Option<CoreError> {
+    let (code, message) = match code {
+        "ticket_refused" => (
+            Code::SignIn,
+            "That took too long. Sign in and connect again.",
+        ),
+        "vault_exists" => (
+            Code::Conflict,
+            "This account already has a vault in another place. Sign in to the Cloudflare account it is in.",
+        ),
+        "vault_taken" => (
+            Code::Conflict,
+            "The vault in that Cloudflare account belongs to another account. Sign in with that one, or connect another Cloudflare account.",
+        ),
+        "provision_unavailable" => (Code::Unsupported, app().cannot_set_up),
+        "not_the_owner" => (
+            Code::SignIn,
+            "Only the owner of a Cloudflare account can do this. Sign in to Cloudflare as its owner and connect again.",
+        ),
+        "choose_cloudflare_account" => (
+            Code::Conflict,
+            "Allow one Cloudflare account only, then connect again.",
+        ),
+        "cloudflare_refused" => (
+            Code::SignIn,
+            "Cloudflare did not accept that sign-in. Connect again.",
+        ),
+        "setup_failed" | "claim_failed" => (
+            Code::Sync,
+            "The set-up in your Cloudflare account did not finish. Connect again to go on with it.",
+        ),
+        "bundle_mismatch" => (
+            Code::Unsupported,
+            "This page is not up to date. Reload it and connect again.",
+        ),
+        // The permission outlives the visit unless the person ends it.
+        "revoke_failed" => (
+            Code::Sync,
+            "Cloudflare did not take back the permission you gave. Remove it in your Cloudflare account, then connect again.",
+        ),
+        "upstream_error" => (
+            Code::Sync,
+            "Cloudflare did not answer as expected. Wait a moment and connect again.",
+        ),
+        "storage_error" | "config_error" => (
+            Code::Sync,
+            "The account service has a fault of its own. Nothing was lost; try again later.",
+        ),
+        "bad_request" => (
+            Code::Unsupported,
+            "The account service did not understand this page. Reload it and try again.",
+        ),
+        "not_proven" => (
+            Code::SignIn,
+            "No vault known here is in that Cloudflare account, or you are not the account's owner.",
+        ),
+        "choose_account" => (
+            Code::Conflict,
+            "That Cloudflare account holds more than one vault, and it does not say which is yours. Open yours on a device that has it.",
+        ),
+        _ => return None,
+    };
+    Some(CoreError::new(code, message))
+}
+
 fn refusal(status: u16, body: &str) -> CoreError {
-    match refusal_code(body).as_deref() {
-        Some("ticket_refused") => {
-            return CoreError::new(
-                Code::SignIn,
-                "That took too long. Sign in and connect again.",
-            )
-        }
-        Some("vault_exists" | "vault_taken") => {
-            return CoreError::new(
-                Code::Conflict,
-                "This account or address already has a vault.",
-            )
-        }
-        Some("provision_unavailable") => {
-            return CoreError::new(Code::Unsupported, app().cannot_set_up)
-        }
-        _ => {}
+    if let Some(named) = refusal_code(body).as_deref().and_then(named_refusal) {
+        return named;
     }
     match status {
         401 | 403 => CoreError::new(Code::SignIn, "That sign-in was not accepted."),
-        409 => CoreError::new(Code::Conflict, "This account already has a vault."),
+        409 => CoreError::new(Code::Conflict, "The account service refused. Try again."),
         429 => CoreError::new(
             Code::Throttled,
             "Too many attempts. Wait a minute and try again.",
@@ -417,7 +468,12 @@ pub struct CfProved {
 }
 
 pub fn read_cf_prove(status: u16, body: &str) -> Result<CfProved> {
-    let a = client::read_cf_prove(status, body.as_bytes()).map_err(client_refusal)?;
+    let a = client::read_cf_prove(status, body.as_bytes()).map_err(|error| {
+        refusal_code(body)
+            .as_deref()
+            .and_then(named_refusal)
+            .unwrap_or_else(|| client_refusal(error))
+    })?;
     Ok(CfProved {
         account_id: id_ok(&a.account_id)?,
         recovery_session: Zeroizing::new(a.recovery_session),
@@ -514,6 +570,46 @@ mod tests {
             let error = read_session_bind(status, &refused(code)).map_err(|e| e.message());
             assert!(error.is_err_and(|m| m.contains(words)), "{code}");
         }
+    }
+
+    #[test]
+    fn each_refusal_of_a_set_up_and_a_proof_says_what_happened_or_what_to_do() {
+        let refused = |code: &str| format!(r#"{{"error":{{"code":"{code}","message":"theirs"}}}}"#);
+        for (status, code, words) in [
+            (403, "not_the_owner", "as its owner"),
+            (
+                409,
+                "choose_cloudflare_account",
+                "one Cloudflare account only",
+            ),
+            (409, "bundle_mismatch", "Reload"),
+            (409, "vault_exists", "in another place"),
+            (409, "vault_taken", "belongs to another account"),
+            (502, "upstream_error", "Cloudflare did not answer"),
+            (503, "storage_error", "fault of its own"),
+            (503, "config_error", "fault of its own"),
+            (400, "bad_request", "Reload"),
+            (401, "cloudflare_refused", "Connect again"),
+            (502, "setup_failed", "did not finish"),
+            (502, "claim_failed", "did not finish"),
+            (502, "revoke_failed", "Remove it in your Cloudflare account"),
+            (403, "not_proven", "No vault known here"),
+            (409, "choose_account", "more than one vault"),
+        ] {
+            let body = refused(code);
+            for said in [
+                read_provision(status, &body).map_err(|e| e.message()).err(),
+                read_cf_prove(status, &body).map_err(|e| e.message()).err(),
+            ] {
+                let said = said.unwrap_or_default();
+                assert!(
+                    said.contains(words) && !said.contains("theirs"),
+                    "{code}: {said}"
+                );
+            }
+        }
+        let unnamed = read_provision(409, &refused("a_new_code")).map_err(|e| e.message());
+        assert!(unnamed.is_err_and(|m| !m.contains("vault")));
     }
 
     #[test]
