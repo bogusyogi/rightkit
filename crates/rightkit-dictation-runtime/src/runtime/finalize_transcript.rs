@@ -282,16 +282,13 @@ impl EngineRuntime {
         // Wake command authority arrives only from KWS through
         // `pending_send_enter` or the worker's cancel event. Final main-ASR
         // text remains dictation; it cannot select STOP, SEND, or CANCEL.
-        let mut ai_transform = (!unresolved_control_tail(&stop_evidence))
-            .then(|| take_final_ai_transform(&mut transcript))
-            .flatten()
-            .inspect(|intent| {
-                tracing::info!(
-                    intent = ?intent,
-                    parser = "final_asr_lexical",
-                    "ai_transform_tail_detected"
-                );
-            });
+        let mut ai_transform = take_final_ai_transform(&mut transcript).inspect(|intent| {
+            tracing::info!(
+                intent = ?intent,
+                parser = "final_asr_lexical",
+                "ai_transform_tail_detected"
+            );
+        });
         // Field bug 2026-07-16: saying just "summarize" (ASR often adds a
         // leading filler the tail parser strips) matched the TAIL lane with
         // EMPTY content — L3 then summarized nothing and pasted the model's
@@ -656,16 +653,6 @@ fn chain_commit(
     }))
 }
 
-fn unresolved_control_tail(evidence: &crate::worker::StopEvidence) -> bool {
-    matches!(
-        evidence,
-        crate::worker::StopEvidence::Zephyr {
-            cut_status: crate::worker::ControlCutStatus::Unresolved,
-            ..
-        }
-    )
-}
-
 pub(crate) fn finalize_phase2_process(
     capture: FinalizeCapture,
     is_current: &dyn Fn() -> bool,
@@ -688,30 +675,6 @@ pub(crate) fn finalize_phase2_process(
         context_request_attempted,
         context_original_binding,
     } = capture;
-
-    if !local_only_stop && !transcript.trim().is_empty() && unresolved_control_tail(&stop_evidence)
-    {
-        trace_stop_to_engine_outcome(stop_started_at, "zephyr_trigger_unresolved");
-        let captured_target = focus.lock().captured_target();
-        let target = captured_target.unwrap_or_else(snapshot_target);
-        let recording_ms = audio_secs.map(|seconds| (seconds.max(0.0) * 1000.0) as u64);
-        let reason = CopyFallbackReason::clipboard_preserved();
-        let record = rightkit_transcript_library::delivery::copy_fallback_record_with_clipboard(
-            &transcript,
-            reason.clone(),
-            target,
-            |_| Err(reason),
-        )
-        .with_raw(None, recording_ms);
-        return Ok(FinalizeCommit::with_record(
-            FinalizeOutcome::Delivery {
-                record: record.clone(),
-                send_enter: false,
-            },
-            record,
-            false,
-        ));
-    }
 
     // Standalone voice commands are a Pro feature (root CLAUDE.md §6). The
     // SAME classifier the worker's streaming auto-fire uses decides command vs
@@ -1404,6 +1367,34 @@ mod last_delivery_capture_tests {
         let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
         let capture = capture_for(&mut runtime, "delete that");
         assert_eq!(capture.last_delivery_text, None);
+    }
+
+    /// The keyword spotter already confirmed the command. Not finding its words in the text must not cost the person
+    /// the dictation.
+    #[test]
+    fn a_confirmed_send_whose_words_were_not_cut_is_still_pasted_and_sent() {
+        let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
+        let mut capture = capture_stopped(&mut runtime, "please check the report", false);
+        capture.send_enter = true;
+        capture.stop_evidence = crate::worker::StopEvidence::Zephyr {
+            intent: rightkit_text_polish::text_pipeline::ControlIntent::Send,
+            control_start_sample: Some(16_000),
+            control_end_sample: None,
+            cut_status: crate::worker::ControlCutStatus::Unresolved,
+        };
+        let commit = finalize_phase2_process(capture, &|| true).unwrap();
+        match commit.outcome {
+            FinalizeOutcome::Transcript {
+                text,
+                send_enter,
+                cancelled,
+                ..
+            } => {
+                assert!(send_enter && !cancelled);
+                assert!(text.to_lowercase().contains("check the report"), "{text}");
+            }
+            other => panic!("expected a paste, got {other:?}"),
+        }
     }
 
     /// A cancel and a lost microphone end this way: the words are kept, never carried out.
