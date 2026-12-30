@@ -2,7 +2,8 @@
 //! These updates say what happened later, once the receiving side learns it:
 //! * `delivered`: the receiving chat had the message, but only after the sender stopped waiting
 //!   for the send's answer (it was told `unknown`, #437, contract G-C2). Sent by the receiver
-//!   only when its delivery ran past `LATE_AFTER_MS`;
+//!   only when its delivery ran past `LATE_AFTER_MS` or the sender was answered `queued` first;
+//! * `sent`, `held`: that late end when the send was only posted, or is in the chat inbox;
 //! * `seen`: the chat's hook claimed the message and wrote it into its output for the chat's model
 //!   (persisted -> claimed -> emitted; a claim whose output was never written is recovered after
 //!   120 s and handed over again, so delivery is at least once). The harness may still have
@@ -54,7 +55,15 @@ pub const REFUSED: &str = "refused";
 
 pub const EXPIRED: &str = "expired";
 
-pub const STATES: [&str; 6] = [DELIVERED, SEEN, PICKED_UP, RELEASED, REFUSED, EXPIRED];
+/// A slow send ended posted to the chat, not confirmed (the send receipt's `sent`, arriving late).
+pub const SENT: &str = "sent";
+
+/// A slow send ended in the chat's inbox, not shown yet (the send receipt's `held`, arriving late).
+pub const HELD: &str = "held";
+
+pub const STATES: [&str; 8] = [
+    DELIVERED, SENT, HELD, SEEN, PICKED_UP, RELEASED, REFUSED, EXPIRED,
+];
 
 pub const WATCH_DIR: &str = "receipt-watch";
 
@@ -237,22 +246,25 @@ pub fn report(
     }
 }
 
-/// The receiving side finished delivering `env` to chat `session` here and it took `took_ms`:
-/// when that is past `LATE_AFTER_MS` the sender may have been told `unknown` already, so queue a
-/// `delivered` update for it (G-C2). `state` is the send receipt's own word. Only the states in
-/// which the chat has the message count (not refused, unknown or unsupported). The outbox key is
-/// per message and state, so a repeat of the same id replaces the update, never doubles it.
-pub fn late_delivered(
+/// Tell the sender how the delivery of `env` to chat `session` here ended, after it was told
+/// `queued` or may have given up waiting: `delivered` only when the chat or its own queue has it,
+/// else `sent`, `held` or `refused`. An `unknown` end says nothing. The outbox key is per message
+/// and state, so a repeat of the same id replaces the update, never doubles it.
+pub fn final_receipt(
     store: &Store,
     session: &str,
     env: &Envelope,
     state: super::ReceiptState,
-    took_ms: u64,
+    detail: &str,
 ) {
     use super::ReceiptState as S;
-    if took_ms < LATE_AFTER_MS || !matches!(state, S::Delivered | S::Queued | S::Held) {
-        return;
-    }
+    let update = match state {
+        S::Delivered | S::Queued => DELIVERED,
+        S::Sent => SENT,
+        S::Held => HELD,
+        S::Refused | S::Unsupported => REFUSED,
+        S::Unknown => return,
+    };
     let by = by_for(store, &env.id, session);
     report(
         store,
@@ -260,7 +272,29 @@ pub fn late_delivered(
         &env.from.device,
         &env.from.session,
         &by,
-        DELIVERED,
+        update,
+        detail,
+    );
+}
+
+/// The receiving side finished delivering `env` to chat `session` here and it took `took_ms`:
+/// when that is past `LATE_AFTER_MS` the sender may have been told `unknown` already, so queue the
+/// update for how it ended (G-C2, `final_receipt`). `state` is the send receipt's own word.
+pub fn late_delivered(
+    store: &Store,
+    session: &str,
+    env: &Envelope,
+    state: super::ReceiptState,
+    took_ms: u64,
+) {
+    if took_ms < LATE_AFTER_MS {
+        return;
+    }
+    final_receipt(
+        store,
+        session,
+        env,
+        state,
         &format!(
             "answered after {} s, receipt {}",
             took_ms / 1000,
@@ -533,7 +567,7 @@ pub const RECEIPTS_PER_MESSAGE: usize = 16;
 /// `expired` end a message (nothing may follow them, and they may follow any state).
 pub fn state_rank(state: &str) -> u8 {
     match state {
-        DELIVERED => 0,
+        DELIVERED | SENT | HELD => 0,
         SEEN => 1,
         PICKED_UP => 2,
         RELEASED => 3,
@@ -672,8 +706,10 @@ pub fn describe(update: &Update) -> String {
     let detail = update.detail.as_str();
     match update.state.as_str() {
         DELIVERED => format!(
-            "receipt: {id} delivered to {by} after a slow send that may have been reported unknown ({detail})"
+            "receipt: {id} delivered to {by} after a slow send that may have been reported queued or unknown ({detail})"
         ),
+        SENT => format!("receipt: {id} sent to {by}, not confirmed, after a slow send ({detail})"),
+        HELD => format!("receipt: {id} held in the inbox of {by} after a slow send ({detail})"),
         SEEN => {
             format!("receipt: {id} handed to {by} by its hook, not yet in its transcript (seen)")
         }

@@ -2,7 +2,8 @@
 //! These updates say what happened later, once the receiving side learns it:
 //! * `delivered`: the receiving chat had the message, but only after the sender stopped waiting
 //!   for the send's answer (it was told `unknown`, #437, contract G-C2). Sent by the receiver
-//!   only when its delivery ran past `LATE_AFTER_MS`;
+//!   only when its delivery ran past `LATE_AFTER_MS` or the sender was answered `queued` first;
+//! * `sent`, `held`: that late end when the send was only posted, or is in the chat inbox;
 //! * `seen`: the chat's hook claimed the message and wrote it into its output for the chat's model
 //!   (persisted -> claimed -> emitted; a claim whose output was never written is recovered after
 //!   120 s and handed over again, so delivery is at least once). The harness may still have
@@ -370,7 +371,7 @@ pub fn apply_checked_inner(
     // A late `delivered` is only news to a sender that heard nothing: once any other update for
     // the message is stored the sender knows it arrived, and the update (which may be posted
     // after a later one, the outbox has no order) is dropped without a refusal.
-    if update.state == DELIVERED && !earlier.is_empty() {
+    if matches!(update.state.as_str(), DELIVERED | SENT | HELD) && !earlier.is_empty() {
         return Ok(false);
     }
     if earlier.len() >= RECEIPTS_PER_MESSAGE {

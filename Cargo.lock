@@ -12504,6 +12504,7 @@ dependencies = [
  "rightkit-chat-bridge-adapters",
  "rightkit-chat-bridge-core",
  "rightkit-child-process",
+ "rightkit-db",
  "rightkit-device-link-types",
  "rightkit-file-watch",
  "rightkit-fs",

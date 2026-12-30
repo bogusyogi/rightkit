@@ -1524,21 +1524,33 @@ pub fn handle_control(request: &Request) -> Value {
         None
     };
     let value = handle_control_inner(request);
-    // A delivery that kept the message nowhere: when the CLI already told its sender the hub
-    // had it, keep it in the chat's inbox (once) rather than lose it under that claim.
+    // A caller that stopped waiting told its sender `queued`: a message kept nowhere goes to the
+    // chat's inbox (once) rather than lose it under that claim, and the sender gets the end as a
+    // receipt update.
     if request.op == "deliver"
         && let Some(store) = store()
     {
+        let status = value["status"].as_str().unwrap_or("");
         let kept = value["ok"].as_bool() == Some(true)
-            && matches!(
-                value["status"].as_str(),
-                Some("delivered" | "queued" | "sent" | "held")
-            );
-        if !kept {
-            control::settle_unkept(store, request);
-        }
+            && matches!(status, "delivered" | "queued" | "sent" | "held");
+        report_abandoned(store, request, status, kept);
     }
     value
+}
+
+/// Send the sender how a `deliver` its caller stopped waiting for ended (`settle_delivery`).
+fn report_abandoned(store: &Store, request: &Request, status: &str, kept: bool) {
+    let Some(end) = control::settle_delivery(store, request, status, kept) else {
+        return;
+    };
+    let session = request.args["session"].as_str().unwrap_or("");
+    let Some(env) = request.args["envelope"]
+        .as_str()
+        .and_then(|text| links::decode_envelope_local(text).ok())
+    else {
+        return;
+    };
+    super::receipts::final_receipt(store, session, &env, end, "the send was answered queued");
 }
 
 fn handle_control_inner(request: &Request) -> Value {
@@ -1882,7 +1894,7 @@ pub(super) fn control_pass<H: ControlHost>(
         if !started {
             // No thread is free, so the reader answers busy itself, as `handle_control` would.
             if request.op == "deliver" {
-                control::settle_unkept(open, &request);
+                report_abandoned(open, &request, "", false);
             }
             control::reply(open, &request.id, &busy_answer());
             host.replied();

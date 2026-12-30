@@ -498,6 +498,22 @@ pub fn deliver_here_within(
     receipt
 }
 
+/// `deliver_here_within` for a post received from another computer. In the hub it goes to the
+/// hub's `deliver` worker whatever the chat's kind, so a slow chat is answered `queued` at
+/// `verdict` while the worker goes on (#437); the sender is never left to guess.
+pub fn deliver_received(
+    store: &Store,
+    session: &LocalSession,
+    env: &Envelope,
+    verdict: Duration,
+) -> Receipt {
+    let receipt = deliver_here_by(store, session, env, None, verdict, None, true);
+    if reached_chat(receipt.state) {
+        store.note_chat_met(&session.id);
+    }
+    receipt
+}
+
 /// `deliver_here` without the first-contact record: the route that works here.
 pub fn deliver_here_by_route(
     store: &Store,
@@ -506,6 +522,18 @@ pub fn deliver_here_by_route(
     reply_socket: Option<&str>,
     verdict: Duration,
     proof: Option<&store::SenderProcess>,
+) -> Receipt {
+    deliver_here_by(store, session, env, reply_socket, verdict, proof, false)
+}
+
+fn deliver_here_by(
+    store: &Store,
+    session: &LocalSession,
+    env: &Envelope,
+    reply_socket: Option<&str>,
+    verdict: Duration,
+    proof: Option<&store::SenderProcess>,
+    received: bool,
 ) -> Receipt {
     if let Some(off) = chat_off(store, &env.id, &session.id) {
         return off;
@@ -522,7 +550,8 @@ pub fn deliver_here_by_route(
     // hub when it runs, so the sender waits at most `verdict`: here a Codex delivery takes up to
     // about 20 s and an Antigravity turn up to 50 s. A single send keeps its own route.
     let prefer_hub =
-        (session.kind == "claude" || group_verdict(verdict)) && control::hub_running(store);
+        (session.kind == "claude" || group_verdict(verdict) || (received && hub::is_hub_process()))
+            && control::hub_running(store);
     if (needs_hub || prefer_hub) && control::hub_running(store) {
         // A message the chat already has is answered from its delivery record without asking
         // the hub (the hub checks the record again under its lock before it pushes).
