@@ -27,14 +27,14 @@ const LINE_FORM_DESCRIPTION: &str = "Change a file, by line or by text. By line:
 pub(crate) fn authorize_edit(
     path_str: &str,
     ctx: &ToolContext,
-) -> Result<(std::path::PathBuf, PermissionVerdict), ToolResult> {
+) -> Result<(std::path::PathBuf, PermissionVerdict), Box<ToolResult>> {
     let path = crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
-        .map_err(ToolResult::error)?;
-    crate::durable_write::require_path_authorization(&path, ctx).map_err(ToolResult::error)?;
+        .map_err(refused)?;
+    crate::durable_write::require_path_authorization(&path, ctx).map_err(refused)?;
     crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Write)
-        .map_err(ToolResult::error)?;
+        .map_err(refused)?;
     crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read)
-        .map_err(ToolResult::error)?;
+        .map_err(refused)?;
 
     // Permission check (same as write_file: this mutates the workspace). Evaluate the
     // resolved, canonical workspace-relative target, not the raw caller string, so a symlink
@@ -48,12 +48,17 @@ pub(crate) fn authorize_edit(
         false,
     );
     if verdict.decision == PermissionDecision::Deny {
-        return Err(ToolResult::error(format!(
+        return Err(refused(format!(
             "Permission denied: {} (policy: {})",
             verdict.reason, verdict.policy_source
         )));
     }
     Ok((path, verdict))
+}
+
+/// Boxed: a `ToolResult` is large.
+fn refused(message: String) -> Box<ToolResult> {
+    Box::new(ToolResult::error(message))
 }
 
 #[async_trait::async_trait]
@@ -156,7 +161,7 @@ impl Tool for EditFileTool {
 
         let (path, verdict) = match authorize_edit(path_str, ctx) {
             Ok(authorized) => authorized,
-            Err(refusal) => return refusal,
+            Err(refusal) => return *refusal,
         };
         // Test-file protection guards existing test text; with host option
         // `edit_test_file_additions` an insert-only edit keeps all of it.

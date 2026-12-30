@@ -351,16 +351,18 @@ fn record_seen(
 }
 
 /// Lines of a file shown outside `read_file`, printed and recorded as `read_file` does.
-pub(crate) struct ShownSpan {
-    pub(crate) text: String,
+#[doc(hidden)]
+pub struct ShownSpan {
+    pub text: String,
     /// The 1-based last line shown whole.
-    pub(crate) last_line: usize,
-    pub(crate) content_digest: [u8; 32],
+    pub last_line: usize,
+    pub content_digest: [u8; 32],
 }
 
 /// Read `count` lines of `path` from the 1-based `first_line`. The caller has made the path and
 /// permission checks.
-pub(crate) fn show_span(
+#[doc(hidden)]
+pub fn show_span(
     ctx: &ToolContext,
     path: &Path,
     first_line: usize,
