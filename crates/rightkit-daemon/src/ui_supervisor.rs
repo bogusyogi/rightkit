@@ -148,7 +148,13 @@ struct Supervision {
     launched: Option<Instant>,
     launched_ms: u64,
     stall: Option<Cooldown>,
+    /// Latches released on their own since the window last stayed up.
+    releases: u32,
 }
+
+/// How many times a latch lifts on its own, each after twice the wait of the one before. The
+/// latch after the last one holds until [`UiSupervisor::retry`].
+const LATCH_RELEASES: u32 = 2;
 
 pub struct UiSupervisor<H: UiHost + 'static> {
     host: H,
@@ -234,6 +240,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
                 launched: None,
                 launched_ms: 0,
                 stall: None,
+                releases: 0,
             })
         }))
     }
@@ -405,6 +412,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             state.restarts.reset_budget();
             state.next_start = None;
             state.permit = None;
+            state.releases = 0;
             was_latched
         };
         self.host
@@ -765,18 +773,21 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             }
         }
         if state.latched.is_some() {
-            let cooled = state
-                .latched_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= self.config.latch_cooldown);
+            let wait = self.config.latch_cooldown * 2u32.pow(state.releases.min(LATCH_RELEASES));
+            let cooled = state.releases < LATCH_RELEASES
+                && state
+                    .latched_at
+                    .is_some_and(|at| now.saturating_duration_since(at) >= wait);
             if !cooled {
                 return;
             }
             state.latched = None;
             state.latched_at = None;
+            state.releases += 1;
             state.restarts.reset_budget();
             state.next_start = None;
             state.permit = None;
-            let cooldown = self.config.latch_cooldown.as_secs();
+            let cooldown = wait.as_secs();
             self.host.log(
                 "hub_latch_released",
                 &[("cooldown_s", &cooldown.to_string())],
@@ -785,6 +796,12 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
                 .record("hub.latch_released", &[("cooldown_s", cooldown as i64)]);
         }
         if self.listening() {
+            let stayed_up = state
+                .launched
+                .is_some_and(|at| now.saturating_duration_since(at) >= self.config.exit_window);
+            if stayed_up {
+                state.releases = 0;
+            }
             return;
         }
         if state.next_start.is_some_and(|at| now < at)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.18
+
+- Fix: restart loops now end (Pulse #570). `resident_supervisor` retries an engine that used up its runs `EXHAUSTED_RETRIES` times, each after twice the wait, then stays `Exhausted` until `restart`. `supervision` sits out `crash_latch::LATCHES_BEFORE_GIVING_UP` latches (each twice as long), then exits `crash_latch::EXIT_GAVE_UP`, which `resident_supervisor` does not restart. `ui_supervisor` lifts a latch on its own twice (each wait doubled), then holds it until `retry`; a window that stays up starts the count again. `crash_latch::Exhaustion` gained `at_ms` and `give_up`.
+
 ## 0.9.17
 
 - Re-exported `verify_peer_uid_in` and `verify_parent_signed` from `rightkit-daemon-lan` 0.1.1.

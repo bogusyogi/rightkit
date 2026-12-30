@@ -23,6 +23,12 @@ pub const AFTER: usize = 3;
 /// A latched supervisor stays alive and idle this long after the last exhaustion, then
 /// supervises again.
 pub const COOLDOWN_MS: u64 = 15 * 60 * 1000;
+/// How many latches a supervisor sits out, each twice as long as the one before. The next one
+/// is final: it stops supervising.
+pub const LATCHES_BEFORE_GIVING_UP: u32 = 2;
+/// The exit code of a supervisor that gave up. A host that runs it starts no other one until it
+/// is asked to.
+pub const EXIT_GAVE_UP: i32 = 72;
 /// A child that stays ready this long clears the latch.
 pub const CLEARS_AFTER: Duration = Duration::from_secs(600);
 /// The pause after an exhaustion that does not latch, before supervising again.
@@ -36,16 +42,21 @@ pub const FILE_VERSION: u64 = 2;
 /// What one exhausted budget did to the latch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Exhaustion {
+    /// When it happened (Unix ms).
+    pub at_ms: u64,
     /// Exhaustions inside the window, this one included.
     pub count: usize,
     /// When the latch lets go (Unix ms), `None` when this one did not latch.
     pub until_ms: Option<u64>,
+    /// The latches are used up: stop for good.
+    pub give_up: bool,
 }
 
 impl Exhaustion {
     /// How long to stay idle when this one latched.
     pub fn cooldown(&self) -> Option<Duration> {
-        self.until_ms.map(|_| Duration::from_millis(COOLDOWN_MS))
+        self.until_ms
+            .map(|until| Duration::from_millis(until.saturating_sub(self.at_ms)))
     }
 }
 
@@ -89,6 +100,8 @@ pub fn read_pause(path: &Path) -> Option<Pause> {
 #[derive(Debug, Default)]
 pub struct CrashLatch {
     exhaustions: Vec<u64>,
+    /// Latches since a child last stayed ready.
+    latches: u32,
 }
 
 impl CrashLatch {
@@ -107,17 +120,26 @@ impl CrashLatch {
         self.exhaustions
             .retain(|at| now_ms.saturating_sub(*at) <= WINDOW_MS);
         self.exhaustions.push(now_ms);
-        let latched = self.exhaustions.len() >= AFTER;
+        let full = self.exhaustions.len() >= AFTER;
+        let give_up = full && self.latches >= LATCHES_BEFORE_GIVING_UP;
+        let until_ms = (full && !give_up)
+            .then(|| now_ms.saturating_add(COOLDOWN_MS * u64::from(2u32.pow(self.latches))));
+        if until_ms.is_some() {
+            self.latches += 1;
+        }
         Exhaustion {
+            at_ms: now_ms,
             count: self.exhaustions.len(),
-            until_ms: latched.then(|| now_ms.saturating_add(COOLDOWN_MS)),
+            until_ms,
+            give_up,
         }
     }
 
     /// A child stayed ready long enough: the streak is over. Returns whether there was one.
     pub fn clear(&mut self) -> bool {
-        let had = !self.exhaustions.is_empty();
+        let had = !self.exhaustions.is_empty() || self.latches > 0;
         self.exhaustions.clear();
+        self.latches = 0;
         had
     }
 
@@ -157,6 +179,35 @@ mod tests {
         assert_eq!(third.count, 3);
         assert_eq!(third.until_ms, Some(3_000 + COOLDOWN_MS));
         assert_eq!(third.cooldown(), Some(Duration::from_millis(COOLDOWN_MS)));
+    }
+
+    #[test]
+    fn each_latch_is_longer_and_the_one_after_the_last_is_final() {
+        let mut latch = CrashLatch::new();
+        let mut now = 0;
+        let mut pauses = Vec::new();
+        loop {
+            now += 1_000;
+            let exhaustion = latch.record_exhaustion(now);
+            if exhaustion.give_up {
+                break;
+            }
+            if let Some(cooldown) = exhaustion.cooldown() {
+                pauses.push(cooldown);
+                now = exhaustion.until_ms.unwrap();
+            }
+            assert!(pauses.len() <= 2, "it never stopped: {pauses:?}");
+        }
+        assert_eq!(
+            pauses,
+            [
+                Duration::from_millis(COOLDOWN_MS),
+                Duration::from_millis(2 * COOLDOWN_MS)
+            ]
+        );
+        // A healthy child starts the count again.
+        latch.clear();
+        assert!(!latch.record_exhaustion(now).give_up);
     }
 
     #[test]

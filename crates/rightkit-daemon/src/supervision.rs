@@ -309,23 +309,22 @@ impl Latch {
         }
     }
 
-    fn record_exhaustion(&mut self) -> Option<Duration> {
+    fn record_exhaustion(&mut self) -> crash_latch::Exhaustion {
         let spec = self.spec;
         let exhaustion = self.inner.record_exhaustion(now_ms());
         self.write(exhaustion.until_ms);
-        let cooldown = exhaustion.cooldown();
-        if cooldown.is_some() {
+        if let Some(cooldown) = exhaustion.cooldown() {
             spec.log.error(
                 "supervisor.latched",
                 json!({
                     "exhaustions": exhaustion.count,
                     "window_s": crash_latch::WINDOW_MS / 1000,
-                    "retry_in_s": crash_latch::COOLDOWN_MS / 1000,
+                    "retry_in_s": cooldown.as_secs(),
                     "phase": "exhausted",
                 }),
             );
         }
-        cooldown
+        exhaustion
     }
 
     fn clear(&mut self) {
@@ -689,10 +688,22 @@ pub fn run(spec: &'static SupervisionSpec, parent_stdin: bool) -> i32 {
         if current.handle.status().state != SupervisorState::Exhausted {
             continue;
         }
-        let cooldown = latch.record_exhaustion();
+        let exhaustion = latch.record_exhaustion();
         if let Some(finished) = session.take() {
             finished.handle.stop();
         }
+        if exhaustion.give_up {
+            eprintln!(
+                "{}: gave up: the engine kept failing through every pause",
+                spec.program
+            );
+            spec.log.error(
+                "supervisor.gave_up",
+                json!({ "exit_code": crash_latch::EXIT_GAVE_UP }),
+            );
+            break (crash_latch::EXIT_GAVE_UP, "gave up");
+        }
+        let cooldown = exhaustion.cooldown();
         let pause = cooldown.unwrap_or(EXHAUST_PAUSE);
         let latched = cooldown.is_some();
         spec.log.warn(
