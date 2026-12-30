@@ -6,7 +6,7 @@
 // browser). Nothing here imports the wasm module or opens a database by path.
 import { accountHttp, driveSignUp, recoverBindEmail, recoverBindSession, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInSession, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
-import { CoreError, type ManageAction, type RestoreReport, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
+import { CoreError, refusalCode, type ManageAction, type RestoreReport, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
@@ -634,8 +634,14 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       if (core) throw new CoreError("invalid", "A vault is already open.");
       await assertNoVaultHeld();
       const http = deps.signUp?.http ?? accountHttp;
-      await signInProve(signIn, password, http);
-      await signInJoin(signIn, password, http);
+      try {
+        await signInProve(signIn, password, http);
+        await signInJoin(signIn, password, http);
+      } catch (error) {
+        const failure = signIn.failure?.();
+        if (failure === undefined) throw error;
+        throw new CoreError(failure, "The master password step failed.");
+      }
       await keepSignedUp(signIn);
       const adapter = requireCore();
       await firstPasses(adapter);
@@ -851,7 +857,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
           return reply;
         }, now));
       await purgeDue(requireCore());
-      return { status: report.status, serverRefused, roster: report.roster };
+      return { status: report.status, serverRefused, roster: report.roster, problem: report.problem_code ?? null };
     },
   };
 
@@ -859,6 +865,9 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     if (error instanceof CoreError && error.field !== undefined) return { code: error.code, message: error.message, field: error.field };
     if (error instanceof CoreError || error instanceof StoreError || error instanceof EnrollStoreError) return { code: error.code, message: error.message };
     if (error instanceof EnrollError) return { code: error.code, message: error.text ?? error.code };
+    // The sign-in, sign-up and recovery machines throw the core's own refusals.
+    const refused = refusalCode(error);
+    if (refused !== undefined) return { code: refused, message: "The vault core refused the request." };
     // Never forward an arbitrary message: it could carry vault content.
     return { code: "internal", message: "The vault worker could not complete that." };
   }

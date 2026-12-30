@@ -2,7 +2,7 @@
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
 import type { PrfCreateOptions } from "./enroll/protocol.js";
 import type { AccountSession, ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
-import type { BackupFile, BrowsePage, BrowseQuery, CheckUpItem, ImportFileReport, ImportFolders, ImportPreview, RestoreReport, ItemForm, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
+import type { BackupFile, BrowsePage, BrowseQuery, CheckUpItem, ImportFileReport, ImportFolders, ImportPreview, RestoreReport, SyncProblem, ItemForm, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
 
 /** Bounds enforced on both sides. Anything larger is refused before it is parsed. */
@@ -141,7 +141,7 @@ export interface CommandMap {
    * the server answered a request of this pass with 401 or 403; no answer, a 429 or a 5xx leave it false. `roster` is
    * the signed roster the pass verified, or null; give it to `Revocation.reconcilePass`.
    */
-  "sync.pass": { params: Record<string, never>; result: { status: SyncStatus; serverRefused: boolean; roster: string | null } };
+  "sync.pass": { params: Record<string, never>; result: { status: SyncStatus; serverRefused: boolean; roster: string | null; problem: SyncProblem | null } };
 }
 
 export type CommandName = keyof CommandMap;

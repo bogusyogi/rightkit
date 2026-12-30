@@ -8,7 +8,7 @@ async function run(code: string, opts: { serverRefused?: boolean; roster?: strin
   const locks: string[] = [];
   const state = opts.state ?? "active";
   const outcome = await runSyncPass({
-    pass: async () => ({ status: { code }, serverRefused: opts.serverRefused ?? false, roster: opts.roster === undefined ? "[]" : opts.roster }),
+    pass: async () => ({ status: { code }, serverRefused: opts.serverRefused ?? false, problem: null, roster: opts.roster === undefined ? "[]" : opts.roster }),
     revocation: createRevocation(async () => {
       if (state instanceof Error) throw state;
       return { state };
