@@ -75,6 +75,16 @@ pub(crate) async fn exchange_code<O: Outbound>(
     })
 }
 
+#[cfg(test)]
+impl Grant {
+    pub(crate) fn made_up() -> Grant {
+        Grant {
+            access_token: "made-up-access".to_owned(),
+            refresh_token: Some("made-up-refresh".to_owned()),
+        }
+    }
+}
+
 /// Revoke everything the consent granted. A refresh token was not asked for; one that arrives anyway
 /// is revoked first.
 pub(crate) async fn revoke<O: Outbound>(
@@ -264,10 +274,7 @@ mod tests {
 
     #[test]
     fn a_token_is_given_back_even_when_the_other_could_not_be() {
-        let grant = Grant {
-            access_token: "made-up-access".to_owned(),
-            refresh_token: Some("made-up-refresh".to_owned()),
-        };
+        let grant = Grant::made_up();
         let cloudflare = HalfDown(RefCell::default());
         let done = pin!(revoke(&cloudflare, "client", &grant))
             .poll(&mut Context::from_waker(Waker::noop()));

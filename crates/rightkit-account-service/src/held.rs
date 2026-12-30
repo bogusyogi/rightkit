@@ -83,10 +83,7 @@ mod tests {
     use super::*;
 
     fn grant() -> Grant {
-        Grant {
-            access_token: "made-up-access".to_owned(),
-            refresh_token: None,
-        }
+        Grant::made_up()
     }
 
     #[test]
