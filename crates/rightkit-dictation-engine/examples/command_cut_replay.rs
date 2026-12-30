@@ -61,6 +61,7 @@ fn main() -> Result<(), String> {
         },
     )
     .map_err(|e| e.to_string())?;
+    rightkit_dictation_core::app_paths::configure_app_data_dir_name("command-cut-replay");
     let mut kws = Kws::load(Path::new(kws_dir))?;
     #[cfg(target_os = "windows")]
     std::env::set_var("RIGHTKIT_ASR_BACKEND", "parakeet-tdt");
