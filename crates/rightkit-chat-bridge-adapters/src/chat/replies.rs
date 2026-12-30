@@ -1,3 +1,4 @@
+use super::continuity;
 use super::*;
 
 /// Whether every registry file in `configs` naming the session `id` belongs to a process that is
@@ -151,21 +152,48 @@ pub fn stopped_claude_chat(store: &Store, id: &str) -> Option<u64> {
     u64::try_from(since.as_millis()).ok()
 }
 
+/// Whether the process of a chat between sessions has exited, or its pid is another's now.
+fn process_gone((pid, start): &(u32, String)) -> bool {
+    !roster::pid_running(*pid)
+        || super::deliver_claude::start_identity(*pid, Some(start), None) == Some(false)
+}
+
 /// Hand messages kept for stopped chats to those that run again (`sessions`), and drop the
 /// expired ones. The hub's delivery pass calls this.
 pub fn release_stopped(store: &Store, sessions: &[LocalSession]) {
     if !store.chat_enabled() {
         return;
     }
+    let dirs: Vec<std::path::PathBuf> = super::deliver_claude::sessions_dirs()
+        .into_iter()
+        .map(|(dir, _)| dir)
+        .collect();
     stopped::release(
         store,
         envelope::now_ms(),
-        |id| {
-            sessions
-                .iter()
-                .find(|s| s.id == id && s.kind == "claude" && s.liveness != "stale")
+        |held| {
+            // `sessions` may be older than a `/clear`: such a row is no chat to push to.
+            let claude = || {
+                sessions.iter().filter(|s| {
+                    s.kind == "claude"
+                        && s.liveness != "stale"
+                        && !continuity::between(s)
+                        && !continuity::moved(s, &dirs)
+                })
+            };
+            // For a chat that was between sessions, the chat its process lists now; its old id
+            // counts only once that process is gone (the same conversation resumed).
+            let by_process = held.process.as_ref().and_then(|process| {
+                claude().find(|s| continuity::process_of(s).as_ref() == Some(process))
+            });
+            by_process
+                .or_else(|| {
+                    let other_may_run = held.process.as_ref().is_some_and(|p| !process_gone(p));
+                    claude().find(|s| !other_may_run && s.id == held.session)
+                })
                 .cloned()
         },
+        |held| held.process.as_ref().is_some_and(process_gone),
         |session, env| deliver_local_push(store, session, env, None),
     );
 }
@@ -223,11 +251,12 @@ pub fn offline_claude_reply_target(
     .then(|| wanted.to_string())
 }
 
-/// Keep a reply for the Claude chat `target` (`offline_claude_reply_target`) in that chat's own
-/// inbox, once: the envelope is built as every send builds it (`outgoing_envelope`), the message
-/// goes through the chat's delivery record (`deliver_once`) and the inbox write under its lock
-/// (`Store::append_inbox`), and the receipt is `held` only after that write. The chat reads it
-/// with `<cli> chat inbox` once it runs again; nothing is pushed to a process.
+/// Keep a reply for the Claude chat `target` (`offline_claude_reply_target`), once: the envelope
+/// is built as every send builds it (`outgoing_envelope`), and the receipt is `held` only after
+/// the write. While a hub runs, the reply is held as a post for a stopped chat is
+/// (`stopped::keep_post`): the hub hands it over once when the chat with that id is back. With no
+/// hub nothing would hand it over, so it goes to that chat's own inbox (`deliver_once`,
+/// `Store::append_inbox`) for `<cli> chat inbox`.
 pub fn send_offline_reply(
     store: &Store,
     me: &Identity,
@@ -269,7 +298,7 @@ pub fn send_offline_reply(
         raw: serde_json::Value::Null,
     };
     let delivery = trace::start(store, id, "delivery.local");
-    let receipt = deliver_once(store, target, &env, || {
+    let keep_in_inbox = || {
         // The route for `<cli> chat reply <id>` once the chat reads this; best effort, as for any
         // message kept in an inbox, so a route that cannot be saved never loses the message.
         let _ = save_reply_route_for(store, &session, &env);
@@ -295,7 +324,14 @@ pub fn send_offline_reply(
                 false,
             ),
         }
-    });
+    };
+    let receipt = if control::hub_running(store) {
+        // The chat was proven stopped just above, so its idle age does not refuse the reply.
+        let now = envelope::now_ms();
+        stopped::keep_post(store, &env, now, now)
+    } else {
+        deliver_once(store, target, &env, keep_in_inbox)
+    };
     delivery.finish(receipt.state.as_str());
     if receipt.state != ReceiptState::Refused {
         store.note_sent(receipt.state.as_str());
@@ -337,6 +373,7 @@ pub fn reply_peer(link: &links::Link, session: &str) -> Peer {
         wake: String::new(),
         account: String::new(),
         capability: None,
+        former: Vec::new(),
     }
 }
 

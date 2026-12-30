@@ -1,5 +1,48 @@
 use super::*;
 
+/// The receipt when the chat answered nothing. Claude tells a hold or refusal to the sending
+/// chat, so a send the chat's `crossSessionInbound` or a permission-mode mismatch will hold
+/// is said to be held or refused here, not `sent`. A later pick-up upgrades it.
+fn unanswered(session: &LocalSession, mode: &str, reply_socket: Option<&str>) -> Receipt {
+    let setting = super::super::claude_inbound::of_session(session);
+    match expected_hold(setting, mode, codex_hook::claude_mode(&session.id)) {
+        Some((true, why)) => shim::refused(&why),
+        Some((false, why)) => shim::held(&why),
+        None => shim::sent(&unconfirmed(reply_socket)),
+    }
+}
+
+/// Whether Claude will refuse (`true`) or hold (`false`) the message, and why, from what can
+/// be known beforehand: the chat's setting, and both permission modes when no setting decides.
+fn expected_hold(
+    setting: Inbound,
+    sender_mode: &str,
+    chat_mode: Option<&str>,
+) -> Option<(bool, String)> {
+    let advice = super::super::receipts::HOLD_ADVICE;
+    match setting {
+        Inbound::Refuse => Some((
+            true,
+            "The receiving chat's crossSessionInbound setting refuses messages from other chats. Set it to accept there, then send again.".to_string(),
+        )),
+        Inbound::Hold => Some((
+            false,
+            format!("The receiving chat's crossSessionInbound setting holds it. {advice}."),
+        )),
+        Inbound::Unset => chat_mode
+            .filter(|chat| !sender_mode.is_empty() && *chat != sender_mode)
+            .map(|chat| {
+                (
+                    false,
+                    format!(
+                        "The receiving chat holds it because its permission mode ({chat}) differs from the sender's ({sender_mode}). {advice}."
+                    ),
+                )
+            }),
+        Inbound::Accept => None,
+    }
+}
+
 pub fn deliver_via_inner(
     session: &LocalSession,
     env: &Envelope,
@@ -188,7 +231,7 @@ pub fn deliver_via_inner(
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(finish(shim::sent(&unconfirmed(reply_socket))));
+            return Ok(finish(unanswered(session, mode, reply_socket)));
         }
         match rx.recv_timeout(left.min(STATUS_POLL)) {
             Ok(frame) => {
@@ -220,7 +263,7 @@ pub fn deliver_via_inner(
                     std::thread::sleep(STATUS_POLL);
                 }
                 return if heard_anything || !cfg!(windows) {
-                    Ok(finish(shim::sent(&unconfirmed(reply_socket))))
+                    Ok(finish(unanswered(session, mode, reply_socket)))
                 } else {
                     Err(shim::auth_rejected(
                         "The chat closed the connection right after the handshake.",
@@ -228,5 +271,24 @@ pub fn deliver_via_inner(
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod expected_hold_tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_send_is_held_or_refused_when_the_chat_will_hold_or_refuse_it() {
+        let ask = |setting, sender, chat| expected_hold(setting, sender, chat).map(|(r, _)| r);
+        assert_eq!(ask(Inbound::Refuse, "bypass", None), Some(true));
+        assert_eq!(ask(Inbound::Hold, "bypass", Some("bypass")), Some(false));
+        assert_eq!(
+            ask(Inbound::Unset, "bypass", Some("prompting")),
+            Some(false)
+        );
+        assert_eq!(ask(Inbound::Unset, "bypass", Some("bypass")), None);
+        assert_eq!(ask(Inbound::Unset, "bypass", None), None);
+        assert_eq!(ask(Inbound::Accept, "bypass", Some("prompting")), None);
     }
 }

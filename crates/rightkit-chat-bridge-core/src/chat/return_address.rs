@@ -95,5 +95,6 @@ pub fn peer(me: &Identity, address: &str, name: &str) -> Peer {
         wake: String::new(),
         account: String::new(),
         capability: None,
+        former: Vec::new(),
     }
 }

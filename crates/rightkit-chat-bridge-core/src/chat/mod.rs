@@ -249,6 +249,8 @@ pub mod codex_hook;
 
 pub mod confirm;
 
+pub mod continuity;
+
 pub mod control;
 
 pub mod deliver_claude;
