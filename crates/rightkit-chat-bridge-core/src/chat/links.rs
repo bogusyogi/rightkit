@@ -95,6 +95,132 @@ pub struct PeerIds {
     pub claude_names: Option<Value>,
 }
 
+/// A cloud session the host app's mailbox can reach: it stands beside the linked computers as one chat, under its
+/// circle member name. It is never reached by ssh or the device link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CloudMember {
+    /// Its name in the chat list, "ci (cloud)": the name of the computer and of its one chat.
+    pub name: String,
+    /// Its address at the mailbox, which is also its chat's id.
+    pub address: String,
+    /// Why it can no longer be reached: its key ran out or was removed.
+    #[serde(default)]
+    pub gone: Option<String>,
+    /// When it was last heard (ms since the epoch).
+    #[serde(default)]
+    pub seen_ms: u64,
+}
+
+impl CloudMember {
+    /// A member heard now.
+    pub fn new(name: impl Into<String>, address: impl Into<String>) -> CloudMember {
+        CloudMember {
+            name: name.into(),
+            address: address.into(),
+            gone: None,
+            seen_ms: now_ms(),
+        }
+    }
+
+    /// The same member, no longer reachable because of `why`.
+    pub fn gone(&self, why: impl Into<String>) -> CloudMember {
+        CloudMember {
+            gone: Some(why.into()),
+            ..self.clone()
+        }
+    }
+}
+
+/// What a [`Link`] for a cloud member holds in place of a command: nothing is ever run for it.
+const CLOUD_CLI: &str = "cloud-member";
+pub const CLOUD_FILE: &str = "cloud-members.json";
+
+/// The cloud members as the host app last wrote them.
+pub fn cloud_members(store: &Store) -> Vec<CloudMember> {
+    std::fs::read(store.root().join(CLOUD_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Replaces the cloud members: every process of this computer's chat sees them.
+pub fn set_cloud_members(store: &Store, members: &[CloudMember]) -> std::io::Result<()> {
+    let path = store.root().join(CLOUD_FILE);
+    let _guard = store.lock(&path)?;
+    super::store::write_json(&path, &members)
+}
+
+fn cloud_link(member: &CloudMember) -> Link {
+    Link {
+        device: member.name.clone(),
+        cli: CLOUD_CLI.to_string(),
+        device_id: Some(member.address.clone()),
+        ..Link::default()
+    }
+}
+
+/// The mailbox address of `link`'s cloud member; `None` for a linked computer.
+pub fn cloud_address(link: &Link) -> Option<&str> {
+    (link.cli == CLOUD_CLI && link.ssh.is_empty())
+        .then_some(link.device_id.as_deref())
+        .flatten()
+}
+
+/// The member `link` stands for, as last written.
+pub fn cloud_member(store: &Store, link: &Link) -> Option<CloudMember> {
+    let address = cloud_address(link)?;
+    cloud_members(store)
+        .into_iter()
+        .find(|member| member.address == address)
+}
+
+/// The listing of a cloud member's one chat.
+pub fn cloud_listing(member: &CloudMember) -> RemoteListing {
+    let entry = serde_json::json!({
+        "session": member.address,
+        "name": member.name,
+        "kind": "cloud",
+        "status": "idle",
+        "updated_ms": member.seen_ms,
+        "liveness": "live",
+        "wake": "queue",
+    });
+    RemoteListing {
+        device: member.name.clone(),
+        chats: serde_json::from_value(entry).ok().into_iter().collect(),
+        notify_only: false,
+    }
+}
+
+/// What polling a cloud member answers: nothing is asked; a member that is gone is listed as unreachable.
+pub fn cloud_chats(store: &Store, link: Link) -> RemoteChats {
+    let Some(member) = cloud_member(store, &link) else {
+        return RemoteChats {
+            link,
+            listing: Err("no longer a member".to_string()),
+            cached: None,
+        };
+    };
+    let listing = cloud_listing(&member);
+    match &member.gone {
+        None => RemoteChats {
+            link,
+            listing: Ok(listing),
+            cached: None,
+        },
+        Some(why) => RemoteChats {
+            link,
+            listing: Err(why.clone()),
+            cached: Some(CachedChats {
+                listing,
+                last_seen_ms: member.seen_ms,
+                device_id: Some(member.address.clone()),
+            }),
+        },
+    }
+}
+
 pub fn default_cli() -> String {
     super::brand::brand().cli.clone()
 }
@@ -291,6 +417,12 @@ pub fn run(link: &Link, args: &[&str], timeout: Duration) -> Result<String, Stri
 }
 
 pub fn run_checked(link: &Link, args: &[&str], timeout: Duration) -> Result<String, RunFailure> {
+    if cloud_address(link).is_some() {
+        return Err(RunFailure::Other(format!(
+            "{} is a cloud session: it is reached through the mailbox only",
+            link.device
+        )));
+    }
     validate_ssh(&link.ssh).map_err(RunFailure::Other)?;
     validate_cli(&link.cli).map_err(RunFailure::Other)?;
     let override_program = ssh_override();
@@ -464,6 +596,22 @@ pub fn all(store: &Store) -> Vec<Link> {
 /// computer when they share a name (ignoring case) or the ssh link's computer reports the device
 /// link's name for itself; two known ids that differ are never one computer. Sorted by name, as saved links are.
 pub fn resolved(store: &Store) -> Vec<(Link, Option<Link>)> {
+    let mut out = computers(store);
+    // Beside the computers, never in place of one of the same name.
+    for member in cloud_members(store) {
+        let taken = out
+            .iter()
+            .any(|(link, _)| link.device.eq_ignore_ascii_case(&member.name));
+        if !taken {
+            out.push((cloud_link(&member), None));
+        }
+    }
+    out.sort_by_key(|(link, _)| link.device.to_lowercase());
+    out
+}
+
+/// The linked computers.
+fn computers(store: &Store) -> Vec<(Link, Option<Link>)> {
     let ssh = store.links();
     let meshed = super::mesh::links();
     if meshed.is_empty() {
@@ -558,6 +706,7 @@ pub fn same_computer_key(name: &str) -> String {
 pub fn ssh_link_identity(store: &Store, device: &str) -> Option<(Link, String)> {
     let link = all(store).into_iter().find(|l| {
         super::mesh::mesh_id(l).is_none()
+            && cloud_address(l).is_none()
             && same_computer_key(&l.device) == same_computer_key(device)
     })?;
     let id = ssh_chat_id(store, &link)?;

@@ -66,6 +66,8 @@ pub fn send_text_checked_from_roster_traced(
 }
 
 pub mod call_adapters;
+/// A message from a cloud session into a chat of this computer.
+pub mod cloud;
 
 pub mod cli;
 
