@@ -65,16 +65,29 @@ impl Storage {
     /// Audit M4: replace every oversized-payload stub in `rows` with the full
     /// payload `spill_oversized_payload` retained for that seq, so a resume
     /// folds the same events the live session showed. A row with no retained
-    /// copy keeps its stub.
+    /// copy keeps its stub, and so does a compaction bookkeeping row: no fold
+    /// uses it, and older builds stored the whole compacted history in each.
     pub fn restore_spilled_payloads(
         &self,
         session_id: &str,
         rows: &mut [crate::EventRow],
     ) -> Result<()> {
+        self.restore_spilled(session_id, rows, |row| {
+            !crate::is_compaction_bookkeeping(&row.kind, &row.payload_json)
+        })
+    }
+
+    /// [`Self::restore_spilled_payloads`] for the rows `wanted` picks.
+    pub(crate) fn restore_spilled(
+        &self,
+        session_id: &str,
+        rows: &mut [crate::EventRow],
+        wanted: impl Fn(&crate::EventRow) -> bool,
+    ) -> Result<()> {
         use rightkit_db::rusqlite::OptionalExtension;
         for row in rows
             .iter_mut()
-            .filter(|row| is_oversized_payload_stub(&row.payload_json))
+            .filter(|row| wanted(row) && is_oversized_payload_stub(&row.payload_json))
         {
             let full: Option<String> = self
                 .conn
@@ -141,6 +154,7 @@ impl Storage {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             (session_id, next_seq, kind, payload_json, &created_at),
         )?;
+        super::checksum::record(&tx, session_id, next_seq, kind, payload_json, &created_at)?;
         // The `events_fts` mirror is owned by SQLite triggers installed in
         // migration v3 (AFTER INSERT/UPDATE/DELETE on `events`). Inserting
         // here from the application would either duplicate rows (once the
@@ -372,6 +386,27 @@ mod secret_persistence_tests {
 #[cfg(test)]
 mod oversized_payload_tests {
     use super::*;
+
+    #[test]
+    fn a_resume_does_not_read_a_spilled_lineage_row_back() {
+        let mut storage = Storage::open_in_memory().expect("storage");
+        let big = format!(
+            r#"{{"segments":"{}"}}"#,
+            "z".repeat(MAX_EVENT_PAYLOAD_BYTES + 10)
+        );
+        storage
+            .append_event("s-big", "compactionLineage", &big)
+            .expect("append");
+        let whole = storage.all_events("s-big").expect("rows");
+        assert_eq!(whole[0].payload_json, big, "an export still sees it");
+        let stub = oversized_payload_stub("compactionLineage", &big);
+        let mut rows = whole;
+        rows[0].payload_json = stub.clone();
+        storage
+            .restore_spilled_payloads("s-big", &mut rows)
+            .expect("restore");
+        assert_eq!(rows[0].payload_json, stub, "a resume does not read it");
+    }
 
     #[test]
     fn oversized_payload_spills_and_live_row_stays_small_valid_json() {

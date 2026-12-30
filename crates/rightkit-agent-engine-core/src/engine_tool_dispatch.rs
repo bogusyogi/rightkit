@@ -238,8 +238,31 @@ pub(super) const READ_TOOL_OUTPUT_PREVIEW_LIMIT: usize = 32 * 1024;
 
 /// The inline limit for one non-exempt tool's result.
 pub(super) fn tool_output_preview_limit(tool_name: &str) -> usize {
+    // Trial setting, see `output_diagnostics::trial_room` in the coding tools: the shell tool has
+    // already cut its result to this size, so it stays inline whole.
+    if tool_name == "shell" {
+        // The shell tool shortens its own output at its ceiling (50,000 bytes, or
+        // `CODERIGHT_SHELL_OUTPUT_ROOM`); the inline limit here must not cut it again.
+        static ROOM_SET: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+        let trial = *ROOM_SET.get_or_init(|| {
+            let bytes = std::env::var("CODERIGHT_SHELL_OUTPUT_ROOM")
+                .ok()
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(50_000);
+            Some(if bytes == 0 {
+                usize::MAX / 4
+            } else {
+                bytes.saturating_add(2048)
+            })
+        });
+        if let Some(limit) = trial {
+            return limit.max(READ_TOOL_OUTPUT_PREVIEW_LIMIT);
+        }
+    }
     match tool_name {
-        "read_file" | "search" | "list_files" | "spawn_subagent" | "wait_for_subagents"
+        // A shell result was shortened by the tool itself, by what its command prints.
+        "read_file" | "search" | "list_files" | "shell" | "spawn_subagent"
+        | "wait_for_subagents"
             if crate::host_options::wide_read_tool_inline_limit() =>
         {
             READ_TOOL_OUTPUT_PREVIEW_LIMIT
@@ -272,6 +295,7 @@ static EXTERNALIZATION_TURN_BASELINES: std::sync::LazyLock<
 /// particular, completed-shell de-duplication must not retain dead session
 /// ids after its inbox producer has been invalidated.
 pub(super) fn retire_session_async_state(session_id: &str) {
+    single_execute::forget_repeats(session_id);
     PROTECTED_SHELL_BASELINES.lock().unwrap().remove(session_id);
     BACKGROUND_INBOX_DELIVERIES
         .lock()
@@ -551,6 +575,27 @@ impl SessionEngine {
             .is_some_and(|name| manager.is_listed_read_only(&name))
     }
 
+    /// A new child whose role can only read, started in the parent's folder.
+    fn starts_a_reader(&self, call: &ToolCall) -> bool {
+        if call.name != "spawn_subagent" || self.guardian.is_some() {
+            return false;
+        }
+        let Ok(serde_json::Value::Object(args)) = serde_json::from_str(&call.arguments_json) else {
+            return false;
+        };
+        let elsewhere = ["worktree", "runtime", "continuity", "visible"]
+            .iter()
+            .any(|key| {
+                args.get(*key)
+                    .is_some_and(|value| *value != serde_json::Value::Null && *value != false)
+            });
+        let role = args.get("role").and_then(|role| role.as_str());
+        !elsewhere
+            && role
+                .zip(self.spawner.as_ref())
+                .is_some_and(|(role, spawner)| spawner.only_reads(role, &self.session_id))
+    }
+
     pub(super) fn can_dispatch_readonly_fast(&self, call: &&ToolCall) -> bool {
         let pre_tool_middleware = self
             .enabled_runtime_middleware(MiddlewarePhase::PreToolCall)
@@ -579,7 +624,8 @@ impl SessionEngine {
             // last listing showed as readOnlyHint=true runs beside other reads; a tool not listed
             // yet stays serial.
             || (crate::host_options::mcp_read_only_hint_concurrent()
-                && self.mcp_call_target_is_read_only(call)))
+                && self.mcp_call_target_is_read_only(call))
+            || self.starts_a_reader(call))
             && call.name != "exec"
             // Every real session carries a hook bus, so "has a bus" kept every call serial
             // (three reads in one response still ran one at a time). Only a configured
@@ -714,7 +760,10 @@ impl SessionEngine {
         let session_id = self.session_id.clone();
         let call_id = tool_call_id.to_string();
         let store = self.background_shells.clone();
-        let conduit = self.conduit.clone();
+        // Weak: the session watcher waits for the interrupt sender to go, and the host's own
+        // watcher that holds that sender waits for the conduit to go. A strong handle here would
+        // keep both, and the session's event history, for the life of the process.
+        let conduit = Arc::downgrade(&self.conduit);
         let interrupt_rx = self.interrupt_rx.clone();
 
         // A shell launched during this call belongs to this session, but its
@@ -725,7 +774,7 @@ impl SessionEngine {
         let inbox_session_id = self.session_id.clone();
         let inbox_store = self.background_shells.clone();
         let inbox_producer = self.async_inbox_producer.clone();
-        let inbox_conduit = self.conduit.clone();
+        let inbox_conduit = Arc::downgrade(&self.conduit);
         // Event-driven: subscribe before the first scan and mark the version
         // seen at the top of every pass, so a change landing between a scan
         // and the wait below is never missed and an idle call parks instead
@@ -782,6 +831,9 @@ impl SessionEngine {
                         .unwrap()
                         .insert((inbox_session_id.clone(), shell_id.clone()));
                     if fresh {
+                        let Some(inbox_conduit) = inbox_conduit.upgrade() else {
+                            return;
+                        };
                         // Typed completion notification: emitted once per shell
                         // (same dedupe as the inbox message) after the child
                         // was reaped, so consumers need not poll.
@@ -954,6 +1006,9 @@ impl SessionEngine {
                     .map(|(id, _)| id.clone())
                     .collect();
 
+                let Some(conduit) = conduit.upgrade() else {
+                    return;
+                };
                 let seq = conduit.next_seq();
                 let mut fields = HashMap::new();
                 fields.insert("toolCallId".to_string(), call_id.clone());
@@ -993,6 +1048,7 @@ impl SessionEngine {
                 // A per-call watcher has done its one job. The session watcher waits for the
                 // interrupt flag to be lowered again (the next turn does that) and then serves the
                 // next interrupt.
+                drop(conduit);
                 if !outlives_its_call {
                     return;
                 }
@@ -1212,6 +1268,18 @@ impl SessionEngine {
             }
         }
 
+        let oversized = |message: &rightkit_agent_engine_protocol::TranscriptMessage| {
+            matches!(
+                message,
+                rightkit_agent_engine_protocol::TranscriptMessage::Tool { output: Some(envelope), .. }
+                    if !envelope.retrievable
+                        && is_decayable_tool_output_kind(&envelope.kind)
+                        && envelope.size_bytes as usize > TOOL_OUTPUT_PREVIEW_LIMIT
+            )
+        };
+        if !self.transcript.messages().iter().any(oversized) {
+            return;
+        }
         let mut messages = self.transcript.messages().to_vec();
         // Map each tool_call_id to its tool name via the paired Assistant
         // message, so exempt-class results can be skipped.

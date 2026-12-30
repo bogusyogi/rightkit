@@ -395,12 +395,14 @@ impl Storage {
         )
         .map_err(|error| storage_error(seq, error))?;
         let stored_payload: &str = spilled.as_deref().unwrap_or(payload_json);
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO events (session_id, seq, kind, payload_json, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            (session_id, seq, kind, stored_payload, &created_at),
         )
+        .and_then(|mut insert| insert.execute((session_id, seq, kind, stored_payload, &created_at)))
         .map_err(|error| storage_error(seq, error))?;
+        super::checksum::record(&tx, session_id, seq, kind, stored_payload, &created_at)
+            .map_err(|error| storage_error(seq, error))?;
         // EVT-005: when a post-message request carries an idempotency key,
         // bind that request's durable admission sequence in the SAME SQLite
         // transaction as UserMessageSubmitted. A crash can therefore expose

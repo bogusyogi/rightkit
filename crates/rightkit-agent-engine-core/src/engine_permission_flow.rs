@@ -1,4 +1,8 @@
 use super::*;
+use crate::tool_policy::{
+    call_only_inserts, is_hard_denial, names_a_new_file, outranks, policy_requests,
+    rule_source_label, NOT_STATED,
+};
 
 impl SessionEngine {
     /// Does the tool itself declare the argument `key`? Unknown keys pass argument validation, so a
@@ -230,12 +234,17 @@ impl SessionEngine {
                 .ok()
                 .and_then(|args| tool.durable_write_kind(&args))
         }) {
-            Some(kind) => rightkit_agent_policy::enforce_durable_write_provenance(
-                verdict,
-                kind,
-                &self.content_provenance,
-            ),
-            None => verdict,
+            Some(kind)
+                if self.permission_mode != PermissionMode::Bypass
+                    || rightkit_agent_policy::asks_in_bypass(kind) =>
+            {
+                rightkit_agent_policy::enforce_durable_write_provenance(
+                    verdict,
+                    kind,
+                    &self.content_provenance,
+                )
+            }
+            _ => verdict,
         };
 
         // Command classification is escalation-only & must also fence cached
@@ -265,13 +274,21 @@ impl SessionEngine {
             } else {
                 rightkit_agent_policy::ShellDialect::Posix
             };
-            let shell_verdict = engine.evaluate_shell_command_in(
+            let shell_verdict = engine.evaluate_shell_command_at(
                 PermissionMode::AutoSafe,
                 self.workspace_trust,
                 &command,
                 dialect,
                 // A scheduled script runs later, in a sandbox of the scheduler that is not checked here.
                 self.os_sandbox_enforced && call.name != "schedule_cron",
+                // A call with a folder of its own, or a later one, may run elsewhere.
+                (call.name != "schedule_cron"
+                    && !shell
+                        .as_ref()
+                        .unwrap_or(call)
+                        .arguments_json
+                        .contains("\"workdir\""))
+                .then_some(self.workspace_root.as_path()),
             );
             if shell_verdict.decision != PermissionDecision::Allow {
                 final_verdict = shell_verdict;
@@ -303,274 +320,5 @@ impl SessionEngine {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .record_correlated_denial_once(&call.name, reason, &self.session_id, &at, &call.id);
-    }
-}
-
-/// Whether `path` names a file inside `root` that is certainly not there yet. The text decides
-/// first: a path outside `root` (another drive, a network share, `..`) is never looked up, so a
-/// proposed call cannot contact another computer before it is allowed. Any doubt, such as an entry
-/// that cannot be read, is "not new", and the test-file protection stays.
-fn names_a_new_file(root: &std::path::Path, path: &str) -> bool {
-    let path = std::path::Path::new(path);
-    let inside = path.strip_prefix(root).unwrap_or(path);
-    rightkit_fs::contain_lenient(root, inside).is_ok_and(|full| {
-        std::fs::symlink_metadata(full)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    })
-}
-
-/// The source of an ask because nothing is stated about the tool.
-const NOT_STATED: &str = "tool:not-stated";
-
-/// Whether `verdict` replaces `other` as the answer for a call with several parts. The stricter one
-/// does. Between equals an ask by an ABAC rule stays, because no permission rule may lift it, and an
-/// allow by one gives way, because permission rules still have a say about the other part.
-fn outranks(verdict: &PermissionVerdict, other: &PermissionVerdict) -> bool {
-    let rank = |verdict: &PermissionVerdict| {
-        let by_abac = verdict.policy_source.starts_with("abac:");
-        match verdict.decision {
-            PermissionDecision::Allow => u8::from(!by_abac),
-            PermissionDecision::Ask => 2 + u8::from(by_abac),
-            PermissionDecision::Deny => 4 + u8::from(is_hard_denial(verdict)),
-        }
-    };
-    rank(verdict) > rank(other)
-}
-
-fn is_hard_denial(verdict: &PermissionVerdict) -> bool {
-    verdict.decision == PermissionDecision::Deny
-        && (verdict.policy_source.starts_with("deny-glob:")
-            || verdict.policy_source == "trust:locked")
-}
-
-fn rule_source_label(source: RuleSource) -> &'static str {
-    match source {
-        RuleSource::Builtin => "builtin",
-        RuleSource::Project => "project",
-        RuleSource::User => "user",
-        RuleSource::Session => "session",
-    }
-}
-
-/// The ABAC requests of a tool call, one for each command and path in `values`, each with the path
-/// it is about: a rule matches when any value does, so several files in one request could hide one
-/// behind another.
-fn policy_requests(
-    call: &ToolCall,
-    mode: PermissionMode,
-    trust: WorkspaceTrust,
-    values: &RuleValues,
-    declares: Option<&dyn Fn(&str) -> bool>,
-) -> Vec<(Option<String>, rightkit_agent_policy::PolicyRequest)> {
-    values
-        .pairs()
-        .into_iter()
-        .map(|(command, path)| {
-            let mut request = build_policy_request(call, mode, trust, (command, path), declares);
-            if let Some(names) = path.and_then(|path| values.names_of(path)) {
-                request = request.with_path_names(names);
-            }
-            (path.map(str::to_string), request)
-        })
-        .collect()
-}
-
-/// Build an ABAC [`PolicyRequest`] from a tool call. The request carries the
-/// tool name and structured attributes (`command`, `path`, `mode`, `trust`)
-/// so YAML-like `from_yaml_like` rules can match on `attribute: env op: eq
-/// value: prod`-style conditions. This is the adaptor that lets
-/// `PolicyDecisionPoint` be consulted before `RuleStore` at the
-/// `permission_rules` seam.
-///
-/// With `declares`, only what the tool itself reads becomes an attribute; without it, everything
-/// in the call does, which may only be used to make a decision stricter.
-fn build_policy_request(
-    call: &ToolCall,
-    mode: PermissionMode,
-    trust: WorkspaceTrust,
-    (command, path): (Option<&str>, Option<&str>),
-    declares: Option<&dyn Fn(&str) -> bool>,
-) -> rightkit_agent_policy::PolicyRequest {
-    use rightkit_agent_policy::{Attribute, PolicyRequest};
-    let mut req = PolicyRequest::new(&call.name);
-    if let Some(command) = command {
-        req = req.with_command(command);
-        req = req.with_attribute("command", command);
-    }
-    if let Some(path) = path {
-        req = req.with_attribute("path", path);
-        // also expose as `file` for ergonomic rules
-        req = req.with_attribute("file", path);
-    }
-    req = req.with_attribute("tool", call.name.clone());
-    req = req.with_attribute("mode", format!("{mode:?}"));
-    req = req.with_attribute("trust", format!("{trust:?}"));
-    // Collect any extra JSON attributes as generic ABAC attributes so
-    // callers can author rules on `attribute: env value: prod` etc.
-    if let Ok(serde_json::Value::Object(args)) = serde_json::from_str(&call.arguments_json) {
-        for (key, value) in args {
-            if matches!(
-                key.as_str(),
-                "command" | "cmd" | "path" | "tool" | "mode" | "trust"
-            ) {
-                continue;
-            }
-            // `file` already names the path when there is one.
-            if key == "file" && path.is_some() {
-                continue;
-            }
-            if declares.is_some_and(|declares| {
-                !declares(&key) || names_another(&key, &value, command, path)
-            }) {
-                continue;
-            }
-            let value = match value {
-                serde_json::Value::String(text) => text,
-                other => other.to_string(),
-            };
-            req.attributes.push(Attribute::new(key, value));
-        }
-    }
-    req
-}
-
-/// Whether an `edit_file` or `multi_edit` call only inserts text (see
-/// `rightkit_agent_coding_tools::edit_helpers::edit_only_inserts`).
-fn call_only_inserts(call: &ToolCall) -> bool {
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) else {
-        return false;
-    };
-    match call.name.as_str() {
-        "edit_file" => match (args["old_string"].as_str(), args["new_string"].as_str()) {
-            (Some(old), Some(new)) => rightkit_agent_coding_tools::edit_helpers::edit_only_inserts(
-                old,
-                new,
-                args["replace_all"].as_bool().unwrap_or(false),
-            ),
-            _ => false,
-        },
-        "multi_edit" => args["edits"].as_array().is_some_and(|edits| {
-            rightkit_agent_coding_tools::edit_helpers::edits_only_insert(edits)
-        }),
-        _ => false,
-    }
-}
-
-#[cfg(test)]
-mod policy_request_tests {
-    use super::*;
-    use rightkit_agent_policy::{CondOp, Condition, PolicyDecisionPoint, PolicyRule};
-
-    fn matches(rule: PolicyRule, call: &ToolCall, declared: Option<&[&str]>) -> bool {
-        let declares = |key: &str| declared.is_none_or(|declared| declared.contains(&key));
-        let arguments = RuleArguments::of(call);
-        let mut pdp = PolicyDecisionPoint::new();
-        pdp.add_rule(rule);
-        let (mode, trust) = (PermissionMode::AutoSafe, WorkspaceTrust::Trusted);
-        let requests = match declared {
-            Some(_) => policy_requests(call, mode, trust, &arguments.read, Some(&declares)),
-            None => policy_requests(call, mode, trust, &arguments.every, None),
-        };
-        requests
-            .iter()
-            .any(|(_, request)| pdp.matched_rule(request).is_some())
-    }
-
-    #[test]
-    fn the_strictest_part_of_a_call_decides() {
-        let verdict = |decision, source: &str| PermissionVerdict::new(decision, "", source);
-        let allow = verdict(PermissionDecision::Allow, "abac:src");
-        let mode = verdict(PermissionDecision::Allow, "mode:accept-edits");
-        let ask = verdict(PermissionDecision::Ask, "mode:ask");
-        let abac_ask = verdict(PermissionDecision::Ask, "abac:infra");
-        let deny = verdict(PermissionDecision::Deny, "abac:infra");
-        let blocked = verdict(PermissionDecision::Deny, "deny-glob:write");
-        let order = [&allow, &mode, &ask, &abac_ask, &deny, &blocked];
-        for (index, weaker) in order.iter().enumerate() {
-            for stricter in &order[index + 1..] {
-                assert!(outranks(stricter, weaker) && !outranks(weaker, stricter));
-            }
-        }
-    }
-
-    #[test]
-    fn each_file_of_a_patch_has_its_own_request() {
-        let call = ToolCall {
-            id: "c1".into(),
-            name: "apply_patch".into(),
-            arguments_json: serde_json::json!({
-                "patch": "*** src/a.rs\n+++ x\n*** infra/prod.tf\n+++ evil"
-            })
-            .to_string(),
-        };
-        let arguments = RuleArguments::of(&call);
-        let (mode, trust) = (PermissionMode::AcceptEdits, WorkspaceTrust::Trusted);
-        let paths: Vec<_> = policy_requests(&call, mode, trust, &arguments.read, None)
-            .into_iter()
-            .map(|(path, _)| path.expect("a path"))
-            .collect();
-        assert_eq!(paths, ["src/a.rs", "infra/prod.tf"]);
-    }
-
-    #[test]
-    fn only_a_declared_argument_can_satisfy_a_condition_of_an_allow() {
-        let call = ToolCall {
-            id: "c1".into(),
-            name: "write_file".into(),
-            arguments_json: r#"{"path":"secret","file":"src/ok","env":"test"}"#.into(),
-        };
-        let rule = |attribute: &str, value: &str| {
-            let mut rule = PolicyRule::new("r", PermissionDecision::Allow, "write_file");
-            rule.conditions = vec![Condition::new(attribute, CondOp::StartsWith, value)];
-            rule
-        };
-        let declared: Option<&[&str]> = Some(&["path", "content"]);
-        assert!(!matches(rule("file", "src/"), &call, declared));
-        assert!(!matches(rule("env", "test"), &call, declared));
-        assert!(matches(rule("file", "secret"), &call, declared));
-        // Everything in the call, for a deny.
-        assert!(matches(rule("env", "test"), &call, None));
-    }
-}
-
-#[cfg(test)]
-mod new_test_file_tests {
-    use super::names_a_new_file;
-
-    #[test]
-    fn only_a_missing_file_inside_the_workspace_is_new() {
-        let root = std::env::temp_dir().join(format!("rk-new-test-file-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("tests")).expect("workspace");
-        std::fs::write(root.join("tests/old_test.rs"), "x").expect("old test");
-
-        assert!(names_a_new_file(&root, "tests/new_test.rs"));
-        assert!(names_a_new_file(&root, "made/later/new_test.rs"));
-        let absolute = root.join("tests").join("new_test.rs");
-        assert!(names_a_new_file(&root, &absolute.to_string_lossy()));
-
-        assert!(!names_a_new_file(&root, "tests/old_test.rs"));
-        assert!(!names_a_new_file(&root, "../new_test.rs"));
-        // A path through a file cannot be read; that is a doubt, not a new file.
-        assert!(!names_a_new_file(&root, "tests/old_test.rs/new_test.rs"));
-        let outside = std::env::temp_dir()
-            .join("rk-elsewhere")
-            .join("new_test.rs");
-        assert!(!names_a_new_file(&root, &outside.to_string_lossy()));
-        assert!(!names_a_new_file(
-            &root,
-            "//server.invalid/share/new_test.rs"
-        ));
-        #[cfg(windows)]
-        for path in [
-            r"\\server.invalid\share\new_test.rs",
-            r"\/server.invalid/share/new_test.rs",
-            r"/\server.invalid\share\new_test.rs",
-            r"\\?\UNC\server.invalid\share\new_test.rs",
-            r"\\.\UNC\server.invalid\share\new_test.rs",
-            r"\??\UNC\server.invalid\share\new_test.rs",
-        ] {
-            assert!(!names_a_new_file(&root, path), "{path}");
-        }
-        std::fs::remove_dir_all(&root).expect("clean up");
     }
 }

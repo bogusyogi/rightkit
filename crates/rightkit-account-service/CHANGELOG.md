@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+- `/cf/cleanup` tries again to revoke a Cloudflare permission that could not be revoked. It is kept in memory for up to 15 minutes (`HeldPermissions`; the native server only). A `revoke_failed` answer says so with `cleanup_expires_at`, and after `/cf/provision` also says what became of the set-up.
+- `/cf/provision` answers `cloudflare_account_name` when Cloudflare gave one.
+- `choose_account` lists the vaults to choose from. Recovery answers carry `email_masked` for an email sign-in.
+- A new table, `vault_created` (`migrations/0002_vault_created.sql`), keeps when a new vault was set up.
+- Running the set-up again keeps a file bucket that is bound to the vault.
+
 ## 0.8.0
 
 - A new vault is set up without a file bucket. Cloudflare gives a bucket only to an account that has been through a checkout, so a set-up in a new free account always failed. Items sync as before; the vault's Worker refuses files with `blob_store_unavailable` until a bucket is bound.

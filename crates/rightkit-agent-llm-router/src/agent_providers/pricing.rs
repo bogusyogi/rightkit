@@ -32,14 +32,17 @@ fn price_of(model: &str) -> (f64, f64) {
 /// Prompt-cache price multipliers over the input price, `(read, write)`, where they differ from the
 /// table default (read 0.1x, write 1.25x). The write is the 5-minute rate (1.25x); the engine adds the
 /// 1-hour premium (2x in all) only on requests that asked for an hour
-/// (the engine's one-hour cache write factor). Opus 5.5 and Sonnet 5.5 read at 0.05x,
+/// (the engine's one-hour cache write factor). Opus and Sonnet 5.5 and 5.6 read at 0.05x,
 /// Fable and Mythos 5.1 and Fable 5.2 at 0.025x (Anthropic's pricing table, 2026-11-03; Fable 5.2 on 2026-11-09). Ids routed
 /// through a gateway carry a vendor prefix (`anthropic/claude-...`) and keep the default.
 fn cache_multipliers(slug: &str) -> (Option<f64>, Option<f64>) {
     if !slug.starts_with("claude-") {
         return (None, None);
     }
-    let read = if slug.contains("sonnet-5-5") || slug.contains("opus-5-5") {
+    let read = if ["sonnet-5-5", "opus-5-5", "sonnet-5-6", "opus-5-6"]
+        .iter()
+        .any(|model| slug.contains(model))
+    {
         Some(0.05)
     } else if slug.contains("fable-5-1")
         || slug.contains("mythos-5-1")
@@ -72,6 +75,20 @@ fn row_cost(row: &ModelCapability, usage: &Usage) -> Option<f64> {
     table_cost(&row.slug, row.prompt_per_m, row.completion_per_m, usage)
 }
 
+#[cfg(test)]
+#[test]
+fn a_row_with_a_cache_price_prices_the_cache() {
+    let rows: Vec<ModelCapability> =
+        super::model_metadata::parse(super::model_metadata::EXTRA_METADATA_TOML).unwrap();
+    for row in rows
+        .iter()
+        .filter(|row| !row.slug.starts_with("anthropic/"))
+    {
+        let read = row.cache_read_per_m.expect(&row.slug);
+        assert!(read > 0.0 && read < row.prompt_per_m, "{}", row.slug);
+    }
+}
+
 /// True when `model` has a curated price entry in the table. Used to
 /// distinguish "priced at the conservative default" from "genuinely unknown,
 /// report null cost" for per-session cost attribution.
@@ -86,16 +103,19 @@ pub fn price_per_1k(model: &str) -> (f64, f64) {
     (p / 1000.0, c / 1000.0)
 }
 
-/// Cache read and write price per 1k tokens for a model, or `None` when the model is unpriced or is not
-/// a native Claude id (gateway ids keep unknown cache pricing, so cost stays "unknown" rather than guessed).
+/// Cache read and write price per 1k tokens for a model, or `None` when the model is unpriced or its row
+/// has no cache price (cost then stays "unknown" rather than guessed).
 /// Writes are priced at the 5-minute rate; the engine adds the 1-hour premium per request that asked
 /// for an hour.
 pub fn cache_price_per_1k(model: &str) -> Option<(f64, f64)> {
     // The metadata table only holds vendor-prefixed slugs (`anthropic/claude-...`), so the native
     // check is on the id the caller routes with, not on the matched row's slug.
-    capability_of(model)?;
+    let row = capability_of(model)?;
     if !model.starts_with("claude-") {
-        return None;
+        // No surcharge for filling the cache is known on these routes.
+        return row
+            .cache_read_per_m
+            .map(|read| (read / 1000.0, row.prompt_per_m / 1000.0));
     }
     let (prompt_per_m, _) = price_of(model);
     let (read_multiplier, write_multiplier) = cache_multipliers(model);

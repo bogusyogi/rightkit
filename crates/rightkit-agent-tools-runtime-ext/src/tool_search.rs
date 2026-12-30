@@ -45,8 +45,13 @@ fn catalog_dump_cap() -> usize {
 pub const QUERY_RESULT_MAX_BYTES: usize = 8192;
 const MAX_QUERY_BYTES: usize = 1024;
 
+/// The catalogue of one registry, described on first use: describing every tool takes milliseconds,
+/// a session's registry is assembled in several steps, and most sessions never search.
+#[doc(hidden)]
+pub type SearchCatalog = std::sync::Arc<std::sync::OnceLock<Vec<CapabilityDescriptor>>>;
+
 pub struct ToolSearchTool {
-    descriptors: Vec<CapabilityDescriptor>,
+    catalog: SearchCatalog,
     detailed: bool,
 }
 
@@ -75,10 +80,19 @@ impl ToolSearchTool {
     }
 
     pub fn from_descriptors(descriptors: Vec<CapabilityDescriptor>, detailed: bool) -> Self {
-        Self {
-            descriptors,
-            detailed,
-        }
+        let catalog = SearchCatalog::default();
+        let _: Result<(), _> = catalog.set(descriptors);
+        Self::over(catalog, detailed)
+    }
+
+    /// A search over a catalogue its registry fills in before it hands the tool out.
+    #[doc(hidden)]
+    pub fn over(catalog: SearchCatalog, detailed: bool) -> Self {
+        Self { catalog, detailed }
+    }
+
+    fn descriptors(&self) -> &[CapabilityDescriptor] {
+        self.catalog.get().map_or(&[], Vec::as_slice)
     }
 
     pub fn self_descriptor() -> CapabilityDescriptor {
@@ -142,7 +156,7 @@ impl ToolSearchTool {
             .filter(|term| term.len() >= 2)
             .map(str::to_string)
             .collect();
-        for (index, descriptor) in self.descriptors.iter().enumerate() {
+        for (index, descriptor) in self.descriptors().iter().enumerate() {
             let name = descriptor.name.to_lowercase();
             let description = descriptor.description.to_lowercase();
             let phrase = name.contains(&query_lower) || description.contains(&query_lower);
@@ -167,9 +181,9 @@ impl ToolSearchTool {
                 .partial_cmp(&left.1)
                 .unwrap_or(Ordering::Equal)
                 .then_with(|| {
-                    self.descriptors[left.0]
+                    self.descriptors()[left.0]
                         .name
-                        .cmp(&self.descriptors[right.0].name)
+                        .cmp(&self.descriptors()[right.0].name)
                 })
         });
         let scores: Vec<f32> = matched.iter().map(|(_, score)| *score).collect();
@@ -181,7 +195,7 @@ impl ToolSearchTool {
         indices
             .into_iter()
             .map(|index| {
-                let descriptor = &self.descriptors[index];
+                let descriptor = &self.descriptors()[index];
                 if self.detailed {
                     json!({
                         "name": descriptor.name,
@@ -291,7 +305,7 @@ impl Tool for ToolSearchTool {
             ));
         }
         match query {
-            None | Some("") => ToolResult::ok(compact_catalog_index(&self.descriptors)),
+            None | Some("") => ToolResult::ok(compact_catalog_index(self.descriptors())),
             Some(query) => {
                 let indices = self.substring_indices(query);
                 let results = self.result_values(indices);

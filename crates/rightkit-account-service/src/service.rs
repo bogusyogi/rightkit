@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::client::normalize_email;
 use crate::cloudflare::{self, Grant};
 use crate::error::{Error, Result};
+use crate::held::HeldPermissions;
 use crate::oidc::{self, OidcProvider};
 use crate::provision::{worker_vars, ProvisionRequest, Provisioner, CLEANUP_CRON};
 use crate::sellright::Sessions;
@@ -99,6 +100,7 @@ pub struct AccountService<S, O, P> {
     provisioner: P,
     config: AccountConfig,
     sessions: Option<Box<dyn Sessions>>,
+    held: Option<HeldPermissions>,
 }
 
 type Body = Map<String, Value>;
@@ -318,12 +320,20 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             provisioner,
             config,
             sessions: None,
+            held: None,
         }
     }
 
     /// Accept the shop's signed-in customers, from [`AccountConfig::web_origin`] only.
     pub fn with_sessions(mut self, sessions: Box<dyn Sessions>) -> Self {
         self.sessions = Some(sessions);
+        self
+    }
+
+    /// Keep a permission that could not be revoked, so `/cf/cleanup` can try again. Give every request the same
+    /// `held`: without it nothing is kept.
+    pub fn with_held_permissions(mut self, held: HeldPermissions) -> Self {
+        self.held = Some(held);
         self
     }
 
@@ -386,6 +396,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 | "/session"
                 | "/session/app"
                 | "/cf/provision"
+                | "/cf/cleanup"
                 | "/recover/cf-prove"
         ) {
             return Err(Error::new(404, "not_found", "unknown route"));
@@ -436,6 +447,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             "/session" => self.session(browser, &from, now).await,
             "/session/app" => self.session_for_app(&body, browser, &from, now).await,
             "/cf/provision" => self.provision(&body, &from, now).await,
+            "/cf/cleanup" => self.cleanup(&body, &from, now).await,
             _ => self.recover(&body, &from, now).await,
         }
     }
@@ -1013,10 +1025,66 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .set_up(&account, &grant, bundle_hashes, claim, now_ms)
             .await;
         let revoked = cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await;
-        // A permission left standing is the more urgent thing to say.
-        revoked?;
-        let url = done?;
-        Ok((200, json!({"sync_worker_url": url})))
+        // A permission left standing is the more urgent thing to say. What became of the set-up goes with it.
+        let Err(failed) = revoked else {
+            let (url, name) = done?;
+            return Ok((200, Value::Object(provisioned(url, name))));
+        };
+        let mut answer = match done {
+            Ok((url, name)) => provisioned(url, name),
+            Err(err) => Map::from_iter([("setup_error".to_owned(), json!(err.code))]),
+        };
+        answer.extend(refusal(&failed));
+        if let Some(held) = &self.held {
+            let key = account_key(&account.account_id);
+            if let Some(until) = held.keep(key, grant, now_ms) {
+                answer.insert("cleanup_expires_at".to_owned(), json!(seconds(until)));
+            }
+        }
+        Ok((failed.status, Value::Object(answer)))
+    }
+
+    /// `POST /cf/cleanup`: try again to revoke a permission that was not. It does nothing else. `removed` is
+    /// `false` when nothing was kept (done before, too late, or the service started again): the permission may still be
+    /// there then.
+    async fn cleanup(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        self.sign_in_ceiling(from, now_ms).await?;
+        let key = match (
+            optional(body, "level1_session")?,
+            optional(body, "cleanup_token")?,
+        ) {
+            // Not spent: the set-up spent it already, and all it can do here is take a permission away.
+            (Some(raw), None) => {
+                let ticket =
+                    self.current_ticket(self.config.app.level1_session_domain, raw, now_ms)?;
+                let account = self
+                    .bound_account(&ticket, |account| session_origin(self.config.app, account))
+                    .await?;
+                account_key(&account.account_id)
+            }
+            (None, Some(token)) => recovery_key(token),
+            _ => return Err(Error::bad_request()),
+        };
+        let Some(held) = &self.held else {
+            return Ok((200, json!({ "removed": false })));
+        };
+        let mut removed = false;
+        let mut failure = None;
+        for (grant, until) in held.get(&key, now_ms) {
+            match cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await {
+                Ok(()) => {
+                    held.release(&key, &grant);
+                    removed = true;
+                }
+                Err(failed) => failure = Some((failed, until)),
+            }
+        }
+        if let Some((failed, until)) = failure {
+            let mut answer = refusal(&failed);
+            answer.insert("cleanup_expires_at".to_owned(), json!(seconds(until)));
+            return Ok((failed.status, Value::Object(answer)));
+        }
+        Ok((200, json!({ "removed": removed })))
     }
 
     async fn set_up(
@@ -1026,13 +1094,13 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         bundle_hashes: BTreeMap<String, String>,
         claim: Value,
         now_ms: i64,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<String>)> {
         let claim_secret = cloudflare::random_secret()?;
         // Decided before anything is written: only an account's owner can prove a vault later, so nobody else sets one
         // up in it.
         let owned = cloudflare::owned_accounts(&self.outbound, grant).await?;
         let mut owned = owned.into_iter();
-        let cloudflare_account = match (owned.next(), owned.next()) {
+        let (cloudflare_account, account_name) = match (owned.next(), owned.next()) {
             (Some(only), None) => only,
             (None, _) => return Err(not_the_owner()),
             _ => {
@@ -1091,7 +1159,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 "this account already has a vault at another address",
             ));
         }
-        Ok(url)
+        if account.sync_worker_url.is_none() {
+            // Only a label to choose by: a vault that is set up is not refused for want of it.
+            let _ = self
+                .store
+                .record_vault_created(&account.account_id, now_ms.div_euclid(1000))
+                .await;
+        }
+        Ok((url, account_name))
     }
 
     /// Register the owner, the proof key and the salt on the new Worker.
@@ -1174,7 +1249,17 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let grant = self.grant(body).await?;
         let owned = cloudflare::owned_workers(&self.outbound, &grant).await;
         let revoked = cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await;
-        revoked?;
+        if let Err(failed) = revoked {
+            let mut answer = refusal(&failed);
+            // Nobody is signed in here, so whoever asked gets a token that can only finish the revocation.
+            if let (Some(held), Ok(token)) = (&self.held, cloudflare::random_secret()) {
+                if let Some(until) = held.keep(recovery_key(&token), grant, now_ms) {
+                    answer.insert("cleanup_token".to_owned(), json!(token));
+                    answer.insert("cleanup_expires_at".to_owned(), json!(seconds(until)));
+                }
+            }
+            return Ok((failed.status, Value::Object(answer)));
+        }
         let owned = owned?;
 
         let mut found = Vec::new();
@@ -1187,6 +1272,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         if let Some(wanted) = wanted {
             found.retain(|a| a.account_id == wanted);
         }
+        found.sort_by(|a, b| a.account_id.cmp(&b.account_id));
         let account = match found.as_slice() {
             [one] => one,
             [] => {
@@ -1196,12 +1282,23 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                     "that Cloudflare account holds no vault known here",
                 ))
             }
-            _ => {
-                return Err(Error::new(
-                    409,
-                    "choose_account",
-                    "several vaults: send account_id",
-                ))
+            several => {
+                let mut vaults = Vec::with_capacity(several.len());
+                for account in several {
+                    let mut vault = Map::from_iter([("id".to_owned(), json!(account.account_id))]);
+                    let created = self.store.vault_created(&account.account_id).await;
+                    if let Ok(Some(at)) = created {
+                        vault.insert("created_at".to_owned(), json!(at));
+                    }
+                    if let Some(masked) = masked_email(&account.login_identity) {
+                        vault.insert("email_masked".to_owned(), json!(masked));
+                    }
+                    vaults.push(Value::Object(vault));
+                }
+                let choose = Error::new(409, "choose_account", "several vaults: send account_id");
+                let mut answer = refusal(&choose);
+                answer.insert("vaults".to_owned(), Value::Array(vaults));
+                return Ok((choose.status, Value::Object(answer)));
             }
         };
         self.recovery_reply(account, now_ms)
@@ -1224,6 +1321,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             "recovery_session": recovery_session,
             "session_expires_at": session_expires_at,
         });
+        if let (Some(masked), Some(map)) =
+            (masked_email(&account.login_identity), reply.as_object_mut())
+        {
+            map.insert("email_masked".to_owned(), json!(masked));
+        }
         if let (Some(origin), Some(map)) = (
             account.sync_worker_url.as_deref().filter(|u| !u.is_empty()),
             reply.as_object_mut(),
@@ -1249,6 +1351,42 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         }
         Ok((200, reply))
     }
+}
+
+/// The body of a refusal that says more than the refusal.
+fn refusal(err: &Error) -> Body {
+    Map::from_iter([(
+        "error".to_owned(),
+        json!({"code": err.code, "message": err.message}),
+    )])
+}
+
+fn provisioned(url: String, account_name: Option<String>) -> Body {
+    let mut answer = Map::from_iter([("sync_worker_url".to_owned(), json!(url))]);
+    if let Some(name) = account_name {
+        answer.insert("cloudflare_account_name".to_owned(), json!(name));
+    }
+    answer
+}
+
+fn account_key(account_id: &str) -> String {
+    format!("account|{account_id}")
+}
+
+fn recovery_key(token: &str) -> String {
+    format!("recovery|{}", digest_hex(&[token.as_bytes()]))
+}
+
+/// The first character and the domain of an email sign-in, and the domain alone where one character says too much. No
+/// other sign-in has an address here.
+fn masked_email(login_identity: &str) -> Option<String> {
+    let (local, domain) = login_identity.strip_prefix("email:")?.rsplit_once('@')?;
+    let mut chars = local.chars();
+    let first = chars.next()?;
+    Some(match chars.nth(1) {
+        Some(_) => format!("{first}...@{domain}"),
+        None => format!("...@{domain}"),
+    })
 }
 
 /// The `/v2/owner/claim` body: the client's root entry with the proof key, salt and cost the
@@ -1316,6 +1454,20 @@ mod tests {
     impl Provisioner for NoProvisioner {
         async fn provision(&self, _: &str, _: &ProvisionRequest) -> Result<String> {
             Err(Error::upstream())
+        }
+    }
+
+    #[test]
+    fn a_masked_address_is_never_the_whole_one() {
+        for (login, shown) in [
+            ("email:someone@example.com", Some("s...@example.com")),
+            ("email:abc@example.com", Some("a...@example.com")),
+            ("email:ab@example.com", Some("...@example.com")),
+            ("email:a@example.com", Some("...@example.com")),
+            ("email:@example.com", None),
+            ("shop:12", None),
+        ] {
+            assert_eq!(super::masked_email(login).as_deref(), shown, "{login}");
         }
     }
 

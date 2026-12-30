@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-llm-router"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent-host LLM adapters: Anthropic client, subscription sign-in, credential broker, model registry and route selection."
@@ -19,7 +19,7 @@ agent_providers-host-env = ["rightkit-agent-llm-providers/agent_providers-host-e
 agent_router = []
 
 [dependencies]
-rightkit-agent-llm-providers = { version = "0.1.0", path = "../rightkit-agent-llm-providers", features = ["agent_providers"] }
+rightkit-agent-llm-providers = { version = "0.2.0", path = "../rightkit-agent-llm-providers", features = ["agent_providers"] }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", features = ["gzip", "untrusted", "async"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -42,5 +42,5 @@ continuous = false
 continuous_reason = "no listener, timer or resident model; the OAuth sign-in waits on rightkit-oauth's loopback listener only for the length of one login"
 
 [dev-dependencies]
-rightkit-agent-llm-providers = { version = "0.1.0", path = "../rightkit-agent-llm-providers", features = ["test-support"] }
+rightkit-agent-llm-providers = { version = "0.2.0", path = "../rightkit-agent-llm-providers", features = ["test-support"] }
 tempfile = "3"

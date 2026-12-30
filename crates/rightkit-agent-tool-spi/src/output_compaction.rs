@@ -43,7 +43,19 @@ pub fn reduce_output(raw: &str, success: bool, command: &str) -> String {
 /// `<state root>/sessions`. Each session writes
 /// under `<root>/<session>/shell-output/`. Never inside a user workspace.
 pub fn session_store_root() -> Option<std::path::PathBuf> {
-    Some(rightkit_agent_config::state_root()?.join("sessions"))
+    SESSION_STORE_ROOT
+        .get()
+        .cloned()
+        .or_else(|| Some(rightkit_agent_config::state_root()?.join("sessions")))
+}
+
+static SESSION_STORE_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Keep the sessions' files under `root` instead of the state root: for a host whose database
+/// follows the environment's data folder, so that a run's stored output stays with the rest of
+/// what it stored. Set once, before the first command; a later call changes nothing.
+pub fn set_session_store_root(root: std::path::PathBuf) {
+    drop(SESSION_STORE_ROOT.set(root));
 }
 
 /// True when `path` canonically resolves inside a `shell-output` recovery
@@ -373,6 +385,37 @@ fn classify_command(command: &str) -> Option<CommandKind> {
         .find_map(classify_segment)
 }
 
+/// Whether the rule of this command rewrites lines rather than dropping them: `git status` or
+/// `git log` run alone. In a compound command the other parts' output is not theirs to rewrite.
+#[doc(hidden)]
+pub fn rewrites_output(command: &str) -> bool {
+    matches!(
+        command_segments(command).as_slice(),
+        [only] if matches!(
+            classify_segment(only),
+            Some(CommandKind::GitStatus | CommandKind::GitLog)
+        )
+    )
+}
+
+/// The lines a known command prints only to show progress; `None` for a command without a rule.
+/// Unlike [`reduce_output`] this does not depend on [`set_command_aware_rules`].
+#[doc(hidden)]
+pub fn progress_noise(command: &str) -> Option<fn(&str) -> bool> {
+    Some(match classify_command(command)? {
+        CommandKind::Cargo => cargo_noise,
+        CommandKind::Pytest => pytest_noise,
+        CommandKind::Unittest => unittest_noise,
+        CommandKind::Jest => jest_noise,
+        CommandKind::PackageInstall => install_noise,
+        CommandKind::GitPush => git_push_noise,
+        CommandKind::Pip => pip_noise,
+        CommandKind::GitStatus | CommandKind::GitLog | CommandKind::GitDiff | CommandKind::Tsc => {
+            return None
+        }
+    })
+}
+
 /// Per-command noise rule. Compiled-in; one arm per command worth special-casing. The `git status`
 /// rule always runs; every other rule runs only once the host has turned on
 /// [`set_command_aware_rules`]. No rule removes a line that names a failure: failing test names,
@@ -380,7 +423,8 @@ fn classify_command(command: &str) -> Option<CommandKind> {
 /// `FAILED` or `panicked` is never dropped. The process exit status is not part of the text; the
 /// caller reports it. The handle of the full output is appended by the caller whenever a rule
 /// dropped or collapsed anything.
-fn apply_command_rule(s: &str, command: &str) -> String {
+#[doc(hidden)]
+pub fn apply_command_rule(s: &str, command: &str) -> String {
     let lower = command.to_ascii_lowercase();
     if argv0(command) == "git" && lower.contains(" status") {
         return git_status_reduce(s);
@@ -793,6 +837,24 @@ pub fn mask_secrets(s: &str) -> String {
     out
 }
 
+/// Whether `value` holds a credential of a known shape: a vendor token, an authorization header, a
+/// private key or a URL with a password. A URL with a user name alone does not count.
+#[doc(hidden)]
+pub fn holds_known_credential(value: &str) -> bool {
+    let url_password = value.split("://").skip(1).any(|rest| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        authority
+            .rsplit_once('@')
+            .and_then(|(user, _)| user.split_once(':'))
+            .is_some_and(|(_, password)| !password.is_empty())
+    });
+    url_password
+        || (value.contains("-----BEGIN ") && value.contains("PRIVATE KEY"))
+        || value
+            .lines()
+            .any(|line| mask_prefixed_tokens(line) != line || mask_auth_headers(line) != line)
+}
+
 fn mask_secrets_in_line(line: &str) -> String {
     let masked = mask_prefixed_tokens(line);
     let masked = mask_auth_headers(&masked);
@@ -969,6 +1031,9 @@ fn mask_kv_secrets(line: &str) -> String {
             if masked.is_some_and(|rest| rest.trim_matches(punctuation).is_empty()) {
                 continue;
             }
+            if is_assigned_code(&line, name_start, name, value_region) {
+                continue;
+            }
             let value = raw.trim_matches(punctuation);
             // A closing bracket counts toward the length, so a 7-byte secret before `}` is masked.
             if !value.is_empty() && raw.trim_matches(['"', '\'', ',']).len() >= 8 {
@@ -983,9 +1048,65 @@ fn mask_kv_secrets(line: &str) -> String {
     line
 }
 
+/// Whether the value after the name at `name_start` is source code: see
+/// [`rightkit_agent_engine_protocol::secret_scan::is_code_expression`]. A bare `key` is mostly a
+/// sort key or a map key, so a tuple or a snake_case name after it is code as well.
+fn is_assigned_code(line: &str, name_start: usize, name: &str, value: &str) -> bool {
+    use rightkit_agent_engine_protocol::secret_scan::is_code_expression;
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    let head = &line[..name_start];
+    let prefix = &head[head.trim_end_matches(part).len()..];
+    let full = &line[name_start - prefix.len()..name_start + name.len()];
+    let after_name = &line[name_start + name.len()..];
+    let separator = &after_name[..after_name.find(value).unwrap_or(0)];
+    if is_code_expression(full, value)
+        || (separator.contains(':')
+            && full.bytes().any(|b| b.is_ascii_lowercase())
+            && rightkit_agent_engine_protocol::secret_scan::is_type_annotation(value))
+    {
+        return true;
+    }
+    if full != "key" || value.contains(['"', '\'', '`']) {
+        return false;
+    }
+    let word = value
+        .trim_start_matches('(')
+        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.')))
+        .next()
+        .unwrap_or_default();
+    let tuple = value.starts_with('(') && value.contains(',');
+    let plain = !word.is_empty() && !word.bytes().any(|b| b.is_ascii_digit());
+    plain && (tuple || word.contains(['_', '.']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_after_a_secret_sounding_name_is_not_masked() {
+        for code in [
+            "items = sorted(items, key=order_by_id)",
+            "sorted(tags, key=self._endtags.get, reverse=True)",
+            "        key = (original, ambiguous)",
+            "        token = re.escape(token)",
+            "    token: Option<String>,",
+            "fn parse2(self, tokens: TokenStream) -> Result<Self::Output>;",
+            "fn sign(message: &[u8], private_key: &PrivateKey) -> Signature {",
+        ] {
+            assert_eq!(mask_secrets(code), code);
+        }
+        for (text, secret) in [
+            ("key=abcdefgh12345678", "abcdefgh"),
+            ("key: correcthorsebattery", "correcthorse"),
+            ("API_KEY=some_long_value", "some_long_value"),
+            ("signing_key = some_long_value", "some_long_value"),
+            ("password=Summer(2024)", "2024"),
+            ("token = decrypt(\"fakevalue1234\")", "fakevalue1234"),
+        ] {
+            assert!(!mask_secrets(text).contains(secret), "{text}");
+        }
+    }
 
     #[test]
     fn a_masked_value_is_not_masked_again() {

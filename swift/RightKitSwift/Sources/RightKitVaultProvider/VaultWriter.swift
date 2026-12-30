@@ -1,8 +1,8 @@
 import Foundation
 
 // The host app's writes to the vault copy: save a login and create a passkey. The app is the one writer of the vault, so
-// these run in the app and never in the extension. Each write takes the root key from the store after a fresh verification of
-// the person, and the C ABI opens and closes the vault inside the call. None of these methods holds an open vault handle.
+// these run in the app, or in the iOS extension for a save. A write takes the root key the app's open session holds, or
+// reads the stored one after a fresh verification of the person, and the C ABI opens and closes the vault inside the call. None of these methods holds an open vault handle.
 
 /// An origin the platform itself vouched for: a passkey request names the page it came from, or a privileged browser reports
 /// it. The host app must not build one from text the person typed, or a login could be saved for a site the person never saw.
@@ -36,7 +36,7 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
     private let library: Library
     private let vaultURL: URL
     private let rootKeys: RootKeyStore
-    private let reasons: VaultCopyReasons
+    let reasons: VaultCopyReasons
 
     public init(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
                 reasons: VaultCopyReasons = VaultCopyReasons()) {
@@ -48,10 +48,19 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
 
     /// Saves a new login for the platform-verified origin, never over an existing one, and returns its record id.
     public func saveLogin(_ login: NewLogin) async throws -> String {
+        try await saveLogin(login) { try await releaseKey(reason: reasons.saveLogin) }
+    }
+
+    /// The same, with the key of a session that is already open.
+    public func saveLogin(_ login: NewLogin, rootKey: Data) async throws -> String {
+        try await saveLogin(login) { rootKey.withUnsafeBytes { Data($0) } }
+    }
+
+    private func saveLogin(_ login: NewLogin, key release: () async throws -> Data) async throws -> String {
         try library.checkABI()
         try VaultCopyAnswer.refuseNUL(login.title, login.username, login.password)
         let target = try Self.encode(SaveTarget(webOrigin: login.origin.origin, originFrameworkVerified: true))
-        var key = try await releaseKey(reason: reasons.saveLogin)
+        var key = try await release()
         defer { key.resetBytes(in: 0..<key.count) }
         return try VaultCopyAnswer.decode(SavedAnswer.self) {
             try library.saveLogin(path: vaultURL.path, key: key, targetJSON: target, title: login.title,
@@ -63,6 +72,19 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
     /// request came from, as the platform reported it. The person is verified by the root-key read before the create.
     public func createPasskey(_ request: PasskeyRegistrationRequest,
                               verifiedOrigin: PlatformVerifiedOrigin) async throws -> PasskeyRegistration {
+        try await createPasskey(request, verifiedOrigin: verifiedOrigin) {
+            try await releaseKey(reason: reasons.createPasskey(request.rpID))
+        }
+    }
+
+    /// The same, with the key of a session that is already open. The caller has verified the person for this creation.
+    public func createPasskey(_ request: PasskeyRegistrationRequest, verifiedOrigin: PlatformVerifiedOrigin,
+                              rootKey: Data) async throws -> PasskeyRegistration {
+        try await createPasskey(request, verifiedOrigin: verifiedOrigin) { rootKey.withUnsafeBytes { Data($0) } }
+    }
+
+    private func createPasskey(_ request: PasskeyRegistrationRequest, verifiedOrigin: PlatformVerifiedOrigin,
+                               key release: () async throws -> Data) async throws -> PasskeyRegistration {
         try library.checkABI()
         guard !request.rpID.isEmpty, request.clientDataHash.count == 32,
               request.supportedAlgorithms.isEmpty || request.supportedAlgorithms.contains(-7)
@@ -74,7 +96,7 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         // The privileged path does not build client data, so the challenge is not signed over. It is random anyway.
         let challenge = Data((0..<32).map { _ in UInt8.random(in: UInt8.min...UInt8.max) })
         let creation = try Self.encode(CreationOptions(request: request, challenge: Base64URL.encode(challenge)))
-        var key = try await releaseKey(reason: reasons.createPasskey(request.rpID))
+        var key = try await release()
         defer { key.resetBytes(in: 0..<key.count) }
         let created = try VaultCopyAnswer.decode(CreatedAnswer.self) {
             try library.createPasskey(path: vaultURL.path, key: key, callerJSON: caller, creationJSON: creation,
@@ -89,9 +111,10 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
 
     /// A fresh verification of the person, then the root key. The caller zeroes the copy it gets.
     private func releaseKey(reason: String) async throws -> Data {
-        guard FileManager.default.fileExists(atPath: vaultURL.path), rootKeys.exists() else {
+        guard FileManager.default.fileExists(atPath: vaultURL.path) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
+        guard rootKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
         return try await rootKeys.read(reason: reason)
     }
 

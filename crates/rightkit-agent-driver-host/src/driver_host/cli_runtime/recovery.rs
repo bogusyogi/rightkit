@@ -351,15 +351,26 @@ impl std::error::Error for RecoveryError {}
 /// when the file is missing — the caller can either fall back to a
 /// stored digest or surface a re-qualification prompt.
 pub fn compute_executable_digest(path: &Path) -> Result<String, RecoveryError> {
-    let bytes = std::fs::read(path).map_err(|error| {
+    use std::io::Read;
+    let failed = |error: std::io::Error| {
         RecoveryError::executable_digest_mismatch(
             "<missing>",
             "",
             format!("<read failed: {error}>"),
         )
-    })?;
+    };
+    let mut file = std::fs::File::open(path).map_err(failed)?;
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
-    hasher.update(&bytes);
+    // In pieces: the file is a vendor's CLI, some 300 MB, and this runs on every driver start.
+    let mut piece = vec![0_u8; 64 * 1024];
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&piece[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
     let digest = hasher.finalize_bytes();
     Ok(rightkit_crypto::hex_encode(&digest))
 }
@@ -1068,5 +1079,32 @@ mod tests {
             }
             other => panic!("expected StorageUnavailable, got {other:?}"),
         }
+    }
+}
+
+/// Kept apart from the other tests so that their memory is not counted with this one's.
+#[cfg(all(test, target_os = "linux"))]
+mod digest_memory_tests {
+    fn peak_kib() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .and_then(|rest| rest.split_whitespace().next()?.parse().ok())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_large_executable_is_not_read_into_memory() {
+        let path = std::env::temp_dir().join(format!("digest-memory-{}", std::process::id()));
+        std::fs::File::create(&path)
+            .and_then(|file| file.set_len(600 * 1024 * 1024))
+            .unwrap();
+        let before = peak_kib();
+        let digest = super::compute_executable_digest(&path);
+        let grew = peak_kib() - before;
+        std::fs::remove_file(&path).unwrap();
+        assert!(digest.is_ok());
+        assert!(grew < 200 * 1024, "the digest took {grew} KiB of memory");
     }
 }

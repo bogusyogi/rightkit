@@ -377,9 +377,10 @@ pub struct SubagentSpawnOptions {
     /// before. Ignored by hosts that do not create sessions.
     pub child_session_id: Option<String>,
     /// Wait for a free per-session concurrent slot instead of being refused
-    /// when the cap is full. Set only by the spawn tool's background path
-    /// (whose spawn runs in a detached task, so a wait blocks no turn); model
-    /// JSON never sets it directly. Blocking spawns keep immediate refusal.
+    /// when the cap is full. Set by the spawn tool for a background child
+    /// (whose spawn runs in a detached task, so a wait blocks no turn) and for
+    /// one that can only read (it runs beside its siblings); model JSON never
+    /// sets it directly. Other blocking spawns keep immediate refusal.
     /// The cumulative and run-tree caps still refuse at once.
     pub queue_when_full: bool,
     /// Zero-context child (for reviewers): no AGENTS.md/CLAUDE.md or other
@@ -472,6 +473,12 @@ pub trait SubagentSpawner: Send + Sync {
     /// The spawn tool uses it to label an over-cap background spawn `queued`.
     fn concurrent_cap(&self, _parent_session_id: &str) -> Option<usize> {
         None
+    }
+
+    /// Whether a child in `role` has read-only tools alone. Several such spawns of one reply run at
+    /// the same time; any other spawn waits for the one before it.
+    fn only_reads(&self, _role: &str, _parent_session_id: &str) -> bool {
+        false
     }
 }
 

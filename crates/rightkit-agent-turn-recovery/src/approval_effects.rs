@@ -78,6 +78,12 @@ const SNAPSHOT_TOOLS: &[&str] = &[
     "undo_edit",
 ];
 
+/// True for the tools whose purpose is to write files, whatever their arguments.
+#[doc(hidden)]
+pub fn writes_files_by_name(tool_name: &str) -> bool {
+    SNAPSHOT_TOOLS.contains(&tool_name)
+}
+
 fn yes(reason: &str) -> ApprovalFact {
     ApprovalFact::new(ApprovalFactValue::Yes, reason)
 }
@@ -175,7 +181,7 @@ fn file_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
     };
     let can_be_undone = if !outside.is_empty() {
         no("Rewind only restores files inside this project")
-    } else if SNAPSHOT_TOOLS.contains(&input.tool_name) {
+    } else if writes_files_by_name(input.tool_name) {
         yes("File edits are restored by rewind")
     } else if input.tool_name == "file_service" {
         file_service_undo(input.args)

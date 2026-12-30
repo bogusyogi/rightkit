@@ -111,6 +111,15 @@ impl Storage {
                     "UPDATE events SET payload_json = ?3 WHERE session_id = ?1 AND seq = ?2",
                     (session_id, seq, quarantined_payload_marker(kind)),
                 )?;
+                super::checksum::follow_replacement(
+                    &tx,
+                    session_id,
+                    *seq,
+                    kind,
+                    payload_json,
+                    &quarantined_payload_marker(kind),
+                    created_at,
+                )?;
                 quarantined_seqs.push(*seq);
             }
             tx.commit()?;
@@ -169,6 +178,10 @@ impl Storage {
             let Some((kind, payload_json, created_at)) = row else {
                 continue;
             };
+            // Not damaged: a second copy of every lineage row was a sixth of the database.
+            if crate::is_compaction_bookkeeping(&kind, &payload_json) {
+                continue;
+            }
             tx.execute(
                 "INSERT OR IGNORE INTO events_quarantine (session_id, seq, kind, payload_json, created_at, reason, quarantined_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 (
@@ -291,6 +304,28 @@ fn now_iso8601() -> String {
 mod tests {
     use crate::Storage;
     use rightkit_db::rusqlite;
+
+    #[test]
+    fn rows_a_compaction_wrote_for_itself_are_not_quarantined() {
+        let mut storage = Storage::open_in_memory().expect("in-memory storage");
+        let marker = r#"{"session_id":"s-c","epoch":1,"archive_id":"a","created_at":"t"}"#;
+        for (kind, payload) in [
+            ("compactionProjection", "{}"),
+            ("compactionLineage", r#"{"segments":[]}"#),
+            (crate::SESSION_COMPACTED_EVENT_KIND, marker),
+            ("compactionStrange", r#"{"bad":1}"#),
+        ] {
+            storage.append_event("s-c", kind, payload).unwrap();
+        }
+        let moved = storage
+            .quarantine_undecodable_events("s-c", &[1, 2, 3, 4], "undecodable-on-rehydrate")
+            .expect("quarantine");
+        assert_eq!(moved, vec![4]);
+        assert!(!crate::is_compaction_bookkeeping(
+            crate::SESSION_COMPACTED_EVENT_KIND,
+            r#"{"$kind":"sessionCompacted","summary":"s"}"#
+        ));
+    }
 
     #[test]
     fn quarantine_undecodable_events_copies_rows_and_keeps_the_live_log() {

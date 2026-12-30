@@ -85,6 +85,14 @@ pub(super) fn normalize_provider_stream(
     })
 }
 
+/// Whether `messages` ask for the summary of a compaction (the engine's summarizer request).
+pub(crate) fn is_summary_request(messages: &[TranscriptMessage]) -> bool {
+    matches!(
+        messages.first(),
+        Some(TranscriptMessage::System { id, .. }) if id == "compaction-system"
+    )
+}
+
 #[async_trait]
 impl LlmClient for ProviderLlmClient {
     async fn complete(&self, messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
@@ -160,7 +168,7 @@ impl LlmClient for ProviderLlmClient {
                         .await
                     }
                     crate::inference_runtime::InferenceProtocol::AnthropicCompatible => {
-                        self.configure_anthropic_client(
+                        let client = self.configure_anthropic_client(
                             AnthropicCompatClient::new_direct(
                                 route.selection.model_id.clone(),
                                 route.endpoint.clone(),
@@ -169,9 +177,20 @@ impl LlmClient for ProviderLlmClient {
                                 &addresses,
                             ),
                             metadata,
-                        )?
-                        .complete_with_tools(wire, tool_defs, request_metadata.max_output_tokens)
-                        .await
+                        )?;
+                        // The native client names deferred tools itself.
+                        let client = if is_summary_request(messages) {
+                            client.with_deferred_tools(Vec::new())
+                        } else {
+                            client
+                        };
+                        client
+                            .complete_with_tools(
+                                wire,
+                                tool_defs,
+                                request_metadata.max_output_tokens,
+                            )
+                            .await
                     }
                 }
                 .map_err(|error| llm_error_message(&error))?;
@@ -185,8 +204,7 @@ impl LlmClient for ProviderLlmClient {
                 // The gate is released immediately; `_active` alone is held
                 // across the request.
                 let _active = acquire_dynamic_route_admission(admission).await;
-                let request_bytes = serde_json::to_string(&wire).map_or(0, |text| text.len())
-                    + serde_json::to_string(&tool_defs).map_or(0, |text| text.len());
+                let request_bytes = encoded_bytes(&wire) + encoded_bytes(&tool_defs);
                 let (turn, attempt_route, reservation) = attempt_dynamic_route(
                     self.lineage_budget.as_ref(),
                     request_bytes,
@@ -195,7 +213,15 @@ impl LlmClient for ProviderLlmClient {
                     AttemptWiring {
                         request_authority,
                         submission_observer,
-                        options: self.anthropic_options(metadata),
+                        // A summary request names no tool, deferred ones included.
+                        options: if is_summary_request(messages) {
+                            AnthropicOptions {
+                                deferred_tools: DeferredTools(None),
+                                ..self.anthropic_options(metadata)
+                            }
+                        } else {
+                            self.anthropic_options(metadata)
+                        },
                         thinking_flip: self.thinking_flip(metadata),
                     },
                     |client| {
@@ -493,6 +519,45 @@ impl LlmClient for ProviderLlmClient {
         }
     }
 
+    fn native_reasoning(&self, reply: &TranscriptMessage) -> Option<serde_json::Value> {
+        let TranscriptMessage::Assistant {
+            content,
+            reasoning_content,
+            tool_calls,
+            ..
+        } = reply
+        else {
+            return None;
+        };
+        let model = match &self.inner {
+            ProviderClientInner::Dynamic { route, .. } => {
+                lock_recover(route, "route").model_id.clone()
+            }
+            ProviderClientInner::Direct { route, .. } => {
+                lock_recover(route, "session.inference_route")
+                    .selection
+                    .model_id
+                    .clone()
+            }
+            ProviderClientInner::Static(_) => String::new(),
+        };
+        rightkit_llm::agent_providers::reasoning_store::native_of(
+            &model,
+            reasoning_content.as_deref(),
+            tool_calls.first().map(|call| call.id.as_str()),
+            content,
+        )
+    }
+
+    fn can_request_no_output(&self) -> bool {
+        match &self.inner {
+            ProviderClientInner::Dynamic { route, .. } => {
+                route_protocol_is_anthropic(&lock_recover(route, "route")).unwrap_or(false)
+            }
+            ProviderClientInner::Direct { .. } | ProviderClientInner::Static(_) => false,
+        }
+    }
+
     /// Live route identity for prompt-cache break attribution: a PATCHed model
     /// or route changes this between requests, which is an expected break.
     /// Fixed-model clients (`Static`) cannot switch.
@@ -679,5 +744,27 @@ mod context_delivery_tests {
         let identities = serde_json::to_string(&identities).expect("evidence");
         assert!(identities.contains("membrane-cli:sha256:abc"));
         assert!(identities.contains("membrane-item:m1@h1"));
+    }
+}
+
+#[cfg(test)]
+mod kept_definitions_tests {
+    use super::{DeferredTools, ToolRegistry};
+    use std::sync::Arc;
+
+    #[test]
+    fn definitions_are_shared_only_while_they_would_be_built_the_same() {
+        let registry = Arc::new(ToolRegistry::new().with_lazy_loading(true));
+        let tools = DeferredTools(Some(registry.clone()));
+        let first = tools.definitions();
+        assert_eq!(
+            *first,
+            rightkit_agent_coding_tools::registry::deferred_tool_defs(&registry)
+        );
+        assert!(Arc::ptr_eq(&first, &tools.definitions()));
+        let other = ToolRegistry::new().with_lazy_loading(true);
+        let other = DeferredTools(Some(Arc::new(other))).definitions();
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert!(DeferredTools(None).definitions().is_empty());
     }
 }

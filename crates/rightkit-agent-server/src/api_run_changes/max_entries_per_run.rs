@@ -757,7 +757,7 @@ pub struct RunChangeRecord {
 
 pub struct RunChangeStore {
     pub(super) root: PathBuf,
-    pub(super) inner: RwLock<BTreeMap<String, RunChangeRecord>>,
+    inner: RwLock<Records>,
     pub(super) file_service: RwLock<Option<Arc<rightkit_agent_coding_tools::FileService>>>,
 }
 
@@ -973,25 +973,15 @@ impl RunChangeStore {
     pub fn open(root: impl Into<PathBuf>) -> std::io::Result<Arc<Self>> {
         let root = root.into();
         rightkit_fs::ensure_private_dir(&root).map_err(std::io::Error::other)?;
-        let mut loaded: BTreeMap<String, RunChangeRecord> = BTreeMap::new();
+        let mut loaded = Records::default();
         for entry in std::fs::read_dir(&root)? {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) != Some("bin") {
                 continue;
             }
-            let bytes = std::fs::read(&path)?;
-            match bincode_deserialize::<RunChangeRecord>(&bytes) {
-                Ok(record) => {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        loaded.insert(stem.to_string(), record);
-                    }
-                }
-                Err(_) => {
-                    // A corrupt file is treated as missing — restart must
-                    // continue. The next capture rebuilds the record.
-                    continue;
-                }
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                loaded.name(stem.to_string());
             }
         }
         Ok(Arc::new(Self {
@@ -999,6 +989,42 @@ impl RunChangeStore {
             inner: RwLock::new(loaded),
             file_service: RwLock::new(None),
         }))
+    }
+
+    /// The records, those `run_or_session` names (a run, or every run of a session) read in.
+    fn known(&self, run_or_session: &str) -> RwLockWriteGuard<'_, Records> {
+        let mut records = self.inner.write().expect("run_changes lock poisoned");
+        records.read_named(&self.root, |key| {
+            key == run_or_session || run_key_is_of_session(key, run_or_session)
+        });
+        records
+    }
+
+    /// The records with the bodies of everything `run_or_session` names in memory: its run, and
+    /// with `proposals` the runs of its sub-agents that offer it changes.
+    fn loaded(&self, run_or_session: &str, proposals: bool) -> RwLockWriteGuard<'_, Records> {
+        let mut records = self.known(run_or_session);
+        let mut wanted: Vec<String> = resolve_run_key(&records, run_or_session)
+            .into_iter()
+            .collect();
+        if proposals {
+            // Any run may be a sub-agent's that offers this session changes.
+            records.read_named(&self.root, |_| true);
+            let session = session_of(run_or_session, &records);
+            for (key, record) in records.iter() {
+                let offers = record.entries.values().any(|entry| {
+                    entry
+                        .proposal
+                        .as_ref()
+                        .is_some_and(|proposal| proposal.for_session == session)
+                });
+                if offers && !wanted.contains(key) {
+                    wanted.push(key.clone());
+                }
+            }
+        }
+        records.load(&self.root, &wanted);
+        records
     }
 
     pub fn record_checked(
@@ -1022,15 +1048,15 @@ impl RunChangeStore {
             canonical_workspace_root(workspace_root).map_err(std::io::Error::other)?;
         let workspace_root = canonical_root.to_string_lossy();
         let baseline = git_baseline(&workspace_root);
-        let mut records = self.inner.write().expect("run_changes lock poisoned");
+        let mut records = self.loaded(run_id, false);
         let mut next = records.get(run_id).cloned().unwrap_or_default();
         if next.last_capture_at.is_empty() {
             next.git_baseline = baseline.clone();
             next.last_capture_at = now_iso();
         }
         let captured = next.git_baseline.clone();
-        persist(&self.root, run_id, &next)?;
         records.insert(run_id.to_string(), next);
+        records.save(&self.root, run_id)?;
         Ok(captured)
     }
 
@@ -1060,7 +1086,18 @@ impl RunChangeStore {
             validate_capture_entry(&canonical_root, incoming)?;
         }
         let workspace_root = canonical_root.to_string_lossy().into_owned();
-        let baseline = git_baseline(&workspace_root);
+        // Three git processes, so only for a capture that uses it: an edit inside a run keeps the
+        // baseline the run began with.
+        let begun = preserve_pre_effect_baseline
+            && self
+                .known(run_id)
+                .get(run_id)
+                .is_some_and(|run| !run.last_capture_at.is_empty());
+        let baseline = if begun && capture.expected_index_fingerprint.is_none() {
+            GitBaselineSummary::default()
+        } else {
+            git_baseline(&workspace_root)
+        };
         if let Some(expected) = capture.expected_index_fingerprint.as_ref() {
             if baseline
                 .index_fingerprint
@@ -1076,7 +1113,7 @@ impl RunChangeStore {
             }
         }
 
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let mut record = self.loaded(run_id, false);
         let mut entry = record.get(run_id).cloned().unwrap_or_default();
         let mut truncated = entry.truncated;
         let mut stored = 0;
@@ -1110,13 +1147,22 @@ impl RunChangeStore {
             stored += 1;
         }
         entry.truncated = truncated;
-        if !preserve_pre_effect_baseline || entry.last_capture_at.is_empty() {
-            entry.git_baseline = baseline.clone();
+        if !preserve_pre_effect_baseline {
+            entry.git_baseline = baseline;
+        } else if entry.last_capture_at.is_empty() {
+            // Unless the run was forgotten since it was looked up, `baseline` was read above.
+            entry.git_baseline = if begun {
+                git_baseline(&workspace_root)
+            } else {
+                baseline
+            };
         }
         entry.last_capture_at = now_iso();
         let captured_baseline = entry.git_baseline.clone();
-        persist(&self.root, run_id, &entry).map_err(|error| error.to_string())?;
         record.insert(run_id.to_string(), entry);
+        record
+            .save(&self.root, run_id)
+            .map_err(|error| error.to_string())?;
         Ok(CaptureSnapshotResponse {
             run_id: run_id.to_string(),
             stored,
@@ -1130,7 +1176,7 @@ impl RunChangeStore {
         run_id: &str,
         request: InventoryRequest,
     ) -> Option<RunChangesInventory> {
-        let record = self.inner.read().expect("run_changes lock poisoned");
+        let record = self.loaded(run_id, true);
         let own = record.get_key_value(run_id).or_else(|| {
             record
                 .iter()
@@ -1193,7 +1239,7 @@ impl RunChangeStore {
     }
 
     pub fn summary(&self, run_id: &str, workspace_root: &str) -> Option<RunChangesSummary> {
-        let record = self.inner.read().expect("run_changes lock poisoned");
+        let record = self.known(run_id);
         let (resolved_run_id, rec) = record.get_key_value(run_id).or_else(|| {
             record
                 .iter()
@@ -1224,14 +1270,14 @@ impl RunChangeStore {
     /// memory and on disk. Returns how many run records were removed. Deleting a session removes
     /// its files (storage rule 35).
     pub(crate) fn forget_session(&self, session_id: &str) -> usize {
-        let mut records = self.inner.write().expect("run_changes lock poisoned");
+        let mut records = self.known(session_id);
         let doomed: Vec<String> = records
             .keys()
             .filter(|run_id| run_key_is_of_session(run_id, session_id))
             .cloned()
             .collect();
         for run_id in &doomed {
-            records.remove(run_id);
+            records.forget(run_id);
             let path = self.root.join(format!("{run_id}.bin"));
             if let Err(error) = std::fs::remove_file(&path) {
                 if error.kind() != std::io::ErrorKind::NotFound {
@@ -1239,6 +1285,11 @@ impl RunChangeStore {
                 }
             }
         }
+        drop(records);
+        subagent_parents()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|child, parent| child != session_id && parent.for_session != session_id);
         doomed.len()
     }
 
@@ -1246,13 +1297,13 @@ impl RunChangeStore {
     /// `since` (an ISO timestamp), newest first, as `(run_id, entry)`. This is
     /// the rewind-to-message input: each entry is then undone through
     /// [`Self::undo`] so EFF-008 fingerprint guards still refuse to overwrite
-    /// newer bytes.
+    /// newer bytes. The entries of older runs come without their diff and undo body.
     pub fn session_entries_since(
         &self,
         session_id: &str,
         since: &str,
     ) -> Vec<(String, ChangeEntry)> {
-        let record = self.inner.read().expect("run_changes lock poisoned");
+        let record = self.known(session_id);
         let mut out: Vec<(String, ChangeEntry)> = record
             .iter()
             .filter(|(run_id, _)| run_key_is_of_session(run_id, session_id))
@@ -1270,7 +1321,7 @@ impl RunChangeStore {
     }
 
     pub fn undo(&self, _run_id: &str, request: UndoRequest) -> UndoResponse {
-        let record = self.inner.read().expect("run_changes lock poisoned");
+        let record = self.loaded(&request.run_id, true);
         let (run_key, entry) = match find_entry(&record, &request.run_id, &request.mutation_id) {
             Some(found) => found,
             None => {
@@ -1352,14 +1403,12 @@ impl RunChangeStore {
             };
         }
         let new_fingerprint = fingerprint_path(&live_path).unwrap_or_default();
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let mut record = self.loaded(&run_key, false);
         if let Some(rec) = record.get_mut(&run_key) {
             if let Some(e) = rec.entries.get_mut(&entry.mutation_id) {
                 e.stage = ChangeStage::Reverted;
             }
-            let snapshot = rec.clone();
-            drop(record);
-            if let Err(error) = persist(&self.root, &run_key, &snapshot) {
+            if let Err(error) = record.save(&self.root, &run_key) {
                 tracing::error!(run_id = %run_key, %error, "persisting reverted run-change state failed");
             }
         }
@@ -1383,7 +1432,7 @@ impl RunChangeStore {
     ///   touched.
     pub fn decide_proposal(&self, request: ProposalDecisionRequest) -> ProposalDecisionResponse {
         let found = {
-            let record = self.inner.read().expect("run_changes lock poisoned");
+            let record = self.loaded(&request.run_id, true);
             find_entry(&record, &request.run_id, &request.mutation_id)
         };
         let refuse = |entry: Option<&ChangeEntry>, reason: &str| ProposalDecisionResponse {
@@ -1488,13 +1537,11 @@ impl RunChangeStore {
         }
         updated.proposal = Some(next.clone());
 
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let mut record = self.loaded(&record_key, false);
         if let Some(rec) = record.get_mut(&record_key) {
             rec.entries
                 .insert(updated.mutation_id.clone(), updated.clone());
-            let snapshot = rec.clone();
-            drop(record);
-            if let Err(error) = persist(&self.root, &record_key, &snapshot) {
+            if let Err(error) = record.save(&self.root, &record_key) {
                 tracing::error!(run_id = %record_key, %error, "persisting a proposal decision failed");
             }
         }
@@ -1521,7 +1568,7 @@ impl RunChangeStore {
         use rightkit_agent_coding_tools::file_service::{ExpectedPreimage, MutationIntent};
 
         let found = {
-            let record = self.inner.read().expect("run_changes lock poisoned");
+            let record = self.loaded(&request.run_id, true);
             request
                 .mutation_id
                 .as_deref()
@@ -1803,13 +1850,11 @@ impl RunChangeStore {
         }
         updated.proposal = next;
 
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let mut record = self.loaded(&record_key, false);
         if let Some(rec) = record.get_mut(&record_key) {
             rec.entries
                 .insert(updated.mutation_id.clone(), updated.clone());
-            let snapshot = rec.clone();
-            drop(record);
-            if let Err(error) = persist(&self.root, &record_key, &snapshot) {
+            if let Err(error) = record.save(&self.root, &record_key) {
                 tracing::error!(run_id = %record_key, %error, "persisting a hunk decision failed");
             }
         }
@@ -1827,7 +1872,7 @@ impl RunChangeStore {
         // The file is read and hashed before the store lock is taken, so a large file
         // does not hold every other run-changes call.
         let expected_fingerprint = {
-            let record = self.inner.read().expect("run_changes lock poisoned");
+            let record = self.known(run_id);
             let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
             record
                 .get(&run_key)
@@ -1842,7 +1887,7 @@ impl RunChangeStore {
             request.anchor_offset,
             expected_fingerprint.as_deref(),
         );
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let mut record = self.loaded(run_id, false);
         let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
         let rec = record.entry(run_key.clone()).or_default();
         let comment_id = format!("cmt-{}", short_hex(&request.body));
@@ -1864,9 +1909,10 @@ impl RunChangeStore {
                 entry.anchor_status = anchor;
             }
         }
-        let snapshot = rec.clone();
+        if let Err(error) = record.save(&self.root, &run_key) {
+            tracing::error!(run_id = %run_key, %error, "persisting a review comment failed");
+        }
         drop(record);
-        persist(&self.root, &run_key, &snapshot).ok();
         RevisionUpdateResponse {
             comment_id,
             anchor_status: anchor,
@@ -1885,7 +1931,7 @@ impl RunChangeStore {
                 "window must be at least 1".to_string(),
             ));
         }
-        let record = self.inner.read().expect("run_changes lock poisoned");
+        let record = self.loaded(&request.run_id, true);
         let by_id = request
             .mutation_id
             .as_deref()
@@ -1971,7 +2017,7 @@ impl RunChangeStore {
 
     pub fn reset(&self, run_id: &str, workspace_root: &str) -> bool {
         let mut record = self.inner.write().expect("run_changes lock poisoned");
-        record.remove(run_id);
+        record.forget(run_id);
         let path = self.root.join(format!("{run_id}.bin"));
         let removed = match std::fs::remove_file(&path) {
             Ok(()) => true,

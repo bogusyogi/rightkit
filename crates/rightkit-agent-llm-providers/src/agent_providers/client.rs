@@ -49,7 +49,7 @@ pub use credentials::{
 };
 pub use credentials::{env_api_key, load_api_key};
 pub use transport::url_is_openrouter;
-pub use wire::{strip_think_tags, transcript_to_wire};
+pub use wire::{set_short_wrap, strip_think_tags, transcript_to_wire};
 
 #[doc(hidden)]
 pub use breaker::{breaker_admit, is_breaker_relevant_failure};
@@ -387,7 +387,7 @@ pub mod capacity {
         projected_body_json: &str,
         surviving_inline_image_count: u64,
     ) -> u64 {
-        measure_o200k_base(projected_body_json)
+        crate::agent_providers::seen_text::counted(projected_body_json, measure_o200k_base)
             + IMAGE_TOKEN_COST.saturating_mul(surviving_inline_image_count)
     }
 
@@ -424,7 +424,9 @@ pub mod capacity {
                 _ => {}
             }
         }
-        if !body.contains("base64") {
+        // Only a `data:...;base64,` string or a `"base64"` source is ever replaced. Prose that
+        // merely says base64 (a tool description) must not cost a parse of the whole request.
+        if !body.contains(";base64,") && !body.contains("\"base64\"") {
             return (body.to_string(), 0);
         }
         match serde_json::from_str::<serde_json::Value>(body) {
@@ -432,6 +434,51 @@ pub mod capacity {
                 let mut count = 0;
                 walk(&mut value, &mut count);
                 (value.to_string(), count)
+            }
+            Err(_) => (body.to_string(), 0),
+        }
+    }
+
+    /// Takes the sealed blobs a provider asks back out of a request body, and weighs each as a
+    /// quarter of the bytes it encodes. A body that is not JSON is returned unchanged.
+    pub fn project_sealed_reasoning(body: &str) -> (String, u64) {
+        /// Shorter values are counted as they are.
+        const LONG: usize = 256;
+        fn walk(value: &mut serde_json::Value, tokens: &mut u64) {
+            match value {
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().for_each(|item| walk(item, tokens));
+                }
+                serde_json::Value::Object(map) => {
+                    let redacted =
+                        map.get("type").and_then(|v| v.as_str()) == Some("redacted_thinking");
+                    for (name, item) in map.iter_mut() {
+                        let sealed = matches!(name.as_str(), "encrypted_content" | "signature")
+                            || (redacted && name == "data");
+                        match item {
+                            serde_json::Value::String(text) if sealed && text.len() >= LONG => {
+                                // Base64: four characters carry three bytes.
+                                *tokens += (text.len() as u64 * 3 / 4).div_ceil(4);
+                                text.clear();
+                            }
+                            _ => walk(item, tokens),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !["encrypted_content", "signature", "redacted_thinking"]
+            .iter()
+            .any(|name| body.contains(name))
+        {
+            return (body.to_string(), 0);
+        }
+        match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(mut value) => {
+                let mut tokens = 0;
+                walk(&mut value, &mut tokens);
+                (value.to_string(), tokens)
             }
             Err(_) => (body.to_string(), 0),
         }
@@ -472,7 +519,11 @@ pub mod capacity {
             // Audit C8: base64 image payloads are not billed per byte; measure
             // a placeholder projection plus IMAGE_TOKEN_COST per image.
             let (projected, image_count) = project_inline_images(&body_text);
-            let measured = measure_image_projection(&projected, image_count);
+            // Likewise what a provider sent sealed to be given back (encrypted reasoning, the
+            // signature of a thought): the tokenizer counts its base64 as prose, several times
+            // what the provider counts.
+            let (projected, sealed_tokens) = project_sealed_reasoning(&projected);
+            let measured = measure_image_projection(&projected, image_count) + sealed_tokens;
             if measured > budget {
                 return Err(CapacityError::FinalInsertionOverBudget {
                     measured_tokens: measured,
@@ -480,6 +531,29 @@ pub mod capacity {
                 });
             }
             Ok(measured)
+        }
+
+        /// [`Self::admit`] for a request that is about to be sent. A token is at least one byte, so a
+        /// body with fewer bytes than the budget has tokens fits, whatever the tokenizer would
+        /// say; its size is then given as a quarter of its bytes. The tokenizer's table (25 MB,
+        /// a tenth of a second to build) is needed only near the limit.
+        pub fn admit_send(
+            &self,
+            prepared: &PreparedProviderRequestV1,
+        ) -> Result<u64, CapacityError> {
+            let budget = self
+                .profile
+                .window_tokens
+                .saturating_sub(self.profile.reserve_tokens);
+            let bytes = prepared.bytes.len() as u64;
+            let images = || {
+                let body = String::from_utf8_lossy(&prepared.bytes);
+                body.matches("base64").count() as u64 * IMAGE_TOKEN_COST
+            };
+            if bytes <= budget && bytes + images() <= budget {
+                return Ok(bytes.div_ceil(4));
+            }
+            self.admit(prepared)
         }
 
         /// CRA-10 continuation rule: `client/wire.rs::continuation_messages`,
@@ -720,7 +794,7 @@ pub(crate) fn prepare_rendered_request(
         tool_catalog_generation,
         modality,
     );
-    prepared.measured_tokens = Some(PreparedRequestGateV1::new(profile).admit(&prepared)?);
+    prepared.measured_tokens = Some(PreparedRequestGateV1::new(profile).admit_send(&prepared)?);
     prepared.authority_state = if authorization_id.is_some() {
         RequestAuthorityStateV1::Authorized
     } else {
@@ -902,11 +976,13 @@ pub struct OpenAiCompatClient {
 }
 
 /// Encrypted reasoning items of Responses turns, for replay with the turn's tool calls.
-static CODEX_REASONING: crate::agent_providers::reasoning_store::ReasoningStore =
-    crate::agent_providers::reasoning_store::ReasoningStore::new("codex-reasoning.jsonl", 256);
+#[doc(hidden)]
+pub static CODEX_REASONING: crate::agent_providers::reasoning_store::ReasoningStore =
+    crate::agent_providers::reasoning_store::ReasoningStore::new("codex-reasoning");
 
 /// Key of one Responses turn: its first tool call id, else its answer text.
-fn codex_reasoning_key(model: &str, first_call_id: Option<&str>, text: &str) -> Option<String> {
+#[doc(hidden)]
+pub fn codex_reasoning_key(model: &str, first_call_id: Option<&str>, text: &str) -> Option<String> {
     match first_call_id.map(str::trim).filter(|id| !id.is_empty()) {
         Some(id) => Some(format!("{model}\u{1f}call:{id}")),
         None => {
@@ -1613,13 +1689,15 @@ impl OpenAiCompatClient {
                 max_tokens: Some(tokens),
             });
         }
-        self.effort.as_ref().map(|effort| ReasoningRequest {
+        let effort = self.effort.as_deref().unwrap_or(DEFAULT_EFFORT);
+        Some(ReasoningRequest {
             effort: Some(
                 if effort == "max" && super::host::host_options().chat_request_rules {
-                    "xhigh".to_string()
+                    "xhigh"
                 } else {
-                    effort.clone()
-                },
+                    effort
+                }
+                .to_string(),
             ),
             max_tokens: None,
         })
@@ -1645,6 +1723,11 @@ impl OpenAiCompatClient {
         !self.compat.no_parallel_tool_calls
     }
 }
+
+/// Asked for when the person chose no effort. Without one, some models think for as long as they like: one
+/// solved 5 of 10 hard tasks, and 9 of 10 for a fifth of the price per solved task with this. A route that
+/// refuses the field is asked without it (`route_learning`).
+const DEFAULT_EFFORT: &str = "medium";
 
 fn reasoning_supported(
     capability: Option<&crate::agent_providers::model_metadata::ModelCapability>,

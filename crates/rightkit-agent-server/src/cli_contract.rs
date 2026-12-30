@@ -66,7 +66,7 @@ const fn host(path: &'static str, effect: &'static str, approval: &'static str) 
 }
 
 /// The flag that prints this tool's dry-run receipt instead of performing it.
-const fn dry_run(row: Row, flag: &'static str) -> Row {
+pub(crate) const fn dry_run(row: Row, flag: &'static str) -> Row {
     Row {
         dry_run: Some(flag),
         ..row
@@ -80,7 +80,7 @@ const fn long(row: Row) -> Row {
     }
 }
 
-const fn interactive(row: Row) -> Row {
+pub(crate) const fn interactive(row: Row) -> Row {
     Row {
         interactive: true,
         ..row
@@ -116,6 +116,9 @@ pub(crate) fn rows() -> Vec<Row> {
         row("info", "read", "none"),
         row("caps", "read", "none"),
         row("config", "read", "none"),
+        row("config set", "write", "yes"),
+        row("config unset", "write", "yes"),
+        row("config import", "write", "yes"),
         row("models", "read", "none"),
         row("local-model", "read", "none"),
         row("toolset", "read", "none"),
@@ -191,6 +194,13 @@ pub(crate) fn rows() -> Vec<Row> {
         host("provider connect", "write", "yes"),
         host("provider rotate", "write", "yes"),
         host("provider set-visibility", "write", "yes"),
+        row("provider add", "write", "yes"),
+        row("provider remove", "write", "yes"),
+        row("provider enable", "write", "yes"),
+        row("provider disable", "write", "yes"),
+        row("model", "read", "none"),
+        row("model enable", "write", "yes"),
+        row("model disable", "write", "yes"),
         host("provider test", "external", "yes"),
         row("provider set-key", "write", "yes"),
         host("provider logout", "destroy", "yes"),
@@ -355,7 +365,7 @@ fn arg_schema(arg: &Arg) -> Value {
 }
 
 /// The `input_schema` of one tool: an object with one property per argument.
-fn input_schema(command: &ClapCommand) -> Value {
+pub(crate) fn input_schema(command: &ClapCommand) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for arg in command.get_arguments() {
@@ -376,7 +386,7 @@ fn input_schema(command: &ClapCommand) -> Value {
     })
 }
 
-fn output_schema(row: &Row) -> Value {
+pub(crate) fn output_schema(row: &Row) -> Value {
     let mut schema = json!({
         "type": "object",
         "properties": { "schema_version": { "type": "string" } },

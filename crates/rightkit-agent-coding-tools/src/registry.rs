@@ -11,6 +11,7 @@ pub use crate::capability::{
 };
 
 mod catalog_generation;
+mod core_diet;
 mod lazy_loading;
 mod native_types;
 mod recommendation;
@@ -192,6 +193,7 @@ mod fixed_interface_tests {
                 content: String::new(),
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
+                    extra_content: None,
                     id: "ts-1".into(),
                     name: "tool_search".into(),
                     arguments_json: "{}".into(),

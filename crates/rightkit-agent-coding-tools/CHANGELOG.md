@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- New `session_memory` module and `registry/core_diet`.
+- Re-exports `harness_options`, `syntax` and `test_change_flag` from `rightkit-agent-tool-spi` and `symbol_index` from `rightkit-agent-tools-vcs`, where the modules the comparison added now live.
+- Carried from CodeRight's harness comparison.
+
 ## 0.4.0
 
 - Breaking: BrowserStore holds type-erased sessions.
@@ -14,95 +20,95 @@
 ## 0.3.2
 
 - Security: `rquickjs` 0.15, whose QuickJS fixes use-after-free bugs (RUSTSEC-2026-0709). A script that gets stuck after an `await` is still stopped at its deadline.
-- Additive: `BrowserSession::console_error_count`. Not compiled.
-- Fixed: `git_write` push stops after 10 minutes: the sideband and negotiation steps abort, and a timeout says the remote may still have taken the push. Not compiled.
-- Fixed: copy and move keep a replaced destination for undo only when it is UTF-8 and at most 8 MiB; otherwise the answer says undo cannot restore it. Not compiled.
-- Fixed: the `git_lfs_fetch` schema names the pointer paths committed in HEAD, which is what the fetch accepts. Not compiled.
-- Fixed: `config` set keeps every key under concurrent sets, and a crash no longer truncates `agent-config.json`. Not compiled.
-- Fixed: `context7` percent-encodes non-ASCII text as UTF-8 and always clamps `tokens` to 1..=20000. Not compiled.
-- Fixed: `run_program` refuses before any program effect runs when no context worker exists and the fallback is off. Not compiled.
-- Fixed: `dev_tunnel_proxy` refuses a second concurrent start for one session and provider. Not compiled.
-- Fixed: `git_lfs` skips ignored trees on a repository with no commits; cached objects are not downloaded again; a non-HTTPS object address is refused. Not compiled.
-- Fixed: `git_clone` runs off the async runtime, sends the GitHub token only to GitHub, and a failed clone into the workspace root keeps the root. Not compiled.
-- Fixed: `git_history` masks secrets in commit messages; `git_read` status lists at most 500 entries; `git init` creates nothing outside the workspace through a link; `branch_switch` leaves HEAD on the old branch when a checkout is refused. Not compiled.
-- Fixed: `github` `create_pr` without `base` uses the repository's default branch. Not compiled.
-- Fixed: a completed handoff no longer blocks the next one, and a poisoned handoff lock no longer panics. Not compiled.
-- Fixed: `list_files` stops after 5 seconds and says so. Not compiled.
-- Fixed: `cloudflare` config never prints its API token in Debug output. Not compiled.
-- Fixed: `cloud_workspace::retire_runs` drops a session's runs, and each run keeps at most 10,000 events. Not compiled.
-- Fixed: edits over 10 MB match exactly only, receipt summaries are capped at 4 KiB, settled batches leave no journal file, unused path locks are dropped, `finalize_artifact` with its option on refuses an artifact with no verdict, and `git_merge` records changes made before a failure. Not compiled.
-- Security (not compiled): Fly.io app, machine and volume names cannot name another resource; the revision of a folder covers every byte of its files.
-- Fixed (not compiled): `browser_open` refuses while the operator has paused the workspace (`browser::set_store_paused`); a browser it opened during a pause acted on.
-- **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
-- Fixed (not compiled): `merge_abort` puts back only what the merge changed; it was a hard reset that also dropped unrelated work.
-- Fixed (not compiled): staging a change over 256 KiB reported a failure although it was staged.
-- Fixed (not compiled): Fly.io `list_apps` asked a wrong address and `destroy_machine` lost `force=true`; the query was sent inside the path.
-- Security (not compiled): the file tool never deletes, trashes or moves the workspace folder itself, approved or not.
+- Additive: `BrowserSession::console_error_count`.
+- Fixed: `git_write` push stops after 10 minutes: the sideband and negotiation steps abort, and a timeout says the remote may still have taken the push.
+- Fixed: copy and move keep a replaced destination for undo only when it is UTF-8 and at most 8 MiB; otherwise the answer says undo cannot restore it.
+- Fixed: the `git_lfs_fetch` schema names the pointer paths committed in HEAD, which is what the fetch accepts.
+- Fixed: `config` set keeps every key under concurrent sets, and a crash no longer truncates `agent-config.json`.
+- Fixed: `context7` percent-encodes non-ASCII text as UTF-8 and always clamps `tokens` to 1..=20000.
+- Fixed: `run_program` refuses before any program effect runs when no context worker exists and the fallback is off.
+- Fixed: `dev_tunnel_proxy` refuses a second concurrent start for one session and provider.
+- Fixed: `git_lfs` skips ignored trees on a repository with no commits; cached objects are not downloaded again; a non-HTTPS object address is refused.
+- Fixed: `git_clone` runs off the async runtime, sends the GitHub token only to GitHub, and a failed clone into the workspace root keeps the root.
+- Fixed: `git_history` masks secrets in commit messages; `git_read` status lists at most 500 entries; `git init` creates nothing outside the workspace through a link; `branch_switch` leaves HEAD on the old branch when a checkout is refused.
+- Fixed: `github` `create_pr` without `base` uses the repository's default branch.
+- Fixed: a completed handoff no longer blocks the next one, and a poisoned handoff lock no longer panics.
+- Fixed: `list_files` stops after 5 seconds and says so.
+- Fixed: `cloudflare` config never prints its API token in Debug output.
+- Fixed: `cloud_workspace::retire_runs` drops a session's runs, and each run keeps at most 10,000 events.
+- Fixed: edits over 10 MB match exactly only, receipt summaries are capped at 4 KiB, settled batches leave no journal file, unused path locks are dropped, `finalize_artifact` with its option on refuses an artifact with no verdict, and `git_merge` records changes made before a failure.
+- Security: Fly.io app, machine and volume names cannot name another resource; the revision of a folder covers every byte of its files.
+- Fixed: `browser_open` refuses while the operator has paused the workspace (`browser::set_store_paused`); a browser it opened during a pause acted on.
+- **Security**: an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
+- Fixed: `merge_abort` puts back only what the merge changed; it was a hard reset that also dropped unrelated work.
+- Fixed: staging a change over 256 KiB reported a failure although it was staged.
+- Fixed: Fly.io `list_apps` asked a wrong address and `destroy_machine` lost `force=true`; the query was sent inside the path.
+- Security: the file tool never deletes, trashes or moves the workspace folder itself, approved or not.
 - **Breaking:** the `github` tool takes its API address from `ToolContext::github_api_base` (https only, default github.com), no longer from a `base_url` argument.
 - What the candidate holds on top of the published 0.3.1.
-- Dev tunnel stop and status now find a tunnel started by another tool instance in the same session. Not compiled.
-- A write or edit is refused, not recorded over an earlier unknown receipt, when the session's receipts cannot be read. Not compiled.
-- GitHub tool: owner and repo must be plain names, and path, branch, ref and state values are encoded so they cannot reach another endpoint. Not compiled.
-- Cloud endpoint check reports reachable only when the credential is accepted; a 401 or 403 is not reachable. Not compiled.
-- Computer tool results no longer repeat the screenshot as base64 text; the image is attached once. Not compiled.
-- git_diff reports files over 1 MiB as binary instead of loading them into the diff. Not compiled.
-- LFS object IDs must be lowercase hex, as the LFS spec requires; uppercase IDs are refused. Not compiled.
-- Requires `rightkit-pdf` 0.4.0. Not compiled.
+- Dev tunnel stop and status now find a tunnel started by another tool instance in the same session.
+- A write or edit is refused, not recorded over an earlier unknown receipt, when the session's receipts cannot be read.
+- GitHub tool: owner and repo must be plain names, and path, branch, ref and state values are encoded so they cannot reach another endpoint.
+- Cloud endpoint check reports reachable only when the credential is accepted; a 401 or 403 is not reachable.
+- Computer tool results no longer repeat the screenshot as base64 text; the image is attached once.
+- git_diff reports files over 1 MiB as binary instead of loading them into the diff.
+- LFS object IDs must be lowercase hex, as the LFS spec requires; uppercase IDs are refused.
+- Requires `rightkit-pdf` 0.4.0.
 
 ## 0.3.1
-- Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.
+- Security fixed: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard").
 
-- Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.
-- Security fixed, not compiled: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked. Not compiled.
-- Security fixed, not compiled: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not. Not compiled.
-- Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes. Not compiled.
-- Data loss fixed, not compiled: after `cp big.mp4 assets/ && rm big.mp4` (or a cross-volume move, or gzip) a rewind deleted the only copy. When content a command removed or overwrote cannot be put back, no new file is removed; they are named. Not compiled.
-- Data loss fixed, not compiled: a driver's background command could let a rewind undo your own edit, also for a driver with no turns (new `settle_file_tracking_outside_turn`). Not compiled.
-- Fixed, not compiled: `rm -r conf && echo x > conf` lost the removal of the files in `conf`; a workspace that is a link had no new files removed by a rewind. Not compiled.
-- Fixed, not compiled: a retired skill copy in a later folder served its files; with more than 400 configuration files the guard could rewrite an unchanged script and drop its executable bit. Not compiled.
-- Data loss fixed, not compiled: a rewind after a shell command could delete a file the command had not created (one that only stopped being ignored, or a moved file too large to hold). Only a file that was absent before and was created, or comes back elsewhere, is removed; the others are named.
-- Data loss fixed, not compiled: with a command in the background, a rewind could undo earlier turns' work and your own edits. Each turn is recorded from its own start; what changes between turns is named and left alone. Hosts must call `begin_turn_file_tracking`, `background_changes_since_turn` and `rebase_background_file_tracking`.
-- Data loss fixed, not compiled: with more than 400 configuration files the guard could remove one that had always been there.
-- Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
-- Security fixed, not compiled: typed input (`process` `input`) to a background shell skipped the destructive guard, so a refused command such as `rm -rf /` ran when typed into a running shell in Bypass. The guard now refuses that input with "Blocked by destructive guard", also when control keys such as Ctrl-C come first, and the daemon self-protection check applies to it. Not compiled.
-- **Security:** typed input still passed `kill -9 -1`, `kill 0`, the host's `stop` command, `sh x.sh` on a catastrophic script, and `rm -rf /` behind a control or arrow key. It now gets the shell tool's command refusals, and line-editing keys that change the typed text are refused. Not compiled.
-- Typed input: a command behind an open quote and Ctrl-C ran unchecked, and clearing the line with Ctrl-U before typing was refused. Text after Ctrl-C or Ctrl-D is now checked on its own, and an erase key is refused only when text comes before it. Not compiled.
-- Fixed, not compiled: `browser_fetch` ran HTML extraction on every text type, so raw source, JSON and plain text lost their tags and indentation and were joined onto one line. Only HTML and XHTML go through the reader now. Not compiled.
+- Security fixed: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard").
+- Security fixed: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked.
+- Security fixed: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not.
+- Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes.
+- Data loss fixed: after `cp big.mp4 assets/ && rm big.mp4` (or a cross-volume move, or gzip) a rewind deleted the only copy. When content a command removed or overwrote cannot be put back, no new file is removed; they are named.
+- Data loss fixed: a driver's background command could let a rewind undo your own edit, also for a driver with no turns (new `settle_file_tracking_outside_turn`).
+- Fixed: `rm -r conf && echo x > conf` lost the removal of the files in `conf`; a workspace that is a link had no new files removed by a rewind.
+- Fixed: a retired skill copy in a later folder served its files; with more than 400 configuration files the guard could rewrite an unchanged script and drop its executable bit.
+- Data loss fixed: a rewind after a shell command could delete a file the command had not created (one that only stopped being ignored, or a moved file too large to hold). Only a file that was absent before and was created, or comes back elsewhere, is removed; the others are named.
+- Data loss fixed: with a command in the background, a rewind could undo earlier turns' work and your own edits. Each turn is recorded from its own start; what changes between turns is named and left alone. Hosts must call `begin_turn_file_tracking`, `background_changes_since_turn` and `rebase_background_file_tracking`.
+- Data loss fixed: with more than 400 configuration files the guard could remove one that had always been there.
+- Fixed: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
+- Security fixed: typed input (`process` `input`) to a background shell skipped the destructive guard, so a refused command such as `rm -rf /` ran when typed into a running shell in Bypass. The guard now refuses that input with "Blocked by destructive guard", also when control keys such as Ctrl-C come first, and the daemon self-protection check applies to it.
+- **Security:** typed input still passed `kill -9 -1`, `kill 0`, the host's `stop` command, `sh x.sh` on a catastrophic script, and `rm -rf /` behind a control or arrow key. It now gets the shell tool's command refusals, and line-editing keys that change the typed text are refused.
+- Typed input: a command behind an open quote and Ctrl-C ran unchecked, and clearing the line with Ctrl-U before typing was refused. Text after Ctrl-C or Ctrl-D is now checked on its own, and an erase key is refused only when text comes before it.
+- Fixed: `browser_fetch` ran HTML extraction on every text type, so raw source, JSON and plain text lost their tags and indentation and were joined onto one line. Only HTML and XHTML go through the reader now.
 
 ## 0.3.0
-- **Security:** resolving a merge conflict at a path that is a link wrote to the file the link led to, also outside the workspace. The link is now replaced by the resolved file. Not compiled.
-- **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.
+- **Security:** resolving a merge conflict at a path that is a link wrote to the file the link led to, also outside the workspace. The link is now replaced by the resolved file.
+- **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too.
 
-- **Security:** in auto-safe mode the `github` tool could merge or open a pull request and post comments with no approval card. Each action that changes GitHub now asks. Not compiled.
-- **Security:** with network, `media_fetch` and `web_extract` took a cloud-metadata or LAN address, any scheme, and a model-chosen `binary` or `extra_args`. The address must now be `http` or `https` and pass the `browser_fetch` guard, and `binary` and `extra_args` are refused on a media launch with network (still ignored under the hardened argument rules). Redirects and DNS inside the program are not checked. Not compiled.
-- `recursive_fetch` stopped after one page when the start address redirected to another origin (`http` to `https`, bare domain to `www`), and a `#top` link could fetch the start page twice. It now crawls the origin the start page ended on, once per page. Not compiled.
-- Linux: with `shell_withhold_secrets`, a launch given network in a Strict workspace (the media fetch tools) could read the withheld secret files. They stay withheld. Not compiled.
-- Windows: one stuck process blocked every sandboxed launch on the machine for good. The lock is now one per granted folder and one for the loopback list, and gives up after 60 seconds. Not compiled.
-- A write refused on a file with a line over 2,000 characters asked to read the same range again, which could not help. It now names the line and asks for an exact `old_string`. Not compiled.
-- Every printed `repl` result started with a blank line. It no longer does. Not compiled.
-- `recursive_fetch` left multi-line scripts and styles in the text, resolved relative links against the site root, followed `mailto:` and `javascript:` as pages and recorded error responses as pages. Each is fixed. Not compiled.
-- `media_fetch` and `web_extract` ran without network in a default session, so they could not reach their URL. These two now launch with network: under the Strict tier their process runs as Workspace-Write, the sandbox's way of giving network; the other media tools are unchanged. Not compiled.
-- Windows: the `lsp` tool picked the shell script npm installs beside `typescript-language-server.cmd` and `pyright-langserver.cmd`, which cannot be started, and reported the server as available. A bare name now means `.exe` or `.cmd`. Not compiled.
-- `read_file` recorded a file as fully read although it had cut a long line (and, with the fixed caps, counted the "line truncated" rows as lines), so `write_file` could drop text never shown. A read with a cut line is partial now; `edit_file` still works on such a file. Not compiled.
-- **Security:** a PTY child (`shell` with `execution_channel: "pty"`, the operator terminal) inherited provider keys, daemon tokens and licence variables on the Linux and Windows backends and on the streamed Windows PTY without a sandbox. Every PTY now drops what a piped launch drops, with or without `set_scrub_inherited_credentials`; the streamed Windows PTY without a sandbox leaves such a name set to an empty value. Not compiled.
-- Linux: a confined vendor driver could not open `/dev/null` or read the name-lookup files, so it failed or could not resolve hosts. It gets the device and `/etc` file lists the Strict shell already has: write `/dev/null`, `/dev/zero`, `/dev/full`; read `/dev/urandom`, `/dev/random` and `/etc/{gitconfig,alternatives,ld.so.cache,passwd,group,nsswitch.conf,hosts,resolv.conf,localtime}`. Not compiled.
-- Windows: when two processes ran confined commands in one workspace, the first to finish removed the sandbox's access, and the other's command got "access denied". The file grant and the loopback exemption are now removed only when no process in the session still uses them; if only readers remain, write is removed. Not compiled.
-- `research_report` renumbered sources when a URL was given twice, so the `[n]` citations in the text named the wrong source. Every source keeps its number; a repeat points to the first. Not compiled.
-- The Python `repl` on Windows read code with the ANSI code page, so non-ASCII text was written wrongly or ended the session. It runs with `-X utf8`. Not compiled.
-- A `repl` session was ended, and its variables lost, when anything other than the helper's reply reached its output: a child process, a raw write, `console.info` or `console.table`. Replies are marked, other output is returned as stdout, and Node's whole console is captured. Not compiled.
-- With lazy loading, a `tool_search` with no query loaded the names in its index and could use up the session's 48 places, so a later search loaded nothing. Only what a query finds is loaded now; core tools are never counted and eager tools take no request slot. Not compiled.
-- `schedule_cron` crashed on a step of zero (`*/0`) and refused comma lists and month or weekday names that the runner accepts. It checks an expression with `rightkit_scheduler::time::validate_cron` now; stored schedules are unchanged. Not compiled.
-- New `shell::WriteGrantSandboxAdapter`: the native sandbox with one extra folder a program may write (`granting`; Linux, macOS). **Breaking:** `repository_root::worktree_add_refusal` takes the granted folders as a list. New `repository_root::{settled_folder, in_open_temporary_folder, worktree_data_refusal}`, which name that folder without following a link later and say why a repository cannot have one. Not compiled. (audit mailright-006-1)
-- **Security:** `repository_root::linked_worktree_source` believes a worktree's `.git` file only when the repository it names has that worktree, and never names a folder inside the worktree or the parent of a shared folder that is no `.git`. New `shell::WriteGrantSandboxAdapter::settled` (all systems) holds a launch to resolved folders: one that was swapped for a link, even for the moment in which the sandbox is prepared, refuses it. New `linked_worktree_data`: git's folder for a linked worktree. Not compiled.
-- `workspace_checkpoint` keeps at most 200 checkpoints per workspace, and of file versions that only they hold at most 2 GiB; the oldest automatic ones go first, then those made by hand, record and ref together. Besides these it keeps the newest one of a session and the way back from a restore of the last seven days, and each one with a file no newer checkpoint has. None goes whose removal frees nothing. `CheckpointRecord` gains `sequence`. Not compiled.
-- Data loss fixed: `schedule_cron` erased every other schedule's bot profile, recipe and unknown fields when it registered or cancelled one, and wrote back schedules deleted elsewhere. It uses `rightkit_scheduler::store` now. A trigger that names a time zone keeps it when the call names none. `schedule_cron_tool::ScheduleLifecycleState` is `rightkit-scheduler`'s. Not compiled.
-- Fix: `workspace_checkpoint` keeps files that git tracks although `.gitignore` names them. A checkpoint left them out, and a restore then deleted them, with the edits. A restore leaves what is staged as it was, and does not start when the workspace as it is now cannot be saved first. Each checkpoint has a ref (`refs/<slug>/checkpoints/<id>`), so `git gc` no longer deletes it. Not compiled.
-- Fixed: `invoke_skill` no longer finds a skill in a later folder that is retired in the first. Not compiled.
-- Fix, not compiled: `ocr_onnx` uses tesseract when the operating system has no text recogniser. Before, the missing recogniser was reported as a failed read. (bogusyogi/coderight#567)
-- **Security:** `task_create` starts its command through the `shell` tool, so the destructive guard, the permission check and the content check hold for it. It started the command directly before. Not compiled.
-- **Security:** a `schedule_cron` script has the shell's class and its destructive guard, and `repl` code needs approval in auto-safe mode. Both ran there without a card. Not compiled.
+- **Security:** in auto-safe mode the `github` tool could merge or open a pull request and post comments with no approval card. Each action that changes GitHub now asks.
+- **Security:** with network, `media_fetch` and `web_extract` took a cloud-metadata or LAN address, any scheme, and a model-chosen `binary` or `extra_args`. The address must now be `http` or `https` and pass the `browser_fetch` guard, and `binary` and `extra_args` are refused on a media launch with network (still ignored under the hardened argument rules). Redirects and DNS inside the program are not checked.
+- `recursive_fetch` stopped after one page when the start address redirected to another origin (`http` to `https`, bare domain to `www`), and a `#top` link could fetch the start page twice. It now crawls the origin the start page ended on, once per page.
+- Linux: with `shell_withhold_secrets`, a launch given network in a Strict workspace (the media fetch tools) could read the withheld secret files. They stay withheld.
+- Windows: one stuck process blocked every sandboxed launch on the machine for good. The lock is now one per granted folder and one for the loopback list, and gives up after 60 seconds.
+- A write refused on a file with a line over 2,000 characters asked to read the same range again, which could not help. It now names the line and asks for an exact `old_string`.
+- Every printed `repl` result started with a blank line. It no longer does.
+- `recursive_fetch` left multi-line scripts and styles in the text, resolved relative links against the site root, followed `mailto:` and `javascript:` as pages and recorded error responses as pages. Each is fixed.
+- `media_fetch` and `web_extract` ran without network in a default session, so they could not reach their URL. These two now launch with network: under the Strict tier their process runs as Workspace-Write, the sandbox's way of giving network; the other media tools are unchanged.
+- Windows: the `lsp` tool picked the shell script npm installs beside `typescript-language-server.cmd` and `pyright-langserver.cmd`, which cannot be started, and reported the server as available. A bare name now means `.exe` or `.cmd`.
+- `read_file` recorded a file as fully read although it had cut a long line (and, with the fixed caps, counted the "line truncated" rows as lines), so `write_file` could drop text never shown. A read with a cut line is partial now; `edit_file` still works on such a file.
+- **Security:** a PTY child (`shell` with `execution_channel: "pty"`, the operator terminal) inherited provider keys, daemon tokens and licence variables on the Linux and Windows backends and on the streamed Windows PTY without a sandbox. Every PTY now drops what a piped launch drops, with or without `set_scrub_inherited_credentials`; the streamed Windows PTY without a sandbox leaves such a name set to an empty value.
+- Linux: a confined vendor driver could not open `/dev/null` or read the name-lookup files, so it failed or could not resolve hosts. It gets the device and `/etc` file lists the Strict shell already has: write `/dev/null`, `/dev/zero`, `/dev/full`; read `/dev/urandom`, `/dev/random` and `/etc/{gitconfig,alternatives,ld.so.cache,passwd,group,nsswitch.conf,hosts,resolv.conf,localtime}`.
+- Windows: when two processes ran confined commands in one workspace, the first to finish removed the sandbox's access, and the other's command got "access denied". The file grant and the loopback exemption are now removed only when no process in the session still uses them; if only readers remain, write is removed.
+- `research_report` renumbered sources when a URL was given twice, so the `[n]` citations in the text named the wrong source. Every source keeps its number; a repeat points to the first.
+- The Python `repl` on Windows read code with the ANSI code page, so non-ASCII text was written wrongly or ended the session. It runs with `-X utf8`.
+- A `repl` session was ended, and its variables lost, when anything other than the helper's reply reached its output: a child process, a raw write, `console.info` or `console.table`. Replies are marked, other output is returned as stdout, and Node's whole console is captured.
+- With lazy loading, a `tool_search` with no query loaded the names in its index and could use up the session's 48 places, so a later search loaded nothing. Only what a query finds is loaded now; core tools are never counted and eager tools take no request slot.
+- `schedule_cron` crashed on a step of zero (`*/0`) and refused comma lists and month or weekday names that the runner accepts. It checks an expression with `rightkit_scheduler::time::validate_cron` now; stored schedules are unchanged.
+- New `shell::WriteGrantSandboxAdapter`: the native sandbox with one extra folder a program may write (`granting`; Linux, macOS). **Breaking:** `repository_root::worktree_add_refusal` takes the granted folders as a list. New `repository_root::{settled_folder, in_open_temporary_folder, worktree_data_refusal}`, which name that folder without following a link later and say why a repository cannot have one. (audit mailright-006-1)
+- **Security:** `repository_root::linked_worktree_source` believes a worktree's `.git` file only when the repository it names has that worktree, and never names a folder inside the worktree or the parent of a shared folder that is no `.git`. New `shell::WriteGrantSandboxAdapter::settled` (all systems) holds a launch to resolved folders: one that was swapped for a link, even for the moment in which the sandbox is prepared, refuses it. New `linked_worktree_data`: git's folder for a linked worktree.
+- `workspace_checkpoint` keeps at most 200 checkpoints per workspace, and of file versions that only they hold at most 2 GiB; the oldest automatic ones go first, then those made by hand, record and ref together. Besides these it keeps the newest one of a session and the way back from a restore of the last seven days, and each one with a file no newer checkpoint has. None goes whose removal frees nothing. `CheckpointRecord` gains `sequence`.
+- Data loss fixed: `schedule_cron` erased every other schedule's bot profile, recipe and unknown fields when it registered or cancelled one, and wrote back schedules deleted elsewhere. It uses `rightkit_scheduler::store` now. A trigger that names a time zone keeps it when the call names none. `schedule_cron_tool::ScheduleLifecycleState` is `rightkit-scheduler`'s.
+- Fix: `workspace_checkpoint` keeps files that git tracks although `.gitignore` names them. A checkpoint left them out, and a restore then deleted them, with the edits. A restore leaves what is staged as it was, and does not start when the workspace as it is now cannot be saved first. Each checkpoint has a ref (`refs/<slug>/checkpoints/<id>`), so `git gc` no longer deletes it.
+- Fixed: `invoke_skill` no longer finds a skill in a later folder that is retired in the first.
+- Fix: `ocr_onnx` uses tesseract when the operating system has no text recogniser. Before, the missing recogniser was reported as a failed read. (bogusyogi/coderight#567)
+- **Security:** `task_create` starts its command through the `shell` tool, so the destructive guard, the permission check and the content check hold for it. It started the command directly before.
+- **Security:** a `schedule_cron` script has the shell's class and its destructive guard, and `repl` code needs approval in auto-safe mode. Both ran there without a card.
 - New `tool_statement`: what each built-in tool acts on (files, commands, addresses), for permission rules and approval cards. A background `shell` result carries the shell's id as `process_id`.
-- **Security:** `image_generate` masks secrets in the prompt it sends. Not compiled.
+- **Security:** `image_generate` masks secrets in the prompt it sends.
 - `apply_patch::native_patch` gives a patch in the tool's own format, as the tool will read it, for approval previews; `apply_patch::patch_files` lists the files in it.
 - `read_file` reads a PDF's text from its page structure through `rightkit-pdf` instead of scanning the raw bytes for text-like tokens. An encrypted PDF is an error that says `unsupported`; pages whose text cannot be decoded or read are named (bogusyogi/coderight#567).
 - **Security:** the Windows loopback code loads `FirewallAPI.dll` from System32 only. The PDF reader in `read_file` no longer panics on a multi-byte character, counts only page dictionaries, and reports a PDF as encrypted only when its trailer or cross-reference stream says so.

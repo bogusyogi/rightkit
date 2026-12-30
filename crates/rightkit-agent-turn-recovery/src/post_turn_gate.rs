@@ -68,6 +68,10 @@ impl Default for PostTurnGateState {
     }
 }
 
+/// Starts the host's verdict on the project's tests. The verdict is written for the reader and no hook
+/// failed, so it is shown as it stands.
+const TEST_VERDICT_PREFIX: &str = "[tests]";
+
 /// Largest hook or verification text the gate puts into the transcript. Stop
 /// hook output is bounded only by the hook's 256 KiB capture, and the
 /// re-entry instruction is kept as the latest user message through every
@@ -163,11 +167,14 @@ impl PostTurnGateState {
             HookOutcome::Error(msg) => {
                 let msg = bound_gate_text(&msg);
                 self.consecutive_stop_blocks = 0;
-                PostTurnGateDecision::ForceFinish {
-                    warning: format!(
+                let warning = if msg.starts_with(TEST_VERDICT_PREFIX) {
+                    msg
+                } else {
+                    format!(
                         "[Loop-safety gate warning: blocking Stop hook errored; proceeding so hook failures do not wedge the run. Error: {msg}]"
-                    ),
-                }
+                    )
+                };
+                PostTurnGateDecision::ForceFinish { warning }
             }
             HookOutcome::Deny(msg) => {
                 let msg = bound_gate_text(&msg);
@@ -189,5 +196,31 @@ impl PostTurnGateState {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warning(text: &str) -> String {
+        match PostTurnGateState::default().after_blocking_stop(HookOutcome::Error(text.into())) {
+            PostTurnGateDecision::ForceFinish { warning } => warning,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_test_verdict_is_shown_as_it_stands_and_a_hook_error_is_named_as_one() {
+        let verdict = "[tests] FAILED: the tests of the edited package still fail.";
+        assert_eq!(warning(verdict), verdict);
+        let error = warning("spawn failed: [tests] not found");
+        assert!(error.contains("Stop hook errored") && error.contains("spawn failed"));
+    }
+
+    #[test]
+    fn a_long_test_verdict_is_still_bounded() {
+        let text = warning(&format!("[tests] FAILED\n{}", "x".repeat(100_000)));
+        assert!(text.starts_with("[tests] FAILED") && text.len() < 5_000);
     }
 }

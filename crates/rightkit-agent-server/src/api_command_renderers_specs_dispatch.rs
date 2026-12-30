@@ -7,8 +7,9 @@ pub(crate) async fn command_spec(
 ) -> CommandResult {
     let subcommand = args.first().map(String::as_str).unwrap_or("list");
     match subcommand {
-        "list" => command_spec_list(state, &args[1..]),
-        "new" => command_spec_new(state, &args[1..], active_session_id),
+        // A bare `/spec` has no words at all: slicing past them ended the whole terminal.
+        "list" => command_spec_list(state, args.get(1..).unwrap_or_default()),
+        "new" => command_spec_new(state, args.get(1..).unwrap_or_default(), active_session_id),
         "status" => {
             let Some(spec_id) = args.get(1).map(String::as_str) else {
                 return command_err("Usage: /spec status <spec-id>");

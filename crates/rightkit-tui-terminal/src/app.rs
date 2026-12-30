@@ -108,6 +108,9 @@ pub struct Surface {
     history_slide: u16,
     /// Normal chat chrome stays at the terminal bottom after launch history.
     bottom_anchored: bool,
+    /// Blank rows at the top of the screen made by sliding history down under a shrunken,
+    /// bottom-anchored viewport. They are dropped, never scrolled into scrollback.
+    blank_top: u16,
     /// Codex Tui::pending_history_lines: insert only after frame geometry settles.
     pending_history_lines: Vec<HyperlinkLine>,
 }
@@ -145,6 +148,7 @@ impl Surface {
             pending_scroll: None,
             history_slide: 0,
             bottom_anchored: false,
+            blank_top: 0,
             pending_history_lines: Vec::new(),
         };
         surface.settle_overflow();
@@ -232,6 +236,8 @@ impl Surface {
     /// resize that still fits; a viewport that no longer fits bottom-anchors,
     /// and a grown screen keeps a bottom-pinned viewport pinned.
     pub fn resize(&mut self, width: u16, height: u16) {
+        // A reflowed screen: no row at the top is known to be one of ours any more.
+        self.blank_top = 0;
         if width == self.screen_width && height == self.screen_height {
             return;
         }
@@ -312,9 +318,20 @@ impl Surface {
         writer: &mut impl Write,
         cursor: (u16, u16),
     ) -> io::Result<bool> {
-        let Some((boundary, count)) = self.pending_scroll.take() else {
+        let Some((boundary, mut count)) = self.pending_scroll.take() else {
             return Ok(false);
         };
+        if self.insert_mode == InsertMode::ScrollRegion && self.blank_top > 0 {
+            let dropped = count.min(self.blank_top);
+            history::drop_blank_top(writer, boundary, dropped)?;
+            self.blank_top -= dropped;
+            count -= dropped;
+            if count == 0 {
+                write!(writer, "\x1b[{};{}H", cursor.1 + 1, cursor.0 + 1)?;
+                writer.flush()?;
+                return Ok(true);
+            }
+        }
         history::grow_viewport(
             writer,
             self.insert_mode,
@@ -324,6 +341,11 @@ impl Surface {
             cursor,
         )?;
         Ok(true)
+    }
+
+    /// The host slid history down, leaving `rows` blank rows at the top of the screen.
+    pub fn note_blank_top(&mut self, rows: u16) {
+        self.blank_top = self.blank_top.saturating_add(rows);
     }
 
     /// Drop any owed growth scroll without emitting it -- used on frames
@@ -372,6 +394,23 @@ impl Surface {
         cursor: (u16, u16),
     ) -> io::Result<()> {
         if !self.can_insert_history() {
+            return Ok(());
+        }
+        if self.insert_mode == InsertMode::ScrollRegion && self.blank_top > 0 {
+            let (slide, left) = history::insert_reclaiming(
+                writer,
+                self.viewport,
+                ratatui::layout::Size::new(self.screen_width, self.screen_height),
+                lines,
+                wrap_policy,
+                cursor,
+                self.blank_top,
+            )?;
+            self.blank_top = left;
+            if slide > 0 {
+                self.viewport.top = self.viewport.top.saturating_add(slide);
+                self.history_slide = self.history_slide.saturating_add(slide);
+            }
             return Ok(());
         }
         let slide = history::insert(

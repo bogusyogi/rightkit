@@ -861,6 +861,8 @@ pub(crate) struct SessionIdentity<'a> {
 pub(crate) struct SessionSeed {
     pub(crate) seed: Option<Vec<TranscriptMessage>>,
     pub(crate) engine_seed: Option<Vec<TranscriptMessage>>,
+    pub(crate) stored_task_graph: Vec<rightkit_agent_engine_protocol::TaskNode>,
+    pub(crate) stored_accepted_todos: Option<crate::rehydrate::AcceptedTodoSnapshot>,
     pub(crate) high_water: i64,
     pub(crate) compaction_epoch: u64,
 }

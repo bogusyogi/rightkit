@@ -1,0 +1,34 @@
+[package]
+autotests = false
+autobins = false
+name = "rightkit-agent-engine-storage-workflow"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Durable storage for the agent workflow control plane (journal writer, repository, triggers) and the storage error type, over a borrowed SQLite connection"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_agent_engine_storage_workflow"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
+rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+thiserror = { version = "2" }
+rightkit-workflow = { version = "0.2.1", path = "../rightkit-workflow", features = ["control_plane"], optional = true }
+
+[features]
+# The workflow journal writer, repository and triggers. Without it the crate holds only the error type.
+workflow = ["dep:rightkit-workflow"]
+
+[dev-dependencies]
+# Path only, so publishing drops it: the tests run the workflow code against the storage crate's real migrations.
+rightkit-agent-engine-storage = { path = "../rightkit-agent-engine-storage", features = ["workflow"] }
+tempfile = { version = "3" }

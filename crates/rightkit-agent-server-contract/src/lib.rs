@@ -4,6 +4,7 @@
 pub mod host_options;
 pub mod model_policy;
 pub mod project_binding;
+pub mod rewind;
 pub mod session_lease;
 pub mod store_write;
 pub mod tui_plugin_slots;

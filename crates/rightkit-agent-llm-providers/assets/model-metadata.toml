@@ -125,9 +125,11 @@ vision = false
 
 [[model]]
 slug = "z-ai/glm-5.3-flash"
-prompt_per_m = 0.0
-completion_per_m = 0.0
-context_window_tokens = 131072
+# https://openrouter.ai/api/v1/models (2026-12-29)
+prompt_per_m = 0.075
+completion_per_m = 0.25
+cache_read_per_m = 0.015
+context_window_tokens = 1048576
 compaction_trigger_percent = 70
 compaction_reserve_tokens = 16384
 compaction_max_output_tokens = 8192

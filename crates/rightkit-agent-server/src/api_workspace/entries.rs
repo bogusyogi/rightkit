@@ -159,7 +159,7 @@ fn check_name(name: &str) -> Result<(), Refusal> {
 
 /// The path a relative workspace path names, with its parent folders resolved and its last
 /// part left as it is (a link is not followed), under the same write policy as a file save.
-fn locate(root: &Path, relative: &str) -> Result<PathBuf, Refusal> {
+pub(crate) fn locate(root: &Path, relative: &str) -> Result<PathBuf, Refusal> {
     let named = Path::new(relative.trim())
         .components()
         .any(|part| !matches!(part, Component::CurDir));
@@ -215,14 +215,14 @@ fn relative_text(root: &Path, target: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn leaf_name(target: &Path) -> String {
+pub(crate) fn leaf_name(target: &Path) -> String {
     target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-fn entry_of(root: &Path, target: &Path) -> Result<WorkspaceEntry, Refusal> {
+pub(crate) fn entry_of(root: &Path, target: &Path) -> Result<WorkspaceEntry, Refusal> {
     let metadata = std::fs::symlink_metadata(target).map_err(io_refusal)?;
     let directory = metadata.is_dir();
     Ok(WorkspaceEntry {

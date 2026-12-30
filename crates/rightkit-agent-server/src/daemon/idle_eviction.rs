@@ -127,6 +127,18 @@ pub struct IdleEvictionSweepReport {
     pub drain_timed_out: bool,
 }
 
+impl IdleEvictionSweepReport {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.refreshed_workers += other.refreshed_workers;
+        self.refresh_failures += other.refresh_failures;
+        self.passivated_workers += other.passivated_workers;
+        self.passivation_failures += other.passivation_failures;
+        self.evicted_workers += other.evicted_workers;
+        self.eviction_failures += other.eviction_failures;
+        self.drain_timed_out |= other.drain_timed_out;
+    }
+}
+
 /// Run one refresh/passivation/whole-tree-eviction sweep.
 ///
 /// This is the supervisor seam. `refresh` must obtain fresh summaries, rather
@@ -212,47 +224,34 @@ where
 /// Worker-id prefix for the claims [`claim_idle_root_sessions`] makes.
 const IDLE_ROOT_WORKER_PREFIX: &str = "idle-root:";
 
+/// Whether the sweep itself claimed this session because nobody uses it.
+pub(crate) fn is_idle_root(worker: &super::clients::WorkerOwner) -> bool {
+    worker.worker_id.0.starts_with(IDLE_ROOT_WORKER_PREFIX)
+}
+
 /// Make idle root sessions eviction candidates for the next sweep.
 ///
 /// The sweep only evaluates supervisor workers, and plain sessions are never
 /// claimed by one, so without this pass they stay resident for the daemon's
-/// lifetime. A root session is claimed while it has no active turn, no human
-/// (SSE/TUI) subscriber (an open TUI/desktop view holds one) and no attached
-/// client, and the claim is released as soon as any of those stops being true.
-///
-/// Only human subscribers count: internal subscriptions (the session's
-/// projection task, the scheduler) are permanent receivers on the conduit, so
-/// `subscriber_count()` is never zero for a live session.
-///
-/// Known race: a subscriber arriving between this pass and the sweep in the
-/// same tick is not re-checked under the mutation fence; the next tick
-/// releases the claim.
+/// lifetime. A root session is claimed while nothing uses it
+/// ([`crate::session_release::in_use`]), and the claim is released as soon as
+/// something does. Whatever arrives between this pass and the eviction is
+/// caught there: the same question is asked again with the live map locked.
 pub(crate) fn claim_idle_root_sessions(state: &crate::api::DaemonState) {
-    // Root sessions in memory with a turn/subscriber-idle flag; the sessions
-    // lock is dropped before the supervisor is touched.
+    // The live map is unlocked again before a claim is made or released.
     let roots: Vec<(String, bool)> = {
         let sessions = crate::api::lock_recover(&state.sessions, "sessions");
         sessions
             .iter()
             .filter(|(_, session)| session.parent_session_id.is_none())
-            .map(|(id, session)| {
-                let idle = !session.live_turn_handle.is_active()
-                    && session.conduit.human_subscriber_count() == 0;
-                (id.clone(), idle)
-            })
+            .map(|(id, session)| (id.clone(), !crate::session_release::in_use_now(session)))
             .collect()
     };
-    let idle_roots: std::collections::HashMap<String, bool> = roots
-        .into_iter()
-        .map(|(id, idle)| {
-            let idle = idle && crate::api_clients::supervisor_attached_client_count(&id) == 0;
-            (id, idle)
-        })
-        .collect();
+    let idle_roots: std::collections::HashMap<String, bool> = roots.into_iter().collect();
 
     let owners = crate::api_clients::supervisor_worker_owners();
     for owner in &owners {
-        if owner.worker_id.0.starts_with(IDLE_ROOT_WORKER_PREFIX)
+        if is_idle_root(owner)
             && !idle_roots
                 .get(owner.session_id.0.as_str())
                 .copied()

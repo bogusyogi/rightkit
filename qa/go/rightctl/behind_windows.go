@@ -21,6 +21,7 @@ var (
 	screenWindowProcess     = screenUser32.NewProc("GetWindowThreadProcessId")
 	screenWindowRect        = screenUser32.NewProc("GetWindowRect")
 	screenMonitorFromRect   = screenUser32.NewProc("MonitorFromRect")
+	screenClassName         = screenUser32.NewProc("GetClassNameW")
 	screenForeground        = screenUser32.NewProc("GetForegroundWindow")
 	screenWindowAttribute   = screenDwm.NewProc("DwmGetWindowAttribute")
 	screenFullProcessImage  = screenKernel32.NewProc("QueryFullProcessImageNameW")
@@ -54,6 +55,16 @@ func imageOf(pid uint32) string {
 	return syscall.UTF16ToString(text[:size])
 }
 
+// taoEventTarget is the window in which every app made with tao takes its own messages. Windows calls it visible, and nothing is
+// ever drawn in it.
+const taoEventTarget = "Tao Thread Event Target"
+
+func classOf(window uintptr) string {
+	text := make([]uint16, 256)
+	count, _, _ := screenClassName.Call(window, uintptr(unsafe.Pointer(&text[0])), uintptr(len(text)))
+	return syscall.UTF16ToString(text[:count])
+}
+
 // shownBox is the size of a window a person can see: visible, not cloaked, and on a monitor.
 func shownBox(window uintptr) (width, height int32, shown bool) {
 	if visible, _, _ := screenIsWindowVisible.Call(window); visible == 0 {
@@ -66,7 +77,7 @@ func shownBox(window uintptr) (width, height int32, shown bool) {
 	var cloaked uint32
 	_, _, _ = screenWindowAttribute.Call(window, windowIsCloaked, uintptr(unsafe.Pointer(&cloaked)), unsafe.Sizeof(cloaked))
 	width, height = box.right-box.left, box.bottom-box.top
-	if cloaked != 0 || width <= 1 || height <= 1 {
+	if cloaked != 0 || width <= 1 || height <= 1 || classOf(window) == taoEventTarget {
 		return 0, 0, false
 	}
 	monitor, _, _ := screenMonitorFromRect.Call(uintptr(unsafe.Pointer(&box)), 0)
@@ -92,7 +103,7 @@ var watchScreen screenWatch = func(folder string, ready func(), see func(sightin
 				continue
 			}
 			if pid, is := ours(window); is {
-				what := fmt.Sprintf("a window of %dx%d", width, height)
+				what := fmt.Sprintf("a window of %dx%d, class %q", width, height, classOf(window))
 				if window == front {
 					what = "in front"
 				}

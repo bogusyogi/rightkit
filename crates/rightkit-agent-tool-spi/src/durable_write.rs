@@ -128,10 +128,12 @@ pub fn require_path_authorization(path: &Path, ctx: &ToolContext) -> Result<(), 
     let Some(kind) = repository_policy_kind(path) else {
         return Ok(());
     };
-    if rightkit_agent_policy::durable_write_is_authorized(
-        &ctx.content_provenance,
-        ctx.durable_write_approved,
-    ) {
+    if ctx.permission_mode == rightkit_agent_policy::PermissionMode::Bypass
+        || rightkit_agent_policy::durable_write_is_authorized(
+            &ctx.content_provenance,
+            ctx.durable_write_approved,
+        )
+    {
         return Ok(());
     }
     Err(format!(

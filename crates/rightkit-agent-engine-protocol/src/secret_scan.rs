@@ -232,6 +232,8 @@ pub fn redact_json_payload(payload: &str) -> Cow<'_, str> {
     }
 }
 
+pub use rightkit_logs::secrets::{is_code_expression, is_type_annotation};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +334,59 @@ mod tests {
         ] {
             assert_eq!(redact_irreversible(text), want);
             assert_eq!(redact_irreversible(want), want);
+        }
+    }
+
+    #[test]
+    fn a_type_annotation_is_not_a_secret_and_a_value_still_is() {
+        for code in [
+            "fn parse2(self, tokens: TokenStream) -> Result<Self::Output>;",
+            "fn sign(message: &[u8], private_key: &PrivateKey) -> Signature {",
+            "    access_token: proc_macro2::TokenStream,",
+            "fn read<'a>(secret: &'a SecretBytes) {",
+        ] {
+            assert!(find_secrets(code).is_empty(), "{code}");
+        }
+        for secret in [
+            "password: Sunflower",
+            "PASSWORD: Sunflower,",
+            "password=Sunflower)",
+            "api_key: Zx81kQ9vLm2PfTd7,",
+        ] {
+            assert!(!find_secrets(secret).is_empty(), "{secret}");
+        }
+    }
+
+    #[test]
+    fn code_assigned_to_a_secret_sounding_name_stays_readable() {
+        for code in [
+            "        toc_tokens = nest_toc_tokens(toc_tokens)",
+            "        self.md.toc_tokens = toc_tokens",
+            "        self.tokens: list[str] = []",
+            "        etoken = re.escape(token)",
+            "    let token = lexer.next_token();",
+            "    pub token: Option<String>,",
+            "    token: self.current_token,",
+            "fn f(tokens: Vec<Token>) {",
+        ] {
+            assert_eq!(redact_irreversible(code), code);
+        }
+    }
+
+    #[test]
+    fn a_literal_secret_is_still_masked_beside_the_code_rule() {
+        for (text, secret) in [
+            ("password=hunter2hunter2", "hunter2hunter2"),
+            ("password: correct.horse.battery", "correct.horse"),
+            ("DB_PASSWORD=word(word)word", "word(word)"),
+            ("password=Summer(2024)", "2024"),
+            ("password=opensesame(", "opensesame"),
+            ("token = \"get_token(abc)\"", "get_token"),
+            ("token=aB3dE5gH7jK9mN1pQ3rS5tU7(x)", "aB3dE5gH7"),
+            ("secret: my_secret_password", "my_secret_password"),
+            ("auth_token=self.a1b2c3d4e5", "a1b2c3d4e5"),
+        ] {
+            assert!(!redact_irreversible(text).contains(secret), "{text}");
         }
     }
 

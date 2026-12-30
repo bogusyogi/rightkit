@@ -40,7 +40,7 @@ fn store() -> Result<ConsentStore, (StatusCode, Json<Value>)> {
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, "state_unavailable", e))
 }
 
-fn untrusted(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
+pub(crate) fn untrusted(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
     enforce_trusted_source_authority(headers).map_err(|status| {
         error(
             status,
@@ -50,7 +50,7 @@ fn untrusted(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
     })
 }
 
-fn receipt_json(receipt: &UserConsentReceipt) -> Value {
+pub(crate) fn receipt_json(receipt: &UserConsentReceipt) -> Value {
     json!({
         "id": receipt.id,
         "browser": receipt.browser.name(),

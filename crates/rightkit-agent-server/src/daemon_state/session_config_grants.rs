@@ -375,6 +375,33 @@ pub(super) fn check_subagent_depth(state: &DaemonState, parent_id: &str) -> Resu
 /// Per-role spawn limit: a parent whose role has `spawnable-roles` in
 /// `[orchestration.agents.<role>]` may spawn only those roles. A root session (no role) and a role
 /// with no list are unrestricted here.
+/// A role's `toolset` that names no profile would leave the sub-agent with no tool to work with,
+/// and its answer would look like any other: refuse the spawn and say which names exist.
+pub(crate) fn check_role_toolset(
+    config: &rightkit_agent_config::HostConfig,
+    role: &str,
+) -> Result<(), String> {
+    let Some(toolset) = config
+        .orchestration
+        .agents
+        .get(role)
+        .map(|agent| agent.toolset.trim())
+        .filter(|toolset| !toolset.is_empty())
+    else {
+        return Ok(());
+    };
+    let profiles = crate::api_toolsets::toolset_profiles_for_config(config);
+    if profiles.iter().any(|profile| profile.id == toolset) {
+        return Ok(());
+    }
+    let known: Vec<&str> = profiles.iter().map(|profile| profile.id.as_str()).collect();
+    Err(format!(
+        "role '{role}' has toolset '{toolset}', which is not a known profile — refusing to spawn. \
+         Known: {}",
+        known.join(", ")
+    ))
+}
+
 pub(super) fn check_spawnable_roles(parent: &LiveSession, role: &str) -> Result<(), String> {
     let Some(parent_role) = parent.role.as_deref() else {
         return Ok(());
@@ -458,8 +485,8 @@ pub(super) static SUBAGENT_SLOT_FREED: tokio::sync::Notify = tokio::sync::Notify
 
 /// Longest a spawn waits for a concurrent slot before the refusal returns.
 /// Only a spawn with `SubagentSpawnOptions::queue_when_full` (the spawn tool's
-/// background path, which runs in a detached task and so parks no turn) waits;
-/// a blocking spawn is refused at once (zero wait) because its caller's turn
+/// background path, which runs in a detached task and so parks no turn, and a
+/// child that can only read) waits; any other blocking spawn is refused at once (zero wait) because its caller's turn
 /// would otherwise sit parked behind the cap (issue 481).
 pub(super) const SUBAGENT_BACKGROUND_QUEUE_MAX_WAIT: std::time::Duration =
     std::time::Duration::from_secs(30 * 60);
@@ -500,10 +527,10 @@ pub(super) async fn admit_subagent_budget(
     role: &str,
     queue_when_full: bool,
 ) -> Result<SubagentBudgetSlot<LiveSession>, String> {
-    // A background spawn (`queue_when_full`) over the per-session concurrent
+    // A background or read-only spawn (`queue_when_full`) over the per-session concurrent
     // cap waits for a free slot (up to `SUBAGENT_BACKGROUND_QUEUE_MAX_WAIT`)
     // instead of being refused; each wake re-runs the whole admission.
-    // Blocking spawns, and the cumulative and run-tree caps, fail at once.
+    // Other blocking spawns, and the cumulative and run-tree caps, fail at once.
     let wait = if queue_when_full {
         SUBAGENT_BACKGROUND_QUEUE_MAX_WAIT
     } else {
@@ -966,7 +993,7 @@ pub(crate) fn supervise_session_engine_task_persisting(
     conduit: std::sync::Arc<rightkit_agent_engine_core::conduit::Conduit>,
     session_id: String,
     storage: Option<crate::api::SharedStorage>,
-) {
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         if let Err(error) = handle.await {
             let seq = conduit.next_seq();
@@ -978,7 +1005,12 @@ pub(crate) fn supervise_session_engine_task_persisting(
                 conduit.publish(event);
             }
         }
-    });
+        // This may be the last owner of the conduit. What the engine published last is broadcast only
+        // once it is stored, so hold the conduit until then.
+        let _ = conduit
+            .durable_settled(std::time::Duration::from_secs(5))
+            .await;
+    })
 }
 
 /// Run the configured `SubagentStart` hooks for a child session that is about
@@ -1171,5 +1203,27 @@ impl rightkit_agent_coding_tools::SubagentSpawner for DaemonState {
             u32::MAX => None,
             cap => Some(cap as usize),
         }
+    }
+
+    fn only_reads(&self, role: &str, parent_session_id: &str) -> bool {
+        let Some(parent) = self.get_session(parent_session_id) else {
+            return false;
+        };
+        let config = rightkit_agent_config::ConfigLoader::new().load_files_for_workspace_granted(
+            std::path::Path::new(parent.workspace_root.trim()),
+            session_config_granted(&parent.id),
+        );
+        config
+            .orchestration
+            .agents
+            .get(role)
+            .and_then(|agent| {
+                crate::api_toolsets::resolve_toolset_profile_with_config(
+                    agent.toolset.trim(),
+                    &config,
+                )
+                .ok()
+            })
+            .is_some_and(|profile| profile.read_only)
     }
 }

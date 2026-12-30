@@ -32,8 +32,8 @@ use crate::provision::Manifest;
 use crate::store::{sql, Account, AccountStore, SCHEMA_SQL};
 use crate::{
     cors_headers, AccountConfig, AccountRequest, AccountResponse, AccountService, Browser,
-    BundleSource, CloudflareSetupProvisioner, HttpCall, HttpReply, OidcProvider, Outbound,
-    SellRightSessions, API_PREFIX, MAX_BODY_BYTES,
+    BundleSource, CloudflareSetupProvisioner, HeldPermissions, HttpCall, HttpReply, OidcProvider,
+    Outbound, SellRightSessions, API_PREFIX, MAX_BODY_BYTES,
 };
 
 /// Long enough to upload the vault Worker; a call that stalls must not hold a set-up open.
@@ -43,6 +43,7 @@ const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Requests worked on at once; each may hold a thread while Cloudflare answers.
 const MAX_CONCURRENT: usize = 64;
 const PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
 const TICKET_KEY_FILE: &str = "ticket.key";
 const DATABASE_FILE: &str = "accounts.sqlite";
 const APP_FILE: &str = "app";
@@ -334,6 +335,22 @@ impl AccountStore for SqliteAccountStore {
         )
     }
 
+    async fn record_vault_created(&self, account_id: &str, at_s: i64) -> Result<()> {
+        self.connection()
+            .execute(sql::INSERT_VAULT_CREATED, params![account_id, at_s])
+            .map(|_| ())
+            .map_err(storage)
+    }
+
+    async fn vault_created(&self, account_id: &str) -> Result<Option<i64>> {
+        self.connection()
+            .query_row(sql::SELECT_VAULT_CREATED, params![account_id], |row| {
+                row.get("created_at")
+            })
+            .optional()
+            .map_err(storage)
+    }
+
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
         self.wrote(sql::INSERT_ONCE, params![id, expires_at_ms])
     }
@@ -546,6 +563,7 @@ struct Host<O> {
     store: SqliteAccountStore,
     outbound: O,
     bundle: FolderBundle,
+    held: HeldPermissions,
     room: Arc<Semaphore>,
 }
 
@@ -583,7 +601,8 @@ impl<O: Outbound + Clone + Send + Sync + 'static> Host<O> {
                     OidcProvider::apple(config.apple_client_ids.clone()),
                 ],
             },
-        );
+        )
+        .with_held_permissions(self.held.clone());
         if let Some(sessions) = config
             .identity
             .as_ref()
@@ -791,12 +810,22 @@ pub async fn serve_over<O: Outbound + Clone + Send + Sync + 'static>(
             }
         }
     });
+    let held = HeldPermissions::default();
+    let swept = held.clone();
+    let sweep = tokio::spawn(async move {
+        let mut every = tokio::time::interval(SWEEP_EVERY);
+        loop {
+            every.tick().await;
+            swept.drop_expired(now_ms());
+        }
+    });
     let host = Arc::new(Host {
         config,
         seed,
         store,
         outbound,
         bundle,
+        held,
         room: Arc::new(Semaphore::new(MAX_CONCURRENT)),
     });
     let routes = Router::new().fallback(handle::<O>).with_state(host);
@@ -805,6 +834,7 @@ pub async fn serve_over<O: Outbound + Clone + Send + Sync + 'static>(
             .with_graceful_shutdown(stop)
             .await;
         prune.abort();
+        sweep.abort();
         done
     });
     Ok(Running { address, server })

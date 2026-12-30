@@ -52,7 +52,7 @@ fn oauth_client() -> Result<rightkit_oauth::OAuthClient, String> {
 
 /// The refreshing token resolver over the host app's own OS-credential-store entry. It uses no
 /// system sources: the product uses only its own GitHub connection (providers R33).
-fn resolver() -> Result<Resolver, String> {
+pub(crate) fn resolver() -> Result<Resolver, String> {
     Ok(Resolver::new(
         oauth_client()?,
         Arc::new(SecretTokenStore::new(secret_store()?)),

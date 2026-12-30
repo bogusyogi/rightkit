@@ -145,7 +145,7 @@ pub fn partition_authoritative_messages(
     let keep_from = total.saturating_sub(keep_recent);
     let preserved_skill_reads = preserved_skill_read_indices(&messages, keep_from);
     let preserved_tool_blocks = preserved_tool_block_indices(&messages, keep_from);
-    let preserved_latest_user = latest_user_index_before(&messages, keep_from);
+    let typed = typed_by_the_user(&messages, keep_from);
 
     let mut summarized = Vec::new();
     let mut kept = Vec::new();
@@ -159,7 +159,7 @@ pub fn partition_authoritative_messages(
             || index >= keep_from
             || preserved_skill_reads.contains(&index)
             || preserved_tool_blocks.contains(&index)
-            || preserved_latest_user == Some(index)
+            || typed.contains(&index)
         {
             kept.push(message);
         } else {
@@ -167,6 +167,26 @@ pub fn partition_authoritative_messages(
         }
     }
     (summarized, kept)
+}
+
+/// Places of the messages [`partition_authoritative_messages`] folds away, without copying any.
+pub(crate) fn folded_indexes(messages: &[TranscriptMessage], keep_recent: usize) -> Vec<usize> {
+    let keep_from = messages.len().saturating_sub(keep_recent);
+    let skill_reads = preserved_skill_read_indices(messages, keep_from);
+    let tool_blocks = preserved_tool_block_indices(messages, keep_from);
+    let typed = typed_by_the_user(messages, keep_from);
+    messages[..keep_from]
+        .iter()
+        .enumerate()
+        .filter(|(index, message)| {
+            !matches!(message, TranscriptMessage::Compact { .. })
+                && !is_pinned(message)
+                && !skill_reads.contains(index)
+                && !tool_blocks.contains(index)
+                && !typed.contains(index)
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 pub fn rebuild_authoritative_messages(
@@ -317,15 +337,50 @@ pub fn preserved_tool_block_indices(
     preserved
 }
 
-/// Index of the latest user message before the `keep_from` boundary, so the
-/// compaction keeps at least one user anchor.
+/// Most bytes of the user's earlier messages a compaction keeps besides the latest one, about
+/// 10,000 tokens.
+const TYPED_BYTES: usize = 40_000;
+
+/// Whether the person wrote this message: not a note of the harness (a loop warning, a retry hint)
+/// and not quoted tool output, which are user messages too.
+pub(crate) fn is_typed(message: &TranscriptMessage) -> bool {
+    matches!(message, TranscriptMessage::User { id, .. } if !id.starts_with(PRESERVED_TOOL_DATA_ID_PREFIX))
+        && !crate::transcript::is_nudge(message)
+}
+
+/// Index of the user's latest message before the `keep_from` boundary.
 pub fn latest_user_index_before(messages: &[TranscriptMessage], keep_from: usize) -> Option<usize> {
     messages[..keep_from.min(messages.len())]
         .iter()
-        .rposition(|message| {
-            // The quoted-tool-data user message is not the user's own intent.
-            matches!(message, TranscriptMessage::User { id, .. } if !id.starts_with(PRESERVED_TOOL_DATA_ID_PREFIX))
-        })
+        .rposition(is_typed)
+}
+
+/// Indexes of the messages before `keep_from` that the user typed: what was asked for and ruled
+/// out is kept word for word, not left to the summary. The latest one always, then as many of the
+/// ones before it as [`TYPED_BYTES`] holds.
+pub(crate) fn typed_by_the_user(messages: &[TranscriptMessage], keep_from: usize) -> Vec<usize> {
+    let mut room = TYPED_BYTES;
+    let mut kept = Vec::new();
+    for (index, message) in messages[..keep_from.min(messages.len())]
+        .iter()
+        .enumerate()
+        .rev()
+    {
+        let TranscriptMessage::User { content, .. } = message else {
+            continue;
+        };
+        if !is_typed(message) {
+            continue;
+        }
+        if !kept.is_empty() {
+            let Some(left) = room.checked_sub(content.len()) else {
+                break;
+            };
+            room = left;
+        }
+        kept.push(index);
+    }
+    kept
 }
 
 /// `true` if any of the assistant's tool calls read a SKILL.md / instruction

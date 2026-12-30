@@ -79,10 +79,7 @@ pub fn min_cacheable_tokens(rules: &CacheRules, model: &str) -> Option<u32> {
             if model.contains("haiku-3") || model.contains("3-haiku") || model.contains("3-5-haiku")
             {
                 Some(2048)
-            } else if model.contains("opus-4-5")
-                || model.contains("haiku-4-5")
-                || model.contains("haiku-5")
-            {
+            } else if model.contains("opus-4-5") || model.contains("haiku-4-5") {
                 Some(4096)
             } else {
                 Some(1024)

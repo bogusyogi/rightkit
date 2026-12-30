@@ -2,7 +2,7 @@
 autotests = false
 autobins = false
 name = "rightkit-agent-server-contract"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state"

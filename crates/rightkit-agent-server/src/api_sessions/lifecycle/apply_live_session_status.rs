@@ -11,7 +11,9 @@ pub(super) async fn apply_live_session_status(
                 let _ = tx.send(true);
             }
             live.kill_background_shells();
+            live.mark_removed();
         }
+        crate::session_release::forget_slept(id);
         crate::daemon_state::set_session_config_grant(id, false);
     } else if status == "running" {
         state
@@ -545,6 +547,38 @@ mod tombstone_tests {
 
     fn marked(state: &DaemonState, id: &str) -> bool {
         lock_recover(&state.deleted_session_ids, "deleted_session_ids").contains(id)
+    }
+
+    /// Sub-agents of one reply are started by one task. When a write that waited for the store kept the marks
+    /// locked, that task stood still at the next start while it was itself next in line for the store.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_write_that_waits_for_the_store_does_not_hold_up_the_next_session() {
+        let storage =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        let state = crate::scratch_state::scratch_daemon()
+            .with_storage(crate::api::SharedStorage::new(storage));
+        let workspace = tempfile::tempdir().unwrap();
+        let store = state.storage.clone().expect("storage");
+        let held = store.lock().await;
+        let live = state.create_session_with_options(
+            "first",
+            None,
+            workspace.path().to_str().unwrap(),
+            "t",
+            None,
+            SessionRuntimeOptions::default(),
+        );
+        crate::api_sessions::messages::publish_turn_finished(
+            &live.conduit,
+            "first",
+            "turn",
+            "completed",
+        );
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            assert!(state.deleted_session_ids.try_lock().is_ok());
+        }
+        drop(held);
     }
 
     #[tokio::test(flavor = "multi_thread")]

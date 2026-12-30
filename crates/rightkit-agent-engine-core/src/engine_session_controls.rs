@@ -75,6 +75,10 @@ pub(crate) fn compaction_lineage_fields(
     ])
 }
 
+/// How long a compaction waits for an early summary that is still being written
+/// (`prefire_once`).
+const EARLY_SUMMARY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 type PrefireTask = (String, tokio::task::JoinHandle<()>);
 fn prefire_tasks() -> &'static std::sync::Mutex<HashMap<String, PrefireTask>> {
     static TASKS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, PrefireTask>>> =
@@ -91,7 +95,7 @@ fn envelope_ledger() -> &'static std::sync::Mutex<HashMap<String, EnvelopeLedger
 /// Free every piece of per-session compaction state a long-running daemon
 /// would otherwise hold forever.
 ///
-/// Three process-wide, session-keyed registries back compaction: the
+/// Several process-wide, session-keyed registries back a session: the
 /// coordinator (`compaction_coordinator`, holding an `Arc<Compactor>` so
 /// breaker and prefire state survive across attempts), the CR-18 envelope
 /// meter above, and the CR-18 pending-retry ledger in `compactor_retry`.
@@ -106,11 +110,15 @@ fn envelope_ledger() -> &'static std::sync::Mutex<HashMap<String, EnvelopeLedger
 /// of the `SessionEngine` method wrapping this were inside the engine crate's
 /// own tests, so in production these registries only ever grew — including
 /// for sessions the user had explicitly deleted.
+///
+/// The host calls it when a session leaves memory for any reason: deleted, killed, archived, or
+/// put to sleep by the idle sweep, and only once its engine has ended. A session that is only put
+/// to sleep must hold no credential, open tunnel or unread inbox message, because those go too;
+/// the rest is built again by a resume.
 pub fn retire_session_compaction_state(session_id: &str) {
     rightkit_agent_coding_tools::context::retire_cloudflare_credential(session_id);
     rightkit_agent_coding_tools::context::retire_flyio_credential(session_id);
     rightkit_agent_coding_tools::async_inbox::retire_session(session_id);
-    crate::engine::tool_dispatch::retire_session_async_state(session_id);
     // A tunnel stop that fails leaves a public exposure possibly live (#376): record it at error
     // level with the leaked resources instead of discarding the failures.
     let leaked_exposures = rightkit_agent_coding_tools::tunnel::retire_tunnel_session(session_id);
@@ -121,6 +129,8 @@ pub fn retire_session_compaction_state(session_id: &str) {
             "session ended with tunnel exposures that could not be stopped; they may still be live"
         );
     }
+    crate::compaction_coordinator::retire_pinned_session(session_id);
+    crate::engine::tool_dispatch::retire_session_async_state(session_id);
     crate::compaction_coordinator::retire_session(session_id);
     if let Some((_, task)) = prefire_tasks()
         .lock()
@@ -134,6 +144,8 @@ pub fn retire_session_compaction_state(session_id: &str) {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(session_id);
     crate::compactor::clear_pending_retry(session_id);
+    crate::engine::forget_pending_estimate(session_id);
+    rightkit_agent_telemetry::retire_remaining_context_ceiling(session_id);
 }
 
 /// Typed meaning of a message arriving while a turn is active. The daemon's
@@ -418,8 +430,10 @@ impl SessionEngine {
         self.compaction_lineage = lineage;
     }
 
-    /// FM-178: reconstruct the full visible history this session has compacted
-    /// away, independently of the currently compacted context.
+    /// FM-178: reconstruct the visible history this session has compacted
+    /// away, independently of the currently compacted context: all of it while it is small, then
+    /// the newest passes (`LINEAGE_TEXT_BYTES`). Older text is in the session's compaction
+    /// archives and stored lineage rows.
     pub fn materialize_compaction_lineage(
         &self,
     ) -> Vec<rightkit_agent_engine_protocol::TranscriptMessage> {
@@ -738,6 +752,12 @@ impl SessionEngine {
         self.hook_bus = Some(bus);
     }
 
+    /// The output allowance the user configured (`model.max-tokens`; 0 is unset). Each request
+    /// asks for it, and a reply cut off at it is asked again for more.
+    pub fn set_configured_output_cap(&mut self, max_tokens: u32) {
+        self.configured_output_cap = (max_tokens > 0).then_some(max_tokens);
+    }
+
     /// Attach an optional per-tool guardian LLM reviewer (FEATURE-MATRIX
     /// §#87). Unset by default — leaving this uncalled keeps the guardian
     /// path a total no-op. See `guardian.rs` for the trait contract.
@@ -787,7 +807,14 @@ impl SessionEngine {
             .run_event_hooks(event, &session_id, None, None, extra_envs)
             .await;
         for context in &report.additional_context {
-            self.push_hook_context(event, context);
+            if event == "SessionStart" && crate::harness_options::stable_prefix() {
+                // Taken at the first provider boundary, after the user's message, so what a hook
+                // says about this session is not part of the system block.
+                self.pending_hook_notes
+                    .push((event.to_string(), context.clone()));
+            } else {
+                self.push_hook_context(event, context);
+            }
         }
         for error in &report.errors {
             // A host that sets `hook_errors_as_tracing` gets a `tracing` event on the
@@ -1176,7 +1203,7 @@ impl SessionEngine {
         // text-only envelope count. This is the single production dispatch
         // point for the retained four-tier policy (was test-only before).
         let envelope = self.observe_post_call_envelope();
-        let inline_images = crate::image_eviction::inline_image_count(self.transcript.messages());
+        let inline_images = self.transcript.inline_images();
         // `pressure` is the figure the tier is decided on; `projected_images` is the image count
         // `ensure_context_fits` still adds on top of it; `prefire_pressure` and `prefire_images`
         // are the same two figures for the prefire gate.
@@ -1185,11 +1212,7 @@ impl SessionEngine {
                 // Audit C8: count each image exactly once. The provider envelope already includes
                 // the images it saw; the local estimate tokenizes text with base64 payloads
                 // blanked and adds IMAGE_TOKEN_COST per image.
-                let text_estimate = u64::from(crate::compactor::estimate_transcript_tokens(
-                    &crate::image_eviction::without_inline_image_payloads(
-                        self.transcript.messages(),
-                    ),
-                ));
+                let text_estimate = u64::from(self.transcript.estimated_tokens_without_images());
                 let image_estimate =
                     inline_images.saturating_mul(crate::compaction_policy::IMAGE_TOKEN_COST);
                 let pressure = std::cmp::max(
@@ -1198,9 +1221,7 @@ impl SessionEngine {
                 );
                 (pressure, 0, pressure, 0)
             } else {
-                let estimate = u64::from(crate::compactor::estimate_transcript_tokens(
-                    self.transcript.messages(),
-                ));
+                let estimate = u64::from(self.transcript.estimated_tokens());
                 let context_tokens = envelope.context_tokens().max(estimate);
                 // Audit C8: the provider-reported envelope already counts the images it saw, and
                 // the transcript estimate is text-only. Project image cost only on top of the
@@ -1232,6 +1253,16 @@ impl SessionEngine {
             crate::compaction_policy::DEFAULT_PREFIRE_LEAD_PERCENT,
             crate::compaction_policy::DEFAULT_CRITICAL_LEAD_PERCENT,
         );
+        if matches!(
+            action,
+            crate::compaction_policy::CompactionAction::None
+                | crate::compaction_policy::CompactionAction::Prefire
+        ) && crate::harness_options::priced_compact()
+            && self.priced_compaction_due()
+        {
+            self.compacting_for_price = true;
+            return true;
+        }
         match action {
             // Below the prefire window: nothing to do.
             crate::compaction_policy::CompactionAction::None => false,
@@ -1255,6 +1286,80 @@ impl SessionEngine {
                 true
             }
         }
+    }
+
+    /// The history as the next request sends it. With `late_clear`, no old tool output is cleared
+    /// before the first compaction, unless the model's prices rise for a long prompt.
+    pub(crate) fn wire_view(&self, canonical: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
+        if crate::harness_options::late_clear()
+            && crate::harness_options::priced_compact()
+            && (crate::harness_options::never_clear()
+                || crate::priced_compaction::clearing_only_costs(&self.usage.current_prices()))
+            && !canonical
+                .iter()
+                .any(|message| matches!(message, TranscriptMessage::Compact { .. }))
+        {
+            return canonical.to_vec();
+        }
+        self.wire_projection.project_measured(
+            canonical,
+            self.compaction_policy.context_window_tokens,
+            self.transcript.json_array_len_of(canonical),
+        )
+    }
+
+    /// `priced_compact`: whether compacting now is cheaper than carrying the history. An
+    /// attempt that does not compact is not repeated until the history has grown by a quarter.
+    fn priced_compaction_due(&mut self) -> bool {
+        let policy =
+            crate::priced_compaction::PricedPolicy::for_prices(&self.usage.current_prices());
+        // What can be folded is at most the whole transcript, so a transcript under either limit
+        // needs no measuring.
+        let whole = u64::from(self.transcript.estimated_tokens());
+        if whole < policy.min_evict.max(self.priced_retry_floor) {
+            return false;
+        }
+        let canonical = self.transcript.messages();
+        let wire = self.wire_view(canonical);
+        let sizes = crate::priced_compaction::measure(
+            canonical,
+            &wire,
+            self.compaction_policy.summary_max_output_tokens,
+        );
+        let verdict = crate::priced_compaction::evaluate(
+            &policy,
+            &sizes,
+            self.usage.context_tokens,
+            self.replies_seen,
+        );
+        if !verdict.pays || sizes.evictable < self.priced_retry_floor {
+            return false;
+        }
+        self.priced_retry_floor = sizes.evictable.saturating_add(sizes.evictable / 4);
+        let number = |name: &str, value: String| (name.to_string(), value);
+        let fields = std::collections::HashMap::from([
+            number("evictableTokens", sizes.evictable.to_string()),
+            number("keptTokens", sizes.kept.to_string()),
+            number("expectedSummaryTokens", sizes.summary.to_string()),
+            number("summarizerInputTokens", sizes.summarizer_input.to_string()),
+            number("remainingRequests", verdict.remaining_requests.to_string()),
+            number("saving", format!("{:.0}", verdict.saving)),
+            number("cost", format!("{:.0}", verdict.cost)),
+        ]);
+        self.emit(|seq| ProtocolEvent::OrchestrationObservationRecorded {
+            session_id: self.session_id.clone(),
+            seq,
+            created_at: now_iso(),
+            observation: rightkit_agent_engine_protocol::OrchestrationObservation {
+                id: format!("priced-compaction-{}", self.replies_seen),
+                kind: "compaction_priced_trigger".to_string(),
+                subject: self.session_id.to_string(),
+                summary: "carrying the history costs more than compacting it; compacting before the next provider call".to_string(),
+                fields,
+                created_at: now_iso(),
+            },
+        });
+        true
     }
 
     /// FM-065: emit an orchestration observation recording that the session
@@ -1336,6 +1441,10 @@ impl SessionEngine {
                 built
             }
         });
+        if crate::harness_options::prefire_once() {
+            self.spawn_early_summary(compactor);
+            return;
+        }
         let current_fingerprint =
             crate::compactor::prefire_fingerprint(&self.transcript, compactor.keep_recent);
         if compactor.prefired_fingerprint().as_deref() == Some(current_fingerprint.as_str()) {
@@ -1376,6 +1485,38 @@ impl SessionEngine {
             .insert(session_id, (current_fingerprint, task));
     }
 
+    /// `prefire_once`: start the one early summary of this compaction cycle, unless it is
+    /// there, under way, or was tried and failed. Only a rewind behind it starts another.
+    fn spawn_early_summary(&self, compactor: Arc<crate::compactor::Compactor>) {
+        let kept = compactor.keeps_early();
+        if compactor.has_early(&self.transcript) {
+            return;
+        }
+        // One that was kept and no longer fits was made before a rewind.
+        let rewound = kept;
+        let mut tasks = prefire_tasks().lock().unwrap_or_else(|p| p.into_inner());
+        let history = self.transcript.len();
+        if let Some((started_at, _)) = tasks.get(&self.session_id) {
+            // The entry goes when the compaction starts. A history shorter than the one it
+            // was started for was rewound.
+            if !rewound && started_at.parse::<usize>().is_ok_and(|len| history >= len) {
+                return;
+            }
+        }
+        let summarizer = self.summarizer.clone();
+        let snapshot = self.transcript.messages().to_vec();
+        let task = tokio::spawn(async move {
+            let mut transcript = Transcript::new();
+            transcript.replace(snapshot);
+            if let Err(error) = compactor.prepare_early(&transcript, summarizer).await {
+                tracing::debug!(%error, "the early compaction summary failed");
+            }
+        });
+        if let Some((_, old)) = tasks.insert(self.session_id.clone(), (history.to_string(), task)) {
+            old.abort();
+        }
+    }
+
     pub(super) async fn compact_context(&mut self) -> Result<CompactionOutcome, EngineError> {
         self.compact_context_with_kind(
             crate::compactor::CompactionCommandKindV1::Automatic,
@@ -1393,9 +1534,23 @@ impl SessionEngine {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&self.session_id);
-        if let Some((_, task)) = pending_prefire {
-            task.abort();
-            if let Err(error) = task.await {
+        if let Some((_, mut task)) = pending_prefire {
+            // An early summary under way is nearly all of the work this compaction needs.
+            let ended = if crate::harness_options::prefire_once() {
+                tokio::time::timeout(EARLY_SUMMARY_WAIT, &mut task)
+                    .await
+                    .ok()
+            } else {
+                None
+            };
+            let ended = match ended {
+                Some(ended) => ended,
+                None => {
+                    task.abort();
+                    task.await
+                }
+            };
+            if let Err(error) = ended {
                 if error.is_panic() {
                     tracing::error!(%error, "the compaction prefire task panicked");
                 }
@@ -1423,12 +1578,7 @@ impl SessionEngine {
             .transcript
             .messages()
             .iter()
-            .filter(|message| {
-                serde_json::to_value(message)
-                    .ok()
-                    .and_then(|value| value.get("pinned").and_then(|value| value.as_bool()))
-                    .unwrap_or(false)
-            })
+            .filter(|message| crate::compactor::is_pinned(message))
             .cloned()
             .collect::<Vec<_>>();
         let pinned_digest = crate::compaction_archive::transcript_digest(&pinned_messages);
@@ -1511,6 +1661,13 @@ impl SessionEngine {
                 built
             }
         });
+        // A person asked for this one, maybe with instructions the early summary never saw.
+        if matches!(
+            command_kind,
+            crate::compactor::CompactionCommandKindV1::Manual
+        ) {
+            compactor.forget_early();
+        }
         // A tripped breaker halts automatic attempts; manual and overflow still run.
         if matches!(
             command_kind,
@@ -1568,15 +1725,32 @@ impl SessionEngine {
         // A binding/accounting/policy transition can authorize a retry with
         // unchanged transcript; the legacy transcript-only retry helper would
         // incorrectly refuse that already-admitted attempt.
-        let mut attempt = compactor
-            .prepare_authoritative_with_trigger(
-                &self.transcript,
-                summarizer.clone(),
-                &self.session_id,
-                &self.workspace_root,
-                escalation_target,
-            )
-            .await;
+        let for_price = std::mem::take(&mut self.compacting_for_price)
+            && matches!(
+                command_kind,
+                crate::compactor::CompactionCommandKindV1::Automatic
+            );
+        let mut attempt = if for_price {
+            compactor
+                .prepare_authoritative_for_price(
+                    &self.transcript,
+                    summarizer.clone(),
+                    &self.session_id,
+                    &self.workspace_root,
+                    escalation_target,
+                )
+                .await
+        } else {
+            compactor
+                .prepare_authoritative_with_trigger(
+                    &self.transcript,
+                    summarizer.clone(),
+                    &self.session_id,
+                    &self.workspace_root,
+                    escalation_target,
+                )
+                .await
+        };
         // A short history dominated by large tool output sits inside the
         // recent-message guard, so nothing is foldable. When pressure demanded
         // the compaction (automatic trigger or provider overflow), retry
@@ -1599,10 +1773,22 @@ impl SessionEngine {
                 )
                 .await;
         }
-        let compaction_usage = summarizer.take_usage();
-        let tokens_before = u64::from(crate::compactor::estimate_transcript_tokens(
-            self.transcript.messages(),
-        ));
+        let compaction_usage = match (compactor.take_early_usage(), summarizer.take_usage()) {
+            (Some(early), Some(last)) => Some(crate::compactor::CompactionUsage {
+                prompt_tokens: early.prompt_tokens.saturating_add(last.prompt_tokens),
+                completion_tokens: early
+                    .completion_tokens
+                    .saturating_add(last.completion_tokens),
+                cache_read_tokens: early
+                    .cache_read_tokens
+                    .saturating_add(last.cache_read_tokens),
+                cache_creation_tokens: early
+                    .cache_creation_tokens
+                    .saturating_add(last.cache_creation_tokens),
+            }),
+            (early, last) => early.or(last),
+        };
+        let tokens_before = u64::from(self.transcript.estimated_tokens());
         if let Some(usage) = compaction_usage {
             self.usage.record(
                 usage.prompt_tokens,
@@ -1724,29 +1910,19 @@ impl SessionEngine {
         // the two independent commits could leave a durable archive with no
         // lineage. One call, one transaction, all-or-nothing.
         let removed_prefix = result.removed_messages.clone();
-        let start_ordinal = self
-            .compaction_lineage
-            .segments
-            .iter()
-            .map(|segment| segment.canonical_range.len() as u64)
-            .sum::<u64>()
-            // `CompactionHistoryPosition` uses 1-based exclusive ordinals:
-            // its cutoff validator reserves zero for source metadata. Keep
-            // live appends aligned with the Codex lineage contract.
-            .saturating_add(1);
+        let start_ordinal = self.compaction_lineage.next_ordinal();
         let byte_length = serde_json::to_vec(&removed_prefix)
             .map(|encoded| encoded.len() as u64)
             .unwrap_or(0);
-        let mut lineage_after_this_pass = self.compaction_lineage.clone();
-        lineage_after_this_pass.segments.push(
-            crate::compaction_archive::CompactionLineageSegment {
+        let lineage_of_this_pass = crate::compaction_archive::CompactionRolloutLineage {
+            segments: vec![crate::compaction_archive::CompactionLineageSegment {
                 session_id: self.session_id.clone(),
                 canonical_range: removed_prefix,
                 start_ordinal,
                 end: None,
                 byte_length,
-            },
-        );
+            }],
+        };
 
         let failure_session = self.session_id.clone();
         let failure_generation = crate::compactor::SurfaceGeneration::observe(&self.transcript);
@@ -1792,9 +1968,9 @@ impl SessionEngine {
                 .archive(crate::compaction_archive::CompactionArchiveInput {
                     session_id: self.session_id.clone(),
                     created_at: now_iso(),
-                    messages: pre_compaction_messages.clone(),
+                    messages: pre_compaction_messages,
                     projection: Some(projection),
-                    lineage: Some(lineage_after_this_pass.clone()),
+                    lineage: Some(lineage_of_this_pass.clone()),
                     snapshot: Some(snapshot.clone()),
                     federation_decision,
                     federation_request_started_at,
@@ -1832,7 +2008,11 @@ impl SessionEngine {
             self.conduit
                 .advance_committed_high_water(receipt.durable_high_water);
         }
-        self.compaction_lineage = lineage_after_this_pass;
+        self.compaction_lineage
+            .segments
+            .extend(lineage_of_this_pass.segments);
+        self.compaction_lineage
+            .shed_text(crate::compaction_archive::LINEAGE_TEXT_BYTES);
         let summary = result.summary.clone();
         let dropped_count = result.dropped_count;
         let retained_turns = u32::try_from(result.retained_turns).unwrap_or(u32::MAX);
@@ -1855,9 +2035,15 @@ impl SessionEngine {
             .unwrap_or_else(|| self.compaction_epoch.saturating_add(1));
         let predecessor_epoch = self.compaction_epoch;
         self.compaction_epoch = epoch;
-        let tokens_after = u64::from(crate::compactor::estimate_transcript_tokens(
-            self.transcript.messages(),
-        ));
+        self.priced_retry_floor = 0;
+        self.file_service
+            .keep_shown_lines(self.transcript.messages().iter().filter_map(
+                |message| match message {
+                    TranscriptMessage::Tool { summary, .. } => Some(summary.as_str()),
+                    _ => None,
+                },
+            ));
+        let tokens_after = u64::from(self.transcript.estimated_tokens());
         let tier = compaction_tier_label(command_kind);
         tracing::info!(
             session_id = %self.session_id,
@@ -1912,9 +2098,7 @@ impl SessionEngine {
     pub(super) fn apply_plan_context_reset(&mut self, plan: &str) {
         // Read before the earlier messages (and the summaries naming owned tasks) are dropped.
         let owned_tasks = self.session_owned_tasks();
-        let tokens_before = u64::from(crate::compactor::estimate_transcript_tokens(
-            self.transcript.messages(),
-        ));
+        let tokens_before = u64::from(self.transcript.estimated_tokens());
         let before_len = self.transcript.messages().len();
         let summary = format!(
             "The operator approved the plan below and cleared the earlier conversation. \
@@ -1950,9 +2134,7 @@ impl SessionEngine {
         let dropped = before_len.saturating_sub(after_len);
         self.read_cache.clear();
         self.compaction_epoch = epoch;
-        let tokens_after = u64::from(crate::compactor::estimate_transcript_tokens(
-            self.transcript.messages(),
-        ));
+        let tokens_after = u64::from(self.transcript.estimated_tokens());
         let sid = self.session_id.clone();
         self.emit(|seq| ProtocolEvent::SessionCompacted {
             session_id: sid,
@@ -2128,6 +2310,45 @@ impl SessionEngine {
         self.transcript.push_system(prompt);
     }
 
+    /// `rules`: give the engine the host's rendering of the user's active standing rules. It
+    /// is asked before every request, with whether the history has been compacted, and its answer is
+    /// placed right after the system block of that request only: it is never part of the transcript,
+    /// so no summary can absorb or change it.
+    pub fn set_standing_rules(
+        &mut self,
+        render: Arc<dyn Fn(bool) -> Option<String> + Send + Sync>,
+    ) {
+        self.standing_rules = Some(render);
+    }
+
+    /// `stable_prefix`: what the model must know about this session but another task in the same
+    /// workspace would not share (date, folder, files present). Placed after the system block of every
+    /// request, so the block itself is the same for both and a compaction cannot fold this away.
+    pub fn set_session_context(&mut self, context: String) {
+        self.session_context = Some(context);
+    }
+
+    /// Place the session context and then the standing rules into a request.
+    pub(super) fn insert_session_overlays(
+        &self,
+        messages: &mut Vec<rightkit_agent_engine_protocol::TranscriptMessage>,
+    ) {
+        if let Some(context) = &self.session_context {
+            super::engine_helpers::place_after_system_block(
+                messages,
+                "session-context",
+                context.clone(),
+            );
+        }
+        if let Some(rules) = self
+            .standing_rules
+            .as_ref()
+            .and_then(|render| render(self.compaction_epoch > 0))
+        {
+            super::engine_helpers::place_after_system_block(messages, "standing-rules", rules);
+        }
+    }
+
     pub(super) fn add_triggered_skill_hint(
         &mut self,
         event: &str,
@@ -2178,9 +2399,56 @@ impl SessionEngine {
                 }
             }
         }
-        let mut all = self.transcript.messages().to_vec();
-        all.extend(messages);
-        self.transcript.replace(all);
+        self.replies_seen += messages
+            .iter()
+            .filter(|message| {
+                matches!(
+                    message,
+                    rightkit_agent_engine_protocol::TranscriptMessage::Assistant { .. }
+                )
+            })
+            .count() as u64;
+        self.transcript.extend_messages(messages);
+    }
+
+    /// Take the running turn out of the history, in this process and (by the mark a rewind
+    /// leaves in the log) in one that continues the session. `false` when there is no message
+    /// of the person's to take it back to.
+    pub(super) fn withdraw_refused_turn(&mut self, session_id: &str) -> bool {
+        let Some((position, created_at)) = self
+            .transcript
+            .messages()
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(position, message)| match message {
+                rightkit_agent_engine_protocol::TranscriptMessage::User {
+                    id,
+                    created_at,
+                    pinned: false,
+                    ..
+                } if !id.starts_with("nudge") => Some((position, created_at.clone())),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        // The nudges after it go too: each removal takes the last user message.
+        while self.transcript.messages().len() > position {
+            if self.transcript.trim_before_last_user().is_none() {
+                break;
+            }
+        }
+        self.forget_rewound_context();
+        self.emit(|seq| ProtocolEvent::HumanSteeringInjected {
+            session_id: session_id.to_string(),
+            seq,
+            created_at: rightkit_agent_engine_protocol::now_iso(),
+            injected_by: "rewind".to_string(),
+            content_preview: "left out: the provider refused this turn".to_string(),
+            text: Some(serde_json::json!({"rewind": {"messageCreatedAt": created_at}}).to_string()),
+        });
+        true
     }
 
     /// Remove the last user message and everything after it from the transcript.
@@ -2230,11 +2498,10 @@ impl SessionEngine {
     fn forget_rewound_context(&mut self) {
         self.read_cache.clear();
         // An inline image costs its image tokens, not its base64 read as text.
-        let messages = self.transcript.messages();
-        let text = crate::compactor::estimate_transcript_tokens(
-            &crate::image_eviction::without_inline_image_payloads(messages),
-        );
-        let images = crate::image_eviction::inline_image_count(messages)
+        let text = self.transcript.estimated_tokens_without_images();
+        let images = self
+            .transcript
+            .inline_images()
             .saturating_mul(crate::compaction_policy::IMAGE_TOKEN_COST);
         let tokens = u64::from(text).saturating_add(images);
         self.usage.context_tokens = tokens;

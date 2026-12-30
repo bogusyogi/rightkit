@@ -261,7 +261,12 @@ mod isolation_refusal_tests {
         };
         let (plain, repo) = (trusted(&plain), trusted(&repo));
         let switch = |live: &Arc<LiveSession>| {
-            crate::api_permissions::apply_live_permission_mode(&state, live, PermissionMode::Bypass)
+            crate::api_permissions::apply_live_permission_mode(
+                &state,
+                live,
+                PermissionMode::Bypass,
+                false,
+            )
         };
 
         let in_folder = state.create_session("switch-in-repo", None, &repo, "in repo", None);
@@ -284,6 +289,14 @@ mod isolation_refusal_tests {
 
 /// Serialises the check-then-insert window of session creation (CR3).
 pub(in super::super) static SESSION_CREATE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Run `act` while no session can be constructed, so what it finds not live stays so until it is done.
+pub(crate) fn while_no_session_is_created<T>(act: impl FnOnce() -> T) -> T {
+    let _paused = SESSION_CREATE_GATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    act()
+}
 
 #[cfg(test)]
 mod abac_load_tests {
@@ -454,6 +467,47 @@ mod abac_load_tests {
         )
         .is_none());
     }
+}
+
+/// The tool servers the user set up, as a session's engine reaches them. Both engines of a session
+/// (the one that asks the model, and the one behind a wrapped CLI) are given this.
+pub(crate) async fn load_session_mcp(
+    workspace: &str,
+    none: bool,
+    safe_mode: bool,
+    mcp_config: Option<&str>,
+    workspace_trust: rightkit_agent_policy::WorkspaceTrust,
+    pool: &Arc<rightkit_mcp::agent_mcp::McpTransportPool>,
+) -> rightkit_mcp::agent_mcp::McpManager {
+    if none {
+        return rightkit_mcp::agent_mcp::McpManager::new();
+    }
+    // Canonical pooling (master-change 3.4): sessions in this workspace that configure the same
+    // server share one transport.
+    let launcher = crate::main_runtime::governed_mcp_process_launcher()
+        .expect("MCP process authority must be installed by host composition");
+    let launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
+        workspace_root: workspace.to_string(),
+        sandbox_profile: safe_mode.then(|| "mcp".to_string()),
+        sandbox_required: safe_mode,
+        network_required: false,
+    };
+    // A203: project-scoped MCP declarations (`.mcp.json`, `<state folder>/mcp.json`) load only for
+    // a workspace this session resolved as explicitly Trusted; every other posture is fail-closed.
+    let project_trust = if workspace_trust == rightkit_agent_policy::WorkspaceTrust::Trusted {
+        rightkit_mcp::agent_mcp::ProjectTrust::Trusted
+    } else {
+        rightkit_mcp::agent_mcp::ProjectTrust::Untrusted
+    };
+    rightkit_mcp::agent_mcp::load_for_session(
+        Some(std::path::Path::new(workspace)),
+        mcp_config.map(std::path::Path::new),
+        pool,
+        launcher,
+        launch_context,
+        project_trust,
+    )
+    .await
 }
 
 /// The tool lists this session's registry is built from: the inherited ceiling (`allowed_tools`,

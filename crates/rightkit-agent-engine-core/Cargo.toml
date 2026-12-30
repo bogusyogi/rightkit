@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-engine-core"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents"
@@ -15,9 +15,8 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-agent-compaction = { version = "0.1.0", path = "../rightkit-agent-compaction" }
-rightkit-agent-turn-recovery = { version = "0.1.0", path = "../rightkit-agent-turn-recovery", default-features = false }
+rightkit-agent-turn-recovery = { version = "0.2.0", path = "../rightkit-agent-turn-recovery", default-features = false }
 rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-engine-protocol"}
-rightkit-fs = {version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs"}
 rightkit-agent-policy = {version = "0.2.6", path = "../rightkit-agent-policy"}
 rightkit-agent-engine-history = {version = "0.1.1", path = "../rightkit-agent-engine-history"}
 rightkit-mcp = {version = "0.11.0", features = ["advanced-http", "agent_mcp"], path = "../rightkit-mcp"}

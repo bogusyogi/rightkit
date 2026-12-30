@@ -368,6 +368,7 @@ impl DaemonState {
                 check_subagent_tier(&state, parent, &role, &sub_id, &task_text, &options)?;
                 check_spawnable_roles(parent, &role)?;
             }
+            check_role_toolset(&pre_workspace_config, &role)?;
             let mut budget_slot = admit_subagent_budget(
                 &state,
                 parent_session
@@ -1960,4 +1961,33 @@ pub(super) async fn workspace_has_head_commit(workspace: &str) -> bool {
     )
     .await
     .is_ok_and(|output| output.success)
+}
+
+#[cfg(test)]
+mod role_toolset_tests {
+    use super::*;
+
+    #[test]
+    fn a_role_with_a_toolset_that_is_no_profile_is_not_spawned() {
+        let mut config = rightkit_agent_config::HostConfig::default();
+        let reader = config
+            .orchestration
+            .agents
+            .entry("reader".into())
+            .or_default();
+        reader.toolset = "zzz".into();
+        let refused = check_role_toolset(&config, "reader").expect_err("refused");
+        assert!(
+            refused.contains("'zzz'") && refused.contains("verifier"),
+            "{refused}"
+        );
+        config
+            .orchestration
+            .agents
+            .get_mut("reader")
+            .expect("reader")
+            .toolset = "verifier".into();
+        assert!(check_role_toolset(&config, "reader").is_ok());
+        assert!(check_role_toolset(&config, "coder").is_ok());
+    }
 }

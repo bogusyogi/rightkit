@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-driver-host"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Lower layer of rightkit-agents: agent event model, Claude Code and Codex protocol clients, CLI discovery and the driver host core. Use it through rightkit-agents."

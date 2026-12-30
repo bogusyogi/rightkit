@@ -203,6 +203,8 @@ mod resume_state_tests {
             SessionSeed {
                 seed: Some(Vec::new()),
                 engine_seed: Some(Vec::new()),
+                stored_task_graph: Vec::new(),
+                stored_accepted_todos: None,
                 high_water: 0,
                 compaction_epoch: 0,
             },
@@ -388,6 +390,7 @@ mod resume_state_tests {
             &state,
             &live,
             rightkit_agent_policy::PermissionMode::Bypass,
+            false,
         );
         assert!(again.is_err_and(|message| message.contains("is a link")));
         let mode = *live.permission_mode_tx.as_ref().expect("mode").borrow();

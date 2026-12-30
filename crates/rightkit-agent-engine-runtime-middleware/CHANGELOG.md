@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9
+
+- The store is bounded by bytes as well as by rows, and spans and observations are appended to a journal that is folded into the snapshot when it grows. The snapshot is no longer rewritten for every record.
+- Kept from 0.1.8: records held back by the write limit are saved on drop, and a store that cannot be read is kept as `<name>.damaged`.
+- Carried from CodeRight's harness comparison.
+
 ## 0.1.8
 
 - Include `tests/fixtures/execution-observations.jsonl` in the published package archive so packaged library unit tests compile cleanly.
@@ -7,13 +13,13 @@
 ## 0.1.7
 
 - The number before this one is on crates.io with other code: everything since that publication is in this version.
-- Fixed, not compiled: a store that cannot be read or parsed is kept as `<name>.damaged` instead of being overwritten.
-- A span or observation recorded inside the one-second write limit is now saved when the runtime middleware registry is dropped. Not compiled.
-- Runtime middleware store eviction now drops the first-recorded entries and no longer sorts the store on each write when the journal is off. Not compiled.
+- Fixed: a store that cannot be read or parsed is kept as `<name>.damaged` instead of being overwritten.
+- A span or observation recorded inside the one-second write limit is now saved when the runtime middleware registry is dropped.
+- Runtime middleware store eviction now drops the first-recorded entries and no longer sorts the store on each write when the journal is off.
 
 ## 0.1.6
 
-- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`).
 
 ## 0.1.5
 

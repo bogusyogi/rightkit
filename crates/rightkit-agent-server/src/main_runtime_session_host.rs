@@ -208,6 +208,7 @@ pub(in super::super) fn classify_cli_host_route_with_service_selection(
         | Command::Plugin { .. }
         | Command::Permission { .. }
         | Command::Provider { .. }
+        | Command::Model { .. }
         | Command::LocalModel { .. }
         | Command::Hooks { .. }
         | Command::Toolset { .. }
@@ -626,6 +627,10 @@ impl InlineHost {
             }
             return Ok(());
         }
+        // A stored session that was refused must not be reported as an id somebody else has.
+        if let Some(refusal) = crate::resume_refusal::take(session_id) {
+            return Err(refusal.message(session_id));
+        }
 
         // One canonical mapping from CLI RunArgs -> session admission payload
         // is shared with ServiceHost. Do not let host selection change policy,
@@ -639,7 +644,7 @@ impl InlineHost {
         )
         .await
         .map(|_| ())
-        .map_err(|status| format!("create inline session {session_id}: HTTP {status} (409: the id is taken; if it is a stored session that could not be resumed, the log says why)"))
+        .map_err(|status| format!("create inline session {session_id}: HTTP {status} (409: the id is in use, or a stored session with it could not be resumed; the log says why)"))
     }
 
     /// Submit with an idempotency nonce: the same nonce replays the first
@@ -840,13 +845,25 @@ impl InlineMcpProjection {
         session_id: &str,
         mode: rightkit_agent_policy::PermissionMode,
         control: &RunCancellation,
+        helpers_budget_usd: Option<f64>,
     ) -> Result<(Self, InlineEventStream), String> {
         let host = InlineHost::shared().await?;
-        if host.state.get_session(session_id).is_none() {
+        // A chat that goes on has its session stored already.
+        let known = host.state.get_session(session_id).is_some()
+            || host
+                .state
+                .resume_session_with_ws(session_id, Some(&workspace.to_string_lossy()))
+                .await
+                .is_some();
+        if !known {
             let request = serde_json::from_value(serde_json::json!({
                 "id": session_id, "title": "Vendor tools",
                 "workspaceRoot": workspace.to_string_lossy(),
-                "safeMode": false, "permissionMode": mode, "mcpChannel": "cli"
+                "safeMode": false, "permissionMode": mode, "mcpChannel": "cli",
+                // The limit of everything this session's helpers spend.
+                "budgetCeilingUsd": helpers_budget_usd,
+                // Trusted for this run, the tools work in the folder the CLI was started in.
+                "trustWorkspace": RUN_TRUSTED_WORKSPACE.get().is_some(),
             }))
             .map_err(|error| format!("build vendor session: {error}"))?;
             let _ = crate::api_sessions::lifecycle::create_session_handler(
@@ -860,7 +877,12 @@ impl InlineMcpProjection {
             .state
             .get_session(session_id)
             .ok_or("vendor session unavailable")?;
-        crate::api_permissions::apply_live_permission_mode(&host.state, &live, mode)?;
+        crate::api_permissions::apply_live_permission_mode(
+            &host.state,
+            &live,
+            mode,
+            RUN_TRUSTED_WORKSPACE.get().is_some(),
+        )?;
         let stream = host
             .open_event_stream(session_id, live.conduit.current_high_water(), false)
             .await?;
@@ -972,8 +994,9 @@ impl InlineMcpProjection {
             self.session_id,
             rightkit_agent_engine_protocol::uuid_v7()
         );
+        let tool = crate::mcp_server::session_tool_for(name);
         let result = self
-            .dispatch_call(call_id.clone(), name, input.clone(), true)
+            .dispatch_call(call_id.clone(), tool, input.clone(), true)
             .await?;
         if result.is_error {
             return Ok(serde_json::json!({"behavior": "deny", "message": result.content}));
@@ -1010,18 +1033,39 @@ impl InlineMcpProjection {
                     .all()
                     .iter()
                     .map(|tool| {
-                        serde_json::json!({
+                        let mut listed = serde_json::json!({
                             "name": tool.name(),
                             "description": tool.description(),
-                            "inputSchema": tool.input_schema(),
+                            // One schema without `"type": "object"` makes an older Claude Code drop
+                            // the whole list.
+                            "inputSchema": rightkit_llm::agent_providers::anthropic_client::normalized_input_schema(Some(&tool.input_schema())),
                             "annotations": { "readOnlyHint": tool.is_read_only() }
-                        })
+                        });
+                        // A client that loads tools on demand still starts with these.
+                        if rightkit_agent_coding_tools::registry::is_core_tool(tool.name()) {
+                            listed["_meta"] = serde_json::json!({"anthropic/alwaysLoad": true});
+                        }
+                        listed
                     })
                     .collect());
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         Err("inline MCP tool catalog is unavailable".to_string())
+    }
+
+    /// The roles the user gave their own model, with it: `(role, model)`, sorted.
+    pub(crate) fn workers(&self) -> Vec<(String, String)> {
+        let split_available =
+            crate::model_policy::split_entitled(|feature| self.state.has_license_feature(feature));
+        let Some(live) = self.state.get_session(&self.session_id) else {
+            return Vec::new();
+        };
+        let config = crate::daemon_state::load_workspace_config_granted(
+            std::path::Path::new(&live.workspace_root),
+            crate::daemon_state::session_config_granted(&self.session_id),
+        );
+        crate::model_policy::configured_workers(&config, split_available)
     }
 
     pub(crate) async fn call(
@@ -1051,11 +1095,70 @@ impl InlineMcpProjection {
                     )
                 })
         };
-        let result = self.dispatch_call(call_id, name, arguments, false).await?;
+        let result = if name == "delegate" && arguments.get("tasks").is_some() {
+            self.delegate_many(call_id, &arguments).await?
+        } else {
+            let name = crate::mcp_server::session_tool_for(name);
+            self.dispatch_call(call_id, name, arguments, false).await?
+        };
         Ok(serde_json::json!({
             "content": [{"type": "text", "text": result.content}],
             "isError": result.is_error
         }))
+    }
+
+    /// `delegate` with `tasks`: the session runs a CLI's tool calls one at a time, so blocking
+    /// helpers would queue. Each helper is started in the background, which holds it until one of
+    /// the session's concurrent slots is free, and one wait then collects every report.
+    async fn delegate_many(
+        &self,
+        call_id: String,
+        arguments: &serde_json::Value,
+    ) -> Result<rightkit_agent_coding_tools::ToolResult, String> {
+        const MOST_TASKS: usize = 30;
+        // Claude Code refuses a tool result over about 25,000 tokens.
+        const MOST_REPORT_BYTES: usize = 60_000;
+        let tasks = arguments["tasks"]
+            .as_array()
+            .filter(|tasks| !tasks.is_empty() && tasks.len() <= MOST_TASKS)
+            .ok_or_else(|| format!("delegate: `tasks` must hold 1 to {MOST_TASKS} texts"))?;
+        let mut started = Vec::new();
+        let mut refused = String::new();
+        for (index, task) in tasks.iter().enumerate() {
+            let spawn =
+                serde_json::json!({"role": arguments["role"], "task": task, "background": true});
+            let result = self
+                .dispatch_call(format!("{call_id}:{index}"), "spawn_subagent", spawn, false)
+                .await?;
+            match serde_json::from_str::<serde_json::Value>(result.content.trim())
+                .ok()
+                .and_then(|value| value["agentId"].as_str().map(str::to_string))
+            {
+                Some(id) => started.push(id),
+                None => {
+                    refused.push_str(&format!("\ntask {index} did not start: {}", result.content))
+                }
+            }
+        }
+        if started.is_empty() {
+            return Err(format!("delegate: no helper started.{refused}"));
+        }
+        let wait = serde_json::json!({"agentPaths": started});
+        let mut result = self
+            .dispatch_call(format!("{call_id}:wait"), "wait_for_subagents", wait, false)
+            .await?;
+        let mut end = MOST_REPORT_BYTES.min(result.content.len());
+        while !result.content.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end < result.content.len() {
+            result.content.truncate(end);
+            result
+                .content
+                .push_str("\n[reports cut here; ask for shorter ones]");
+        }
+        result.content.push_str(&refused);
+        Ok(result)
     }
 
     pub(in super::super) async fn dispatch_call(
@@ -1079,6 +1182,7 @@ impl InlineMcpProjection {
                 permission_only,
                 details: None,
                 call: ToolCall {
+                    extra_content: None,
                     id: call_id,
                     name: name.to_string(),
                     arguments_json: arguments.to_string(),
@@ -1322,7 +1426,9 @@ impl SessionExecutionHost {
             Self::Inline(host) => {
                 let AxumJson(rows) = crate::api_sessions::lifecycle::list_sessions(
                     AxumState(host.state.clone()),
-                    AxumQuery(crate::api_sessions::lifecycle::SessionListQuery::default()),
+                    AxumQuery(crate::api_sessions::lifecycle::SessionListQuery::one(
+                        session_id,
+                    )),
                 )
                 .await
                 .map_err(|status| format!("list inline sessions: HTTP {status}"))?;
@@ -1371,6 +1477,59 @@ impl SessionExecutionHost {
 
     /// The route PATCH alone: applies to a live session, or to the stored row
     /// so the next resume uses it.
+    /// `run` on a chat that is already there, with `--model`, `--provider` or `--effort`: switch
+    /// the chat to what was named. The chat used to keep what it had and say nothing. `row` is
+    /// the chat as it was before this run.
+    pub(crate) async fn apply_named_route(
+        &self,
+        args: &RunArgs,
+        session_id: &str,
+        row: &serde_json::Value,
+    ) -> Result<(), String> {
+        let named = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        let (mut model, mut provider, effort) = (
+            named(&args.model),
+            named(&args.provider),
+            named(&args.effort),
+        );
+        // `route::model` names both; the switch takes them apart, as the create does.
+        if let Some((route, bare)) = model.clone().as_deref().and_then(|m| m.split_once("::")) {
+            provider.get_or_insert_with(|| route.to_string());
+            model = Some(bare.to_string());
+        }
+        let has = |key: &str| {
+            row.get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        let differs = model.is_some() && model != has("model")
+            || provider.is_some() && provider != has("providerId")
+            || effort.is_some() && effort != has("effort");
+        if differs {
+            let mut body = serde_json::Map::new();
+            for (key, value) in [
+                ("model", model),
+                ("providerId", provider),
+                ("effort", effort),
+            ] {
+                if let Some(value) = value {
+                    body.insert(key.to_string(), serde_json::Value::String(value));
+                }
+            }
+            self.patch_route_body(session_id, serde_json::Value::Object(body))
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(in super::super) async fn patch_route(
         &self,
         session_id: &str,
@@ -1379,6 +1538,16 @@ impl SessionExecutionHost {
         effort: Option<&str>,
     ) -> Result<(), String> {
         let body = serde_json::json!({"model": model, "providerId": provider_id, "effort": effort});
+        self.patch_route_body(session_id, body).await
+    }
+
+    /// [`Self::patch_route`] with the body as it is sent: an absent field keeps what the
+    /// session has.
+    async fn patch_route_body(
+        &self,
+        session_id: &str,
+        body: serde_json::Value,
+    ) -> Result<(), String> {
         match self {
             Self::Inline(host) => {
                 let request = serde_json::from_value(body)
@@ -1703,13 +1872,17 @@ impl SessionExecutionHost {
                     AxumJson(body),
                 )
                 .await
-                .map(|_| ())
                 .map_err(|status| format!("resolve inline approval: HTTP {status}"))
+                .and_then(|AxumJson(answer)| {
+                    crate::api_sessions::approvals::refused_by_change(&answer)
+                })
             }
             Self::Service(host) => {
-                host.client
-                    .respond_interaction(session_id, "/tool-approval", &response)
-                    .await
+                let answer = host
+                    .client
+                    .respond_interaction_with_answer(session_id, "/tool-approval", &response)
+                    .await?;
+                crate::api_sessions::approvals::refused_by_change(&answer)
             }
         }
     }
@@ -2129,8 +2302,8 @@ impl SessionExecutionHost {
         // evicted session resumed from storage) keeps its stored route, and a
         // session created without a model has none, so its turn never reaches a
         // provider. When the caller names a model and the session has none,
-        // apply the caller's route. A session that has a model keeps it; switching
-        // is `update_route`'s job.
+        // apply the caller's route. A session that has a model keeps it here; a headless
+        // run that names another switches it (`apply_named_route`).
         if let Some(model) = args
             .model
             .as_deref()
@@ -2167,7 +2340,8 @@ impl SessionExecutionHost {
         // Shift+Tab); the engine adopts it at the start of this turn. Safe
         // mode is never relaxed.
         if let (false, Some(mode)) = (args.safe_mode, args.permission_mode) {
-            self.apply_permission_mode(session_id, mode).await?;
+            self.apply_permission_mode(session_id, mode, args.trust_workspace)
+                .await?;
         }
         Ok(())
     }
@@ -2179,11 +2353,17 @@ impl SessionExecutionHost {
         &self,
         session_id: &str,
         mode: rightkit_agent_policy::PermissionMode,
+        granted: bool,
     ) -> Result<(), String> {
         match self {
             Self::Inline(host) => {
                 if let Some(live) = host.state.get_session(session_id) {
-                    crate::api_permissions::apply_live_permission_mode(&host.state, &live, mode)?;
+                    crate::api_permissions::apply_live_permission_mode(
+                        &host.state,
+                        &live,
+                        mode,
+                        granted,
+                    )?;
                 }
                 Ok(())
             }
@@ -2192,7 +2372,7 @@ impl SessionExecutionHost {
                     .respond_interaction(
                         session_id,
                         "/permission-mode",
-                        &serde_json::json!({ "mode": mode.wire_name() }),
+                        &serde_json::json!({ "mode": mode.wire_name(), "trustWorkspace": granted }),
                     )
                     .await
             }

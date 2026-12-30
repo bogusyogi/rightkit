@@ -1,27 +1,24 @@
 //! The tool ledger: one aligned row per tool call.
 //!
 //! ```text
-//!   ✓ read    engine/crates/router/src/retry.rs              212 lines   4ms
-//!   ✓ edit    engine/crates/router/src/retry.rs                 +2 −2   12ms
+//!   ✓ read    engine/crates/router/src/retry.rs · 212 lines
+//!   ✓ edit    engine/crates/router/src/retry.rs · +2 −2 · allowed once
 //!         41 -     let deadline = Instant::now() + backoff;
 //!         41 +     let deadline = clock.now() + backoff;
-//!   ● shell   rustright cargo test -p router retry                        0:12
-//!      │    Compiling router v0.4.2
-//!      ╰ last 4 of 23 lines
-//!   ✗ shell   rustright cargo test -p router --target x           failed  4.8s
-//!      │ test retry::flaky_deadline ... FAILED
-//!      ╰ first error
+//!   ● shell   cargo test -p router retry · 0:12 · last 4 of 23 lines · ctrl+o full output
+//!          Compiling router v0.4.2
+//!   ✗ shell   cargo test -p router --target x · exit 1 · 4.8s · first error of 61 lines
+//!       test retry::flaky_deadline ... FAILED
 //! ```
 //!
-//! Verb column aligned, result and time right-aligned. A finished call is one
-//! line; a running shell shows its tail under a `│`/`╰` gutter; a failure
-//! opens to the first error by itself. Nothing here is guessed: the verb and
-//! target come from the call's own name and arguments, the result from its
-//! real output, and anything unknown is omitted rather than invented.
+//! Facts follow the target and are dropped from the end, so nothing already in the terminal's
+//! history depends on its width. A finished call is one line; a failure opens to the first error
+//! by itself. Nothing here is guessed: the verb and target come from the call's own name and
+//! arguments, the result from its real output, and anything unknown is omitted.
 
 use std::time::Duration;
 
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::component::{Role, Theme};
@@ -33,7 +30,8 @@ use super::{CommandOutput, ExecCall};
 
 const VERB_WIDTH: usize = 7;
 const INDENT: &str = "  ";
-const GUTTER: &str = "     ";
+/// Column 6: where what a step printed starts.
+const OUTPUT_INDENT: &str = "      ";
 /// Rows of a running shell's tail.
 const TAIL_ROWS: usize = 4;
 /// Rows of a failure opened to its first error.
@@ -327,18 +325,17 @@ fn first_error_index(lines: &[std::borrow::Cow<'_, str>]) -> usize {
         .unwrap_or(0)
 }
 
-fn gutter_row(glyph: &str, text: &str, width: usize, theme: &Theme) -> Line<'static> {
+fn output_row(text: &str, width: usize, theme: &Theme) -> Line<'static> {
     let dim = Style::default().fg(theme.color(Role::Dim));
-    let budget = width.saturating_sub(display_width(GUTTER) + 2).max(1);
+    let budget = width.saturating_sub(display_width(OUTPUT_INDENT)).max(1);
     Line::from(vec![
-        Span::styled(format!("{GUTTER}{glyph} "), dim),
+        Span::raw(OUTPUT_INDENT),
         Span::styled(truncate_end(text, budget), dim),
     ])
 }
 
-/// Bracket a run of calls that executed in parallel: `┌`/`│`/`└` in the
-/// left column of each call's row (and `│` down its body rows), then a dim
-/// `N ran in parallel` line. One call is returned unchanged.
+/// A run of calls that executed in parallel: one row saying so, its calls indented under it.
+/// One call is returned unchanged.
 pub(super) fn bracket_parallel(
     groups: Vec<Vec<Line<'static>>>,
     theme: &Theme,
@@ -348,36 +345,15 @@ pub(super) fn bracket_parallel(
         return groups.into_iter().flatten().collect();
     }
     let dim = Style::default().fg(theme.color(Role::Dim));
-    let mut out = Vec::new();
-    for (index, rows) in groups.into_iter().enumerate() {
-        let last = index + 1 == count;
-        for (row_index, mut line) in rows.into_iter().enumerate() {
-            let mark = if row_index == 0 {
-                if index == 0 {
-                    "┌"
-                } else if last {
-                    "└"
-                } else {
-                    "│"
-                }
-            } else if last {
-                " "
-            } else {
-                "│"
-            };
-            // Replace the first column (always a space gutter) in place.
-            if let Some(first) = line.spans.first_mut() {
-                let rest: String = first.content.chars().skip(1).collect();
-                first.content = rest.into();
-            }
-            line.spans.insert(0, Span::styled(mark.to_string(), dim));
-            out.push(line);
-        }
+    let mut out = vec![Line::from(vec![
+        Span::raw(INDENT),
+        Span::styled("✓".to_string(), theme.count_style(Role::Added)),
+        Span::styled(format!(" {count} ran in parallel"), dim),
+    ])];
+    for mut line in groups.into_iter().flatten() {
+        line.spans.insert(0, Span::raw("    "));
+        out.push(line);
     }
-    out.push(Line::from(Span::styled(
-        format!("{INDENT}{count} ran in parallel"),
-        dim,
-    )));
     out
 }
 
@@ -394,51 +370,27 @@ pub(super) fn ledger_lines(
     let exit = call.output.as_ref().and_then(|o| o.exit_code);
     let failed = !call.active && exit.is_some_and(|code| code != 0);
     let dim = Style::default().fg(theme.color(Role::Dim));
-    let bold = Style::default().add_modifier(Modifier::BOLD);
-    let (glyph, glyph_style) = if call.active {
-        ("●", bold)
+    let denied = call.permission.as_deref() == Some("denied");
+    // One mark, and it is the only colour on the row. A denial was the user's own choice, so it
+    // is a grey dash and never the failure colour.
+    let (glyph, glyph_style) = if denied {
+        ("–", dim)
+    } else if call.active {
+        ("●", theme.count_style(Role::Added))
     } else if failed {
-        ("✗", bold)
+        ("✗", theme.count_style(Role::Removed))
     } else {
-        ("✓", dim)
+        ("✓", theme.count_style(Role::Added))
     };
 
     let output: Option<&CommandOutput> = call.output.as_ref();
     let (total, _) = output.map_or((0, 0), CommandOutput::line_counts);
+    let all = output.map(CommandOutput::lines).unwrap_or_default();
     let preview = if entry.kind == Kind::Edit {
         edit_preview(args_json, width, theme)
     } else {
         None
     };
-
-    // Right column: result, then time.
-    let mut result = String::new();
-    let mut result_style = dim;
-    let denied = call.permission.as_deref() == Some("denied");
-    if failed && denied {
-        // The `denied` field already says why; no second word for it.
-        result_style = bold;
-    } else if failed {
-        result = "failed".to_string();
-        result_style = bold;
-    } else if !call.active {
-        if let Some(p) = &preview {
-            result = format!("+{} −{}", p.adds, p.dels);
-        } else if total == 1 {
-            let only = output
-                .and_then(|o| o.lines().first().map(|l| l.trim().to_string()))
-                .unwrap_or_default();
-            if !only.is_empty() && display_width(&only) <= 28 {
-                result = only;
-            } else {
-                result = "1 line".to_string();
-            }
-        } else if total > 1 && entry.kind != Kind::Shell {
-            // A shell's line count lives in its `╰` footer instead.
-            result = format!("{total} lines");
-        }
-    }
-    let counts = preview.as_ref().map(|p| (p.adds, p.dels));
     let time = if call.active {
         call.started
             .map(|s| s.elapsed())
@@ -453,44 +405,80 @@ pub(super) fn ledger_lines(
             .unwrap_or_default()
     };
 
-    let verb = format!("{:<width$}", entry.verb, width = VERB_WIDTH);
-    let fixed_left = display_width(INDENT) + 2 + display_width(&verb) + 1;
-    // The permission outcome is a dim field before the measures, on the same
-    // row: the action is one line, not an "allowed" row plus a tool row.
-    let permission = call.permission.clone().unwrap_or_default();
-    let join = |parts: [&str; 3]| {
-        parts
-            .iter()
-            .filter(|p| !p.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
-    // Narrow terminals shed the result first, then the time, then the
-    // permission, never the target.
-    let min_target = 12.min(width.saturating_sub(fixed_left));
-    let fits = |text: &str| fixed_left + min_target + display_width(text) + 2 <= width;
-    let mut shown_perm = permission.clone();
-    let mut shown_result = result.clone();
-    let mut shown_time = time.clone();
-    if !fits(&join([&shown_perm, &shown_result, &shown_time])) {
-        shown_result.clear();
-        if !fits(&join([&shown_perm, &shown_result, &shown_time])) {
-            shown_time.clear();
-            if !fits(&join([&shown_perm, &shown_result, &shown_time])) {
-                shown_perm.clear();
+    // The facts follow the target, so nothing in history depends on the window's width:
+    // result, then time, then the user's answer. They are dropped from the end.
+    let shell = entry.kind == Kind::Shell;
+    let plural = |n: usize| format!("{n} line{}", if n == 1 { "" } else { "s" });
+    let mut facts: Vec<Vec<Span<'static>>> = Vec::new();
+    let one = |text: String, style: Style| vec![Span::styled(text, style)];
+    if failed && !denied {
+        facts.push(match exit {
+            Some(code) if shell => one(format!("exit {code}"), glyph_style),
+            _ => one("failed".to_string(), glyph_style),
+        });
+    } else if !call.active && !denied && preview.is_none() {
+        if shell && total > TAIL_ROWS {
+            facts.push(one(plural(total), dim));
+        } else if !shell && total == 1 {
+            let only = all
+                .first()
+                .map(|l| l.trim().to_string())
+                .unwrap_or_default();
+            if !only.is_empty() && display_width(&only) <= 28 {
+                facts.push(one(only, dim));
+            } else {
+                facts.push(one(plural(1), dim));
             }
+        } else if !shell && total > 1 {
+            facts.push(one(plural(total), dim));
         }
     }
-    let right_w = display_width(&join([&shown_perm, &shown_result, &shown_time]));
-    let target_budget = width
-        .saturating_sub(fixed_left + right_w + if right_w > 0 { 2 } else { 0 })
-        .max(1);
+    if let Some(p) = preview.as_ref().filter(|_| !call.active && !failed) {
+        facts.push(vec![
+            Span::styled(format!("+{}", p.adds), theme.count_style(Role::Added)),
+            Span::raw(" "),
+            Span::styled(
+                format!("\u{2212}{}", p.dels),
+                theme.count_style(Role::Removed),
+            ),
+        ]);
+    }
+    if !time.is_empty() {
+        facts.push(one(time, dim));
+    }
+    if let Some(permission) = call.permission.clone().filter(|p| !p.is_empty()) {
+        facts.push(one(permission, dim));
+    }
+    if call.active && shell && total > TAIL_ROWS {
+        facts.push(one(
+            format!("last {TAIL_ROWS} of {total} lines · ctrl+o full output"),
+            dim,
+        ));
+    } else if failed && !denied && !all.is_empty() {
+        let start = first_error_index(&all);
+        if start > 0 || start + ERROR_ROWS < all.len() {
+            facts.push(one(format!("first error of {}", plural(total)), dim));
+            facts.push(one("ctrl+o full output".to_string(), dim));
+        }
+    }
+
+    let verb = format!("{:<width$}", entry.verb, width = VERB_WIDTH);
+    let fixed_left = display_width(INDENT) + 2 + display_width(&verb) + 1;
+    let fact_width =
+        |f: &Vec<Span<'static>>| 3 + f.iter().map(|s| display_width(&s.content)).sum::<usize>();
+    // Narrow terminals shed facts from the end, never the result and never the target.
+    let min_target = 12.min(width.saturating_sub(fixed_left));
+    while facts.len() > 1
+        && fixed_left + min_target + facts.iter().map(fact_width).sum::<usize>() > width
+    {
+        facts.pop();
+    }
+    let facts_width: usize = facts.iter().map(fact_width).sum();
+    let target_budget = width.saturating_sub(fixed_left + facts_width + 1).max(1);
     let target = match entry.kind {
         Kind::Path | Kind::Edit => truncate_start(&entry.target, target_budget),
         _ => truncate_end(&entry.target, target_budget),
     };
-    let gap = width.saturating_sub(fixed_left + display_width(&target) + right_w + 1);
 
     let mut spans = vec![
         Span::raw(INDENT),
@@ -500,81 +488,30 @@ pub(super) fn ledger_lines(
         Span::raw(" "),
         Span::styled(target, Style::default().fg(theme.color(Role::Text))),
     ];
-    if right_w > 0 {
-        spans.push(Span::raw(" ".repeat(gap)));
-        let perm_style = if denied { bold } else { dim };
-        let mut parts: Vec<Vec<Span<'static>>> = Vec::new();
-        if !shown_perm.is_empty() {
-            parts.push(vec![Span::styled(shown_perm.clone(), perm_style)]);
-        }
-        if !shown_result.is_empty() {
-            let counted =
-                counts.filter(|(adds, dels)| shown_result == format!("+{adds} \u{2212}{dels}"));
-            parts.push(match counted {
-                Some((adds, dels)) => vec![
-                    Span::styled(format!("+{adds}"), theme.count_style(Role::Added)),
-                    Span::raw(" "),
-                    Span::styled(format!("\u{2212}{dels}"), theme.count_style(Role::Removed)),
-                ],
-                None => vec![Span::styled(shown_result.clone(), result_style)],
-            });
-        }
-        if !shown_time.is_empty() {
-            parts.push(vec![Span::styled(shown_time.clone(), dim)]);
-        }
-        for (index, part) in parts.into_iter().enumerate() {
-            if index > 0 {
-                spans.push(Span::styled("  ".to_string(), dim));
-            }
-            spans.extend(part);
-        }
+    for part in facts {
+        spans.push(Span::styled(" · ".to_string(), dim));
+        spans.extend(part);
     }
     let mut lines = vec![Line::from(spans)];
 
-    // Edit: tinted changed rows under the row.
+    // Edit: the changed rows under the row.
     if let Some(p) = preview {
         lines.extend(p.rows);
     }
 
-    // Shell body.
-    if let Some(output) = output {
-        let all = output.lines();
-        if call.active && entry.kind == Kind::Shell && !all.is_empty() {
-            let start = all.len().saturating_sub(TAIL_ROWS);
-            for text in &all[start..] {
-                lines.push(gutter_row("│", text, width, theme));
-            }
-            let shown = all.len() - start;
-            let footer = if total > shown {
-                format!("last {shown} of {total} lines · ctrl+o full output")
-            } else {
-                format!("{total} line{}", if total == 1 { "" } else { "s" })
-            };
-            lines.push(gutter_row("╰", &footer, width, theme));
-        } else if failed && !denied && !all.is_empty() {
+    // Shell body: the command's own lines, indented, with nothing beside them, so a selection
+    // copies the output and nothing else. A long command that passed is its row alone.
+    if shell && !denied && !all.is_empty() {
+        let (start, end) = if failed {
             let start = first_error_index(&all);
-            let end = (start + ERROR_ROWS).min(all.len());
-            for text in &all[start..end] {
-                lines.push(gutter_row("│", text, width, theme));
-            }
-            let mut footer = if start > 0 || end < all.len() {
-                "first error".to_string()
-            } else {
-                "output".to_string()
-            };
-            if let Some(code) = exit {
-                footer.push_str(&format!(" · exit {code}"));
-            }
-            footer.push_str(" · ctrl+o full output");
-            lines.push(gutter_row("╰", &footer, width, theme));
-        } else if !call.active && !failed && entry.kind == Kind::Shell && total > 1 {
-            // Success collapses: the row above plus one `╰` footer.
-            lines.push(gutter_row(
-                "╰",
-                &format!("{total} lines · ctrl+o"),
-                width,
-                theme,
-            ));
+            (start, (start + ERROR_ROWS).min(all.len()))
+        } else if call.active || total <= TAIL_ROWS {
+            (all.len().saturating_sub(TAIL_ROWS), all.len())
+        } else {
+            (0, 0)
+        };
+        for text in &all[start..end] {
+            lines.push(output_row(text, width, theme));
         }
     }
     lines
@@ -663,15 +600,12 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_call_is_one_aligned_row_with_result_and_time_on_the_right() {
+    fn a_finished_call_is_one_row_with_its_facts_beside_the_target() {
         let args = r#"{"path":"a/b.rs"}"#;
         let call = done("read_file", args, 0, "l1\nl2\nl3\n", 4);
         let lines = ledger_lines(&call, "read_file", args, 60, &theme());
         assert_eq!(lines.len(), 1);
-        let row = text_of(&lines[0]);
-        assert!(row.starts_with("  ✓ read    a/b.rs"), "{row:?}");
-        assert!(row.ends_with("3 lines"), "{row:?}");
-        assert_eq!(display_width(&row), 59, "{row:?}");
+        assert_eq!(text_of(&lines[0]), "  ✓ read    a/b.rs · 3 lines");
     }
 
     #[test]
@@ -697,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn a_successful_shell_collapses_to_its_row() {
+    fn a_long_successful_shell_is_its_row_alone() {
         let out = (0..23)
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
@@ -705,40 +639,42 @@ mod tests {
         let args = r#"{"command":"cargo test"}"#;
         let call = done("shell", args, 0, &out, 3100);
         let lines = ledger_lines(&call, "shell", args, 80, &theme());
-        assert_eq!(lines.len(), 2);
-        let row = text_of(&lines[0]);
-        assert!(row.contains("✓ shell   cargo test"), "{row:?}");
-        assert!(row.ends_with("3.1s"), "{row:?}");
-        assert_eq!(text_of(&lines[1]).trim_end(), "     ╰ 23 lines · ctrl+o");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            text_of(&lines[0]),
+            "  ✓ shell   cargo test · 23 lines · 3.1s"
+        );
     }
 
     #[test]
-    fn a_single_short_output_line_is_the_result() {
+    fn a_short_successful_shell_keeps_its_lines() {
         let args = r#"{"command":"echo hi"}"#;
         let call = done("shell", args, 0, "hi\n", 9);
-        let row = text_of(&ledger_lines(&call, "shell", args, 60, &theme())[0]);
-        assert!(row.ends_with("hi"), "{row:?}");
+        let texts: Vec<String> = ledger_lines(&call, "shell", args, 60, &theme())
+            .iter()
+            .map(text_of)
+            .collect();
+        assert_eq!(texts, ["  ✓ shell   echo hi", "      hi"]);
     }
 
     #[test]
-    fn a_running_shell_shows_its_tail_under_a_gutter() {
+    fn a_running_shell_shows_its_last_lines_with_nothing_beside_them() {
         let args = r#"{"command":"cargo test"}"#;
         let mut cell = ExecCell::new(ExecCall::tool("c1", "shell", args));
         let many = (0..10).map(|i| format!("out {i}\n")).collect::<String>();
         assert!(cell.append_output("c1", &many));
         let texts: Vec<String> = cell
-            .display_lines(60, &theme())
+            .display_lines(90, &theme())
             .iter()
             .map(text_of)
             .collect();
-        assert!(texts[0].starts_with("  ● shell   cargo test"), "{texts:?}");
-        assert_eq!(texts.len(), 1 + TAIL_ROWS + 1, "{texts:?}");
-        assert!(texts[1].starts_with("     │ out 6"), "{texts:?}");
-        assert!(texts[4].starts_with("     │ out 9"), "{texts:?}");
         assert_eq!(
-            texts[5].trim_end(),
-            "     ╰ last 4 of 10 lines · ctrl+o full output"
+            texts[0],
+            "  ● shell   cargo test · last 4 of 10 lines · ctrl+o full output"
         );
+        assert_eq!(texts.len(), 1 + TAIL_ROWS, "{texts:?}");
+        assert_eq!(texts[1], "      out 6");
+        assert_eq!(texts[4], "      out 9");
     }
 
     #[test]
@@ -746,19 +682,18 @@ mod tests {
         let args = r#"{"command":"cargo test"}"#;
         let out = "Compiling x\nrunning 3 tests\ntest a ... ok\ntest b ... FAILED\n  left: 3\n  right: 2\nmore\n";
         let call = done("shell", args, 101, out, 4800);
-        let texts: Vec<String> = ledger_lines(&call, "shell", args, 80, &theme())
+        let texts: Vec<String> = ledger_lines(&call, "shell", args, 100, &theme())
             .iter()
             .map(text_of)
             .collect();
-        assert!(texts[0].contains("✗ shell   cargo test"), "{texts:?}");
-        assert!(texts[0].ends_with("failed  4.8s"), "{texts:?}");
-        assert_eq!(texts[1].trim_end(), "     │ test b ... FAILED");
-        assert_eq!(texts[2].trim_end(), "     │   left: 3");
-        assert_eq!(texts[3].trim_end(), "     │   right: 2");
         assert_eq!(
-            texts[4].trim_end(),
-            "     ╰ first error · exit 101 · ctrl+o full output"
+            texts[0],
+            "  ✗ shell   cargo test · exit 101 · 4.8s · first error of 7 lines · ctrl+o full output"
         );
+        assert_eq!(texts[1], "      test b ... FAILED");
+        assert_eq!(texts[2], "        left: 3");
+        assert_eq!(texts[3], "        right: 2");
+        assert_eq!(texts.len(), 4);
     }
 
     #[test]
@@ -768,7 +703,7 @@ mod tests {
         let lines = ledger_lines(&call, "edit_file", args, 70, &theme());
         assert_eq!(lines.len(), 3);
         assert!(
-            text_of(&lines[0]).ends_with("+1 −1"),
+            text_of(&lines[0]).contains("src/a.rs · +1 −1"),
             "{:?}",
             text_of(&lines[0])
         );
@@ -826,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn parallel_calls_are_bracketed_with_a_count() {
+    fn parallel_calls_sit_under_a_row_that_counts_them() {
         let mk = |n: &str, a: &str| {
             let call = done(n, a, 0, "", 4);
             ledger_lines(&call, n, a, 60, &theme())
@@ -841,9 +776,8 @@ mod tests {
         );
         let t: Vec<String> = rows.iter().map(text_of).collect();
         assert_eq!(t.len(), 4, "{t:?}");
-        assert!(t[0].starts_with("┌ ✓ read"), "{t:?}");
-        assert!(t[1].starts_with("│ ✓ read"), "{t:?}");
-        assert!(t[2].starts_with("└ ✓ search"), "{t:?}");
-        assert_eq!(t[3].trim_end(), "  3 ran in parallel");
+        assert_eq!(t[0], "  ✓ 3 ran in parallel");
+        assert!(t[1].starts_with("      ✓ read"), "{t:?}");
+        assert!(t[3].starts_with("      ✓ search"), "{t:?}");
     }
 }

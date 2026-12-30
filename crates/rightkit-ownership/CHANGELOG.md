@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.17
+
+- Catalog: added `rightkit-agent-engine-storage-workflow`, `rightkit-child-process-core`, `rightkit-agent-syntax`, `rightkit-agent-tools-fs` and `rightkit-agent-server-tui`.
+
 ## 0.4.16
 
 - Catalog: added `rightkit-send-core`.

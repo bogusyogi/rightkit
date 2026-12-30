@@ -443,6 +443,84 @@ fn canonical_workspace_generation() -> &'static AtomicU64 {
     &GENERATION
 }
 
+/// 0-based half-open line ranges, sorted and disjoint, of the content with this digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SeenLines {
+    content_digest: [u8; 32],
+    spans: Vec<(usize, usize)>,
+}
+
+fn merge_spans(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    spans.retain(|(start, end)| start < end);
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (start, end) in spans {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+fn spans_cover(spans: &[(usize, usize)], start: usize, end: usize) -> bool {
+    start >= end || spans.iter().any(|(from, to)| *from <= start && end <= *to)
+}
+
+fn split_lines(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes.split_inclusive(|byte| *byte == b'\n').collect()
+}
+
+/// The spans of `before` as they stand in `after`: lines outside the changed stretch keep their
+/// state and move with it. The stretch itself counts as seen when all it replaced was seen, since
+/// the session then wrote it over lines it knew.
+fn carried_spans(spans: &[(usize, usize)], before: &[u8], after: &[u8]) -> Vec<(usize, usize)> {
+    let (old, new) = (split_lines(before), split_lines(after));
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
+    let mut carried = Vec::with_capacity(spans.len() + 2);
+    for &(start, end) in spans {
+        carried.push((start.min(prefix), end.min(prefix)));
+        if end > old_end {
+            carried.push((
+                start.max(old_end) - old_end + new_end,
+                end - old_end + new_end,
+            ));
+        }
+    }
+    if spans_cover(spans, prefix, old_end) {
+        carried.push((prefix, new_end));
+    }
+    merge_spans(carried)
+}
+
+/// Longest run of own line edits kept for a path.
+const MAX_LINE_MOVES: usize = 64;
+
+/// One line edit: lines `start..=end` (1-based; `end == start - 1` for an insertion) of the version
+/// `before` became `count` lines in the version `after`.
+#[derive(Debug, Clone)]
+#[doc(hidden)]
+pub struct LineMove {
+    pub before: String,
+    pub after: String,
+    pub start: usize,
+    pub end: usize,
+    pub count: usize,
+}
+
+impl LineMove {
+    fn replaced(&self) -> usize {
+        self.end + 1 - self.start
+    }
+}
+
 #[derive(Default)]
 pub struct FileService {
     receipts: Mutex<HashMap<PathBuf, ReadReceipt>>,
@@ -450,6 +528,12 @@ pub struct FileService {
     /// from line 1 under it. Kept only by `record_read_window` (host option
     /// `edit_read_discipline`).
     read_prefix: Mutex<HashMap<PathBuf, (FileRevision, usize)>>,
+    /// Per path: which lines of which content the session was shown. Kept only with
+    /// `harness_options::line_edit`.
+    seen_lines: Mutex<HashMap<PathBuf, SeenLines>>,
+    /// Per path: the line edits this session made one after another, oldest first. See
+    /// [`Self::moved_lines`].
+    line_moves: Mutex<HashMap<PathBuf, Vec<LineMove>>>,
     mutation_receipts: Mutex<Vec<MutationReceipt>>,
     batch_sequence: AtomicU64,
 }
@@ -504,6 +588,205 @@ impl FileService {
             complete: already_complete || (contiguous && reached_eof),
         };
         receipts.insert(path.to_path_buf(), receipt.clone());
+        Ok(receipt)
+    }
+
+    /// Note that the session was shown the 0-based lines `start..end` of the content with this
+    /// digest. Lines of any other content of the path are forgotten.
+    #[doc(hidden)]
+    pub fn record_seen_lines(
+        &self,
+        path: &Path,
+        content_digest: [u8; 32],
+        start: usize,
+        end: usize,
+    ) {
+        let Ok(mut ledger) = self.seen_lines.lock() else {
+            return;
+        };
+        let mut spans = match ledger.remove(path) {
+            Some(seen) if seen.content_digest == content_digest => seen.spans,
+            _ => Vec::new(),
+        };
+        spans.push((start, end));
+        ledger.insert(
+            path.to_path_buf(),
+            SeenLines {
+                content_digest,
+                spans: merge_spans(spans),
+            },
+        );
+    }
+
+    /// Note a line edit of this session: the file went from tag `made.before` to `made.after`.
+    #[doc(hidden)]
+    pub fn note_line_move(&self, path: &Path, made: LineMove) {
+        let Ok(mut moves) = self.line_moves.lock() else {
+            return;
+        };
+        let chain = moves.entry(path.to_path_buf()).or_default();
+        // Anything else that changed the file in between ends the chain.
+        if chain.last().is_some_and(|last| last.after != made.before) {
+            chain.clear();
+        }
+        if chain.len() == MAX_LINE_MOVES {
+            chain.remove(0);
+        }
+        chain.push(made);
+    }
+
+    /// Where the 1-based lines `start..=end` of the version `tag` stand in the version `current`,
+    /// when only this session's own line edits lie between the two and none of them touched those
+    /// lines. `None` in every other case: the tag is then stale.
+    #[doc(hidden)]
+    pub fn moved_lines(
+        &self,
+        path: &Path,
+        tag: &str,
+        current: &str,
+        (mut start, mut end): (usize, usize),
+    ) -> Option<(usize, usize)> {
+        let moves = self.line_moves.lock().ok()?;
+        let chain = moves.get(path)?;
+        if chain.last()?.after != current {
+            return None;
+        }
+        let from = chain.iter().rposition(|made| made.before == tag)?;
+        for made in &chain[from..] {
+            if start > made.end {
+                start = start - made.replaced() + made.count;
+                end = end + made.count - made.replaced();
+            } else if end >= made.start {
+                return None;
+            }
+        }
+        Some((start, end))
+    }
+
+    /// Whether the session was shown all of the 0-based lines `start..end` of exactly this content.
+    #[doc(hidden)]
+    pub fn has_seen_lines(
+        &self,
+        path: &Path,
+        content_digest: &[u8; 32],
+        start: usize,
+        end: usize,
+    ) -> bool {
+        self.seen_lines.lock().is_ok_and(|ledger| {
+            ledger.get(path).is_some_and(|seen| {
+                seen.content_digest == *content_digest && spans_cover(&seen.spans, start, end)
+            })
+        })
+    }
+
+    /// The older part of the session was replaced by a summary, and `results` are the tool results
+    /// that stay. Lines none of them shows are no longer seen: a tag alone does not let the session
+    /// edit text it can no longer read.
+    pub fn keep_shown_lines<'a>(&self, results: impl IntoIterator<Item = &'a str>) {
+        let mut shown: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        for result in results {
+            let mut tag = None;
+            for line in result.lines() {
+                match line.split_once('\t') {
+                    Some((number, _)) => {
+                        if let (Some(tag), Ok(number)) = (tag, number.parse::<usize>()) {
+                            if number > 0 {
+                                shown.entry(tag).or_default().push((number - 1, number));
+                            }
+                        }
+                    }
+                    // `tag 3f9a1c` heads a read, `src/a.rs:4-6 fn next tag 3f9a1c` a definition.
+                    None => {
+                        let mut words = line.split(' ').rev();
+                        if let (Some(last), Some("tag")) = (words.next(), words.next()) {
+                            tag = Some(last);
+                        }
+                    }
+                }
+            }
+        }
+        let Ok(mut ledger) = self.seen_lines.lock() else {
+            return;
+        };
+        ledger.retain(|_, seen| {
+            let spans = shown
+                .get(crate::path_access::version_tag(&seen.content_digest).as_str())
+                .map(|spans| merge_spans(spans.clone()))
+                .unwrap_or_default();
+            let kept = seen
+                .spans
+                .iter()
+                .flat_map(|&(from, to)| {
+                    spans
+                        .iter()
+                        .map(move |&(start, end)| (from.max(start), to.min(end)))
+                })
+                .collect();
+            seen.spans = merge_spans(kept);
+            !seen.spans.is_empty()
+        });
+    }
+
+    /// Carry the seen lines of `path` over a write this session made. `before` is the content the
+    /// write replaced; `whole` says the caller supplied every line of the new content.
+    fn carry_seen_lines(&self, path: &Path, before: Option<&[u8]>, after: &[u8], whole: bool) {
+        let Ok(mut ledger) = self.seen_lines.lock() else {
+            return;
+        };
+        let prior = ledger.remove(path);
+        let spans = if whole {
+            merge_spans(vec![(0, split_lines(after).len())])
+        } else {
+            match (prior, before) {
+                (Some(seen), Some(before))
+                    if seen.content_digest == rightkit_crypto::sha256(before) =>
+                {
+                    carried_spans(&seen.spans, before, after)
+                }
+                _ => return,
+            }
+        };
+        ledger.insert(
+            path.to_path_buf(),
+            SeenLines {
+                content_digest: rightkit_crypto::sha256(after),
+                spans,
+            },
+        );
+    }
+
+    /// Write a line-addressed edit computed from `before`, the content at `observed`. The write is
+    /// refused if the file is no longer at that revision. As with the other edits, a complete read
+    /// stays a complete read.
+    #[doc(hidden)]
+    pub fn write_line_edit(
+        &self,
+        path: &Path,
+        observed: &FileRevision,
+        before: &[u8],
+        after: &[u8],
+    ) -> Result<MutationReceipt, MutationError> {
+        let was_complete = self.receipts.lock().is_ok_and(|receipts| {
+            receipts.get(path).is_some_and(|receipt| {
+                receipt.complete && receipt.revision.content_digest == observed.content_digest
+            })
+        });
+        let receipt =
+            self.apply_byte_intent(MutationIntent::update(path, observed.clone()), after)?;
+        self.carry_seen_lines(path, Some(before), after, false);
+        if was_complete && crate::tool_options::edit_read_discipline() {
+            if let (Some(revision), Ok(mut receipts)) =
+                (receipt.after.clone(), self.receipts.lock())
+            {
+                receipts.insert(
+                    path.to_path_buf(),
+                    ReadReceipt {
+                        revision,
+                        complete: true,
+                    },
+                );
+            }
+        }
         Ok(receipt)
     }
 
@@ -668,7 +951,17 @@ impl FileService {
                 )))
             }
         };
+        let before = crate::harness_options::line_edit()
+            .then(|| std::fs::read(path).ok())
+            .flatten();
         let receipt = self.apply_byte_intent(intent, bytes)?;
+        if crate::harness_options::line_edit() {
+            let whole = matches!(
+                kind,
+                MutationIntentKind::Create | MutationIntentKind::Replace
+            );
+            self.carry_seen_lines(path, before.as_deref(), bytes, whole);
+        }
         if grant_after {
             if let (Some(after), Ok(mut receipts)) = (receipt.after.clone(), self.receipts.lock()) {
                 receipts.insert(
@@ -1575,16 +1868,16 @@ impl FileService {
         if !expected.complete && !hashline_validated {
             // Reading again cannot help here, so the refusal must not ask for it.
             if let Some(line) = crate::path_access::first_cut_line(path) {
-                return Err(MutationError::InvalidIntent(format!(
+                return Err(MutationError::InvalidIntent(crate::path_access::read_advice(format!(
                     "Refusing mutation of '{}': line {line} is longer than 2,000 characters, so read_file can never show this file whole. Edit it with an exact old_string, or use fresh HashLine anchors.",
                     path.display()
-                )));
+                ))));
             }
             if !discipline {
-                return Err(MutationError::InvalidIntent(format!(
+                return Err(MutationError::InvalidIntent(crate::path_access::read_advice(format!(
                     "Refusing mutation of '{}': current read was partial. Re-read full file or use fresh HashLine anchors.",
                     path.display()
-                )));
+                ))));
             }
             let covered = self
                 .read_prefix
@@ -1597,12 +1890,12 @@ impl FileService {
                         .map(|(_, lines)| *lines)
                 })
                 .unwrap_or(0);
-            return Err(MutationError::InvalidIntent(format!(
+            return Err(MutationError::InvalidIntent(crate::path_access::read_advice(format!(
                 "Refusing mutation of '{}': the file has not been read completely. Call read_file with path '{}', offset {} and limit 2000 to read the next range (ranges from line 1 add up; a file over 2000 lines or 128 KB needs several), or use fresh HashLine anchors or an exact old_string.",
                 path.display(),
                 path.display(),
                 covered + 1,
-            )));
+            ))));
         }
         Ok(expected.revision)
     }
@@ -2025,8 +2318,17 @@ fn execute_one(
             ))
         }
         "copy" | "move" => copy_or_move(operation, path, ctx),
-        "trash" => trash_path(path, ctx),
-        "delete" => delete_path(path, operation.recursive, ctx),
+        "trash" | "delete" => {
+            let before = crate::test_change_flag::content_before_removal(&path);
+            let note_path = path.clone();
+            let (mut message, mutations) = if operation.operation == "trash" {
+                trash_path(path, ctx)
+            } else {
+                delete_path(path, operation.recursive, ctx)
+            }?;
+            crate::test_change_flag::annotate(&mut message, &note_path, before.as_deref(), None);
+            Ok((message, mutations))
+        }
         _ => Err(format!(
             "Unknown filesystem operation '{}'.",
             operation.operation
@@ -2490,6 +2792,58 @@ pub fn observe_revision_for_tests(path: &Path) -> Result<FileRevision, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod seen_lines_tests {
+    use super::*;
+
+    #[test]
+    fn seen_lines_move_with_an_edit_and_unseen_ones_stay_unseen() {
+        let before = b"a\nb\nc\nd\ne\n";
+        // Lines 2-3 were read and line 2 became two lines.
+        let after = b"a\nB1\nB2\nc\nd\ne\n";
+        assert_eq!(carried_spans(&[(1, 3)], before, after), vec![(1, 4)]);
+        // The replaced line was never read, so its replacement is not licensed either.
+        assert_eq!(carried_spans(&[(2, 3)], before, after), vec![(3, 4)]);
+        assert_eq!(carried_spans(&[], before, before), Vec::new());
+    }
+
+    #[test]
+    fn a_deletion_joins_what_was_seen_on_both_sides() {
+        let carried = carried_spans(&[(0, 4)], b"a\nb\nc\nd\n", b"a\nd\n");
+        assert_eq!(carried, vec![(0, 2)]);
+    }
+
+    #[test]
+    fn seen_lines_belong_to_one_content() {
+        let service = FileService::new();
+        let path = Path::new("/w/a");
+        service.record_seen_lines(path, [1; 32], 0, 5);
+        service.record_seen_lines(path, [1; 32], 5, 9);
+        assert!(service.has_seen_lines(path, &[1; 32], 2, 9));
+        assert!(!service.has_seen_lines(path, &[1; 32], 2, 10));
+        assert!(!service.has_seen_lines(path, &[2; 32], 2, 3));
+        service.record_seen_lines(path, [2; 32], 0, 1);
+        assert!(!service.has_seen_lines(path, &[1; 32], 2, 3));
+    }
+
+    #[test]
+    fn after_a_compaction_only_lines_still_shown_are_seen() {
+        let service = FileService::new();
+        let (kept, gone) = (Path::new("/w/kept"), Path::new("/w/gone"));
+        service.record_seen_lines(kept, [0xab; 32], 0, 9);
+        service.record_seen_lines(gone, [0xcd; 32], 0, 9);
+        service.keep_shown_lines([
+            "<t source=\"tool:read_file\">\ntag ababab\n3\tlet a = 1;\n4\t}\n</t>",
+            "src/a.rs:7-7 fn b tag ababab\n7\tfn b() {}",
+            "1\ta table without a tag",
+        ]);
+        assert!(service.has_seen_lines(kept, &[0xab; 32], 2, 4));
+        assert!(service.has_seen_lines(kept, &[0xab; 32], 6, 7));
+        assert!(!service.has_seen_lines(kept, &[0xab; 32], 2, 5));
+        assert!(!service.has_seen_lines(gone, &[0xcd; 32], 0, 1));
+    }
+}
 
 #[cfg(test)]
 mod eff006_crash_honesty_tests;

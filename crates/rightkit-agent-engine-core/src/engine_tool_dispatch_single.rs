@@ -725,6 +725,8 @@ impl SessionEngine {
             &mut result,
         )
         .await;
+        self.check_edit_in_result(call, pre_span_id.as_deref(), &mut result, turn_results)
+            .await;
 
         #[cfg(feature = "host")]
         let sandbox_denial = result.sandbox_denial.clone();
@@ -801,6 +803,7 @@ impl SessionEngine {
             return;
         }
         let retry = ToolCall {
+            extra_content: None,
             id: format!("{}.sandbox-grant-retry", original.id),
             name: original.name.clone(),
             arguments_json: original.arguments_json.clone(),

@@ -38,7 +38,7 @@ const PREFIX: &str = "w_";
 pub(crate) const MINT_ROUTE: &str = "/web/credential";
 pub(crate) const RENEW_ROUTE: &str = "/web/credential/renew";
 
-struct Credential {
+pub(crate) struct Credential {
     token_hash: String,
     minted: Instant,
     deadline: tokio::sync::watch::Sender<Instant>,

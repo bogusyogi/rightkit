@@ -373,6 +373,11 @@ fn compact_response_result(
     response: Result<axum::response::Json<Value>, crate::api_sessions::approvals::CompactError>,
 ) -> CommandResult {
     match response {
+        Ok(axum::response::Json(body)) if body["compacted"] == false => CommandResult {
+            success: true,
+            output: "Nothing to compact: a summary would not make this chat shorter.".to_string(),
+            action: CommandAction::None,
+        },
         Ok(axum::response::Json(body)) => CommandResult {
             success: true,
             output: format!(

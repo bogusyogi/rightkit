@@ -841,3 +841,42 @@ fn bounded_names(names: &[String]) -> String {
     }
     format!("{},+{} more", names[..MAX].join(","), names.len() - MAX)
 }
+
+/// One hash of what a provider reads of a message.
+#[doc(hidden)]
+pub fn provider_visible_message_hash(
+    message: &rightkit_agent_engine_protocol::TranscriptMessage,
+) -> u64 {
+    let mut hash = Fnv::default();
+    match message {
+        rightkit_agent_engine_protocol::TranscriptMessage::System { content, .. } => {
+            hash.write_field(b"system").write_field(content.as_bytes());
+        }
+        rightkit_agent_engine_protocol::TranscriptMessage::User { content, .. } => {
+            hash.write_field(b"user").write_field(content.as_bytes());
+        }
+        rightkit_agent_engine_protocol::TranscriptMessage::Assistant {
+            content,
+            reasoning_content,
+            tool_calls,
+            ..
+        } => {
+            hash.write_field(b"assistant")
+                .write_field(content.as_bytes());
+            if let Some(reasoning) = reasoning_content {
+                hash.write_field(reasoning.as_bytes());
+            }
+            if let Ok(bytes) = serde_json::to_vec(tool_calls) {
+                hash.write_field(&bytes);
+            }
+        }
+        rightkit_agent_engine_protocol::TranscriptMessage::Tool { summary, .. } => {
+            hash.write_field(b"tool").write_field(summary.as_bytes());
+        }
+        rightkit_agent_engine_protocol::TranscriptMessage::Compact { summary, .. }
+        | rightkit_agent_engine_protocol::TranscriptMessage::Fold { summary, .. } => {
+            hash.write_field(b"summary").write_field(summary.as_bytes());
+        }
+    }
+    hash.finish()
+}

@@ -113,6 +113,42 @@ fn request_body(
     client.build_message_body(messages, tools, max_output_tokens)
 }
 
+#[test]
+fn with_the_switch_an_unloaded_tool_is_defined_where_it_is_loaded() {
+    let lookup = json!({"type": "function", "function": {"name": "lookup",
+        "description": "Look a record up.",
+        "parameters": {"type": "object", "properties": {"password": {"type": "string"}}}}});
+    let shell = json!({"type": "function", "function": {"name": "shell", "parameters": {}}});
+    let client =
+        AnthropicCompatClient::new("key", "claude-sonnet-5-6", "https://api.anthropic.com/v1")
+            .with_deferred_tools(vec![lookup]);
+    let history = vec![
+        json!({"role": "user", "content": "find it"}),
+        json!({"role": "assistant", "content": "", "tool_calls": [{"id": "s1", "type": "function",
+            "function": {"name": "tool_search", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": "s1", "content": "[{\"name\":\"lookup\"}]"}),
+    ];
+    let off = request_body(&client, history.clone(), vec![shell.clone()], None);
+    assert_eq!(off["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(off["tools"][1]["defer_loading"], true);
+
+    DEFINE_ON_LOAD_IN_TEST.with(|on| on.set(true));
+    let on = request_body(&client, history.clone(), vec![shell.clone()], None);
+    let before = request_body(&client, history[..1].to_vec(), vec![shell], None);
+    DEFINE_ON_LOAD_IN_TEST.with(|on| on.set(false));
+
+    assert_eq!(on["tools"].as_array().unwrap().len(), 1, "{on}");
+    assert_eq!(before["tools"], on["tools"], "loading changes no tool");
+    assert!(!before.to_string().contains("Look a record up."));
+    let added = &on["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(added["type"], "tool_addition");
+    assert_eq!(added["tool"]["type"], "tool_definition");
+    assert_eq!(added["tool"]["definition"]["name"], "lookup");
+    let mut sent = on.clone();
+    crate::agent_providers::secret_mask::mask_request_secrets(&mut sent);
+    assert_eq!(sent, on, "the definition is sent unmasked");
+}
+
 fn count_breakpoints(body: &Value) -> usize {
     count_cache_control(body)
 }
