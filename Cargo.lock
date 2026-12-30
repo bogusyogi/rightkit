@@ -15120,7 +15120,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -16846,7 +16846,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -16861,6 +16861,7 @@ dependencies = [
  "rightkit-cloudflare-setup",
  "rightkit-db",
  "rightkit-password-vault",
+ "rightkit-vault-health",
  "rightkit-vault-import",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",

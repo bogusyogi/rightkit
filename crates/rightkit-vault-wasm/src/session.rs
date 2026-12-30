@@ -18,6 +18,7 @@
 use std::io::Write;
 
 use data_encoding::BASE64;
+use rightkit_password_vault::form::kept_out_of_form;
 use rightkit_password_vault::revealable::{has_totp_seed, is_revealable};
 use rightkit_password_vault::{
     generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
@@ -72,7 +73,7 @@ fn memory_bytes(opened: u64) -> usize {
     usize::try_from(opened).unwrap_or(usize::MAX)
 }
 
-fn to_json<T: Serialize>(value: &T) -> Result<String> {
+pub(crate) fn to_json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|_| CoreError::internal())
 }
 
@@ -84,7 +85,7 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
 }
 
-fn check_id(id: &str) -> Result<()> {
+pub(crate) fn check_id(id: &str) -> Result<()> {
     if valid_id(id) {
         Ok(())
     } else {
@@ -334,6 +335,10 @@ pub struct Core {
     recovery_wrap: Option<String>,
     /// The recovery passkey's wrap (`session_recovery.rs`).
     passkey_wrap: Option<String>,
+    /// What the last sync here learned: the server and this vault hold the same.
+    pub(crate) in_step: bool,
+    /// What was due in the trash has been deleted since the vault was opened.
+    pub(crate) purged: bool,
 }
 
 impl Core {
@@ -350,6 +355,8 @@ impl Core {
             device_id,
             recovery_wrap,
             passkey_wrap: None,
+            in_step: false,
+            purged: false,
         };
         core.stamp_unstamped();
         core
@@ -855,7 +862,7 @@ impl Core {
     }
 
     /// A vault error from a write. One that can come after a change poisons the core.
-    fn guard<T>(&mut self, result: core::result::Result<T, VaultError>) -> Result<T> {
+    pub(crate) fn guard<T>(&mut self, result: core::result::Result<T, VaultError>) -> Result<T> {
         match result {
             Ok(value) => Ok(value),
             Err(error) => {
@@ -955,10 +962,11 @@ impl Core {
         let now = seconds(now_seconds)?;
         self.ready()?;
         check_id(item_id)?;
-        let (code, valid_for_seconds) = totp::current(&self.vault, item_id, now)?;
+        let out = totp::current(&self.vault, item_id, now)?;
         to_json(&TotpWire {
-            code,
-            valid_for_seconds,
+            code: out.code,
+            valid_for_seconds: out.valid_for_seconds,
+            period: out.period,
         })
     }
 
@@ -982,6 +990,10 @@ impl Core {
 
     pub(crate) fn check_open(&self) -> Result<()> {
         self.ready()
+    }
+
+    pub(crate) fn vault(&self) -> &Vault {
+        &self.vault
     }
 
     pub(crate) fn vault_mut(&mut self) -> &mut Vault {
@@ -1059,6 +1071,16 @@ impl Core {
                 draft
                     .secrets
                     .insert(name.clone(), stored.expose().to_string());
+            }
+        }
+        // What the form does not show keeps its value, whatever the draft says of it.
+        let item = self.vault.get(id).map_err(from_vault)?;
+        for (name, secret) in kept_out_of_form(&item) {
+            if secret {
+                let stored = self.vault.reveal(id, &name).map_err(from_vault)?;
+                draft.secrets.insert(name, stored.expose().to_string());
+            } else if let Some(value) = item.fields.get(&name) {
+                draft.fields.insert(name, value.clone());
             }
         }
         Ok(draft)
