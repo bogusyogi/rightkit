@@ -5,37 +5,37 @@
 - The process-ownership core moved to the new crate `rightkit-child-process-core`; every public path here is unchanged.
 - On Unix a reader wakes when output arrives instead of sleeping: a short command no longer costs up to 20 ms.
 - A child that is likely to end soon is tied to its parent only if it still runs after a delay; until then a parent-death signal covers it.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.5.23
 
 - Fixed (Windows): `AdoptedIdentity::request_close` also closed the hidden window a tao or winit event loop wakes itself with. The app then could not finish its own close, so it hung until it was ended by force and unsaved web storage was lost. That window is now left alone.
 ## 0.5.22
-- **Security, not compiled:** the parent-death watchdog ended 200 ms after a group's leader left, so a member still running was not ended when the supervisor died later. It now watches the supervisor until the group is empty.
+- **Security:** the parent-death watchdog ended 200 ms after a group's leader left, so a member still running was not ended when the supervisor died later. It now watches the supervisor until the group is empty.
 
 ## 0.5.21
-- **Security, not compiled:** `run_git_read` refuses `git grep` with `-O` or `--open-files-in-pager`, also shortened or in a cluster; only the process limit, which does not hold root on Linux, stopped the program before.
+- **Security:** `run_git_read` refuses `git grep` with `-O` or `--open-files-in-pager`, also shortened or in a cluster; only the process limit, which does not hold root on Linux, stopped the program before.
 
 ## 0.5.20
-- Additive, moved from a host, not compiled: `reveal::show_item`, which opens a folder on Windows and reveals everything else.
+- Additive, moved from a host: `reveal::show_item`, which opens a folder on Windows and reveals everything else.
 - **Security:** `StderrTail` cutting an over-budget line could take a URL's `https://` or `?` away and keep its query, which a later redactor then missed. The rest of a URL cut that way is now dropped. Not compiled or run.
 - Fixed (macOS and Linux): `tokio_support::terminate_tree` returned success without a signal when the leader had already exited but not been waited for, so members of its group kept running. It now stops them. Not compiled or run.
-- Fixed (Windows): `run_git_read`, `run_git_read_with_stdin` and `export_tree` did not compile, and the job that keeps git to one process was closed before git ran, which would have killed it. The job is now held until git has ended. `WindowsJob` implements `AsHandle`. Not compiled.
-- **Security:** `run_git_read` with `diff` wrote the refreshed index back into the repository (through a planted `.git` file, into another one). It now works on a copy in the temporary folder. An index that is a link or not an index file is refused. Not compiled.
-- **Security:** with `core.splitIndex` set, `export_tree` wrote a shared index into the repository. It now writes nothing there. Not compiled.
-- **Security:** new `run_git_read`, `run_git_read_with_stdin` and `export_tree`: git reads a repository that somebody else may have prepared and can start no program its config names. `git_program` finds the git to run. Not compiled. (audit mailright-006-1)
+- Fixed (Windows): `run_git_read`, `run_git_read_with_stdin` and `export_tree` did not compile, and the job that keeps git to one process was closed before git ran, which would have killed it. The job is now held until git has ended. `WindowsJob` implements `AsHandle`.
+- **Security:** `run_git_read` with `diff` wrote the refreshed index back into the repository (through a planted `.git` file, into another one). It now works on a copy in the temporary folder. An index that is a link or not an index file is refused.
+- **Security:** with `core.splitIndex` set, `export_tree` wrote a shared index into the repository. It now writes nothing there.
+- **Security:** new `run_git_read`, `run_git_read_with_stdin` and `export_tree`: git reads a repository that somebody else may have prepared and can start no program its config names. `git_program` finds the git to run. (audit mailright-006-1)
 - Fixed: `output_detached_within` no longer waits for ever when something the command left running keeps its output open; the caller gets what was printed until then. Not compiled or run.
-- Additive, moved from a host, written, not compiled: `ArgLimit`, `limit_for`, `status_detached_within`, `output_detached_within` and `sibling::find_beside`; `Cooldown::new` is now `const`.
-- Fixed (macOS): on an exFAT or FAT drive, `open` let `.pm`, `.rbw` and PHP script files (`.php`, `.php3`, `.php4`, `.ph3`, `.ph4`, `.phtml`) with no leading `#!` through. They are now refused like other scripts. Not compiled.
-- Fixed: `signal_session`, `suspend_session` and `resume_session` stopped at the first process group that refused the signal (`sudo` in front), so the groups after it kept running. They now signal every group and return that error only when none was reached. Not compiled.
-- Fixed (macOS): on an exFAT or FAT drive, `open` refused photos, transcripts and other documents as programs. It now ignores the execute bit there for a file with an extension; listed extensions, files without one, and script and Terminal profile files (by extension or a leading `#!`) are still refused. Not compiled.
-- Fixed: with fish as the login shell, `env_values` returned nothing, so keys set only in the shell were missing. It now writes a script fish can read. Not compiled.
+- Additive, moved from a host, written: `ArgLimit`, `limit_for`, `status_detached_within`, `output_detached_within` and `sibling::find_beside`; `Cooldown::new` is now `const`.
+- Fixed (macOS): on an exFAT or FAT drive, `open` let `.pm`, `.rbw` and PHP script files (`.php`, `.php3`, `.php4`, `.ph3`, `.ph4`, `.phtml`) with no leading `#!` through. They are now refused like other scripts.
+- Fixed: `signal_session`, `suspend_session` and `resume_session` stopped at the first process group that refused the signal (`sudo` in front), so the groups after it kept running. They now signal every group and return that error only when none was reached.
+- Fixed (macOS): on an exFAT or FAT drive, `open` refused photos, transcripts and other documents as programs. It now ignores the execute bit there for a file with an extension; listed extensions, files without one, and script and Terminal profile files (by extension or a leading `#!`) are still refused.
+- Fixed: with fish as the login shell, `env_values` returned nothing, so keys set only in the shell were missing. It now writes a script fish can read.
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
 - Additive, from a host: `show`. Written, not compiled.
 - Additive, moved from a host: `ReadLedger`, bytes read per named reader against the process total. Not compiled or run.
-- Moved from a host, written, not compiled: `sibling::launch`, an alias launcher for the program beside this one.
-- Additive, moved from an app, written, not compiled: `run_or_stderr`. Written, not compiled.
+- Moved from a host, written: `sibling::launch`, an alias launcher for the program beside this one.
+- Additive, moved from an app, written: `run_or_stderr`. Written, not compiled.
 - Fixed (macOS and Linux): the parent-death watchdog could keep a pipe that another thread opened just before the fork, so the reader of that pipe saw no end until the watched child left. It now closes those too.
 - Fixed (macOS): the parent-death watchdog left once the group leader exited, so a member that ignored `SIGTERM` kept running. After the supervisor's exit it now waits until the group is empty, or sends `SIGKILL` after two seconds. A leader that exits first (also before the watchdog registered it) now leaves the watchdog waiting 200 ms for the supervisor's exit, as on Linux. A supervisor that exits later than that is unchanged: the leader left on its own and members it left running are not signalled. A leader id of 0 or 1, or the supervisor's own group, is now refused (`InvalidInput`). Not compiled or run.
 - Fixed: jobs of a terminal could outlive a killed host when the shell died before the session watchdog had recorded them. On macOS a job is now proven by its original parent; everywhere the first second is scanned every 25 ms.
@@ -50,7 +50,7 @@
 
 - New (macOS and Linux): `tie_session_to_parent(leader_pid)` ties every process of a terminal session, including jobs in their own process groups, to this process (coderight#448).
 
-- macOS thread samples carry `cpu_seconds`; the kernel already returned it (Prana issue #444). Not compiled.
+- macOS thread samples carry `cpu_seconds`; the kernel already returned it (Prana issue #444).
 
 ## 0.5.18
 

@@ -9,26 +9,26 @@
 - The README no longer names a script that was removed with the Node release tool. The code is the same.
 
 ## 0.4.9
-- **Not compiled:** a value under a name that ends in `sha256`, `sha1`, `sha512`, `digest` or `hash` is no longer taken for a secret only because the name also holds `auth`, `key` or the like: a record's own digests made the memory store refuse it.
-- Security (not compiled): `secrets` also masks the password of `user:password@host:port` written with no scheme and of `curl -u`/`--user`, and no longer masks code under a secret name (a call, a type, `<string>`).
-- Security (not compiled): `validate_endpoint` reads the URL with the `url` crate (new dependency) and refuses what it cannot read; cleartext needs a loopback host written literally.
+- A value under a name that ends in `sha256`, `sha1`, `sha512`, `digest` or `hash` is no longer taken for a secret only because the name also holds `auth`, `key` or the like: a record's own digests made the memory store refuse it.
+- Security: `secrets` also masks the password of `user:password@host:port` written with no scheme and of `curl -u`/`--user`, and no longer masks code under a secret name (a call, a type, `<string>`).
+- Security: `validate_endpoint` reads the URL with the `url` crate (new dependency) and refuses what it cannot read; cleartext needs a loopback host written literally.
 
-- Not compiled: `secrets` no longer masks harmless coding text (type and schema words; digits under token, key and secret names; names ending in `tokens`, `_count`, `_limit`, `_expiry`, `_type`, `_id`; `secretary`, which is not the word `secret`). Named values keep their name for every caller, `whole` included. Added: URL passwords of any length, `Basic` under a quoted `Authorization`, `pin` as a name.
-- Security, not compiled: new `secrets`, the one table of secret shapes for the workspace; every other scanner calls it. `scrub_text` and the functions over it now also redact what it finds (more shapes, `name=value` and quoted values under secret names, key blocks to their end).
-- Security (not compiled): `http://localhost:80@evil.example` passed as loopback and logs went to evil.example in cleartext.
+- `secrets` no longer masks harmless coding text (type and schema words; digits under token, key and secret names; names ending in `tokens`, `_count`, `_limit`, `_expiry`, `_type`, `_id`; `secretary`, which is not the word `secret`). Named values keep their name for every caller, `whole` included. Added: URL passwords of any length, `Basic` under a quoted `Authorization`, `pin` as a name.
+- Security: new `secrets`, the one table of secret shapes for the workspace; every other scanner calls it. `scrub_text` and the functions over it now also redact what it finds (more shapes, `name=value` and quoted values under secret names, key blocks to their end).
+- Security: `http://localhost:80@evil.example` passed as loopback and logs went to evil.example in cleartext.
 
 ## 0.4.8
-- Additive, moved from a host, not compiled: `activity::Moves::from_runs`.
+- Additive, moved from a host: `activity::Moves::from_runs`.
 - Security: signature, token and credential query values (`?X-Amz-Signature=`, `&sig=`) are now redacted on a path with no scheme, and URLs written with escaped slashes (`https:\/\/`) are redacted like other URLs. Not compiled or run.
 - Security: URL redaction (`redact_url_text` and every text scrub) stopped at a comma, bracket or apostrophe inside a query, fragment or `user:password@`, or in the path before a query, leaving the rest readable. Such a URL now runs to whitespace, a double quote, a backtick or an angle bracket; closing punctuation at its end stays outside. Not compiled or run.
-- Additive, written, not compiled: `activity::{assemble, Source, Moves}`, reading a history's sources into one timeline.
-- Fixed (Windows): crash and diagnostic reports named Windows 11 as "Windows 10". A build from 22000 is now named Windows 11. Not compiled.
+- Additive, written: `activity::{assemble, Source, Moves}`, reading a history's sources into one timeline.
+- Fixed (Windows): crash and diagnostic reports named Windows 11 as "Windows 10". A build from 22000 is now named Windows 11.
 - Additive, moved from a host: `EventFile`, a capped JSONL event file written off the calling thread, and `stderr_sink`, a child's standard error into a rotating file. Not compiled or run.
 
 - Additive, from a host: `activity`, `line_log`, `switch_log`. Written, not compiled.
 - Additive, moved from a host: `kv`, `key=value` event lines and a note when a log rotation fails. Not compiled or run.
 - Additive, moved from a host: `ChangedLines`, which writes a line only when it differs from the last one under its key. Not compiled or run.
-- Additive, moved from an app, written, not compiled: `webview_batch` and `WebviewEvent`, log events from a web page. Written, not compiled.
+- Additive, moved from an app, written: `webview_batch` and `WebviewEvent`, log events from a web page. Written, not compiled.
 - Security: `redact_json_pairs` and `redact_json_pairs_with_marker` missed a secret when an earlier quote in the text opened nothing (`the 5" disk: {"access_token": ...`), and `redact_json_pairs` left a value that was cut off before its closing quote readable. Both now share one scan. Not compiled or run.
 - Additive, moved from a host: `read_last_lines`, the last lines of a log, each cut to a length, and `read_capped_text`, a size-limited read of a file or of its end. Not compiled or run.
 

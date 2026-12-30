@@ -3,7 +3,7 @@
 ## 0.1.1
 
 - Anthropic client: signed thinking is kept per reply and given back only when one reply owns it.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.1.0
 

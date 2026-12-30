@@ -3,12 +3,12 @@
 ## 0.1.8
 
 - A diff pairs the lines both sides share at the start and the end without a table, and cuts larger stretches at lines that occur once on each side, so an edit costs as much as the lines it touches.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.1.7
 
-- Add `HistoryStore::change_is_recorded`, so a change is not given a second restore point. Additive. Not compiled.
-- Data loss fixed: the next rewind or redo deleted the only copy of what a rewind had removed or replaced, and so did a refused redo. That copy now moves to `history/%kept/<session>/` (new `HistoryStore::kept_dir`), kept for 30 days and 5 GiB per workspace, never removing the newest; if it cannot be moved, nothing is restored. Deleting a session still removes its snapshots and redo stash, but not this folder. Not compiled.
+- Add `HistoryStore::change_is_recorded`, so a change is not given a second restore point. Additive.
+- Data loss fixed: the next rewind or redo deleted the only copy of what a rewind had removed or replaced, and so did a refused redo. That copy now moves to `history/%kept/<session>/` (new `HistoryStore::kept_dir`), kept for 30 days and 5 GiB per workspace, never removing the newest; if it cannot be moved, nothing is restored. Deleting a session still removes its snapshots and redo stash, but not this folder.
 
 ## 0.1.6
 

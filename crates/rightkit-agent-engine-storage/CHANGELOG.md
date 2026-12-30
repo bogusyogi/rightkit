@@ -5,7 +5,7 @@
 - Stored events carry a checksum that is checked when they are read (`events/checksum.rs`).
 - Resume checkpoints: the state a resume had rebuilt at one sequence number, so the next resume starts there.
 - New `harness_options` and `user_rules`, and a schema file for a fresh database.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.4.1
 

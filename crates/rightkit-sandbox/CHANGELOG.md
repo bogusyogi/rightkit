@@ -4,28 +4,28 @@
 
 - Linux, strict seccomp on x86_64: a deny-list mode that refuses the network, other processes, mounts and kernel settings and lets ordinary programs run, with `socketpair` allowed for `AF_UNIX`.
 - Linux: an option that also allows what a compiler driver needs to start its tools (`local_build_calls`), off by default.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.7.3
 
 - Fixed (Windows): a sandboxed command, git writes included, failed for a user without administrator rights when the folder was under `C:\Users` (`AppContainer ancestor access failed`, error 5). A folder above the granted ones whose permissions the user may not change is now skipped, as the browser launch already did; the command gets no access it did not have.
 - Fixed (Windows): `run_git_write` failed for a user with a `.gitconfig`, which the sandboxed git could see and not read. That file is no longer looked for inside; the settings that decide what is written are read outside and passed in, as before.
-- Windows, without the `pty` feature: the pseudoconsole launch is not built, so it no longer fails a build that denies dead code. Not compiled.
-- Windows: writing with git in the sandbox works on the system drive; on another drive it may be refused, and then nothing is written. On such a machine the sandboxed git cannot resolve a folder there (rightkit#2960). The published 0.7.1 does the same. A repair (a one-time grant on the drive's root, or another way for such drives) is open for the next version, after an experiment on Windows; the sandbox is not weakened for it. Not compiled.
-- On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
+- Windows, without the `pty` feature: the pseudoconsole launch is not built, so it no longer fails a build that denies dead code.
+- Windows: writing with git in the sandbox works on the system drive; on another drive it may be refused, and then nothing is written. On such a machine the sandboxed git cannot resolve a folder there (rightkit#2960). The published 0.7.1 does the same. A repair (a one-time grant on the drive's root, or another way for such drives) is open for the next version, after an experiment on Windows; the sandbox is not weakened for it.
+- On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words.
 
 ## 0.7.2
 
-- **Security (macOS): a write-confined command could run code outside its sandbox** with the user's full rights: `open` on a `.command` file or an app it had written, an Apple event to another app, or `launchctl submit`. The write-only profile (`write_only_profile`, `write_only_profile_with`, `ConfinementMode::WriteOnly`, `run_git_write`) now denies `lsopen`, `appleevent-send` and `job-creation`. A command that needs one of these, such as a tool that opens a browser, is now refused; the host must do it with the user's approval. Other system services stay reachable. Not compiled.
+- **Security (macOS): a write-confined command could run code outside its sandbox** with the user's full rights: `open` on a `.command` file or an app it had written, an Apple event to another app, or `launchctl submit`. The write-only profile (`write_only_profile`, `write_only_profile_with`, `ConfinementMode::WriteOnly`, `run_git_write`) now denies `lsopen`, `appleevent-send` and `job-creation`. A command that needs one of these, such as a tool that opens a browser, is now refused; the host must do it with the user's approval. Other system services stay reachable.
 
 ## 0.7.1
 
-- **Fixed (Windows): `run_git_write` wrote files unfiltered and reported success** when the repository used a git filter: git runs filters through a shell that cannot start in an app container. It now refuses such a repository (`Unsupported`, naming the filter), and marks every other configured filter required. Not compiled.
-- **Security:** `run_git_write` could be given write access to the repository above the project, through a `.git` file, worktree data and `core.worktree` an agent wrote. The repository must now be the one whose `.git` is nearest above the folder. Not compiled.
-- **Security (Linux, macOS):** a repository folder swapped for a link after `run_git_write` had checked it took the write access with it. The access is now for the checked name only. Not compiled.
-- **Security:** under `run_git_write` a program the config names could reach local sockets (D-Bus, Docker) and, on Linux, signal other processes. Both are now closed; on macOS launch services stay reachable. Not compiled.
-- Fixed (Linux): `run_git_write` failed for a user whose git config includes another file. The files the user's and the system's config include are now readable; a file only the repository's config includes is not. Not compiled.
-- **Security (Linux): a folder that is swapped for a link while the Landlock rules are made is not granted.** The rule was made for whatever the name led to at that moment. Not compiled.
+- **Fixed (Windows): `run_git_write` wrote files unfiltered and reported success** when the repository used a git filter: git runs filters through a shell that cannot start in an app container. It now refuses such a repository (`Unsupported`, naming the filter), and marks every other configured filter required.
+- **Security:** `run_git_write` could be given write access to the repository above the project, through a `.git` file, worktree data and `core.worktree` an agent wrote. The repository must now be the one whose `.git` is nearest above the folder.
+- **Security (Linux, macOS):** a repository folder swapped for a link after `run_git_write` had checked it took the write access with it. The access is now for the checked name only.
+- **Security:** under `run_git_write` a program the config names could reach local sockets (D-Bus, Docker) and, on Linux, signal other processes. Both are now closed; on macOS launch services stay reachable.
+- Fixed (Linux): `run_git_write` failed for a user whose git config includes another file. The files the user's and the system's config include are now readable; a file only the repository's config includes is not.
+- **Security (Linux): a folder that is swapped for a link while the Landlock rules are made is not granted.** The rule was made for whatever the name led to at that moment.
 - **Fixed (feature `execution`): a process that a command leaves running in its process group is stopped when the command exits.** `LocalEffectPerformer` saw the exit first and then signalled nothing, so the leftover kept running and the caller got `Internal` for a command that had succeeded. The result now carries the command's own status with `cleanup_attempted`.
 - **Fixed (macOS): a secret under `deny_read` could be read after moving a folder above it.** The rules name paths, so renaming a parent took the secret out of the rule. Those folders can no longer be renamed or removed by the child; files beside the secret still can. For a glob this covers its literal folders and every folder pattern below them, after `**` too. A folder that only `**` (alone or with one `*`) matches can still be renamed, because it still matches anywhere under the glob's literal folders. Below a name that sits between two `**` (`**/secrets/**/key`) no folder can be renamed. What remains: such a freely renamed folder moved into another writable root outside the literal folders, and a `**` inside a longer name (`a**b`).
 - **Fixed (Linux): `deny_read` wins over a root granted inside it, and holds in the system roots.** Both got a full grant before.

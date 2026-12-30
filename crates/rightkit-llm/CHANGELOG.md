@@ -3,7 +3,7 @@
 ## 0.9.4
 
 - More rows in `assets/model-profiles.json`.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.9.3
 
@@ -18,33 +18,33 @@
 ## 0.9.1 (unpublished)
 
 - **Breaking:** `BrokerRecord` has a new optional field `store_unreadable`, set when the credential store could not be read; `configured` is unchanged. `TransformTarget` has a new private field: build it with `TransformTarget::new`.
-- Fixed: reasoning from the same model served by another provider is dropped from the request, not kept. Not compiled.
-- Fixed: a failed credential command or a missing resolver no longer marks a signed-out subscription as expired; a working sign-in clears an earlier failure. Not compiled.
-- Fixed: `replace_secure_store_key` refuses a provider with no secure store key, instead of saving a key nothing reads. Not compiled.
-- Fixed: a key whose write cannot be read back is undone, and the error says whether the previous key is still in place. Not compiled.
-- Fixed: GitHub requests percent-encode owner, repo, path and ref; base64 content with a character outside the standard alphabet is an error. Not compiled.
-- Fixed: a dotenv value wrapped in quotes is saved so it reads back unchanged. Not compiled.
-- Fixed: a route's routing order is stable for equal priorities, and a refusal reason redacts the token after `Bearer`. Not compiled.
-- Fixed: a reasoning-block file no longer grows on each re-remembered key. Not compiled.
-- Fixed: the replay recorder keeps usage counts (`max_tokens` and similar), refuses scenario names that leave the corpus directory, and redacts credential keys in recorded error bodies; a fixture that fails to load is no longer overwritten. Not compiled.
-- Fixed: an `http://[::1]` base URL reaches the egress guard instead of the https refusal. Not compiled.
-- Security (not compiled): a plugin endpoint must use https unless it is on this computer, and more spellings of a secret header are refused.
-- The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths). Not compiled.
-- **Breaking:** ProviderHostOptions::ALL no longer turns on forward_malformed_tool_calls or surface_cut_tool_calls; set them explicitly. Not compiled.
-- list_status reports a configured command credential source without running the command, and no longer fails when no command resolver is wired. Not compiled.
-- An error body of exactly 64 KiB is no longer shown as truncated. Not compiled.
-- The Command Code sign-in asks for its first answer, which can be an API key, through a secret prompt. Not compiled.
+- Fixed: reasoning from the same model served by another provider is dropped from the request, not kept.
+- Fixed: a failed credential command or a missing resolver no longer marks a signed-out subscription as expired; a working sign-in clears an earlier failure.
+- Fixed: `replace_secure_store_key` refuses a provider with no secure store key, instead of saving a key nothing reads.
+- Fixed: a key whose write cannot be read back is undone, and the error says whether the previous key is still in place.
+- Fixed: GitHub requests percent-encode owner, repo, path and ref; base64 content with a character outside the standard alphabet is an error.
+- Fixed: a dotenv value wrapped in quotes is saved so it reads back unchanged.
+- Fixed: a route's routing order is stable for equal priorities, and a refusal reason redacts the token after `Bearer`.
+- Fixed: a reasoning-block file no longer grows on each re-remembered key.
+- Fixed: the replay recorder keeps usage counts (`max_tokens` and similar), refuses scenario names that leave the corpus directory, and redacts credential keys in recorded error bodies; a fixture that fails to load is no longer overwritten.
+- Fixed: an `http://[::1]` base URL reaches the egress guard instead of the https refusal.
+- Security: a plugin endpoint must use https unless it is on this computer, and more spellings of a secret header are refused.
+- The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths).
+- **Breaking:** ProviderHostOptions::ALL no longer turns on forward_malformed_tool_calls or surface_cut_tool_calls; set them explicitly.
+- list_status reports a configured command credential source without running the command, and no longer fails when no command resolver is wired.
+- An error body of exactly 64 KiB is no longer shown as truncated.
+- The Command Code sign-in asks for its first answer, which can be an API key, through a secret prompt.
 
 ## 0.9.0
-- Fixed: a chat-completions reply that the provider ended with an error (an `error` object or `finish_reason: "error"`) was accepted as a finished answer. It is now an error; streamed text stays with the caller, and an unstreamed reply returns it in `IncompleteOutput`. Not compiled.
-- Fixed: with a thinking-block binding set, the Anthropic client removed the thinking of the same model's earlier replies from every request, because it compared the reply's host with the word "anthropic". It now compares hosts, so only another model's or another host's thinking is removed. New `history_transform::origin_provider`. Not compiled.
-- Additive, moved from a host, not compiled: `agent_providers::configured_context_window`, a resolver for `set_context_window_resolver` that reads the `rightkit-agent-config` files. (bogusyogi/coderight#567)
-- **Security:** every agent provider request (chat completions, Codex Responses, Anthropic Messages) is masked for secrets where its body is made final, so a caller with its own client or messages cannot send a key. New `agent_providers::secret_mask::mask_request_secrets`. Text a session already masked, signed thinking blocks, inline images and tool definitions are sent unchanged. Not compiled.
-- `OpenAiCompatClient::complete_with_tools_metadata` (and the calls built on it) fails with `ProviderError::Sse` on a stream chunk it cannot read, as the streaming call does; it used to skip the chunk and return the turn with that output missing. The only payloads either call skips are `[DONE]` and an empty `data:` line (the streaming call used to fail on the empty line). A failure the provider reports inside the stream as an object with a top-level `error` (OpenRouter, Ollama) now fails the turn in both calls, as above; it used to be read as an empty chunk and dropped. Not compiled.
+- Fixed: a chat-completions reply that the provider ended with an error (an `error` object or `finish_reason: "error"`) was accepted as a finished answer. It is now an error; streamed text stays with the caller, and an unstreamed reply returns it in `IncompleteOutput`.
+- Fixed: with a thinking-block binding set, the Anthropic client removed the thinking of the same model's earlier replies from every request, because it compared the reply's host with the word "anthropic". It now compares hosts, so only another model's or another host's thinking is removed. New `history_transform::origin_provider`.
+- Additive, moved from a host: `agent_providers::configured_context_window`, a resolver for `set_context_window_resolver` that reads the `rightkit-agent-config` files. (bogusyogi/coderight#567)
+- **Security:** every agent provider request (chat completions, Codex Responses, Anthropic Messages) is masked for secrets where its body is made final, so a caller with its own client or messages cannot send a key. New `agent_providers::secret_mask::mask_request_secrets`. Text a session already masked, signed thinking blocks, inline images and tool definitions are sent unchanged.
+- `OpenAiCompatClient::complete_with_tools_metadata` (and the calls built on it) fails with `ProviderError::Sse` on a stream chunk it cannot read, as the streaming call does; it used to skip the chunk and return the turn with that output missing. The only payloads either call skips are `[DONE]` and an empty `data:` line (the streaming call used to fail on the empty line). A failure the provider reports inside the stream as an object with a top-level `error` (OpenRouter, Ollama) now fails the turn in both calls, as above; it used to be read as an empty chunk and dropped.
 - **Breaking:** `agent_providers::replay`: the ten files in `fixtures/replay-corpus` say what they are, hand-written scripts, and have no age. Gone: `check_freshness`, `freshness_warning`, `CORPUS_MAX_AGE_DAYS`, `CORPUS_MAX_AGE_SECS`, `CorpusError::Stale` and `CorpusError::UnparseableTimestamp`; `CorpusHeader::recorded_at` is an `Option` that only the recorder sets. The loaders refused the scripts from 8 November on and fell back to the same text in code.
-- #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive. Not compiled.
+- #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive.
 
-- #1128: the ChatGPT sign-in builds its pasted-code and callback exchange with `rightkit-oauth` (`authorization_request_for`, `exchange_form`), still sent through the host's `FormPoster`; its own request body and token parser are removed. Needs the `rightkit-oauth` release that adds `exchange_form`. Not compiled.
+- #1128: the ChatGPT sign-in builds its pasted-code and callback exchange with `rightkit-oauth` (`authorization_request_for`, `exchange_form`), still sent through the host's `FormPoster`; its own request body and token parser are removed. Needs the `rightkit-oauth` release that adds `exchange_form`.
 - **Breaking:** `ProviderHostOptions` gains `forward_malformed_tool_calls` (exhaustive struct literals must add it): a finished streamed reply delivers a call with bad JSON arguments instead of failing (bogusyogi/coderight#756).
 - `ProviderHostOptions::surface_cut_tool_calls` (new field, off by default): an Anthropic stream delivers each closed tool block at once, so a cut stream names the calls it carried (bogusyogi/coderight#556).
 - With `truncated_tool_call_recovery`, a Codex Responses reply cut inside a call's arguments drops that call and ends with the limit reason instead of failing (bogusyogi/coderight#548).

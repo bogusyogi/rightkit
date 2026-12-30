@@ -4,16 +4,16 @@
 
 - New event `AssistantStepRecorded`: one reply of the model as the next request repeats it, with the provider's own signed form of the thinking. A resumed session is rebuilt from it, so its history is sent unchanged and the prompt cache still matches.
 - Three more tests that code assigned to a secret-sounding name is not masked and a literal secret still is.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 
 ## 0.5.1
 
-- Security, not compiled: `secret_scan` takes its shapes from `rightkit_logs::secrets` (new dependency). More is found, with new placeholder kinds; a quoted value with spaces goes whole.
+- Security: `secret_scan` takes its shapes from `rightkit_logs::secrets` (new dependency). More is found, with new placeholder kinds; a quoted value with spaces goes whole.
 
 ## 0.5.0
 
-- **Security:** `secret_scan` finds a value behind an escaped quote (JSON inside text). A quoted value ends at the quote that opened it. Member names and numbers under a secret name are masked. New `rename_members`, `replace_secrets`, `replace_json_secrets`, `replace_argument_secrets`, `redacted_placeholder`: one walker for the session mask and the mask at the provider boundary. Not compiled.
-- `secret_scan::find_secrets` never returns overlapping spans: `PRIVATE_KEY="-----BEGIN PRIVATE KEY-----..."` gave two, and masking it panicked. New `secret_scan::is_secret_value`. Not compiled.
+- **Security:** `secret_scan` finds a value behind an escaped quote (JSON inside text). A quoted value ends at the quote that opened it. Member names and numbers under a secret name are masked. New `rename_members`, `replace_secrets`, `replace_json_secrets`, `replace_argument_secrets`, `redacted_placeholder`: one walker for the session mask and the mask at the provider boundary.
+- `secret_scan::find_secrets` never returns overlapping spans: `PRIVATE_KEY="-----BEGIN PRIVATE KEY-----..."` gave two, and masking it panicked. New `secret_scan::is_secret_value`.
 - Documented: `retained_turns` of `u32::MAX` marks a plan context clear (bogusyogi/coderight#66).
 - `turnUsage` has an optional `provider` field (bogusyogi/coderight#605). Breaking only for a pattern that names every field of `TurnUsage` without `..`.
 - `toolApprovalRequested` has an optional `details` field (`ApprovalCardDetails`: a vendor CLI's title, display name, description, reason, suggestions and default). Breaks code that builds the variant or names all its fields.

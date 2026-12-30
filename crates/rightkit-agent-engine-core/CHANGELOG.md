@@ -5,14 +5,14 @@
 - New modules `harness_options`, `loop_tree` (it replaces `tool_loop_idempotency`), `own_files`, `priced_compaction` and `warm_cache`.
 - `record_step` stores each reply as the next request repeats it (`AssistantStepRecorded`), so a resumed session sends its history unchanged.
 - A turn a loop guard ended fails with its own kind. The local skills a user's message triggers are named to the model.
-- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+- Carried from CodeRight's harness comparison.
 ## 0.5.0
 
 - Breaking: needs `rightkit-agent-coding-tools` 0.4, whose types this API shows.
 
 ## 0.4.1
 
-- Compaction moved to `rightkit-agent-compaction` and turn recovery, verification and tool policy to `rightkit-agent-turn-recovery`. Every public path and feature is re-exported unchanged. Not compiled.
+- Compaction moved to `rightkit-agent-compaction` and turn recovery, verification and tool policy to `rightkit-agent-turn-recovery`. Every public path and feature is re-exported unchanged.
 
 ## 0.4.0
 
@@ -20,49 +20,49 @@
 
 ## 0.3.0
 - Security: `rquickjs` 0.15, whose QuickJS fixes use-after-free bugs (RUSTSEC-2026-0709). A script that gets stuck after an `await` is still stopped at its deadline.
-- Fixed: `CompactionRolloutLineage::truncate_at` cuts at the fork's own segment, so a session that compacted more than once keeps its later segments up to the fork. Not compiled.
+- Fixed: `CompactionRolloutLineage::truncate_at` cuts at the fork's own segment, so a session that compacted more than once keeps its later segments up to the fork.
 
-- Fixed: an application that fails on the store or the authority is not kept as a receipt, so the same proposal can be retried; applications run one at a time. Not compiled.
-- Fixed: when the guidance store cannot be re-listed after a commit, every projection reports failed instead of regenerating from pre-mutation records. Not compiled.
-- Fixed: an assurance ledger that cannot be read opens as an error, not as an empty ledger; an empty repository scope allows no path. Not compiled.
-- Fixed: a refine or pinned fold keeps pinned messages in the transcript; preserved tool output has every closing `tool_output` tag escaped. Not compiled.
-- Fixed: transcript messages carry the time they were made, not the placeholder `t`. Not compiled.
-- Fixed: two tool calls with one id in one response no longer both run under that id; an identical repeat is dropped. Not compiled.
-- Changed: the interpreter for Python files is probed once per project root, and each file is hashed once per staleness check. Not compiled.
+- Fixed: an application that fails on the store or the authority is not kept as a receipt, so the same proposal can be retried; applications run one at a time.
+- Fixed: when the guidance store cannot be re-listed after a commit, every projection reports failed instead of regenerating from pre-mutation records.
+- Fixed: an assurance ledger that cannot be read opens as an error, not as an empty ledger; an empty repository scope allows no path.
+- Fixed: a refine or pinned fold keeps pinned messages in the transcript; preserved tool output has every closing `tool_output` tag escaped.
+- Fixed: transcript messages carry the time they were made, not the placeholder `t`.
+- Fixed: two tool calls with one id in one response no longer both run under that id; an identical repeat is dropped.
+- Changed: the interpreter for Python files is probed once per project root, and each file is hashed once per staleness check.
 
-- Fixed, not compiled: a tool result that is not stored within 30 s stops the turn instead of being sent to the provider; `Conduit::durable_settled` returns whether it settled; a summary keeps an obligation only by its whole id or its text.
-- **Fixed** (not compiled): the required test run has its own budget (10 min, `VerifyBudgets::per_test`; all units 11 min) instead of 15 s, and a host sets the budgets with `host_options::set_verify_budgets`.
+- Fixed: a tool result that is not stored within 30 s stops the turn instead of being sent to the provider; `Conduit::durable_settled` returns whether it settled; a summary keeps an obligation only by its whole id or its text.
+- **Fixed**: the required test run has its own budget (10 min, `VerifyBudgets::per_test`; all units 11 min) instead of 15 s, and a host sets the budgets with `host_options::set_verify_budgets`.
 
-- **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
+- **Security**: an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
 
-- **Security** (not compiled): every assurance ledger line is signed with a key of the host kept outside the workspace and checked when read; a line written by hand no longer counts as proof. Ledgers written before this are not trusted.
+- **Security**: every assurance ledger line is signed with a key of the host kept outside the workspace and checked when read; a line written by hand no longer counts as proof. Ledgers written before this are not trusted.
 
-- **Security:** the host an approval card names is read with the `url` crate (new dependency); an unreadable address is named as such. Not compiled.
-- **Changed:** after a stop, and so after a revoke, which reaches a running engine as a stop, no `PostToolUse`, `PostToolUseFailure`, `PostToolBatch` or `FileChanged` hook starts, neither the command hooks the engine runs nor the hooks its `PostToolUse` event feeds, and no verifier starts; `main` ran them for the calls that had finished. A `PostToolBatch` or `FileChanged` hook already running runs to its end or its own timeout; a running `PostToolUse` hook is cut, as before. Several hooks configured on one event run as one chain, so the rest of a chain already running still starts. One `post_edit_verification` observation and a note to the model name the skipped hooks and the edited files left unverified. Not compiled.
-- **Security:** through a link inside the workspace, an Allow for the target alone ran the call and hid an Ask or Deny for the path as written; both paths are judged now, so an Allow must cover both. Not compiled.
-- **Security:** on Mac and Linux an absolute path such as `/ws/up/../../private/k.png` read as outside the workspace while it opened a file inside; that file is judged now. Not compiled.
-- **Security:** a write tool with no statement of its arguments, such as a host's own, changed an existing test file without asking; it asks again. Not compiled.
-- **Security:** an Allow such as `docs/*` let the agent write a link outside it, such as `CLAUDE.md` pointing into `docs`, and the write replaced the link. An Allow must now cover the link too. Not compiled.
-- **Security:** on Mac and Linux, `src/link/../key.png` was judged as `src/key.png` while a tool could open the file beside the link's target. Both are now judged: a Deny on either holds, an Allow must cover both. Not compiled.
-- **Security:** a file rule could be missed when the agent wrote the file another way: an absolute path for a relative rule or the reverse, `..`, `//`, `\`, a link, or a name Windows trims such as `private./key.txt`; an approval rule matching one way could hide a Deny matching another. Each rule is now judged on the file the disk opens, the first matching rule wins once, and the path as written can only make the answer stricter. Not compiled.
-- An Allow for a folder now covers its files however the call writes them (relative, absolute, `./`), and no longer a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`: the rules must allow that file too. Not compiled.
-- **Security:** a relative rule no longer counts the folders above the workspace when the call wrote a relative path. Not compiled.
-- The build could take a `rightkit-agent-policy` too old for this version; it now requires 0.2.6. Not compiled.
-- The approval card for a change on GitHub, such as `merge_pr`, said "A file change". It now says the call reaches an outside service and cannot be taken back. Not compiled.
-- Fixed: after a rewind, reading a file again could answer "unchanged since earlier read" although its content was no longer in context; the file is sent again. Not compiled. (audit viewright-005-2)
-- Fixed: after rewinding a nearly full session the next turn could summarize the now short history, because the old context size stayed; the size is estimated again, an inline image as one image and not as its base64 text. Not compiled. (audit viewright-005-3)
-- Fixed: stopping a turn while a tool ran dropped the finished reply's tokens and cost from the totals and the budget; they are counted once, at the prices of that request, with its `turnUsage`. Not compiled. (audit viewright-005-4)
-- Fixed: after a compaction the token counters fell to the summary call's own numbers; `UsageUpdated` carries the session totals. Not compiled. (audit viewright-005-5)
-- Fixed: stopping a turn that had called no tool, or stopping between turns, could kill a background shell from an earlier turn such as a dev server; only the shells the stopped turn started are killed. A stop sent to an idle session no longer ends shells of a finished turn: a host that removes a session ends them itself. Not compiled. (audit viewright-005-7)
-- Fixed: a reply with more subagent calls than the limit left a tool result without its call, which providers can refuse; the call stays with its error result. Not compiled. (audit viewright-005-9)
-- Fixed: stopping a turn while an approval card was open left the card waiting; it is resolved as cancelled. Not compiled. (audit viewright-005-10)
-- **Security:** a skill's deny entry such as `Bash(rm *)`, `Write` or `mcp__server` matched no tool, so it blocked nothing. The whole tool is denied now (an argument rule is not matched), Claude Code tool names stand for the host's tools, and an `mcp_call` is denied under the MCP tool's name too. Not compiled.
-- **Security:** a skill's deny entry for an MCP server written with `-` or capitals, or with a `*` inside (`mcp__chrome-devtools__*`, `mcp__*__*create*`, `Bash*`), blocked nothing. MCP names are now cleaned like tool names and `*` matches anywhere, Claude Code names included. Not compiled.
-- **Security:** denying `AskUserQuestion`, `Agent`, `Skill`, `CronCreate`, `ListMcpResourcesTool` and other Claude Code names blocked nothing, `Edit` left `undo_edit`, `Read` left `view_image` and `WebFetch` left `recursive_fetch`. They are blocked now, and a deny entry that matches no built-in tool is logged. Not compiled.
-- **Security:** a skill that denied `Write` or `Edit` left `file_service`, which copies, moves and deletes files. The whole tool is denied now; allowing `Write` or `Edit` does not open it. Not compiled.
-- Fixed: a skill with `allowed-tools: Read` or another bare Claude Code name refused the host's own tool for it. The name now allows it. Not compiled.
-- **Security:** the session mask reads a tool call's arguments as JSON, so a value under a name such as `password` (a number too) and a key used as a member name are masked, reversibly, and a restored value with quotes or line breaks leaves the arguments valid JSON. New `SecretRedactor::restore_json`. Not compiled.
-- **Security:** a key placeholder in an `image_generate` prompt is no longer turned back into the key, as for the other tools that send their arguments to a third party. Not compiled.
+- **Security:** the host an approval card names is read with the `url` crate (new dependency); an unreadable address is named as such.
+- **Changed:** after a stop, and so after a revoke, which reaches a running engine as a stop, no `PostToolUse`, `PostToolUseFailure`, `PostToolBatch` or `FileChanged` hook starts, neither the command hooks the engine runs nor the hooks its `PostToolUse` event feeds, and no verifier starts; `main` ran them for the calls that had finished. A `PostToolBatch` or `FileChanged` hook already running runs to its end or its own timeout; a running `PostToolUse` hook is cut, as before. Several hooks configured on one event run as one chain, so the rest of a chain already running still starts. One `post_edit_verification` observation and a note to the model name the skipped hooks and the edited files left unverified.
+- **Security:** through a link inside the workspace, an Allow for the target alone ran the call and hid an Ask or Deny for the path as written; both paths are judged now, so an Allow must cover both.
+- **Security:** on Mac and Linux an absolute path such as `/ws/up/../../private/k.png` read as outside the workspace while it opened a file inside; that file is judged now.
+- **Security:** a write tool with no statement of its arguments, such as a host's own, changed an existing test file without asking; it asks again.
+- **Security:** an Allow such as `docs/*` let the agent write a link outside it, such as `CLAUDE.md` pointing into `docs`, and the write replaced the link. An Allow must now cover the link too.
+- **Security:** on Mac and Linux, `src/link/../key.png` was judged as `src/key.png` while a tool could open the file beside the link's target. Both are now judged: a Deny on either holds, an Allow must cover both.
+- **Security:** a file rule could be missed when the agent wrote the file another way: an absolute path for a relative rule or the reverse, `..`, `//`, `\`, a link, or a name Windows trims such as `private./key.txt`; an approval rule matching one way could hide a Deny matching another. Each rule is now judged on the file the disk opens, the first matching rule wins once, and the path as written can only make the answer stricter.
+- An Allow for a folder now covers its files however the call writes them (relative, absolute, `./`), and no longer a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`: the rules must allow that file too.
+- **Security:** a relative rule no longer counts the folders above the workspace when the call wrote a relative path.
+- The build could take a `rightkit-agent-policy` too old for this version; it now requires 0.2.6.
+- The approval card for a change on GitHub, such as `merge_pr`, said "A file change". It now says the call reaches an outside service and cannot be taken back.
+- Fixed: after a rewind, reading a file again could answer "unchanged since earlier read" although its content was no longer in context; the file is sent again. (audit viewright-005-2)
+- Fixed: after rewinding a nearly full session the next turn could summarize the now short history, because the old context size stayed; the size is estimated again, an inline image as one image and not as its base64 text. (audit viewright-005-3)
+- Fixed: stopping a turn while a tool ran dropped the finished reply's tokens and cost from the totals and the budget; they are counted once, at the prices of that request, with its `turnUsage`. (audit viewright-005-4)
+- Fixed: after a compaction the token counters fell to the summary call's own numbers; `UsageUpdated` carries the session totals. (audit viewright-005-5)
+- Fixed: stopping a turn that had called no tool, or stopping between turns, could kill a background shell from an earlier turn such as a dev server; only the shells the stopped turn started are killed. A stop sent to an idle session no longer ends shells of a finished turn: a host that removes a session ends them itself. (audit viewright-005-7)
+- Fixed: a reply with more subagent calls than the limit left a tool result without its call, which providers can refuse; the call stays with its error result. (audit viewright-005-9)
+- Fixed: stopping a turn while an approval card was open left the card waiting; it is resolved as cancelled. (audit viewright-005-10)
+- **Security:** a skill's deny entry such as `Bash(rm *)`, `Write` or `mcp__server` matched no tool, so it blocked nothing. The whole tool is denied now (an argument rule is not matched), Claude Code tool names stand for the host's tools, and an `mcp_call` is denied under the MCP tool's name too.
+- **Security:** a skill's deny entry for an MCP server written with `-` or capitals, or with a `*` inside (`mcp__chrome-devtools__*`, `mcp__*__*create*`, `Bash*`), blocked nothing. MCP names are now cleaned like tool names and `*` matches anywhere, Claude Code names included.
+- **Security:** denying `AskUserQuestion`, `Agent`, `Skill`, `CronCreate`, `ListMcpResourcesTool` and other Claude Code names blocked nothing, `Edit` left `undo_edit`, `Read` left `view_image` and `WebFetch` left `recursive_fetch`. They are blocked now, and a deny entry that matches no built-in tool is logged.
+- **Security:** a skill that denied `Write` or `Edit` left `file_service`, which copies, moves and deletes files. The whole tool is denied now; allowing `Write` or `Edit` does not open it.
+- Fixed: a skill with `allowed-tools: Read` or another bare Claude Code name refused the host's own tool for it. The name now allows it.
+- **Security:** the session mask reads a tool call's arguments as JSON, so a value under a name such as `password` (a number too) and a key used as a member name are masked, reversibly, and a restored value with quotes or line breaks leaves the arguments valid JSON. New `SecretRedactor::restore_json`.
+- **Security:** a key placeholder in an `image_generate` prompt is no longer turned back into the key, as for the other tools that send their arguments to a third party.
 - **Security:** a `command` argument counts only where the tool takes one. "Allow for this session" on another tool is bound to the exact call, not to a `command` the model added, and such a key satisfies no permission or ABAC rule. The same holds for every argument the tool does not declare. Rules read what each tool states it acts on (`tool_statement` in `rightkit-agent-coding-tools`), never what an argument is called. An allow must cover every command and file the call acts on, and each is judged on its own by permission and ABAC rules, the strictest answer deciding: the files of a patch (a `path` beside it used to stand in for them), both ends of a copy or move, each operation of a `file_service` batch. For a tool without a statement, such as every MCP tool, a rule written for an argument can refuse but no longer allow, and the user is asked; a rule that allows the whole tool works as before. A patch to an existing test file now asks like any other edit of one. The effects line of an approval leaves out undeclared arguments, lists paths outside the project first, and names both hosts when a call's `host` and `url` differ.
 - **Security:** a command in `task_create`, and a script for `schedule_cron`, are judged like a shell call: the same card, the same rules (`shell(...)` holds for them), guardrails and skill limits. In auto-safe mode any command ran without a card.
 - Security: while a call is still being judged, the check for a new test file reads only below the workspace. A path to another computer (`\\server\share`, any mix of slashes), outside the workspace or through `..` is judged by its text, and an entry that cannot be read no longer counts as a new file, which had allowed the write (bogusyogi/coderight#567).
@@ -81,10 +81,10 @@
 - Requires `rightkit-agent-config` 0.2.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - Requires `rightkit-hooks` 0.4.0.
-- The post-edit observation no longer reports a fan-out as clean when a required verifier produced no verdict, even when another verifier on the same file came back clean. Not compiled.
-- The designer prompt no longer has the agent fetch or install npm packages; uipro-cli and impeccable must already be on the host's PATH. Not compiled.
-- A tripped compaction breaker now stops automatic compaction attempts for the session; manual compaction still runs and a success clears it. Not compiled.
-- With the predating-config option set, a config file that was already broken and is still broken is listed as an optional unavailable check instead of a clean verdict. Not compiled.
+- The post-edit observation no longer reports a fan-out as clean when a required verifier produced no verdict, even when another verifier on the same file came back clean.
+- The designer prompt no longer has the agent fetch or install npm packages; uipro-cli and impeccable must already be on the host's PATH.
+- A tripped compaction breaker now stops automatic compaction attempts for the session; manual compaction still runs and a success clears it.
+- With the predating-config option set, a config file that was already broken and is still broken is listed as an optional unavailable check instead of a clean verdict.
 
 ## 0.2.8
 

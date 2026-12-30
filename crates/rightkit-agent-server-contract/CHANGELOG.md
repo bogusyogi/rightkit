@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-- The rewind data types (`rewind`), moved out of `rightkit-agent-server`. Not compiled.
+- The rewind data types (`rewind`), moved out of `rightkit-agent-server`.
 
 ## 0.1.0
 
