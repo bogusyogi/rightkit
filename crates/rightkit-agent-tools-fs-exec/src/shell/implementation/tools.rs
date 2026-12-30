@@ -395,7 +395,11 @@ pub async fn execute_shell(args: Value, ctx: &ToolContext, flavor: ShellFlavor) 
     result
 }
 
-async fn execute_shell_recorded(args: Value, ctx: &ToolContext, flavor: ShellFlavor) -> ToolResult {
+pub(super) async fn execute_shell_recorded(
+    args: Value,
+    ctx: &ToolContext,
+    flavor: ShellFlavor,
+) -> ToolResult {
     if shell_change_diff() {
         execute_shell_tracked(args, ctx, flavor).await
     } else {

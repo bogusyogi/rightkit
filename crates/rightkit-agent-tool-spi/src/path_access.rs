@@ -25,6 +25,13 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Whether `root` is in a git checkout. There a walk requires git, so that the ignore files above
+/// the checkout do not count: a sub-agent's checkout is in a folder that is ignored as a whole.
+#[doc(hidden)]
+pub fn in_git(root: &Path) -> bool {
+    root.ancestors().any(|folder| folder.join(".git").exists())
+}
+
 /// Compare filesystem scopes component-wise, treating Windows canonical
 /// drive/UNC prefixes as the same paths as their ordinary spellings.
 /// Physical symlink/junction containment is checked separately below.

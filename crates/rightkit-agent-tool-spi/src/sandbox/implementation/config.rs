@@ -220,7 +220,8 @@ pub const LINUX_SYSTEM_READ_FILES: &[&str] = &[
 ];
 /// The shared temporary folder, writable as on macOS and as in other agents' sandboxes.
 #[cfg(target_os = "linux")]
-pub(crate) const LINUX_TEMPORARY_FOLDER: &str = "/tmp";
+#[doc(hidden)]
+pub const LINUX_TEMPORARY_FOLDER: &str = "/tmp";
 /// Confine a vendor-driver `command` to its `executable`, `cwd` and managed `home`.
 /// Egress stays allowed: vendor CLIs talk to their own provider.
 ///

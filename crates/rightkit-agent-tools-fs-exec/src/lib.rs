@@ -54,9 +54,7 @@ pub mod secret_env;
 pub mod shell;
 
 pub(crate) use rightkit_agent_tool_spi::{
-    context, durable_write, effect_receipt_store, file_service, harness_options, host_names,
-    lock_recover, lsp_notify, observed_version, output_compaction, path_access, syntax,
-    test_change_flag, tool_options, tool_trait,
+    context, harness_options, host_names, lock_recover, output_compaction, path_access, tool_trait,
 };
 #[cfg(feature = "host")]
 pub(crate) use rightkit_agent_tool_spi::{

@@ -139,7 +139,7 @@ pub fn spill_shell_output_into(base: &Path, session_id: &str, full: &str) -> She
 
 /// The closing line of a [`View`](crate::output_diagnostics::View): how many lines it omits and how
 /// to read them. The copy is named in the short form [`shell_output_alias`] resolves.
-fn omission_note(
+pub(super) fn omission_note(
     view: &crate::output_diagnostics::View,
     captured: usize,
     spill: &ShellOutputSpill,
@@ -208,7 +208,10 @@ pub fn shell_output_alias(
 }
 
 /// The folder of this session's stored outputs, and of no other session's.
-fn stored_output_dir(workspace_root: &Path, session_id: &str) -> Option<std::path::PathBuf> {
+pub(super) fn stored_output_dir(
+    workspace_root: &Path,
+    session_id: &str,
+) -> Option<std::path::PathBuf> {
     let name = format!("{SHELL_OUTPUT_DIR}/0000000000000000.txt");
     let path = shell_output_alias(&name, workspace_root, session_id)?;
     path.parent().map(Path::to_path_buf)
@@ -216,7 +219,11 @@ fn stored_output_dir(workspace_root: &Path, session_id: &str) -> Option<std::pat
 
 /// `command` with the short name of each stored output written as its real path: the model greps the
 /// copy it was told about, and a shell does not know the short name.
-fn name_stored_outputs(command: &str, workspace_root: &Path, session_id: &str) -> String {
+pub(super) fn name_stored_outputs(
+    command: &str,
+    workspace_root: &Path,
+    session_id: &str,
+) -> String {
     const NAME_LEN: usize = SHELL_OUTPUT_DIR.len() + "/0123456789abcdef.txt".len();
     let mut out = String::new();
     let mut rest = command;

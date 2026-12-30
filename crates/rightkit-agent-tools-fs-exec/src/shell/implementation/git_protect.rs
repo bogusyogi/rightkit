@@ -357,7 +357,7 @@ fn names_git_configuration(command: &str) -> bool {
         .any(|name| command.contains(name))
 }
 
-async fn execute_shell_git_guarded(
+pub(super) async fn execute_shell_git_guarded(
     args: Value,
     ctx: &ToolContext,
     flavor: ShellFlavor,
