@@ -507,6 +507,9 @@ struct Received {
     /// Set to look into the device-link save folder while a file arrives.
     folder: OnceLock<PathBuf>,
     looked: Looked,
+    /// The names offered to B, and one whose first write fails.
+    offered: Mutex<Vec<String>>,
+    fail_once: Mutex<Option<&'static str>>,
 }
 
 impl Received {
@@ -555,10 +558,16 @@ impl StreamService for SmallDoor {
     }
 }
 
-struct Sink(Box<dyn MeshSink>, Arc<Received>);
+struct Sink(Box<dyn MeshSink>, Arc<Received>, String);
 
 impl BulkSink for Sink {
     fn write(&mut self, chunk: &[u8]) -> Result<(), MeshError> {
+        let mut failing = lock(&self.1.fail_once);
+        if failing.is_some_and(|name| self.2.ends_with(name)) {
+            failing.take();
+            return Err(MeshError::Store("the disk stopped answering".into()));
+        }
+        drop(failing);
         self.0.write(chunk).map_err(MeshError::Store)?;
         if let Some(folder) = self.1.folder.get() {
             look(&self.1.looked, folder);
@@ -601,8 +610,11 @@ impl BulkReceiver for Files {
             mime: offer.mime.clone(),
         };
         let from = device(&from.device_id, "A");
+        lock(&self.0.offered).push(offer.name.clone());
         match self.0.mesh.receive_begin(&from, &offer) {
-            Ok(MeshBegin::Sink(sink)) => Ok(Box::new(Sink(sink, self.0.clone()))),
+            Ok(MeshBegin::Sink(sink)) => {
+                Ok(Box::new(Sink(sink, self.0.clone(), offer.name.clone())))
+            }
             _ => Err(declined()),
         }
     }
@@ -904,6 +916,8 @@ impl World {
             endpoint: OnceLock::new(),
             folder: OnceLock::new(),
             looked: Arc::default(),
+            offered: Mutex::default(),
+            fail_once: Mutex::default(),
         });
         let (b_end, b_port) = endpoint(
             PEER,
@@ -1430,4 +1444,57 @@ fn a_name_that_climbs_out_of_the_folder_stays_inside_it() {
             assert!(path.starts_with(&save), "{}", path.display());
         }
     }
+}
+
+// ---- 6. a retry sends only what is missing (bogusyogi/prana#1015) ----------
+
+#[test]
+fn a_retry_after_an_interruption_sends_only_the_missing_files() {
+    let world = World::new(Setup {
+        twin: false,
+        ..Setup::default()
+    });
+    let folder = world.scratch.0.join("three");
+    std::fs::create_dir_all(&folder).expect("folder");
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        std::fs::write(folder.join(name), name.repeat(1000)).expect("file");
+    }
+    let paths = ["a.bin", "b.bin", "c.bin"]
+        .map(|n| folder.join(n).to_string_lossy().into_owned())
+        .to_vec();
+    *lock(&world.received.fail_once) = Some("b.bin");
+    let id = world.a.send("dev_b", paths, None, false).expect("started");
+    wait_for("the interruption", || {
+        world.mesh_rows().iter().any(|row| row["state"] == "failed")
+    });
+    let first: Vec<String> = std::mem::take(&mut *lock(&world.received.offered));
+    assert_eq!(first.len(), 2, "{first:?}");
+
+    world.a.retry(&id).expect("retried");
+    wait_for("the retry", || {
+        world.mesh_rows().iter().any(|row| row["state"] == "done")
+    });
+    let again = lock(&world.received.offered).clone();
+    assert_eq!(again.len(), 2, "{again:?}");
+    assert!(
+        again[0].ends_with("b.bin") && again[1].ends_with("c.bin"),
+        "{again:?}"
+    );
+    let mut saved: Vec<(String, Vec<u8>)> = world
+        .saved("mesh")
+        .iter()
+        .map(|p| {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (name, std::fs::read(p).expect("saved"))
+        })
+        .collect();
+    saved.sort();
+    let expected: Vec<(String, Vec<u8>)> = ["a.bin", "b.bin", "c.bin"]
+        .iter()
+        .map(|n| ((*n).to_string(), n.repeat(1000).into_bytes()))
+        .collect();
+    assert_eq!(saved, expected);
 }
