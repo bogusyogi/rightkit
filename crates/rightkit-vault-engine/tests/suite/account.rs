@@ -6,7 +6,8 @@ use rightkit_password_vault::engine::{CommandSet, DeviceKeyStore, JobResult, Sin
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_engine::account::{
     AccountCommands, Worker, WorkerCall, ACCOUNT_BROWSER_BEGIN, ACCOUNT_BROWSER_CANCEL,
-    ACCOUNT_BROWSER_FINISH, ACCOUNT_BROWSER_OPEN, ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
+    ACCOUNT_BROWSER_FINISH, ACCOUNT_BROWSER_OPEN, ACCOUNT_CREATE, ACCOUNT_RESET_PAGE,
+    ACCOUNT_SIGN_IN,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -463,4 +464,120 @@ fn leaving_the_sign_in_ends_the_wait_and_keeps_nothing() {
         let ended = waiting.join().map(|w| w.err()).unwrap_or_default();
         assert_eq!(ended.as_deref(), Some("browser"));
     });
+}
+
+/// A vault that is here with its window locked, as after a master password was reset at the site.
+struct Forgotten {
+    account: &'static str,
+    asked: Mutex<Vec<String>>,
+}
+
+impl CommandSet for Forgotten {
+    fn methods(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+        if method == "vault.status" {
+            return Ok(json!({ "exists": true, "unlocked": false, "account": self.account }));
+        }
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(method.to_owned());
+        Ok(json!({}))
+    }
+}
+
+/// A sync server that refuses the first password it is shown.
+#[derive(Clone)]
+struct SecondTry {
+    server: Lossy,
+    proofs: Arc<Mutex<u32>>,
+}
+
+impl Transport for SecondTry {
+    fn post(&self, request: &Request) -> Result<(u16, Vec<u8>), String> {
+        self.server.post(request)
+    }
+}
+
+impl Worker for SecondTry {
+    fn call(&self, call: &WorkerCall<'_>) -> Result<(u16, Vec<u8>), String> {
+        if call.url.ends_with("/v2/auth/prove") {
+            let mut proofs = self.proofs.lock().map_err(|e| e.to_string())?;
+            *proofs += 1;
+            if *proofs == 1 {
+                return Ok((401, Vec::new()));
+            }
+        }
+        self.server.call(call)
+    }
+}
+
+#[test]
+fn a_forgotten_password_takes_the_new_one_into_the_vault_that_is_here() {
+    for account in ["made-up-account", "another-account"] {
+        let vault = Arc::new(Forgotten {
+            account,
+            asked: Mutex::default(),
+        });
+        let service = SecondTry {
+            server: Lossy {
+                account: with_a_vault(),
+                ..Lossy::default()
+            },
+            proofs: Arc::default(),
+        };
+        let commands = AccountCommands::new(vault.clone(), service);
+        let sink: Sink = Arc::new(|_| {});
+        let call = |method: &str, params: Value| {
+            commands
+                .call(method, &params, false, &sink)
+                .map_err(|e| e.code.to_string())
+        };
+        let open = || call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+        let asked = || vault.asked.lock().map(|a| a.clone()).unwrap_or_default();
+
+        assert_eq!(
+            call(ACCOUNT_RESET_PAGE, json!({})).ok(),
+            Some(json!({ "page": "https://ward.orthiclabs.com/start/?recover=master" }))
+        );
+        assert_eq!(
+            call(ACCOUNT_BROWSER_BEGIN, json!({})).err().as_deref(),
+            Some("exists")
+        );
+
+        let begun = call(ACCOUNT_BROWSER_BEGIN, json!({ "forgot": true })).unwrap_or_default();
+        let page = begun["page"].as_str().unwrap_or_default().to_owned();
+        let port: String = page
+            .split("127.0.0.1%3A")
+            .nth(1)
+            .unwrap_or_default()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let state = page.split("state=").nth(1).unwrap_or_default().to_owned();
+        let browser = std::thread::spawn(move || {
+            come_back(&port, &format!("code=made-up-code&state={state}")).is_ok()
+        });
+        let finished = call(ACCOUNT_BROWSER_FINISH, json!({}));
+        assert!(browser.join().unwrap_or(false));
+
+        if account == "another-account" {
+            assert_eq!(finished.err().as_deref(), Some("other_account"));
+            assert_eq!(open().err().as_deref(), Some("signed_out"));
+            assert!(asked().is_empty());
+            continue;
+        }
+        assert!(finished.is_ok());
+        assert_eq!(open().err().as_deref(), Some("login_refused"));
+        assert!(asked().is_empty());
+        assert_eq!(
+            open().ok(),
+            Some(json!({ "signed_in": true, "account": "made-up-account" }))
+        );
+        // No device is enrolled and no vault written: the header is taken, then the vault unlocked.
+        assert_eq!(asked(), ["vault.sync.take_header", "vault.unlock"]);
+    }
 }

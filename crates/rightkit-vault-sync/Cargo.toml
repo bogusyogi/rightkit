@@ -68,3 +68,7 @@ required-features = ["driver"]
 [[test]]
 name = "driver_locks"
 required-features = ["driver"]
+
+[[test]]
+name = "driver_forgot"
+required-features = ["driver"]

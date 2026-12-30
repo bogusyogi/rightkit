@@ -2,6 +2,7 @@
 
 ## 0.6.1
 
+- `useAccountForm` serves the lock screen for a forgotten master password: `resetPassword`, the `reset` step and `haveNewPassword`; `accountResetPage` in the client. Needs `rightkit-vault-engine` 0.8.0.
 - `extensionDecide` and `extension_approvals` in the status.
 - `extension_open` in the status, `EXTENSION_OPEN` and `isExtensionOpen` for the refusal of recovery and joining.
 - `extensionUnlock`, `extensionRefuse` and `extension_requests` in the status.

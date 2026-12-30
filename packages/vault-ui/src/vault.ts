@@ -10,6 +10,7 @@ export type VaultCommand =
   | "vault.account.browser_finish"
   | "vault.account.browser_open"
   | "vault.account.browser_cancel"
+  | "vault.account.reset_page"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -156,10 +157,16 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     create: (accountId: string, password: string, collection?: string) =>
       call<{ account: string }>("vault.create", collection ? { account_id: accountId, password, collection } : { account_id: accountId, password }),
     /** Listens on this computer for a sign-in at the site. `page` is to be opened in the person's own browser. */
-    accountBrowserBegin: (isNew = false) => call<{ page: string }>("vault.account.browser_begin", isNew ? { new: true } : {}),
+    accountBrowserBegin: (isNew = false, forgot = false) =>
+      call<{ page: string }>("vault.account.browser_begin", { ...(isNew ? { new: true } : {}), ...(forgot ? { forgot: true } : {}) }),
+    /** Where a forgotten master password is reset, to be opened in the person's own browser. */
+    accountResetPage: () => call<{ page: string }>("vault.account.reset_page"),
     /** Waits until the person has signed in there. */
     accountBrowserFinish: () => call<{ account: string }>("vault.account.browser_finish"),
-    /** Brings that account's vault to this device with the master password. It is left locked. */
+    /**
+     * Brings that account's vault to this device with the master password. It is left locked, except after
+     * `accountBrowserBegin(false, true)`: the vault already here then takes the new password and is unlocked.
+     */
     accountBrowserOpen: (password: string) => call<{ account: string }>("vault.account.browser_open", { password }),
     /** The person left the sign-in: nothing waits for the browser any more. */
     accountBrowserCancel: () => call<unknown>("vault.account.browser_cancel"),
