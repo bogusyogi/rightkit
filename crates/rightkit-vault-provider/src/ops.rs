@@ -23,7 +23,9 @@ use std::path::Path;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
-use rightkit_password_vault::{PasswordOptions, Vault};
+use rightkit_password_vault::{
+    Error as VaultError, ItemPatch, PasswordOptions, SecretString, Vault,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -361,6 +363,66 @@ pub fn save_login(
         logins::new_login_draft(&session.vault, layout, &target, title, username, password)?;
     let saved = session.vault.save(draft, caller::now_unix())?;
     Ok(json!({ "id": saved.id }))
+}
+
+/// The login a save for `username` at the target may replace: `{"match": {id, title, revision}}`, or `{"match": null}`
+/// when there is none or several ([`logins::update_candidate`]). No secret, and nothing is written.
+pub fn login_update_candidate(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+    username: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let _write = filelock::hold(vault_path)?;
+    let session = Session::open(vault_path, layout, root_key)?;
+    let found = logins::update_candidate(&session.vault, layout, &target, username)?;
+    let found = found.map(|item| {
+        json!({ "id": item.id, "title": item.title, "revision": item.revision })
+    });
+    Ok(json!({ "match": found }))
+}
+
+/// Replaces the password of the login [`login_update_candidate`] named, after the person chose to: `{id}`. `chosen` is
+/// that answer's id and revision. The old version stays in the item's history. Refused as `item_changed`, with nothing
+/// written, unless that item is still the one login to replace and is still at that revision.
+pub fn update_login(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+    chosen: (&str, u64),
+    username: &str,
+    password: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    if !logins::fits(username, password) {
+        return Err(Failure::malformed("login fields"));
+    }
+    let (record_id, revision) = chosen;
+    let _write = filelock::hold(vault_path)?;
+    let mut session = Session::open(vault_path, layout, root_key)?;
+    let changed = || Failure::new("item_changed", "the login changed since it was offered");
+    let found = logins::update_candidate(&session.vault, layout, &target, username)?;
+    if !found.is_some_and(|item| item.id == record_id) {
+        return Err(changed());
+    }
+    let mut patch = ItemPatch::default();
+    patch.set_secrets.insert(
+        layout.login_password_field.clone(),
+        SecretString::new(password.to_string()),
+    );
+    match session
+        .vault
+        .edit(record_id, revision, patch, caller::now_unix())
+    {
+        Ok(saved) => Ok(json!({ "id": saved.id })),
+        Err(VaultError::Conflict) => Err(changed()),
+        Err(other) => Err(other.into()),
+    }
 }
 
 /// The cards and addresses a chooser may offer, `{cards: [{record_id, title, cardholder, last_four}],
@@ -723,6 +785,71 @@ mod tests {
         let vault = Vault::create(&path, &password(), "Personal", KdfParams::minimum())?;
         let key = vault.export_root_key()?.expose().to_vec();
         Ok(key)
+    }
+
+    const WEB: &str = r#"{"web_origin":"https://example.com","origin_framework_verified":true}"#;
+
+    fn secret_of(dir: &Path, key: &[u8], id: &str) -> Result<String, Box<dyn std::error::Error>> {
+        let layout = synthetic();
+        let session = Session::open(&layout.vault_path(dir), &layout, key)?;
+        let secret = session.vault.reveal(id, &layout.login_password_field)?;
+        Ok(secret.expose().to_string())
+    }
+
+    #[test]
+    fn one_login_of_the_exact_site_and_user_name_can_be_updated_and_keeps_its_history() -> TestResult
+    {
+        let dir = temp_files_dir("update-login");
+        let key = make_vault(&dir)?;
+        let layout = synthetic();
+        let path = layout.vault_path(&dir);
+        let offered = |target: &str, user: &str| {
+            login_update_candidate(&path, &layout, &key, target, user).map(|v| v["match"].clone())
+        };
+        let saved = save_login(&path, &layout, &key, WEB, "Site", "person", &saved_password())?;
+        let id = saved["id"].as_str().ok_or("no id")?.to_string();
+
+        let found = offered(WEB, "person")?;
+        assert_eq!(found["id"], id.as_str());
+        assert_eq!(found["title"], "Site");
+        let revision = found["revision"].as_u64().ok_or("no revision")?;
+        // Another user name, another origin and no user name at all offer nothing.
+        assert!(offered(WEB, "Person")?.is_null());
+        assert!(offered(WEB, "")?.is_null());
+        let other = WEB.replace("example.com", "login.example.com");
+        assert!(offered(&other, "person")?.is_null());
+
+        // A revision that is not the offered one writes nothing.
+        let chosen = (id.as_str(), revision + 1);
+        let stale = update_login(&path, &layout, &key, WEB, chosen, "person", &password());
+        assert_eq!(stale.err().map(|f| f.status.code()), Some(14));
+        assert_eq!(secret_of(&dir, &key, &id)?, saved_password());
+
+        let chosen = (id.as_str(), revision);
+        update_login(&path, &layout, &key, WEB, chosen, "person", &password())?;
+        assert_eq!(secret_of(&dir, &key, &id)?, password());
+        {
+            let session = Session::open(&path, &layout, &key)?;
+            let versions = session.vault.versions(&id)?;
+            let [old] = versions.as_slice() else {
+                return Err("one earlier version".into());
+            };
+            let field = &layout.login_password_field;
+            let kept = session.vault.reveal_version(&id, &old.revision, field)?;
+            assert_eq!(kept.expose(), saved_password());
+        }
+        // The same offer does not serve twice.
+        let again = update_login(&path, &layout, &key, WEB, chosen, "person", &saved_password());
+        assert_eq!(again.err().map(|f| f.code), Some("item_changed"));
+
+        // Two logins of the same user name: no offer, and no update of either.
+        save_login(&path, &layout, &key, WEB, "Second", "person", &saved_password())?;
+        assert!(offered(WEB, "person")?.is_null());
+        let chosen = (id.as_str(), revision + 1);
+        let ambiguous = update_login(&path, &layout, &key, WEB, chosen, "person", &saved_password());
+        assert_eq!(ambiguous.err().map(|f| f.code), Some("item_changed"));
+        assert_eq!(secret_of(&dir, &key, &id)?, password());
+        Ok(())
     }
 
     /// Adds one card and one identity with a home address to the vault under `dir`, through the session the library

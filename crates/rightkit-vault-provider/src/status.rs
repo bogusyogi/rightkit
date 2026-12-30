@@ -36,6 +36,8 @@ pub enum Status {
     NotVerified = 12,
     /// The vault or chooser index has an unrecovered rollback journal; open the owner app to finish recovery.
     RecoveryRequired = 13,
+    /// The login changed, or is no longer the only one for that site and user name, since it was offered for an update.
+    ItemChanged = 14,
     /// A bug, a failed random source or signing call.
     Internal = 99,
 }
@@ -66,6 +68,7 @@ impl Status {
             "counter_not_persistable" => Status::CounterNotPersistable,
             "verification_required" => Status::NotVerified,
             "recovery_required" => Status::RecoveryRequired,
+            "item_changed" => Status::ItemChanged,
             "caller_refused"
             | "origin_refused"
             | "app_not_bound"

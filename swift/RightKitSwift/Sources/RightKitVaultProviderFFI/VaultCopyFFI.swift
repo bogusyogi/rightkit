@@ -148,6 +148,41 @@ public struct VaultCopyFFI: VaultCopyItemLibrary, IndexedChooserLibrary, VaultCo
         }
     }
 
+    public func loginUpdateCandidate(path: String, key: Data, targetJSON: String, username: String) throws -> Data {
+        try answer { out in
+            path.withCString { path in
+                key.withUnsafeBytes { raw in
+                    targetJSON.withCString { target in
+                        username.withCString { username in
+                            rkvp_login_update_candidate(path, raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                                        raw.count, target, username, &out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public func updateLogin(path: String, key: Data, targetJSON: String, recordID: String, revision: UInt64,
+                            username: String, password: String) throws -> Data {
+        try answer { out in
+            path.withCString { path in
+                key.withUnsafeBytes { raw in
+                    targetJSON.withCString { target in
+                        recordID.withCString { record in
+                            username.withCString { username in
+                                password.withCString { password in
+                                    rkvp_update_login(path, raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                                      raw.count, target, record, revision, username, password, &out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public func vaultItems(path: String, key: Data, requestJSON: Data) throws -> Data {
         try answer { out in
             path.withCString { path in

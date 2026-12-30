@@ -42,6 +42,37 @@ public enum VaultProviderPhase: Sendable, Equatable {
     case saving
 }
 
+/// What the controller was doing when a request failed.
+public enum VaultProviderTask: Sendable, Equatable {
+    case fill, save, createPasskey
+}
+
+/// Why a request failed, for the host's words. It names no login, value or vault detail.
+public enum VaultProviderFailure: Sendable, Equatable {
+    /// The person was not verified.
+    case verificationFailed
+    /// The vault no longer holds what was asked for.
+    case notFound
+    /// The login offered for an update changed first. Nothing was written.
+    case itemChanged
+    /// The vault or the request was refused: the site, the user name or the request itself does not fit.
+    case refused
+    /// Nothing here could answer.
+    case unavailable
+    case failed
+
+    init(_ error: Error) {
+        switch error as? ProviderError {
+        case .verificationFailed?: self = .verificationFailed
+        case .recordNotFound?: self = .notFound
+        case .itemChanged?: self = .itemChanged
+        case .refused?: self = .refused
+        case .unavailable?: self = .unavailable
+        default: self = .failed
+        }
+    }
+}
+
 /// A value the person can insert into a text field, chosen from one login.
 public enum VaultTextField: Sendable, Equatable {
     case username, password, oneTimeCode
@@ -86,6 +117,25 @@ open class VaultProviderController: ASCredentialProviderViewController {
         onCancel()
     }
 
+    /// True to be asked, before a save, whether to update the one login of the site that has this user name. A host that
+    /// answers true overrides `presentPasswordUpdate`. False saves a new login, as `presentSavePassword` promised.
+    open var offersPasswordUpdate: Bool { false }
+
+    /// Lets the person choose what becomes of a password for a login that is already saved: `onUpdate` replaces the
+    /// password of the login `title` (the old one stays in its history), `onSaveNew` keeps it and saves a second one.
+    /// The default cancels, and nothing is written.
+    open func presentPasswordUpdate(site: String, userName: String, title: String, onUpdate: @escaping () -> Void,
+                                    onSaveNew: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        onCancel()
+    }
+
+    /// Says why a fill, a save or a passkey creation failed. `onClose` ends the request with the system's error; call it
+    /// when the person closes what you show. The default ends it at once.
+    open func presentFailure(_ failure: VaultProviderFailure, during task: VaultProviderTask,
+                             onClose: @escaping () -> Void) {
+        onClose()
+    }
+
     /// Offers one generated password. The default cancels.
     open func presentGeneratedPassword(_ password: String, onUse: @escaping () -> Void,
                                        onCancel: @escaping () -> Void) {
@@ -109,6 +159,11 @@ open class VaultProviderController: ASCredentialProviderViewController {
     open func generatePassword(rules: String?) -> String? { nil }
 
     private var environment: ProviderEnvironment?
+    private var task = VaultProviderTask.fill
+    /// The failure on screen, if any: its close ends the request once, and only while nothing else has ended it.
+    private var openFailure: UInt64?
+    private var offerOpen = false
+    private var failureCount: UInt64 = 0
     lazy var requests = ProviderRequests(
         askPassword: { [weak self] wrong, submit, cancel in
             self?.presentMasterPassword(wrongPassword: wrong, onSubmit: { password in
@@ -241,7 +296,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     private func create(_ asked: PasskeyRegistrationRequest) {
         showPhase(.creatingPasskey)
-        run(stale: nil) { backend in
+        run(task: .createPasskey, stale: nil) { backend in
             let made = try await backend.registerPasskey(asked)
             await self.remember(.passkey(recordID: Base64URL.encode(made.credentialID), rpID: asked.rpID,
                                          userName: asked.userName, credentialID: made.credentialID,
@@ -386,23 +441,10 @@ open class VaultProviderController: ASCredentialProviderViewController {
                                           user: savePasswordRequest.credential.user,
                                           password: savePasswordRequest.credential.password)
         presentSavePassword(site: url, userName: request.user, onSave: { [weak self] in
-            self?.save(request)
+            self?.save(request) { await self?.extensionContext.completeSavePasswordRequest() }
         }, onCancel: { [weak self] in
             self?.cancel(.userCanceled)
         })
-    }
-
-    @available(iOS 26.2, *)
-    private func save(_ request: PasswordSaveRequest) {
-        showPhase(.saving)
-        run(stale: nil) { backend in
-            let id = try await backend.savePassword(request)
-            if let origin = ServiceOrigin.normalize(request.serviceURL),
-               let service = ServiceIdentifierValue(origin: origin) {
-                await self.remember(.password(recordID: id, service: service, user: request.user))
-            }
-            return { await self.extensionContext.completeSavePasswordRequest() }
-        }
     }
 
     @available(iOS 26.2, *)
@@ -434,6 +476,59 @@ open class VaultProviderController: ASCredentialProviderViewController {
             results: [ASGeneratedPassword(kind: .strong, value: password)], completionHandler: nil)
     }
     #endif
+
+    // MARK: Saves
+
+    /// Writes what the person agreed to save, after offering an update where the host asks for that. `finished` completes
+    /// the system's request.
+    func save(_ request: PasswordSaveRequest, finished: @escaping @MainActor () async -> Void) {
+        showPhase(.saving)
+        run(task: .save, stale: nil) { backend in
+            guard self.offersPasswordUpdate else {
+                return await self.saved(try await backend.savePassword(request), request, finished)
+            }
+            switch try await backend.savePasswordOrOfferUpdate(request) {
+            case .saved(let id):
+                return await self.saved(id, request, finished)
+            case .canUpdate(let candidate):
+                self.offerUpdate(of: candidate, request, finished)
+                return nil
+            }
+        }
+    }
+
+    private func offerUpdate(of candidate: PasswordUpdateCandidate, _ request: PasswordSaveRequest,
+                             _ finished: @escaping @MainActor () async -> Void) {
+        offerOpen = true
+        presentPasswordUpdate(site: request.serviceURL, userName: request.user, title: candidate.title,
+                              onUpdate: { [weak self] in
+            self?.take(request, finished) { try await $0.updatePassword(request, replacing: candidate) }
+        }, onSaveNew: { [weak self] in
+            self?.take(request, finished) { try await $0.savePassword(request) }
+        }, onCancel: { [weak self] in
+            self?.cancel(.userCanceled)
+        })
+    }
+
+    /// One choice per offer: a second tap would end the write the first one began.
+    private func take(_ request: PasswordSaveRequest, _ finished: @escaping @MainActor () async -> Void,
+                      _ write: @escaping @MainActor (CredentialBackend) async throws -> String) {
+        guard offerOpen else { return }
+        offerOpen = false
+        showPhase(.saving)
+        run(task: .save, stale: nil) { backend in
+            await self.saved(try await write(backend), request, finished)
+        }
+    }
+
+    private func saved(_ id: String, _ request: PasswordSaveRequest,
+                       _ finished: @escaping @MainActor () async -> Void) async -> ProviderRequests.Completion {
+        if let origin = ServiceOrigin.normalize(request.serviceURL),
+           let service = ServiceIdentifierValue(origin: origin) {
+            await remember(.password(recordID: id, service: service, user: request.user))
+        }
+        return finished
+    }
 
     // MARK: Fills
 
@@ -467,7 +562,8 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     private func fill(identity: ASPasswordCredentialIdentity) {
         guard let recordID = identity.recordIdentifier else {
-            cancel(.credentialIdentityNotFound)
+            task = .fill
+            report(.notFound, ending: .credentialIdentityNotFound)
             return
         }
         let url = Self.serviceURL(of: identity.serviceIdentifier)
@@ -500,16 +596,30 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     /// Ends the request with a system error code.
     public final func cancel(_ code: ASExtensionError.Code) {
+        openFailure = nil
+        offerOpen = false
         requests.end()
         let error = NSError(domain: ASExtensionErrorDomain, code: code.rawValue)
         if let cancelSystemRequest { return cancelSystemRequest(error) }
         extensionContext.cancelRequest(withError: error)
     }
 
-    private func run(stale: IdentityRecord?,
+    /// Shows why the request failed and ends it with `code` when the host's view is closed.
+    private func report(_ failure: VaultProviderFailure, ending code: ASExtensionError.Code) {
+        failureCount &+= 1
+        let shown = failureCount
+        openFailure = shown
+        presentFailure(failure, during: task, onClose: { [weak self] in
+            guard let self, self.openFailure == shown else { return }
+            self.cancel(code)
+        })
+    }
+
+    private func run(task: VaultProviderTask = .fill, stale: IdentityRecord?,
                      _ work: @escaping ProviderRequests.Work) {
+        self.task = task
         guard let environment = readyEnvironment() else {
-            cancel(.failed)
+            report(.unavailable, ending: .failed)
             return
         }
         requests.run(environment.backend, stale: stale, work)
@@ -522,12 +632,12 @@ open class VaultProviderController: ASCredentialProviderViewController {
             cancel(.userCanceled)
         case .recordNotFound?:
             if let stale, let sync = environment?.identitySync { await sync.forget(stale) }
-            cancel(.credentialIdentityNotFound)
+            report(.notFound, ending: .credentialIdentityNotFound)
         case .needsApp(let reason)?:
             presentNeedsApp(reason)
         default:
-            // A refusal, a verification that failed, an unreachable engine: the system gets a plain failure and no detail.
-            cancel(.failed)
+            // The system gets a plain failure and no detail; the person gets the kind of it.
+            report(VaultProviderFailure(error), ending: .failed)
         }
     }
 
@@ -547,7 +657,8 @@ open class VaultProviderController: ASCredentialProviderViewController {
             // The service the chosen login is saved for among the ones the system asked about. The vault compares the
             // exact origin again before releasing the password.
             guard let origin = origins.first(where: { chosen.origins.contains($0) }) else {
-                self.cancel(.credentialIdentityNotFound)
+                self.task = .fill
+                self.report(.notFound, ending: .credentialIdentityNotFound)
                 return
             }
             self.showPhase(.verifying)

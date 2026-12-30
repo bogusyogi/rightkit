@@ -203,13 +203,25 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
     }
 
     public func savePassword(_ request: PasswordSaveRequest) async throws -> String {
+        try await writer.saveLogin(try newLogin(request))
+    }
+
+    public func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome {
+        try await writer.saveLoginOrOfferUpdate(try newLogin(request))
+    }
+
+    public func updatePassword(_ request: PasswordSaveRequest,
+                               replacing candidate: PasswordUpdateCandidate) async throws -> String {
+        try await writer.updateLogin(try newLogin(request), replacing: candidate)
+    }
+
+    private func newLogin(_ request: PasswordSaveRequest) throws -> NewLogin {
         guard writes else { throw ProviderError.needsApp(.registrationOnThisPath) }
         guard let origin = PlatformVerifiedOrigin(platformReported: request.serviceURL) else {
             throw ProviderError.refused("only an https site can be saved")
         }
         // An empty title takes the site's name in the vault core.
-        return try await writer.saveLogin(NewLogin(origin: origin, title: request.title, username: request.user,
-                                                   password: request.password))
+        return NewLogin(origin: origin, title: request.title, username: request.user, password: request.password)
     }
 
     private var writer: VaultWriter<Library> {
