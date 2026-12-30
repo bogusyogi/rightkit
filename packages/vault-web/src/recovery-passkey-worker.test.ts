@@ -111,7 +111,7 @@ test("recovery by passkey hands the core the bytes and zeroes them, also when it
 
   await result("recover_cf_returned", { query: "?code=c", tabKey: "k", sealed: "s" });
   const output = new Uint8Array(32).fill(9);
-  assert.equal((await call("recover_complete", { method: "prf", output, newPassword: "made up" })).ok, false);
+  assert.equal((await call("recover_complete", { method: "prf", output, newPassword: "made up", replace: true })).ok, false);
   assert.deepEqual(seen, [new Array(32).fill(9)]);
   assert.deepEqual([...output], new Array(32).fill(0));
 });

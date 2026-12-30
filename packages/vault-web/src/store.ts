@@ -246,12 +246,21 @@ export class CiphertextStore {
     return this.alone(() => this.begin(meta, deviceKeys, pin));
   }
 
-  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
+  /**
+   * Put a recovered vault in the place of the one held here, in one write: nothing of the old one stays, and a write that
+   * fails leaves the old one whole.
+   */
+  replaceJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
+    return this.alone(() => this.begin(meta, deviceKeys, pin, true));
+  }
+
+  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, replace = false): Promise<void> {
     check(meta, isVaultMeta, "vault header");
     check(deviceKeys, isEnvelope, "device keys");
     check(pin, isSyncPin, "pin");
-    if ((await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
+    if (!replace && (await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
     const generation = await this.writeNext([
+      ...(replace ? STORE_NAMES.map((store): StoreOp => ({ op: "clear", store })) : []),
       { op: "put", store: "meta", key: META_KEY, value: meta },
       { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
       { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },

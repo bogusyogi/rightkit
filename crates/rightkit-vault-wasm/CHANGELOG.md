@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Prana has one address, `prana.orthiclabs.com` (rightkit-account-client 0.1.2). Ward is unchanged.
+
 ## 0.6.0
 
 - Fixed: leaving Cloudflare without approving no longer ends on a screen with no way on; Connect is offered again.

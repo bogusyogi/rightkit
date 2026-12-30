@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- Fixed: a recovery in a browser that holds a vault changed the password on the server and then could not store the vault. It is refused first (`conflict`); ask with the new `recover_local` and pass `replace: true` on the person's yes.
+- Fixed: `sign_in_prove` is refused before anything is sent where a vault is held. A first sync that cannot run no longer hides the new recovery code.
+
 ## 0.8.0
 
 - Breaking (`WASM_ABI_VERSION = 10`): `sign_in_session`, `recover_bind_session` and the sign-up action `session` use the session of the account site, on a host of its own; its cookie is sent only where the core says so. `SignUpView.fromSession`.

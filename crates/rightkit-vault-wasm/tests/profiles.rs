@@ -82,7 +82,7 @@ fn prana_has_its_own_address_sheet_and_salt() -> Outcome {
     assert_ne!(recovery_prf_salt_hex("acct_made_up"), ward_salt);
     let text = sheet()?.text();
     assert!(text.starts_with("Prana recovery sheet\n"));
-    assert!(text.contains("Sign-in address: https://prana-app.orthiclabs.com\n"));
+    assert!(text.contains("Sign-in address: https://prana.orthiclabs.com\n"));
     assert!(!text.contains("ward.orthiclabs.com"));
     let request = account::cf_prove("code", "verifier", PRANA.cloudflare_return)?;
     assert_eq!(

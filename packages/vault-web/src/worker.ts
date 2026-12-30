@@ -251,13 +251,14 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   }
 
   /** The vault sign-up, sign-in, or recovery made is stored in one write and kept open. */
-  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">): Promise<string | undefined> {
+  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">, replace = false): Promise<string | undefined> {
     const made = await wasm.takeSignedUp(running);
     if (made === undefined) return undefined;
     try {
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const db = await theStore();
-      await db.beginJoined(made.meta, made.deviceKeys, made.pin);
+      if (replace) await db.replaceJoined(made.meta, made.deviceKeys, made.pin);
+      else await db.beginJoined(made.meta, made.deviceKeys, made.pin);
       if (made.address !== undefined) await db.setSyncOrigin(made.address);
     } catch (error) {
       made.adapter.dispose();
@@ -265,6 +266,22 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     }
     adopt(made.adapter, made.meta.vaultId);
     return made.newRecoveryCode;
+  }
+
+  /**
+   * A joined vault's items come by sync. A pass that fails, or cannot run at all, is tried again by the background sync:
+   * the vault is open and stored, and the caller still has its answer to give.
+   */
+  async function firstPasses(adapter: VaultCoreAdapter): Promise<void> {
+    for (let pass = 0; pass < 2; pass += 1) {
+      const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now)).catch(() => undefined);
+      if (report?.status["code"] !== "ok") return;
+    }
+  }
+
+  /** Refused before anything reaches a server: what the server accepts could not be stored here afterwards. */
+  async function assertNoVaultHeld(): Promise<void> {
+    if ((await (await theStore()).readMeta()) !== undefined) throw new CoreError("conflict", "This browser already holds a vault.");
   }
 
   /** The first sync of a new vault. The core decides the passes and whether sign-up is done. */
@@ -454,16 +471,13 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     async sign_in_prove({ password }) {
       if (signIn === undefined) throw new CoreError("invalid", "Sign in to your account first.");
       if (core) throw new CoreError("invalid", "A vault is already open.");
+      await assertNoVaultHeld();
       const http = deps.signUp?.http ?? accountHttp;
       await signInProve(signIn, password, http);
       await signInJoin(signIn, password, http);
       await keepSignedUp(signIn);
       const adapter = requireCore();
-      // The items come by sync. A pass that fails now is tried again by the background sync.
-      for (let pass = 0; pass < 2; pass += 1) {
-        const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now));
-        if (report.status["code"] !== "ok") break;
-      }
+      await firstPasses(adapter);
       return { account: account ?? "" };
     },
 
@@ -528,21 +542,24 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return recoverBindEmail(recovery.instance, email, password, totpSeed, deps.signUp?.http ?? accountHttp);
     },
 
+    async recover_local() {
+      const db = await theStore();
+      return { holdsVault: (await db.readMeta()) !== undefined, unsent: (await db.pending()).length };
+    },
+
     async recover_complete(params) {
       if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const http = deps.signUp?.http ?? accountHttp;
       try {
+        if (params.replace !== true) await assertNoVaultHeld();
         await recoverOpenVault(recovery.instance, params, params.newPassword, http);
       } finally {
         if (params.method === "prf") params.output.fill(0);
       }
-      const newRecoveryCode = await keepSignedUp(recovery.instance) ?? "";
+      const newRecoveryCode = await keepSignedUp(recovery.instance, params.replace === true) ?? "";
       const adapter = requireCore();
-      for (let pass = 0; pass < 2; pass += 1) {
-        const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now));
-        if (report.status["code"] !== "ok") break;
-      }
+      await firstPasses(adapter);
       recovery.instance.free();
       recovery = undefined;
       return { account: account ?? "", newRecoveryCode };
