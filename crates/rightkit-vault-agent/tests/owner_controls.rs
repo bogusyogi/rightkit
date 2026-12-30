@@ -2232,7 +2232,8 @@ fn a_pinned_command_that_transforms_the_value_returns_only_its_status() -> TestR
         ),
         "run",
     )?;
-    if allowed["stdout"] != reversed.as_str() {
+    // `rev` ends a line that had no end on macOS, and not on Linux.
+    if allowed["stdout"].as_str().map(str::trim_end) != Some(reversed.as_str()) {
         return Err(format!("allowed output did not come back: {allowed}"));
     }
     let _left = std::fs::remove_dir_all(&dir);
