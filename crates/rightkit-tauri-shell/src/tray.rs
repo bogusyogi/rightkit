@@ -250,6 +250,10 @@ pub fn install(
         })
         .build(app)
         .map_err(s)?;
+    // A hidden test session leaves nothing on the person's screen; its menu still answers.
+    if crate::lifecycle::qa_hidden() {
+        tray.set_visible(false).map_err(s)?;
+    }
     if let Some(rt) = &app.state::<ShellState>().tray {
         *rt.ids.lock().unwrap_or_else(|e| e.into_inner()) = ids;
     }

@@ -17,7 +17,7 @@ const OWNER_CHOICE: &str = "--qa-restore-now puts the earlier data back and keep
 static GUARD: OnceLock<ChildStdin> = OnceLock::new();
 
 fn recovery<A: QaApp>() -> Recovery {
-    Recovery::new(A::recovery_folder())
+    Recovery::new(A::recovery_folder()).leaving_out(A::LEFT_OUT)
 }
 
 fn processes(program: &str) -> Result<Vec<AdoptedIdentity>, String> {
