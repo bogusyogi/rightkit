@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (359)
+## Rust crates (352)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -108,12 +108,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-clipboard` | crates.io | 0.1.3 | 0.1.3 | ok | clipboard | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.5.1 | 0.5.1 | ok | clipboard-history | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
 | `rightkit-cloudflare-setup` | crates.io | 0.1.2 | 0.1.2 | ok | cloudflare-worker-setup | Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node. |
-| `rightkit-code-audit-commands` | crates.io | 0.4.1 | 0.4.1 | ok | code-audit-commands | Code audit command logic (audit, assurance, coverage, minimize, report, review, rules, verify) as library modules for a host CLI |
-| `rightkit-code-audit-engine` | crates.io | 0.2.4 | 0.2.4 | ok | code-audit-engine | Repository code audit engine: native providers, DAG and scheduler, evidence issuers, findings history and review runtime |
 | `rightkit-code-audit-provider-sdk` | crates.io | 0.1.3 | 0.1.3 | ok | code-audit-provider-sdk | Code audit provider SDK: provider registry, source and effect interfaces for audit providers |
-| `rightkit-code-audit-providers-security` | crates.io | 0.1.0 | 0.1.0 | ok | code-audit-providers-security | Security scanner normalization and attack path analysis for the RightKit code audit engine |
-| `rightkit-code-audit-qualification` | crates.io | 0.2.0 | 0.2.0 | ok | code-audit-qualification | Qualification tooling for the code audit engine: fixture bench scoring, semantic capsule bridge, assurance record validation and security-control observation |
-| `rightkit-code-audit-review-runtime` | crates.io | 0.1.0 | 0.1.0 | ok | code-audit-review-runtime | Audit workflow ports used by the RightKit code audit engine |
 | `rightkit-color` | crates.io | 0.1.3 | 0.1.3 | ok | video-color | Colour grading for Right Suite video apps: grade parameters, LUTs and FFmpeg filter rendering, and video scopes (waveform, vectorscope, histogram). |
 | `rightkit-compose` | crates.io | 0.2.5 | 0.2.5 | ok | composition-model | Product-neutral evaluated composition model: layered video, stills, cursor sprites, backgrounds, clipping, shadows, motion blur, overlays and keyframed tracks, with one pure per-frame evaluation shared by preview and export |
 | `rightkit-compositor` | crates.io | 0.2.1 | 0.2.1 | ok | video-compositor | Native wgpu layer compositor for Right Suite video apps: GPU context, layer blending, effect passes and SDF mask feathering, rendering evaluated frame descriptors. Adapted from OpenCut Classic (MIT). |
@@ -176,8 +171,6 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-engine-host` | crates.io | 0.2.3 | 0.2.3 | ok | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
 | `rightkit-env` | crates.io | 0.1.0 | 0.1.0 | ok | env | One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list. |
 | `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | ok | evidence | Evidence and spec records: requirement specs, acceptance evidence and verification status for agent work |
-| `rightkit-evidence-application` | crates.io | 0.4.1 | 0.4.1 | ok | evidence-application | In-process evidence application: composes audit, orchestration, policy and report crates behind host-supplied catalog, report and run sources |
-| `rightkit-evidence-commands` | crates.io | 0.4.1 | 0.4.1 | ok | evidence-commands | Evidence, freeze, contract, decision, governance, key, state and run command logic as library modules for a host CLI |
 | `rightkit-evidence-contracts` | crates.io | 0.1.1 | 0.1.1 | ok | evidence-contracts | Evidence contracts: plans, providers, findings reports, receipts, traces, source anchors and canonical JSON digests |
 | `rightkit-evidence-decisions` | crates.io | 0.1.3 | 0.1.3 | ok | evidence-decisions | Evidence decision store: recorded decisions with SQLite persistence and validation |
 | `rightkit-evidence-effects` | crates.io | 0.1.6 | 0.1.6 | ok | evidence-effects | Effect execution with sandboxed child processes and receipts |
