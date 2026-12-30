@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- New event `AssistantStepRecorded`: one reply of the model as the next request repeats it, with the provider's own signed form of the thinking. A resumed session is rebuilt from it, so its history is sent unchanged and the prompt cache still matches.
+- Three more tests that code assigned to a secret-sounding name is not masked and a literal secret still is.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.5.1
 
 - Security, not compiled: `secret_scan` takes its shapes from `rightkit_logs::secrets` (new dependency). More is found, with new placeholder kinds; a quoted value with spaces goes whole.

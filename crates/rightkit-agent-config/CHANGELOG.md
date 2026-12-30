@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- New settings: models and providers can be turned off (`provider/model`, or a whole provider); a turned-off one is neither listed nor used.
+- New setting for the log level (`off`, `error`, `warn`, `info`, `debug`, `trace`).
+- The number of model rounds in one turn defaults to `0`, no limit. The old default of 100 was written to the file by any save and is no longer read as a limit.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.2.1 (unpublished)
 
 - New `provider_declaration`: the types a provider extension declares, one copy for `rightkit-agent-plugins` and `rightkit-llm`. Not compiled.

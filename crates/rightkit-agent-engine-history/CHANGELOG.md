@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- A diff pairs the lines both sides share at the start and the end without a table, and cuts larger stretches at lines that occur once on each side, so an edit costs as much as the lines it touches.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.1.7
 
 - Add `HistoryStore::change_is_recorded`, so a change is not given a second restore point. Additive. Not compiled.

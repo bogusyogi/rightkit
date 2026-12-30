@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+- Deny-glob sets are compiled once per list of patterns and shared, instead of once per session and tool call.
+- A process is recognised by the name it actually runs under as well as by the configured base name, so a copy installed under another name is found.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.2.6
 
 - Feature `legion` now turns on `serde_json/preserve_order`, which a consumer's build then has everywhere. Not compiled. (RightKit audit C9)

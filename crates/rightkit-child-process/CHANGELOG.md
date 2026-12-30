@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.24
+
+- On Unix a reader wakes when output arrives instead of sleeping: a short command no longer costs up to 20 ms.
+- A child that is likely to end soon is tied to its parent only if it still runs after a delay; until then a parent-death signal covers it.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.5.23
 
 - Fixed (Windows): `AdoptedIdentity::request_close` also closed the hidden window a tao or winit event loop wakes itself with. The app then could not finish its own close, so it hung until it was ended by force and unsaved web storage was lost. That window is now left alone.

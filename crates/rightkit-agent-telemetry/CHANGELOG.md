@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- A session's row is dropped when the session ends or is evicted.
+- Each ring is bounded by bytes, and a row keeps only the newest message identities, so its cost does not grow with the length of the history.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.1.2
 
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.

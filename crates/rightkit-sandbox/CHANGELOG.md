@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.4
+
+- Linux, strict seccomp on x86_64: a deny-list mode that refuses the network, other processes, mounts and kernel settings and lets ordinary programs run, with `socketpair` allowed for `AF_UNIX`.
+- Linux: an option that also allows what a compiler driver needs to start its tools (`local_build_calls`), off by default.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.7.3
 
 - Fixed (Windows): a sandboxed command, git writes included, failed for a user without administrator rights when the folder was under `C:\Users` (`AppContainer ancestor access failed`, error 5). A folder above the granted ones whose permissions the user may not change is now skipped, as the browser launch already did; the command gets no access it did not have.

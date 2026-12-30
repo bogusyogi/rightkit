@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.9
+
+- The store is bounded by bytes as well as by rows, and spans and observations are appended to a journal that is folded into the snapshot when it grows. The snapshot is no longer rewritten for every record.
+- Kept from 0.1.8: records held back by the write limit are saved on drop, and a store that cannot be read is kept as `<name>.damaged`.
+- Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
+
 ## 0.1.8
 
 - Include `tests/fixtures/execution-observations.jsonl` in the published package archive so packaged library unit tests compile cleanly.
