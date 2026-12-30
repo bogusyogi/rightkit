@@ -338,6 +338,12 @@ fn spawn_detached_daemon() -> Option<rightkit_child_process::OwnedChild> {
     {
         let command = owned.command_mut();
         command.arg("serve");
+        // This process removed the provider keys from its own environment so tool shells never
+        // see them. The daemon is the same program and needs them: without them every chat it
+        // hosted answered "no model provider is active".
+        command.envs(
+            rightkit_llm::agent_providers::host_credentials::host().environment_for_own_daemon(),
+        );
         if let Some(capture) = capture.as_ref() {
             if let (Ok(out), Ok(err)) = (capture.stderr_file(), capture.stderr_file()) {
                 command.stdout(out);

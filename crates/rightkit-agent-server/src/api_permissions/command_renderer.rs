@@ -147,7 +147,7 @@ pub(super) fn set_permissions_mode_command(
             "No live session named `{session_id}`."
         )));
     };
-    if let Some(message) = permission_mode_refusal(state, &live, mode) {
+    if let Some(message) = permission_mode_refusal(state, &live, mode, false) {
         return Some(command_err(message));
     }
     set_permission_mode_and_tighten_descendants(state, &live, mode);

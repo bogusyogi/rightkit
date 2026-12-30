@@ -270,6 +270,9 @@ features = "host"
 [workspace.rightkit-agent-tool-spi]
 features = "host"
 
+[workspace.rightkit-agent-tools-fs]
+features = "host"
+
 [workspace.rightkit-agent-tools-fs-exec]
 features = "host"
 
@@ -312,6 +315,9 @@ extra_b = ["cargo test -p rightkit-agent-orchestration --locked --release --feat
 extra_tests = ["cargo test -p rightkit-agent-orchestration --locked --release --features coding-host,spend --lib coding::supervision::"]
 
 [workspace.rightkit-agent-engine-storage]
+features = "workflow"
+
+[workspace.rightkit-agent-engine-storage-workflow]
 features = "workflow"
 
 [workspace.rightkit-agent-policy]
@@ -479,6 +485,9 @@ extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack
 features = "host-env,cookie-export,install,secret-fill"
 
 [workspace.rightkit-child-process]
+features = "tokio"
+
+[workspace.rightkit-child-process-core]
 features = "tokio"
 
 [workspace.rightkit-crash]

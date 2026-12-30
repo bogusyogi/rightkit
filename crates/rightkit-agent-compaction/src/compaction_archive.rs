@@ -86,7 +86,10 @@ pub struct CompactionArchiveInput {
     /// "no persisted projection", never as permission to skip the archive
     /// itself.
     pub projection: Option<CompactionProjectionRecord>,
-    /// FM-178 / CRA-11 (Z24 residual fix): the live session lineage to
+    /// FM-178 / CRA-11 (Z24 residual fix): the lineage segment this pass adds,
+    /// and only that one: earlier passes stored theirs, and storing them again
+    /// made the log grow with the square of the number of compactions. The
+    /// whole lineage is the segments of every stored row in seq order. To
     /// persist in the SAME fail-closed transaction that writes the archive
     /// row, epoch advance, and `SessionCompacted` event. Carrying lineage
     /// into this one call (rather than a separate best-effort
@@ -237,6 +240,17 @@ pub trait WireProjection: Send + Sync {
         _window_tokens: Option<u64>,
     ) -> Vec<TranscriptMessage> {
         self.project(canonical)
+    }
+
+    /// Like [`Self::project_with_window`], told how long `canonical` is as a JSON array when the
+    /// caller already holds that, so it is not written out again to measure it.
+    fn project_measured(
+        &self,
+        canonical: &[TranscriptMessage],
+        window_tokens: Option<u64>,
+        _json_bytes: Option<u64>,
+    ) -> Vec<TranscriptMessage> {
+        self.project_with_window(canonical, window_tokens)
     }
 }
 
@@ -420,13 +434,55 @@ pub struct CompactionRolloutLineage {
     pub segments: Vec<CompactionLineageSegment>,
 }
 
+/// Text of compacted messages a session keeps in memory. The archive the segment was committed
+/// with holds all of it.
+pub const LINEAGE_TEXT_BYTES: u64 = 1024 * 1024;
+
 impl CompactionRolloutLineage {
+    /// First ordinal of the next segment. Ordinals start at 1: the cutoff validator reserves zero
+    /// for source metadata.
+    #[doc(hidden)]
+    pub fn next_ordinal(&self) -> u64 {
+        self.segments.last().map_or(1, |segment| {
+            segment.end_ordinal().unwrap_or_else(|| {
+                segment
+                    .start_ordinal
+                    .saturating_add(segment.canonical_range.len() as u64)
+            })
+        })
+    }
+
+    /// Drop the messages of the oldest segments until the rest hold at most `max_bytes`. A dropped
+    /// segment keeps its place: `end` still says which ordinals it covered, so later segments and
+    /// their ordinals are unchanged, and [`Self::materialize`] then starts after it.
+    #[doc(hidden)]
+    pub fn shed_text(&mut self, max_bytes: u64) {
+        let mut held = 0u64;
+        for segment in self.segments.iter_mut().rev() {
+            held = held.saturating_add(segment.byte_length);
+            if held <= max_bytes || segment.canonical_range.is_empty() {
+                continue;
+            }
+            if segment.end.is_none() {
+                segment.end = Some(CompactionHistoryPosition {
+                    session_id: segment.session_id.clone(),
+                    end_ordinal_exclusive: segment
+                        .start_ordinal
+                        .saturating_add(segment.canonical_range.len() as u64),
+                    end_byte_offset: segment.byte_length,
+                });
+            }
+            segment.canonical_range = Vec::new();
+        }
+    }
+
     pub fn segments(&self) -> &[CompactionLineageSegment] {
         self.segments.as_slice()
     }
 
     /// Decode a lineage from its durable JSON form (the payload stored under
-    /// [`LINEAGE_EVENT_KIND`] by `CompactionArchiveSink::persist_lineage`).
+    /// [`LINEAGE_EVENT_KIND`]). One row holds the segment of one pass; a row written by an older
+    /// build holds every segment up to it.
     ///
     /// S:E3: this is the archive read-back path a reopen after a crash uses to
     /// reconstruct the lineage before calling [`Self::materialize`]. A
@@ -757,6 +813,29 @@ impl DecayingObservationProjection {
     }
 }
 
+/// Whether `messages` as JSON are longer than `limit` bytes. It stops writing there and keeps
+/// nothing, so the cost follows the limit and not the length of the history.
+fn json_is_longer_than(messages: &[TranscriptMessage], limit: u64) -> bool {
+    struct Limit(u64);
+    impl std::io::Write for Limit {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            match self.0.checked_sub(bytes.len() as u64) {
+                Some(left) => {
+                    self.0 = left;
+                    Ok(bytes.len())
+                }
+                None => Err(std::io::Error::other("over the limit")),
+            }
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    // Writing a message can only fail on the limit: every field serializes.
+    serde_json::to_writer(Limit(limit), messages).is_err()
+}
+
 /// Longest line kept in a cleared result's preview, in characters.
 const CLEARED_PREVIEW_LINE_CHARS: usize = 160;
 /// Lines kept from each end of a cleared result.
@@ -832,6 +911,24 @@ impl WireProjection for DecayingObservationProjection {
         canonical: &[TranscriptMessage],
         window_tokens: Option<u64>,
     ) -> Vec<TranscriptMessage> {
+        self.project_measured(canonical, window_tokens, None)
+    }
+
+    fn project_measured(
+        &self,
+        canonical: &[TranscriptMessage],
+        window_tokens: Option<u64>,
+        json_bytes: Option<u64>,
+    ) -> Vec<TranscriptMessage> {
+        // Freeze the projection between explicit compact boundaries. Only
+        // history preceding the latest Compact marker is eligible; appending
+        // a turn cannot make another already-sent result change on the wire.
+        let boundary = canonical
+            .iter()
+            .rposition(|message| matches!(message, TranscriptMessage::Compact { .. }));
+        if boundary.is_none() && !crate::host_options::pre_compaction_tool_clearing() {
+            return canonical.to_vec();
+        }
         // Resolve each `tool_call_id` to its tool name by scanning the
         // Assistant messages that carried the calls, so the exempt-class
         // check runs against the real tool that produced the result (the
@@ -864,12 +961,6 @@ impl WireProjection for DecayingObservationProjection {
             }
         }
 
-        // Freeze the projection between explicit compact boundaries. Only
-        // history preceding the latest Compact marker is eligible; appending
-        // a turn cannot make another already-sent result change on the wire.
-        let boundary = canonical
-            .iter()
-            .rposition(|message| matches!(message, TranscriptMessage::Compact { .. }));
         // No compaction yet: with the host option `pre_compaction_tool_clearing` on, once the
         // history passes half the window, clear the results older than a step-quantized horizon
         // instead of letting them pile up until the first compaction. Off, nothing is projected
@@ -878,13 +969,17 @@ impl WireProjection for DecayingObservationProjection {
         let (boundary, keep_from) = match boundary {
             Some(boundary) => (boundary, boundary.saturating_sub(self.keep_recent)),
             None => {
-                if !crate::host_options::pre_compaction_tool_clearing() {
-                    return canonical.to_vec();
-                }
                 let over = window_tokens.is_some_and(|window| {
-                    window > 0
-                        && serde_json::to_string(canonical).map_or(0, |body| body.len() as u64 / 4)
-                            > window / 100 * PRE_COMPACTION_CLEAR_PERCENT
+                    window > 0 && {
+                        // `length / 4 > limit` in whole numbers.
+                        let limit = (window / 100 * PRE_COMPACTION_CLEAR_PERCENT)
+                            .saturating_mul(4)
+                            .saturating_add(3);
+                        match json_bytes {
+                            Some(length) => length > limit,
+                            None => json_is_longer_than(canonical, limit),
+                        }
+                    }
                 });
                 // One rule, two triggers. The last `keep_recent` messages always stay. With the
                 // window half full everything older clears (CTX-08); before that, the newest
@@ -1039,6 +1134,60 @@ mod truncate_tests {
             end: None,
             byte_length: 100,
         }
+    }
+
+    #[test]
+    fn a_shed_segment_keeps_its_place_and_the_newest_keep_their_text() {
+        let mut lineage = CompactionRolloutLineage::default();
+        for _ in 0..4 {
+            let start = lineage.next_ordinal();
+            lineage.segments.push(pass("s", start));
+            lineage.shed_text(250);
+        }
+        let starts: Vec<u64> = lineage.segments.iter().map(|s| s.start_ordinal).collect();
+        assert_eq!(starts, [1, 3, 5, 7]);
+        let kept: Vec<usize> = lineage
+            .segments
+            .iter()
+            .map(|s| s.canonical_range.len())
+            .collect();
+        assert_eq!(kept, [0, 0, 2, 2]);
+        assert_eq!(lineage.segments[1].end_ordinal(), Some(5));
+        assert_eq!(lineage.materialize().len(), 4);
+        assert_eq!(lineage.next_ordinal(), 9);
+    }
+
+    #[test]
+    fn the_passes_stored_one_by_one_give_back_the_whole_history() {
+        let stored: Vec<String> = [pass("s", 1), pass("s", 3)]
+            .into_iter()
+            .map(|segment| {
+                serde_json::to_string(&CompactionRolloutLineage {
+                    segments: vec![segment],
+                })
+                .unwrap()
+            })
+            .collect();
+        let whole = CompactionRolloutLineage {
+            segments: stored
+                .iter()
+                .flat_map(|row| CompactionRolloutLineage::decode_json(row).unwrap().segments)
+                .collect(),
+        };
+        let ids: Vec<String> = whole
+            .materialize()
+            .iter()
+            .map(|message| message.id().to_string())
+            .collect();
+        assert_eq!(ids, ["m1", "m2", "m3", "m4"]);
+    }
+
+    #[test]
+    fn the_length_check_agrees_with_the_json() {
+        let messages = pass("s", 1).canonical_range;
+        let length = serde_json::to_string(&messages).unwrap().len() as u64;
+        assert!(!json_is_longer_than(&messages, length));
+        assert!(json_is_longer_than(&messages, length - 1));
     }
 
     fn ended(mut segment: CompactionLineageSegment, at: u64) -> CompactionLineageSegment {

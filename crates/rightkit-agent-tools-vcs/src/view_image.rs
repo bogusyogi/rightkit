@@ -113,7 +113,15 @@ impl Tool for ViewImageTool {
             None => return ToolResult::error("Missing required argument: path"),
         };
 
-        let path = match resolve_in_workspace(path_str, &ctx.workspace_root) {
+        let resolved = resolve_in_workspace(path_str, &ctx.workspace_root).or_else(|refused| {
+            // A network path is never followed outside the workspace.
+            if path_str.starts_with("//") || path_str.starts_with("\\\\") {
+                return Err(refused);
+            }
+            crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Read)
+                .map_err(|_| refused)
+        });
+        let path = match resolved {
             Ok(p) => p,
             Err(e) => return ToolResult::error(e),
         };

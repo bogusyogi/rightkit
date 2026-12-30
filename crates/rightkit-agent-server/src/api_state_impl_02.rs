@@ -364,7 +364,7 @@ impl DaemonState {
             thinking_budget_tokens,
             disable_thinking,
         } = overrides;
-        rightkit_llm::agent_providers::find_provider(provider_id)?;
+        crate::main_runtime::provider_base_url(provider_id)?;
         Some(native_provider_fallback_route(
             provider_id,
             model,

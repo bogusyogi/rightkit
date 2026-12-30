@@ -56,6 +56,7 @@ impl ActionRow {
                 ProviderAction::RemoveKey => "Remove key",
                 ProviderAction::TestConnection => "Test connection",
                 ProviderAction::Status => "Status",
+                ProviderAction::ToggleProvider => "Turn provider off / on",
             },
         }
     }
@@ -76,6 +77,7 @@ pub fn action_rows(kind: ProviderKind, ready: bool) -> Vec<ActionRow> {
         ProviderKind::VendorCli => vec![ActionRow::Run(Status), ActionRow::Run(SignIn)],
     };
     rows.push(ActionRow::ShowHideModels);
+    rows.push(ActionRow::Run(ToggleProvider));
     rows
 }
 
@@ -535,11 +537,16 @@ mod tests {
         let run = |a| ActionRow::Run(a);
         assert_eq!(
             action_rows(ProviderKind::OAuth, true),
-            vec![run(SignIn), run(SignOut), ActionRow::ShowHideModels]
+            vec![
+                run(SignIn),
+                run(SignOut),
+                ActionRow::ShowHideModels,
+                run(ToggleProvider)
+            ]
         );
         assert_eq!(
             action_rows(ProviderKind::ApiKey, false),
-            vec![run(AddKey), ActionRow::ShowHideModels]
+            vec![run(AddKey), ActionRow::ShowHideModels, run(ToggleProvider)]
         );
         assert_eq!(
             action_rows(ProviderKind::ApiKey, true),
@@ -547,12 +554,18 @@ mod tests {
                 run(ReplaceKey),
                 run(RemoveKey),
                 run(TestConnection),
-                ActionRow::ShowHideModels
+                ActionRow::ShowHideModels,
+                run(ToggleProvider)
             ]
         );
         assert_eq!(
             action_rows(ProviderKind::VendorCli, false),
-            vec![run(Status), run(SignIn), ActionRow::ShowHideModels]
+            vec![
+                run(Status),
+                run(SignIn),
+                ActionRow::ShowHideModels,
+                run(ToggleProvider)
+            ]
         );
     }
 

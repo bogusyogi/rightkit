@@ -219,15 +219,16 @@ pub mod evidence;
 
 pub use context_ceiling::{
     now_unix_ms, produce_remaining_context_ceiling, record_remaining_context_ceiling,
-    remaining_context_ceilings, reset_remaining_context_telemetry, EstimatorBasis,
-    HostObservationProvenance, ObservationCoverage as ContextObservationCoverage,
+    remaining_context_ceilings, reset_remaining_context_telemetry,
+    retire_remaining_context_ceiling, EstimatorBasis, HostObservationProvenance,
+    ObservationCoverage as ContextObservationCoverage,
     ObservationUnavailableReason as ContextObservationUnavailableReason,
     ObservedField as ContextObservedField, RemainingContextCeilingV1, RemainingContextInput,
     TokenEstimate as ContextTokenEstimate, H8_ESTIMATOR_BASIS_ID, H8_ESTIMATOR_BASIS_VERSION,
     REMAINING_CONTEXT_CEILING_SCHEMA, REMAINING_CONTEXT_CEILING_SCHEMA_VERSION,
 };
 pub use evidence::{
-    evaluation_outcomes, procedural_asset_observations, record_evaluation_outcome,
+    evaluation_outcomes, newest_turn_ids, procedural_asset_observations, record_evaluation_outcome,
     record_procedural_asset_observation, record_tool_schema_observation, reset_evidence_telemetry,
     tool_schema_observations, AssetProvenance, CountObservationV1, EvaluationOutcomeV1,
     EvaluationVerdict, ObservationCoverage, ProceduralAssetKind, ProceduralAssetObservationV1,

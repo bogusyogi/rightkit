@@ -34,7 +34,7 @@ pub(crate) async fn export_session_handler(
     })))
 }
 
-fn visible_messages(
+pub(crate) fn visible_messages(
     messages: &[rightkit_agent_engine_protocol::TranscriptMessage],
 ) -> Vec<(&'static str, String, String)> {
     messages

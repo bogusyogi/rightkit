@@ -207,7 +207,47 @@ pub(super) fn set_skill_frontmatter_scalar(
     Some(out)
 }
 
+type KnownSkill = (std::time::SystemTime, u64, Option<(SkillItem, String)>);
+static KNOWN_SKILLS: std::sync::Mutex<std::collections::BTreeMap<(PathBuf, String), KnownSkill>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// More skill files than this are read each time.
+const MAX_KNOWN_SKILLS: usize = 1024;
+
+/// The skill in `path`, parsed again only when the file changed: every model request lists them all.
 pub(super) fn load_skill_item(
+    slug: &str,
+    path: &FsPath,
+    dir: &FsPath,
+    kind: &str,
+) -> Option<(SkillItem, String)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let Ok(changed) = metadata.modified() else {
+        return read_skill_item(slug, path, dir, kind);
+    };
+    let key = (path.to_path_buf(), slug.to_string());
+    let known = |skills: &std::collections::BTreeMap<_, KnownSkill>| {
+        skills
+            .get(&key)
+            .filter(|(at, size, _)| *at == changed && *size == metadata.len())
+            .map(|(_, _, item)| item.clone())
+    };
+    let lock = || {
+        KNOWN_SKILLS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    };
+    if let Some(item) = known(&lock()) {
+        return item;
+    }
+    let item = read_skill_item(slug, path, dir, kind);
+    let mut skills = lock();
+    if skills.len() < MAX_KNOWN_SKILLS || skills.contains_key(&key) {
+        skills.insert(key, (changed, metadata.len(), item.clone()));
+    }
+    item
+}
+
+fn read_skill_item(
     slug: &str,
     path: &FsPath,
     dir: &FsPath,

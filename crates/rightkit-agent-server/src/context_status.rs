@@ -48,7 +48,7 @@ fn state_rank(state: ComponentState) -> u8 {
     }
 }
 
-fn aggregate(components: &[ContextComponentStatus]) -> ComponentState {
+pub(crate) fn aggregate(components: &[ContextComponentStatus]) -> ComponentState {
     components
         .iter()
         .map(|component| component.state)

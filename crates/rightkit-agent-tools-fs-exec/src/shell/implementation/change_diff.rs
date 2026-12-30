@@ -53,8 +53,10 @@ pub fn read_bounded(path: &std::path::Path) -> BoundedRead {
 /// tracked.
 pub struct WorkspaceManifest {
     /// When the reading began.
-    pub taken: std::time::SystemTime,
-    pub files: std::collections::BTreeMap<std::path::PathBuf, ManifestEntry>,
+    taken: std::time::SystemTime,
+    /// Keyed by the path's bytes: comparing two paths a component at a time cost more than the
+    /// rest of a reading of the workspace. What is reported is sorted as paths.
+    files: std::collections::BTreeMap<std::ffi::OsString, ManifestEntry>,
     /// Every name (lower case) in each folder read, ignored and untracked ones too. A folder that
     /// was not read, or not to its end, is missing.
     pub listed: std::collections::HashMap<std::path::PathBuf, std::collections::HashSet<String>>,
@@ -64,7 +66,43 @@ pub struct ManifestEntry {
     pub len: u64,
     pub modified: Option<std::time::SystemTime>,
     /// `None` when the file was above the size bound; such a file cannot be restored.
-    pub content: Option<std::sync::Arc<Vec<u8>>>,
+    content: Option<std::sync::Arc<Vec<u8>>>,
+    stamp: crate::file_stamp::Stamp,
+    /// While the file has this stamp, it has this content. Not so for a file written just before
+    /// it was read.
+    settled: bool,
+}
+
+/// Bytes of file contents a session's last manifest may hold between two commands, and how many
+/// sessions have one.
+const REMEMBERED_BYTES: usize = 8 * 1024 * 1024;
+const REMEMBERED_SESSIONS: usize = 4;
+
+/// The workspace as the last command of a session left it. The next command's reading takes the
+/// contents of untouched files from it instead of reading every file again.
+type Remembered = Vec<(String, std::sync::Arc<WorkspaceManifest>)>;
+
+fn remembered() -> std::sync::MutexGuard<'static, Remembered> {
+    static LAST: std::sync::Mutex<Remembered> = std::sync::Mutex::new(Vec::new());
+    LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn remember(session_id: &str, manifest: WorkspaceManifest) {
+    let bytes: usize = manifest
+        .files
+        .values()
+        .filter_map(|entry| entry.content.as_ref())
+        .map(|content| content.len())
+        .sum();
+    let mut last = remembered();
+    last.retain(|(session, _)| session != session_id);
+    if bytes > REMEMBERED_BYTES {
+        return;
+    }
+    if last.len() == REMEMBERED_SESSIONS {
+        last.remove(0);
+    }
+    last.push((session_id.to_string(), std::sync::Arc::new(manifest)));
 }
 
 /// A new file counts as made by the command when its birth time is at most this much before the
@@ -91,17 +129,33 @@ pub fn folded(name: &std::ffi::OsStr) -> String {
 }
 
 impl WorkspaceManifest {
+    #[cfg(test)]
     pub fn take(workspace: &std::path::Path) -> Self {
         Self::scan(workspace, None)
+    }
+
+    /// Reads the workspace before a command of `session_id`. The content of a file that provably did
+    /// not change since the session's last command is taken from that command's reading: it is what
+    /// a rewind writes back, so size and time alone are not enough here.
+    fn take_for(workspace: &std::path::Path, session_id: &str) -> Self {
+        let last = remembered()
+            .iter()
+            .find(|(session, _)| session == session_id)
+            .map(|(_, manifest)| manifest.clone());
+        Self::scan_with(workspace, last.as_deref(), true)
     }
 
     /// Reads the workspace. The content of a file whose size and time are those in `previous` is
     /// taken from there.
     pub fn scan(workspace: &std::path::Path, previous: Option<&Self>) -> Self {
+        Self::scan_with(workspace, previous, false)
+    }
+
+    fn scan_with(workspace: &std::path::Path, previous: Option<&Self>, strict: bool) -> Self {
         let taken = std::time::SystemTime::now();
         let walker = ignore::WalkBuilder::new(workspace)
             .hidden(false)
-            .require_git(false)
+            .require_git(crate::path_access::in_git(workspace))
             .follow_links(false)
             .filter_entry(|entry| {
                 let name = entry.file_name().to_str();
@@ -139,27 +193,38 @@ impl WorkspaceManifest {
             }
             let path = entry.into_path();
             let (len, modified) = (meta.len(), meta.modified().ok());
+            let stamp = crate::file_stamp::Stamp::of(&meta);
+            let mut settled = stamp.is_settled(crate::file_stamp::nanos(taken));
             let content = if len > MANIFEST_MAX_FILE_BYTES
                 || total.saturating_add(len) > MANIFEST_MAX_TOTAL_BYTES
             {
                 None
             } else {
-                previous
-                    .and_then(|old| old.files.get(&path))
+                let held = previous
+                    .and_then(|old| old.files.get(path.as_os_str()))
                     .filter(|old| old.len == len && old.modified == modified)
-                    .and_then(|old| old.content.clone())
-                    .or_else(|| match read_bounded(&path) {
+                    .map(|old| (old.content.clone(), old.settled && old.stamp == stamp))
+                    .filter(|(content, proven)| content.is_some() && (*proven || !strict));
+                match held {
+                    Some((content, proven)) => {
+                        settled &= proven;
+                        content
+                    }
+                    None => match read_bounded(&path) {
                         BoundedRead::Bytes(bytes) => Some(std::sync::Arc::new(bytes)),
                         _ => None,
-                    })
+                    },
+                }
             };
             total = total.saturating_add(content.as_ref().map_or(0, |c| c.len() as u64));
             files.insert(
-                path,
+                path.into_os_string(),
                 ManifestEntry {
                     len,
                     modified,
                     content,
+                    stamp,
+                    settled,
                 },
             );
         }
@@ -181,14 +246,19 @@ impl WorkspaceManifest {
                         && (old.content.is_none() || old.content != new.content)
                 })
             })
-            .map(|(path, _)| path.clone())
+            .map(|(path, _)| std::path::PathBuf::from(path))
             .collect();
+        changed.sort_unstable();
+        let kept = changed.len();
         changed.extend(
             self.files
                 .keys()
-                .filter(|path| !now.files.contains_key(*path) && is_gone(path))
-                .cloned(),
+                .filter(|path| {
+                    !now.files.contains_key(*path) && is_gone(std::path::Path::new(path))
+                })
+                .map(std::path::PathBuf::from),
         );
+        changed[kept..].sort_unstable();
         changed
     }
 
@@ -223,7 +293,8 @@ impl WorkspaceManifest {
         let held: std::collections::HashSet<(&std::path::Path, String)> = self
             .files
             .keys()
-            .chain(self.listed.keys())
+            .map(std::path::Path::new)
+            .chain(self.listed.keys().map(std::path::PathBuf::as_path))
             .filter_map(|path| Some((path.parent()?, folded(path.file_name()?))))
             .collect();
         self.listed.iter().any(|(folder, names)| {
@@ -265,19 +336,19 @@ impl WorkspaceManifest {
             .map_or(0, |since| since.as_nanos());
         let comes_back: std::collections::HashSet<&[u8]> = changed
             .iter()
-            .filter(|path| !now.files.contains_key(*path) && store.can_record(path))
-            .filter_map(|path| self.files.get(path)?.content.as_ref())
+            .filter(|path| !now.files.contains_key(path.as_os_str()) && store.can_record(path))
+            .filter_map(|path| self.files.get(path.as_os_str())?.content.as_ref())
             .map(|content| content.as_slice())
             .collect();
         let mut failed = Vec::new();
         let mut diff = DiffBudget::default();
         let mut lost = self.lost_unheld(now);
         // Files that were there come first: whether they can be put back decides about new ones.
-        changed.sort_by_key(|path| !self.files.contains_key(path));
+        changed.sort_by_key(|path| !self.files.contains_key(path.as_os_str()));
         for path in &changed {
             let name = shown_name(workspace, path);
-            let old = self.files.get(path);
-            let new = now.files.get(path);
+            let old = self.files.get(path.as_os_str());
+            let new = now.files.get(path.as_os_str());
             let before = old
                 .and_then(|entry| entry.content.as_ref())
                 .map(|content| content.as_slice());
@@ -564,7 +635,7 @@ pub struct Turns {
 pub type TurnRunning = std::sync::Arc<tokio::sync::Mutex<Turns>>;
 
 #[cfg(feature = "host")]
-pub fn turn_running(session_id: &str) -> TurnRunning {
+fn all_turns() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, TurnRunning>> {
     static TURNS: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, TurnRunning>>,
     > = std::sync::OnceLock::new();
@@ -572,9 +643,44 @@ pub fn turn_running(session_id: &str) -> TurnRunning {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(feature = "host")]
+fn turn_running(session_id: &str) -> TurnRunning {
+    all_turns()
         .entry(session_id.to_string())
         .or_default()
         .clone()
+}
+
+/// Drop what a session that left memory keeps here. A command of it that is still running stays
+/// tracked, and so do the names a later rewind reports, unless the session is `deleted`.
+#[doc(hidden)]
+pub fn release_file_tracking(session_id: &str, deleted: bool) {
+    remembered().retain(|(session, _)| session != session_id);
+    #[cfg(feature = "host")]
+    {
+        if deleted {
+            for tracker in take_background_trackers(session_id, None) {
+                tracker.settled.notify_one();
+            }
+            exited_changes().remove(session_id);
+        }
+        let tracked = background_trackers()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(session_id);
+        let mut turns = all_turns();
+        // Somebody who holds the turn's lock now goes on with the same one.
+        let idle = turns
+            .get(session_id)
+            .is_some_and(|turn| std::sync::Arc::strong_count(turn) == 1);
+        if idle && !tracked {
+            turns.remove(session_id);
+        }
+    }
+    #[cfg(not(feature = "host"))]
+    let _ = deleted;
 }
 
 /// The workspace now, read against the state `before`.
@@ -850,10 +956,11 @@ pub async fn execute_shell_tracked(
     #[cfg(feature = "host")]
     if track && outlives_call {
         if let Some(store) = ctx.background_shells.clone() {
-            let root = ctx.workspace_root.clone();
-            let before = tokio::task::spawn_blocking(move || WorkspaceManifest::take(&root))
-                .await
-                .ok();
+            let (root, session) = (ctx.workspace_root.clone(), ctx.session_id.clone());
+            let before =
+                tokio::task::spawn_blocking(move || WorkspaceManifest::take_for(&root, &session))
+                    .await
+                    .ok();
             let result = execute_shell_protected(args, ctx, flavor).await;
             if let (Some(before), Some(shell_id)) = (before, result.process_id.clone()) {
                 watch_background_changes(
@@ -869,8 +976,8 @@ pub async fn execute_shell_tracked(
         }
     }
     let before = if track && !outlives_call {
-        let root = ctx.workspace_root.clone();
-        tokio::task::spawn_blocking(move || WorkspaceManifest::take(&root))
+        let (root, session) = (ctx.workspace_root.clone(), ctx.session_id.clone());
+        tokio::task::spawn_blocking(move || WorkspaceManifest::take_for(&root, &session))
             .await
             .ok()
     } else {
@@ -884,7 +991,9 @@ pub async fn execute_shell_tracked(
     let session = ctx.session_id.clone();
     let report = tokio::task::spawn_blocking(move || {
         let now = WorkspaceManifest::scan(&root, Some(&before));
-        before.record_changes(&now, &root, &session)
+        let report = before.record_changes(&now, &root, &session);
+        remember(&session, now);
+        report
     })
     .await
     .unwrap_or_default();
@@ -922,6 +1031,48 @@ pub mod change_record_tests {
 
     fn settle_clock() {
         std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+
+    #[test]
+    fn a_later_reading_takes_only_proven_contents_from_the_last_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("a.txt");
+        std::fs::write(&path, "one").unwrap();
+        let mut last = WorkspaceManifest::take(root);
+        assert!(!last.files[path.as_os_str()].settled, "just written");
+        let planted = std::sync::Arc::new(b"old".to_vec());
+        last.files.get_mut(path.as_os_str()).unwrap().content = Some(planted.clone());
+        let read = |last: &WorkspaceManifest| {
+            WorkspaceManifest::scan_with(root, Some(last), true).files[path.as_os_str()]
+                .content
+                .clone()
+                .unwrap()
+        };
+        assert_eq!(read(&last).as_slice(), b"one", "not settled: read again");
+        last.files.get_mut(path.as_os_str()).unwrap().settled = true;
+        assert_eq!(read(&last), planted, "settled and untouched: taken over");
+        settle_clock();
+        std::fs::write(&path, "two").unwrap();
+        assert_eq!(read(&last).as_slice(), b"two");
+    }
+
+    #[test]
+    fn a_released_session_leaves_nothing_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = "release-tracking-test";
+        remember(session, WorkspaceManifest::take(tmp.path()));
+        let _ = turn_running(session);
+        exited_changes()
+            .entry(session.to_string())
+            .or_default()
+            .insert(tmp.path().join("a"));
+        release_file_tracking(session, false);
+        assert!(!remembered().iter().any(|(held, _)| held == session));
+        assert!(!all_turns().contains_key(session));
+        assert!(exited_changes().contains_key(session), "a rewind names it");
+        release_file_tracking(session, true);
+        assert!(!exited_changes().contains_key(session));
     }
 
     #[test]

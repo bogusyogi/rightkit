@@ -18,6 +18,7 @@
 //! process-group isolation of spawned shells remains the backstop.
 
 use crate::shell_stages::split_pipelines;
+use std::path::Path;
 
 /// Identity of the process the policy must keep alive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,10 +106,163 @@ fn host_lower_name() -> String {
 
 fn protected_names() -> Vec<String> {
     let base = protected_process_name();
-    ["", "d", "-daemon", "-cli", "-tui", "-host"]
+    let mut names: Vec<String> = ["", "d", "-daemon", "-cli", "-tui", "-host"]
         .iter()
         .map(|suffix| format!("{base}{suffix}"))
-        .collect()
+        .collect();
+    names.extend(running_names());
+    names
+}
+
+/// The names this process itself runs under: its program's file name, and the 15 bytes of it the
+/// kernel keeps as the process name. A copy installed under another name (`myapp-1.2`) is killed
+/// by those, not by the configured base name.
+fn running_names() -> Vec<String> {
+    let Some(name) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.file_name()?.to_str()?.to_ascii_lowercase()))
+    else {
+        return Vec::new();
+    };
+    let name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
+    let short = name.get(..15).unwrap_or(&name).to_string();
+    if short == name {
+        vec![name]
+    } else {
+        vec![name, short]
+    }
+}
+
+/// What `pkill` and `killall` match against for `owner`: its process name and its command line.
+fn process_texts(owner: &OwningProcess) -> (Vec<String>, String) {
+    if owner.pid == std::process::id() {
+        let line = std::env::args_os()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        return (running_names(), line.to_ascii_lowercase());
+    }
+    let read = |file: &str| {
+        std::fs::read(format!("/proc/{}/{file}", owner.pid))
+            .map(|bytes| String::from_utf8_lossy(&bytes).to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let name = read("comm").trim().to_string();
+    let line = read("cmdline").replace('\0', " ").trim().to_string();
+    (Vec::from_iter((!name.is_empty()).then_some(name)), line)
+}
+
+/// Whether the extended regular expression `pattern` can match `text`. It errs towards yes: the
+/// literal stretches of one `|` branch have to appear in order, with `^` and `$` held to the ends.
+fn pattern_may_match(pattern: &str, text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    pattern.to_ascii_lowercase().split('|').any(|branch| {
+        let inner = branch.strip_prefix('^').unwrap_or(branch);
+        let inner = inner.strip_suffix('$').unwrap_or(inner);
+        let mut stretches = vec![String::new()];
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            let literal = match c {
+                '\\' => chars.next(),
+                // A class of one character (`[c]oderight`) is that character.
+                '[' => {
+                    let class: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                    (class.chars().count() == 1)
+                        .then(|| class.chars().next())
+                        .flatten()
+                }
+                '*' | '?' => {
+                    if let Some(last) = stretches.last_mut() {
+                        last.pop();
+                    }
+                    None
+                }
+                '.' | '+' | '(' | ')' | '{' | '}' | '^' | '$' => None,
+                other => Some(other),
+            };
+            match (literal, stretches.last_mut()) {
+                (Some(c), Some(last)) => last.push(c),
+                _ => stretches.push(String::new()),
+            }
+        }
+        // An anchor holds the stretch it touches; `^.*x` touches none.
+        let held = |anchored: bool, stretch: Option<&String>| {
+            stretch.filter(|s| anchored && !s.is_empty()).cloned()
+        };
+        if held(branch.starts_with('^'), stretches.first()).is_some_and(|s| !text.starts_with(&s))
+            || held(branch.ends_with('$'), stretches.last()).is_some_and(|s| !text.ends_with(&s))
+        {
+            return false;
+        }
+        stretches.retain(|stretch| !stretch.is_empty());
+        let mut rest = text;
+        stretches
+            .iter()
+            .all(|stretch| match rest.find(stretch.as_str()) {
+                Some(at) => {
+                    rest = &rest[at + stretch.len()..];
+                    true
+                }
+                None => false,
+            })
+    })
+}
+
+/// `pkill` and `killall` choose by pattern, by name or by user: deny one whose choice takes in the
+/// owning process.
+fn check_kill_selection(head: &str, args: &[String], owner: &OwningProcess) -> Option<String> {
+    if head != "pkill" && head != "killall" {
+        return None;
+    }
+    let (names, line) = process_texts(owner);
+    let flags: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| arg.starts_with('-'))
+        .collect();
+    let short = |letter: char| {
+        flags
+            .iter()
+            .any(|flag| !flag.starts_with("--") && flag.len() < 4 && flag.contains(letter))
+    };
+    let full = head == "pkill" && (short('f') || flags.contains(&"--full"));
+    // The value of an option that takes one is not a pattern.
+    let takes_value: &[&str] = if head == "pkill" {
+        &[
+            "-u", "-U", "-g", "-G", "-P", "-s", "-t", "--signal", "--euid", "--uid", "--parent",
+        ]
+    } else {
+        &["-u", "-s", "-o", "-y", "--user", "--signal"]
+    };
+    let mut patterns = Vec::new();
+    let mut by_user = false;
+    let mut skip = false;
+    for arg in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if takes_value.contains(&arg.as_str()) {
+            by_user |= matches!(arg.as_str(), "-u" | "-U" | "--euid" | "--uid" | "--user");
+            skip = true;
+        } else if !arg.starts_with('-') && !arg.contains('>') {
+            patterns.push(clean(arg));
+        }
+    }
+    if patterns.is_empty() {
+        return by_user.then(|| deny("every process of a user includes this one"));
+    }
+    let hit = patterns.iter().any(|pattern| {
+        if full {
+            pattern_may_match(pattern, &line)
+        } else if head == "pkill" || short('r') {
+            names.iter().any(|name| pattern_may_match(pattern, name))
+        } else {
+            names.contains(&pattern.to_ascii_lowercase())
+        }
+    });
+    hit.then(|| deny("the pattern also matches the process running this session; name a narrower one or a pid"))
 }
 
 const KILL_COMMANDS: &[&str] = &[
@@ -267,7 +421,10 @@ const SERVICE_VERBS: &[&str] = &[
 fn is_lifecycle_binary(token: &str) -> bool {
     let base = protected_process_name();
     let token = normalize_command(token);
-    token == base || token == format!("{base}d") || token == format!("{base}-daemon")
+    token == base
+        || token == format!("{base}d")
+        || token == format!("{base}-daemon")
+        || running_names().contains(&token)
 }
 
 fn owning_process_kill_reason_for(command: &str, owner: &OwningProcess) -> Option<String> {
@@ -282,6 +439,9 @@ fn owning_process_kill_reason_for(command: &str, owner: &OwningProcess) -> Optio
             let head = normalize_command(&stage[kill_at]);
             let args = &stage[kill_at + 1..];
             if let Some(reason) = check_kill_args(&head, args, owner) {
+                return Some(reason);
+            }
+            if let Some(reason) = check_kill_selection(&head, args, owner) {
                 return Some(reason);
             }
             // `pgrep myapp | xargs kill`: upstream stages feed the kill.
@@ -623,8 +783,8 @@ fn collapse_braces(text: &str) -> String {
     out
 }
 
-/// `*`, `?` and `[...]` glob match of `pattern` against `text`.
-fn wildcard_match(pattern: &str, text: &str) -> bool {
+/// `pattern` with each `[...]` read as `?`: it stands for one character, whatever it lists.
+fn flatten_classes(pattern: &str) -> String {
     let mut flat = String::with_capacity(pattern.len());
     let mut chars = pattern.chars().peekable();
     while let Some(c) = chars.next() {
@@ -640,6 +800,12 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
         }
         flat.push(c);
     }
+    flat
+}
+
+/// `*`, `?` and `[...]` glob match of `pattern` against `text`.
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let flat = flatten_classes(pattern);
     let p: Vec<char> = flat.chars().collect();
     let t: Vec<char> = text.chars().collect();
     let (mut pi, mut ti, mut mark) = (0usize, 0usize, 0usize);
@@ -670,10 +836,71 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 /// literal start (`da*`) or six literal characters (`?aemon.port`). `*.lock` is not, so
 /// `git add *.lock` stays allowed.
 fn wildcard_is_specific(pattern: &str) -> bool {
+    let pattern = flatten_classes(pattern);
     let is_wild = |c: char| matches!(c, '*' | '?' | '[');
     let prefix = pattern.chars().take_while(|c| !is_wild(*c)).count();
     let literals = pattern.chars().filter(|c| !is_wild(*c)).count();
     prefix >= 2 || literals >= 6
+}
+
+/// Whether `folder`, the name before a last segment too short to say what it names (`target/*`),
+/// can be one that holds the daemon record: the state folder, its runtime folder, or a registered
+/// path or its parent. `folder` may itself hold wildcards.
+fn folder_may_hold_record(folder: &str, state: &str, registered: &[String]) -> bool {
+    wildcard_match(folder, state)
+        || wildcard_match(folder, "runtime")
+        || registered.iter().any(|path| {
+            path.rsplit(['/', '\\'])
+                .filter(|name| !name.is_empty())
+                .take(2)
+                .any(|name| wildcard_match(folder, name))
+        })
+}
+
+/// Whether `word` (a lower-cased `folder/*` of `command`) lists a folder that holds nothing of the
+/// daemon's: a real folder named `state`, not the user's own, with no record, lock or runtime
+/// folder in it. Anything that cannot be settled from here is a no: a folder written with a
+/// wildcard, `~` or a variable, or a relative one after the command changes folder or makes links.
+fn holds_no_record(command: &str, word: &str, cwd: &Path, state: &str) -> bool {
+    let unquoted: String = command
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '`'))
+        .collect();
+    let lower = unquoted.to_ascii_lowercase();
+    let Some((folder, _)) = word.rsplit_once('/') else {
+        return false;
+    };
+    if folder.contains(['*', '?', '[', '{', '$', '~'])
+        || folder.rsplit('/').next() != Some(state)
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part == "ln" || part == "symlink")
+    {
+        return false;
+    }
+    let moves = lower
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')'))
+        .any(|part| matches!(part, "cd" | "pushd" | "chdir"));
+    let absolute = folder.starts_with('/') || (cfg!(windows) && Path::new(folder).is_absolute());
+    if moves && !absolute {
+        return false;
+    }
+    // The folder as written, not lower-cased; every place the word stands must be harmless.
+    let mut places = lower.match_indices(word).peekable();
+    places.peek().is_some()
+        && places.all(|(at, _)| {
+            let folder = cwd.join(&unquoted[at..at + folder.len()]);
+            let real = std::fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_dir());
+            let own_home = std::env::var_os("HOME")
+                .map(|home| Path::new(&home).join(state))
+                .and_then(|home| home.canonicalize().ok());
+            real && folder
+                .canonicalize()
+                .is_ok_and(|real| Some(real) != own_home)
+                && ["daemon.port", "daemon.lock", "runtime"]
+                    .iter()
+                    .all(|name| std::fs::symlink_metadata(folder.join(name)).is_err())
+        })
 }
 
 fn secret_deny(what: &str) -> String {
@@ -686,7 +913,7 @@ fn secret_deny(what: &str) -> String {
 
 /// A reason when `command` names the daemon discovery record or lock, the host's runtime folder,
 /// or a registered state path, directly, through quotes or escapes, or through a wildcard.
-fn secret_reference_reason(command: &str) -> Option<String> {
+fn secret_reference_reason(command: &str, cwd: Option<&Path>) -> Option<String> {
     let state = crate::deny_globs::state_dir_name().to_ascii_lowercase();
     let runtime_dir = format!("{state}/runtime");
     let registered: Vec<String> = PROTECTED_STATE_PATHS
@@ -717,7 +944,21 @@ fn secret_reference_reason(command: &str) -> Option<String> {
             let Some(last) = segments.last().copied() else {
                 continue;
             };
-            if wildcard_match(last, "daemon.port") || wildcard_match(last, "daemon.lock") {
+            let names_record =
+                wildcard_match(last, "daemon.port") || wildcard_match(last, "daemon.lock");
+            // Every file of a folder of the state folder's name, where the folder the command
+            // means can be looked into and holds no record: the project's own settings folder.
+            if segments.len() >= 2
+                && !wildcard_is_specific(last)
+                && cwd.is_some_and(|cwd| holds_no_record(command, word, cwd, &state))
+            {
+                continue;
+            }
+            if names_record
+                && (wildcard_is_specific(last)
+                    || segments.len() < 2
+                    || folder_may_hold_record(segments[segments.len() - 2], &state, &registered))
+            {
                 return Some(secret_deny("a wildcard names the daemon record"));
             }
             if segments.len() >= 2
@@ -768,7 +1009,20 @@ pub fn daemon_self_protection_reason(command: &str, owner: &OwningProcess) -> Op
     if !daemon_self_protection() {
         return None;
     }
-    secret_reference_reason(command).or_else(|| kill_indirection_reason(command, owner))
+    daemon_self_protection_reason_at(command, owner, None)
+}
+
+/// [`daemon_self_protection_reason`] for a command that runs in `cwd`, where a relative folder it
+/// names can be looked into.
+pub fn daemon_self_protection_reason_at(
+    command: &str,
+    owner: &OwningProcess,
+    cwd: Option<&Path>,
+) -> Option<String> {
+    if !daemon_self_protection() {
+        return None;
+    }
+    secret_reference_reason(command, cwd).or_else(|| kill_indirection_reason(command, owner))
 }
 
 /// [`daemon_self_protection_reason`] for the file a launch is about to run: when `program` is a
@@ -807,7 +1061,7 @@ pub fn daemon_self_protection_exec_reason(
         return Some(secret_deny("script too large to inspect"));
     }
     let text = String::from_utf8_lossy(&bytes);
-    secret_reference_reason(&text)
+    secret_reference_reason(&text, None)
         .or_else(|| kill_indirection_reason(&text, owner))
         .or_else(|| owning_process_kill_reason(&text, owner))
 }
@@ -827,6 +1081,99 @@ mod tests {
 
     fn denied(command: &str) -> bool {
         owning_process_kill_reason(command, &OWNER).is_some()
+    }
+
+    #[test]
+    fn a_pattern_that_takes_in_this_process_is_refused() {
+        let me = OwningProcess::current();
+        let name = running_names().remove(0);
+        for command in [
+            format!("pkill -f {name}"),
+            format!("pkill -f '^.*{}'", &name[1..name.len() - 1]),
+            format!("killall {name}"),
+            format!("pkill {}", &name[..6]),
+            "pkill -u \"$USER\"".to_string(),
+            format!("/opt/bin/{name} stop --yes --force"),
+        ] {
+            assert!(
+                owning_process_kill_reason(&command, &me).is_some(),
+                "{command}"
+            );
+        }
+        for command in [
+            "pkill -f vite-dev-server-zz",
+            "killall node",
+            "pkill -P 4242 sleep",
+        ] {
+            assert!(
+                owning_process_kill_reason(command, &me).is_none(),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wildcard_for_every_file_of_an_ordinary_folder_is_no_daemon_secret() {
+        for command in [
+            "find . -name '*.rs' -not -path './target/*'",
+            "ls src/ast/*",
+            "grep -n fn crates/engine/*",
+            r#"grep -o '"[a-z0-9_]*"' src/names.rs | sort -u"#,
+            "grep -oE '[A-Za-z0-9_.]+[a-z.]*' notes.txt",
+            r#"cd /w && grep -o '"[a-z0-9_]*"' src/names.rs | sort -u | sed 's/"//g' | tr '\n' ' '"#,
+            r#"for f in script.rs; do grep -o '^    ("[^"]*", [A-Z_0-9]*),' $f | sed 's/^    ("\([^"]*\)".*/\1/' | head -2; done"#,
+            r#"awk '/^        "[A-Za-z_]+",$/{name=$1} /^            \("/{print name, $0}' values.rs | uniq -c"#,
+        ] {
+            assert_eq!(secret_reference_reason(command, None), None, "{command}");
+        }
+        let state = crate::deny_globs::state_dir_name();
+        for command in [
+            format!("cat ~/{state}/*"),
+            format!("cat ~/{state}/run*/*"),
+            "cat /home/someone/*/*".to_string(),
+            "cat ~/somewhere/daemon.*".to_string(),
+            "cat ~/somewhere/?aemon.port".to_string(),
+            "cat ~/somewhere/[a-z]aemon.port".to_string(),
+            format!("cat ~/{state}/run*/[a-z]*"),
+        ] {
+            assert!(
+                secret_reference_reason(&command, None).is_some(),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_projects_own_state_folder_can_be_listed_and_the_record_cannot() {
+        let state = crate::deny_globs::state_dir_name();
+        let root = std::env::temp_dir().join(format!("Own-State-{}", std::process::id()));
+        let project = root.join("Project").join(state);
+        let daemon = root.join("Daemon").join(state);
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::create_dir_all(&daemon).expect("daemon");
+        std::fs::write(daemon.join("daemon.port"), "1").expect("record");
+        let cwd = root.join("Project");
+        let at = |command: &str| secret_reference_reason(command, Some(&cwd));
+        // As a shell takes it on Windows too, where a backslash is an escape.
+        let written = project.to_string_lossy().replace('\\', "/");
+        for command in [
+            format!("ls .cargo/* {state}/*"),
+            format!("cat {written}/* 2>/dev/null"),
+            format!("cd /w && cat {written}/*"),
+        ] {
+            assert_eq!(at(&command), None, "{command}");
+        }
+        for command in [
+            format!("cat {}/*", daemon.display()),
+            format!("cat ../Daemon/{state}/*"),
+            format!("cd ../Daemon && cat {state}/*"),
+            format!("cat ~/{state}/*"),
+            format!("cat {state}/da*"),
+            format!("cat {state}-missing/../nowhere/{state}/*"),
+        ] {
+            assert!(at(&command).is_some(), "{command}");
+        }
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 
     #[test]

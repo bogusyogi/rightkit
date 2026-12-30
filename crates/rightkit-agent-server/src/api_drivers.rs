@@ -45,22 +45,22 @@ pub(crate) use driver_lifecycle::*;
 pub(crate) use schemas::*;
 pub(crate) use session_controls::*;
 
-static CAPABILITY_HEADER: std::sync::LazyLock<String> =
+pub(crate) static CAPABILITY_HEADER: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::header("capability-token"));
-static DRIVER_INSTANCE_HEADER: std::sync::LazyLock<String> =
+pub(crate) static DRIVER_INSTANCE_HEADER: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::header("driver-instance"));
-const MAX_LEASE_TTL_SECONDS: u64 = 60 * 60;
-const DEFAULT_LEASE_TTL_SECONDS: u64 = 15 * 60;
-const SPECIAL_TOOLS: &[&str] = &[
+pub(crate) const MAX_LEASE_TTL_SECONDS: u64 = 60 * 60;
+pub(crate) const DEFAULT_LEASE_TTL_SECONDS: u64 = 15 * 60;
+pub(crate) const SPECIAL_TOOLS: &[&str] = &[
     "memory_recall",
     "delegate_task",
     "delegate_parallel",
     "verify",
 ];
-const READ_ONLY_SPECIAL_TOOLS: &[&str] = &["memory_recall"];
+pub(crate) const READ_ONLY_SPECIAL_TOOLS: &[&str] = &["memory_recall"];
 /// What the harness check offers the program in its own throwaway folder.
 const HARNESS_CHECK_TOOLS: &[&str] = &["write_file", "read_file", "memory_recall"];
-const DRIVER_BLOCKED_TOOLS: &[&str] = &[
+pub(crate) const DRIVER_BLOCKED_TOOLS: &[&str] = &[
     "spawn_subagent",
     "send_message",
     "team_create",
@@ -69,7 +69,7 @@ const DRIVER_BLOCKED_TOOLS: &[&str] = &[
     "wait_for_subagents",
     "interrupt_subagent",
 ];
-const DRIVER_CAPABILITIES: &[&str] = &[
+pub(crate) const DRIVER_CAPABILITIES: &[&str] = &[
     "memory_recall",
     "delegate_task",
     "delegate_parallel",
@@ -77,7 +77,7 @@ const DRIVER_CAPABILITIES: &[&str] = &[
 ];
 /// The variables of the MCP server's environment that carry a secret (the scoped gateway token
 /// and the driver instance secret), under the host's names.
-fn driver_mcp_secret_environment() -> [String; 2] {
+pub(crate) fn driver_mcp_secret_environment() -> [String; 2] {
     [
         rightkit_agent_config::env_name("GATEWAY_TOKEN"),
         rightkit_agent_config::env_name("DRIVER_INSTANCE_SECRET"),
@@ -1067,7 +1067,7 @@ fn empty_object() -> Value {
     json!({})
 }
 
-fn canonical_workspace(workspace: &str) -> Result<PathBuf, StatusCode> {
+pub(crate) fn canonical_workspace(workspace: &str) -> Result<PathBuf, StatusCode> {
     if crate::api_stores::is_unknown_network_root(workspace) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1087,7 +1087,7 @@ pub(crate) fn unix_key(offset_seconds: u64) -> String {
     format!("{seconds:020}")
 }
 
-fn tool_result_json(result: ToolResult) -> Value {
+pub(crate) fn tool_result_json(result: ToolResult) -> Value {
     json!({
         "content": [{"type": "text", "text": result.content}],
         "isError": result.is_error,

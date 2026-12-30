@@ -50,6 +50,23 @@ fn body_has_no_block_binding_without_the_builder() {
 }
 
 #[test]
+fn thinking_from_before_a_summary_may_be_dropped() {
+    let mode = |text: &str| {
+        let messages = vec![json!({"role": "user", "content": text})];
+        client()
+            .with_thinking_block_binding(ThinkingBlockBinding::Error)
+            .build_message_body(messages, Vec::new(), None)
+            .pointer("/thinking/block_binding/prefix_mismatch_behavior")
+            .cloned()
+    };
+    assert_eq!(mode("hello"), Some(json!("error")));
+    assert_eq!(
+        mode("[Context compacted: ## Goal]"),
+        Some(json!("drop_block"))
+    );
+}
+
+#[test]
 fn beta_is_sent_once_and_merged() {
     let bound = client().with_thinking_block_binding(ThinkingBlockBinding::Error);
     let request = bound.request_builder("https://api.anthropic.com/v1/messages");
@@ -81,6 +98,14 @@ fn beta_is_sent_once_and_merged() {
 
     let unbound = client().request_builder("https://api.anthropic.com/v1/messages");
     assert!(beta_headers(&unbound).is_empty());
+}
+
+#[test]
+fn the_current_models_take_tools_without_an_edit_of_the_tool_list() {
+    for model in ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"] {
+        assert!(model_supports_inline_tools(model), "{model}");
+    }
+    assert!(!model_supports_inline_tools("claude-sonnet-5"));
 }
 
 #[test]

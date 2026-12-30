@@ -331,7 +331,7 @@ fn measured_usage(completion: &CompletedTurn) -> Option<BackgroundMeasuredUsageV
     .then_some(usage)
 }
 
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

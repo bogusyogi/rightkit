@@ -244,8 +244,10 @@ where
             return 1;
         }
         let mut reply = String::new();
+        // A tool call may be helpers at work, or a build: minutes. The host dying closes the pipe,
+        // so this only ends a call that hangs. Ending it ends the CLI's whole tool server.
         let response = tokio::time::timeout(
-            std::time::Duration::from_secs(330),
+            std::time::Duration::from_secs(6 * 60 * 60),
             (&mut pipe).take(MAX_FRAME + 1).read_line(&mut reply),
         )
         .await;

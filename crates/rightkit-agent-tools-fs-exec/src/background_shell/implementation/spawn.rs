@@ -325,6 +325,28 @@ pub fn spawn_background_for_session(
     execution_target: BgExecutionTarget,
     network_allowed: bool,
 ) -> Result<String, crate::process_resource_authority::ProcessAdmissionError> {
+    spawn_background_for_session_as(
+        command,
+        workspace_root,
+        session_id,
+        store,
+        cancel_rx,
+        execution_target,
+        (network_allowed, true),
+    )
+}
+
+/// [`spawn_background_for_session`] for a command that may run unconfined: `confined` is `false`
+/// when the same command in the foreground would run without the OS sandbox.
+pub(crate) fn spawn_background_for_session_as(
+    command: String,
+    workspace_root: &Path,
+    session_id: &str,
+    store: &BgStore,
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    execution_target: BgExecutionTarget,
+    (network_allowed, confined): (bool, bool),
+) -> Result<String, crate::process_resource_authority::ProcessAdmissionError> {
     let (program, flag) = crate::shell::platform_shell();
     spawn_background_program_with_kind_and_target_using(
         program.to_string(),
@@ -334,7 +356,7 @@ pub fn spawn_background_for_session(
         store,
         cancel_rx,
         execution_target,
-        true,
+        confined,
         network_allowed,
         "backgroundShell",
         || reserve_background_process(workspace_root, session_id),
@@ -515,6 +537,9 @@ pub fn spawn_background_program_with_kind_and_target_using(
     tokio::spawn(async move {
         let _admission = admission;
         use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
+        #[cfg(target_os = "linux")]
+        let adapter = crate::shell::WriteGrantSandboxAdapter::default().for_agent_command();
+        #[cfg(not(target_os = "linux"))]
         let adapter = crate::shell::NativeCommandSandboxAdapter;
         let spec = CommandLaunchSpec {
             program,

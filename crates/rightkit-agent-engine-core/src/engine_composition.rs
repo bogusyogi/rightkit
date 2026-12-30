@@ -152,6 +152,7 @@ impl rightkit_agent_coding_tools::code_mode::NestedToolDispatcher for ProgramNes
                 (tool, args)
             };
             let call = ToolCall {
+                extra_content: None,
                 id: format!("{}.program-nested.{sequence}", self.parent_call_id),
                 name: dispatch_name.to_string(),
                 arguments_json: dispatch_args.to_string(),
@@ -311,6 +312,7 @@ async fn run_capability_call(
         ));
     }
     let nested_call = ToolCall {
+        extra_content: None,
         id: nested_call_id(&call.id, 1),
         name: tool.name().to_string(),
         arguments_json: nested_args.to_string(),
@@ -529,204 +531,205 @@ async fn run_js_call(
 
     let done: Result<String, String> = loop {
         tokio::select! {
-            result = &mut done_rx => {
-                let mut unfinished = 0usize;
-                while let Ok(request) = req_rx.try_recv() {
-                    deliver_bridge_reply(
-                        request.reply,
-                        bridge_error_json(
-                            "exec returned while a nested capability call was still in flight",
-                        ),
-                    );
-                    unfinished += 1;
-                }
-                let outcome = result
-                    .map_err(|_| {
-                        "exec JavaScript runtime terminated without a result".to_string()
-                    })
-                    .and_then(|outcome| outcome);
-                break if let Some(reason) = &aborted {
-                    Err(reason.clone())
-                } else if let Some(reason) = &limit_exceeded {
-                    Err(reason.clone())
-                } else {
-                    outcome.and_then(|output| {
-                        if unfinished > 0 {
-                            return Err(format!(
-                                "exec returned with {unfinished} unfinished nested capability call(s)"
-                            ));
-                        }
-                        if output.len() > MAX_OUTPUT_BYTES {
-                            return Err(format!(
-                                "exec output exceeds the {MAX_OUTPUT_BYTES}-byte limit ({} bytes)",
-                                output.len()
-                            ));
-                        }
-                        Ok(output)
-                    })
-                };
-            }
-            request = req_rx.recv(), if !req_closed => {
-                match request {
-                    None => req_closed = true,
-                    Some(request) => {
-                        let BridgeRequest {
-                            name,
-                            args_json,
-                            reply,
-                        } = request;
-                        if aborted.is_some() {
-                            deliver_bridge_reply(reply, bridge_error_json("exec aborted"));
-                            continue;
-                        }
-                        if Instant::now() >= deadline {
-                            aborted = Some(format!("exec timed out after {timeout_ms}ms"));
-                            abort.store(true, Ordering::SeqCst);
-                            deliver_bridge_reply(reply, bridge_error_json("exec timed out"));
-                            continue;
-                        }
-                        if *cancel_check_rx.borrow()
-                            || interrupt_check_rx
-                                .as_ref()
-                                .is_some_and(|rx| *rx.borrow())
-                        {
-                            aborted = Some("exec cancelled".to_string());
-                            abort.store(true, Ordering::SeqCst);
-                            deliver_bridge_reply(reply, bridge_error_json("exec cancelled"));
-                            continue;
-                        }
-                        nested_count += 1;
-                        if nested_count > MAX_NESTED_CALLS {
-                            let reason = format!(
-                                "exec exceeded the {MAX_NESTED_CALLS} nested-call limit"
+                    result = &mut done_rx => {
+                        let mut unfinished = 0usize;
+                        while let Ok(request) = req_rx.try_recv() {
+                            deliver_bridge_reply(
+                                request.reply,
+                                bridge_error_json(
+                                    "exec returned while a nested capability call was still in flight",
+                                ),
                             );
-                            limit_exceeded = Some(reason.clone());
-                            abort.store(true, Ordering::SeqCst);
-                            deliver_bridge_reply(reply, bridge_error_json(&reason));
-                            continue;
+                            unfinished += 1;
                         }
-                        if nested_bytes > MAX_NESTED_RESULT_BYTES {
-                            let reason = format!(
-                                "exec exceeded the {MAX_NESTED_RESULT_BYTES}-byte aggregate nested-result limit"
-                            );
-                            limit_exceeded = Some(reason.clone());
-                            abort.store(true, Ordering::SeqCst);
-                            deliver_bridge_reply(reply, bridge_error_json(&reason));
-                            continue;
-                        }
-                        if let Some(error) = validate_bridge_target(engine, &name, &args_json) {
-                            nested_failure = true;
-                            deliver_bridge_reply(reply, bridge_error_json(&error));
-                            continue;
-                        }
-                        let nested_call = ToolCall {
-                            id: nested_call_id(&call.id, nested_count),
-                            name,
-                            arguments_json: args_json,
-                        };
-                        let outcome = {
-                            let service =
-                                dispatch_nested(engine, &nested_call, &mut nested_results);
-                            tokio::pin!(service);
-                            loop {
-                                tokio::select! {
-                                    biased;
-                                    result = &mut service => break Ok(result),
-                                    _ = &mut cancel_wait, if aborted.is_none() => {
-                                        aborted = Some("exec cancelled".to_string());
-                                    }
-                                    _ = tokio::time::sleep_until(tokio_deadline), if aborted.is_none() => {
-                                        aborted = Some(format!("exec timed out after {timeout_ms}ms"));
-                                    }
+                        let outcome = result
+                            .map_err(|_| {
+                                "exec JavaScript runtime terminated without a result".to_string()
+                            })
+                            .and_then(|outcome| outcome);
+                        break if let Some(reason) = &aborted {
+                            Err(reason.clone())
+                        } else if let Some(reason) = &limit_exceeded {
+                            Err(reason.clone())
+                        } else {
+                            outcome.and_then(|output| {
+                                if unfinished > 0 {
+                                    return Err(format!(
+                                        "exec returned with {unfinished} unfinished nested capability call(s)"
+                                    ));
                                 }
+                                if output.len() > MAX_OUTPUT_BYTES {
+                                    return Err(format!(
+                                        "exec output exceeds the {MAX_OUTPUT_BYTES}-byte limit ({} bytes)",
+                                        output.len()
+                                    ));
+                                }
+                                Ok(output)
+                            })
+                        };
+                    }
+                    request = req_rx.recv(), if !req_closed => {
+                        match request {
+                            None => req_closed = true,
+                            Some(request) => {
+                                let BridgeRequest {
+                                    name,
+                                    args_json,
+                                    reply,
+                                } = request;
                                 if aborted.is_some() {
-                                    if let Some(sender) = cancel_tokens
-                                        .lock()
-                                        .unwrap()
-                                        .get(&nested_call.id)
-                                        .cloned()
-                                    {
-                                        if sender.send(true).is_err() {
-                                            tracing::debug!(
-                                                "the nested call's cancel token has no receiver left"
-                                            );
-                                        }
-                                    }
-                                    break Err(());
+                                    deliver_bridge_reply(reply, bridge_error_json("exec aborted"));
+                                    continue;
                                 }
-                            }
-                        };
-                        let reply_json = match outcome {
-                            Ok(result) => {
-                                nested_failure |= result.is_error;
-                                nested_bytes = nested_bytes.saturating_add(result.content.len());
+                                if Instant::now() >= deadline {
+                                    aborted = Some(format!("exec timed out after {timeout_ms}ms"));
+                                    abort.store(true, Ordering::SeqCst);
+                                    deliver_bridge_reply(reply, bridge_error_json("exec timed out"));
+                                    continue;
+                                }
+                                if *cancel_check_rx.borrow()
+                                    || interrupt_check_rx
+                                        .as_ref()
+                                        .is_some_and(|rx| *rx.borrow())
+                                {
+                                    aborted = Some("exec cancelled".to_string());
+                                    abort.store(true, Ordering::SeqCst);
+                                    deliver_bridge_reply(reply, bridge_error_json("exec cancelled"));
+                                    continue;
+                                }
+                                nested_count += 1;
+                                if nested_count > MAX_NESTED_CALLS {
+                                    let reason = format!(
+                                        "exec exceeded the {MAX_NESTED_CALLS} nested-call limit"
+                                    );
+                                    limit_exceeded = Some(reason.clone());
+                                    abort.store(true, Ordering::SeqCst);
+                                    deliver_bridge_reply(reply, bridge_error_json(&reason));
+                                    continue;
+                                }
                                 if nested_bytes > MAX_NESTED_RESULT_BYTES {
                                     let reason = format!(
                                         "exec exceeded the {MAX_NESTED_RESULT_BYTES}-byte aggregate nested-result limit"
                                     );
-                                    limit_exceeded = Some(reason);
+                                    limit_exceeded = Some(reason.clone());
                                     abort.store(true, Ordering::SeqCst);
+                                    deliver_bridge_reply(reply, bridge_error_json(&reason));
+                                    continue;
                                 }
-                                serde_json::json!({
-                                    "ok": !result.is_error,
-                                    "content": result.content,
-                                })
-                                .to_string()
-                            }
-                            Err(()) => {
-                                nested_failure = true;
-                                abort.store(true, Ordering::SeqCst);
-                                engine
-                                    .internal_composition_call_ids
-                                    .insert(nested_call.id.clone());
-                                // The dispatch guard already recorded a cancelled
-                                // row when the pinned future was dropped; only
-                                // record here if nothing was written.
-                                if nested_results.remove(&nested_call.id).is_none()
-                                    && !nested_call_recorded(engine, &nested_call.id)
-                                {
-                                    engine.record_tool_error(
-                                        &sid,
-                                        &nested_call,
-                                        aborted.clone().unwrap_or_else(|| {
-                                            "exec aborted while a nested call was in flight"
-                                                .to_string()
-                                        }),
-                                        &mut nested_results,
-                                    );
+                                if let Some(error) = validate_bridge_target(engine, &name, &args_json) {
+                                    nested_failure = true;
+                                    deliver_bridge_reply(reply, bridge_error_json(&error));
+                                    continue;
                                 }
-                                engine
-                                    .internal_composition_call_ids
-                                    .remove(&nested_call.id);
-                                let settled = nested_results
-                                    .remove(&nested_call.id)
-                                    .unwrap_or_else(|| {
-                                        rightkit_agent_coding_tools::ToolResult::error(
-                                            aborted
-                                                .clone()
-                                                .unwrap_or_else(|| "exec aborted".to_string()),
-                                        )
-                                    });
-                                serde_json::json!({
-                                    "ok": !settled.is_error,
-                                    "content": settled.content,
-                                })
-                                .to_string()
+                                let nested_call = ToolCall {
+        extra_content: None,
+                                    id: nested_call_id(&call.id, nested_count),
+                                    name,
+                                    arguments_json: args_json,
+                                };
+                                let outcome = {
+                                    let service =
+                                        dispatch_nested(engine, &nested_call, &mut nested_results);
+                                    tokio::pin!(service);
+                                    loop {
+                                        tokio::select! {
+                                            biased;
+                                            result = &mut service => break Ok(result),
+                                            _ = &mut cancel_wait, if aborted.is_none() => {
+                                                aborted = Some("exec cancelled".to_string());
+                                            }
+                                            _ = tokio::time::sleep_until(tokio_deadline), if aborted.is_none() => {
+                                                aborted = Some(format!("exec timed out after {timeout_ms}ms"));
+                                            }
+                                        }
+                                        if aborted.is_some() {
+                                            if let Some(sender) = cancel_tokens
+                                                .lock()
+                                                .unwrap()
+                                                .get(&nested_call.id)
+                                                .cloned()
+                                            {
+                                                if sender.send(true).is_err() {
+                                                    tracing::debug!(
+                                                        "the nested call's cancel token has no receiver left"
+                                                    );
+                                                }
+                                            }
+                                            break Err(());
+                                        }
+                                    }
+                                };
+                                let reply_json = match outcome {
+                                    Ok(result) => {
+                                        nested_failure |= result.is_error;
+                                        nested_bytes = nested_bytes.saturating_add(result.content.len());
+                                        if nested_bytes > MAX_NESTED_RESULT_BYTES {
+                                            let reason = format!(
+                                                "exec exceeded the {MAX_NESTED_RESULT_BYTES}-byte aggregate nested-result limit"
+                                            );
+                                            limit_exceeded = Some(reason);
+                                            abort.store(true, Ordering::SeqCst);
+                                        }
+                                        serde_json::json!({
+                                            "ok": !result.is_error,
+                                            "content": result.content,
+                                        })
+                                        .to_string()
+                                    }
+                                    Err(()) => {
+                                        nested_failure = true;
+                                        abort.store(true, Ordering::SeqCst);
+                                        engine
+                                            .internal_composition_call_ids
+                                            .insert(nested_call.id.clone());
+                                        // The dispatch guard already recorded a cancelled
+                                        // row when the pinned future was dropped; only
+                                        // record here if nothing was written.
+                                        if nested_results.remove(&nested_call.id).is_none()
+                                            && !nested_call_recorded(engine, &nested_call.id)
+                                        {
+                                            engine.record_tool_error(
+                                                &sid,
+                                                &nested_call,
+                                                aborted.clone().unwrap_or_else(|| {
+                                                    "exec aborted while a nested call was in flight"
+                                                        .to_string()
+                                                }),
+                                                &mut nested_results,
+                                            );
+                                        }
+                                        engine
+                                            .internal_composition_call_ids
+                                            .remove(&nested_call.id);
+                                        let settled = nested_results
+                                            .remove(&nested_call.id)
+                                            .unwrap_or_else(|| {
+                                                rightkit_agent_coding_tools::ToolResult::error(
+                                                    aborted
+                                                        .clone()
+                                                        .unwrap_or_else(|| "exec aborted".to_string()),
+                                                )
+                                            });
+                                        serde_json::json!({
+                                            "ok": !settled.is_error,
+                                            "content": settled.content,
+                                        })
+                                        .to_string()
+                                    }
+                                };
+                                deliver_bridge_reply(reply, reply_json);
                             }
-                        };
-                        deliver_bridge_reply(reply, reply_json);
+                        }
+                    }
+                    _ = &mut cancel_wait, if aborted.is_none() => {
+                        aborted = Some("exec cancelled".to_string());
+                        abort.store(true, Ordering::SeqCst);
+                    }
+                    _ = tokio::time::sleep_until(tokio_deadline), if aborted.is_none() => {
+                        aborted = Some(format!("exec timed out after {timeout_ms}ms"));
+                        abort.store(true, Ordering::SeqCst);
                     }
                 }
-            }
-            _ = &mut cancel_wait, if aborted.is_none() => {
-                aborted = Some("exec cancelled".to_string());
-                abort.store(true, Ordering::SeqCst);
-            }
-            _ = tokio::time::sleep_until(tokio_deadline), if aborted.is_none() => {
-                aborted = Some(format!("exec timed out after {timeout_ms}ms"));
-                abort.store(true, Ordering::SeqCst);
-            }
-        }
     };
     match done {
         Ok(output) if nested_failure => {

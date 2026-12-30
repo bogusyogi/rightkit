@@ -196,6 +196,9 @@ pub struct Compactor {
     /// background task calling `prefire_prepare`); consumed (and cleared,
     /// valid or not) by `prepare_authoritative`.
     prefired: std::sync::Mutex<Option<PrefiredSummary>>,
+    /// `prefire_once`: the early summary kept until the next compaction commits.
+    early: std::sync::Mutex<Option<EarlySummary>>,
+    early_usage: std::sync::Mutex<Option<CompactionUsage>>,
 }
 
 impl Compactor {
@@ -209,6 +212,8 @@ impl Compactor {
             reserved_summary_tokens: MIN_SUMMARY_TOKENS,
             memory_block_provider: None,
             prefired: std::sync::Mutex::new(None),
+            early: std::sync::Mutex::new(None),
+            early_usage: std::sync::Mutex::new(None),
         }
     }
 
@@ -393,7 +398,7 @@ impl Compactor {
         let keep_from = total.saturating_sub(self.keep_recent);
         let preserved_skill_read_indices_set = preserved_skill_read_indices(&messages, keep_from);
         let preserved_tool_block_indices_set = preserved_tool_block_indices(&messages, keep_from);
-        let preserved_latest_user_index = latest_user_index_before(&messages, keep_from);
+        let typed = typed_by_the_user(&messages, keep_from);
 
         // Partition into (to-summarize, to-keep), but always keep pinned messages verbatim.
         let mut summarized = Vec::new();
@@ -405,7 +410,7 @@ impl Compactor {
                 || i >= keep_from
                 || preserved_skill_read_indices_set.contains(&i)
                 || preserved_tool_block_indices_set.contains(&i)
-                || preserved_latest_user_index == Some(i)
+                || typed.contains(&i)
             {
                 kept.push(msg);
             } else {
@@ -543,6 +548,49 @@ impl Compactor {
         rebuilt.push(compact_msg);
         rebuilt.extend(recent_kept);
         rebuilt
+    }
+}
+
+#[cfg(test)]
+mod summary_input_tests {
+    use super::*;
+
+    #[test]
+    fn the_summary_writer_sees_the_calls_and_the_request() {
+        let call = rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
+            id: "c1".into(),
+            name: "edit_file".into(),
+            arguments_json: format!(
+                "{{\"path\":\"src/a.rs\",\"new\":\"{}\"}}",
+                "x".repeat(5_000)
+            ),
+        };
+        let folded = [TranscriptMessage::Assistant {
+            id: "a1".into(),
+            created_at: now_iso(),
+            content: "Fixing it.".into(),
+            reasoning_content: None,
+            tool_calls: vec![call],
+            pinned: false,
+            origin: None,
+        }];
+        let request = TranscriptMessage::User {
+            id: "u1".into(),
+            created_at: now_iso(),
+            content: "Repair the parser".into(),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
+        };
+        let input = bounded_summarizer_input(&folded, &[], Some(&request));
+        let lines: Vec<String> = input.iter().map(format_message_for_summarizer).collect();
+        assert!(lines[0].contains("Repair the parser"));
+        assert!(lines[1].contains("[Call] edit_file {\"path\":\"src/a.rs\""));
+        assert!(lines[1].len() < 500);
+        // The history is measured by what the provider is sent, not by that short form.
+        assert!(estimate_transcript_tokens(&folded) > 1_000);
+        assert!(estimate_summarizer_tokens(&folded) < 200);
     }
 }
 

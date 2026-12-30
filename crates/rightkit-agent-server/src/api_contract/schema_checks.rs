@@ -66,7 +66,7 @@ pub(crate) fn object_violations(schema: &Value, value: &Value, at: &str) -> Vec<
 }
 
 /// A value of the schema's declared type, enough for serde to accept the field.
-fn sample(schema: &Value) -> Value {
+pub(crate) fn sample(schema: &Value) -> Value {
     let schema = resolve(schema);
     let kind = match &schema["type"] {
         Value::Array(kinds) => kinds

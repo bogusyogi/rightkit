@@ -34,10 +34,20 @@ impl Storage {
         Ok(out)
     }
 
+    /// Whether one session has a chat turn or a compaction: `session_ids_with_chat_history` for a single id.
+    pub fn has_chat_history(&self, session_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE session_id = ?1 \
+             AND kind IN ('userMessageSubmitted', 'sessionCompacted'))",
+            [session_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Text of a session's first user message (earliest `userMessageSubmitted`
     /// event), or `None` when the session has no user turn. Reads one row.
     pub fn first_user_message_text(&self, session_id: &str) -> Result<Option<String>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT payload_json FROM events \
              WHERE session_id = ?1 AND kind = 'userMessageSubmitted' \
              ORDER BY seq ASC LIMIT 1",
@@ -63,7 +73,7 @@ impl Storage {
     pub fn session_tail(&self, session_id: &str) -> Result<SessionTail> {
         let mut tail = SessionTail::default();
         let last: Option<(String, String, i64)> = {
-            let mut stmt = self.conn.prepare(
+            let mut stmt = self.conn.prepare_cached(
                 "SELECT kind, payload_json, seq FROM events \
                  WHERE session_id = ?1 AND kind IN \
                  ('userMessageSubmitted', 'sessionTurnFinished', 'runInterrupted', 'runFailed') \
@@ -86,7 +96,7 @@ impl Storage {
         tail.last_event_at = text_of("createdAt");
         if kind == "sessionTurnFinished" {
             tail.last_turn_status = text_of("status");
-            let mut stmt = self.conn.prepare(
+            let mut stmt = self.conn.prepare_cached(
                 "SELECT payload_json FROM events \
                  WHERE session_id = ?1 AND kind = 'assistantMessageCompleted' AND seq < ?2 \
                  ORDER BY seq DESC LIMIT 1",
@@ -127,7 +137,8 @@ impl Storage {
         for r in rows {
             out.push(r?);
         }
-        self.restore_spilled_payloads(session_id, &mut out)?;
+        super::checksum::verify_rows(&self.conn, session_id, &out)?;
+        self.restore_spilled(session_id, &mut out, |_| true)?;
         Ok(out)
     }
 

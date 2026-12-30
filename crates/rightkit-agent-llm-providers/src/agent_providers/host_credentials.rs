@@ -544,6 +544,15 @@ impl HostCredentials {
         rightkit_logs::KnownSecrets::from_values(self.secret_values())
     }
 
+    /// The credential variables read from the environment and then removed from it, for the one
+    /// child that must have them: the host's own daemon. Empty on a host with a credential store,
+    /// where the daemon reads the store.
+    pub fn environment_for_own_daemon(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     /// Save a name's value in `.env` on a no-store host (R10): other lines of the file are kept,
     /// the file is replaced atomically and owner-only. Refused when the host has a store, when
     /// the file is readable by another user, or when the value holds a line break.

@@ -255,6 +255,15 @@ pub fn record_remaining_context_ceiling(input: RemainingContextInput) {
     rows.push(row);
 }
 
+/// Drop the row of a session that ended or was evicted. The next turn of a
+/// resumed session records a new one.
+pub fn retire_remaining_context_ceiling(session_id: &str) {
+    sink()
+        .lock()
+        .expect("context ceiling telemetry sink lock poisoned")
+        .retain(|row| row.session_id != session_id);
+}
+
 pub fn remaining_context_ceilings() -> Vec<RemainingContextCeilingV1> {
     sink()
         .lock()

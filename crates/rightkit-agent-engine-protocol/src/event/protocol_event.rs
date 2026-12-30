@@ -199,6 +199,20 @@ pub enum ProtocolEvent {
         phase: AssistantMessagePhase,
     },
 
+    /// One reply of the model as the next request repeats it: its text, thinking and all its calls.
+    /// A resumed session is rebuilt from it, so its history is sent unchanged and the provider's
+    /// prompt cache still matches. For replay only: clients show `AssistantMessageCompleted`.
+    #[serde(rename = "assistantStepRecorded", rename_all = "camelCase")]
+    AssistantStepRecorded {
+        session_id: String,
+        seq: i64,
+        created_at: String,
+        message: TranscriptMessage,
+        /// The provider's own signed or encrypted form of the thinking, for the same model only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native_reasoning: Option<serde_json::Value>,
+    },
+
     #[serde(rename = "toolCallStarted", rename_all = "camelCase")]
     ToolCallStarted {
         session_id: String,

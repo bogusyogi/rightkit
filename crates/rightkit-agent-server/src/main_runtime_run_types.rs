@@ -64,7 +64,7 @@ pub(super) struct RunArgs {
 /// Appended to the system prompt of a headless run. Task-set run on build 94 (2026-11-11):
 /// after one refused shell call Haiku stopped and asked the user to approve it, in a run where
 /// nobody can answer (5 of 25 tasks left undone).
-pub(crate) const UNATTENDED_RUN_NOTE: &str = "\
+const UNATTENDED_RUN_NOTE: &str = "\
 <unattended_run>
 This run is unattended: no person is attached, so nobody can approve a call or answer a
 question. A refused call stays refused for the whole run. Do not stop to ask for approval,
@@ -72,6 +72,20 @@ confirmation or a decision: choose the most reasonable reading, continue with wh
 (file reads and searches, file edits, plain shell commands), and finish the task. In your last
 message say what you could not run or verify.
 </unattended_run>";
+
+/// `small_prompt`: [`UNATTENDED_RUN_NOTE`] in few words.
+const SMALL_UNATTENDED_RUN_NOTE: &str = "\
+<unattended_run>
+Nobody is attached: a refused call stays refused and a question gets no answer. Choose the most reasonable reading, continue with what is allowed and finish; say at the end what you could not run or verify.
+</unattended_run>";
+
+pub(crate) fn unattended_run_note() -> &'static str {
+    if crate::harness_options::small_prompt() {
+        SMALL_UNATTENDED_RUN_NOTE
+    } else {
+        UNATTENDED_RUN_NOTE
+    }
+}
 
 /// Classes the legacy error-text and protocol-event classifiers produce. The
 /// process exit and `error.code` come from [`RunExitCode`] (the suite codes

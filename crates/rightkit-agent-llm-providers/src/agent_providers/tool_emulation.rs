@@ -284,6 +284,7 @@ impl Emulation {
                         return None;
                     }
                     found.push(ToolCall {
+                        extra_content: None,
                         id: next_id(),
                         name: name.to_string(),
                         arguments_json: arguments.to_string(),
@@ -313,6 +314,7 @@ impl Emulation {
 
 fn shell_call(shell: &str, command: &str, id: String) -> ToolCall {
     ToolCall {
+        extra_content: None,
         id,
         name: shell.to_string(),
         arguments_json: serde_json::json!({"command": command}).to_string(),

@@ -8,8 +8,11 @@ pub(in crate::engine) enum ToolDispatchOutcome {
 
 impl SessionEngine {
     /// Host mutation receipts for the fan-out's FM-179 binding leg.
+    /// The receipts of the calls in `results`. No reader looks up any other, and a session
+    /// keeps one for every call it has made.
     pub(in crate::engine) fn assurance_mutation_receipts(
         &self,
+        results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
     ) -> std::collections::HashMap<String, crate::assurance_broker::ToolReceipt> {
         self.assurance_broker
             .as_ref()
@@ -17,6 +20,7 @@ impl SessionEngine {
                 broker.lock().ok().map(|broker| {
                     broker
                         .receipts()
+                        .filter(|receipt| results.contains_key(&receipt.tool_call_id))
                         .map(|receipt| (receipt.tool_call_id.clone(), receipt.clone()))
                         .collect()
                 })
@@ -98,8 +102,12 @@ impl SessionEngine {
         let hooks: Vec<&str> = std::mem::take(&mut self.stopped_hooks)
             .into_iter()
             .collect();
-        let files = if self.auto_post_edit_diagnostics {
-            let receipts = self.assurance_mutation_receipts();
+        let files = if let Some(report) = self.take_finished_edit_check(turn_results) {
+            // Verified before the stop, and the verdict is in the edit's result.
+            self.emit_fanout_observation(&report, iteration, sid, true);
+            Vec::new()
+        } else if self.auto_post_edit_diagnostics {
+            let receipts = self.assurance_mutation_receipts(turn_results);
             crate::verify_fanout::files_to_verify(self.fan_out_request(turn_results, &receipts))
         } else {
             Vec::new()
@@ -201,7 +209,18 @@ impl SessionEngine {
         if !self.auto_post_edit_diagnostics {
             return None;
         }
-        let receipts = self.assurance_mutation_receipts();
+        if let Some(report) = self.take_finished_edit_check(turn_results) {
+            // The model has the verdict in the edit's result, so nothing more is said here.
+            self.emit_fanout_observation(&report, iteration, sid, true);
+            if crate::verify_fanout::injection::check_failed(&report) {
+                pending_verify.arm_for(turn_results, &report);
+                if let Some(told) = crate::verify_fanout::render_followup_injection(&report) {
+                    pending_verify.say(told);
+                }
+            }
+            return None;
+        }
+        let receipts = self.assurance_mutation_receipts(turn_results);
         // A stop, for one a revoke, starts no process: the fan-out is not begun, and one under way is
         // dropped, which aborts its units and kills their processes.
         let run =
@@ -215,26 +234,7 @@ impl SessionEngine {
         if report.mutated_paths.is_empty() && !report.is_fenced() {
             return None;
         }
-        let file_count = report.mutated_paths.len();
-        let finding_count = report.findings.len();
-        let required_gap = crate::verify_fanout::has_required_gap(&report);
-        let mut fields = crate::verify_fanout::observation_fields(&report);
-        fields.insert("iteration".into(), iteration.to_string());
-        self.emit(|seq| ProtocolEvent::OrchestrationObservationRecorded {
-            session_id: sid.to_string(),
-            seq,
-            created_at: now_iso(),
-            observation: rightkit_agent_engine_protocol::OrchestrationObservation {
-                id: format!("pvf-{iteration}"),
-                kind: "post_edit_verification".into(),
-                subject: sid.to_string(),
-                summary: format!(
-                    "verification fan-out reported {finding_count} finding(s) for {file_count} edited file(s); required gap: {required_gap}"
-                ),
-                fields,
-                created_at: now_iso(),
-            },
-        });
+        self.emit_fanout_observation(&report, iteration, sid, false);
         match crate::verify_fanout::post_dispatch_action(&report) {
             crate::verify_fanout::PostDispatchAction::Proceed => None,
             crate::verify_fanout::PostDispatchAction::ReportOnly(instruction) => {
@@ -274,12 +274,15 @@ impl SessionEngine {
                 instruction,
                 required_gap,
             } => {
-                if required_gap || !crate::verify_fanout::actionable_findings(&report).is_empty() {
-                    pending_verify.arm(
-                        turn_results,
-                        crate::verify_fanout::required_gap_lines(&report),
-                    );
+                let owes_a_verdict = if self.check_in_edit {
+                    crate::verify_fanout::injection::check_failed(&report)
+                } else {
+                    required_gap || !crate::verify_fanout::actionable_findings(&report).is_empty()
+                };
+                if owes_a_verdict {
+                    pending_verify.arm_for(turn_results, &report);
                 }
+                let instruction = pending_verify.say(instruction);
                 self.transcript.push_nudge(instruction.clone());
                 self.emit(|seq| ProtocolEvent::HumanSteeringInjected {
                     session_id: sid.to_string(),
@@ -431,6 +434,7 @@ impl SessionEngine {
             }
         }
 
+        self.begin_edit_check(&response.tool_calls);
         let mut started_calls = 0usize;
         'runs: for run in runs {
             // A stop leaves the loop, not the reply: the finished calls still get their hooks and checks.

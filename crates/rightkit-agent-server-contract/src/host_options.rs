@@ -586,9 +586,9 @@ host_option!(
 host_option!(
     /// The session posture (cached prefix) states the iteration budget as it is charged (a round
     /// of read-only tool calls with no text costs a quarter) and, for a session with a wall-clock
-    /// limit (a scheduled run's `max_seconds`), that limit; the reminder on each user turn adds
-    /// the time elapsed since the session started (bogusyogi/orthic#42 HRN-5). `false` (the
-    /// default) keeps the earlier posture and reminder text byte for byte.
+    /// limit (a scheduled run's `max_seconds`), that limit (bogusyogi/orthic#42 HRN-5). The time
+    /// elapsed follows from the time on each user turn. `false` (the default) keeps the earlier
+    /// posture text byte for byte.
     POSTURE_STATES_LIMITS,
     set_posture_states_limits,
     posture_states_limits,

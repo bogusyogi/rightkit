@@ -92,6 +92,12 @@ fn unavailable() -> std::io::Error {
     std::io::Error::other("spawn anchor thread unavailable")
 }
 
+/// How long a command runs before a watchdog for its whole group is started (Linux). The parent-death
+/// signal covers the command itself from its start; only what it starts outlives a host that is
+/// killed within this time. Three quarters of the processor time of a short task went into the
+/// watchdogs of `git` commands that took 5 ms.
+const UNTIED_AT_FIRST: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// Tie the process group led by `pid` to the host: when the host dies the
 /// whole group is killed. If the tie fails the group is killed here and the
 /// error is returned, so an untied child is never handed back to a caller.
@@ -104,7 +110,7 @@ pub fn tie_group_or_kill(pid: u32) -> std::io::Result<()> {
     if pid == 0 || pid > i32::MAX as u32 {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
-    rightkit_child_process::tie_group_to_parent(pid).inspect_err(|_| {
+    rightkit_child_process::tie_group_to_parent_after(pid, UNTIED_AT_FIRST).inspect_err(|_| {
         // SAFETY: `pid` is in 1..=i32::MAX and names the child's own group.
         unsafe {
             libc::killpg(pid as libc::pid_t, libc::SIGKILL);

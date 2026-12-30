@@ -2,12 +2,34 @@ use super::*;
 
 /// Collapse whitespace to a single line and cap at 240 chars so one skill cannot bloat the catalog.
 pub(super) fn catalog_one_line(s: &str) -> String {
+    one_line_of(s, 240)
+}
+
+fn one_line_of(s: &str, max: usize) -> String {
     let mut out = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if out.chars().count() > 240 {
-        out = out.chars().take(239).collect();
+    if out.chars().count() > max {
+        out = out.chars().take(max.saturating_sub(1)).collect();
         out.push('…');
     }
     out
+}
+
+/// `short_system`: characters of a skill's description the catalog shows. `invoke_skill`
+/// returns the whole of it with the instructions.
+const SHORT_DESCRIPTION_CHARS: usize = 90;
+
+/// `short_system`: one catalog line, enough to know when to look the skill up. The tools it
+/// may use and that the model may call it are what `invoke_skill` enforces, not something to know
+/// beforehand; a trigger the author wrote stays.
+fn short_catalog_line(slug: &str, description: &str, trigger: &str) -> String {
+    let mut line = format!(
+        "\n- {slug}: {}",
+        one_line_of(description, SHORT_DESCRIPTION_CHARS)
+    );
+    if !trigger.trim().is_empty() {
+        line.push_str(&format!(" (trigger: {})", catalog_one_line(trigger)));
+    }
+    line
 }
 
 pub(crate) fn skill_runtime_context_with_behavioral(
@@ -40,7 +62,24 @@ pub(crate) fn skill_runtime_context_with_behavioral(
         .filter(|skill| skill.category == SkillCategory::Tool && !skill.disable_model_invocation)
         .collect::<Vec<_>>();
 
+    let small = crate::harness_options::small_prompt();
+    let behavioral: Vec<_> = behavioral
+        .into_iter()
+        // `small_prompt`: the constant rules already say what the baseline skill says.
+        .filter(|skill| !(small && skill.slug.ends_with("baseline-behavior")))
+        .collect();
     let mut sections = Vec::new();
+    if small && !invocable.is_empty() {
+        let names: Vec<_> = invocable
+            .iter()
+            .take(40)
+            .map(|skill| skill.slug.as_str())
+            .collect();
+        sections.push(format!(
+            "Local skills; `invoke_skill` with the name returns the instructions: {}.",
+            names.join(", ")
+        ));
+    }
     if !behavioral.is_empty() {
         let mut ordered = behavioral;
         ordered.sort_by(|a, b| {
@@ -74,12 +113,22 @@ pub(crate) fn skill_runtime_context_with_behavioral(
         sections.push(section);
     }
 
-    if !invocable.is_empty() {
-        let mut section = String::from(
-            "Enabled local skills are available in this session. Use `invoke_skill` with the listed slug when a skill is relevant instead of guessing its full instructions.",
-        );
-        section.push_str("\n\nEnabled local skills:");
+    if !small && !invocable.is_empty() {
+        let short = crate::harness_options::short_system();
+        let mut section = String::from(if short {
+            "Local skills; call `invoke_skill` with the slug when one is relevant instead of guessing its instructions:"
+        } else {
+            "Enabled local skills are available in this session. Use `invoke_skill` with the listed slug when a skill is relevant instead of guessing its full instructions.\n\nEnabled local skills:"
+        });
         for skill in invocable.iter().take(40) {
+            if short {
+                section.push_str(&short_catalog_line(
+                    &skill.slug,
+                    &skill.description,
+                    &skill.trigger,
+                ));
+                continue;
+            }
             let trigger = if skill.trigger.trim().is_empty() {
                 "model-invoked".to_string()
             } else {
@@ -140,4 +189,18 @@ pub(crate) fn skill_runtime_context_with_behavioral(
         return None;
     }
     Some(sections.join("\n\n"))
+}
+
+#[cfg(test)]
+mod short_catalog_tests {
+    use super::{short_catalog_line, SHORT_DESCRIPTION_CHARS};
+
+    #[test]
+    fn a_short_line_names_the_skill_its_purpose_and_its_own_trigger() {
+        let line = short_catalog_line("brand", &"voice ".repeat(100), "");
+        assert!(line.starts_with("\n- brand: voice voice"));
+        assert!(line.chars().count() <= SHORT_DESCRIPTION_CHARS + "\n- brand: ".len());
+        let line = short_catalog_line("repro", "Reproduce first.", "bug fix");
+        assert_eq!(line, "\n- repro: Reproduce first. (trigger: bug fix)");
+    }
 }

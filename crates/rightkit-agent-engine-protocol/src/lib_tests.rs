@@ -4,6 +4,7 @@ use super::*;
 
 fn make_tool_call() -> ToolCall {
     ToolCall {
+        extra_content: None,
         id: "tc1".into(),
         name: "read_file".into(),
         arguments_json: "{}".into(),

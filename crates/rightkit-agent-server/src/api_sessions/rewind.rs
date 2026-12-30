@@ -28,7 +28,7 @@ pub(crate) struct RewindRequest {
     resp: tokio::sync::oneshot::Sender<Option<String>>,
 }
 
-enum Change {
+pub(crate) enum Change {
     /// Drop the last user message.
     LastUser,
     ToPoint(RewindTarget),
@@ -41,7 +41,7 @@ enum Change {
 
 /// Rewind to a point: the prompt as [`select_point`] gave it, and what the cut needs to
 /// check it again on the engine task.
-struct RewindTarget {
+pub(crate) struct RewindTarget {
     point: RewindPoint,
     live: Arc<LiveSession>,
     /// Where the removed messages go, kept for redo.
@@ -121,7 +121,7 @@ impl RewindRequest {
 
 /// What the most recent undo removed, so `POST /sessions/{id}/redo` can put it
 /// back. One per session; a new rewind replaces it; a new turn voids it.
-struct RedoStash {
+pub(crate) struct RedoStash {
     /// Engine-side messages the rewind removed (the chosen prompt onward).
     engine_tail: Vec<TranscriptMessage>,
     /// The same removal from the shared live transcript.
@@ -187,59 +187,10 @@ fn clean(content: &str) -> String {
     strip_system_reminders(content).trim().to_string()
 }
 
-/// One prior user prompt of a session, as offered by the rewind picker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RewindPoint {
-    pub text: String,
-    /// Which occurrence of this exact text, counting from the newest (0 = the
-    /// latest), so repeated identical prompts stay addressable.
-    pub nth_from_end: usize,
-    pub created_at: String,
-    /// The prompt's message id. A client sends back what the points list gave;
-    /// without it, `text` and `created_at` must match exactly one prompt.
-    pub message_id: Option<String>,
-    /// The prompt list this point was read from (see [`history_revision`]). When
-    /// sent, a list that has changed since refuses the rewind.
-    pub history_revision: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RewindMode {
-    Conversation,
-    Files,
-    Both,
-}
-
-impl RewindMode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Conversation => "conversation",
-            Self::Files => "files",
-            Self::Both => "both",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct RewindReport {
-    /// The chosen prompt, for the composer.
-    pub text: String,
-    pub conversation_rewound: bool,
-    /// Workspace paths restored (create undone, edit reverted, delete recreated).
-    pub files_restored: Vec<String>,
-    /// `(path, reason)` for files left untouched because they changed since
-    /// the agent wrote them (or could not be restored).
-    pub file_conflicts: Vec<(String, String)>,
-    /// `(shell id, command)` of background commands still running at a file rewind: they are left
-    /// alone and what they change is not covered by it.
-    pub background_shells_running: Vec<(String, String)>,
-    /// The folder that keeps what a file rewind replaced or removed, once it can no longer be
-    /// redone.
-    pub kept_dir: Option<String>,
-}
+pub use rightkit_agent_server_contract::rewind::{RewindMode, RewindPoint, RewindReport};
 
 /// The folder `HistoryStore::kept_dir` names for this session.
-fn kept_dir(workspace_root: &str, session_id: &str) -> std::path::PathBuf {
+pub(crate) fn kept_dir(workspace_root: &str, session_id: &str) -> std::path::PathBuf {
     rightkit_agent_engine_history::HistoryStore::new(
         std::path::Path::new(workspace_root),
         rightkit_agent_config::state_dir_name(),
@@ -249,7 +200,7 @@ fn kept_dir(workspace_root: &str, session_id: &str) -> std::path::PathBuf {
 }
 
 /// The id, text and time of a message the rewind picker offers.
-fn rewindable(message: &TranscriptMessage) -> Option<(&str, String, &str)> {
+pub(crate) fn rewindable(message: &TranscriptMessage) -> Option<(&str, String, &str)> {
     let TranscriptMessage::User {
         id,
         content,
@@ -266,7 +217,7 @@ fn rewindable(message: &TranscriptMessage) -> Option<(&str, String, &str)> {
 
 /// Changes whenever a turn is added to or removed from the history, also one the picker does not
 /// offer (a relayed message): a rewind would remove it too.
-fn history_revision(messages: &[TranscriptMessage]) -> String {
+pub(crate) fn history_revision(messages: &[TranscriptMessage]) -> String {
     let mut rows = String::new();
     for message in messages {
         if let TranscriptMessage::User { id, created_at, .. } = message {

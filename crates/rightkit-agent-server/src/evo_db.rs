@@ -60,7 +60,7 @@ impl EvolutionDb {
     }
 }
 
-fn migrate(conn: &Connection) -> rightkit_db::Result<()> {
+pub(crate) fn migrate(conn: &Connection) -> rightkit_db::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS learning_proposals (
              id   TEXT PRIMARY KEY,

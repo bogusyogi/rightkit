@@ -1,5 +1,18 @@
 use super::*;
 
+/// What reading a stored session back gives: the transcript, the model's view of it, the task
+/// graph and the accepted checklist.
+type FoldedSession = (
+    Vec<TranscriptMessage>,
+    Vec<TranscriptMessage>,
+    Vec<rightkit_agent_engine_protocol::TaskNode>,
+    Option<crate::rehydrate::AcceptedTodoSnapshot>,
+);
+
+/// Chats being revived with a `trustWorkspace` grant ([`DaemonState::resume_session_trusted`]).
+static RESUME_TRUST_GRANTS: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
 impl DaemonState {
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         lock_recover(&self.sessions, "sessions").get(id).cloned()
@@ -129,11 +142,10 @@ impl DaemonState {
         // Acknowledge the published user event; reserving an unrepresented
         // sequence here leaves a permanent gap in durable event admission.
         let accepted_seq = user_seq;
-        let reminder = crate::api::user_turn_reminder_in_session(
+        let reminder = crate::api::user_turn_reminder_with_state_at(
             &user_created_at,
             &[],
             crate::api::session_state_note(&live, id, user_seq).as_deref(),
-            Some(live.created_at.as_str()),
         );
         let engine_text = decorate_user_text_with_system_reminder(
             &trust.boundary_wrapped_content(text),
@@ -257,11 +269,10 @@ impl DaemonState {
         });
 
         let accepted_seq = user_seq;
-        let reminder = crate::api::user_turn_reminder_in_session(
+        let reminder = crate::api::user_turn_reminder_with_state_at(
             &user_created_at,
             &[],
             crate::api::session_state_note(&live, id, user_seq).as_deref(),
-            Some(live.created_at.as_str()),
         );
         let engine_text = remote_channel_engine_payload(text, &trust, &reminder);
         if live.msg_tx.is_some() {
@@ -353,6 +364,27 @@ impl DaemonState {
     /// transcript from the event log, re-spawn the engine seeded with that
     /// history, and mark it running. Returns the live session (the existing one
     /// if it was already live, `None` if there's nothing to resume).
+    /// [`Self::resume_session`] with the `trustWorkspace` grant of a request from a trusted
+    /// source. Only for a stored chat that is not live and whose folder is `workspace_root`: the
+    /// grant is for that folder and, like every such grant, is never written down.
+    pub(crate) async fn resume_session_trusted(&self, id: &str, workspace_root: &str) -> bool {
+        let Some(storage) = self.storage.clone() else {
+            return false;
+        };
+        let stored = storage.lock().await.get_session(id).ok().flatten();
+        let same_folder = stored.is_some_and(|row| {
+            let real = |path: &str| std::fs::canonicalize(path.trim()).ok();
+            real(&row.workspace_root).is_some_and(|folder| real(workspace_root) == Some(folder))
+        });
+        if !same_folder || self.get_session(id).is_some() {
+            return false;
+        }
+        lock_recover(&RESUME_TRUST_GRANTS, "resume_trust_grants").insert(id.to_string());
+        let resumed = self.resume_session(id).await.is_some();
+        lock_recover(&RESUME_TRUST_GRANTS, "resume_trust_grants").remove(id);
+        resumed
+    }
+
     pub async fn resume_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         self.resume_session_with_ws(id, None).await
     }
@@ -370,12 +402,14 @@ impl DaemonState {
         if let Some(live) = self.get_session(id) {
             return Some(live);
         }
+        crate::resume_refusal::clear(id);
         // Issue 510: an in-process host revives only a session no other process is running.
         let lease_id = id.to_string();
         match tokio::task::spawn_blocking(move || crate::session_lease::hold(&lease_id)).await {
             Ok(Ok(())) => {}
             Ok(Err(reason)) => {
                 tracing::warn!(session_id = %id, %reason, "resume refused: the session is leased to another process");
+                crate::resume_refusal::note(id, reason);
                 return None;
             }
             Err(error) => {
@@ -406,24 +440,17 @@ impl DaemonState {
                 .ok()
                 .and_then(|epoch| u64::try_from(epoch).ok())
                 .unwrap_or_default();
-            let rows = store.list_sessions().ok().unwrap_or_default();
-            let lineage_root_id = persisted_lineage_root_id(&id_owned, &rows);
-            let top = rows
-                .iter()
-                .find(|candidate| candidate.id == lineage_root_id);
+            let (lineage_root_id, lineage_member_ids) = store
+                .session_family(&id_owned)
+                .unwrap_or_else(|_| (id_owned.clone(), vec![id_owned.clone()]));
+            let top = store.get_session(&lineage_root_id).ok().flatten();
             let top_root = top
+                .as_ref()
                 .map(|top| top.workspace_root.trim().to_string())
                 .unwrap_or_default();
             let lineage_ceiling_usd = top.and_then(|root| {
                 session_runtime_options_from_config(&root.config_json).budget_ceiling_usd
             });
-            let lineage_member_ids = rows
-                .iter()
-                .filter(|candidate| {
-                    persisted_lineage_root_id(&candidate.id, &rows) == lineage_root_id
-                })
-                .map(|candidate| candidate.id.clone())
-                .collect::<Vec<_>>();
             (
                 row,
                 lineage_root_id,
@@ -440,9 +467,26 @@ impl DaemonState {
         let scan_storage = storage.clone();
         let scan_pool = read_pool.clone();
         let scan_id = id.to_string();
+        // `bounded_resume`: both reads start after the session's checkpoint when it has a
+        // usable one. Without it, with the switch off, or when it cannot be used, they start at the
+        // first row.
+        let checkpoint_workspace = row.as_ref().map(|row| row.workspace_root.clone());
         let scanned = tokio::task::spawn_blocking(
-            move || -> Result<(crate::rehydrate::ResumeScan, f64), String> {
-                let mut scan = crate::rehydrate::ResumeScan::new(&scan_id);
+            move || -> Result<
+                (
+                    crate::rehydrate::ResumeScan,
+                    f64,
+                    Option<crate::rehydrate::ResumePoint>,
+                ),
+                String,
+            > {
+                let point = checkpoint_workspace.and_then(|workspace_root| {
+                    load_resume_point(scan_pool.as_ref(), &scan_storage, &scan_id, &workspace_root)
+                });
+                let mut scan = match &point {
+                    Some(point) => crate::rehydrate::ResumeScan::after(&scan_id, point),
+                    None => crate::rehydrate::ResumeScan::new(&scan_id),
+                };
                 // Audit M4: fold the full payload of oversized events, not their
                 // spill stubs, so replay matches what the live session showed
                 // and a spilled tool result still settles its tool call.
@@ -450,6 +494,7 @@ impl DaemonState {
                     scan_pool.as_ref(),
                     &scan_storage,
                     &scan_id,
+                    point.as_ref().map_or(0, |point| point.through_seq),
                     i64::MAX,
                     true,
                     |rows| {
@@ -468,6 +513,7 @@ impl DaemonState {
                                 None,
                                 &scan_storage,
                                 member,
+                                0,
                                 i64::MAX,
                                 false,
                                 |rows| {
@@ -482,18 +528,19 @@ impl DaemonState {
                         }
                     };
                 }
-                Ok((scan, spent))
+                Ok((scan, spent, point))
             },
         )
         .await
         // Audit L1: a load task that panicked or was cancelled is an unreadable log, not an empty one.
         .unwrap_or_else(|error| Err(format!("the event load task did not finish: {error}")));
-        let (scan, lineage_spent_usd) = match scanned {
+        let (scan, lineage_spent_usd, resume_point) = match scanned {
             Ok(scanned) => scanned,
             Err(error) => {
                 // An unreadable log must never become an empty session: the fresh event counter would
                 // collide with the stored rows.
                 tracing::warn!(session_id = %id, error = %error, "resume refused: the stored event log could not be read");
+                crate::resume_refusal::note(id, error);
                 return None;
             }
         };
@@ -576,6 +623,7 @@ impl DaemonState {
             Ok(Ok(reconciled)) => reconciled,
             Ok(Err(error)) => {
                 tracing::warn!(session_id = %id, error = %error, "resume refused: interrupted-effect reconciliation failed");
+                crate::resume_refusal::note(id, error);
                 return None;
             }
             Err(error) => {
@@ -583,6 +631,11 @@ impl DaemonState {
                 return None;
             }
         };
+        let queued_messages = row.as_ref().and_then(|row| {
+            serde_json::from_str::<serde_json::Value>(&row.config_json).ok()?["queuedMessages"]
+                .as_str()
+                .map(str::to_string)
+        });
         let (role, parent, title, ws, mut options) = match &row {
             Some(r) => (
                 r.role.clone(),
@@ -599,9 +652,16 @@ impl DaemonState {
                 SessionRuntimeOptions::default(),
             ),
         };
+        if lock_recover(&RESUME_TRUST_GRANTS, "resume_trust_grants").remove(id) {
+            options.trust_workspace = true;
+        }
         let direct_child = parent.as_deref() == Some(lineage_root_id.as_str());
         let Some(ws) = absolute_stored_root(&top_root, direct_child, ws) else {
             tracing::warn!(session_id = %id, "resume refused: the stored workspace is relative and not under the top session's");
+            crate::resume_refusal::note(
+                id,
+                "its stored workspace is a relative path outside the top session's",
+            );
             return None;
         };
         // Sessions rule 35: restore Ask or Plan, never Bypass (a child included).
@@ -609,6 +669,12 @@ impl DaemonState {
             Some(r) => resumed_permission_mode(&r.config_json),
             None => (rightkit_agent_policy::PermissionMode::Ask, None),
         };
+        // A session this daemon put to sleep itself did not end: it goes on in its own mode.
+        let (resumed_mode, lowered_from) =
+            match crate::session_release::woken_mode(id, lowered_from) {
+                Some(mode) => (mode, None),
+                None => (resumed_mode, lowered_from),
+            };
         options.permission_mode = Some(resumed_mode);
         let workspace_root = ws_override.unwrap_or(&ws);
         // A child stores its parent's checkout as its root, and a command may have swapped a folder
@@ -623,6 +689,12 @@ impl DaemonState {
             std::path::Path::new(session_root.trim()),
         ) {
             tracing::warn!(session_id = %id, workspace_root = %session_root, "resume refused: the stored workspace is missing or leads elsewhere through a link");
+            crate::resume_refusal::note(
+                id,
+                format!(
+                    "its workspace {session_root} is missing or leads elsewhere through a link"
+                ),
+            );
             return None;
         }
         if let Some(selection) = options.inference_selection.clone() {
@@ -634,6 +706,10 @@ impl DaemonState {
                 Ok(route) => route,
                 Err(error) => {
                     tracing::warn!(session_id = %id, error = ?error, "resume refused: stored inference selection no longer qualifies");
+                    crate::resume_refusal::note(
+                        id,
+                        "its stored model connection no longer qualifies",
+                    );
                     return None;
                 }
             };
@@ -641,6 +717,10 @@ impl DaemonState {
                 crate::inference_runtime::resume_binding_matches(self, id, &route).await
             {
                 tracing::warn!(session_id = %id, error = ?error, "resume refused: stored inference binding does not match");
+                crate::resume_refusal::note(
+                    id,
+                    "its stored model connection does not match the current one",
+                );
                 return None;
             }
             options.inference_fingerprint = Some(route.fingerprint.clone());
@@ -656,19 +736,38 @@ impl DaemonState {
         let fold_pool = read_pool.clone();
         let fold_id = id.to_string();
         let fold_workspace = std::path::PathBuf::from(workspace_root);
+        // The rows reconciliation appended settle calls or a cut-off reply, so they count as
+        // superseding rows in a checkpoint taken after them.
+        let appended = high_water - scan.last_seq.unwrap_or(0);
+        let totals = scan.totals().with_appended(appended, high_water);
+        let checkpoint_after = resume_point.as_ref().map_or(0, |point| point.through_seq);
+        let may_checkpoint = rightkit_agent_engine_storage::harness_options::bounded_resume()
+            && !scan.has_undecodable_rows()
+            && high_water - checkpoint_after >= RESUME_CHECKPOINT_EVERY;
+        let checkpoint_workspace = row.as_ref().map(|row| row.workspace_root.clone());
         let answered_call_ids = scan.into_answered_call_ids();
         let folded = tokio::task::spawn_blocking(
-            move || -> Result<(Vec<TranscriptMessage>, Vec<TranscriptMessage>), String> {
-                let mut fold = crate::rehydrate::ResumeFold::new(
-                    answered_call_ids,
-                    &fold_id,
-                    &fold_workspace,
-                    None,
-                );
+            move || -> Result<FoldedSession, String> {
+                let mut fold = match resume_point {
+                    Some(point) => crate::rehydrate::ResumeFold::after(
+                        answered_call_ids,
+                        &fold_id,
+                        &fold_workspace,
+                        None,
+                        point,
+                    ),
+                    None => crate::rehydrate::ResumeFold::new(
+                        answered_call_ids,
+                        &fold_id,
+                        &fold_workspace,
+                        None,
+                    ),
+                };
                 for_each_stored_event_page(
                     fold_pool.as_ref(),
                     &fold_storage,
                     &fold_id,
+                    checkpoint_after,
                     high_water,
                     true,
                     |rows| {
@@ -683,14 +782,32 @@ impl DaemonState {
                         fold.last_seq.unwrap_or(0)
                     ));
                 }
+                if let Some(workspace_root) = checkpoint_workspace.filter(|_| may_checkpoint) {
+                    // A resume does not depend on its checkpoint being written.
+                    if let Err(error) = store_resume_point(
+                        &fold_storage,
+                        &fold_id,
+                        workspace_root,
+                        high_water,
+                        fold.state_json(totals),
+                    ) {
+                        tracing::warn!(session_id = %fold_id, %error, "the resume checkpoint was not stored");
+                    }
+                }
                 Ok(fold.finish())
             },
         )
         .await;
-        let (mut visible_messages, mut engine_messages) = match folded {
+        let (
+            mut visible_messages,
+            mut engine_messages,
+            mut stored_task_graph,
+            mut stored_accepted_todos,
+        ) = match folded {
             Ok(Ok(folded)) => folded,
             Ok(Err(error)) => {
                 tracing::warn!(session_id = %id, error = %error, "resume refused: the stored event log could not be rebuilt");
+                crate::resume_refusal::note(id, error);
                 return None;
             }
             Err(error) => {
@@ -722,6 +839,15 @@ impl DaemonState {
             }
         };
         options.lineage_budget = Some(lineage_budget);
+        // Do not bind the original task graph to a fork, child or different workspace.
+        if parent.is_some()
+            || options.forked_from_session_id.is_some()
+            || ws.trim().is_empty()
+            || ws_override.is_some_and(|root| root.trim() != ws.trim())
+        {
+            stored_task_graph.clear();
+            stored_accepted_todos = None;
+        }
         // Bind an empty stored workspace to the caller-provided active one.
         let ws = if ws.trim().is_empty() {
             ws_override
@@ -755,11 +881,14 @@ impl DaemonState {
             SessionSeed {
                 seed: Some(visible_messages),
                 engine_seed: Some(engine_messages),
+                stored_task_graph,
+                stored_accepted_todos,
                 high_water,
                 compaction_epoch,
             },
             options,
         );
+        crate::session_release::restore_grants(&live);
         if let Some(stored_mode) = lowered_from {
             let conduit = live.conduit.clone();
             let seq = conduit.next_seq();
@@ -783,7 +912,7 @@ impl DaemonState {
                         kind: "permission_mode_lowered".into(),
                         subject: id.to_string(),
                         summary: format!(
-                            "Resumed in Ask mode: this session was in {} mode, which is never restored on resume.",
+                            "This session was in {} mode, which is not restored by itself: it goes on in Ask mode unless the mode is asked for again.",
                             stored_mode.display_label()
                         ),
                         fields,
@@ -826,6 +955,9 @@ impl DaemonState {
             })
             .await;
         }
+        if let Some(stored) = queued_messages {
+            crate::api_sessions::messages::restore_queued_steering(self, &live, &stored).await;
+        }
         Some(live)
     }
 
@@ -856,7 +988,157 @@ pub(super) fn persisted_lineage_root_id(
     current
 }
 
-/// Read a session's stored rows with `seq <= through_seq` in pages of
+/// A checkpoint holds the whole visible transcript, so writing one at a fixed interval costs the
+/// square of a session's length. A quarter of what the last one covers keeps the sum in proportion.
+fn rows_before_next_checkpoint(covered: i64, every: i64) -> i64 {
+    every.max(covered / 4)
+}
+
+/// Rows after the last checkpoint before the next one is taken.
+const RESUME_CHECKPOINT_EVERY: i64 = 256;
+
+/// The session's checkpoint, or `None` when resume must fold the whole log: the switch is off, there
+/// is none, or it is corrupt, stale or written by another build. The last case is logged.
+fn load_resume_point(
+    pool: Option<&rightkit_agent_engine_storage::StoragePool>,
+    storage: &SharedStorage,
+    session_id: &str,
+    workspace_root: &str,
+) -> Option<crate::rehydrate::ResumePoint> {
+    use rightkit_agent_engine_storage::ResumeCheckpointLookup;
+    if !rightkit_agent_engine_storage::harness_options::bounded_resume() {
+        return None;
+    }
+    let format = crate::rehydrate::resume_state_format();
+    let found = match pool {
+        Some(pool) => pool.resume_checkpoint(session_id, &format, workspace_root),
+        None => storage
+            .blocking_lock()
+            .resume_checkpoint(session_id, &format, workspace_root),
+    };
+    let reason = match found {
+        Ok(ResumeCheckpointLookup::Ready(checkpoint)) => {
+            match serde_json::from_str(&checkpoint.state_json) {
+                Ok(state) => {
+                    tracing::info!(session_id = %session_id, through_seq = checkpoint.through_seq, "resuming from a checkpoint and the rows after it");
+                    return Some(crate::rehydrate::ResumePoint {
+                        through_seq: checkpoint.through_seq,
+                        state,
+                    });
+                }
+                Err(error) => format!("corrupt: {error}"),
+            }
+        }
+        Ok(ResumeCheckpointLookup::Missing) => {
+            tracing::info!(session_id = %session_id, "no resume checkpoint; folding the whole log");
+            return None;
+        }
+        Ok(ResumeCheckpointLookup::Unusable(reason)) => reason,
+        Err(error) => error.to_string(),
+    };
+    tracing::warn!(session_id = %session_id, %reason, "the resume checkpoint is not used; folding the whole log");
+    None
+}
+
+/// Store `state` as the session's checkpoint at `through_seq`. A fold with a call still open gives no
+/// state, and then nothing is stored.
+fn store_resume_point(
+    storage: &SharedStorage,
+    session_id: &str,
+    workspace_root: String,
+    through_seq: i64,
+    state: Result<Option<String>, String>,
+) -> Result<(), String> {
+    let Some(state_json) = state? else {
+        return Ok(());
+    };
+    let checkpoint = rightkit_agent_engine_storage::ResumeCheckpoint {
+        session_id: session_id.to_string(),
+        through_seq,
+        format: crate::rehydrate::resume_state_format(),
+        workspace_root,
+        state_json,
+    };
+    storage
+        .blocking_lock()
+        .save_resume_checkpoint(&checkpoint, &rightkit_agent_engine_protocol::now_iso())
+        .map_err(|error| error.to_string())
+}
+
+/// `bounded_resume`, at the end of a turn: move the session's checkpoint forward over the rows
+/// stored since the last one, when there are enough of them. It reads the log like a resume does, so
+/// its cost is the tail, and it stops at the last turn end where every call had its result: a call
+/// whose outcome is open keeps the checkpoint behind it. Blocking; returns the seq it stored, if any.
+pub(crate) fn advance_resume_checkpoint(
+    storage: &SharedStorage,
+    session_id: &str,
+) -> Result<Option<i64>, String> {
+    let pool = storage.read_pool();
+    let (workspace_root, latest) = {
+        let store = storage.blocking_lock();
+        let Some(row) = store
+            .get_session(session_id)
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        let latest = store
+            .latest_seq(session_id)
+            .map_err(|error| error.to_string())?;
+        (row.workspace_root, latest)
+    };
+    let point = load_resume_point(pool.as_ref(), storage, session_id, &workspace_root);
+    let after = point.as_ref().map_or(0, |point| point.through_seq);
+    if latest - after < rows_before_next_checkpoint(after, RESUME_CHECKPOINT_EVERY) {
+        return Ok(None);
+    }
+    let mut scan = match &point {
+        Some(point) => crate::rehydrate::ResumeScan::after(session_id, point),
+        None => crate::rehydrate::ResumeScan::new(session_id),
+    };
+    for_each_stored_event_page(
+        pool.as_ref(),
+        storage,
+        session_id,
+        after,
+        latest,
+        true,
+        |rows| {
+            for row in &rows {
+                scan.note(row);
+            }
+        },
+    )?;
+    let Some((through_seq, totals)) = scan.checkpoint_at() else {
+        return Ok(None);
+    };
+    let answered = scan.into_answered_call_ids();
+    let workspace = std::path::PathBuf::from(&workspace_root);
+    let mut fold = match point {
+        Some(point) => {
+            crate::rehydrate::ResumeFold::after(answered, session_id, &workspace, None, point)
+        }
+        None => crate::rehydrate::ResumeFold::new(answered, session_id, &workspace, None),
+    };
+    for_each_stored_event_page(
+        pool.as_ref(),
+        storage,
+        session_id,
+        after,
+        through_seq,
+        true,
+        |rows| {
+            for row in rows {
+                fold.push(row);
+            }
+        },
+    )?;
+    let state = fold.state_json(totals);
+    store_resume_point(storage, session_id, workspace_root, through_seq, state)?;
+    Ok(Some(through_seq))
+}
+
+/// Read a session's stored rows with `after_seq < seq <= through_seq` in pages of
 /// `RESUME_PAGE_ROWS`, through the read pool when there is one, and hand each
 /// page to `each`. Only one page is held at a time; the writer lock is taken per
 /// page, and only without a pool or to restore spilled payloads.
@@ -864,11 +1146,12 @@ pub(super) fn for_each_stored_event_page(
     pool: Option<&rightkit_agent_engine_storage::StoragePool>,
     storage: &SharedStorage,
     session_id: &str,
+    after_seq: i64,
     through_seq: i64,
     restore_spilled: bool,
     mut each: impl FnMut(Vec<rightkit_agent_engine_storage::EventRow>),
 ) -> Result<(), String> {
-    let mut after = 0i64;
+    let mut after = after_seq;
     loop {
         let page = match pool {
             Some(pool) => pool.events_page_after(
@@ -975,4 +1258,16 @@ pub(super) fn append_interrupted_partial_reply(
         .clear_partial_reply(session_id)
         .map_err(|error| error.to_string())?;
     Ok(1)
+}
+
+#[cfg(test)]
+mod checkpoint_interval_tests {
+    use super::rows_before_next_checkpoint;
+
+    #[test]
+    fn the_interval_grows_with_the_log_and_never_falls_below_the_setting() {
+        assert_eq!(rows_before_next_checkpoint(0, 256), 256);
+        assert_eq!(rows_before_next_checkpoint(1_000, 256), 256);
+        assert_eq!(rows_before_next_checkpoint(8_000, 256), 2_000);
+    }
 }

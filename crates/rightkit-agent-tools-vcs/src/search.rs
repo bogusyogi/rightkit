@@ -20,6 +20,33 @@ const SEARCH_DESCRIPTION: &str = concat!(
     "Returns explicit Complete/Truncated/Cancelled/Deadline status and a continuation cursor when resumable."
 );
 
+/// The description with `harness_options::symbol`.
+const SYMBOL_DESCRIPTION: &str = concat!(
+    "Find code by name or by content; respects .gitignore. ",
+    "symbol: a function, method or type name, or Type::name, returns its definition with line numbers, ready to edit (Rust, Python, Go, JavaScript, TypeScript). ",
+    "pattern: regex over file contents, in modes 'content' (matching lines, default), 'files_with_matches' (paths only) and 'count' (per-file). ",
+    "Matches only, no ranking. ",
+    "A content search says whether it was Complete, Truncated, Cancelled or hit its deadline, ",
+    "with a continuation cursor when it can resume."
+);
+
+/// [`SYMBOL_DESCRIPTION`] with `harness_options::search_compact` too.
+const SYMBOL_COMPACT_DESCRIPTION: &str = concat!(
+    "Find code by name or by content; respects .gitignore. ",
+    "symbol: a function, method or type name, or Type::name, returns its definition with line numbers, ready to edit (Rust, Python, Go, JavaScript, TypeScript). ",
+    "pattern: regex over file contents; matching lines grouped by file, the first 15, and how many more there are and where. ",
+    "Modes 'files_with_matches' (paths only) and 'count' (per-file). max_results shows more."
+);
+
+/// `schema` with the `symbol` argument, which stands in for `pattern`.
+fn with_symbol_argument(mut schema: Value) -> Value {
+    if let Some(object) = schema.as_object_mut() {
+        object.remove("required");
+    }
+    schema["properties"]["symbol"] = json!({ "type": "string", "description": "Name or Type::name to look up instead of a pattern; path narrows it to a file or folder" });
+    schema
+}
+
 const MAX_RESULTS: usize = 200;
 const MAX_CONTEXT_LINES: usize = 100;
 const MAX_LINE_BYTES: usize = 256 * 1024;
@@ -182,6 +209,31 @@ struct LineRead {
     terminated: bool,
 }
 
+/// The arguments of a content search.
+fn content_search_schema() -> Value {
+    if crate::tool_options::search_workspace_grep() {
+        return workspace_grep::input_schema();
+    }
+    json!({
+        "type": "object",
+        "required": ["pattern"],
+        "properties": {
+            "pattern": { "type": "string", "description": "Regex pattern to search for" },
+            "path": { "type": "string", "description": "Directory or file to search (relative to workspace root)" },
+            "file_glob": { "type": "string", "description": "Glob pattern to filter files, e.g. '*.rs'" },
+            "case_sensitive": { "type": "boolean", "description": "Whether to match case-sensitively (default: false)" },
+            "output_mode": { "type": "string", "enum": ["content", "files_with_matches", "count"], "description": "Output shape (default: content)" },
+            "context": { "type": "integer", "description": "Lines of context before AND after each match (bounded to 100)" },
+            "before_context": { "type": "integer", "description": "Lines of context before each match (bounded to 100)" },
+            "after_context": { "type": "integer", "description": "Lines of context after each match (bounded to 100)" },
+            "max_results": { "type": "integer", "description": "Max result rows (default 200; output also has a 1MiB hard ceiling)" },
+            "cursor": { "type": "string", "description": "Continuation from the same query/options and roots; workspace and ignore files remain live, so continuation is explicitly best-effort" },
+            "deadline_ms": { "type": "integer", "description": "Optional page deadline in milliseconds, capped at 60s; 0 yields Deadline immediately" },
+            "max_bytes": { "type": "integer", "description": "Optional page byte target, capped at 64MiB; a currently scanned logical line remains bounded independently" }
+        }
+    })
+}
+
 #[async_trait::async_trait]
 impl Tool for SearchTool {
     fn name(&self) -> &str {
@@ -193,7 +245,16 @@ impl Tool for SearchTool {
     }
 
     fn description(&self) -> &str {
-        if crate::tool_options::search_workspace_grep() {
+        let compact = crate::harness_options::search_compact();
+        if crate::harness_options::symbol() {
+            if compact {
+                SYMBOL_COMPACT_DESCRIPTION
+            } else {
+                SYMBOL_DESCRIPTION
+            }
+        } else if compact {
+            workspace_grep::COMPACT_DESCRIPTION
+        } else if crate::tool_options::search_workspace_grep() {
             workspace_grep::DESCRIPTION
         } else {
             SEARCH_DESCRIPTION
@@ -201,31 +262,23 @@ impl Tool for SearchTool {
     }
 
     fn input_schema(&self) -> Value {
-        if crate::tool_options::search_workspace_grep() {
-            return workspace_grep::input_schema();
+        let schema = content_search_schema();
+        if crate::harness_options::symbol() {
+            with_symbol_argument(schema)
+        } else {
+            schema
         }
-        json!({
-            "type": "object",
-            "required": ["pattern"],
-            "properties": {
-                "pattern": { "type": "string", "description": "Regex pattern to search for" },
-                "path": { "type": "string", "description": "Directory or file to search (relative to workspace root)" },
-                "file_glob": { "type": "string", "description": "Glob pattern to filter files, e.g. '*.rs'" },
-                "case_sensitive": { "type": "boolean", "description": "Whether to match case-sensitively (default: false)" },
-                "output_mode": { "type": "string", "enum": ["content", "files_with_matches", "count"], "description": "Output shape (default: content)" },
-                "context": { "type": "integer", "description": "Lines of context before AND after each match (bounded to 100)" },
-                "before_context": { "type": "integer", "description": "Lines of context before each match (bounded to 100)" },
-                "after_context": { "type": "integer", "description": "Lines of context after each match (bounded to 100)" },
-                "max_results": { "type": "integer", "description": "Max result rows (default 200; output also has a 1MiB hard ceiling)" },
-                "cursor": { "type": "string", "description": "Continuation from the same query/options and roots; workspace and ignore files remain live, so continuation is explicitly best-effort" },
-                "deadline_ms": { "type": "integer", "description": "Optional page deadline in milliseconds, capped at 60s; 0 yields Deadline immediately" },
-                "max_bytes": { "type": "integer", "description": "Optional page byte target, capped at 64MiB; a currently scanned logical line remains bounded independently" }
-            }
-        })
     }
 
     async fn execute(&self, args: Value, ctx: &ToolContext) -> ToolResult {
-        if crate::tool_options::search_workspace_grep() {
+        if crate::harness_options::symbol() {
+            let symbol = args["symbol"].as_str().map(str::trim);
+            if let Some(symbol) = symbol.filter(|symbol| !symbol.is_empty()) {
+                return crate::symbol_lookup::lookup(symbol, &args, ctx);
+            }
+        }
+        if crate::tool_options::search_workspace_grep() || crate::harness_options::search_compact()
+        {
             return workspace_grep::run(&args, ctx);
         }
         let pattern_str = match args["pattern"].as_str() {
@@ -334,7 +387,7 @@ impl Tool for SearchTool {
             .hidden(false)
             .git_ignore(true)
             .git_global(true)
-            .require_git(false)
+            .require_git(in_git(&search_root))
             .filter_entry(not_noise_dir)
             .sort_by_file_path(|a, b| a.cmp(b));
         let walker = walk_builder.build();
@@ -1097,6 +1150,29 @@ fn trim_line_ending(bytes: &[u8]) -> &[u8] {
     without_lf.strip_suffix(b"\r").unwrap_or(without_lf)
 }
 
+/// Whether `root` is in a git checkout. There a walk requires git, so that the ignore files above
+/// the checkout do not count: a sub-agent's checkout is in a folder that is ignored as a whole.
+pub(crate) fn in_git(root: &std::path::Path) -> bool {
+    root.ancestors().any(|folder| folder.join(".git").exists())
+}
+
+/// Folders that hold other projects' code, copied into this one.
+const VENDORED_DIRECTORIES: [&str; 4] = ["vendor", "third_party", "node_modules", "site-packages"];
+
+pub(crate) fn is_vendored_name(name: &str) -> bool {
+    VENDORED_DIRECTORIES.contains(&name)
+}
+
+/// Whether a workspace-relative path is in a vendored folder, or is one.
+pub(crate) fn in_vendored(rel: &std::path::Path) -> bool {
+    rel.components()
+        .any(|part| part.as_os_str().to_str().is_some_and(is_vendored_name))
+}
+
+/// Said under an answer that did not look in vendored folders.
+pub(crate) const VENDORED_LEFT_OUT: &str =
+    "[vendored folders not searched; give their path to search them]";
+
 pub fn not_noise_dir(entry: &ignore::DirEntry) -> bool {
     match entry.file_name().to_str() {
         Some(".git") | Some(".hg") | Some(".svn") => false,
@@ -1128,6 +1204,13 @@ mod workspace_grep {
     "Says whether the search was Complete, Truncated, Cancelled or hit its deadline, ",
     "with a continuation cursor when it can resume. If it truncates, narrow the pattern or the glob, or use files_with_matches."
 );
+
+    /// [`DESCRIPTION`] with `harness_options::search_compact`.
+    pub(super) const COMPACT_DESCRIPTION: &str = concat!(
+        "Search file contents for a regex; respects .gitignore. ",
+        "Returns the matching lines grouped by file, the first 15, and how many more there are and where; max_results (up to 200) shows more. ",
+        "Modes 'files_with_matches' (paths only) and 'count' (per-file)."
+    );
 
     const MAX_RESULTS: usize = 200;
     const MAX_CONTEXT_LINES: usize = 100;
@@ -1265,11 +1348,11 @@ mod workspace_grep {
             .as_u64()
             .unwrap_or(MAX_TOTAL_BYTES_PER_PAGE)
             .min(MAX_TOTAL_BYTES_PER_PAGE);
-        // Hidden files are searched; ignore files are honoured without requiring a git repository.
+        // Hidden files are searched; ignore files are honoured outside a git repository too.
         request.include_hidden = true;
         request.git_ignore = true;
         request.git_global = true;
-        request.require_git = false;
+        request.require_git = super::in_git(&request.root);
         request.cursor = cursor;
         // A cursor must not cross a changed noise policy, glob or consistency claim.
         request.caller_binding = format!(
@@ -1278,14 +1361,58 @@ mod workspace_grep {
             file_glob.unwrap_or("")
         );
 
-        let hooks = SearchHooks {
+        // The project's own code answers first. Vendored code is searched when the path is in it,
+        // or when the project's own has nothing.
+        let asked_for_vendored = request
+            .root
+            .strip_prefix(&ctx.workspace_root)
+            .is_ok_and(super::in_vendored);
+        let mut hooks = SearchHooks {
             ctx,
             file_matcher: file_matcher.as_ref(),
+            vendored: asked_for_vendored,
+            left_out: std::sync::atomic::AtomicBool::new(false),
         };
-        let page = match stream_page(&request, &hooks) {
-            Ok(page) => page,
-            Err(error) => return ToolResult::error(stream_error_text(error)),
+        let compact = crate::harness_options::search_compact();
+        let from_start = request.cursor.is_none();
+        let first_cursor = request.cursor.clone();
+        let until = std::time::Instant::now() + request.deadline;
+        let page = loop {
+            let page = match stream_page(&request, &hooks) {
+                Ok(page) => page,
+                Err(error) => return ToolResult::error(stream_error_text(error)),
+            };
+            // A page that read its fill and found nothing says nothing yet: read on from there.
+            let read_on =
+                compact && page.items.is_empty() && page.status == StreamStatus::Truncated;
+            match &page.next {
+                Some(next) if read_on && request.cursor.as_ref() != Some(next) => {
+                    request.cursor = Some(next.clone());
+                    request.deadline = until.saturating_duration_since(std::time::Instant::now());
+                }
+                _ if page.items.is_empty()
+                    && page.status == StreamStatus::Complete
+                    && !hooks.vendored
+                    && hooks.left_out.load(std::sync::atomic::Ordering::Relaxed) =>
+                {
+                    hooks.vendored = true;
+                    request.cursor = first_cursor.clone();
+                    request.deadline = until.saturating_duration_since(std::time::Instant::now());
+                }
+                _ => break page,
+            }
         };
+        let left_out = !hooks.vendored && hooks.left_out.load(std::sync::atomic::Ordering::Relaxed);
+
+        if compact {
+            let explicit = args["max_results"].as_u64().is_some() || !from_start;
+            let mut body = compact_page(&page, &request, &hooks, explicit, from_start);
+            if left_out {
+                body.push('\n');
+                body.push_str(super::VENDORED_LEFT_OUT);
+            }
+            return ToolResult::ok(body);
+        }
 
         let rows: Vec<String> = page
             .items
@@ -1299,6 +1426,10 @@ mod workspace_grep {
         };
         body.push('\n');
         body.push_str(&status_line(&page));
+        if left_out {
+            body.push('\n');
+            body.push_str(super::VENDORED_LEFT_OUT);
+        }
         if page.status == StreamStatus::Truncated {
             // Tell the model how to get a smaller answer, not just that this one was cut.
             body.push_str(
@@ -1308,10 +1439,345 @@ mod workspace_grep {
         ToolResult::ok(body)
     }
 
+    /// Matching lines shown when the model gave no `max_results`. When not all of them fit, a file
+    /// gets this many or its equal share, whichever is more.
+    const COMPACT_MATCHES: usize = 15;
+    const COMPACT_PER_FILE: usize = 3;
+    /// Rows shown in the other two modes, and context lines shown with the matches.
+    const COMPACT_FILES: usize = 60;
+    const COMPACT_ROWS: usize = 60;
+    /// Longest line shown, in characters.
+    const COMPACT_LINE: usize = 200;
+    /// Longest extra time spent on the exact total of a page that already shows matches.
+    #[cfg(not(test))]
+    const COUNT_BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
+    /// A test counts a few hundred small files; a loaded build machine can take longer than the
+    /// budget of a live session to do it, and the test is about the count, not the time.
+    #[cfg(test)]
+    const COUNT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+    /// Files named in the closing line with what they hold back.
+    const COMPACT_NAMED: usize = 6;
+
+    struct Row {
+        line: u64,
+        is_match: bool,
+        text: String,
+    }
+
+    /// Every match of a query, by file in walk order.
+    struct Totals {
+        files: Vec<(String, u64)>,
+        /// `false` when the counting stopped before the end.
+        exact: bool,
+    }
+
+    fn relative(path: &Path, workspace_root: &Path) -> String {
+        let relative = path
+            .strip_prefix(workspace_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        crate::output_compaction::mask_secrets(&relative)
+    }
+
+    /// Count the whole query, page after page, within the query's own deadline.
+    fn count_all(request: &StreamRequest, hooks: &SearchHooks<'_>) -> Totals {
+        let mut request = request.clone();
+        // The page already shows matches, so the total is an extra, not worth a second full read
+        // of a very large tree.
+        request.deadline = request.deadline.min(COUNT_BUDGET);
+        request.mode = StreamMode::Count;
+        request.before = 0;
+        request.after = 0;
+        request.max_results = MAX_RESULTS;
+        request.cursor = None;
+        let until = std::time::Instant::now() + request.deadline;
+        let mut files: Vec<(String, u64)> = Vec::new();
+        loop {
+            request.deadline = until.saturating_duration_since(std::time::Instant::now());
+            let Ok(page) = stream_page(&request, hooks) else {
+                return Totals {
+                    files,
+                    exact: false,
+                };
+            };
+            for item in &page.items {
+                if let StreamItem::Count { path, count } = item {
+                    let path = relative(path.as_ref(), &request.workspace_root);
+                    let count = *count;
+                    // A file cut by a page is reported again with the higher count.
+                    match files.last_mut() {
+                        Some((last, total)) if *last == path => *total = count.max(*total),
+                        _ => files.push((path, count)),
+                    }
+                }
+            }
+            let stopped = matches!(
+                page.status,
+                StreamStatus::Cancelled | StreamStatus::Deadline
+            );
+            match page.next {
+                _ if page.status == StreamStatus::Complete => return Totals { files, exact: true },
+                Some(next) if !stopped && request.cursor.as_ref() != Some(&next) => {
+                    request.cursor = Some(next);
+                }
+                _ => {
+                    return Totals {
+                        files,
+                        exact: false,
+                    }
+                }
+            }
+        }
+    }
+
+    /// A count that stopped early, with no file below what the page itself shows of it.
+    fn at_least_the_page(page: Totals, counted: Totals) -> Totals {
+        let mut files = page.files;
+        for (path, count) in counted.files {
+            match files.iter_mut().find(|(seen, _)| *seen == path) {
+                Some((_, total)) => *total = count.max(*total),
+                None => files.push((path, count)),
+            }
+        }
+        Totals {
+            files,
+            exact: false,
+        }
+    }
+
+    /// The page as the model sees it with `harness_options::search_compact`.
+    fn compact_page(
+        page: &StreamPage,
+        request: &StreamRequest,
+        hooks: &SearchHooks<'_>,
+        explicit: bool,
+        from_start: bool,
+    ) -> String {
+        let root = &request.workspace_root;
+        let complete = page.status == StreamStatus::Complete && from_start;
+        let mut files: Vec<(String, Vec<Row>)> = Vec::new();
+        let mut totals = Totals {
+            files: Vec::new(),
+            exact: complete,
+        };
+        for item in &page.items {
+            let (path, row, count) = match item {
+                StreamItem::Match { path, line, text } => {
+                    let text = text.as_str();
+                    (path, Some((*line, true, text)), 1)
+                }
+                StreamItem::Context { path, line, text } => {
+                    let text = text.as_str();
+                    (path, Some((*line, false, text)), 0)
+                }
+                StreamItem::FileHit { path } => (path, None, 1),
+                StreamItem::Count { path, count } => (path, None, *count),
+                StreamItem::Separator => continue,
+            };
+            let path = relative(path.as_ref(), root);
+            if files.last().is_none_or(|(last, _)| *last != path) {
+                files.push((path.clone(), Vec::new()));
+                totals.files.push((path, 0));
+            }
+            if let (Some((_, rows)), Some((line, is_match, text))) = (files.last_mut(), row) {
+                rows.push(Row {
+                    line,
+                    is_match,
+                    text: compact_line(text),
+                });
+            }
+            if let Some((_, total)) = totals.files.last_mut() {
+                *total += count;
+            }
+        }
+        if !complete && !page.items.is_empty() && page.status != StreamStatus::Cancelled {
+            let counted = count_all(request, hooks);
+            totals = if counted.exact {
+                counted
+            } else {
+                at_least_the_page(totals, counted)
+            };
+        }
+        let mut body = if request.mode == StreamMode::Content {
+            compact_matches(&files, &totals, explicit)
+        } else {
+            let most = if explicit { MAX_RESULTS } else { COMPACT_FILES };
+            compact_files(&files, &totals, request.mode == StreamMode::Count, most)
+        };
+        if page.status == StreamStatus::Cancelled {
+            body.push_str("\n[search cancelled]");
+        } else if let (Some(next), true) = (&page.next, explicit || !totals.exact) {
+            body.push_str(&format!("\n[to go on: cursor={next}]"));
+        }
+        body
+    }
+
+    fn compact_line(text: &str) -> String {
+        // The indentation stays: an edit is built from these lines and must match the file's.
+        let text = crate::output_compaction::mask_secrets(text.trim_end());
+        match text.char_indices().nth(COMPACT_LINE) {
+            Some((at, _)) => format!("{}…", &text[..at]),
+            None => text,
+        }
+    }
+
+    /// `at least 12 matches in 3 files`.
+    fn counted(totals: &Totals) -> String {
+        let matches: u64 = totals.files.iter().map(|(_, count)| count).sum();
+        let plural = |count: u64, one: &str, many: &str| {
+            format!("{count} {}", if count == 1 { one } else { many })
+        };
+        format!(
+            "{}{} in {}",
+            if totals.exact { "" } else { "at least " },
+            plural(matches, "match", "matches"),
+            plural(totals.files.len() as u64, "file", "files")
+        )
+    }
+
+    fn compact_matches(files: &[(String, Vec<Row>)], totals: &Totals, explicit: bool) -> String {
+        let all: u64 = totals.files.iter().map(|(_, count)| count).sum();
+        if files.is_empty() && all == 0 {
+            return if totals.exact {
+                "No matches found.".to_string()
+            } else {
+                "No matches found before the search stopped.".to_string()
+            };
+        }
+        let most = if explicit {
+            MAX_RESULTS
+        } else {
+            COMPACT_MATCHES
+        };
+        let per_file = if explicit || all <= most as u64 {
+            most
+        } else {
+            COMPACT_PER_FILE.max(most / files.len().max(1))
+        };
+        let mut body = String::new();
+        let mut shown_in: Vec<(&str, u64)> = Vec::new();
+        let (mut shown, mut context) = (0usize, 0usize);
+        for (path, rows) in files {
+            let mut here = 0usize;
+            for row in rows {
+                if row.is_match && (here == per_file || shown == most) {
+                    break;
+                }
+                if !row.is_match {
+                    if !explicit && context == COMPACT_ROWS || shown == most && here == 0 {
+                        continue;
+                    }
+                    context += 1;
+                }
+                if shown_in
+                    .last()
+                    .is_none_or(|(last, _)| *last != path.as_str())
+                {
+                    body.push_str(path);
+                    body.push('\n');
+                    shown_in.push((path.as_str(), 0));
+                }
+                let mark = if row.is_match { ':' } else { '-' };
+                body.push_str(&format!("{}{mark}{}\n", row.line, row.text));
+                if row.is_match {
+                    here += 1;
+                    shown += 1;
+                    if let Some((_, count)) = shown_in.last_mut() {
+                        *count += 1;
+                    }
+                }
+            }
+        }
+        body.push('[');
+        body.push_str(&counted(totals));
+        let held_back: Vec<(&str, u64)> = totals
+            .files
+            .iter()
+            .filter_map(|(path, count)| {
+                let seen: u64 = shown_in
+                    .iter()
+                    .filter(|(shown, _)| *shown == path.as_str())
+                    .map(|(_, count)| count)
+                    .sum();
+                (*count > seen).then(|| (path.as_str(), count - seen))
+            })
+            .collect();
+        if !held_back.is_empty() || !totals.exact {
+            body.push_str(&format!(", {shown} shown"));
+        }
+        if !held_back.is_empty() {
+            let named: Vec<String> = held_back
+                .iter()
+                .take(COMPACT_NAMED)
+                .map(|(path, count)| format!("{path} {count}"))
+                .collect();
+            body.push_str(". Not shown: ");
+            body.push_str(&named.join(", "));
+            let rest = &held_back[named.len()..];
+            if !rest.is_empty() {
+                let count: u64 = rest.iter().map(|(_, count)| count).sum();
+                body.push_str(&format!(", {} more files {count}", rest.len()));
+            }
+            body.push_str(". To see them: path, file_glob or max_results");
+        }
+        body.push(']');
+        body
+    }
+
+    fn compact_files(
+        files: &[(String, Vec<Row>)],
+        totals: &Totals,
+        with_counts: bool,
+        most: usize,
+    ) -> String {
+        if files.is_empty() && totals.files.is_empty() {
+            return if totals.exact {
+                "No matches found.".to_string()
+            } else {
+                "No matches found before the search stopped.".to_string()
+            };
+        }
+        let mut body = String::new();
+        for (path, _) in files.iter().take(most) {
+            body.push_str(path);
+            if with_counts {
+                let count = totals
+                    .files
+                    .iter()
+                    .find(|(counted, _)| counted == path)
+                    .map_or(0, |(_, count)| *count);
+                body.push_str(&format!(":{count}"));
+            }
+            body.push('\n');
+        }
+        let shown = files.len().min(most);
+        let at_least = if totals.exact { "" } else { "at least " };
+        let missing = totals.files.len().saturating_sub(shown);
+        body.push_str(&format!(
+            "[{at_least}{} files",
+            totals.files.len().max(shown)
+        ));
+        if with_counts {
+            let matches: u64 = totals.files.iter().map(|(_, count)| count).sum();
+            body.push_str(&format!(", {matches} matches"));
+        }
+        if missing > 0 {
+            body.push_str(&format!(
+                "; {missing} files not shown. To see them: path, file_glob or max_results"
+            ));
+        }
+        body.push(']');
+        body
+    }
+
     /// The owner calls these while it walks; each one answers for the host's read boundary.
     struct SearchHooks<'a> {
         ctx: &'a ToolContext,
         file_matcher: Option<&'a (globset::GlobMatcher, bool)>,
+        /// Whether vendored folders are entered, and whether one was passed by.
+        vendored: bool,
+        left_out: std::sync::atomic::AtomicBool,
     }
 
     impl StreamHooks for SearchHooks<'_> {
@@ -1323,6 +1789,11 @@ mod workspace_grep {
         }
 
         fn admit_entry(&self, name: &str) -> bool {
+            if !self.vendored && super::is_vendored_name(name) {
+                self.left_out
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
             !noise_directories().contains(&name)
         }
 
@@ -1457,6 +1928,70 @@ mod search_restored_tests {
         marker[cursor_start..marker.len() - 1].to_string()
     }
 
+    async fn compact(root: &std::path::Path, args: serde_json::Value) -> String {
+        let _on = crate::harness_options::test_switches::force(&["search_compact"]);
+        let result = SearchTool.execute(args, &ctx(root)).await;
+        assert!(!result.is_error, "{}", result.content);
+        result.content
+    }
+
+    #[tokio::test]
+    async fn compact_groups_by_file_and_ends_with_the_exact_count() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "    needle one\nx\nneedle two\n").unwrap();
+        std::fs::write(dir.path().join("b.rs"), "needle three\n").unwrap();
+        assert_eq!(
+            compact(dir.path(), serde_json::json!({"pattern": "needle"})).await,
+            "a.rs\n1:    needle one\n3:needle two\nb.rs\n1:needle three\n[3 matches in 2 files]"
+        );
+        assert_eq!(
+            compact(dir.path(), serde_json::json!({"pattern": "absent"})).await,
+            "No matches found."
+        );
+    }
+
+    #[tokio::test]
+    async fn compact_says_what_it_holds_back() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "needle\n".repeat(300)).unwrap();
+        std::fs::write(dir.path().join("b.rs"), "needle\n".repeat(2)).unwrap();
+        let text = compact(dir.path(), serde_json::json!({"pattern": "needle"})).await;
+        assert!(
+            text.ends_with(
+                "[302 matches in 2 files, 15 shown. Not shown: a.rs 285, b.rs 2. To see them: path, file_glob or max_results]"
+            ),
+            "{text}"
+        );
+        let more = compact(
+            dir.path(),
+            serde_json::json!({"pattern": "needle", "max_results": 50}),
+        )
+        .await;
+        assert!(more.contains("302 matches in 2 files, 50 shown"), "{more}");
+        assert!(more.contains("cursor="), "{more}");
+    }
+
+    #[tokio::test]
+    async fn compact_file_lists_count_what_is_missing() {
+        let dir = tempdir().unwrap();
+        for n in 0..230 {
+            std::fs::write(dir.path().join(format!("f{n:03}.rs")), "needle\nneedle\n").unwrap();
+        }
+        let files = compact(
+            dir.path(),
+            serde_json::json!({"pattern": "needle", "output_mode": "files_with_matches"}),
+        )
+        .await;
+        assert!(files.contains("[230 files; 170 files not shown"), "{files}");
+        let counts = compact(
+            dir.path(),
+            serde_json::json!({"pattern": "needle", "output_mode": "count"}),
+        )
+        .await;
+        assert!(counts.starts_with("f000.rs:2\n"), "{counts}");
+        assert!(counts.contains("[230 files, 460 matches; 170"), "{counts}");
+    }
+
     #[tokio::test]
     async fn continuation_rejects_other_query_options_or_workspace() {
         let dir = tempdir().unwrap();
@@ -1499,6 +2034,28 @@ mod search_restored_tests {
             "foreign workspace accepted: {}",
             result.content
         );
+    }
+
+    #[tokio::test]
+    async fn a_checkout_in_an_ignored_folder_is_searched() {
+        let dir = tempdir().unwrap();
+        let checkout = dir.path().join("state/worktrees/one");
+        std::fs::create_dir_all(checkout.join("src")).unwrap();
+        std::fs::write(dir.path().join("state/.gitignore"), "*\n").unwrap();
+        std::fs::write(checkout.join(".git"), "gitdir: elsewhere\n").unwrap();
+        std::fs::write(checkout.join(".gitignore"), "hidden.txt\n").unwrap();
+        std::fs::write(checkout.join("src/a.txt"), "needle\n").unwrap();
+        std::fs::write(checkout.join("hidden.txt"), "needle\n").unwrap();
+        for query in [
+            json!({"pattern": "needle"}),
+            json!({"pattern": "needle", "path": "src"}),
+        ] {
+            let found = SearchTool.execute(query, &ctx(&checkout)).await.content;
+            assert!(
+                found.contains("a.txt") && !found.contains("hidden.txt"),
+                "{found}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1649,6 +2206,24 @@ mod search_restored_tests {
             )
             .await;
         assert!(second.content.contains("after"), "{}", second.content);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_found_nothing_is_read_on_and_never_reported_as_the_answer() {
+        let _on = crate::harness_options::test_switches::force(&["search_compact"]);
+        let dir = tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(dir.path().join(name), "nothing here\n").unwrap();
+        }
+        let search = |pattern: &str| {
+            let args = json!({"pattern": pattern, "max_bytes": 14});
+            async { SearchTool.execute(args, &ctx(dir.path())).await.content }
+        };
+        assert_eq!(search("absent").await, "No matches found.");
+        std::fs::write(dir.path().join("d.txt"), "a needle\n").unwrap();
+        let found = search("needle").await;
+        assert!(found.contains("d.txt\n1:a needle"), "{found}");
+        assert!(!found.contains("0 matches"), "{found}");
     }
 
     fn result_rows(result: &ToolResult) -> Vec<String> {

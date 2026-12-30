@@ -333,7 +333,7 @@ impl Pending {
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
-fn locked<T>(mutex: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
+pub(crate) fn locked<T>(mutex: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

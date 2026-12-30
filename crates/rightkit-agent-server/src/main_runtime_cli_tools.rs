@@ -99,6 +99,49 @@ pub(super) fn apply_config_flags(
     }
 }
 
+/// Exit 2 when a permission rule of the user's file or the project's cannot be applied: a glob
+/// that does not parse, a key that is not one, a project file that is not TOML.
+pub(crate) fn stop_on_bad_permission_rules(workspace: Option<&str>) {
+    let workspace = workspace.map(std::path::PathBuf::from).unwrap_or_else(|| {
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    });
+    let problems = crate::permission_rules_check::permission_rule_problems(&workspace);
+    if problems.is_empty() {
+        return;
+    }
+    eprintln!(
+        "error: permission rules cannot be applied, so nothing runs:\n{}\nCorrect the file and start again.",
+        problems.join("\n")
+    );
+    cli_exit(2);
+}
+
+/// Exit 2 when the user's own config file cannot be read or parsed. Going on without it would drop
+/// its permission rules and deny globs, so nothing runs; the file stays as it is.
+pub(crate) fn stop_on_broken_user_config() {
+    if rightkit_agent_config::cli_flags::ignore_user_config() {
+        return;
+    }
+    let Some(path) = rightkit_agent_config::state_root().map(|root| root.join("config.toml"))
+    else {
+        return;
+    };
+    let error = match std::fs::read_to_string(&path) {
+        Ok(text) => match toml::from_str::<rightkit_agent_config::HostConfig>(&text) {
+            Ok(_) => return,
+            Err(error) => error.to_string(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => error.to_string(),
+    };
+    eprintln!(
+        "error: config {} cannot be used, and its permission rules with it: {}\nCorrect the file, or start with --ignore-user-config.",
+        path.display(),
+        error.trim_end()
+    );
+    cli_exit(2);
+}
+
 /// Exit 2 with the usage message when the global config flags are refused.
 pub(super) fn apply_config_flags_or_exit(
     overrides: &[String],
@@ -366,7 +409,18 @@ pub(super) fn debug_prompt_input_text(
     let plugins =
         crate::api::plugin_prompt_context(&crate::api_plugins::default_plugin_dir(), None);
     let snapshot = crate::api::build_session_environment_snapshot(&workspace_text);
-    let posture = crate::api::session_posture_block("cli", 100, None);
+    let posture =
+        crate::api::session_posture_block("cli", crate::api::round_limit(0, false) as usize, None);
+    // `stable_prefix`: the snapshot is sent after the prompt, not in it.
+    let (snapshot, session_context) =
+        if rightkit_agent_engine_core::harness_options::stable_prefix() {
+            (
+                None,
+                crate::api::session_context_block(snapshot.as_deref(), None),
+            )
+        } else {
+            (snapshot, None)
+        };
     let environment = match snapshot {
         Some(snapshot) => format!("{snapshot}\n\n{posture}"),
         None => posture,
@@ -379,6 +433,10 @@ pub(super) fn debug_prompt_input_text(
         ..Default::default()
     })
     .unwrap_or_default();
+    let prompt = match session_context {
+        Some(context) => format!("{prompt}\n\n{context}"),
+        None => prompt,
+    };
     (
         prompt,
         vec![

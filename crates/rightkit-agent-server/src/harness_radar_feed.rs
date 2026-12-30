@@ -378,7 +378,10 @@ fn entry_key(entry: &HarnessRadarEntry) -> String {
     }
 }
 
-fn changed_fields(previous: &HarnessRadarEntry, current: &HarnessRadarEntry) -> Vec<String> {
+pub(crate) fn changed_fields(
+    previous: &HarnessRadarEntry,
+    current: &HarnessRadarEntry,
+) -> Vec<String> {
     let mut fields = Vec::new();
     if previous.project_name != current.project_name {
         fields.push("projectName".to_string());

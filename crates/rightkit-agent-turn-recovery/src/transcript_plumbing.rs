@@ -154,7 +154,39 @@ fn view_image_user_content(images: &[PendingViewImage]) -> String {
     serde_json::to_string(&parts).expect("view_image parts serialize")
 }
 
+/// Whether every tool call has its result in the block of results right after it.
+fn every_call_is_answered(messages: &[TranscriptMessage]) -> bool {
+    messages.iter().enumerate().all(|(index, message)| {
+        let TranscriptMessage::Assistant { tool_calls, .. } = message else {
+            return true;
+        };
+        // Each result answers one call: a repeated id needs as many results.
+        let mut answers: Vec<&str> = Vec::new();
+        if !tool_calls.is_empty() {
+            answers.extend(
+                messages[index + 1..]
+                    .iter()
+                    .map_while(|message| match message {
+                        TranscriptMessage::Tool { tool_call_id, .. } => Some(tool_call_id.as_str()),
+                        _ => None,
+                    }),
+            );
+        }
+        tool_calls.iter().all(|call| {
+            answers
+                .iter()
+                .position(|id| *id == call.id)
+                .map(|at| answers.swap_remove(at))
+                .is_some()
+        })
+    })
+}
+
 pub fn repair_dangling_tool_calls(transcript: &mut Transcript) -> usize {
+    // Checked before every request; copying the history is only worth it when there is a gap.
+    if every_call_is_answered(transcript.messages()) {
+        return 0;
+    }
     let mut repaired = Vec::with_capacity(transcript.len());
     let mut inserted = 0usize;
     let mut i = 0usize;
@@ -413,11 +445,63 @@ mod tool_image_tests {
 }
 
 #[cfg(test)]
+mod repair_tests {
+    use super::*;
+
+    fn calls(ids: &[&str]) -> Vec<ToolCall> {
+        ids.iter()
+            .map(|id| ToolCall {
+                extra_content: None,
+                id: (*id).into(),
+                name: "shell".into(),
+                arguments_json: "{}".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_answered_history_is_left_as_it_is() {
+        let mut transcript = Transcript::new();
+        transcript.push_assistant("", None, calls(&["a", "b"]));
+        transcript.push_tool_result("b", "2", false);
+        transcript.push_tool_result("a", "1", false);
+        transcript.push_user("next");
+        assert_eq!(repair_dangling_tool_calls(&mut transcript), 0);
+        assert_eq!(transcript.len(), 4);
+    }
+
+    #[test]
+    fn a_missing_result_is_put_in_after_its_call() {
+        let mut transcript = Transcript::new();
+        transcript.push_assistant("", None, calls(&["a", "b"]));
+        transcript.push_tool_result("a", "1", false);
+        transcript.push_user("next");
+        assert_eq!(repair_dangling_tool_calls(&mut transcript), 1);
+        assert!(matches!(
+            &transcript.messages()[2],
+            TranscriptMessage::Tool { tool_call_id, is_error: true, .. } if tool_call_id == "b"
+        ));
+        assert_eq!(repair_dangling_tool_calls(&mut transcript), 0);
+    }
+
+    #[test]
+    fn a_result_after_another_message_does_not_count() {
+        let mut transcript = Transcript::new();
+        transcript.push_assistant("", None, calls(&["a", "a"]));
+        transcript.push_tool_result("a", "1", false);
+        transcript.push_user("next");
+        transcript.push_tool_result("a", "2", false);
+        assert!(!every_call_is_answered(transcript.messages()));
+    }
+}
+
+#[cfg(test)]
 mod duplicate_id_tests {
     use super::*;
 
     fn call(id: &str, args: &str) -> ToolCall {
         ToolCall {
+            extra_content: None,
             id: id.into(),
             name: "shell".into(),
             arguments_json: args.into(),

@@ -53,8 +53,9 @@ pub struct RunArgs {
     /// commands run, a destructive or unclassified command is denied at once
     /// as `unattended` and the run goes on. `plan` is read-only and ends the
     /// run with the plan (exit 1 `interaction_required`). `bypass` allows
-    /// every tool call and needs a workspace trusted with `{app} trust`
-    /// and `--yes` in the same call; `--yes` alone never selects a mode.
+    /// every tool call; it needs `--yes` in the same call and a workspace
+    /// trusted with `{app} trust` or `--trust-workspace`, or `--yolo`, which
+    /// says all three. `--yes` alone never selects a mode.
     #[arg(long = "permission-mode", value_enum, group = "run_permission_mode")]
     pub permission_mode: Option<CliPermissionMode>,
     /// Shorthand for `--permission-mode ask` (the same flag the TUI takes).
@@ -66,7 +67,7 @@ pub struct RunArgs {
     /// Shorthand for `--permission-mode auto-safe` (the default for a run).
     #[arg(long, group = "run_permission_mode")]
     pub auto: bool,
-    /// Shorthand for `--permission-mode bypass` (needs a trusted workspace and `--yes`).
+    /// Run everything without asking: `--permission-mode bypass --yes --trust-workspace` in one flag.
     #[arg(long, group = "run_permission_mode")]
     pub yolo: bool,
     /// Internal: `{app} rpc` sets it. With `--input-format stream-json`, an approval request
@@ -79,7 +80,7 @@ pub struct RunArgs {
     #[arg(long = "dry-run")]
     pub dry_run: bool,
     /// Trust this workspace for this run only. It is journaled and records
-    /// nothing; `bypass` still needs recorded trust.
+    /// nothing.
     #[arg(long = "trust-workspace")]
     pub trust_workspace: bool,
     /// Make a retried call idempotent: the same id returns the same session
@@ -255,6 +256,8 @@ impl RunArgs {
             } else if self.auto {
                 Some(CliPermissionMode::AutoSafe)
             } else if self.yolo {
+                // The flag is the consent, as in the other agent CLIs: nobody is there to give it twice.
+                self.trust_workspace = true;
                 Some(CliPermissionMode::Bypass)
             } else {
                 None

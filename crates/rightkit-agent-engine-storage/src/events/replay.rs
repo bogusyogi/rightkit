@@ -15,6 +15,7 @@ impl Storage {
         for r in rows {
             out.push(r?);
         }
+        super::checksum::verify_rows(&self.conn, session_id, &out)?;
         Ok(out)
     }
 }
@@ -48,6 +49,7 @@ fn query_event_page(
     for r in rows {
         out.push(r?);
     }
+    super::checksum::verify_rows(conn, session_id, &out)?;
     let complete = out.len() <= limit;
     out.truncate(limit);
     let next = out.last().map(|row| row.seq).unwrap_or(after_seq);

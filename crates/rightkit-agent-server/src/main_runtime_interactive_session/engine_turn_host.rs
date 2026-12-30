@@ -301,7 +301,7 @@ impl EngineTurnHost {
     pub(in super::super) fn queue_startup_picker(&self, request: crate::tui_host::PickerRequest) {
         use crate::tui_host::PickerRequest;
         let rank = |request: &PickerRequest| match request {
-            PickerRequest::Providers => 0,
+            PickerRequest::Providers | PickerRequest::FirstRun => 0,
             PickerRequest::Model => 1,
             PickerRequest::Home => 2,
             _ => 3,
@@ -318,6 +318,13 @@ impl EngineTurnHost {
             .position(|queued| rank(queued) > rank(&request))
             .unwrap_or(queue.len());
         queue.insert(at, request);
+    }
+
+    pub(crate) fn drop_startup_picker(&self, request: &crate::tui_host::PickerRequest) {
+        self.startup_pickers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|queued| queued != request);
     }
 
     pub(in super::super) fn store_permission_mode(

@@ -111,6 +111,7 @@ mod api_web;
 mod api_workflows;
 mod api_workspace;
 mod api_worktree_pool;
+mod approval_binding;
 mod async_inbox_feed;
 mod audit;
 mod auth;
@@ -122,6 +123,7 @@ mod cli_log;
 mod cli_presence;
 mod cli_recovery_runtime;
 mod code_mode_context;
+mod completion_tests;
 mod context_status;
 mod custom_commands;
 mod daemon;
@@ -135,9 +137,11 @@ mod git_workspace;
 mod github_signin;
 mod goal_terminal;
 mod guest_shares;
+pub mod harness_options;
 mod harness_radar_feed;
 mod hooks;
 pub mod host_identity;
+mod permission_rules_check;
 pub use api_notifications::{
     push_session_event, set_push_gateway, set_push_notifications, PushEventKind, PushGateway,
     PushNotification,
@@ -177,12 +181,14 @@ mod provider_client;
 mod refused;
 mod rehydrate;
 mod remote_ssh;
+mod resume_refusal;
 mod rollout_store;
 mod router_seam;
 mod rpc_mode;
 mod run_origin_storage;
 mod scheduler;
 pub(crate) use rightkit_agent_server_contract::session_lease;
+mod session_release;
 mod session_seen;
 mod session_startup_recovery;
 mod session_tool_catalog;
@@ -191,14 +197,12 @@ mod startup;
 pub(crate) use rightkit_agent_server_contract::store_write;
 mod telegram_task;
 mod trajectory;
-mod tui_host;
-mod tui_image_input;
-mod tui_inspection;
-mod tui_panes;
 pub(crate) use rightkit_agent_server_contract::tui_plugin_slots;
-mod tui_projects;
-pub(crate) use rightkit_agent_server_contract::tui_status_script;
+pub(crate) use rightkit_agent_server_tui::tui_host;
+pub(crate) use rightkit_agent_server_tui::tui_image_input;
+pub(crate) use rightkit_agent_server_tui::tui_projects;
 mod unattended_guard;
+mod user_rules;
 mod vendor_mcp_pipe;
 mod web_credentials;
 mod workflow;
@@ -341,6 +345,13 @@ pub fn record_storage_op(
 /// profile, the parser-worker entry, the stderr tracing (`info` for `serve`, off otherwise; only
 /// hook errors always show; a subscriber installed earlier stays, silently) and the CLI.
 pub fn run(identity: HostIdentity) {
+    // glibc gives each busy thread its own arena and keeps what each one frees. Cap them before
+    // any thread starts. It is a setting of this process: programs a task runs do not inherit it.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `mallopt` only sets a limit of the allocator, and no other thread runs yet.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
     // First, before any other thread: read the licence locators the shell passed and remove every
     // licence-named variable from this process's environment, so no child process inherits one.
     // The names carry the host's environment prefix, which the host set before calling `run`.
@@ -386,12 +397,16 @@ pub fn run(identity: HostIdentity) {
         command_word(std::env::args_os().skip(1)).is_some_and(|command| command == "serve");
     // A subscriber installed earlier stays; the failure is not reported (a host that installed its
     // own gets no line about it).
-    rightkit_logs::install_stderr_tracing(if is_daemon {
-        "info,rightkit_hook=warn"
-    } else {
-        "off,rightkit_hook=warn"
-    })
-    .ok();
+    // `log.level` in the user's config turns the log file on: the one subscriber of a process is
+    // then the file's (`cli_log::install`), and installing this one first would leave it empty.
+    // `RUST_LOG` still asks for stderr.
+    let level = cli_log::configured_level();
+    if is_daemon {
+        let filter = format!("{},rightkit_hook=warn", level.as_deref().unwrap_or("info"));
+        rightkit_logs::install_stderr_tracing(&filter).ok();
+    } else if level.is_none() || std::env::var_os("RUST_LOG").is_some() {
+        rightkit_logs::install_stderr_tracing("off,rightkit_hook=warn").ok();
+    }
     main_runtime::main();
 }
 

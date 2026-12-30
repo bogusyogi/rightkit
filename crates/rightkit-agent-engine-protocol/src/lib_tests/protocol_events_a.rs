@@ -140,6 +140,7 @@ fn protocol_event_tool_approval_requested_kind() {
         seq: 4,
         created_at: "t".into(),
         call: ToolCall {
+            extra_content: None,
             id: "tc1".into(),
             name: "write_file".into(),
             arguments_json: "{}".into(),

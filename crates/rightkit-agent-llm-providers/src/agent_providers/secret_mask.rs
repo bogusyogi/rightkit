@@ -10,6 +10,7 @@
 //!
 //! Tool definitions are not touched: they are code and schemas, not conversation.
 
+use super::seen_text;
 use rightkit_agent_engine_protocol::secret_scan::{redacted_placeholder, replace_json_secrets};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -65,9 +66,25 @@ fn is_rendered(value: &Value, rendered: &HashSet<String>) -> bool {
 }
 
 fn mask_turns(turns: &mut [Value], rendered: &HashSet<String>) -> bool {
-    turns
-        .iter_mut()
-        .fold(false, |changed, turn| mask_turn(turn, rendered) | changed)
+    turns.iter_mut().fold(false, |changed, turn| {
+        mask_new_turn(turn, rendered) | changed
+    })
+}
+
+/// [`mask_turn`], unless this exact message was read before and held nothing to mask.
+fn mask_new_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
+    if !rendered.is_empty() {
+        return mask_turn(turn, rendered);
+    }
+    let message = seen_text::message_key(turn);
+    if seen_text::is_clean(message) {
+        return false;
+    }
+    let changed = mask_turn(turn, rendered);
+    if !changed {
+        seen_text::remember_clean(message);
+    }
+    changed
 }
 
 fn mask_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
@@ -79,6 +96,7 @@ fn mask_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
         return false;
     }
     let assistant = turn.get("role").and_then(Value::as_str) == Some("assistant");
+    let system = turn.get("role").and_then(Value::as_str) == Some("system");
     let Value::Object(members) = turn else {
         return mask_value("", turn);
     };
@@ -91,7 +109,9 @@ fn mask_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
             Value::Array(blocks) if name == "content" => {
                 for block in blocks {
                     let signed = assistant && is_kind(block, &["thinking", "redacted_thinking"]);
-                    if signed {
+                    // A tool's definition is the harness's own text, as in the `tools` array,
+                    // which is not read either: a schema may well name a `password`.
+                    if signed || (system && is_kind(block, &["tool_addition"])) {
                         continue;
                     }
                     if is_rendered(block, rendered) {
@@ -103,6 +123,16 @@ fn mask_turn(turn: &mut Value, rendered: &HashSet<String>) -> bool {
                         }
                     } else {
                         changed |= mask_value("", block);
+                    }
+                }
+            }
+            // The same holds for what a provider attached to its own calls.
+            Value::Array(calls) if assistant && name == "tool_calls" => {
+                for call in calls {
+                    let attached = call.as_object_mut().and_then(|c| c.remove("extra_content"));
+                    changed |= mask_value("", call);
+                    if let (Some(attached), Some(call)) = (attached, call.as_object_mut()) {
+                        call.insert("extra_content".to_string(), attached);
                     }
                 }
             }
@@ -157,6 +187,17 @@ mod tests {
             );
             assert_eq!(body, once);
         }
+    }
+
+    #[test]
+    fn a_calls_signature_is_returned_as_it_came() {
+        let extra = json!({"google": {"thought_signature": "EqcCCqQCAVjVB3vITMdoba9iXnkYL+E3wBtrlHbmX6NGRCOj97QAFXy+EoaBvKA9xEnb2by5wlNqKbxp1CJ=="}});
+        let mut body = json!({"messages": [{"role": "assistant", "tool_calls": [{"id": "c", "type": "function",
+            "function": {"name": "bash", "arguments": json!({"command": format!("curl -H {}", fake_key())}).to_string()}, "extra_content": extra}]}]});
+        assert!(mask_request_secrets(&mut body));
+        let call = &body["messages"][0]["tool_calls"][0];
+        assert_eq!(call["extra_content"], extra);
+        assert!(!call["function"].to_string().contains(&fake_key()));
     }
 
     #[test]

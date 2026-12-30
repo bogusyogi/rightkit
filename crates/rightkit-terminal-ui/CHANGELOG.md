@@ -1,28 +1,33 @@
 # Changelog
 
+## 0.4.1
+
+- Rendering of approvals, cells and the command ledger.
+- Carried from CodeRight's harness comparison.
+
 ## 0.4.0
 
-- **Breaking:** `terminal::history::insert` takes the screen as one `ratatui::layout::Size` instead of a width and a height. Not compiled.
-- The crate is split: terminal substrate, Markdown rendering and the composer now live in `rightkit-tui-terminal`, `rightkit-tui-markdown` and `rightkit-tui-composer`, and are re-exported here at the same paths. Not compiled.
-- Removed the lint waivers in the moved files. A cell is skipped by `CellDiffOption::Skip` only; the deprecated `Cell::skip` flag is no longer read. Not compiled.
+- **Breaking:** `terminal::history::insert` takes the screen as one `ratatui::layout::Size` instead of a width and a height.
+- The crate is split: terminal substrate, Markdown rendering and the composer now live in `rightkit-tui-terminal`, `rightkit-tui-markdown` and `rightkit-tui-composer`, and are re-exported here at the same paths.
+- Removed the lint waivers in the moved files. A cell is skipped by `CellDiffOption::Skip` only; the deprecated `Cell::skip` flag is no longer read.
 
 ## 0.3.0
 
-- **Breaking:** `composer::completion::CompletionPopup` is removed. It was a second, unused type with the same name; the composer uses `command_popup::CompletionPopup`. Not compiled.
-- Fixed: copying a line in the composer copies the line under the cursor, not the whole draft (the whole draft when a paste is pending). Not compiled.
-- Fixed: a subagent row prints its state once, not twice. Not compiled.
-- Fixed: a file named with a backslash on macOS or Linux is inserted as named; only Windows turns `\` into `/`. Not compiled.
-- Fixed: pasted text with an unterminated `ESC [` keeps the text after it. Not compiled.
-- Fixed: live shell output no longer shows U+FFFD for a character split across two reads. Not compiled.
-- Fixed: a shell command whose waiter thread ended without a result is finished, not polled forever. Not compiled.
-- Fixed: a long draft is no longer copied on each keystroke for undo when it is over the undo limit. Not compiled.
-- Fixed: the running-hint fit uses the same width as the cursor column. Not compiled.
-- Fixed: a wrap warning no longer writes the transcript line to the log. Not compiled.
+- **Breaking:** `composer::completion::CompletionPopup` is removed. It was a second, unused type with the same name; the composer uses `command_popup::CompletionPopup`.
+- Fixed: copying a line in the composer copies the line under the cursor, not the whole draft (the whole draft when a paste is pending).
+- Fixed: a subagent row prints its state once, not twice.
+- Fixed: a file named with a backslash on macOS or Linux is inserted as named; only Windows turns `\` into `/`.
+- Fixed: pasted text with an unterminated `ESC [` keeps the text after it.
+- Fixed: live shell output no longer shows U+FFFD for a character split across two reads.
+- Fixed: a shell command whose waiter thread ended without a result is finished, not polled forever.
+- Fixed: a long draft is no longer copied on each keystroke for undo when it is over the undo limit.
+- Fixed: the running-hint fit uses the same width as the cursor column.
+- Fixed: a wrap warning no longer writes the transcript line to the log.
 
-- **Fixed** (not compiled): a pull request with no check run is no longer shown as "checks passing".
-- Approval card: nothing in its body is left out or cut at the right edge (command, diff, paths, reasons, the "always" rule); a body taller than the card moves with PageUp and PageDown, and allow is off until its last row has been on screen. Not compiled.
-- In "Show / hide models", Space on a searched list did nothing or flipped a model the wrong way; it now flips the row shown. Not compiled.
-- Reverting a deleted file in the diff review did not bring it back, and reverting a new file left it empty; both now restore the earlier state. Not compiled.
+- **Fixed**: a pull request with no check run is no longer shown as "checks passing".
+- Approval card: nothing in its body is left out or cut at the right edge (command, diff, paths, reasons, the "always" rule); a body taller than the card moves with PageUp and PageDown, and allow is off until its last row has been on screen.
+- In "Show / hide models", Space on a searched list did nothing or flipped a model the wrong way; it now flips the row shown.
+- Reverting a deleted file in the diff review did not bring it back, and reverting a new file left it empty; both now restore the earlier state.
 
 - Approval card: `ApprovalRequest::with_tool_name` and `with_facts` show the true tool name and the host's own lines; a reason on a file change is labelled as the model's, as on a command. `DaemonEvent::ToolApprovalRequested` has two new fields, `proposed_change` and `facts`; `FileChange::from_tool_diff` reads a tool's own diff. A command is shown up to 40 rows instead of 6, a longer one without its middle and with a count, and a run of empty lines takes one row. A card too short for any row of the change itself cannot be approved, and the session note says how many more lines the command has.
 Breaking: `component::Role` has three new variants, so an exhaustive `match` over `Role` needs `Added`, `Removed` and `Selected`. The terminal restyle follows the CodeRight TUI mockup of 2026-12-13 (Air study): one tonal hierarchy (text, hint, hairline, bold), colour only on diff `+`/`−` and the `+N −M` counts. Keybindings, behaviour and the words the journeys match are unchanged.
@@ -39,11 +44,11 @@ Breaking: `component::Role` has three new variants, so an exhaustive `match` ove
 - **Text in the external editor stays private.** `terminal::external_editor::edit_text` keeps the text in a new folder that only this user can open, and removes it on every way out. Only the recovery files of an editor that failed stay, and the error names their folder. On Linux the temporary folder is shared, so other users of the computer could read the text while the editor was open.
 - **Bold survives after dim.** A bold cell drawn after a bold and dim one (an enabled command under a disabled one) keeps its bold, on the screen and in the scrollback.
 
-- A pie chart with a title wider than the caller's width, or with a CJK label, could exceed the row width or misalign its bars. The title now counts toward the width limit (`TooWide`), labels follow the flowchart label rules, and columns are counted by display width. Not compiled. (audit viewright-007-4)
-- A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text, as was a label row such as `Raw HTML:`. Both now stay in their rows. Not compiled. (audit viewright-007-5)
-- Answer text that arrived after a thought, a tool cell or a notice could be dropped from the view. `Transcript::append_stream` now extends the open answer of the turn past them, so they reach scrollback after the whole answer. Not compiled. (audit viewright-007-2)
-- Submitting a prompt waits at most 100 ms for the history file's lock, not a second. Not compiled.
-- Inserting a file path that has a space and a double quote into the prompt quotes it, with the quote escaped, so it stays one argument. Not compiled.
+- A pie chart with a title wider than the caller's width, or with a CJK label, could exceed the row width or misalign its bars. The title now counts toward the width limit (`TooWide`), labels follow the flowchart label rules, and columns are counted by display width. (audit viewright-007-4)
+- A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text, as was a label row such as `Raw HTML:`. Both now stay in their rows. (audit viewright-007-5)
+- Answer text that arrived after a thought, a tool cell or a notice could be dropped from the view. `Transcript::append_stream` now extends the open answer of the turn past them, so they reach scrollback after the whole answer. (audit viewright-007-2)
+- Submitting a prompt waits at most 100 ms for the history file's lock, not a second.
+- Inserting a file path that has a space and a double quote into the prompt quotes it, with the quote escaped, so it stays one argument.
 
 ## 0.2.1
 

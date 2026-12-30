@@ -40,7 +40,7 @@ use std::sync::atomic::Ordering;
 use crate::api::lock_recover;
 use crate::api::DaemonState;
 
-type ApiError = (StatusCode, Json<Value>);
+pub(crate) type ApiError = (StatusCode, Json<Value>);
 
 /// Error `code` of a refused cross-home account switch (#343).
 pub(crate) const ACCOUNT_HOME_MISMATCH: &str = "account_home_mismatch";

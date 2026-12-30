@@ -32,6 +32,10 @@ pub struct PendingVerification {
     gaps: Vec<String>,
     /// Completion-time rechecks already spent this turn.
     rechecks: usize,
+    /// The verifier text last put into the transcript.
+    said: String,
+    /// The verifiers that failed on these results, by id.
+    failed: std::collections::BTreeSet<String>,
 }
 
 impl PendingVerification {
@@ -62,6 +66,38 @@ impl PendingVerification {
         self.gaps = gaps;
     }
 
+    /// [`arm`](Self::arm) with what `report` leaves open, remembering which verifiers failed.
+    #[doc(hidden)]
+    pub fn arm_for(
+        &mut self,
+        turn_results: &HashMap<String, ToolResult>,
+        report: &super::FanoutReport,
+    ) {
+        self.arm(turn_results, super::required_gap_lines(report));
+        self.failed.extend(
+            report
+                .outcomes
+                .iter()
+                .filter(|outcome| {
+                    let counts = outcome.requirement.is_required()
+                        || super::actionable_findings(report)
+                            .iter()
+                            .any(|finding| finding.source == outcome.verifier.0);
+                    counts && matches!(outcome.status, super::VerifierStatus::Failed { .. })
+                })
+                .map(|outcome| outcome.verifier.0.clone()),
+        );
+    }
+
+    /// True when a verifier that failed before gave no verdict this time: the failure still stands.
+    #[doc(hidden)]
+    pub fn awaits_verdict(&self, report: &super::FanoutReport) -> bool {
+        report.outcomes.iter().any(|outcome| {
+            matches!(outcome.status, super::VerifierStatus::Unavailable { .. })
+                && self.failed.contains(&outcome.verifier.0)
+        })
+    }
+
     /// The accumulated results to recheck at completion.
     pub fn results(&self) -> &HashMap<String, ToolResult> {
         &self.results
@@ -74,6 +110,19 @@ impl PendingVerification {
 
     pub fn replace_gaps(&mut self, gaps: Vec<String>) {
         self.gaps = gaps;
+    }
+
+    /// What to tell the model for `instruction`: the text itself, or one line when it would only
+    /// repeat what it was told last.
+    #[doc(hidden)]
+    pub fn say(&mut self, instruction: String) -> String {
+        if self.said == instruction {
+            return "[post-edit verification] Checked again: the result is the same as above. \
+                    Resolve it before finishing."
+                .to_string();
+        }
+        self.said.clone_from(&instruction);
+        instruction
     }
 
     pub fn rechecks(&self) -> usize {
@@ -96,5 +145,36 @@ impl PendingVerification {
         self.results.clear();
         self.gaps.clear();
         self.rechecks = 0;
+        self.said.clear();
+        self.failed.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify_fanout::{FanoutReport, VerifierId, VerifierOutcome};
+
+    fn report(outcome: VerifierOutcome) -> FanoutReport {
+        FanoutReport {
+            outcomes: vec![outcome],
+            ..FanoutReport::default()
+        }
+    }
+
+    #[test]
+    fn a_failure_stands_until_its_own_verifier_answers() {
+        let mut pending = PendingVerification::new();
+        let failed =
+            VerifierOutcome::failed(VerifierId::config(), None, "broken".into(), Vec::new());
+        pending.arm_for(&HashMap::new(), &report(failed));
+        let silent =
+            |id: VerifierId| report(VerifierOutcome::unavailable(id, None, "timed out".into()));
+        assert!(pending.awaits_verdict(&silent(VerifierId::config())));
+        assert!(!pending.awaits_verdict(&silent(VerifierId::lsp())));
+        let clean = report(VerifierOutcome::clean(VerifierId::config(), None));
+        assert!(!pending.awaits_verdict(&clean));
+        pending.clear();
+        assert!(!pending.awaits_verdict(&silent(VerifierId::config())));
     }
 }

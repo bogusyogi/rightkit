@@ -137,6 +137,122 @@ pub fn spill_shell_output_into(base: &Path, session_id: &str, full: &str) -> She
     ShellOutputSpill::Stored { handle }
 }
 
+/// The closing line of a [`View`](crate::output_diagnostics::View): how many lines it omits and how
+/// to read them. The copy is named in the short form [`shell_output_alias`] resolves.
+pub(super) fn omission_note(
+    view: &crate::output_diagnostics::View,
+    captured: usize,
+    spill: &ShellOutputSpill,
+) -> String {
+    let what = if view.only_progress {
+        ": progress and passing tests"
+    } else {
+        ""
+    };
+    let counted = format!("{} of {} lines omitted{what}", view.omitted, view.total);
+    let gap = if view.text.ends_with('\n') { "" } else { "\n" };
+    match spill {
+        ShellOutputSpill::Stored { handle } => {
+            let name = handle
+                .rsplit_once(SHELL_OUTPUT_DIR)
+                .and_then(|(_, rest)| rest.get(1..21));
+            let Some(name) = name else {
+                return format!("{gap}[{counted}]{handle}");
+            };
+            let copy = if captured > SHELL_OUTPUT_SPILL_MAX_BYTES {
+                "first 8 MiB of the output"
+            } else {
+                "full output"
+            };
+            if !view.only_progress
+                && !std::env::var("CODERIGHT_SHELL_OUTPUT_HINT").is_ok_and(|v| v.trim() == "stored")
+            {
+                return format!("{gap}[{counted}: the output was {captured} bytes, more than is shown at once. Do not page through the rest. Run a narrower command so the answer fits: name the path, grep for what you need, print a line range with sed -n, or use a summary flag (--stat, -q, --name-only). The {copy} is stored at {SHELL_OUTPUT_DIR}/{name} if one range of it is needed.]\n");
+            }
+            format!("{gap}[{counted}; {copy} (stored) at {SHELL_OUTPUT_DIR}/{name}]\n")
+        }
+        ShellOutputSpill::Unavailable(reason) => {
+            format!(
+                "{gap}[{counted}; recovery of omitted output unavailable: {}]\n",
+                reason.label()
+            )
+        }
+    }
+}
+
+/// The folder of a session's stored command outputs, and the first part of their short name.
+const SHELL_OUTPUT_DIR: &str = "shell-output";
+
+/// The stored command output `shell-output/<16 hex digits>.txt` names for this session, unless the
+/// workspace has a file of that name itself. `None` for every other path.
+pub fn shell_output_alias(
+    path: &str,
+    workspace_root: &Path,
+    session_id: &str,
+) -> Option<std::path::PathBuf> {
+    if !crate::harness_options::output_diag() {
+        return None;
+    }
+    let name = path.strip_prefix(SHELL_OUTPUT_DIR)?.strip_prefix('/')?;
+    let digits = name.strip_suffix(".txt")?;
+    let is_copy = digits.len() == 16 && digits.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !is_copy || workspace_root.join(path).symlink_metadata().is_ok() {
+        return None;
+    }
+    Some(
+        crate::output_compaction::session_store_root()?
+            .join(crate::output_compaction::session_store_dir_name(session_id))
+            .join(SHELL_OUTPUT_DIR)
+            .join(name),
+    )
+}
+
+/// The folder of this session's stored outputs, and of no other session's.
+pub(super) fn stored_output_dir(
+    workspace_root: &Path,
+    session_id: &str,
+) -> Option<std::path::PathBuf> {
+    let name = format!("{SHELL_OUTPUT_DIR}/0000000000000000.txt");
+    let path = shell_output_alias(&name, workspace_root, session_id)?;
+    path.parent().map(Path::to_path_buf)
+}
+
+/// `command` with the short name of each stored output written as its real path: the model greps the
+/// copy it was told about, and a shell does not know the short name.
+pub(super) fn name_stored_outputs(
+    command: &str,
+    workspace_root: &Path,
+    session_id: &str,
+) -> String {
+    const NAME_LEN: usize = SHELL_OUTPUT_DIR.len() + "/0123456789abcdef.txt".len();
+    let mut out = String::new();
+    let mut rest = command;
+    while let Some(at) = rest.find(SHELL_OUTPUT_DIR) {
+        let before = rest[..at]
+            .chars()
+            .next_back()
+            .or_else(|| out.chars().next_back());
+        let starts = before.is_none_or(|c| c.is_whitespace() || "'\"<=(".contains(c));
+        let path = rest
+            .get(at..at + NAME_LEN)
+            .filter(|_| starts)
+            .and_then(|name| shell_output_alias(name, workspace_root, session_id));
+        out.push_str(&rest[..at]);
+        match path.as_ref().and_then(|path| path.to_str()) {
+            Some(path) if matches!(before, Some('\'' | '"')) => out.push_str(path),
+            Some(path) => out.push_str(&path.replace(' ', "\\ ")),
+            None => {
+                out.push_str(SHELL_OUTPUT_DIR);
+                rest = &rest[at + SHELL_OUTPUT_DIR.len()..];
+                continue;
+            }
+        }
+        rest = &rest[at + NAME_LEN..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Read a stored recovery copy back, or say typed why it is unavailable.
 pub fn read_shell_output_recovery(path: &Path) -> Result<String, ShellOutputUnavailable> {
     match std::fs::read_to_string(path) {
@@ -226,10 +342,25 @@ pub fn output_parts_to_result(
     }
 
     let full_copy = crate::output_compaction::recovery_copy(&combined);
-    let mut combined = crate::output_compaction::reduce_output(&combined, exit_ok, command);
-    // Never lose the only full copy: when reduction omitted content, keep the
-    // complete (masked) output durably and tell the model how to fetch it.
-    if crate::output_compaction::reduction_omitted_content(&full_copy, &combined) {
+    // With `output_diag`: the exit code, what the omitted lines say about errors, and the
+    // exact number of them.
+    let view = if crate::harness_options::output_diag() {
+        crate::output_diagnostics::view(&full_copy, exit_ok, command)
+    } else {
+        None
+    };
+    let mut combined = match &view {
+        Some(view) if view.omitted > 0 && exit_ok => format!("[exit {exit_code}]\n{}", view.text),
+        Some(view) => view.text.clone(),
+        None => crate::output_compaction::reduce_output(&combined, exit_ok, command),
+    };
+    if let Some(view) = view.as_ref().filter(|view| view.omitted > 0) {
+        let session = ctx.map(|ctx| ctx.session_id.as_str()).unwrap_or("detached");
+        let spill = spill_full_shell_output(None, session, &full_copy);
+        combined.push_str(&omission_note(view, full_copy.len(), &spill));
+    } else if crate::output_compaction::reduction_omitted_content(&full_copy, &combined) {
+        // Never lose the only full copy: when reduction omitted content, keep the
+        // complete (masked) output durably and tell the model how to fetch it.
         let session = ctx.map(|ctx| ctx.session_id.as_str()).unwrap_or("detached");
         let root = ctx.map(|ctx| ctx.workspace_root.as_path());
         match spill_full_shell_output(root, session, &full_copy) {
@@ -260,7 +391,12 @@ pub fn output_parts_to_result(
             crate::sandbox::DenialSource::Unknown
         };
         crate::sandbox::report_confined_denial(
-            &combined,
+            // A view may leave the denial's own line out.
+            if view.is_some() {
+                &full_copy
+            } else {
+                &combined
+            },
             command,
             exit_ok,
             &crate::sandbox::ConfinementInfo {

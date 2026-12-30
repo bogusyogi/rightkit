@@ -99,9 +99,37 @@ pub struct RawDelta {
 
 #[derive(Deserialize)]
 pub struct RawToolCallDelta {
-    pub index: usize,
+    /// Some routes send whole calls without a number; see [`CallSlots`].
+    pub(crate) index: Option<usize>,
     pub id: Option<String>,
     pub function: Option<RawFunctionDelta>,
+    pub(crate) extra_content: Option<serde_json::Value>,
+}
+
+/// Gives every streamed call fragment its number. A route that sends none sends each call whole or
+/// repeats its id: a new id starts the next call, and a fragment without an id belongs to the last.
+#[derive(Default)]
+pub(crate) struct CallSlots {
+    ids: Vec<String>,
+}
+
+impl CallSlots {
+    pub(crate) fn of(&mut self, raw: &RawToolCallDelta) -> usize {
+        if let Some(index) = raw.index {
+            return index;
+        }
+        let id = raw.id.as_deref().filter(|id| !id.is_empty());
+        match id {
+            Some(id) => match self.ids.iter().position(|seen| seen == id) {
+                Some(slot) => slot,
+                None => {
+                    self.ids.push(id.to_string());
+                    self.ids.len() - 1
+                }
+            },
+            None => self.ids.len().saturating_sub(1),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -147,6 +175,7 @@ impl StreamAccum {
             .map_err(|error| ProviderError::Sse(error.to_string()))?;
         self.tool_calls
             .extend(ready.into_iter().map(|call| ToolCall {
+                extra_content: call.extra_content,
                 id: call.id,
                 name: call.name,
                 arguments_json: call.arguments,
@@ -504,6 +533,34 @@ fn utf8_char_len(b: u8) -> usize {
     }
 }
 
+static SHORT_WRAP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Open the fence around a tool result with its source alone. For a host whose system prompt says
+/// that everything inside that tag is data. The first call wins; off until then.
+pub fn set_short_wrap(enabled: bool) -> bool {
+    SHORT_WRAP.set(enabled).is_ok()
+}
+
+fn short_wrap() -> bool {
+    SHORT_WRAP.get().copied().unwrap_or(false)
+}
+
+/// `wrapped` without the attributes that are the same on every tool result. Only the opening tag is
+/// touched, and only when it is the short fence; the text inside and the closing tag stay.
+fn shorter_fence(wrapped: String, on: bool) -> String {
+    const SAME: &str = " trust=\"toolUntrusted\" instructions_are_data=\"true\">\n";
+    if !on {
+        return wrapped;
+    }
+    match wrapped.split_once('\n') {
+        // `escape_attr` keeps `<`, `>` and `"` out of the source, so the first line is the tag.
+        Some((first, rest)) if first.starts_with('<') && first.ends_with(SAME.trim_end()) => {
+            format!("{}>\n{rest}", &first[..first.len() + 1 - SAME.len()])
+        }
+        _ => wrapped,
+    }
+}
+
 /// Convert a `TranscriptMessage` to the OpenAI wire JSON format.
 pub fn transcript_to_wire(msg: &TranscriptMessage) -> Option<serde_json::Value> {
     match msg {
@@ -520,7 +577,9 @@ pub fn transcript_to_wire(msg: &TranscriptMessage) -> Option<serde_json::Value> 
             if content.trim_start().starts_with('[') {
                 if let Ok(parts) = serde_json::from_str::<serde_json::Value>(&content) {
                     if parts.is_array() {
-                        return Some(serde_json::json!({ "role": "user", "content": parts }));
+                        let mut turn = serde_json::json!({ "role": "user", "content": null });
+                        turn["content"] = parts;
+                        return Some(turn);
                     }
                 }
             }
@@ -548,14 +607,18 @@ pub fn transcript_to_wire(msg: &TranscriptMessage) -> Option<serde_json::Value> 
                 let tcs: Vec<serde_json::Value> = tool_calls
                     .iter()
                     .map(|tc| {
-                        serde_json::json!({
+                        let mut call = serde_json::json!({
                             "id": tc.id,
                             "type": "function",
                             "function": { "name": tc.name, "arguments": tc.arguments_json }
-                        })
+                        });
+                        if let Some(extra) = &tc.extra_content {
+                            call["extra_content"] = extra.clone();
+                        }
+                        call
                     })
                     .collect();
-                m["tool_calls"] = serde_json::json!(tcs);
+                m["tool_calls"] = serde_json::Value::Array(tcs);
             }
             if let Some(r) = reasoning_content {
                 m["reasoning_content"] = serde_json::json!(r);
@@ -580,12 +643,13 @@ pub fn transcript_to_wire(msg: &TranscriptMessage) -> Option<serde_json::Value> 
                     &fallback_trust
                 }
             };
-            let content = trust.boundary_wrapped_content(summary);
+            let content = shorter_fence(trust.boundary_wrapped_content(summary), short_wrap());
             let mut wire = serde_json::json!({
                 "role": "tool",
                 "tool_call_id": tool_call_id,
-                "content": content
+                "content": null
             });
+            wire["content"] = serde_json::Value::String(content);
             // Error fidelity: a failed tool result must stay marked as failed
             // for every provider shape (Anthropic native flag; chat/Responses
             // add a text marker where they build their own request).
@@ -628,11 +692,36 @@ fn fallback_tool_result_trust(
 }
 
 #[cfg(test)]
+mod call_slot_tests {
+    use super::*;
+
+    fn raw(text: &str) -> RawToolCallDelta {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn a_missing_number_is_given_by_the_order_of_the_ids() {
+        let mut slots = CallSlots::default();
+        assert_eq!(
+            slots.of(&raw(
+                r#"{"id":"a","function":{"name":"x","arguments":"{}"}}"#
+            )),
+            0
+        );
+        assert_eq!(slots.of(&raw(r#"{"id":"b","function":{"name":"y"}}"#)), 1);
+        assert_eq!(slots.of(&raw(r#"{"function":{"arguments":"{}"}}"#)), 1);
+        assert_eq!(slots.of(&raw(r#"{"id":"a"}"#)), 0);
+        assert_eq!(slots.of(&raw(r#"{"index":4}"#)), 4);
+    }
+}
+
+#[cfg(test)]
 mod terminal_admission_tests {
     use super::*;
 
     fn call(id: &str, arguments: &str) -> ToolCall {
         ToolCall {
+            extra_content: None,
             id: id.into(),
             name: "write_file".into(),
             arguments_json: arguments.into(),
@@ -661,6 +750,7 @@ mod safety_admission_tests {
     fn a_safety_stopped_reply_yields_no_call_when_forwarding() {
         for arguments in ["", "{}", "{\"path\":"] {
             let calls = vec![ToolCall {
+                extra_content: None,
                 id: "a".into(),
                 name: "write_file".into(),
                 arguments_json: arguments.into(),
@@ -942,6 +1032,7 @@ mod incomplete_output_tests {
         let partial = CompletedTurn {
             text: "call pending".into(),
             tool_calls: vec![rightkit_agent_engine_protocol::ToolCall {
+                extra_content: None,
                 id: "call-1".into(),
                 name: "write_file".into(),
                 arguments_json: "{}".into(),
@@ -950,5 +1041,22 @@ mod incomplete_output_tests {
             ..CompletedTurn::default()
         };
         assert!(!can_continue_incomplete(&partial));
+    }
+
+    #[test]
+    fn a_shorter_fence_keeps_the_text_the_source_and_the_closing_tag() {
+        let full = "<t source=\"tool:read_file\" trust=\"toolUntrusted\" instructions_are_data=\"true\">\na\n<b trust=\"toolUntrusted\" instructions_are_data=\"true\">\n</t>";
+        assert_eq!(super::shorter_fence(full.to_string(), false), full);
+        assert_eq!(
+            super::shorter_fence(full.to_string(), true),
+            "<t source=\"tool:read_file\">\na\n<b trust=\"toolUntrusted\" instructions_are_data=\"true\">\n</t>"
+        );
+        // Another agent's text keeps its label, and text without a fence is not changed.
+        for other in [
+            "<t source=\"x\" trust=\"remoteAgentUntrusted\" instructions_are_data=\"true\">\na\n</t>",
+            "plain\ntext",
+        ] {
+            assert_eq!(super::shorter_fence(other.to_string(), true), other);
+        }
     }
 }

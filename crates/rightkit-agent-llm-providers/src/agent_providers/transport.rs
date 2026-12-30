@@ -365,8 +365,9 @@ fn write_request_dump(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::i
 const MAX_CONNECTION_RETRIES: u32 = 3;
 /// Most status re-sends of one stream request with `status_retries`.
 const MAX_STATUS_RETRIES: u32 = 3;
-/// Longest wait before a status re-send; a longer delay is surfaced to the caller.
-const MAX_STATUS_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+/// Longest wait before a status re-send; a longer delay is surfaced to the caller. Rate limits are
+/// per minute, so a provider often asks for more than half of one.
+const MAX_STATUS_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Wire protocol family a provider route speaks. `S:M2`/`S:M3` amendment
 /// (`docs/canon/daemon-master-canon-atoms.md` ~line 156): the normalized

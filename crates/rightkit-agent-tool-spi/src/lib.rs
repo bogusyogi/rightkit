@@ -32,6 +32,7 @@ pub mod deferred_resolution;
 pub mod durable_write;
 pub mod effect_receipt_store;
 pub mod file_service;
+pub mod harness_options;
 pub mod host_names;
 pub mod http_client;
 pub mod lock_recover;
@@ -49,7 +50,10 @@ pub mod sandbox;
 pub mod shell_model;
 #[cfg(feature = "host")]
 pub mod shell_options;
+#[doc(hidden)]
+pub use rightkit_agent_syntax as syntax;
 pub mod task_model;
+pub mod test_change_flag;
 pub mod tool_options;
 pub mod tool_trait;
 pub mod visible_subagent_window;

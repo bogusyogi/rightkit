@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-child-process"
-version = "0.5.23"
+version = "0.5.24"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Ownership-safe child lifecycle, restart, and health primitives for Right Suite apps."
@@ -18,11 +18,10 @@ continuous_reason = "thread-spawn: per-call pipe drain threads (capture.rs Outpu
 [features]
 # Async helpers for callers that build tokio commands: `NoWindow` for `tokio::process::Command`
 # and `tokio_support::terminate_tree` / `terminate_process_group`. Off by default.
-tokio = ["dep:tokio"]
+tokio = ["rightkit-child-process-core/tokio"]
 
 [dependencies]
-tokio = { version = "1", optional = true, default-features = false, features = ["process", "rt", "time"] }
-zeroize = "1.9"
+rightkit-child-process-core = { version = "0.1.0", path = "../rightkit-child-process-core" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

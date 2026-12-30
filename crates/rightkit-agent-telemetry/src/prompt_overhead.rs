@@ -8,7 +8,7 @@
 //! the overhead is measurable, comparable across models, and available to
 //! compaction decisions without guessing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
 /// Conservative chars-per-token ratio used for the estimate. Real tokenizers
@@ -152,7 +152,7 @@ pub struct CachePrefixEvent {
     pub prefix_change_reason: Option<String>,
 }
 
-static CACHE_PREFIX_SINK: Mutex<Option<Vec<CachePrefixEvent>>> = Mutex::new(None);
+static CACHE_PREFIX_SINK: Mutex<Option<VecDeque<CachePrefixEvent>>> = Mutex::new(None);
 
 /// Record one cache-prefix / promotion observation.
 pub fn record_cache_prefix_event(event: CachePrefixEvent) {
@@ -172,11 +172,11 @@ pub fn record_cache_prefix_event(event: CachePrefixEvent) {
     let mut guard = CACHE_PREFIX_SINK
         .lock()
         .expect("cache prefix telemetry sink lock poisoned");
-    let rows = guard.get_or_insert_with(Vec::new);
+    let rows = guard.get_or_insert_with(VecDeque::new);
     if rows.len() >= MAX_CACHE_PREFIX_EVENTS {
-        rows.remove(0);
+        rows.pop_front();
     }
-    rows.push(event);
+    rows.push_back(event);
 }
 
 /// Snapshot every retained cache-prefix event, oldest first.
@@ -184,8 +184,10 @@ pub fn cache_prefix_events() -> Vec<CachePrefixEvent> {
     CACHE_PREFIX_SINK
         .lock()
         .expect("cache prefix telemetry sink lock poisoned")
-        .clone()
-        .unwrap_or_default()
+        .iter()
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// Reset the sink. Intended for tests and diagnostics endpoints.

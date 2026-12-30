@@ -154,7 +154,7 @@ pub(crate) fn build_session_tool_registry_for_plugins(
     });
 
     if registry.get("run_program").is_some() {
-        registry.register(Box::new(
+        registry.replace(Box::new(
             rightkit_agent_coding_tools::code_mode::RunProgramTool::new(&registry),
         ));
     }
@@ -193,6 +193,9 @@ pub(crate) fn build_session_tool_registry_for_plugins(
     // union could add back tools that are not read-only (mcp_call). Denies and
     // the safe-mode read-only ceiling bind the registry that actually runs.
     apply_post_build_policy(&mut registry, safe_mode, requested_disallowed_tools);
+    if let Some(selected) = &filter {
+        apply_read_only_ceiling(&mut registry, selected);
+    }
     registry.refresh_tool_search_catalog();
     registry
 }
@@ -347,6 +350,65 @@ fn apply_post_build_policy(
     }
     for name in requested_disallowed_tools {
         registry.remove(name);
+    }
+}
+
+/// Tools that edit the workspace. A tool list that names none of them is a read-only one.
+const EDITING_TOOL_NAMES: &[&str] = &[
+    "write_file",
+    "edit_file",
+    "multi_edit",
+    "apply_patch",
+    "undo_edit",
+    "notebook",
+    "file_service",
+    "git_write",
+];
+
+/// Tools that keep the session's own notes and answers and change nothing outside it.
+const SESSION_TOOL_NAMES: &[&str] = &[
+    "tool_search",
+    "todo_write",
+    "ask_user",
+    "exit_plan_mode",
+    "finalize_artifact",
+    "get_time",
+    "sequentialthinking",
+    "research_report",
+];
+
+/// A role or toolset whose tool list names no editing tool gets none by way of another name.
+/// `build_for_allowed` adds tools nobody asked for (`read_file` brings `file_service`, `git`
+/// brings `git_write`, every list brings `mcp_call`), and a read-only helper moved and deleted
+/// files with them. Such a list gets what only reads, and what it names itself (the verifier
+/// names `shell`, which the sandbox runs read-only).
+fn apply_read_only_ceiling(registry: &mut ToolRegistry, selected: &[String]) {
+    let named = selected
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::HashSet<_>>();
+    if EDITING_TOOL_NAMES.iter().any(|tool| named.contains(tool)) {
+        return;
+    }
+    let read_only = default_tool_capabilities()
+        .into_iter()
+        .filter(|capability| capability.read_only)
+        .map(|capability| capability.name)
+        .collect::<std::collections::HashSet<_>>();
+    let changing = registry
+        .all()
+        .iter()
+        .map(|tool| tool.name().to_string())
+        .filter(|name| {
+            let name = name.as_str();
+            !(read_only.contains(name)
+                || named.contains(name)
+                || SESSION_TOOL_NAMES.contains(&name)
+                || TOOL_NAMES.contains(&name))
+        })
+        .collect::<Vec<_>>();
+    for name in changing {
+        registry.remove(&name);
     }
 }
 
@@ -512,6 +574,53 @@ mod direct_mcp_tests {
         assert!(
             safe.get("mcp__a__one").is_none(),
             "safe mode registers no MCP tool"
+        );
+    }
+}
+
+#[cfg(test)]
+mod read_only_ceiling_tests {
+    use super::*;
+
+    fn offered(names: &[&str]) -> Vec<String> {
+        let selected = names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let mut registry = ToolRegistry::build_for_allowed(&selected);
+        apply_read_only_ceiling(&mut registry, &selected);
+        registry
+            .all()
+            .iter()
+            .map(|tool| tool.name().to_string())
+            .collect()
+    }
+
+    fn has(tools: &[String], name: &str) -> bool {
+        tools.iter().any(|tool| tool == name)
+    }
+
+    #[test]
+    fn a_list_without_an_editing_tool_is_given_none_by_another_name() {
+        let researcher = offered(&["search", "read_file", "web", "research_report"]);
+        for tool in ["file_service", "mcp_call"] {
+            assert!(!has(&researcher, tool), "{tool}: {researcher:?}");
+        }
+        for tool in ["read_file", "search", "web_search", "todo_write"] {
+            assert!(has(&researcher, tool), "{tool}: {researcher:?}");
+        }
+        let reviewer = offered(&["read_file", "search", "git"]);
+        assert!(
+            !has(&reviewer, "git_write") && has(&reviewer, "git_diff"),
+            "{reviewer:?}"
+        );
+        let verifier = offered(&["read_file", "shell"]);
+        assert!(has(&verifier, "shell"), "{verifier:?}");
+    }
+
+    #[test]
+    fn a_list_with_an_editing_tool_keeps_what_it_brings() {
+        let coder = offered(&["read_file", "write_file"]);
+        assert!(
+            has(&coder, "file_service") && has(&coder, "mcp_call"),
+            "{coder:?}"
         );
     }
 }

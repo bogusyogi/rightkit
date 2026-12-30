@@ -29,7 +29,9 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::api::{lock_recover, now_iso, now_millis, DaemonState, LiveSession};
+#[cfg(feature = "benchmarks")]
+use crate::api::now_iso;
+use crate::api::{lock_recover, now_millis, DaemonState, LiveSession};
 use crate::daemon::clients::{
     ClientId, ConnectionId, DaemonSupervisor, SessionId as SupervisorSessionId,
 };
@@ -330,9 +332,54 @@ pub(crate) fn idle_eviction_policy_from_env() -> IdleEvictionMinutes {
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
     {
-        Some(0) | None => IdleEvictionMinutes::Off,
+        Some(0) => IdleEvictionMinutes::Off,
         Some(minutes) => IdleEvictionMinutes::minutes(minutes),
+        None => idle_minutes_unless_set(crate::harness_options::idle_evict()),
     }
+}
+
+/// Minutes without use before a session sleeps when `idle_evict` is on and
+/// `{PREFIX}_IDLE_EVICTION_MINUTES` says nothing. Longer than a person usually leaves a chat between
+/// two messages, so waking is rare; short enough that a day's finished sessions do not pile up.
+const DEFAULT_IDLE_MINUTES: u64 = 30;
+
+/// Sessions nobody uses that stay awake for the whole default age, those used last. Any beyond them
+/// sleep after [`CROWDED_IDLE_MINUTES`].
+const AWAKE_IDLE_SESSIONS: usize = 16;
+const CROWDED_IDLE_MINUTES: u64 = 2;
+
+/// The workers that keep the default age, and those beyond [`AWAKE_IDLE_SESSIONS`].
+fn split_off_crowded(
+    workers: Vec<crate::daemon::clients::WorkerOwner>,
+    last_in_use_ms: impl Fn(&str) -> Option<u128>,
+) -> (
+    Vec<crate::daemon::clients::WorkerOwner>,
+    Vec<crate::daemon::clients::WorkerOwner>,
+) {
+    let (mut idle, mut kept): (Vec<_>, Vec<_>) = workers
+        .into_iter()
+        .partition(crate::daemon::idle_eviction::is_idle_root);
+    // Used last first; one without a known time counts as in use.
+    idle.sort_by_key(|worker| {
+        std::cmp::Reverse(last_in_use_ms(&worker.session_id.0).unwrap_or(u128::MAX))
+    });
+    let crowded = idle.split_off(idle.len().min(AWAKE_IDLE_SESSIONS));
+    kept.append(&mut idle);
+    (kept, crowded)
+}
+
+fn idle_minutes_unless_set(default_on: bool) -> IdleEvictionMinutes {
+    if default_on {
+        IdleEvictionMinutes::minutes(DEFAULT_IDLE_MINUTES)
+    } else {
+        IdleEvictionMinutes::Off
+    }
+}
+
+/// Whether an operator chose the eviction age. Only then are finished children of a session that
+/// stays put to sleep on their own: a parent may still follow up on one.
+fn idle_minutes_are_set() -> bool {
+    std::env::var_os(rightkit_agent_config::env_name("IDLE_EVICTION_MINUTES")).is_some()
 }
 
 /// Parse a `now_iso()`-formatted (`YYYY-MM-DDTHH:MM:SSZ`) timestamp back to
@@ -382,7 +429,7 @@ fn session_tree_ids(children: &HashMap<String, Vec<String>>, root: &str) -> Vec<
 /// turn (`LiveTurnHandle::is_active`). This is the busy signal that must
 /// block passivation/eviction of an ancestor even when the ancestor itself
 /// is idle.
-fn has_active_descendant(
+pub(crate) fn has_active_descendant(
     sessions: &HashMap<String, Arc<LiveSession>>,
     children: &HashMap<String, Vec<String>>,
     id: &str,
@@ -418,8 +465,9 @@ fn session_residency_snapshot(
     };
     let attached_clients = supervisor_attached_client_count(id);
     let updated_at = lock_recover(&session.updated_at, "session.updated_at").clone();
+    let last_in_use = crate::session_release::last_in_use_ms(id);
     SessionResidencySnapshot {
-        is_session_active: session.live_turn_handle.is_active(),
+        is_session_active: crate::session_release::in_use_now(session),
         has_active_descendant: has_active_descendant(sessions, children, id),
         attached_clients,
         // No independent heartbeat registry exists beyond client attachment
@@ -428,7 +476,8 @@ fn session_residency_snapshot(
         has_registered_heartbeat: attached_clients != 0,
         has_registered_cron_job: false,
         has_durable_scheduled_work: false,
-        last_activity_at_ms: parse_iso_to_millis(&updated_at),
+        last_activity_at_ms: parse_iso_to_millis(&updated_at)
+            .map(|updated| updated.max(last_in_use.unwrap_or_default())),
     }
 }
 
@@ -496,12 +545,14 @@ fn worker_tree_ids(
 /// best-effort persist a terminal "dormant" status for each — the same
 /// shutdown shape `kill_session` uses (see `api_sessions/lifecycle.rs`), so
 /// an evicted worker leaves storage in the same state an explicit kill does.
+#[cfg(feature = "benchmarks")]
 pub(crate) fn terminate_sessions(state: &DaemonState, ids: &[String]) {
     terminate_sessions_with(state, ids, true);
 }
 
 /// The one teardown for sessions the daemon ends itself: stops them in memory, then persists
 /// their dormant status. `interrupt` is false when the sessions finished on their own.
+#[cfg(feature = "benchmarks")]
 pub(crate) fn terminate_sessions_with(state: &DaemonState, ids: &[String], interrupt: bool) {
     if ids.is_empty() {
         return;
@@ -522,7 +573,9 @@ pub(crate) fn terminate_sessions_with(state: &DaemonState, ids: &[String], inter
 }
 
 /// Removes `ids` from the live map, interrupts them when asked, kills their background shells
-/// and clears their pending prompts. Every in-memory teardown goes through here.
+/// and clears their pending prompts. An idle session goes through
+/// [`crate::session_release::put_to_sleep`] instead, which never stops one in use.
+#[cfg(feature = "benchmarks")]
 pub(crate) fn stop_live_sessions(
     state: &DaemonState,
     ids: &[String],
@@ -538,6 +591,8 @@ pub(crate) fn stop_live_sessions(
                 let _ = tx.send(true);
             }
         }
+        // The engine ends at its next idle point even when something still holds the session.
+        session.mark_removed();
         session.kill_background_shells();
         lock_recover(&session.pending_questions, "session.pending_questions").clear();
         lock_recover(&session.pending_plans, "session.pending_plans").clear();
@@ -548,10 +603,15 @@ pub(crate) fn stop_live_sessions(
 /// Whole-tree eviction (RA-003): stop every session under `worker`, matching
 /// `evict_worker`'s contract in `run_idle_eviction_sweep` ("must stop the
 /// complete worker tree, not only its root session").
-pub(crate) fn evict_worker_tree(state: &DaemonState, worker: &crate::daemon::clients::WorkerOwner) {
+pub(crate) fn evict_worker_tree(
+    state: &DaemonState,
+    worker: &crate::daemon::clients::WorkerOwner,
+) -> Result<(), String> {
     let ids = worker_tree_ids(state, worker);
-    terminate_sessions(state, &ids);
+    crate::session_release::put_to_sleep(state, &ids)
+        .inspect_err(|reason| tracing::info!(%reason, "idle eviction skipped a session"))?;
     supervisor_release_worker(&worker.worker_id.0);
+    Ok(())
 }
 
 /// Passivate only the non-root descendants of `worker` that
@@ -564,6 +624,9 @@ pub(crate) fn passivate_idle_children(
     policy: IdleEvictionMinutes,
     now_ms: u128,
 ) -> Result<(), String> {
+    if !idle_minutes_are_set() {
+        return Ok(());
+    }
     let root_id = worker.session_id.0.clone();
     let to_passivate: Vec<String> = {
         let sessions = lock_recover(&state.sessions, "sessions");
@@ -597,7 +660,12 @@ pub(crate) fn passivate_idle_children(
             })
             .collect()
     };
-    terminate_sessions(state, &to_passivate);
+    // One at a time: a child that came into use since stays, the others still sleep.
+    for id in to_passivate {
+        if let Err(reason) = crate::session_release::put_to_sleep(state, &[id]) {
+            tracing::debug!(%reason, "an idle child session was not put to sleep");
+        }
+    }
     Ok(())
 }
 
@@ -628,21 +696,41 @@ pub(crate) fn run_daemon_idle_eviction_sweep(
         .map(|supervisor| supervisor.worker_owners())
         .unwrap_or_default();
     let now_ms = now_millis();
-    let report = run_idle_eviction_sweep(
-        workers,
-        policy,
-        now_ms,
-        crate::daemon::idle_eviction::EvictionDrain {
-            fence: idle_mutation_fence(),
-            timeout: Duration::from_secs(5),
-        },
-        |worker| Ok(build_worker_residency_snapshot(state, worker)),
-        |worker, _snapshot, policy, now_ms| passivate_idle_children(state, worker, policy, now_ms),
-        |worker| {
-            evict_worker_tree(state, worker);
-            Ok(())
-        },
-    );
+    let sweep = |workers, policy| {
+        run_idle_eviction_sweep(
+            workers,
+            policy,
+            now_ms,
+            crate::daemon::idle_eviction::EvictionDrain {
+                fence: idle_mutation_fence(),
+                timeout: Duration::from_secs(5),
+            },
+            |worker| Ok(build_worker_residency_snapshot(state, worker)),
+            |worker, _snapshot, policy, now_ms| {
+                passivate_idle_children(state, worker, policy, now_ms)
+            },
+            |worker| evict_worker_tree(state, worker),
+        )
+    };
+    // The default age alone would keep every session of a busy half hour, at about 1 MB each.
+    let (kept, crowded) = if policy == IdleEvictionMinutes::Off || idle_minutes_are_set() {
+        (workers, Vec::new())
+    } else {
+        let sessions = lock_recover(&state.sessions, "sessions");
+        split_off_crowded(workers, |id| {
+            let updated_at =
+                lock_recover(&sessions.get(id)?.updated_at, "session.updated_at").clone();
+            let last_in_use = crate::session_release::last_in_use_ms(id);
+            parse_iso_to_millis(&updated_at).max(last_in_use)
+        })
+    };
+    let mut report = sweep(kept, policy);
+    if !crowded.is_empty() {
+        report.add(sweep(
+            crowded,
+            IdleEvictionMinutes::minutes(CROWDED_IDLE_MINUTES),
+        ));
+    }
     IDLE_PASSIVATIONS.fetch_add(report.passivated_workers as u64, Ordering::Relaxed);
     IDLE_EVICTIONS.fetch_add(report.evicted_workers as u64, Ordering::Relaxed);
     report
@@ -669,6 +757,44 @@ pub(crate) fn supervisor_client_is_live(client_id: &str) -> bool {
         .lock()
         .map(|supervisor| supervisor.client_is_live(&ClientId(client_id.to_string())))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod idle_default_tests {
+    use super::{idle_minutes_unless_set, IdleEvictionMinutes, DEFAULT_IDLE_MINUTES};
+
+    #[test]
+    fn idle_sessions_beyond_the_newest_few_are_crowded() {
+        use crate::daemon::clients::{SessionId, WorkerId, WorkerOwner};
+        let worker = |prefix: &str, n: usize| WorkerOwner {
+            worker_id: WorkerId(format!("{prefix}{n}")),
+            client_id: None,
+            session_id: SessionId(n.to_string()),
+        };
+        let mut workers: Vec<_> = (0..20).map(|n| worker("idle-root:", n)).collect();
+        workers.push(worker("client-owned:", 99));
+        let (kept, crowded) = super::split_off_crowded(workers, |id| id.parse().ok());
+        let ids = |workers: &[WorkerOwner]| {
+            let mut ids: Vec<usize> = workers
+                .iter()
+                .filter_map(|worker| worker.session_id.0.parse().ok())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(ids(&crowded), [0, 1, 2, 3]);
+        assert_eq!(kept.len(), super::AWAKE_IDLE_SESSIONS + 1);
+        assert!(ids(&kept).contains(&99));
+    }
+
+    #[test]
+    fn eviction_is_off_unless_the_switch_turns_the_default_on() {
+        assert_eq!(idle_minutes_unless_set(false), IdleEvictionMinutes::Off);
+        assert_eq!(
+            idle_minutes_unless_set(true),
+            IdleEvictionMinutes::minutes(DEFAULT_IDLE_MINUTES)
+        );
+    }
 }
 
 #[cfg(test)]

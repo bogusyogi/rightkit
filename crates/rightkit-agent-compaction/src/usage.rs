@@ -61,7 +61,8 @@ pub struct UsageAccount {
 }
 
 impl UsageAccount {
-    fn current_prices(&self) -> ModelPrices {
+    #[doc(hidden)]
+    pub fn current_prices(&self) -> ModelPrices {
         ModelPrices {
             prompt_per_1k: self.prompt_price_per_1k,
             completion_per_1k: self.completion_price_per_1k,
@@ -296,6 +297,15 @@ impl UsageAccount {
             && self
                 .cost_usd_or_unknown()
                 .is_some_and(|cost| cost >= ceiling_usd)
+    }
+
+    /// Whether a spending limit is set that cannot be measured: requests were made, and neither the
+    /// price table nor the provider says what they cost. The first request goes out, since its reply
+    /// may carry the provider's own charge.
+    pub fn budget_is_blind(&self, ceiling_usd: f64) -> bool {
+        ceiling_usd > 0.0
+            && self.billed_requests + self.estimated_requests > 0
+            && !self.cost_is_known()
     }
 
     /// True when this account was constructed with curated pricing for the
