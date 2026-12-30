@@ -1295,7 +1295,10 @@ fn each_app_opens_its_own_vault_and_refuses_the_others_session() -> Outcome {
     let (prana, prana_id, prana_session) = made(&PRANA)?;
     let issued = Ticket::decode(PRANA.level1_session_domain, &prana_session)
         .ok_or("not a session of its app")?;
-    assert_eq!(issued.ticket.worker_origin, PRANA.account_origin);
+    assert!(issued
+        .ticket
+        .worker_origin
+        .starts_with(&format!("{}#", PRANA.account_origin)));
     assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &prana_session).is_none());
 
     for (harness, session, id) in [
@@ -1554,6 +1557,49 @@ fn a_vault_moves_to_a_shop_customer_only_with_both_proofs() -> Outcome {
     assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
     let (status, _) = harness.post("/login/email", &login_body("old@example.com"));
     assert_eq!(status, 401);
+    Ok(())
+}
+
+/// A session issued before the account's sign-in changed is refused, however it was issued.
+#[test]
+fn a_changed_sign_in_ends_the_sessions_issued_before_it() -> Outcome {
+    let harness = Harness::new();
+    harness.world.shop.sign_in("tok1", "cus1", "a@example.com");
+    let (_, body) = harness.session("sr_cust=tok1");
+    let account_id = string(&body, "account_id")?;
+    let session = string(&body, "level1_session")?;
+    let (status, body) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = harness.session("sr_cust=tok1");
+    let from_shop = string(&body, "level1_session")?;
+
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
+    let (_, body) = harness.post("/recover/cf-prove", &prove);
+    let mut bind = login_body("owner@example.com");
+    set(
+        &mut bind,
+        "recovery_session",
+        json!(string(&body, "recovery_session")?),
+    );
+    let (status, body) = harness.post("/login/bind", &bind);
+    assert_eq!(status, 200, "{body}");
+    let from_email = string(&body, "level1_session")?;
+
+    let change = |session: &str, address: &str| {
+        let mut change = login_body(address);
+        set(&mut change, "level1_session", json!(session));
+        harness.post("/login/bind", &change)
+    };
+    let (status, body) = change(&from_shop, "other@example.com");
+    assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+
+    let (_, body) = harness.post("/login/email", &login_body("owner@example.com"));
+    let earlier = string(&body, "level1_session")?;
+    let (status, body) = change(&from_email, "new@example.com");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = change(&earlier, "owner@example.com");
+    assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
     Ok(())
 }
 

@@ -15,11 +15,11 @@ All are `POST` with a JSON body. Shop sign-in is below. Errors are `{"error":{"c
 | `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
 | `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?}` |
 
-`/login/bind` **replaces** the account's login and authenticator; the old ones stop working. It is also how a forgotten account password is reset.
+`/login/bind` **replaces** the account's login and authenticator; the old ones stop working, and every `level1_session` issued before the change is refused. It is also how a forgotten account password is reset.
 
 ### Shop sign-in
 
-A web app on the same host as a SellRight store (`/v1/*` is the store, `/api/account/v1/*` this service) signs people in there; sign-up, passwords, Google, Apple, passkeys and mail are the store's. The browser's `sr_cust` cookie reaches both.
+This service shares its host with a SellRight store (`/v1/*` is the store, `/api/account/v1/*` this service), where people sign in; sign-up, passwords, Google, Apple, passkeys and mail are the store's. The browser's `sr_cust` cookie reaches both.
 
 | Route | Body | Returns |
 |---|---|---|

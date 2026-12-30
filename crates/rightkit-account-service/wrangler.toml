@@ -31,6 +31,8 @@ binding = "BUNDLE"
 bucket_name = "REPLACE_WITH_BUNDLE_BUCKET_NAME"
 
 [vars]
+# The app served: `ward` or `prana`. Without it every request answers 503.
+APP_PROFILE = "ward"
 # The app's own origin, a host apart from the store's: the only browser page that may call this service.
 WEB_ORIGIN = "https://ward.orthiclabs.com"
 CF_CLIENT_ID = "REPLACE_WITH_CLOUDFLARE_OAUTH_CLIENT_ID"

@@ -221,6 +221,17 @@ fn password_matches(app: &AppProfile, check: Option<&str>, verifier: &[u8; 32]) 
             == 0
 }
 
+/// What a level-1 session is bound to: this service and the account's sign-in as it is now. A changed sign-in ends
+/// every session issued before it.
+fn session_origin(app: &AppProfile, account: &Account) -> String {
+    let login = digest_hex(&[
+        account.login_identity.as_bytes(),
+        account.password_check.as_deref().unwrap_or("").as_bytes(),
+        account.totp_seed.as_deref().unwrap_or("").as_bytes(),
+    ]);
+    format!("{}#{login}", app.account_origin)
+}
+
 fn random_id() -> Result<[u8; 16]> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::storage())?;
@@ -457,7 +468,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let (level1_session, session_expires_at) = self.ticket(
             self.config.app.level1_session_domain,
             &account.account_id,
-            self.config.app.account_origin,
+            &session_origin(self.config.app, account),
             now_ms,
         )?;
         let mut reply = json!({
@@ -650,20 +661,12 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.login_limit("bind", from, &identity, now_ms).await?;
         }
         self.sign_in_ceiling(from, now_ms).await?;
-        let (domain, expected_origin, raw) = match (
+        let (domain, raw) = match (
             optional(body, "level1_session")?,
             optional(body, "recovery_session")?,
         ) {
-            (Some(ticket), None) => (
-                self.config.app.level1_session_domain,
-                Some(self.config.app.account_origin),
-                ticket,
-            ),
-            (None, Some(ticket)) => (
-                self.config.app.recovery_session_domain,
-                Some(self.config.app.account_origin),
-                ticket,
-            ),
+            (Some(ticket), None) => (self.config.app.level1_session_domain, ticket),
+            (None, Some(ticket)) => (self.config.app.recovery_session_domain, ticket),
             _ => return Err(Error::bad_request()),
         };
         let new_login = [
@@ -695,9 +698,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         } else {
             email_account(self.config.app, body, String::new())?
         };
-        let mut account = self
-            .ticket_account(domain, expected_origin, raw, now_ms)
-            .await?;
+        let mut account = self.ticket_account(domain, raw, now_ms).await?;
         if domain == self.config.app.level1_session_domain
             && account.login_identity.starts_with("sellright:")
         {
@@ -747,14 +748,8 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         .await
     }
 
-    /// The account a ticket of `domain` names, checking `expected_origin` when set and spending the ticket.
-    async fn ticket_account(
-        &self,
-        domain: &str,
-        expected_origin: Option<&str>,
-        raw: &str,
-        now_ms: i64,
-    ) -> Result<Account> {
+    /// The account a ticket of `domain` names, for this service and the current sign-in, spending the ticket.
+    async fn ticket_account(&self, domain: &str, raw: &str, now_ms: i64) -> Result<Account> {
         let decoded = Ticket::decode(domain, raw).ok_or_else(ticket_refused)?;
         let key = SigningKey::from_bytes(&self.config.ticket_seed).verifying_key();
         key.verify_strict(
@@ -763,11 +758,6 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         )
         .map_err(|_| ticket_refused())?;
         let ticket = decoded.ticket;
-        if let Some(origin) = expected_origin {
-            if ticket.worker_origin != origin {
-                return Err(ticket_refused());
-            }
-        }
         if !ticket.is_current(seconds(now_ms)) {
             return Err(ticket_refused());
         }
@@ -779,10 +769,20 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         if !self.store.insert_once(&once, until).await? {
             return Err(ticket_refused());
         }
-        self.store
+        let account = self
+            .store
             .by_id(&ticket.account_id)
             .await?
-            .ok_or_else(ticket_refused)
+            .ok_or_else(ticket_refused)?;
+        let expected = if domain == self.config.app.level1_session_domain {
+            session_origin(self.config.app, &account)
+        } else {
+            self.config.app.account_origin.to_owned()
+        };
+        if ticket.worker_origin != expected {
+            return Err(ticket_refused());
+        }
+        Ok(account)
     }
 
     async fn provision(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
@@ -791,7 +791,6 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let account = self
             .ticket_account(
                 self.config.app.level1_session_domain,
-                Some(self.config.app.account_origin),
                 text(body, "level1_session")?,
                 now_ms,
             )

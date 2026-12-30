@@ -3,6 +3,7 @@
 ## 0.2.0
 
 - Breaking: `AccountConfig::app` and `ProvisionRequest::app` name the app served (`WARD` or `PRANA`). Tickets, password checks, the vault claim and the Cloudflare names all come from it, and one app's sessions are refused by another's service. The Worker host requires the `APP_PROFILE` setting. `VAULT_APP` is gone.
+- A `level1_session` ends when the account's sign-in changes.
 
 ## 0.1.0
 
