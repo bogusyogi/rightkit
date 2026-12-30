@@ -31,3 +31,4 @@ workflow = ["dep:rightkit-workflow"]
 [dev-dependencies]
 # Path only, so publishing drops it: the tests run the workflow code against the storage crate's real migrations.
 rightkit-agent-engine-storage = { path = "../rightkit-agent-engine-storage", features = ["workflow"] }
+tempfile = { version = "3" }
