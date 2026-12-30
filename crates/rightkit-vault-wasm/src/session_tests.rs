@@ -266,7 +266,7 @@ fn a_local_copy_is_recovered_from_a_pasted_sheet_and_the_text_is_not_echoed() ->
     let code = core.new_recovery_code()?;
     let stored = core.persisted_json()?;
     let another = rightkit_vault_sync::recovery::generate_code()?;
-    let none = zeroize::Zeroizing::new("a sheet with no code".to_string());
+    let none = zeroize::Zeroizing::new("A recovery sheet with no code. ".repeat(5));
     assert_eq!(
         code_of(Core::recover(&stored, none, secret(OTHER))),
         Some(Code::RecoveryCodeMissing)
