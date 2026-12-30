@@ -1316,7 +1316,7 @@ pub(super) struct AnthropicOptions {
 /// about a hundred JSON trees, so they are built when a request to that client is, and dropped with
 /// it: no session keeps a copy, and a request to any other provider builds none.
 #[derive(Clone)]
-struct DeferredTools(Option<Arc<ToolRegistry>>);
+pub(crate) struct DeferredTools(pub(crate) Option<Arc<ToolRegistry>>);
 
 impl DeferredTools {
     /// Building the definitions cost about a fifth of a request's own work, so the last few are

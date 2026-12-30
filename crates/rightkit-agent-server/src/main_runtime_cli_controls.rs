@@ -670,18 +670,18 @@ pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
 /// One row of `provider list`.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProviderRow {
-    id: String,
-    kind: &'static str,
-    status: String,
-    signed_in: bool,
+pub(crate) struct ProviderRow {
+    pub(crate) id: String,
+    pub(crate) kind: &'static str,
+    pub(crate) status: String,
+    pub(crate) signed_in: bool,
     /// Where the credential comes from; never the credential.
-    credential: Option<String>,
+    pub(crate) credential: Option<String>,
     /// `false` when the provider is turned off.
-    enabled: bool,
+    pub(crate) enabled: bool,
 }
 
-async fn provider_rows() -> Vec<ProviderRow> {
+pub(crate) async fn provider_rows() -> Vec<ProviderRow> {
     use provider_setup::{screen_provider, vendor_facts};
     use rightkit_llm::agent_providers::host_credentials::{host, HostKeySource};
     use rightkit_terminal_ui::nav::ProviderKind;
@@ -836,7 +836,7 @@ fn cli_provider_switch(provider: &str, off: bool) -> i32 {
 }
 
 /// The models of one provider: a configured route's own, or the catalog's.
-async fn provider_model_ids(
+pub(crate) async fn provider_model_ids(
     config: &rightkit_agent_config::HostConfig,
     provider: &str,
 ) -> Result<Vec<String>, String> {

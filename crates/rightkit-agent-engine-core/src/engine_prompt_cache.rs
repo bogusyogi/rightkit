@@ -241,8 +241,6 @@ impl SessionEngine {
     }
 }
 
-pub(crate) use crate::prompt_cache_break::provider_visible_message_hash;
-
 fn provider_cache_eligible(route: &str) -> bool {
     let route = route.to_ascii_lowercase();
     ["claude", "anthropic", "gpt-", "openai", "deepseek"]

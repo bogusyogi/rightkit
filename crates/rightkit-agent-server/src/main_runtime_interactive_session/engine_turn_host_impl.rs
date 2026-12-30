@@ -1826,17 +1826,18 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
     }
 
     async fn model_rows(&self) -> Vec<(String, String, bool)> {
-        let config = super::load_current_merged_config();
+        let config = super::super::load_current_merged_config();
         let mut rows = Vec::new();
-        for provider in super::provider_rows().await {
+        for provider in super::super::provider_rows().await {
             if !provider.signed_in {
                 continue;
             }
-            let models = super::provider_model_ids(&config, &provider.id)
+            let models = super::super::provider_model_ids(&config, &provider.id)
                 .await
                 .unwrap_or_default();
             for model in models {
-                let on = provider.enabled && !super::model_is_off(&config, &provider.id, &model);
+                let on =
+                    provider.enabled && !super::super::model_is_off(&config, &provider.id, &model);
                 rows.push((provider.id.clone(), model, on));
             }
         }
@@ -1845,7 +1846,7 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
 
     async fn keep_default_model(&self, provider: &str, model: &str) -> Result<String, String> {
         let (value, path) =
-            super::set_config("model.default-model", &format!("{provider}/{model}"))?;
+            super::super::set_config("model.default-model", &format!("{provider}/{model}"))?;
         let used =
             crate::tui_host::TurnHost::select_model(self, &format!("{provider}::{model}")).await;
         let kept = format!(
@@ -1861,14 +1862,14 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
 
     async fn settings_rows(&self) -> Vec<(String, crate::tui_projects::PickAction)> {
         use crate::tui_projects::{setting_row, PickAction};
-        let config = super::load_current_merged_config();
+        let config = super::super::load_current_merged_config();
         let workspace = crate::tui_host::TurnHost::active_directory(self);
-        let from = |key: &str| super::setting_source(key, workspace.as_deref());
+        let from = |key: &str| super::super::setting_source(key, workspace.as_deref());
         let mut rows = Vec::new();
 
         // Only what is set up, turned off or the user's own: the rest is one row.
-        let providers = super::provider_rows().await;
-        let mine = |p: &&super::ProviderRow| p.signed_in || !p.enabled || p.kind == "route";
+        let providers = super::super::provider_rows().await;
+        let mine = |p: &&super::super::ProviderRow| p.signed_in || !p.enabled || p.kind == "route";
         for p in providers.iter().filter(mine) {
             let mut value = p.status.clone();
             if !p.enabled {
@@ -2013,7 +2014,7 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
                 "Type /usage or /cost in the chat. Totals over days are not built.".to_string(),
             ),
         ));
-        let file = super::user_config_file()
+        let file = super::super::user_config_file()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         rows.push((
@@ -2029,20 +2030,20 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
                 let value = match key {
                     // The list hands over the model's own name.
                     "model.small-model" | "model.plan-model" => {
-                        let (table, name) = super::split_key(key)?;
-                        super::write_user_config_key(
+                        let (table, name) = super::super::split_key(key)?;
+                        super::super::write_user_config_key(
                             table,
                             name,
                             Some(&toml::Value::String(value.to_string())),
                         )?
                     }
-                    _ => super::set_config(key, value)?.1,
+                    _ => super::super::set_config(key, value)?.1,
                 };
                 value
             }
             None => {
-                let (table, name) = super::split_key(key)?;
-                super::write_user_config_key(table, name, None)?
+                let (table, name) = super::super::split_key(key)?;
+                super::super::write_user_config_key(table, name, None)?
             }
         };
         match (key, value) {
@@ -2057,7 +2058,7 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
             _ => {}
         }
         let workspace = crate::tui_host::TurnHost::active_directory(self);
-        if super::setting_source(key, workspace.as_deref()) == "workspace" {
+        if super::super::setting_source(key, workspace.as_deref()) == "workspace" {
             return Ok(format!(
                 "Saved, but this folder's own config.toml sets `{key}` and wins here."
             ));
@@ -2069,20 +2070,20 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
     }
 
     async fn switch_model(&self, provider: &str, model: &str, off: bool) -> Result<(), String> {
-        super::set_model_hidden(provider, model, off)
+        super::super::set_model_hidden(provider, model, off)
     }
 
     fn log_tail(&self) -> String {
-        super::log_tail(12)
+        super::super::log_tail(12)
     }
 
     async fn add_server(&self, address: &str, model: &str) -> Result<String, String> {
-        let config = super::load_current_merged_config();
+        let config = super::super::load_current_merged_config();
         let name = std::iter::once("myserver".to_string())
             .chain((2..).map(|n| format!("myserver{n}")))
             .find(|name| !config.provider_routes.contains_key(name))
             .unwrap_or_default();
-        super::add_provider(&name, address, model, None, None)?;
+        super::super::add_provider(&name, address, model, None, None)?;
         let kept = self.keep_default_model(&name, model).await?;
         Ok(format!("Server `{name}` added. {kept}"))
     }

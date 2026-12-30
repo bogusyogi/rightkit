@@ -170,12 +170,15 @@ fn bare_default_model(config: &rightkit_agent_config::HostConfig, text: &str) ->
 }
 
 /// A dotted key as the table it lives in and its name there.
-fn split_key(key: &str) -> Result<(&str, &str), String> {
+pub(crate) fn split_key(key: &str) -> Result<(&str, &str), String> {
     key.rsplit_once('.')
         .ok_or_else(|| format!("write `{key}` as table.key, for example model.default-model"))
 }
 
-fn set_config(key: &str, text: &str) -> Result<(toml::Value, std::path::PathBuf), String> {
+pub(crate) fn set_config(
+    key: &str,
+    text: &str,
+) -> Result<(toml::Value, std::path::PathBuf), String> {
     let config = load_current_merged_config();
     let text = if key == "model.default-model" {
         bare_default_model(&config, text)
@@ -369,7 +372,7 @@ fn newest_log() -> Option<String> {
 }
 
 /// The last `lines` of the log, or how to get one.
-fn log_tail(lines: usize) -> String {
+pub(crate) fn log_tail(lines: usize) -> String {
     match newest_log() {
         Some(text) => {
             let all: Vec<&str> = text.lines().collect();
@@ -399,7 +402,7 @@ fn show_log_file() -> i32 {
 }
 
 /// Where the value of a `table.key` setting comes from.
-fn setting_source(key: &str, workspace: Option<&str>) -> &'static str {
+pub(crate) fn setting_source(key: &str, workspace: Option<&str>) -> &'static str {
     let has = |path: std::path::PathBuf| {
         let Some(table) = std::fs::read_to_string(path)
             .ok()
@@ -427,7 +430,7 @@ fn setting_source(key: &str, workspace: Option<&str>) -> &'static str {
 }
 
 /// `provider add`: one `[provider-routes.NAME]` table.
-fn add_provider(
+pub(crate) fn add_provider(
     name: &str,
     base_url: &str,
     model: &str,

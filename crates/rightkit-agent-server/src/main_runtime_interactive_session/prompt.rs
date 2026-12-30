@@ -389,7 +389,7 @@ pub(in super::super::super) async fn resolve_launch_route_state(
     } else if let Some(route) = super::super::load_model_selection() {
         route
     } else if launch.prompt.is_some()
-        || !super::load_current_merged_config()
+        || !super::super::load_current_merged_config()
             .model
             .default_model
             .trim()
@@ -1303,10 +1303,10 @@ pub(crate) async fn cli_models(provider_arg: Option<String>, json: bool) -> i32 
         });
     match models_for_provider(&provider).await {
         Ok(mut ids) => {
-            let config = super::load_current_merged_config();
+            let config = super::super::load_current_merged_config();
             ids.retain(|id| {
-                !super::provider_is_off(&config, &provider)
-                    && !super::model_is_off(&config, &provider, id)
+                !super::super::provider_is_off(&config, &provider)
+                    && !super::super::model_is_off(&config, &provider, id)
             });
             if json {
                 println!("{}", models_json(&provider, &ids));

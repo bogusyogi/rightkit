@@ -11,7 +11,7 @@ use std::path::Path;
 const LOADED_RUNS: usize = 8;
 
 #[derive(Default)]
-pub(super) struct Records {
+pub(crate) struct Records {
     runs: BTreeMap<String, RunChangeRecord>,
     /// Runs known by the name of their file only.
     named: BTreeSet<String>,

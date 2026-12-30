@@ -471,7 +471,7 @@ mod abac_load_tests {
 
 /// The tool servers the user set up, as a session's engine reaches them. Both engines of a session
 /// (the one that asks the model, and the one behind a wrapped CLI) are given this.
-async fn load_session_mcp(
+pub(crate) async fn load_session_mcp(
     workspace: &str,
     none: bool,
     safe_mode: bool,

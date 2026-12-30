@@ -377,7 +377,7 @@ pub(super) fn check_subagent_depth(state: &DaemonState, parent_id: &str) -> Resu
 /// with no list are unrestricted here.
 /// A role's `toolset` that names no profile would leave the sub-agent with no tool to work with,
 /// and its answer would look like any other: refuse the spawn and say which names exist.
-fn check_role_toolset(
+pub(crate) fn check_role_toolset(
     config: &rightkit_agent_config::HostConfig,
     role: &str,
 ) -> Result<(), String> {

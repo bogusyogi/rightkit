@@ -418,7 +418,7 @@ pub(crate) fn cli_provider_ids() -> &'static [&'static str] {
     PROVIDER_IDS
 }
 
-pub(super) fn parse_provider_key_provider(value: &str) -> Result<String, String> {
+pub(crate) fn parse_provider_key_provider(value: &str) -> Result<String, String> {
     if PROVIDER_IDS.contains(&value) {
         Ok(value.to_string())
     } else {
