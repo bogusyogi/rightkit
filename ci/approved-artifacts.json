@@ -1446,6 +1446,14 @@
       "sha256": "66f757d91f714eff7be859ea33712e07aa32fc8832025c2dc542f60f07ea9935",
       "reviewer": "Independent legion:oracle source reviews (claude-haiku-5-5) against 0.16.0: remote desktop, terminal, mesh and approvals at 31558393d4 PASS; everything else at 31558393d4 FAIL (search by meaning sent clipboard titles as names), PASS at bfd0e2e10a after the fix. Open, not blocking: RightKitDisplayOff never removes its observers, a clipboard row in a named section without clipID, four mesh-ffi and MeshClient waits.",
       "reviewRef": "agent-review:oracle-rks-0.17.0-bfd0e2e10a-PASS-2026-12-29"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.18.0",
+      "sha256": "52f665b9385ac992df7cc2ac4dd0dff2e7886b45b41df354e7979ba46da0ee2d",
+      "reviewer": "Independent legion:oracle source reviews (claude-haiku-5-5) against 0.17.0. Vault provider: FAIL at 3cd78e9c25 (extension writes against its own comment; ruled intended in Ward's plan P4.2) and at ea1feed984 and 837033df8b (undoing a failed set-up), then PASS at 837033df8b after the reviewer traced that forgetting the vault again clears the last case. Everything else at 3cd78e9c25: FAIL on the changelog only (two entries of 0.17.0 repeated, the job queue's token not named), settled at 837033df8b. Open, not blocking: a job may be delivered again when settling it fails after delivery; ledger write errors in ICloudSyncModel are not shown. Gate runs the tests on the Mac.",
+      "reviewRef": "agent-review:oracle-rks-0.18.0-837033df8b-PASS-2026-12-30"
     }
   ]
 }
