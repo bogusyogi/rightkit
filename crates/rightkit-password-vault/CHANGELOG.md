@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- `Vault::empty_trash` deletes everything in the trash for good, and leaves an item in conflict.
+
 ## 0.4.1
 
 - `worker_auth_transcript_in` and `worker_rotate_transcript_in`: the Worker proof under another app's domain.

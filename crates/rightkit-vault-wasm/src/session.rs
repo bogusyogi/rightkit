@@ -72,7 +72,7 @@ fn memory_bytes(opened: u64) -> usize {
     usize::try_from(opened).unwrap_or(usize::MAX)
 }
 
-fn to_json<T: Serialize>(value: &T) -> Result<String> {
+pub(crate) fn to_json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|_| CoreError::internal())
 }
 
@@ -84,7 +84,7 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
 }
 
-fn check_id(id: &str) -> Result<()> {
+pub(crate) fn check_id(id: &str) -> Result<()> {
     if valid_id(id) {
         Ok(())
     } else {
@@ -855,7 +855,7 @@ impl Core {
     }
 
     /// A vault error from a write. One that can come after a change poisons the core.
-    fn guard<T>(&mut self, result: core::result::Result<T, VaultError>) -> Result<T> {
+    pub(crate) fn guard<T>(&mut self, result: core::result::Result<T, VaultError>) -> Result<T> {
         match result {
             Ok(value) => Ok(value),
             Err(error) => {
@@ -955,10 +955,11 @@ impl Core {
         let now = seconds(now_seconds)?;
         self.ready()?;
         check_id(item_id)?;
-        let (code, valid_for_seconds) = totp::current(&self.vault, item_id, now)?;
+        let out = totp::current(&self.vault, item_id, now)?;
         to_json(&TotpWire {
-            code,
-            valid_for_seconds,
+            code: out.code,
+            valid_for_seconds: out.valid_for_seconds,
+            period: out.period,
         })
     }
 
@@ -982,6 +983,10 @@ impl Core {
 
     pub(crate) fn check_open(&self) -> Result<()> {
         self.ready()
+    }
+
+    pub(crate) fn vault(&self) -> &Vault {
+        &self.vault
     }
 
     pub(crate) fn vault_mut(&mut self) -> &mut Vault {

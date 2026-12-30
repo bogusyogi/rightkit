@@ -165,6 +165,8 @@ pub struct CollectionInfoWire {
 pub struct TotpWire {
     pub code: String,
     pub valid_for_seconds: u64,
+    /// How long each code lasts, in seconds.
+    pub period: u64,
 }
 
 /// The secret set of a draft. Values are zeroed when this is dropped, on every path including a refused draft.

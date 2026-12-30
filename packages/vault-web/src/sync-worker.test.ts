@@ -48,10 +48,14 @@ interface Probe {
   roster: unknown;
   /** The HTTP status of each request a pass makes, in order. `null` is no answer. */
   answers: (number | null)[];
+  /** What a pass reports as `sent`. */
+  sent: boolean;
+  /** The actions the core was given. */
+  readonly managed: unknown[];
 }
 
 function newProbe(): Probe {
-  return { opened: [], steps: [], passFails: undefined, roster: null, answers: [] };
+  return { opened: [], steps: [], passFails: undefined, roster: null, answers: [], sent: false, managed: [] };
 }
 
 function stepAnswer(state: string, recovery: object = {}): string {
@@ -64,8 +68,13 @@ function stepAnswer(state: string, recovery: object = {}): string {
   });
 }
 
-function fakeCore(): VaultCoreHandle {
+function fakeCore(probe: Probe): VaultCoreHandle {
   return {
+    trash: () => JSON.stringify({ retentionDays: 30, rows: [] }),
+    manage: (action) => {
+      probe.managed.push(JSON.parse(action));
+      return JSON.stringify({ items: [], folder: null, kept: 0, delta: null });
+    },
     list: () => "[]",
     get: () => "{}",
     reveal: () => "",
@@ -90,7 +99,7 @@ function bindings(probe: Probe): WasmBindings {
       create: () => {
         throw new Error("unused in this test");
       },
-      open: () => fakeCore(),
+      open: () => fakeCore(probe),
     },
     VaultSync: {
       open: (_core, metaJson, keysJson, pinJson, state, address): VaultSyncHandle => {
@@ -101,13 +110,13 @@ function bindings(probe: Probe): WasmBindings {
             probe.steps.push(nowMs);
             for (let i = 0; i < probe.answers.length; i++) fetch(true, "/v2/device/challenge", null, null);
             if (probe.passFails !== undefined) throw new Error(probe.passFails);
-            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster });
+            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster, sent: probe.sent });
           },
           free: () => undefined,
         };
       },
     },
-    vault_open_with_prf: () => fakeCore(),
+    vault_open_with_prf: () => fakeCore(probe),
   };
 }
 
@@ -285,4 +294,32 @@ test("sync refuses when no sync address is stored", async () => {
   await ok(h, "unlock", { password: PASSWORD });
   assert.equal(await refusedCode(h, "sync.pass", {}), "invalid");
   assert.equal(probe.steps.length, 0);
+});
+
+test("what is due in the trash is deleted once an unlock, and only after a sync that sent everything", async () => {
+  const backend = new Backend();
+  await joined(backend);
+  const probe = newProbe();
+  const h = harness(backend, probe);
+  await ok(h, "unlock", { password: PASSWORD });
+  await ok(h, "trash", {});
+  await ok(h, "sync.pass", {});
+  assert.deepEqual(probe.managed, [], "the server does not have everything yet");
+  probe.sent = true;
+  await ok(h, "sync.pass", {});
+  await ok(h, "sync.pass", {});
+  assert.deepEqual(probe.managed, [{ do: "purge_due" }]);
+});
+
+test("a vault without a server clears its trash when it is opened", async () => {
+  const backend = new Backend();
+  await joined(backend, false);
+  const probe = newProbe();
+  const h = harness(backend, probe);
+  await ok(h, "unlock", { password: PASSWORD });
+  await ok(h, "trash", {});
+  await ok(h, "trash", {});
+  assert.deepEqual(probe.managed, [{ do: "purge_due" }]);
+  await ok(h, "manage", { action: { do: "empty_trash" } });
+  assert.deepEqual(probe.managed.at(-1), { do: "empty_trash" });
 });

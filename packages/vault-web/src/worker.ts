@@ -6,7 +6,7 @@
 // browser). Nothing here imports the wasm module or opens a database by path.
 import { accountHttp, driveSignUp, recoverBindEmail, recoverBindSession, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInSession, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
-import { CoreError, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
+import { CoreError, type ManageAction, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
@@ -170,9 +170,27 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   /** Install an opened core as the session, or drop it if the index cannot be built. */
   /** What the last sync step of the open vault said. */
   let headerSent = false;
+  /** What is due in the trash is deleted once an unlock: after a sync that sent everything, so a restore made elsewhere is here. */
+  let purged = false;
+
+  async function manage(adapter: VaultCoreAdapter, action: ManageAction): Promise<ManageResult> {
+    const { delta: changes, ...result } = adapter.manage(action, nowSeconds());
+    if (changes !== undefined) {
+      await persist(changes);
+      rebuildIndex(adapter);
+    }
+    return result;
+  }
+
+  async function purgeDue(adapter: VaultCoreAdapter): Promise<void> {
+    if (purged || core !== adapter) return;
+    purged = true;
+    await manage(adapter, { do: "purge_due" });
+  }
 
   function adopt(adapter: VaultCoreAdapter, vaultId: string): void {
     headerSent = false;
+    purged = false;
     try {
       rebuildIndex(adapter);
     } catch (error) {
@@ -627,6 +645,25 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return { deleted: true };
     },
 
+    async trash() {
+      const adapter = requireCore();
+      // A vault without a server never syncs, so nothing else would clear its trash.
+      if ((await (await theStore()).readSync()).syncOrigin === undefined) await purgeDue(adapter);
+      return adapter.trash(nowSeconds());
+    },
+
+    async manage({ action }) {
+      return manage(requireCore(), action);
+    },
+
+    async templates() {
+      return wasm.templates();
+    },
+
+    async password_strength({ password, about }) {
+      return wasm.passwordStrength(password, about);
+    },
+
     async prepare_reveal({ id, field }) {
       return { value: requireCore().reveal(id, field) };
     },
@@ -648,6 +685,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
           if (reply?.status === 401 || reply?.status === 403) serverRefused = true;
           return reply;
         }, now));
+      if (report.sent) await purgeDue(requireCore());
       return { status: report.status, serverRefused, roster: report.roster };
     },
   };

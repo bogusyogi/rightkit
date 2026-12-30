@@ -28,6 +28,10 @@ struct BrowseQuery {
     text: String,
     kind: Option<ItemKind>,
     collection: Option<String>,
+    /// How many matches to pass over.
+    offset: usize,
+    /// Rows at most; `MAX_SEARCH_HITS` without one, and never more.
+    limit: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -62,7 +66,7 @@ struct Page {
     tabs: Vec<Tab>,
     folders: Vec<Folder>,
     rows: Vec<Row>,
-    /// Matches beyond the rows returned.
+    /// Matches after the last row returned.
     more: usize,
 }
 
@@ -81,7 +85,7 @@ fn matches_text(item: &ItemSummary, terms: &[&str]) -> bool {
 }
 
 impl Core {
-    /// `query_json` is `{text?, kind?, collection?}`. Returns `{total, tabs, folders, rows, more}` as JSON; no secret.
+    /// `query_json` is `{text?, kind?, collection?, offset?, limit?}`. Returns `{total, tabs, folders, rows, more}` as JSON; no secret.
     /// Tab counts are within the chosen folder and search; a type with no item has no tab.
     pub fn browse(&self, query_json: &str) -> Result<String> {
         self.check_open()?;
@@ -133,10 +137,15 @@ impl Core {
                 .then_with(|| a.title.cmp(&b.title))
                 .then_with(|| a.id.cmp(&b.id))
         });
-        let more = shown.len().saturating_sub(MAX_SEARCH_HITS);
-        shown.truncate(MAX_SEARCH_HITS);
+        let limit = query.limit.unwrap_or(MAX_SEARCH_HITS).min(MAX_SEARCH_HITS);
+        let more = shown
+            .len()
+            .saturating_sub(query.offset)
+            .saturating_sub(limit);
         let rows = shown
             .into_iter()
+            .skip(query.offset)
+            .take(limit)
             .map(|i| Row {
                 origin: i.origins.first().cloned(),
                 id: i.id,
@@ -213,6 +222,18 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(titles, ["Bank card", "Zed", "Acme"]);
         assert!(!all.to_string().contains("made-up-pw"));
+        for (offset, limit, title, more) in
+            [(0, 1, "Bank card", 2), (1, 1, "Zed", 1), (2, 9, "Acme", 0)]
+        {
+            let one = page(&core, json!({"offset": offset, "limit": limit}))?;
+            assert_eq!(*at(&one, "/rows/0/title"), title);
+            assert_eq!(*at(&one, "/more"), more);
+        }
+        let past = page(&core, json!({"offset": 3}))?;
+        assert_eq!(
+            (at(&past, "/rows"), at(&past, "/more")),
+            (&json!([]), &json!(0))
+        );
 
         let cards = page(&core, json!({"text": "acme", "kind": "card"}))?;
         assert_eq!(*at(&cards, "/rows"), json!([]));

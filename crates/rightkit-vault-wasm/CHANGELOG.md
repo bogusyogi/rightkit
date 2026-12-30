@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Breaking (`ABI_VERSION = 12`): `totp` also returns `period`.
+- `browse` takes `offset` and `limit`, so a vault of any size can be scrolled.
+- `trash` lists the trash and says how long it keeps an item. `manage` moves an item to the trash, restores it, empties the trash, deletes what is due, adds a folder and moves an item to another.
+- `templates`: the fields of every item kind. `password_strength`: the score Check-up uses.
+
 ## 0.7.0
 
 - Breaking (`ABI_VERSION = 11`): `RecoveryMachine.accountId` names the account the Cloudflare proof is for. A sync report has `sent` (the server has everything that is here) and `header_sent` (a new recovery code works).

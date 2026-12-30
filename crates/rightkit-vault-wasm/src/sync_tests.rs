@@ -487,3 +487,35 @@ fn a_pass_that_ends_well_is_not_yet_everything_sent() -> TestRes {
     assert_eq!(last.get("header_sent"), Some(&json!(true)));
     Ok(())
 }
+
+#[test]
+fn a_new_folder_a_move_and_the_trash_reach_the_server() -> TestRes {
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    b.pass(&mut sync, NOW)?;
+    let report = b.pass(&mut sync, NOW + 500.0)?;
+    assert_eq!(report.get("sent"), Some(&json!(true)), "{report}");
+
+    let made: Value = serde_json::from_str(
+        &b.core
+            .manage(r#"{"do":"add_folder","name":"Work"}"#, 1002.0)?,
+    )?;
+    let folder = field(&made, "folder")?;
+    let steps = [
+        json!({"do": "move", "id": b.item, "folder": folder}),
+        json!({"do": "trash", "id": b.item}),
+    ];
+    for (n, step) in (1_u32..).zip(&steps) {
+        let before = b.net.0.borrow().ops.len();
+        b.core.manage(&step.to_string(), 1002.0 + f64::from(n))?;
+        let report = b.pass(&mut sync, NOW + 1000.0 * f64::from(n))?;
+        assert_eq!(
+            report.pointer("/status/code"),
+            Some(&json!("ok")),
+            "{report}"
+        );
+        assert_eq!(report.get("sent"), Some(&json!(true)), "{report}");
+        assert!(b.net.0.borrow().ops.len() > before, "{step} was pushed");
+    }
+    Ok(())
+}

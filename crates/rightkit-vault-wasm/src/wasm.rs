@@ -37,6 +37,18 @@ fn thrown(error: CoreError) -> JsError {
     JsError::new(&error.to_string())
 }
 
+/// The field templates of every item kind.
+#[wasm_bindgen]
+pub fn templates() -> Result<String, JsError> {
+    crate::templates().map_err(thrown)
+}
+
+/// The strength of a typed password. `about` holds the item's title and user name.
+#[wasm_bindgen]
+pub fn password_strength(password: String, about: Vec<String>) -> Result<String, JsError> {
+    crate::password_strength(Zeroizing::new(password), &about).map_err(thrown)
+}
+
 #[wasm_bindgen]
 pub fn abi_version() -> u32 {
     crate::ABI_VERSION
@@ -161,6 +173,16 @@ impl VaultCore {
 
     pub fn remove(&mut self, item_id: &str, now_seconds: f64) -> Result<String, JsError> {
         self.inner.remove(item_id, now_seconds).map_err(thrown)
+    }
+
+    /// What is in the trash (`Core::trash`).
+    pub fn trash(&self, now_seconds: f64) -> Result<String, JsError> {
+        self.inner.trash(now_seconds).map_err(thrown)
+    }
+
+    /// One action on the trash or a folder (`Core::manage`).
+    pub fn manage(&mut self, action_json: &str, now_seconds: f64) -> Result<String, JsError> {
+        self.inner.manage(action_json, now_seconds).map_err(thrown)
     }
 
     pub fn collections(&self) -> Result<String, JsError> {

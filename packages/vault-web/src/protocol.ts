@@ -1,7 +1,7 @@
 // Typed messages between the UI thread and the crypto worker. This is the whole surface the UI has onto the vault:
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
 import type { AccountSession, ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
-import type { BrowsePage, BrowseQuery, ImportFileReport, RecoveryPasskeyOptions } from "./wasm.js";
+import type { BrowsePage, BrowseQuery, ImportFileReport, ItemTemplate, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
 
 /** Bounds enforced on both sides. Anything larger is refused before it is parsed. */
@@ -43,9 +43,17 @@ export interface CommandMap {
   delete_item: { params: { id: string }; result: { deleted: true } };
   /** One secret field, on a deliberate user action. The caller shows it briefly, copies it, drops it. */
   prepare_reveal: { params: { id: string; field: string }; result: { value: string } };
-  totp: { params: { id: string }; result: { code: string; validForSeconds: number } };
+  totp: { params: { id: string }; result: TotpCode };
   generate: { params: { options: PasswordOptions }; result: { value: string } };
   browse: { params: BrowseQuery; result: BrowsePage };
+  /** What is in the trash, most recently trashed first. */
+  trash: { params: Record<string, never>; result: Trash };
+  /** One action on the trash or a folder. `delete_item` stays the deletion for good. */
+  manage: { params: { action: ManageAction }; result: ManageResult };
+  /** The fields of every item kind, in the order an editor shows them. */
+  templates: { params: Record<string, never>; result: readonly ItemTemplate[] };
+  /** `about`: the item's title and user name, which a guesser tries first. */
+  password_strength: { params: { password: string; about: readonly string[] }; result: PasswordStrength };
   /** The unsaved recovery sheet of the sign-up under way. Needs the vault open. */
   recovery_sheet: { params: Record<string, never>; result: RecoverySheetData };
   /** Who is signed in at the account site, and has that account a vault? With one, go on with `sign_in_prove`. */

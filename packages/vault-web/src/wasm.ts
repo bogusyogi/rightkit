@@ -27,7 +27,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 11;
+export const WASM_ABI_VERSION = 12;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -64,6 +64,8 @@ export interface VaultCoreHandle {
   exportRevision(itemId: string, revisionId: string): Uint8Array;
   importFile?(source: string, bytes: Uint8Array, nowSeconds: number): string;
   browse?(queryJson: string): string;
+  trash?(nowSeconds: number): string;
+  manage?(actionJson: string, nowSeconds: number): string;
   openSyncAddress(sealed: string): string;
   changePasswordLocal?(currentPassword: string, newPassword: string): string;
   recoveryPasskeyBegin?(sealedAddress: string | undefined): string;
@@ -106,6 +108,8 @@ export interface WasmBindings {
   abi_version(): number;
   kdf_capacity_kib(): number;
   generate_password(optionsJson: string): string;
+  templates?(): string;
+  password_strength?(password: string, about: string[]): string;
   VaultCore: VaultCoreStatic;
   VaultSync: VaultSyncStatic;
   SignUpMachine?: SignUpMachineStatic;
@@ -181,7 +185,7 @@ export interface VaultCoreAdapter {
   get(itemId: string): ItemSummary;
   /** One secret field of one item. The only call that returns a secret value; the core refuses the names it uses itself. */
   reveal(itemId: string, field: string): string;
-  totp(itemId: string, nowSeconds: number): { code: string; validForSeconds: number };
+  totp(itemId: string, nowSeconds: number): TotpCode;
   save(draft: ItemDraft & { readonly keepSecrets?: readonly string[] }, nowSeconds: number): SaveResult;
   remove(itemId: string, nowSeconds: number): RemoveResult;
   collections(): { id: string; name: string; items: number }[];
@@ -191,6 +195,9 @@ export interface VaultCoreAdapter {
   recoverySheet(machine: SignUpMachineHandle): Promise<RecoverySheetData>;
   /** The vault screen's list. Counting and matching are the core's. */
   browse(query: BrowseQuery): BrowsePage;
+  trash(nowSeconds: number): Trash;
+  /** `delta` is absent when nothing changed. */
+  manage(action: ManageAction, nowSeconds: number): ManageResult & { delta?: PersistDelta };
   /** Import another manager's export. `delta` is written in one transaction. */
   importFile(source: string, bytes: Uint8Array, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
   /** This vault's sync for this browser: its device keys, roster pin and saved state. `origin` is `https://host`. */
@@ -220,10 +227,81 @@ export interface RecoveryPasskeyOptions {
   readonly prfSalt: string;
 }
 
+/** An item's current one-time code. `period`: how long each code lasts, in seconds. */
+export interface TotpCode {
+  readonly code: string;
+  readonly validForSeconds: number;
+  readonly period: number;
+}
+
+export interface TrashRow {
+  readonly id: string;
+  readonly kind: ItemKind;
+  readonly title: string;
+  readonly username: string | null;
+  readonly origin: string | null;
+  /** Unix seconds. */
+  readonly trashedAt: number;
+  /** Whole days until it is deleted for good, rounded up. */
+  readonly daysLeft: number;
+}
+
+export interface Trash {
+  /** How long an item stays before it is deleted for good. */
+  readonly retentionDays: number;
+  readonly rows: readonly TrashRow[];
+}
+
+export type ManageAction =
+  | { readonly do: "trash" | "restore"; readonly id: string }
+  | { readonly do: "empty_trash" | "purge_due" }
+  | { readonly do: "add_folder"; readonly name: string }
+  | { readonly do: "move"; readonly id: string; readonly folder: string };
+
+export interface ManageResult {
+  /** The items the action changed or deleted. */
+  readonly items: readonly string[];
+  /** The folder an `add_folder` made. */
+  readonly folder: string | null;
+  /** Items an `empty_trash` left, because two devices changed them at once. */
+  readonly kept: number;
+}
+
+export type TemplateFieldKind =
+  | "text" | "secret" | "multiline" | "date" | "month" | "url" | "email" | "phone" | "otp" | "number" | "country" | "reference";
+
+/** `secret`: the value goes in the draft's `secrets`, any other in `fields`, under `name`. `otp` is a one-time code seed. */
+export interface TemplateField {
+  readonly name: string;
+  readonly kind: TemplateFieldKind;
+  readonly secret: boolean;
+  readonly required: boolean;
+}
+
+export interface ItemTemplate {
+  readonly id: string;
+  readonly kind: ItemKind;
+  /** The template of an item of this kind that names none. */
+  readonly default: boolean;
+  readonly fields: readonly TemplateField[];
+}
+
+export interface PasswordStrength {
+  /** 0 to 4. */
+  readonly score: number;
+  /** Check-up would report it. */
+  readonly weak: boolean;
+  readonly reasons: readonly string[];
+}
+
 export interface BrowseQuery {
   readonly text?: string;
   readonly kind?: ItemKind;
   readonly collection?: string;
+  /** How many matches to pass over. */
+  readonly offset?: number;
+  /** Rows at most: 200 without one, and never more. */
+  readonly limit?: number;
 }
 
 export interface BrowseRow {
@@ -260,6 +338,8 @@ export interface VaultWasm {
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
   openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
+  templates(): Promise<readonly ItemTemplate[]>;
+  passwordStrength(password: string, about: readonly string[]): Promise<PasswordStrength>;
   startSignUp(clientId: string, redirectUri: string, workerHashesJson: string, checkpoint: string | undefined): Promise<SignUpMachineHandle>;
   signInMachine(): Promise<SignInMachineHandle>;
   signInStatic?(): Promise<SignInMachineStatic>;
@@ -391,7 +471,7 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
     list: () => guard(core, () => parse<ItemSummary[]>(core.list())),
     get: (id) => guard(core, () => parse<ItemSummary>(core.get(id))),
     reveal: (id, field) => guard(core, () => core.reveal(id, field)),
-    totp: (id, now) => guard(core, () => parse<{ code: string; validForSeconds: number }>(core.totp(id, now))),
+    totp: (id, now) => guard(core, () => parse<TotpCode>(core.totp(id, now))),
     save: (draft, now) => guard(core, () => {
       const raw = parse<{ item: ItemSummary }>(core.save(encodeForCore(draft), now));
       return { item: raw.item, delta: delta(raw) };
@@ -408,6 +488,16 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
       return parse<BrowsePage>(core.browse(JSON.stringify(query)));
+    }),
+    trash: (now) => guard(core, () => {
+      if (typeof core.trash !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
+      return parse<Trash>(core.trash(now));
+    }),
+    manage: (action, now) => guard(core, () => {
+      if (typeof core.manage !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
+      const raw = parse<ManageResult & { delta: unknown }>(core.manage(JSON.stringify(action), now));
+      const { items, folder, kept } = raw;
+      return { items, folder, kept, ...(raw.delta === null ? {} : { delta: delta(raw) }) };
     }),
     importFile: (source, bytes, now) => guard(core, () => {
       if (typeof core.importFile !== "function") {
@@ -530,6 +620,24 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
       const wasm = await bindings();
       try {
         return wasm.generate_password(JSON.stringify(options));
+      } catch (error) {
+        return coded(error);
+      }
+    },
+    async templates() {
+      const wasm = await bindings();
+      if (wasm.templates === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      try {
+        return parse<ItemTemplate[]>(wasm.templates());
+      } catch (error) {
+        return coded(error);
+      }
+    },
+    async passwordStrength(password, about) {
+      const wasm = await bindings();
+      if (wasm.password_strength === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      try {
+        return parse<PasswordStrength>(wasm.password_strength(password, [...about]));
       } catch (error) {
         return coded(error);
       }
