@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.8.0
+## 0.8.1
 
 - A forgotten master password is reset at the site and then taken into the vault already here: `vault.account.browser_begin {forgot: true}` (the window must be locked, the account must be this vault's), then `browser_finish` and `browser_open` as before. Nothing is replaced and no device is enrolled; an open extension stays open. The password goes only to the sync server the vault already has (`other_server`), and a lock, cancel, new sign-in or shutdown during `browser_open` refuses it (`locked_meanwhile`). `vault.account.reset_page {}` gives the page.
+
+## 0.8.0
+
 - `popup.unlock_in_app` asks the window for the master password; the pairing check takes the browser family and extension id from the native host.
 - **Breaking:** the pop-up has its own lock: `popup.unlock` answers a `session` that later requests carry. New `popup.keep_unlocked` and `popup.keep_unlocked.set`.
 - A locked or sleeping computer spares a surface kept unlocked; sign-out and a user switch spare none.
