@@ -23,7 +23,7 @@ use rightkit_models::suite::ModelSpec;
 pub const ULTRA_ATTRIBUTION: &str = "moondream/parakeet-ultra, CC-BY-4.0";
 
 /// Model id: install subdir and shared-store id (identical on each platform).
-pub const ULTRA_WINDOWS_ID: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261022";
+pub const ULTRA_WINDOWS_ID: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261230";
 pub const ULTRA_MACOS_ID: &str = "parakeet-tdt-ultra";
 
 /// Worker download routes: the live heardright-models worker serves fixed
@@ -34,12 +34,12 @@ pub const ULTRA_MACOS_ROUTE: &str = "/parakeet/macos/ultra.tar.gz";
 
 /// SHA-256 (64 hex) of the whole release archive.
 pub const ULTRA_WINDOWS_SHA256: &str =
-    "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e";
+    "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12";
 pub const ULTRA_MACOS_SHA256: &str =
     "23610964221771e5a608c76d87d57802aecdacb549e27127c4d03b8feac2d4ee";
 
 /// Archive size in bytes (also pinned in `spec()`'s archive source).
-pub const ULTRA_WINDOWS_ARCHIVE_BYTES: Option<u64> = Some(317_169_546);
+pub const ULTRA_WINDOWS_ARCHIVE_BYTES: Option<u64> = Some(317_169_600);
 pub const ULTRA_MACOS_ARCHIVE_BYTES: Option<u64> = Some(391_192_167);
 
 /// Files that must exist in a complete Windows Ultra directory. The archive
@@ -260,8 +260,8 @@ pub fn spec() -> ModelSpec {
     #[cfg(not(target_os = "macos"))]
     let (legacy_dirs, retired_legacy_paths, retired_store_ids) = (
         &[
-            "parakeet_tdt_ultra_static1500_fp16int4_20261022",
-            "asr/parakeet_tdt_ultra_static1500_fp16int4_20261022",
+            "parakeet_tdt_ultra_static1500_fp16int4_20261230",
+            "asr/parakeet_tdt_ultra_static1500_fp16int4_20261230",
         ][..],
         &[
             "asr/unified_static15_b128_sym_bits4_timestamp_hybrid",
@@ -273,6 +273,7 @@ pub fn spec() -> ModelSpec {
             "asr/parakeet_tdt_v3_static1500_qint8_20260722",
         ][..],
         &[
+            "parakeet_tdt_ultra_static1500_fp16int4_20261022",
             "parakeet_tdt_v3_static_b64",
             "parakeet_tdt_v3_b64_sym_bits4_protect",
             "unified_static15_b128_sym_bits4_timestamp_hybrid",

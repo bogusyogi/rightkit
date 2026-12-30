@@ -252,7 +252,7 @@ moondream/parakeet-ultra weights on the Parakeet TDT v3 graphs (CC-BY-4.0, based
 
 | | Windows | macOS |
 |---|---|---|
-| Store id | `parakeet_tdt_ultra_static1500_fp16int4_20261022` | `parakeet-tdt-ultra` |
+| Store id | `parakeet_tdt_ultra_static1500_fp16int4_20261230` | `parakeet-tdt-ultra` |
 | Route | `/parakeet/windows/ultra.tar.gz` | `/parakeet/macos/ultra.tar.gz` |
 | Pins | `PARAKEET_ULTRA_WINDOWS_PINS` (sealed 2026-10-22) | `PARAKEET_ULTRA_MACOS_PINS` (sealed 2026-10-22; archive `23610964...d4ee`, 391,192,167 bytes, installed 432,894,292 bytes) |
 | Files | `config.json`, `encoder-model.onnx`, `decoder_joint-model.onnx`, `mel_nemo.onnx`, `mel_nemo.onnx.data`, `vocab.txt`, `NOTICE.txt` | `pipeline.json`, `vocab.txt`, `NOTICE.txt` and the four `.mlmodelc` stage bundles (IR, `metadata.json`, `coremldata.bin`, weights, analytics): 23 files |
