@@ -385,12 +385,17 @@ fn has_token(field: &Field, token: &str) -> bool {
         .any(|t| t == token)
 }
 
-/// Whether the path, query or fragment of an address is one of [`NOT_A_SIGN_IN`].
+/// Whether the path, query or fragment of an address is one of [`NOT_A_SIGN_IN`]. A query value that is an address
+/// itself says where the person goes after the sign-in, and nothing about this page.
 fn is_other_business(address: &url::Url) -> bool {
+    let query: String = address
+        .query_pairs()
+        .filter(|(_, value)| !value.starts_with('/') && !value.contains("://"))
+        .map(|(name, value)| format!("{name}={value}&"))
+        .collect();
     let rest = squeezed(&format!(
-        "{}?{}#{}",
+        "{}?{query}#{}",
         address.path(),
-        address.query().unwrap_or_default(),
         address.fragment().unwrap_or_default()
     ));
     NOT_A_SIGN_IN.iter().any(|word| rest.contains(word))

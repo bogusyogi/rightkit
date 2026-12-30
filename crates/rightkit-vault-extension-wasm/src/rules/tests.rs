@@ -645,7 +645,18 @@ fn a_formless_user_name_is_held_to_the_address_of_the_page() {
         member(raw.clone(), "address", Some(address))
     };
     assert!(chosen(&at("/login")).is_ok());
-    for path in ["/signup", "/forgot"] {
+    // Where the person goes afterwards is not what this page is for.
+    for back in [
+        "https%3A%2F%2Fshop.example%2Fsearch%3Fq%3D1",
+        "%2Fcontact",
+        "/join",
+    ] {
+        assert!(
+            chosen(&at(&format!("/login?hl=en&continue={back}"))).is_ok(),
+            "{back}"
+        );
+    }
+    for path in ["/signup", "/forgot", "/login?mode=signup&continue=%2Fhome"] {
         not_offered(path, &at(path));
     }
     not_offered("no address", &member(raw.clone(), "address", None));
