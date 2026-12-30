@@ -1409,8 +1409,6 @@ mod retention_tests {
         }
     }
 
-
-
     /// Eviction follows arrival order, not the sort order of ids or timestamps.
     #[test]
     fn eviction_drops_the_first_recorded_span_not_the_smallest_id() {
