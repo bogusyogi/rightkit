@@ -15,6 +15,16 @@ at once when the receiver is connected. It sees ids, sizes and times. It never s
 | `GET /ping` | A probe |
 | `GET /health` | Which list admits computers: `circle`, `fixed`, `none` or `broken` |
 
+## What the mailbox can and cannot do
+
+Whoever runs or breaks into the mailbox **can** delay a message, drop it, refuse it or a sender, and see who sends to
+whom, when and how much. It can replay a message within seven days of when it was sent, which a receiver that keeps
+messages by sender and id takes once.
+
+It **cannot** read a message or forge one, move one to another sender, receiver, id or mailbox, or claim that it was
+delivered: a sender believes `delivered` only with the receiver's own signature over the message it sealed. None of
+this has had an outside cryptographic review.
+
 ## Who gets in
 
 A party proves its key by signing a fresh challenge that names the mailbox's host.
@@ -47,11 +57,22 @@ credential ends.
 
 ## Limits
 
-One sender (a computer, or all the sessions of one cloud key together): 60 new messages a minute, 200 messages or 4 MiB waiting, 5000 remembered. Everybody: 32 MiB waiting,
-256 connections, 32 of them signing in for at most 10 seconds, 32 KiB of text a message. At a limit the sender is told
-(`too_fast` with a wait, or `full`); nothing already accepted is dropped. The settings `RATE_PER_MINUTE`,
-`HELD_PER_SENDER`, `HELD_BYTES_PER_SENDER`, `RECORDS_PER_SENDER`, `HELD_BYTES` and `RETENTION_SECS` change them;
-retention can only be made shorter than 7 days.
+One sender (a computer, or all the sessions of one cloud key together): 60 new messages a minute, 200 messages or
+4 MiB waiting, 5000 remembered. Everybody: 32 MiB waiting. 256 connections, of which sessions leave 64 for computers
+and one cloud key holds 8; 32 may be signing in, for at most 10 seconds, and a newer one closes the oldest. 1200
+frames of any kind a minute from one party. A receiver is sent 1 MiB before it answers, at most 256 KiB of it from one
+sender. At a limit the sender is told (`too_fast`, or `full`); nothing already accepted is dropped. The settings
+`RATE_PER_MINUTE`, `HELD_PER_SENDER`, `HELD_BYTES_PER_SENDER`, `RECORDS_PER_SENDER`, `HELD_BYTES`, `MAX_SOCKETS`,
+`COMPUTER_PLACES`, `SOCKETS_PER_KEY`, `MAX_WAITING`, `FRAMES_PER_MINUTE` and `RETENTION_SECS` change them; retention
+can only be made shorter than 7 days.
+
+A message is taken only when its receiver can take it: its `sent_at` is not ahead of the mailbox's clock by more than
+5 minutes nor 7 days old, its delivery fits a frame with 8 KiB to spare, and a cloud credential is at most 4 KiB and
+written one way. A receiver that cannot take one now answers `later`: it is kept, its room is freed, and it is offered
+again after a pause that doubles up to an hour.
+
+Every signature and seal names the mailbox's host and the account (`CIRCLE_ACCOUNT`), so **every computer and session
+must use the same mailbox address**.
 
 A message is taken only for a computer of the circle, or for a session that has signed in and whose credential has
 not ended; any other address is refused at once (`unknown_receiver`).

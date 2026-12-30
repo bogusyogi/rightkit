@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use rightkit_chat_mailbox::client::{Client, Config, Outcome, Proxy};
-use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, Reason, State};
-use rightkit_circle_key::{new_id, Removals, Signed};
+use rightkit_chat_mailbox::client::{Client, Config, Connection, Outcome, Proxy, Trust};
+use rightkit_chat_mailbox::protocol::{
+    hello_bytes, Deployment, Envelope, FromClient, FromMailbox, Reason, State,
+};
+use rightkit_circle_key::{new_id, Removals, Sign, Signed};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::support::{circle, now, Cloud, Party, Worker, WAIT};
@@ -24,6 +26,28 @@ fn held(id: &str) -> FromMailbox {
         reason: None,
         proof: None,
     }
+}
+
+/// How many of `sockets` the mailbox has closed to make room.
+fn closed_as_busy(sockets: &mut [tungstenite::WebSocket<std::net::TcpStream>]) -> usize {
+    sockets
+        .iter_mut()
+        .filter_map(|socket| {
+            socket
+                .get_ref()
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            loop {
+                match socket.read() {
+                    Ok(tungstenite::Message::Close(frame)) => {
+                        return (frame.unwrap().reason.as_str() == "busy").then_some(())
+                    }
+                    Ok(_) => continue,
+                    Err(_) => return None,
+                }
+            }
+        })
+        .count()
 }
 
 fn removal(owner: &Party, ids: Vec<String>) -> Signed {
@@ -192,8 +216,9 @@ fn m2_one_cloud_key_holds_few_connections_and_computers_keep_their_places() {
 fn m2_connections_that_never_sign_in_do_not_keep_the_owner_out() {
     let owner = Party::device();
     let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
-    let _strangers: Vec<_> = (0..32).map(|_| worker.socket()).collect();
+    let mut strangers: Vec<_> = (0..32).map(|_| worker.socket()).collect();
     let _owner = worker.connect(&owner);
+    assert_eq!(closed_as_busy(&mut strangers), 1);
 }
 
 #[test]
@@ -343,4 +368,341 @@ fn q_a_receipt_reaches_the_newest_connection_of_a_sender() {
             ..
         }
     ));
+}
+
+#[test]
+fn the_sign_in_signature_covers_this_mailbox_and_this_challenge() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    for wrong in ["host", "nonce"] {
+        let mut socket = worker.socket();
+        let nonce = loop {
+            if let tungstenite::Message::Text(text) = socket.read().unwrap() {
+                match serde_json::from_str(&text).unwrap() {
+                    FromMailbox::Challenge { nonce } => break nonce,
+                    other => panic!("{other:?}"),
+                }
+            }
+        };
+        let (host, nonce) = match wrong {
+            "host" => ("other.example".to_string(), nonce),
+            _ => (worker.host.clone(), "0".repeat(32)),
+        };
+        let signed = hello_bytes(&host, &nonce, &owner.address);
+        let hello = FromClient::Hello {
+            who: owner.who(),
+            signature: hex::encode(owner.keys.sign(&signed)),
+        };
+        socket
+            .send(tungstenite::Message::text(
+                serde_json::to_string(&hello).unwrap(),
+            ))
+            .unwrap();
+        let answer = loop {
+            if let tungstenite::Message::Text(text) = socket.read().unwrap() {
+                break serde_json::from_str(&text).unwrap();
+            }
+        };
+        refused_with(answer, Reason::NotAdmitted);
+    }
+}
+
+#[test]
+fn a_connection_that_does_not_sign_in_is_closed_after_ten_seconds() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    let mut idle = worker.socket();
+    idle.get_ref()
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let opened = std::time::Instant::now();
+    loop {
+        match idle.read().expect("a close") {
+            tungstenite::Message::Close(frame) => {
+                assert_eq!(frame.unwrap().reason.as_str(), "sign-in timed out");
+                break;
+            }
+            _ => continue,
+        }
+    }
+    assert!(opened.elapsed() >= Duration::from_secs(9));
+}
+
+#[test]
+fn a_full_house_closes_the_oldest_that_has_not_signed_in() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[("MAX_SOCKETS", "3")]);
+    let mut strangers: Vec<_> = (0..3).map(|_| worker.socket()).collect();
+    let _computer = worker.connect(&owner);
+    assert_eq!(closed_as_busy(&mut strangers), 1);
+}
+
+#[test]
+fn a_frame_over_the_limit_ends_the_connection() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    let mut link = worker.connect(&owner);
+    let long = format!(
+        r#"{{"type":"status","id":"{}"}}{}"#,
+        new_id().unwrap(),
+        " ".repeat(128 * 1024)
+    );
+    link.socket.send(tungstenite::Message::text(long)).unwrap();
+    assert_eq!(link.end(), "invalid frame");
+}
+
+#[test]
+fn each_bound_on_what_waits_says_full() {
+    let (a, b) = (Party::device(), Party::device());
+    let list = circle(&[(&a, true), (&b, false)]);
+    for setting in [
+        ("HELD_BYTES_PER_SENDER", "9000"),
+        ("RECORDS_PER_SENDER", "2"),
+        ("HELD_BYTES", "9000"),
+    ] {
+        let worker = Worker::start(&list, &[setting]);
+        let mut sender = worker.connect(&a);
+        let mut last = None;
+        for _ in 0..4 {
+            let id = new_id().unwrap();
+            sender.send(&a.envelope(&worker, &b, &id, &"x".repeat(1000)));
+            last = Some(sender.read());
+        }
+        refused_with(last.unwrap(), Reason::Full);
+    }
+}
+
+#[test]
+fn a_removed_computer_cannot_sign_in() {
+    let (owner, gone) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&owner, true), (&gone, false)]), &[]);
+    let mut admin = worker.connect(&owner);
+    admin.say(&FromClient::Removals {
+        list: removal(&owner, vec![gone.address.clone()]),
+    });
+    let (_, answer) = worker.sign_in_as(&gone, &gone.keys);
+    refused_with(answer, Reason::Removed);
+}
+
+/// The mailbox of one test: it welcomes whoever signs in and then says `frames`.
+async fn says(frames: impl FnOnce(&Deployment) -> Vec<FromMailbox> + Send + 'static) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let url = format!("ws://{host}");
+    let frames = frames(&Deployment {
+        host,
+        account: String::new(),
+    });
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let say = |message: &FromMailbox| Message::text(serde_json::to_string(message).unwrap());
+        let challenge = FromMailbox::Challenge { nonce: "n".into() };
+        socket.send(say(&challenge)).await.unwrap();
+        socket.next().await;
+        let welcome = FromMailbox::Welcome {
+            address: "x".into(),
+        };
+        socket.send(say(&welcome)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        for frame in &frames {
+            socket.send(say(frame)).await.unwrap();
+        }
+        while socket.next().await.is_some() {}
+    });
+    url
+}
+
+/// What a computer trusting `trust` makes of one delivery: the text it stored, or why not.
+async fn takes(
+    computer: &Party,
+    trust: Trust,
+    after: Option<Trust>,
+    delivery: impl FnOnce(&Deployment) -> (Envelope, u64) + Send + 'static,
+) -> Result<Vec<u8>, String> {
+    let url = says(move |deployment| {
+        let (envelope, accepted_at) = delivery(deployment);
+        vec![FromMailbox::Deliver {
+            envelope: Box::new(envelope),
+            accepted_at,
+        }]
+    })
+    .await;
+    let mut running = crate::client::start_with(url, computer, trust, true, Proxy::None);
+    if let Some(after) = after {
+        running.client.set_trust(after);
+    }
+    tokio::select! {
+        received = running.received.recv() => Ok(received.unwrap().text),
+        why = running.refused.recv() => Err(why.unwrap()),
+        () = tokio::time::sleep(WAIT) => panic!("neither stored nor refused"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn h3_age_counts_from_when_the_mailbox_took_it() {
+    const DAY: u64 = 24 * 3600;
+    let (a, b) = (Party::device(), Party::device());
+    let sent = |ago: u64, taken_ago: u64| {
+        let (a, b) = (a.copy(), b.copy());
+        move |deployment: &Deployment| {
+            let mut envelope = a.envelope_in(deployment, &b, &new_id().unwrap(), "kept long");
+            envelope.sent_at = now() - ago;
+            (envelope.signed(&a.keys, deployment), now() - taken_ago)
+        }
+    };
+    let trust = || crate::client::trust(&[&a], &a);
+    // Sent long ago, taken within the skew of then or later, and kept by the mailbox within its seven days.
+    assert_eq!(
+        takes(&b, trust(), None, sent(10 * DAY, 6 * DAY)).await,
+        Ok(b"kept long".to_vec())
+    );
+    // Kept longer than the mailbox keeps anything, or passed off as taken just now.
+    for (ago, taken_ago) in [(9 * DAY, 9 * DAY), (10 * DAY, 0), (0, DAY)] {
+        assert_eq!(
+            takes(&b, trust(), None, sent(ago, taken_ago)).await,
+            Err("the time it was sent is not possible".to_string()),
+            "sent {ago} ago, taken {taken_ago} ago"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_names_another_address_is_refused() {
+    let owner = Party::device();
+    let cloud = Cloud::new(&owner, 3600);
+    let session = cloud.session(3600);
+    let from = session.copy();
+    let to = owner.copy();
+    let took = takes(&owner, crate::client::trust(&[], &owner), None, move |d| {
+        let mut envelope = from.envelope_in(d, &to, &new_id().unwrap(), "as someone else");
+        envelope.from = to.address.clone();
+        (envelope.signed(&from.keys, d), now())
+    })
+    .await;
+    assert_eq!(took, Err("the signature is wrong".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_removed_stays_removed_when_the_trust_is_replaced() {
+    let owner = Party::device();
+    let cloud = Cloud::new(&owner, 3600);
+    let session = cloud.session(3600);
+    let mut before = crate::client::trust(&[], &owner);
+    before.removed.insert(cloud.grant_id.clone(), now() + 3600);
+    let after = crate::client::trust(&[], &owner);
+    let (from, to) = (session.copy(), owner.copy());
+    let took = takes(&owner, before, Some(after), move |d| {
+        (from.envelope_in(d, &to, &new_id().unwrap(), "back?"), now())
+    })
+    .await;
+    assert_eq!(took, Err("the key was removed".to_string()));
+}
+
+/// A removal the app asks for while the mailbox cannot be reached counts here at once, and reaches it later.
+#[tokio::test(flavor = "multi_thread")]
+async fn m4_a_removal_counts_at_once_and_is_sent_until_confirmed() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    let cloud = Cloud::new(&owner, 3600);
+    let path = crate::net::Forwarder::to(&worker.host);
+    let url = format!("http://{}", path.address);
+    let mut computer = crate::client::start_with(
+        url,
+        &owner,
+        crate::client::trust(&[], &owner),
+        true,
+        Proxy::None,
+    );
+    let mut connection = computer.client.connection();
+    tokio::time::timeout(WAIT, connection.wait_for(|c| *c == Connection::Connected))
+        .await
+        .expect("connected")
+        .unwrap();
+    path.swallow(true);
+    computer
+        .client
+        .remove(removal(&owner, vec![cloud.grant_id.clone()]));
+    let kept = tokio::time::timeout(Duration::from_secs(2), computer.removed.recv())
+        .await
+        .expect("counted here at once")
+        .unwrap();
+    assert!(kept.contains_key(&cloud.grant_id));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    path.cut();
+    path.swallow(false);
+    path.mend();
+    let session = cloud.session(3600);
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let (_, answer) = worker.sign_in_as(&session, &session.keys);
+        if matches!(
+            answer,
+            FromMailbox::Refused {
+                reason: Reason::Removed,
+                ..
+            }
+        ) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the mailbox never got it"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The second question of the review: what arrives carries the key the sender was checked with, which is all it
+/// takes to answer a cloud session.
+#[tokio::test(flavor = "multi_thread")]
+async fn q_a_cloud_session_is_answered_with_the_key_that_arrived() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    let session = Cloud::new(&owner, 3600).session(3600);
+    let mut computer = crate::client::start(&worker, &owner, crate::client::trust(&[], &owner));
+    let mut cloud =
+        crate::client::start(&worker, &session, crate::client::trust(&[&owner], &owner));
+    let asked = cloud
+        .client
+        .seal(&crate::client::peer(&owner), b"may I")
+        .unwrap();
+    cloud.client.send(asked);
+    let received = computer.received().await;
+    assert!(received.cloud);
+    let answer = computer.client.seal(&received.sender, b"yes").unwrap();
+    let mut outcome = computer.client.send(answer);
+    assert_eq!(cloud.received().await.text, b"yes");
+    tokio::time::timeout(WAIT, outcome.wait_for(|o| *o == Outcome::Delivered))
+        .await
+        .expect("the session's own signature says delivered")
+        .unwrap();
+}
+
+#[test]
+fn h2_what_cannot_be_taken_now_comes_again_after_a_growing_pause() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&a, true), (&b, false)]), &[]);
+    let mut receiver = worker.connect(&b);
+    let mut sender = worker.connect(&a);
+    let id = new_id().unwrap();
+    sender.send(&a.envelope(&worker, &b, &id, "not yet"));
+    let mut waited = Vec::new();
+    receiver.delivered_envelope();
+    for _ in 0..3 {
+        receiver.say(&FromClient::Later {
+            from: a.address.clone(),
+            id: id.clone(),
+        });
+        let asked = std::time::Instant::now();
+        receiver
+            .socket
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        assert_eq!(receiver.delivered_envelope().id, id);
+        waited.push(asked.elapsed().as_millis());
+    }
+    assert!(waited[0] >= 500, "not at once: {waited:?}");
+    assert!(waited[2] > waited[0] + 1000, "the pause grows: {waited:?}");
 }
