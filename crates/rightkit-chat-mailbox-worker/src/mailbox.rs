@@ -368,12 +368,22 @@ impl Mailbox {
         let sql = self.state.storage().sql();
         let now_ms = Date::now().as_millis() as i64;
         let devices = host.devices(&sql, now_ms, wanted).await?;
-        let read = Listed::new(devices.as_deref().unwrap_or_default());
+        // Nothing of a list that cannot be vouched for.
+        let ever = devices
+            .as_ref()
+            .map(|_| host.ever_sign_keys())
+            .unwrap_or_default();
+        let read = Listed::new(devices.as_deref().unwrap_or_default(), ever.clone());
         if *self.listed.borrow() == read {
             return Ok(());
         }
-        let circle: Rc<dyn Circle> = Rc::new(Listed::new(devices.as_deref().unwrap_or_default()));
-        self.checker.borrow_mut().set_owners(circle.owners());
+        let circle: Rc<dyn Circle> =
+            Rc::new(Listed::new(devices.as_deref().unwrap_or_default(), ever));
+        {
+            let mut checker = self.checker.borrow_mut();
+            checker.set_owners(circle.owners());
+            checker.set_former(circle.former());
+        }
         *self.circle.borrow_mut() = circle;
         *self.listed.borrow_mut() = read;
         if devices.is_some() {

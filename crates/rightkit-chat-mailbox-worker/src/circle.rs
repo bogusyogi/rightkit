@@ -28,6 +28,11 @@ pub trait Circle {
     /// The Ed25519 keys of the computers that may remove keys and sign cloud grants.
     fn owners(&self) -> Vec<[u8; 32]>;
 
+    /// The keys whose removal lists count: those of every computer that was ever in the circle.
+    fn former(&self) -> Vec<[u8; 32]> {
+        self.owners()
+    }
+
     /// The key the computer at `address` signs with; `None` when it is not a computer of the circle.
     fn computer_key(&self, address: &str) -> Option<[u8; 32]>;
 
@@ -111,20 +116,26 @@ impl FixedList {
 /// The active devices of the owner's signed list, as last read. Every one is a computer and an owner; a device's
 /// id in the list is its address here.
 #[derive(Default, PartialEq, Eq)]
-pub struct Listed(Vec<(String, [u8; 32])>);
+pub struct Listed(Vec<(String, [u8; 32])>, Vec<[u8; 32]>);
 
 impl Listed {
-    pub fn new(devices: &[Device]) -> Listed {
+    /// `ever` are the signing keys of every device that was on the list.
+    pub fn new(devices: &[Device], ever: Vec<[u8; 32]>) -> Listed {
         Listed(
             devices
                 .iter()
                 .map(|d| (d.id.to_string(), d.sign_key))
                 .collect(),
+            ever,
         )
     }
 }
 
 impl Circle for Listed {
+    fn former(&self) -> Vec<[u8; 32]> {
+        self.1.clone()
+    }
+
     fn owners(&self) -> Vec<[u8; 32]> {
         self.0.iter().map(|(_, key)| *key).collect()
     }

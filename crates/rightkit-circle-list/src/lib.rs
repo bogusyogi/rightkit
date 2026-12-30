@@ -211,6 +211,23 @@ impl Circle {
         )
     }
 
+    /// The signing keys of every device that was ever on the list, those removed since included. For what only takes
+    /// access away, which stays good after its signer has left. Empty before a list has been read.
+    pub fn ever_sign_keys(&self) -> Vec<[u8; 32]> {
+        let Some(list) = &self.list else {
+            return Vec::new();
+        };
+        let roster = &list.roster;
+        roster
+            .entries()
+            .iter()
+            .filter(|e| !roster.is_recovery(&e.device) && !roster.is_sign_in(&e.device))
+            .map(|e| e.sign_key)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     /// Checks that `statement` is `device`'s, signed with `key` and naming an endpoint.
     fn check(
         &self,

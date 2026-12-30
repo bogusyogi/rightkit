@@ -341,3 +341,111 @@ fn a_removed_device_is_not_let_in_as_a_phone_by_a_grant_even_after_a_restart() {
         "after a restart"
     );
 }
+
+/// Nothing that closes `socket` arrives within `wait`, and what does arrive is returned.
+fn still_open(socket: &mut WebSocket<TcpStream>, wait: Duration) -> Vec<Message> {
+    let end = std::time::Instant::now() + wait;
+    let mut got = Vec::new();
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    while std::time::Instant::now() < end {
+        match socket.read() {
+            Ok(Message::Close(frame)) => panic!("the session was closed: {frame:?}"),
+            Ok(Message::Ping(_) | Message::Pong(_)) => {}
+            Ok(other) => got.push(other),
+            Err(tungstenite::Error::Io(_)) => {}
+            Err(other) => panic!("the session ended: {other}"),
+        }
+    }
+    got
+}
+
+fn envelopes(got: &[Message]) -> usize {
+    got.iter()
+        .filter(|m| matches!(m, Message::Binary(_)))
+        .count()
+}
+
+#[test]
+fn a_removed_phone_ends_nobody_elses_session_and_is_served_no_more() {
+    let owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    let mut host = server.room(&computer).expect("the computer joins");
+    let mut guest = server.join(&computer, &phone).expect("the phone joins");
+    guest.send(Message::binary(vec![1])).unwrap();
+    assert_eq!(envelopes(&still_open(&mut host, Duration::from_secs(2))), 1);
+
+    let body = json!([{ "id": phone.id(), "at": now() + 1, "until": null,
+        "allowed": false, "turn": false }])
+    .to_string();
+    let headers = computer.headers(&server.host, "POST", "/access", body.as_bytes());
+    assert_eq!(server.send("/access", &headers, &body).0, 200);
+    // The phone never reads what it is told, and goes on sending.
+    for n in 2..5 {
+        guest.send(Message::binary(vec![n])).unwrap();
+    }
+    assert_eq!(envelopes(&still_open(&mut host, Duration::from_secs(3))), 0);
+}
+
+#[test]
+fn no_list_read_yet_ends_no_session_and_revokes_nothing() {
+    let owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    let mut host = server.room(&computer).expect("the computer joins");
+    let mut guest = server.join(&computer, &phone).expect("the phone joins");
+    assert_eq!(server.turn(&computer, &phone).0, 200);
+    server.provider(WAIT).expect("an issue");
+
+    // The objects forget what they read, and the list cannot be read again.
+    server.order("break", "Broken");
+    server.order("sleep Ledger ledger", "Asleep");
+    let got = still_open(&mut host, Duration::from_secs(75));
+    assert!(!got.contains(&Message::text("not_granted")), "{got:?}");
+    guest.send(Message::binary(vec![1])).unwrap();
+    assert_eq!(envelopes(&still_open(&mut host, Duration::from_secs(2))), 1);
+    assert_eq!(server.provider(Duration::from_secs(1)), None, "revoked");
+}
+
+#[test]
+fn a_removal_seen_before_a_restart_still_ends_that_phones_session() {
+    let mut owner = owner();
+    let (computer, removed) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.first, &computer, 1).0, 200);
+    assert_eq!(server.bind(&owner.second, &removed, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &removed), 200);
+    let mut host = server.room(&computer).expect("the computer joins");
+    let mut guest = server.join(&computer, &removed).expect("the phone joins");
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    sleep(Duration::from_secs(21)); // past the age at which the list is read again
+    assert_eq!(server.grant(&computer), 200); // the ledger reads the removal
+    server.order("break", "Broken");
+    server.order("sleep Ledger ledger", "Asleep");
+    closed(&mut guest);
+    still_open(&mut host, Duration::from_secs(2));
+}
+
+/// Signalling needs no signer beside a grant: it is kept under the computer that signed it, and that computer
+/// is asked after every time.
+#[test]
+fn a_grant_of_a_removed_computer_lets_no_phone_in() {
+    let mut owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    sleep(Duration::from_secs(21)); // past the age at which the list is read again
+    assert_eq!(server.join(&computer, &phone).err(), Some(403));
+}

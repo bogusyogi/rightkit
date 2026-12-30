@@ -209,3 +209,18 @@ fn the_recovery_code_and_sign_in_entries_are_not_among_the_devices() {
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].id, *roster.root());
 }
+
+#[test]
+fn a_removed_device_is_still_named_among_those_that_were_ever_on_the_list() {
+    let mut owner = owner();
+    let second = owner.second.sign_public();
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    let mut list = circle(&owner);
+    list.update(&owner.list, 0).unwrap();
+    assert!(list.ever_sign_keys().contains(&second));
+    assert!(list
+        .devices(0)
+        .unwrap()
+        .iter()
+        .all(|d| d.sign_key != second));
+}

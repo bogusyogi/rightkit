@@ -9,8 +9,9 @@ use rightkit_circle_list::host::{Host, Setup, MAX_STATEMENT_BYTES};
 use rightkit_circle_list::EndpointStatement;
 use serde::{Deserialize, Serialize};
 use worker::{
-    durable_object, Date, DurableObject, Env, Error, Method, Request, Response, ResponseBuilder,
-    Result, SqlStorageValue, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
+    console_log, durable_object, Date, DurableObject, Env, Error, Method, Request, Response,
+    ResponseBuilder, Result, SqlStorageValue, State, WebSocket, WebSocketIncomingMessage,
+    WebSocketPair,
 };
 
 use crate::access::{self, Change};
@@ -21,6 +22,8 @@ const MAX_SOCKETS: usize = 256;
 const MAX_WAITING: usize = 32;
 const SIGN_IN_MS: i64 = 10_000;
 const CHECK_MS: i64 = 60_000;
+/// How long a sender's admission is taken as still true before a datagram of theirs asks again.
+const ADMITTED_MS: i64 = 5_000;
 const SAVE_BYTES: i64 = 16 * 1024 * 1024;
 const OPEN: u16 = 1;
 const CLOSE_POLICY: u16 = 1008;
@@ -39,6 +42,7 @@ struct Seat {
 struct Entry {
     until: Option<i64>,
     allowed: i64,
+    signer: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +63,8 @@ struct Live {
     /// The devices each device sent to, told when it leaves.
     sent_to: HashMap<String, HashSet<String>>,
     buckets: HashMap<String, Bucket>,
+    /// When each sender was last found admitted.
+    admitted: HashMap<String, i64>,
     month: String,
     used: i64,
     unsaved: i64,
@@ -165,11 +171,19 @@ impl DurableObject for Relay {
 
     async fn alarm(&self) -> Result<Response> {
         let now = now();
-        self.save()?;
+        // The next check before anything that can fail.
+        if !self.state.get_websockets().is_empty() {
+            self.wake(CHECK_MS).await?;
+        }
+        if let Err(error) = self.save() {
+            console_log!("relay: the count was not saved: {error}");
+        }
         let mut next = None;
         for socket in self.state.get_websockets() {
-            if self.close_if_refused(&socket, now).await? {
-                continue;
+            match self.close_if_refused(&socket, now).await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => console_log!("relay: a connection was not checked: {error}"),
             }
             let signed_in = seat(&socket).is_some_and(|seat| seat.id.is_some());
             let wait = if signed_in { CHECK_MS } else { SIGN_IN_MS };
@@ -197,6 +211,10 @@ impl DurableObject for Relay {
                 return Ok(());
             }
         };
+        // A connection the server has closed may go on sending: nothing is done for it.
+        if !is_open(&socket) {
+            return Ok(());
+        }
         let Some(seat) = seat(&socket) else {
             close(&socket, "invalid frame");
             return Ok(());
@@ -206,7 +224,9 @@ impl DurableObject for Relay {
         };
         match bytes[0] {
             wire::CLIENT_DATAGRAM | wire::CLIENT_DATAGRAM_BATCH => {
-                self.forward(&socket, id, bytes)?
+                if self.still_admitted(&socket, id).await? {
+                    self.forward(&socket, id, bytes)?
+                }
             }
             wire::PING if bytes.len() == 9 => {
                 push(&socket, &wire::frame(wire::PONG, &bytes[1..]));
@@ -235,7 +255,14 @@ impl Relay {
 
     /// Opens the storage, and finds the connections again after the object slept.
     fn restore(&self) -> Result<()> {
-        self.run("CREATE TABLE IF NOT EXISTS access (id TEXT PRIMARY KEY, at INTEGER NOT NULL, until INTEGER, allowed INTEGER NOT NULL)", vec![])?;
+        self.run("CREATE TABLE IF NOT EXISTS access (id TEXT PRIMARY KEY, at INTEGER NOT NULL, until INTEGER, allowed INTEGER NOT NULL, signer TEXT)", vec![])?;
+        // A table made before grants kept their signer.
+        if self
+            .run("SELECT signer FROM access LIMIT 0", vec![])
+            .is_err()
+        {
+            self.run("ALTER TABLE access ADD COLUMN signer TEXT", vec![])?;
+        }
         self.run(
             "CREATE TABLE IF NOT EXISTS usage (month TEXT PRIMARY KEY, bytes INTEGER NOT NULL)",
             vec![],
@@ -246,6 +273,7 @@ impl Relay {
             .state
             .get_websockets()
             .into_iter()
+            .filter(is_open)
             .filter_map(|socket| seat(&socket).map(|seat| (seat, socket)))
             .collect();
         seated.sort_by_key(|(seat, _)| seat.since);
@@ -303,13 +331,36 @@ impl Relay {
         }
         let rows: Vec<Entry> = self
             .run(
-                "SELECT until, allowed FROM access WHERE id = ?",
+                "SELECT until, allowed, signer FROM access WHERE id = ?",
                 vec![id.into()],
             )?
             .to_array()?;
-        Ok(rows
+        let Some(row) = rows
             .first()
-            .is_some_and(|row| row.allowed == 1 && row.until.is_none_or(|until| until > now)))
+            .filter(|row| row.allowed == 1 && row.until.is_none_or(|until| until > now))
+        else {
+            return Ok(false);
+        };
+        // With a circle a grant counts only while the device that signed it is admitted.
+        match (&self.circle, &row.signer) {
+            (None, _) => Ok(true),
+            (Some(_), Some(signer)) => self.owner(signer, now).await,
+            (Some(_), None) => Ok(false),
+        }
+    }
+
+    /// Is this sender still admitted? Asked again every few seconds; a refused one is closed.
+    async fn still_admitted(&self, socket: &WebSocket, id: &str) -> Result<bool> {
+        let now = now();
+        let checked = self.live.borrow().admitted.get(id).copied();
+        if checked.is_some_and(|at| now - at < ADMITTED_MS) {
+            return Ok(true);
+        }
+        if self.close_if_refused(socket, now).await? {
+            return Ok(false);
+        }
+        self.live.borrow_mut().admitted.insert(id.to_owned(), now);
+        Ok(true)
     }
 
     async fn wake(&self, after: i64) -> Result<()> {
@@ -352,7 +403,8 @@ impl Relay {
         };
         self.state
             .storage()
-            .transaction_sync(|| changes.iter().try_for_each(|one| self.apply(one)))?;
+            .transaction_sync(|| changes.iter().try_for_each(|one| self.apply(one, &key)))?;
+        self.live.borrow_mut().admitted.clear();
         let closed = self.close_refused(now).await?;
         Response::from_json(&Applied {
             applied: changes.len(),
@@ -398,16 +450,18 @@ impl Relay {
 
     /// The latest change to a device wins, and a refusal wins a tie, so an old one changes nothing.
     /// No entry is ever deleted: without it, an older grant would count as new.
-    fn apply(&self, one: &Change) -> Result<()> {
+    fn apply(&self, one: &Change, signer: &str) -> Result<()> {
+        // A grant as new as the one held takes over its signer, so another owner can vouch for it again.
         self.run(
-            "INSERT INTO access (id, at, until, allowed) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET at = ?2, until = ?3, allowed = ?4
-             WHERE ?2 > at OR (?2 = at AND ?4 < allowed)",
+            "INSERT INTO access (id, at, until, allowed, signer) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET at = ?2, until = ?3, allowed = ?4, signer = ?5
+             WHERE ?2 > at OR (?2 = at AND ?4 <= allowed)",
             vec![
                 one.id.as_str().into(),
                 one.at.into(),
                 one.until.into(),
                 i64::from(one.allowed).into(),
+                signer.into(),
             ],
         )?;
         Ok(())
@@ -416,6 +470,15 @@ impl Relay {
     async fn close_if_refused(&self, socket: &WebSocket, now: i64) -> Result<bool> {
         let reason = match seat(socket) {
             Some(Seat { id: Some(id), .. }) if self.allows(&id, now).await? => return Ok(false),
+            // No list has been read yet: nothing is known against a device no removal has named.
+            Some(Seat { id: Some(id), .. })
+                if self
+                    .circle
+                    .as_ref()
+                    .is_some_and(|circle| !circle.has_list() && !circle.removed(&id)) =>
+            {
+                return Ok(false)
+            }
             Some(Seat {
                 id: None, since, ..
             }) if now - since < SIGN_IN_MS => return Ok(false),
@@ -552,6 +615,7 @@ impl Relay {
         }
         live.active.remove(&id);
         live.buckets.remove(&id);
+        live.admitted.remove(&id);
         let peers = live.sent_to.remove(&id).unwrap_or_default();
         let there: Vec<WebSocket> = peers
             .iter()
