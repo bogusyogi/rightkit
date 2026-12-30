@@ -552,11 +552,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     },
 
     async recover_local() {
-      if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
-      const account = recovery.instance.accountId();
+      const proven = recovery?.instance.accountId();
       const held = await (await theStore()).held();
       if (held === undefined) return { held: null };
-      return { held: { otherAccount: held.vaultId !== account, synced: held.synced, unsent: held.unsent } };
+      return { held: { otherAccount: proven === undefined ? null : held.vaultId !== proven, synced: held.synced, unsent: held.unsent } };
     },
 
     async recovery_code_active() {

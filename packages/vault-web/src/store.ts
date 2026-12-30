@@ -158,7 +158,9 @@ export class CiphertextStore {
       const generation = await this.generationNow();
       const current = held === this.seen?.vaultId && generation === this.seen?.generation;
       const other = this.seen !== undefined && held !== this.seen.vaultId;
-      if (delta.meta ? held !== undefined && !current : other) throw staleError();
+      // A vault this store read and that is gone was removed in another tab: writing it again would bring it back.
+      const removed = this.seen !== undefined && held === undefined;
+      if (removed || (delta.meta ? held !== undefined && !current : other)) throw staleError();
 
       // The queue as it will be once this write lands. A revision still in it keeps its row.
       const leaving = new Set(delta.dequeue);
@@ -330,7 +332,10 @@ export class CiphertextStore {
 
   /** Remove every record, in one write. For sign-out on a shared computer. */
   wipe(): Promise<void> {
-    return this.alone(() => this.clearNow());
+    return this.alone(async () => {
+      await this.clearNow();
+      this.seen = undefined;
+    });
   }
 
   /** Stored collections, read and checked. Used by the vault's own readers and by tests. */

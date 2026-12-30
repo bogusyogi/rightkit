@@ -65,11 +65,11 @@ export interface CommandMap {
   /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
   recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
   /**
-   * After the Cloudflare proof: what a recovery would replace in this browser. `held` is null when there is no vault here.
-   * `otherAccount`: it belongs to someone else. `synced`: false means it exists nowhere but here. `unsent`: changes made
+   * What a recovery, or `forget_vault`, would take from this browser. `held` is null when there is no vault here.
+   * `otherAccount`: it is not the vault of the Cloudflare proof; null before one. `synced`: false means it exists nowhere but here. `unsent`: changes made
    * here may not have been sent. Say it to the person and pass `replace` only on their yes.
    */
-  recover_local: { params: Record<string, never>; result: { held: { otherAccount: boolean; synced: boolean; unsent: boolean } | null } };
+  recover_local: { params: Record<string, never>; result: { held: { otherAccount: boolean | null; synced: boolean; unsent: boolean } | null } };
   /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
   change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true; passwordChanged: boolean; syncOwed: boolean } };
   /** The new recovery code of a password reset, until `recovery_code_saved`: it survives a reload. */
@@ -94,7 +94,10 @@ export interface CommandMap {
   recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string; stored: boolean; codeActive: boolean } };
   /** Has the server the vault's header as it is here, so that the newest recovery code works? Asked with the vault open. */
   recovery_code_active: { params: Record<string, never>; result: { active: boolean } };
-  /** Remove this browser's vault, on the person's yes: `recover_local` or the status says what is lost. The vault must be locked. */
+  /**
+   * Remove this browser's vault, on the person's yes; `recover_local` says what is lost. The vault must be locked. Another
+   * open tab cannot write it back. The passkey record of the enrolment database is erased by the page, as for a revocation.
+   */
   forget_vault: { params: Record<string, never>; result: { forgotten: true } };
   /** With the vault open: create options for a recovery passkey. Refused for a vault that does not sync. */
   recovery_passkey_begin: { params: Record<string, never>; result: RecoveryPasskeyOptions };

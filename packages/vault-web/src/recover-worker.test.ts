@@ -124,3 +124,17 @@ test("a change counts as unsent until a sync that sent everything", async () => 
   await store.apply(delta("T0xF"));
   assert.equal(await unsent(), true);
 });
+
+test("a vault removed in one tab is not written back by another", async () => {
+  const backend = new MemoryBackend();
+  const [here, there] = [new CiphertextStore(backend), new CiphertextStore(backend)];
+  const delta = (file: string) => ({ meta: meta("vault_1", file), putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] });
+  await here.apply(delta("T0xE"));
+  await there.readVault();
+  await here.wipe();
+  await assert.rejects(there.apply(delta("TkVX")), { code: "stale" });
+  assert.equal(await here.held(), undefined);
+  // The tab that removed it may start a new one.
+  await here.apply(delta("TkVX"));
+  assert.equal((await here.held())?.vaultId, "vault_1");
+});
