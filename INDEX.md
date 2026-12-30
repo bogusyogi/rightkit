@@ -402,7 +402,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | ok | right-issues | issues-tracker | Writes issues.html at a repository root from its GitHub issues: grouped by feature, status chips from labels, offline, light and dark. |
 | `@rightkit/legal` | npm | 0.6.7 | 0.6.7 | ok | legal-snapshot, generate-npm-license-appendix, rightkit-legal | legal-assent | Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps. |
 | `@rightkit/legal-ui` | npm | 0.5.0 | 0.5.0 | ok |  | legal-ui | The one first-run / re-acceptance legal gate screen for Right Suite desktop apps. |
-| `@rightkit/library-ui` | npm | 0.4.1 | 0.4.1 | ok |  | library-ui | The logic of a library list and reader over a host-supplied LibrarySource (no IPC, no screens); the logic of a download queue on ./queue. |
+| `@rightkit/library-ui` | npm | 0.4.2 | 0.4.1 | not yet published |  | library-ui | The logic of a library list and reader over a host-supplied LibrarySource (no IPC, no screens); the logic of a download queue on ./queue. |
 | `@rightkit/license` | npm | 0.3.9 | 0.3.9 | ok |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
 | `@rightkit/lint` | npm | 0.2.5 | 0.2.4 | not yet published | rightkit-lint | lint-rules | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
 | `@rightkit/logs` | npm | 0.1.11 | 0.1.11 | ok |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |

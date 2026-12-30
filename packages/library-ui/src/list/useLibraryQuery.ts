@@ -3,6 +3,8 @@ import type { LibraryQuery, LibraryRow, LibrarySource } from "../contract.js";
 
 export const LIBRARY_PAGE_SIZE = 50;
 
+const NO_ROWS: LibraryRow[] = [];
+
 /** A query without its page window. */
 export type LibraryFilter = Omit<LibraryQuery, "offset" | "limit">;
 
@@ -32,6 +34,9 @@ export async function collectAllRows(source: LibrarySource, filter: LibraryFilte
  * generation guard, and every refresh trigger (debounced filter changes and
  * the source's change subscription).
  *
+ * `filter.variant` is a tab, so its rows are another list: until they are read, `loaded` is false and
+ * no rows of the previous tab are returned. A changed search or date keeps the rows until the new ones come.
+ *
  * What the list displays from the loaded set (group scoping, day grouping) is
  * derived downstream, and mutations stay with the screen.
  */
@@ -57,10 +62,12 @@ export function useLibraryQuery({
   const [hasMore, setHasMore] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const { variant } = filter;
+  const [rowsVariant, setRowsVariant] = useState(variant);
   const queryGeneration = useRef(0);
   // How many rows of the current query are on screen: a refresh reads that many again, so rows
   // selected further down stay in the list.
-  const shown = useRef({ fetchPage: null as unknown, count: 0 });
+  const shown = useRef({ fetchPage: null as unknown, count: 0, variant });
 
   const fetchPage = useCallback(
     (offset: number) => source.query({ ...filter, offset, limit: LIBRARY_PAGE_SIZE }),
@@ -83,26 +90,34 @@ export function useLibraryQuery({
         all = mergeRows(all, page.rows);
       }
 
-      shown.current = { fetchPage, count: all.length };
+      shown.current = { fetchPage, count: all.length, variant };
       setRows(all);
+      setRowsVariant(variant);
       setTotal(page.total);
       setHasMore(!exhaustive && page.hasMore);
     } catch (e) {
       if (generation !== queryGeneration.current) return;
+      if (shown.current.variant !== variant) {
+        shown.current = { fetchPage, count: 0, variant };
+        setRows(NO_ROWS);
+        setRowsVariant(variant);
+        setTotal(0);
+        setHasMore(false);
+      }
       setError(String(e));
     } finally {
       if (generation === queryGeneration.current) setLoaded(true);
     }
-  }, [exhaustive, fetchPage, setError]);
+  }, [exhaustive, fetchPage, setError, variant]);
 
   const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore || exhaustive) return;
+    if (loadingMore || !hasMore || exhaustive || rowsVariant !== variant) return;
     const generation = queryGeneration.current;
     setLoadingMore(true);
     try {
       const page = await fetchPage(rows.length);
       if (generation !== queryGeneration.current) return;
-      shown.current = { fetchPage, count: rows.length + page.rows.length };
+      shown.current = { fetchPage, count: rows.length + page.rows.length, variant };
       setRows((current) => mergeRows(current, page.rows));
       setTotal(page.total);
       setHasMore(page.hasMore);
@@ -112,7 +127,7 @@ export function useLibraryQuery({
       // Also after a refresh replaced the list: no other request owns the flag.
       setLoadingMore(false);
     }
-  }, [exhaustive, fetchPage, hasMore, rows.length, loadingMore, setError]);
+  }, [exhaustive, fetchPage, hasMore, rows.length, loadingMore, rowsVariant, setError, variant]);
 
   // Debounced initial/filter-change fetch: the 180ms window coalesces
   // search keystrokes into one query.
@@ -130,5 +145,8 @@ export function useLibraryQuery({
     };
   }, [source, refresh]);
 
+  if (rowsVariant !== variant) {
+    return { rows: NO_ROWS, total: 0, hasMore: false, loaded: false, loadingMore, refresh, loadMore };
+  }
   return { rows, total, hasMore, loaded, loadingMore, refresh, loadMore };
 }
