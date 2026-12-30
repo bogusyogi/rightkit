@@ -46,6 +46,8 @@ public final class VaultPhoneSync {
 
     private static let accountKey = "rightkit.vault.phone.account"
     private static let originKey = "rightkit.vault.phone.origin"
+    /// The account whose recovery is over while its old codes could not be removed from the device state yet.
+    private static let recoveredKey = "rightkit.vault.phone.recovered"
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, session: VaultSessionLockController,
                 deviceKeys: any VaultDeviceKeyPersistence, defaults: UserDefaults = .standard) {
@@ -62,7 +64,8 @@ public final class VaultPhoneSync {
 
     /// Keeps what getting in produced: the device's seeds, the account's address and the root key. The vault files
     /// are already written. When `pendingRecovery` is set, stores the codes in Keychain-backed device state until
-    /// `sync()` completes recovery key takeover (`recovered: true`).
+    /// `sync()` completes recovery key takeover (`recovered: true`). When the root key cannot be kept, nothing is:
+    /// the phone is not set up and the person starts again.
     public func adopt(account: String, origin: String, signSeed: Data, encSeed: Data, rootKey: Data,
                       pendingRecovery: VaultPendingRecoveryCodes? = nil) async throws {
         let pendingJSON = try pendingRecovery.map { try Self.encodePending($0) } ?? ""
@@ -71,9 +74,18 @@ public final class VaultPhoneSync {
             syncSnapshotJSON: pendingJSON))
         self.pendingRecovery = pendingRecovery
         excludeFromBackup()
+        defaults.removeObject(forKey: Self.recoveredKey)
         defaults.set(account, forKey: Self.accountKey)
         defaults.set(origin, forKey: Self.originKey)
-        try await session.adoptInstalledVault(rootKey: rootKey)
+        do {
+            try await session.adoptInstalledVault(rootKey: rootKey)
+        } catch {
+            defaults.removeObject(forKey: Self.accountKey)
+            defaults.removeObject(forKey: Self.originKey)
+            self.pendingRecovery = nil
+            try? deviceKeys.clearDeviceState(account: account)
+            throw error
+        }
     }
 
     /// One pass, when the vault is unlocked. Applies what websites signalled first, so it goes out with the pass.
@@ -88,7 +100,10 @@ public final class VaultPhoneSync {
             guard let device = try deviceKeys.loadDeviceState(account: account) else {
                 throw ProviderError.needsApp(.notEnrolled)
             }
-            let recovery = pendingRecovery ?? Self.decodePending(device.syncSnapshotJSON)
+            // Codes of a finished recovery are never sent again: the server no longer knows the old one.
+            let finished = defaults.string(forKey: Self.recoveredKey) == account
+            if finished { forgetRecoveryCodes(account: account) }
+            let recovery = finished ? nil : pendingRecovery ?? Self.decodePending(device.syncSnapshotJSON)
             var fields: [String: Any] = [
                 "vault_path": vaultURL.path,
                 "state_path": stateURL.path,
@@ -127,7 +142,8 @@ public final class VaultPhoneSync {
             }
             if status.recovered == true {
                 pendingRecovery = nil
-                try? deviceKeys.updateSyncSnapshot(account: account, snapshotJSON: "")
+                defaults.set(account, forKey: Self.recoveredKey)
+                forgetRecoveryCodes(account: account)
             }
             rootRotationOwed = status.rootRotationOwed ?? false
             // Another device rotated the root key: the old one no longer opens this vault.
@@ -142,6 +158,12 @@ public final class VaultPhoneSync {
         } catch {
             state = .problem("Could not sync.")
         }
+    }
+
+    /// Removes the codes of a finished recovery. A Keychain that refuses is asked again at the next pass.
+    private func forgetRecoveryCodes(account: String) {
+        guard (try? deviceKeys.updateSyncSnapshot(account: account, snapshotJSON: "")) != nil else { return }
+        defaults.removeObject(forKey: Self.recoveredKey)
     }
 
     /// Removes this device's vault, keys and address (sign-out, or a removal the signed device list proves).
@@ -160,6 +182,7 @@ public final class VaultPhoneSync {
         }
         defaults.removeObject(forKey: Self.accountKey)
         defaults.removeObject(forKey: Self.originKey)
+        defaults.removeObject(forKey: Self.recoveredKey)
         pendingRecovery = nil
         state = .never
     }
