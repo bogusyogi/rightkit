@@ -467,6 +467,7 @@ mod tests {
             ..Default::default()
         };
         let call = ToolCall {
+            extra_content: None,
             id: "c".into(),
             name: tool.into(),
             arguments_json: arguments.into(),

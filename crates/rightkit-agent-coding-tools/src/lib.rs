@@ -38,6 +38,9 @@ pub mod repl_tool;
 pub mod shell;
 
 pub(crate) use rightkit_agent_tool_spi::host_names;
+pub use rightkit_agent_tool_spi::{harness_options, syntax, test_change_flag};
+pub use rightkit_agent_tools_vcs::symbol_index;
+pub mod session_memory;
 pub use rightkit_agent_tool_spi::{
     async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
     deferred_resolution, effect_receipt_store, file_service, lock_recover, observed_version,
@@ -53,7 +56,7 @@ pub use rightkit_agent_tools_fs_exec::{
 };
 #[cfg(feature = "host")]
 pub use rightkit_agent_tools_fs_exec::{
-    check_runner, managed_pty, process_launch, rich_parser_worker,
+    check_runner, edited_format, managed_pty, process_launch, rich_parser_worker,
 };
 pub use rightkit_agent_tools_runtime_ext::{
     advisor_tool, artifact_crud, ask_user, attach_verdict, brief_tool, computer_use, config_tool,

@@ -20,6 +20,8 @@ mod terminal_stream;
 pub use terminal_stream::*;
 mod change_diff;
 pub use change_diff::*;
+mod git_protect;
+use git_protect::*;
 #[cfg(unix)]
 #[path = "parent_death.rs"]
 pub mod parent_death;

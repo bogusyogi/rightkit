@@ -64,6 +64,11 @@ pub(crate) use rightkit_agent_turn_recovery::skill_plumbing;
 pub(crate) use rightkit_agent_turn_recovery::stall_strategy;
 pub use rightkit_agent_turn_recovery::tool_await;
 pub(crate) use rightkit_agent_turn_recovery::tool_dispatch_plumbing;
+pub mod harness_options;
+pub(crate) use rightkit_agent_compaction::message_meter;
+pub(crate) use rightkit_agent_compaction::priced_compaction;
+pub(crate) use rightkit_agent_turn_recovery::loop_tree;
+pub(crate) use rightkit_agent_turn_recovery::own_files;
 #[cfg(feature = "qualification")]
 pub mod qualification_trace {
     pub use crate::tool_dispatch_plumbing::{EffectAdmissionStage, EffectAdmissionTrace};
@@ -91,6 +96,7 @@ pub mod tool_output_stream;
 pub use rightkit_agent_compaction::tool_result_store;
 pub use rightkit_agent_compaction::transcript;
 pub use rightkit_agent_compaction::usage;
+pub(crate) use rightkit_agent_compaction::warm_cache;
 pub(crate) use rightkit_agent_turn_recovery::tool_policy;
 pub(crate) use rightkit_agent_turn_recovery::transcript_plumbing;
 pub use rightkit_agent_turn_recovery::verify_fanout;
@@ -128,7 +134,10 @@ pub use context_fold::{
     fold_subtrajectory, read_folded_trajectory, session_archive_dir, ContextFoldError, FoldStore,
     FoldedTrajectory,
 };
-pub use engine::{retire_session_compaction_state, CompactionOutcome, EngineError, SessionEngine};
+pub use engine::{
+    replayed_interjection, retire_session_compaction_state, set_one_shot_process,
+    take_abandoned_background_commands, CompactionOutcome, EngineError, SessionEngine,
+};
 pub use failure::{classify_failure, is_retryable_stream_failure, stream_retry_delay, FailureKind};
 pub use goal_state::{
     ContinueDecision, GoalGapFingerprint, GoalGapFingerprintClass, GoalGapObservation,

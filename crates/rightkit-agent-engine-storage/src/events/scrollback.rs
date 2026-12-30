@@ -38,6 +38,7 @@ impl Storage {
         // Scanned newest-first for the bounded DESC walk; restore the
         // transcript's ascending order before returning.
         out.reverse();
+        super::checksum::verify_rows(&self.conn, session_id, &out)?;
         Ok(out)
     }
 
@@ -66,6 +67,7 @@ impl Storage {
         for r in rows {
             out.push(r?);
         }
+        super::checksum::verify_rows(&self.conn, session_id, &out)?;
         Ok(out)
     }
 }

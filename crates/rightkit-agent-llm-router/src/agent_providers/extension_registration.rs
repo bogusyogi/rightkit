@@ -536,6 +536,7 @@ impl ExtensionProviderRegistration {
             slug: model.slug.clone(),
             prompt_per_m: model.prompt_per_m,
             completion_per_m: model.completion_per_m,
+            cache_read_per_m: None,
             context_window_tokens: model.context_window_tokens,
             compaction_trigger_percent: 70,
             compaction_reserve_tokens: 32_768,

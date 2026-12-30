@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Debug)]
-pub(super) struct SpecError {
+pub(crate) struct SpecError {
     pub(super) status: StatusCode,
     pub(super) message: String,
 }

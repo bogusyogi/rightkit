@@ -108,7 +108,7 @@ pub fn discover_workspace_files_filtered(
     walk.hidden(false)
         .git_ignore(true)
         .git_global(true)
-        .require_git(false)
+        .require_git(crate::search::in_git(root))
         .filter_entry(crate::search::not_noise_dir);
     if newer {
         // Walk in path order so a listing cut at `max` is the same first `max` files every time.

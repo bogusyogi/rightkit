@@ -29,20 +29,6 @@ pub struct LoopDetectorConfig {
     pub exact_stop_threshold: usize,
     pub kind_warn_threshold: usize,
     pub kind_stop_threshold: usize,
-    // NEW — idempotency axis (parity P-3).
-    /// Repeated identical MUTATING-call warn threshold. Mutating
-    /// tools have a lower ceiling than read-only — a redundant write
-    /// is more dangerous than a redundant read.
-    pub mutating_repeat_warn_threshold: usize,
-    /// Repeated identical READ-ONLY-call warn threshold. Higher
-    /// than the mutating ceiling because legitimate agents often do
-    /// 3-5 reads in a row to gather context for one decision.
-    pub read_only_repeat_warn_threshold: usize,
-    /// Same tool, varying args, warn threshold. The legacy
-    /// `kind_warn_threshold` axis (broad tool-name runaway) already
-    /// exists at 30/40; this is the new LOWER-warn trigger so the
-    /// model sees the message earlier than the existing hard-stop.
-    pub same_name_varying_warn_threshold: usize,
     /// `[turn] tool-timeout-secs`: the deadline of a tool that waits on a peer. `None` keeps
     /// the one derived from the turn's iteration budget (`tool_await.rs`).
     pub tool_await_secs: Option<u64>,
@@ -52,8 +38,6 @@ impl Default for LoopDetectorConfig {
     fn default() -> Self {
         // All values reproduce pre-P-3 hard-coded call sites
         // (`engine_loop.rs`: MopDetector::new(8, 4); ToolLoopDetector::default()).
-        // Idempotency axis uses the lane-specified defaults: 2 mutating,
-        // 4 read-only, 6 same-name-varying.
         Self {
             mop_window_size: 8,
             mop_repeat_threshold: 4,
@@ -63,9 +47,6 @@ impl Default for LoopDetectorConfig {
             exact_stop_threshold: 5,
             kind_warn_threshold: 30,
             kind_stop_threshold: 40,
-            mutating_repeat_warn_threshold: 2,
-            read_only_repeat_warn_threshold: 4,
-            same_name_varying_warn_threshold: 6,
             tool_await_secs: None,
         }
     }

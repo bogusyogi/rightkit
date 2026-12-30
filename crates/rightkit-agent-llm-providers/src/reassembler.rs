@@ -29,6 +29,8 @@ pub struct ReassembledToolCall {
     pub name: String,
     /// The concatenated argument text, exactly as streamed.
     pub arguments: String,
+    /// What the provider attached to the call, unread.
+    pub extra_content: Option<Value>,
 }
 
 impl ReassembledToolCall {
@@ -86,6 +88,7 @@ struct Pending {
     id: Option<String>,
     name: Option<String>,
     arguments: String,
+    extra_content: Option<Value>,
 }
 
 impl Pending {
@@ -101,6 +104,7 @@ impl Pending {
             id: self.id.unwrap_or_default(),
             name: self.name.unwrap_or_default(),
             arguments: self.arguments,
+            extra_content: self.extra_content,
         }
     }
 }
@@ -168,6 +172,13 @@ impl ToolCallChunkReassembler {
         }
         p.arguments.push_str(arguments);
         Ok(())
+    }
+
+    /// Keep what the provider attached to the call at `index`; the last value wins.
+    pub fn attach(&mut self, index: u64, extra: Value) {
+        if !self.released.contains(&index) {
+            self.pending.entry(index).or_default().extra_content = Some(extra);
+        }
     }
 
     /// Release the leading run of ready calls (see the module docs). Returns them in index

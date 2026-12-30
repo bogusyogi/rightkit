@@ -25,7 +25,7 @@ pub(super) async fn set_permission_mode_handler(
         return StatusCode::BAD_REQUEST.into_response();
     };
     // Rule 62: `Bypass` is refused while the workspace is untrusted; the error names the state.
-    if let Some(message) = permission_mode_refusal(&state, &live, mode) {
+    if let Some(message) = permission_mode_refusal(&state, &live, mode, body.trust_workspace) {
         let trust = state.session_workspace_trust(&live.workspace_root);
         let code = if rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust).is_some() {
             "bypass_refused_untrusted"
@@ -52,7 +52,12 @@ pub(crate) fn permission_mode_refusal(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
+    granted: bool,
 ) -> Option<String> {
+    // As at session create: who names both the mode and the trust gets both.
+    if granted && crate::daemon_state::trust_grant_allowed(&live.workspace_root) {
+        return None;
+    }
     let trust = state.session_workspace_trust(&live.workspace_root);
     rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust)
         .or_else(|| state.linked_isolation_refusal(live, mode, trust))

@@ -451,8 +451,21 @@ impl ApprovalOverlay {
         std::mem::take(&mut self.intents)
     }
 
-    fn set_current(&mut self, request: ApprovalRequest) {
+    fn set_current(&mut self, mut request: ApprovalRequest) {
         self.selected = 0;
+        // A command that deletes starts on deny and is never offered as a standing rule.
+        if matches!(&request.kind, ApprovalKind::Exec { command, .. }
+            if super::destructive::destructive_preview(command).is_some())
+        {
+            request
+                .options
+                .retain(|decision| *decision != ApprovalDecision::ApprovedForPrefix);
+            self.selected = request
+                .options
+                .iter()
+                .position(|decision| *decision == ApprovalDecision::Denied)
+                .unwrap_or(0);
+        }
         // A new request must be seen before it can be decided: any input
         // already in flight was typed against the *previous* request's
         // screen, not this one.
@@ -577,10 +590,8 @@ impl ApprovalOverlay {
         let inner = (width as usize).saturating_sub(RAIL_WIDTH).max(1);
         let (verb, full, multiline) = Self::title_parts(request);
         let counts = Self::change_counts(request, theme);
-        let who = self
-            .model_label
-            .as_ref()
-            .map(|model| format!("{} wants to", model.split(" · ").next().unwrap_or(model)));
+        // Who is asking is said in a sentence above this row, not squeezed onto its far edge.
+        let who: Option<String> = None;
         let count_w = counts.map_or(0, |(a, d)| display_width(&format!("+{a} −{d}")));
         let who_w = who.as_ref().map_or(0, |w| display_width(w));
         let right_w = count_w + who_w + if count_w > 0 && who_w > 0 { 3 } else { 0 };
@@ -602,6 +613,35 @@ impl ApprovalOverlay {
             show_right,
             width: inner,
         }
+    }
+
+    /// `! gpt-6.1-sol wants to run a command`: who is asking, and for what, before the thing itself.
+    fn sentence_row(&self, request: &ApprovalRequest, theme: &Theme) -> Option<Line<'static>> {
+        let model = self.model_label.as_ref()?;
+        let model = model.split(" · ").next().unwrap_or(model);
+        let what = match &request.kind {
+            ApprovalKind::Exec { command, .. }
+                if super::destructive::destructive_preview(command).is_some() =>
+            {
+                "run a command that deletes files".to_string()
+            }
+            ApprovalKind::Exec { .. } => "run a command".to_string(),
+            ApprovalKind::Patch { changes, .. } if changes.len() > 1 => {
+                format!("change {} files", changes.len())
+            }
+            ApprovalKind::Patch { .. } => "change a file".to_string(),
+            ApprovalKind::Generic { .. } => "use a tool".to_string(),
+        };
+        Some(Line::from(vec![
+            Span::styled(
+                "! ".to_string(),
+                Style::default().fg(theme.color(Role::Attention)),
+            ),
+            Span::styled(
+                format!("{model} wants to {what}"),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+        ]))
     }
 
     fn title_row(&self, layout: &TitleLayout, theme: &Theme) -> Line<'static> {
@@ -1152,7 +1192,8 @@ impl Component for ApprovalOverlay {
 
         // Subject first: the verb and object are the title row.
         let layout = self.title_layout(&request, area.width, theme);
-        let mut body: Vec<Line<'static>> = vec![self.title_row(&layout, theme)];
+        let mut body: Vec<Line<'static>> = self.sentence_row(&request, theme).into_iter().collect();
+        body.push(self.title_row(&layout, theme));
         let subject_start = body.len();
         let (subject, subject_row) = self.body_lines(area.width, theme);
         body.extend(subject);
@@ -1514,6 +1555,23 @@ mod tests {
     /// Regression: the card painted over the live region without clearing it,
     /// so the working row and composer text showed through the option rows.
     #[test]
+    fn a_command_that_deletes_starts_on_deny() {
+        let mut request = shell_request(None);
+        if let ApprovalKind::Exec { command, .. } = &mut request.kind {
+            *command = "rm -rf build_old".to_string();
+        }
+        let mut overlay = ApprovalOverlay::new(request.session_id.clone());
+        overlay.enqueue(request);
+        let current = overlay.current_request().unwrap();
+        assert_eq!(current.options[overlay.selected], ApprovalDecision::Denied);
+        assert!(
+            !current
+                .options
+                .contains(&ApprovalDecision::ApprovedForPrefix)
+        );
+    }
+
+    #[test]
     fn the_card_is_opaque_over_whatever_was_painted_underneath() {
         let area = Rect::new(0, 0, 60, 20);
         let mut frame = BufFrame {
@@ -1569,7 +1627,8 @@ mod tests {
             vec![ApprovalIntent::Resolve {
                 session_id: "s1".into(),
                 request_id: "r1".into(),
-                decision: ApprovalDecision::Approved,
+                // The fixture deletes files, so Enter takes the answer the card starts on.
+                decision: ApprovalDecision::Denied,
             }]
         );
         assert!(overlay.is_complete());
@@ -1973,11 +2032,15 @@ mod tests {
         )));
         let rows = render_dump(&mut overlay, 100, 24);
         let joined = rows.join("\n");
-        assert!(
-            rows[0].starts_with("┃ shell rustright cargo test -p router retry"),
+        assert_eq!(
+            rows[0].trim_end(),
+            "┃ ! gpt-6.1-sol wants to run a command",
             "{joined}"
         );
-        assert!(rows[0].ends_with("gpt-6.1-sol wants to"), "{joined}");
+        assert!(
+            rows[1].starts_with("┃ shell rustright cargo test -p router retry"),
+            "{joined}"
+        );
         // The title carries the command, so it is not repeated below.
         assert_eq!(
             joined

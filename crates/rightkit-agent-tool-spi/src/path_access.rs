@@ -25,6 +25,13 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Whether `root` is in a git checkout. There a walk requires git, so that the ignore files above
+/// the checkout do not count: a sub-agent's checkout is in a folder that is ignored as a whole.
+#[doc(hidden)]
+pub fn in_git(root: &Path) -> bool {
+    root.ancestors().any(|folder| folder.join(".git").exists())
+}
+
 /// Compare filesystem scopes component-wise, treating Windows canonical
 /// drive/UNC prefixes as the same paths as their ordinary spellings.
 /// Physical symlink/junction containment is checked separately below.
@@ -167,6 +174,36 @@ pub fn resolve_in_workspace(path_str: &str, workspace_root: &Path) -> Result<Pat
             workspace_root.display()
         ))
     }
+}
+
+/// Where a file tool may go: the workspace, and as far as the session's own shell goes. In
+/// `Bypass` nothing holds the shell to the workspace. In `AutoSafe` it writes to the temporary
+/// directory, so what it left there may be read. The deny globs apply on top.
+#[doc(hidden)]
+pub fn resolve_for(
+    path_str: &str,
+    ctx: &crate::ToolContext,
+    access: PathAccess,
+) -> Result<PathBuf, String> {
+    use rightkit_agent_policy::PermissionMode;
+    resolve_in_workspace(path_str, &ctx.workspace_root).or_else(|refused| {
+        let target = canonicalize_for_boundary_check(&resolve_path(path_str, &ctx.workspace_root));
+        let reachable = match ctx.permission_mode {
+            PermissionMode::Bypass => true,
+            PermissionMode::AutoSafe => {
+                access == PathAccess::Read
+                    && std::env::temp_dir()
+                        .canonicalize()
+                        .is_ok_and(|temporary| path_is_within(&target, &temporary))
+            }
+            _ => false,
+        };
+        if reachable && !ctx.workspace_root.as_os_str().is_empty() {
+            Ok(target)
+        } else {
+            Err(refused)
+        }
+    })
 }
 
 pub fn policy_target_path(path: &Path, workspace_root: &Path) -> String {
@@ -345,6 +382,28 @@ pub fn read_text_line(reader: &mut impl BufRead) -> std::io::Result<Option<(Stri
 }
 
 pub const MAX_TEXT_LINE_SCALARS: usize = 2_000;
+
+/// The short version tag of a file's content. A line edit resolves it to the full digest of the
+/// revision this session read, so its length is not what an edit's safety rests on.
+pub fn version_tag(content_digest: &[u8; 32]) -> String {
+    rightkit_crypto::hex_encode(&content_digest[..3])
+}
+
+/// A refusal's advice without the per-line anchors that plain reads do not carry.
+pub fn read_advice(text: String) -> String {
+    if !crate::harness_options::read_plain() {
+        return text;
+    }
+    text.replace(
+        ", or use fresh HashLine anchors or an exact old_string",
+        ", or edit with an exact old_string",
+    )
+    .replace(", or use fresh HashLine anchors", "")
+    .replace(
+        " or use fresh HashLine anchors",
+        " or edit with an exact old_string",
+    )
+}
 
 #[cfg(test)]
 pub mod empty_root_tests {

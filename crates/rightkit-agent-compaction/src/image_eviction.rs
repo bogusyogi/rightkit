@@ -198,6 +198,28 @@ pub struct FinalImageProjection {
 }
 
 impl PreparedImageHistory {
+    /// The answer for a history without inline images: nothing to evict, so the request body is
+    /// not measured. Its size only matters to a history that holds images.
+    #[doc(hidden)]
+    pub fn without_images(policy: ImageBudgetPolicy) -> Self {
+        Self {
+            messages: None,
+            evidence: ImageBudgetEvidence {
+                body_bytes_before: 0,
+                body_bytes_after: 0,
+                trigger_bytes: policy.trigger_bytes,
+                reclaim_target_bytes: policy.reclaim_target_bytes,
+                inline_images: 0,
+                evicted: 0,
+                pinned_evicted: 0,
+                triggered: false,
+                provider_profile: policy.provider_profile,
+                policy_source: policy.source,
+                accounting_basis: ImageAccountingBasis::TranscriptJsonFallback,
+            },
+        }
+    }
+
     /// Build the CRA-10 final-image projection over whichever message set
     /// this prepared history actually selected: the eviction-produced copy
     /// when `messages` is `Some`, otherwise `original` unchanged (eviction
@@ -249,7 +271,7 @@ impl Write for ByteCounter {
     }
 }
 
-fn serialized_json_bytes<T: Serialize + ?Sized>(value: &T) -> usize {
+pub(crate) fn serialized_json_bytes<T: Serialize + ?Sized>(value: &T) -> usize {
     let mut counter = ByteCounter::default();
     serde_json::to_writer(&mut counter, value).map_or(0, |_| counter.0)
 }
@@ -497,7 +519,7 @@ fn prepare_image_history_with_policy(
     policy: ImageBudgetPolicy,
     account: impl Fn(&[TranscriptMessage]) -> ImageRequestAccounting,
 ) -> PreparedImageHistory {
-    let inline_images = assembled_history_bytes(messages).1;
+    let inline_images = usize::try_from(inline_image_count(messages)).unwrap_or(usize::MAX);
     let initial_accounting = account(messages);
     let body_bytes_before = initial_accounting.body_bytes;
     let triggered = inline_images > 0 && body_bytes_before >= policy.trigger_bytes;

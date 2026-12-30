@@ -54,7 +54,7 @@ fn lock_controls(
 
 /// The `initialize` request a Claude Code process was sent at start, and its answer once read.
 #[derive(Default)]
-struct Initialize {
+pub(crate) struct Initialize {
     request_id: String,
     answer: Option<InitializeResponse>,
 }

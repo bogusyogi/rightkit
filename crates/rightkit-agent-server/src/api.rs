@@ -223,13 +223,14 @@ pub(crate) use api_session_context::{
     compose_session_system_prompt, decorate_user_payload_with_system_reminder,
     decorate_user_text_with_system_reminder, direct_message_engine_payload,
     discover_instruction_files, dynamic_user_turn_reminder, execute_daemon_command,
-    first_told_session_state, get_instructions_handler, goal_state_from_row,
-    instinct_guidance_block, instinct_rules_within_cap, load_stored_artifacts, now_iso, now_millis,
+    first_told_session_state, forget_session_context, forget_told_session_state,
+    get_instructions_handler, goal_state_from_row, instinct_guidance_block,
+    instinct_rules_within_cap, load_stored_artifacts, now_iso, now_millis,
     persist_artifacts_snapshot, plugin_prompt_context, push_session_artifact,
-    remote_channel_engine_payload, seed_told_session_state, session_posture_block,
-    session_state_note, session_state_text, told_session_state_at, trust_envelope,
-    user_turn_reminder_in_session, user_turn_reminder_with_state_at, SessionPromptParts,
-    ToldSessionState, MAX_INSTINCT_BYTES,
+    remember_session_context, remote_channel_engine_payload, round_limit, seed_told_session_state,
+    session_context_block, session_context_of, session_posture_block, session_state_note,
+    session_state_text, told_session_state_at, trust_envelope, user_turn_reminder_with_state_at,
+    SessionPromptParts, ToldSessionState, MAX_INSTINCT_BYTES,
 };
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,
@@ -258,7 +259,8 @@ pub(crate) use api_slash_local_commands::{
 };
 pub(crate) use api_slash_session_commands::{command_effort, command_model, command_usage};
 pub(crate) use api_state::{
-    append_partial_reply_at_shutdown, governed_workspace_worktree_pool, open_subagent_worktree_pool,
+    advance_resume_checkpoint, append_partial_reply_at_shutdown, governed_workspace_worktree_pool,
+    open_subagent_worktree_pool, while_no_session_is_created,
 };
 pub(crate) use api_state::{
     build_subagent_fork, cleanup_finished_subagent_worktree, cleanup_subagent_worktree,
@@ -283,6 +285,9 @@ pub use api_state::{
 /// The stamp is a storage-shape convention of the host: it is written only when the host option
 /// `stamp_event_schema_version` is on, and every other host keeps the payload byte for byte.
 pub(crate) fn stamp_event_schema_version(payload: &str) -> String {
+    // Both writers of an event's row come through here, so both store the same text.
+    let payload = rightkit_agent_engine_core::secret_redaction::mask_for_log(payload);
+    let payload = payload.as_ref();
     if !crate::host_options::stamp_event_schema_version() {
         return payload.to_string();
     }

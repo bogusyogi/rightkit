@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-syntax",
+  "capabilities": [
+    {
+      "capability": "agent-syntax",
+      "summary": "Language selection and tree-sitter parsing shared by the agent coding tools.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-tool-spi so implementing the Tool trait does not pull the parser dependencies."
+      ]
+    }
+  ]
+}

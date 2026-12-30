@@ -9,6 +9,11 @@ use super::*;
 // straight at the sibling file in `crates/engine/src/`.
 use rightkit_agent_turn_recovery::repeat_detector::RepeatDetector;
 
+/// Drop the repeat record of a session that leaves memory.
+pub(super) fn forget_repeats(session_id: &str) {
+    RepeatDetector::forget_session(session_id);
+}
+
 struct SessionCredentialRequester {
     session_id: String,
     conduit: Arc<crate::conduit::Conduit>,
@@ -461,6 +466,7 @@ impl SessionEngine {
                     let history_failure = history
                         .as_ref()
                         .and_then(|store| store.snapshot_targets(&write_targets).err());
+                    let begun = self.own_files.begin();
                     let result = if let Some(failure) = history_failure {
                         rightkit_agent_coding_tools::ToolResult::error(failure)
                     } else if call.name == "exec" {
@@ -518,6 +524,7 @@ impl SessionEngine {
                         )
                         .await
                     };
+                    self.own_files.ran(begun);
                     if let Some(store) = history.as_ref() {
                         for path in store.record_after_targets(&write_targets) {
                             tracing::warn!(

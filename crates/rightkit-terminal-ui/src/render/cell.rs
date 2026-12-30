@@ -383,14 +383,23 @@ pub struct ReasoningCell {
     text: String,
     transcript_only: bool,
     streaming: bool,
+    /// How long the block streamed, when the host saw it happen (a replay does not know).
+    took: Option<std::time::Duration>,
 }
 
 impl ReasoningCell {
+    /// Say how long the thinking took, once it is over.
+    pub fn took(mut self, took: Option<std::time::Duration>) -> Self {
+        self.took = took;
+        self
+    }
+
     pub fn new(text: impl Into<String>, transcript_only: bool) -> Self {
         Self {
             text: sanitize(&text.into()),
             transcript_only,
             streaming: false,
+            took: None,
         }
     }
 
@@ -400,6 +409,7 @@ impl ReasoningCell {
             text: sanitize(&text.into()),
             transcript_only: false,
             streaming: true,
+            took: None,
         }
     }
 
@@ -492,20 +502,19 @@ impl Cell for ReasoningCell {
 
 impl ReasoningCell {
     fn collapsed(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
-        let style = dim(theme);
-        let label = if self.streaming {
-            "Thinking"
+        let style = dim(theme).add_modifier(Modifier::ITALIC);
+        let mut text = if self.streaming {
+            "Thinking".to_string()
         } else {
-            "Thought"
+            match self.took.map(|d| d.as_secs()).filter(|secs| *secs >= 1) {
+                Some(secs) => format!("Thought for {secs}s"),
+                None => "Thought".to_string(),
+            }
         };
         let heading = Self::heading(&self.text);
-        let mut text = if heading.is_empty() {
-            label.to_string()
-        } else {
-            format!("{label}: {heading}")
-        };
-        if !self.streaming {
-            text.push_str(" \u{b7} ctrl+o expand");
+        if !heading.is_empty() {
+            text.push_str(" \u{b7} ");
+            text.push_str(&heading);
         }
         let budget = (width as usize).saturating_sub(2).max(1);
         if display_width(&text) > budget {
@@ -520,10 +529,7 @@ impl ReasoningCell {
             cut.push('\u{2026}');
             text = cut;
         }
-        vec![Line::from(vec![
-            Span::styled("\u{2022} ".to_string(), style),
-            Span::styled(text, style),
-        ])]
+        vec![Line::from(vec![Span::raw("  "), Span::styled(text, style)])]
     }
 
     fn expanded(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
@@ -699,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn settled_reasoning_is_one_dim_line_with_an_expand_hint() {
+    fn settled_reasoning_is_one_dim_line_and_says_how_long_it_took() {
         let cell = ReasoningCell::new(
             "**Exploring volcanic hazards**\n\nlong body text here that is hidden",
             false,
@@ -708,7 +714,13 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(
             text_of(&lines[0]),
-            "\u{2022} Thought: Exploring volcanic hazards \u{b7} ctrl+o expand"
+            "  Thought \u{b7} Exploring volcanic hazards"
+        );
+        let timed =
+            ReasoningCell::new("**Plan**", false).took(Some(std::time::Duration::from_secs(6)));
+        assert_eq!(
+            text_of(&timed.display_lines(80, &theme())[0]),
+            "  Thought for 6s \u{b7} Plan"
         );
     }
 
@@ -717,7 +729,7 @@ mod tests {
         let cell = ReasoningCell::streaming("**Planning**");
         assert_eq!(
             text_of(&cell.display_lines(60, &theme())[0]),
-            "\u{2022} Thinking: Planning"
+            "  Thinking \u{b7} Planning"
         );
     }
 

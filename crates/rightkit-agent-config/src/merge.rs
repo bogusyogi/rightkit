@@ -50,6 +50,9 @@ fn option_scalar<T>(base: Option<T>, overlay: Option<T>) -> Option<T> {
 /// List fields: base list extended with overlay items, deduplicated.
 pub fn merge(base: HostConfig, overlay: HostConfig) -> HostConfig {
     HostConfig {
+        log: crate::types::LogConfig {
+            level: scalar(base.log.level, overlay.log.level),
+        },
         model: merge_model(base.model, overlay.model),
         provider_routes: merge_map_replace(base.provider_routes, overlay.provider_routes),
         model_limits: merge_map_replace(base.model_limits, overlay.model_limits),
@@ -178,6 +181,8 @@ fn merge_model(base: ModelConfig, overlay: ModelConfig) -> ModelConfig {
     ModelConfig {
         default_model: scalar(base.default_model, overlay.default_model),
         fallback_models: extend_dedup(base.fallback_models, overlay.fallback_models),
+        disabled: extend_dedup(base.disabled, overlay.disabled),
+        disabled_providers: extend_dedup(base.disabled_providers, overlay.disabled_providers),
         small_model: scalar(base.small_model, overlay.small_model),
         plan_model: scalar(base.plan_model, overlay.plan_model),
         max_tokens: scalar(base.max_tokens, overlay.max_tokens),

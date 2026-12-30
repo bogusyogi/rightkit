@@ -7,20 +7,21 @@
 //! finished as `completed`, `failed` or `cancelled`) is left alone.
 
 /// A session status that records a settled state: nothing was running.
+const SETTLED: &[&str] = &[
+    "dormant",
+    "done",
+    "deleted",
+    "archived",
+    "idle",
+    "",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+];
+
 pub(crate) fn status_is_settled(status: &str) -> bool {
-    matches!(
-        status,
-        "dormant"
-            | "done"
-            | "deleted"
-            | "archived"
-            | "idle"
-            | ""
-            | "completed"
-            | "failed"
-            | "cancelled"
-            | "interrupted"
-    )
+    SETTLED.contains(&status)
 }
 
 /// Stamp every session whose status is not settled as `interrupted`.
@@ -44,7 +45,7 @@ fn mark_unsettled_sessions_interrupted_where(
     now: &str,
     abandoned: impl Fn(&str) -> bool,
 ) -> usize {
-    let Ok(sessions) = store.list_sessions() else {
+    let Ok(sessions) = store.sessions_except(SETTLED) else {
         return 0;
     };
     let mut stamped = 0;
@@ -78,7 +79,7 @@ pub(crate) fn settle_unfinished_tool_calls(
     store: &mut rightkit_agent_engine_storage::Storage,
     process_started: &str,
 ) -> usize {
-    let Ok(sessions) = store.list_sessions() else {
+    let Ok(sessions) = store.sessions_except(SETTLED) else {
         return 0;
     };
     let mut settled = 0;
@@ -119,14 +120,17 @@ fn settle_session(
                 &row.payload_json,
             ) {
                 // Both are fixed-width UTC text, so text order is time order.
-                let live = matches!(
-                    &event,
+                match &event {
                     rightkit_agent_engine_protocol::ProtocolEvent::ToolCallStarted {
-                        created_at, ..
-                    } if created_at.as_str() > process_started
-                );
-                if !live {
-                    scan.note(session_id, row.seq, &event);
+                        created_at,
+                        call,
+                        ..
+                    } if created_at.as_str() > process_started => scan.note_live_start(&call.id),
+                    rightkit_agent_engine_protocol::ProtocolEvent::ToolApprovalRequested {
+                        created_at,
+                        ..
+                    } if created_at.as_str() > process_started => {}
+                    _ => scan.note(session_id, row.seq, &event),
                 }
             }
         }
@@ -161,6 +165,88 @@ pub(crate) fn recover_for_inline_host(store: &rightkit_agent_engine_storage::Sto
 mod startup_settle_tests {
     use super::*;
 
+    /// A session with one edit that waits for an answer nobody can give any more.
+    fn killed_while_asking() -> rightkit_agent_engine_storage::Storage {
+        let mut store =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        store
+            .create_session(&rightkit_agent_engine_storage::SessionRow {
+                id: "s-killed".to_string(),
+                title: "s-killed".to_string(),
+                workspace_root: std::env::temp_dir().to_string_lossy().to_string(),
+                created_at: "2026-12-12T00:00:00Z".to_string(),
+                updated_at: "2026-12-12T00:00:00Z".to_string(),
+                parent_session_id: None,
+                role: None,
+                status: "running".to_string(),
+                config_json: "{}".to_string(),
+                tags: String::new(),
+                recovery_marker: None,
+            })
+            .expect("store row");
+        let asked: rightkit_agent_engine_protocol::ProtocolEvent =
+            serde_json::from_value(serde_json::json!({
+                "$kind": "toolApprovalRequested", "sessionId": "s-killed", "seq": 1,
+                "createdAt": "2026-12-12T00:00:00Z",
+                "call": {"id": "call-1", "name": "edit_file", "argumentsJson": "{}"},
+                "riskLabel": "needs-approval",
+            }))
+            .expect("event");
+        crate::api::append_event_via_storage_authority(
+            &mut store,
+            "s-killed",
+            1,
+            "toolApprovalRequested",
+            &serde_json::to_string(&asked).expect("payload"),
+        )
+        .expect("append");
+        store
+    }
+
+    #[test]
+    fn an_edit_that_waited_for_an_answer_is_cancelled_once() {
+        let mut store = killed_while_asking();
+        assert_eq!(
+            settle_unfinished_tool_calls(&mut store, "2026-12-11T00:00:00Z"),
+            0
+        );
+        let after = "2026-12-13T00:00:00Z";
+        assert_eq!(settle_unfinished_tool_calls(&mut store, after), 1);
+        let row = store
+            .get_tool_invocation("call-1")
+            .expect("read")
+            .expect("row");
+        assert_eq!(row.lifecycle_state, "cancelled");
+        assert_eq!(row.error_class.as_deref(), Some("approval_interrupted"));
+        assert_eq!(settle_unfinished_tool_calls(&mut store, after), 0);
+    }
+
+    #[test]
+    fn a_recovery_cut_short_is_finished_by_the_next() {
+        let mut whole = killed_while_asking();
+        let after = "2026-12-13T00:00:00Z";
+        settle_unfinished_tool_calls(&mut whole, after);
+        let row = whole
+            .get_tool_invocation("call-1")
+            .expect("read")
+            .expect("row");
+        let audit = whole.list_tool_invocation_events("call-1").expect("read");
+        // Killed after the two projections and before the result that closes the call.
+        let mut cut = killed_while_asking();
+        cut.upsert_tool_invocation(&row).expect("row");
+        for event in &audit {
+            cut.append_tool_invocation_event(event).expect("audit");
+        }
+        assert_eq!(settle_unfinished_tool_calls(&mut cut, after), 1);
+        assert_eq!(
+            cut.list_tool_invocation_events("call-1")
+                .expect("read")
+                .len(),
+            audit.len()
+        );
+        assert_eq!(settle_unfinished_tool_calls(&mut cut, after), 0);
+    }
+
     #[test]
     fn a_killed_tool_call_is_settled_once_at_start() {
         let mut store =
@@ -185,6 +271,7 @@ mod startup_settle_tests {
             seq: 1,
             created_at: "2026-12-12T00:00:00Z".to_string(),
             call: rightkit_agent_engine_protocol::ToolCall {
+                extra_content: None,
                 id: "call-1".to_string(),
                 name: "shell".to_string(),
                 arguments_json: "{}".to_string(),

@@ -5,8 +5,8 @@
 // of the `SessionExecutionHost` run loop: `claude` reuses the Claude harness
 // launch contract (stream-json in and out, the `--tools ""` delegation
 // policy, a run-scoped `--mcp-config` exposing the host's stdio server)
-// and `agy` runs through `agy_harness` (`-p` + `--output-format
-// stream-json`, `--conversation` for resume). Vendor stdout frames are
+// and `agy` runs through `agy_harness` (stream-json in and out,
+// `--conversation` for resume). Vendor stdout frames are
 // parsed into the shared `NormalizedEvent` vocabulary and projected into the
 // same `host_events` render queue `poll_timeline_events` drains, so vendor
 // turns render exactly like native turns in the TUI transcript.
@@ -14,8 +14,7 @@
 // Claude's MCP child proxies into this turn's parent InlineHost over a
 // run-scoped authenticated local pipe. Its official permission-prompt tool
 // uses the host's normal approvals; the full catalog remains policy governed.
-// Antigravity keeps its user-level MCP registration and native permission
-// policy. Only Yolo maps to --dangerously-skip-permissions.
+// Antigravity keeps its own tools and native permission policy. Only Yolo maps to --dangerously-skip-permissions.
 //
 // Continuity: the vendor session/conversation id from the turn's
 // `SessionStarted` event is keyed `"{provider_id}:{session_id}"` and
@@ -30,6 +29,27 @@ pub(super) type VendorEventQueue =
     std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<DaemonEvent>>>;
 pub(super) type VendorConversationMap =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>;
+
+/// Where the vendor's CLI is. A turn needs nothing else, so it does not take `detect`'s snapshot,
+/// which starts `claude --version` and `claude auth status`, or `agy --version` and `agy models`
+/// (a request to Google), once in every process that asks. A `run` is a process per message.
+/// The same places as that probe: `PATH`, then agy's own install folder on Windows.
+fn vendor_executable(kind: VendorCli) -> Option<std::path::PathBuf> {
+    let disable = rightkit_agents::driver_host::host_names::disable_vendor_clis_env_name();
+    if std::env::var_os(disable).is_some_and(|value| !value.is_empty() && value != "0") {
+        return None;
+    }
+    rightkit_agents::discovery::find_binaries(kind.binary_name())
+        .into_iter()
+        .find(|path| path.is_absolute())
+        .or_else(|| {
+            (kind == VendorCli::Antigravity)
+                .then(|| std::env::var_os("LOCALAPPDATA"))
+                .flatten()
+                .map(|root| std::path::PathBuf::from(root).join("agy/bin/agy.exe"))
+                .filter(|path| path.is_file())
+        })
+}
 
 /// Parse a `claude-code/<model>` or `antigravity/<model>` route string.
 /// Returns `None` for every non-vendor route so dispatch can branch on
@@ -91,6 +111,53 @@ pub(super) fn vendor_credential_mismatch(
     crate::api_drivers::credential_mismatch(chosen, init.api_key_source.as_deref()?)
 }
 
+/// The file that keeps, for one session, which conversation of the vendor's CLI continues it. It
+/// goes with the session's other files when the session is deleted.
+fn conversation_file(session_id: &str) -> Option<std::path::PathBuf> {
+    Some(
+        rightkit_agent_config::state_root()?
+            .join("sessions")
+            .join(
+                rightkit_agent_coding_tools::output_compaction::session_store_dir_name(session_id),
+            )
+            .join("vendor-conversations.json"),
+    )
+}
+
+fn stored_conversations(session_id: &str) -> std::collections::BTreeMap<String, String> {
+    conversation_file(session_id)
+        .and_then(|path| crate::store_write::load_or_set_aside(&path))
+        .unwrap_or_default()
+}
+
+/// Keep the conversation `key` (`<provider>:<session>:<account folder>`) goes on with, or, with
+/// `None`, let go of one the CLI no longer has.
+fn store_conversation(key: &str, conversation: Option<&str>) {
+    let Some(session_id) = key.split(':').nth(1) else {
+        return;
+    };
+    let Some(path) = conversation_file(session_id) else {
+        return;
+    };
+    let mut stored = stored_conversations(session_id);
+    let unchanged = stored.get(key).map(String::as_str) == conversation;
+    if unchanged {
+        return;
+    }
+    match conversation {
+        Some(id) => stored.insert(key.to_string(), id.to_string()),
+        None => stored.remove(key),
+    };
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| serde_json::to_vec(&stored).map_err(std::io::Error::other))
+        .and_then(|bytes| crate::store_write::write_store_file(&path, &bytes));
+    if let Err(error) = written {
+        tracing::warn!(file = %path.display(), %error, "the CLI's conversation could not be kept");
+    }
+}
+
 /// Project one normalized vendor event into the shared transcript event
 /// vocabulary. Returns `(assistant_settled, terminal_failure)` bookkeeping
 /// so the runner can finalize the entry and pick an exit code.
@@ -108,6 +175,7 @@ pub(super) fn project_vendor_event(
             if let Ok(mut map) = conversations.lock() {
                 map.insert(conversation_key.to_string(), vendor_session_id.clone());
             }
+            store_conversation(conversation_key, Some(vendor_session_id));
         }
         NormalizedEventKind::AssistantDelta { text } => {
             *saw_delta = true;
@@ -167,11 +235,19 @@ pub(super) fn project_vendor_event(
         NormalizedEventKind::TurnCompletedWithUsage {
             prompt_tokens,
             completion_tokens,
+            cache_read_tokens,
+            cache_creation_tokens,
             ..
         } => {
             sink(DaemonEvent::AssistantSettled);
+            // `in` is what was neither read from the provider's cache nor written to it.
+            let cached = if *cache_read_tokens == 0 && *cache_creation_tokens == 0 {
+                String::new()
+            } else {
+                format!(" / {cache_read_tokens} cache read / {cache_creation_tokens} cache written")
+            };
             sink(DaemonEvent::System {
-                text: format!("usage: {prompt_tokens} in / {completion_tokens} out"),
+                text: format!("usage: {prompt_tokens} in / {completion_tokens} out{cached}"),
             });
         }
         NormalizedEventKind::TurnInterrupted => {
@@ -192,7 +268,8 @@ pub(super) fn project_vendor_event(
         | NormalizedEventKind::AssistantError { .. }
         | NormalizedEventKind::Notice { .. } => {}
         NormalizedEventKind::TurnFailed { message, reason } => {
-            if let Some(reason) = reason {
+            // Claude reports some failures (signed out, a refusal) under the subtype `success`.
+            if let Some(reason) = reason.as_ref().filter(|reason| reason.subtype != "success") {
                 sink(DaemonEvent::System {
                     text: format!("turn failed: {}", reason.subtype),
                 });
@@ -201,6 +278,12 @@ pub(super) fn project_vendor_event(
             sink(DaemonEvent::System {
                 text: message.clone(),
             });
+            if message.contains("Not logged in") {
+                sink(DaemonEvent::System {
+                    text: "Sign in with `claude auth login`, or run `claude` and use /login."
+                        .to_string(),
+                });
+            }
         }
         NormalizedEventKind::RateLimit {
             account,
@@ -621,6 +704,19 @@ pub(super) fn claude_permission_mode_for(
     }
 }
 
+/// Pass the effort the user asked for, in Claude's own words for it.
+fn set_claude_effort(args: &mut Vec<String>, asked: Option<&str>) {
+    let level = match asked {
+        Some(level @ ("low" | "medium" | "high" | "xhigh" | "max")) => level,
+        Some("minimal" | "none") => "low",
+        _ => return,
+    };
+    match args.iter().position(|arg| arg == "--effort") {
+        Some(index) if index + 1 < args.len() => args[index + 1] = level.to_string(),
+        _ => args.extend(["--effort".to_string(), level.to_string()]),
+    }
+}
+
 /// Launch extras derivable from the vendor turn's own options. `fork_session`,
 /// `resume_session_at` and `fallback_model` have no source in the run/turn options; `max_turns`
 /// and `max_budget_usd` come from `ClaudeRunFlags` (which overrides the same flags).
@@ -643,6 +739,12 @@ pub(super) struct VendorLaunchInputs<'a> {
     pub(super) permission_mode: rightkit_agent_policy::PermissionMode,
     pub(super) prompt: &'a str,
     pub(super) account: Option<&'a ClaudeAccountLaunch>,
+}
+
+/// How many of the CLI's own sub-agents may run at once: the value of `<APP>_CLI_SUBAGENTS`,
+/// `None` (they are off) when unset, `0` or not a number.
+fn cli_sub_agents(setting: Option<String>) -> Option<u32> {
+    setting?.trim().parse::<u32>().ok().filter(|n| *n > 0)
 }
 
 /// Build the vendor child's launch spec + prompt delivery for one turn.
@@ -690,6 +792,34 @@ pub(super) fn vendor_launch_spec(
             let mut spec = options
                 .launch_spec_with(&extras)
                 .map_err(|error| format!("claude launch refused: {error}"))?;
+            // The prompt goes in at once, and the CLI does not wait for its servers by itself: without
+            // this the first request can leave with no tools at all.
+            spec.env
+                .insert("MCP_CONNECTION_NONBLOCKING".into(), "0".into());
+            // The one native tool left on loads the host's other tools when they are needed: listing
+            // them all costs about 15,000 tokens in the first request.
+            // The CLI's own sub-agents (its `Agent` tool) run inside its one process and on its
+            // tools, which are ours. Off unless the user says how many may run at once.
+            let sub_agents = cli_sub_agents(
+                std::env::var(rightkit_agent_config::env_name("CLI_SUBAGENTS")).ok(),
+            );
+            if let Some(index) = spec.args.iter().position(|arg| arg == "--tools") {
+                spec.args[index + 1] = if sub_agents.is_some() {
+                    "ToolSearch,Agent".into()
+                } else {
+                    "ToolSearch".into()
+                };
+            }
+            if let Some(at_once) = sub_agents {
+                spec.env.insert(
+                    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS".into(),
+                    at_once.to_string(),
+                );
+                // A sub-agent starts none of its own.
+                spec.env
+                    .insert("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH".into(), "1".into());
+            }
+            spec.env.insert("ENABLE_TOOL_SEARCH".into(), "true".into());
             apply_claude_account_env(&mut spec, account);
             apply_credential_precedence_guard(&mut spec, "claude", account, &ambient_env_present);
             if let Some(index) = spec.args.iter().position(|arg| arg == "--allowedTools") {
@@ -724,9 +854,13 @@ pub(super) fn vendor_launch_spec(
             let mut spec = options
                 .launch_spec()
                 .map_err(|error| format!("agy launch refused: {error}"))?;
-            // `-p` carries the prompt on argv; stdin stays closed.
-            spec.args.extend(agy_harness::user_prompt_frame(prompt));
-            Ok((spec, None))
+            // The prompt goes in on stdin: agy's `--print` takes the word after it as the prompt,
+            // and an argument is short and visible to other programs.
+            spec.args.retain(|arg| arg != "--print");
+            spec.args
+                .extend(["--input-format".into(), "stream-json".into()]);
+            let frame = serde_json::json!({"event": "user", "message": {"content": prompt}});
+            Ok((spec, Some(format!("{frame}\n"))))
         }
     }
 }
@@ -745,6 +879,87 @@ pub(super) fn vendor_conversation_scope(account: Option<&ClaudeAccountLaunch>) -
         }
         _ => "default".to_string(),
     }
+}
+
+/// What the user has told their agent, which a driven Claude is started without
+/// (`--setting-sources ""`, so that no hook of theirs runs outside the host's rules): the
+/// instruction files and skills CodeRight's own loop loads, and the user's own `CLAUDE.md`.
+/// Appended to the system prompt.
+fn append_users_context(
+    spec: &mut rightkit_agents::driver_host::LaunchSpec,
+    workspace: &std::path::Path,
+) {
+    /// One argument may not pass 128 KB on Linux.
+    const MAX_BYTES: usize = 100_000;
+    let config_dir = spec
+        .env
+        .get("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".claude"))
+        });
+    let own = config_dir.and_then(|dir| std::fs::read_to_string(dir.join("CLAUDE.md")).ok());
+    let instructions = load_cli_instruction_context_granted(workspace, &[], false);
+    let skills = crate::api_skills::skill_runtime_context_with_behavioral(
+        &crate::api_skills::default_skills_dirs(),
+        &workspace.to_string_lossy(),
+        None,
+        None,
+    );
+    // The project's own Claude skills, which Claude by itself would offer. Named with their files,
+    // to be read when they apply; only where the project is trusted, as for its instructions.
+    let project_skills = rightkit_agent_config::is_workspace_trusted(workspace)
+        .then(|| claude_project_skills(workspace))
+        .flatten();
+    let listed = compose_cli_system_prompt(skills.as_deref(), project_skills.as_deref(), None);
+    let Some(mut context) =
+        compose_cli_system_prompt(own.as_deref(), instructions.as_deref(), listed.as_deref())
+    else {
+        return;
+    };
+    if context.len() > MAX_BYTES {
+        let mut end = MAX_BYTES;
+        while !context.is_char_boundary(end) {
+            end -= 1;
+        }
+        context.truncate(end);
+        context.push_str("\n[cut here: the instructions are longer than can be passed on]");
+    }
+    rightkit_agents::driver_host::ClaudeRunFlags {
+        append_system_prompt: Some(context),
+        ..Default::default()
+    }
+    .apply(&mut spec.args);
+}
+
+/// `.claude/skills/<name>/SKILL.md` of the workspace, one line each: name, what it is for, file.
+fn claude_project_skills(workspace: &std::path::Path) -> Option<String> {
+    let mut files: Vec<_> = std::fs::read_dir(workspace.join(".claude").join("skills"))
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path().join("SKILL.md")))
+        .filter(|file| file.is_file())
+        .collect();
+    files.sort();
+    let lines: Vec<String> = files
+        .iter()
+        .filter_map(|file| {
+            let text = std::fs::read_to_string(file).ok()?;
+            let about = text
+                .lines()
+                .find_map(|line| line.strip_prefix("description:"))
+                .unwrap_or_default()
+                .trim();
+            let name = file.parent()?.file_name()?.to_string_lossy();
+            Some(format!("- {name}: {about} ({})", file.display()))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| {
+        format!(
+            "Skills of this project. Read the file of one that applies before doing the work:\n{}",
+            lines.join("\n")
+        )
+    })
 }
 
 /// Claude Code's stdin for one turn: `initialize` first, as every session sends it, then the
@@ -776,9 +991,8 @@ pub(super) fn claude_initialize_answer(
 
 /// Spawn + read one vendor turn to completion on a blocking thread.
 /// `stdin_frame` is written once and closed (Claude's stream-json input, after
-/// `initialize`, whose answer is kept in `conversations`);
-/// agy takes its prompt on argv so `stdin_frame` is `None`. Events are
-/// projected through `emit` as they arrive.
+/// `initialize`, whose answer is kept in `conversations`,
+/// and agy's). Events are projected through `emit` as they arrive.
 pub(super) fn vendor_turn_blocking(
     kind: VendorCli,
     spec: rightkit_agents::driver_host::LaunchSpec,
@@ -882,6 +1096,7 @@ pub(super) fn vendor_turn_blocking(
     let mut offset = 0_u64;
     let mut saw_delta = false;
     let mut saw_failure = false;
+    let mut conversation_gone = false;
     let mut line = String::new();
     let mut reader = BufReader::new(stdout);
     loop {
@@ -911,6 +1126,13 @@ pub(super) fn vendor_turn_blocking(
                 Err(message) => tracing::warn!(%message, "Claude Code refused initialize"),
             }
             continue;
+        }
+        conversation_gone |= trimmed.contains(NO_SUCH_CONVERSATION);
+        if let Some(reason) = host_tools_missing(trimmed, crate::host_identity::app()) {
+            emit(DaemonEvent::System { text: reason });
+            saw_failure = true;
+            let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+            break;
         }
         let parsed = match kind {
             VendorCli::ClaudeCode => parse_claude_stream_events(trimmed, offset, account.as_ref()),
@@ -958,9 +1180,53 @@ pub(super) fn vendor_turn_blocking(
                 text: format!("{}: {}", kind.binary_name(), preview_stderr(&tail)),
             });
         }
+        if conversation_gone || tail.contains(NO_SUCH_CONVERSATION) {
+            if let Ok(mut map) = conversations.lock() {
+                map.remove(&conversation_key);
+            }
+            store_conversation(&conversation_key, None);
+            emit(DaemonEvent::System {
+                text: format!(
+                    "{} no longer has this chat's conversation. The next message starts a new one there.",
+                    kind.binary_name()
+                ),
+            });
+        }
         return 1;
     }
     0
+}
+
+/// What Claude Code says when asked to resume a conversation it has deleted.
+const NO_SUCH_CONVERSATION: &str = "No conversation found";
+
+/// Why the turn cannot go on when Claude Code's first message says it could not load the host's
+/// tools. All its own tools are off, so it would otherwise answer without doing anything.
+fn host_tools_missing(line: &str, app: &str) -> Option<String> {
+    let init: serde_json::Value = serde_json::from_str(line).ok()?;
+    if init["type"] != "system" || init["subtype"] != "init" {
+        return None;
+    }
+    let server = init["mcp_servers"]
+        .as_array()?
+        .iter()
+        .find(|server| server["name"] == app)?;
+    let prefix = format!("mcp__{app}__");
+    let listed = init["tools"].as_array().is_some_and(|tools| {
+        tools
+            .iter()
+            .any(|tool| tool.as_str().is_some_and(|name| name.starts_with(&prefix)))
+    });
+    let status = server["status"].as_str().unwrap_or("unknown");
+    if status != "failed" && (status != "connected" || listed) {
+        return None;
+    }
+    let version = init["claude_code_version"]
+        .as_str()
+        .unwrap_or("(unknown version)");
+    Some(format!(
+        "Claude Code {version} could not load {app}'s tools, so the turn was stopped. Update {app}, or install an earlier Claude Code."
+    ))
 }
 
 pub(super) fn preview_stderr(tail: &str) -> String {
@@ -976,6 +1242,7 @@ pub(super) fn preview_stderr(tail: &str) -> String {
 /// What one interactive vendor turn runs: the model override, the workspace, the prompt, the
 /// host session it belongs to and the permission mode.
 pub(super) struct VendorTurn {
+    pub(super) effort: Option<String>,
     pub(super) model: Option<String>,
     pub(super) workspace: String,
     pub(super) prompt: String,
@@ -994,6 +1261,7 @@ pub(super) async fn run_vendor_turn(
     control: std::sync::Arc<RunCancellation>,
 ) -> i32 {
     let VendorTurn {
+        effort,
         model,
         workspace,
         prompt,
@@ -1003,8 +1271,7 @@ pub(super) async fn run_vendor_turn(
     control
         .admission_started
         .store(true, std::sync::atomic::Ordering::Release);
-    let status = detect(kind);
-    if !status.installed {
+    let Some(executable) = vendor_executable(kind) else {
         vendor_system(
             &events,
             format!(
@@ -1015,8 +1282,7 @@ pub(super) async fn run_vendor_turn(
         );
         control.settled();
         return 1;
-    }
-    let executable = status.path.expect("installed status carries a path");
+    };
     let workspace_path = std::path::PathBuf::from(&workspace);
     let account = if kind == VendorCli::ClaudeCode {
         match resolve_claude_account(&session_id, &workspace) {
@@ -1041,7 +1307,11 @@ pub(super) async fn run_vendor_turn(
         .lock()
         .map(|mut map| {
             let previous = map.insert(last_scope_key, scope.clone());
-            (map.get(&conversation_key).cloned(), previous)
+            let known = map.get(&conversation_key).cloned();
+            (
+                known.or_else(|| stored_conversations(&session_id).remove(&conversation_key)),
+                previous,
+            )
         })
         .unwrap_or((None, None));
     if previous_scope.is_some_and(|previous| previous != scope) && stored.is_none() {
@@ -1075,14 +1345,23 @@ pub(super) async fn run_vendor_turn(
             return 1;
         }
     };
+    if kind == VendorCli::ClaudeCode {
+        append_users_context(&mut spec, &workspace_path);
+    }
+    if kind == VendorCli::ClaudeCode {
+        set_claude_effort(&mut spec.args, effort.as_deref());
+    }
     let _bridge = match start_vendor_tool_bridge(
-        kind,
-        &workspace_path,
-        &session_id,
-        permission_mode,
+        VendorBridgeFor {
+            kind,
+            workspace: &workspace_path,
+            session_id: &session_id,
+            mode: permission_mode,
+        },
         &control,
         Some(events.clone()),
         &mut spec,
+        None,
     )
     .await
     {
@@ -1182,24 +1461,43 @@ impl Drop for VendorToolBridge {
     }
 }
 
+/// The CLI session a tool bridge serves.
+pub(super) struct VendorBridgeFor<'a> {
+    pub(super) kind: VendorCli,
+    pub(super) workspace: &'a std::path::Path,
+    pub(super) session_id: &'a str,
+    pub(super) mode: rightkit_agent_policy::PermissionMode,
+}
+
 pub(super) async fn start_vendor_tool_bridge(
-    kind: VendorCli,
-    workspace: &std::path::Path,
-    session_id: &str,
-    mode: rightkit_agent_policy::PermissionMode,
+    served: VendorBridgeFor<'_>,
     control: &std::sync::Arc<RunCancellation>,
     queue: Option<VendorEventQueue>,
     spec: &mut rightkit_agents::driver_host::LaunchSpec,
+    // The run's spending limit: the CLI is given it too, and counts only what it spends itself.
+    helpers_budget_usd: Option<f64>,
 ) -> Result<Option<VendorToolBridge>, String> {
+    let VendorBridgeFor {
+        kind,
+        workspace,
+        session_id,
+        mode,
+    } = served;
     if kind == VendorCli::Antigravity {
-        let current_exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        agy_harness::ensure_host_mcp_registered(&spec.program, &current_exe)
-            .map_err(|error| format!("Antigravity MCP registration failed: {error}"))?;
+        // agy works with its own tools. A server in its user config has no session to serve.
+        // The session is stored all the same: `--continue` goes on with a stored session.
+        InlineMcpProjection::for_vendor(workspace, session_id, mode, control, None).await?;
         return Ok(None);
     }
     {
-        let (projection, mut stream) =
-            InlineMcpProjection::for_vendor(workspace, session_id, mode, control).await?;
+        let (projection, mut stream) = InlineMcpProjection::for_vendor(
+            workspace,
+            session_id,
+            mode,
+            control,
+            helpers_budget_usd,
+        )
+        .await?;
         let live = projection
             .state
             .get_session(session_id)
@@ -1268,21 +1566,17 @@ pub(super) async fn run_vendor_turn_headless(
     control
         .admission_started
         .store(true, std::sync::atomic::Ordering::Release);
-    let status = detect(kind);
-    if !status.installed {
-        let message = format!(
+    let Some(executable) = vendor_executable(kind) else {
+        eprintln!(
             "{} is not installed — {}.",
             kind.display_name(),
             kind.install_hint()
         );
-        eprintln!("{message}");
         control.settled();
         return 1;
-    }
-    let executable = status.path.expect("installed status carries a path");
+    };
     let workspace_path = std::path::PathBuf::from(&workspace_root);
     let conversations: VendorConversationMap = Default::default();
-    let conversation_key = format!("{}:{}", kind.provider_id(), session_id);
     let permission_mode = args
         .permission_mode
         .unwrap_or(rightkit_agent_policy::PermissionMode::Ask);
@@ -1298,13 +1592,20 @@ pub(super) async fn run_vendor_turn_headless(
     } else {
         None
     };
+    let conversation_key = format!(
+        "{}:{}:{}",
+        kind.provider_id(),
+        session_id,
+        vendor_conversation_scope(account.as_ref().map(|resolved| &resolved.launch))
+    );
+    let conversation = stored_conversations(&session_id).remove(&conversation_key);
     let (mut spec, stdin_frame) = match vendor_launch_spec(
         kind,
         VendorLaunchInputs {
             executable: &executable,
             workspace: &workspace_path,
             model: model.as_deref(),
-            conversation_id: None,
+            conversation_id: conversation.as_deref(),
             permission_mode,
             prompt: &args.prompt,
             account: account.as_ref().map(|resolved| &resolved.launch),
@@ -1331,19 +1632,31 @@ pub(super) async fn run_vendor_turn_headless(
         }
         .apply(&mut spec.args),
         VendorCli::Antigravity => {
+            if args.effort.is_some() {
+                eprintln!("agy takes no effort setting: --effort is not passed on");
+            }
             for dir in &args.add_dir {
                 spec.args.extend(["--add-dir".into(), dir.clone()]);
             }
         }
     }
+    if kind == VendorCli::ClaudeCode && !args.bare {
+        append_users_context(&mut spec, &workspace_path);
+    }
+    if kind == VendorCli::ClaudeCode {
+        set_claude_effort(&mut spec.args, args.effort.as_deref());
+    }
     let _bridge = match start_vendor_tool_bridge(
-        kind,
-        &workspace_path,
-        &session_id,
-        permission_mode,
+        VendorBridgeFor {
+            kind,
+            workspace: &workspace_path,
+            session_id: &session_id,
+            mode: permission_mode,
+        },
         &control,
         None,
         &mut spec,
+        args.max_budget_usd,
     )
     .await
     {
@@ -1397,4 +1710,26 @@ pub(super) async fn run_vendor_turn_headless(
     }
     control.settled();
     code
+}
+
+#[cfg(test)]
+mod host_tools_tests {
+    use super::host_tools_missing;
+
+    fn init(status: &str, tools: serde_json::Value) -> String {
+        serde_json::json!({"type": "system", "subtype": "init", "claude_code_version": "9.9.9",
+            "mcp_servers": [{"name": "host", "status": status}], "tools": tools})
+        .to_string()
+    }
+
+    #[test]
+    fn a_turn_without_the_hosts_tools_is_stopped() {
+        let own = serde_json::json!(["ToolSearch"]);
+        let ours = serde_json::json!(["ToolSearch", "mcp__host__shell"]);
+        assert!(host_tools_missing(&init("failed", own.clone()), "host").is_some());
+        assert!(host_tools_missing(&init("connected", own.clone()), "host").is_some());
+        assert!(host_tools_missing(&init("connected", ours), "host").is_none());
+        assert!(host_tools_missing(&init("pending", own), "host").is_none());
+        assert!(host_tools_missing("not json", "host").is_none());
+    }
 }

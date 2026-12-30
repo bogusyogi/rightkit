@@ -50,13 +50,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock, RwLockWriteGuard};
 
 use crate::api::DaemonState;
 
 #[path = "api_run_changes/max_entries_per_run.rs"]
 mod max_entries_per_run;
 pub use max_entries_per_run::*;
+#[path = "run_change_records.rs"]
+mod run_change_records;
+pub(crate) use run_change_records::Records;
 
 #[path = "api_run_changes/observed_diff.rs"]
 mod observed_diff;

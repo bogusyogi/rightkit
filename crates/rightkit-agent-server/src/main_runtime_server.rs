@@ -720,14 +720,15 @@ pub(super) async fn serve(
     // instead of leaving a background wakeup behind.
     // R26: only this path, the daemon's, can host Membrane's resident.
     crate::membrane_binding::resident_host::bind_presence(state.presence.clone());
+    crate::session_release::return_free_pages_as_memory_grows();
     let idle_state = state.clone();
     // RA-003: the sweep itself now runs for real (see
     // `api_clients::run_daemon_idle_eviction_sweep`) instead of only reaping
     // expired client leases. Off by default: `<PREFIX>_IDLE_EVICTION_MINUTES`
-    // opts in. Idle = no turn, no SSE subscriber, no attached client.
-    // Not on by default until an evicted session resumes on its next turn
-    // (issue 476; the 2026-11-07 session audit found the 30-minute default
-    // broke resume for every `serve`).
+    // or `idle_evict` opts in. Idle: see `session_release::in_use`.
+    // The 30-minute default was withdrawn once because an evicted session did
+    // not resume on its next turn (issue 476); it is behind the switch until
+    // that is measured again.
     let idle_eviction_policy = crate::api_clients::idle_eviction_policy_from_env();
     let _idle_eviction_loop = crate::daemon::idle_eviction::IdleEvictionLoop::start(
         std::time::Duration::from_secs(60),

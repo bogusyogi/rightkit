@@ -28,6 +28,7 @@
       "rightkit-agent-engine-runtime-middleware": "0.1.8",
       "rightkit-agent-engine-runtime-resources": "0.1.5",
       "rightkit-agent-engine-storage": "0.4.1",
+      "rightkit-agent-engine-storage-workflow": "0.0.1",
       "rightkit-agent-engine-tasks": "0.4.0",
       "rightkit-agent-gateway": "0.5.0",
       "rightkit-agent-host-traits": "0.1.3",
@@ -44,12 +45,15 @@
       "rightkit-agent-recipes": "0.1.5",
       "rightkit-agent-server": "0.7.0",
       "rightkit-agent-server-contract": "0.1.0",
+      "rightkit-agent-server-tui": "0.0.1",
       "rightkit-agent-skills": "0.3.0",
+      "rightkit-agent-syntax": "0.0.1",
       "rightkit-agent-task-contract": "0.1.6",
       "rightkit-agent-task-journal": "0.2.0",
       "rightkit-agent-telemetry": "0.1.2",
       "rightkit-agent-tool-spi": "0.1.0",
       "rightkit-agent-tools": "0.5.3",
+      "rightkit-agent-tools-fs": "0.0.1",
       "rightkit-agent-tools-fs-exec": "0.1.0",
       "rightkit-agent-tools-runtime-ext": "0.1.0",
       "rightkit-agent-tools-vcs": "0.1.0",
@@ -89,6 +93,7 @@
       "rightkit-chat-bridge-adapters": "0.1.1",
       "rightkit-chat-bridge-core": "0.1.1",
       "rightkit-child-process": "0.5.23",
+      "rightkit-child-process-core": "0.0.1",
       "rightkit-clipboard": "0.1.3",
       "rightkit-clipboard-history": "0.5.1",
       "rightkit-cloudflare-setup": "0.1.2",
@@ -2212,5 +2217,5 @@
       "version": "0.15.0"
     }
   },
-  "refreshedAt": "2026-12-30T14:08:24.615Z"
+  "refreshedAt": "2026-12-30T14:13:24.878Z"
 }

@@ -95,6 +95,9 @@ pub struct FanoutToolContext {
     #[cfg(feature = "host")]
     pub permission_mode: PermissionMode,
     pub workspace_trust: WorkspaceTrust,
+    /// Each edited file's text before the turn's edit: a check that reads whole files counts only
+    /// what the edit introduced.
+    pub before: std::sync::Arc<HashMap<PathBuf, String>>,
 }
 
 #[cfg(feature = "host")]
@@ -253,6 +256,12 @@ fn assemble(request: FanoutRequest<'_>) -> Result<Assembled, Vec<ReceiptBindingE
         #[cfg(feature = "host")]
         permission_mode: request.permission_mode,
         workspace_trust: request.workspace_trust,
+        before: std::sync::Arc::new(
+            normalized
+                .iter()
+                .filter_map(|m| Some((m.path.clone(), m.previous_content.clone()?)))
+                .collect(),
+        ),
     };
     // Read-only discovery preflight: resolve the project profile (strict
     // `<state-dir>/verification.json`, Python project roots/interpreters,

@@ -21,6 +21,13 @@ pub const OPENAI_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub const OPENAI_AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
 pub const OPENAI_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 pub const OPENAI_REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
+/// Short-code sign-in: the person opens the page on any machine and types the code, so it also
+/// works where no browser can reach this process.
+pub const OPENAI_DEVICE_PAGE: &str = "https://auth.openai.com/codex/device";
+const OPENAI_DEVICE_CODE_URL: &str = "https://auth.openai.com/api/accounts/deviceauth/usercode";
+const OPENAI_DEVICE_TOKEN_URL: &str = "https://auth.openai.com/api/accounts/deviceauth/token";
+const OPENAI_DEVICE_REDIRECT_URI: &str = "https://auth.openai.com/deviceauth/callback";
+const OPENAI_DEVICE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 pub const OPENAI_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
 pub const OPENAI_CODEX_DEFAULT_MODEL: &str = "gpt-6.1-sol";
 pub const OPENAI_SCOPE: &str = "openid profile email offline_access";
@@ -111,6 +118,17 @@ pub trait FormPoster: Send + Sync {
         body: BTreeMap<String, String>,
         signal: AuthSignal,
     ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// JSON POST that returns the status and text of any answer. The short-code sign-in needs it;
+    /// a poster without it offers the browser sign-in only.
+    fn post_json<'a>(
+        &'a self,
+        _url: &'a str,
+        _body: serde_json::Value,
+        _signal: AuthSignal,
+    ) -> BoxFuture<'a, Result<(u16, String), String>> {
+        Box::pin(async { Err("this poster sends forms only".to_string()) })
+    }
 }
 
 /// Form POST through the shared provider HTTP client (`rightkit-http`): no redirects, bounded by
@@ -157,6 +175,31 @@ impl FormPoster for HttpFormPoster {
                 return Err(format!("HTTP request failed. status={status}; url={url}"));
             }
             Ok(response.text())
+        })
+    }
+
+    fn post_json<'a>(
+        &'a self,
+        url: &'a str,
+        body: serde_json::Value,
+        signal: AuthSignal,
+    ) -> BoxFuture<'a, Result<(u16, String), String>> {
+        Box::pin(async move {
+            signal.check().map_err(|error| error.message)?;
+            let http = crate::agent_providers::http::provider_client_with_ceiling(
+                url,
+                crate::agent_providers::http::Route::Ambient,
+                self.timeout,
+            );
+            let request = rightkit_http::Request::post(url.to_string())
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .body(body.to_string().into_bytes());
+            let response = http
+                .send_any(&request)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok((response.status, response.text()))
         })
     }
 }
@@ -311,6 +354,103 @@ async fn openai_callback_from_bind(
         .map(|code| code.expose().to_string())
 }
 
+/// A short code waiting to be typed on [`OPENAI_DEVICE_PAGE`].
+struct DeviceCode {
+    id: String,
+    user_code: String,
+    interval: std::time::Duration,
+}
+
+/// Ask for a short code. `None` when the server gives none: the browser sign-in still works.
+async fn openai_device_code(poster: &dyn FormPoster, signal: AuthSignal) -> Option<DeviceCode> {
+    let body = serde_json::json!({ "client_id": OPENAI_CLIENT_ID });
+    let (status, text) = poster
+        .post_json(OPENAI_DEVICE_CODE_URL, body, signal)
+        .await
+        .ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    parse_device_code(&text)
+}
+
+fn parse_device_code(text: &str) -> Option<DeviceCode> {
+    let answer: serde_json::Value = serde_json::from_str(text).ok()?;
+    let interval = &answer["interval"];
+    let seconds = interval
+        .as_u64()
+        .or_else(|| interval.as_str()?.trim().parse().ok())
+        .unwrap_or(5);
+    Some(DeviceCode {
+        id: answer["device_auth_id"].as_str()?.to_string(),
+        user_code: answer["user_code"].as_str()?.to_string(),
+        interval: std::time::Duration::from_secs(seconds.clamp(1, 60)),
+    })
+}
+
+/// What one poll of the token address says.
+#[derive(Debug, PartialEq, Eq)]
+enum DevicePoll {
+    Waiting,
+    Slower,
+    Granted { code: String, verifier: String },
+    Failed(String),
+}
+
+fn read_device_poll(status: u16, text: &str) -> DevicePoll {
+    let answer: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    if (200..300).contains(&status) {
+        return match (
+            answer["authorization_code"].as_str(),
+            answer["code_verifier"].as_str(),
+        ) {
+            (Some(code), Some(verifier)) => DevicePoll::Granted {
+                code: code.to_string(),
+                verifier: verifier.to_string(),
+            },
+            _ => DevicePoll::Failed("the sign-in answer had no authorization code".to_string()),
+        };
+    }
+    let reason = answer["error"]["code"]
+        .as_str()
+        .or_else(|| answer["error"].as_str());
+    match (status, reason) {
+        (_, Some("slow_down")) => DevicePoll::Slower,
+        (403 | 404, _) | (_, Some("deviceauth_authorization_pending")) => DevicePoll::Waiting,
+        // The body is not repeated: it can hold sign-in data.
+        _ => DevicePoll::Failed(format!("short-code sign-in failed with status {status}")),
+    }
+}
+
+/// Wait until the code has been typed; gives the authorization code and its verifier.
+async fn openai_device_grant(
+    poster: &dyn FormPoster,
+    device: DeviceCode,
+    signal: AuthSignal,
+) -> Result<(String, String), AuthError> {
+    let until = tokio::time::Instant::now() + OPENAI_DEVICE_LIFETIME;
+    let mut interval = device.interval;
+    let body = serde_json::json!({"device_auth_id": device.id, "user_code": device.user_code});
+    while tokio::time::Instant::now() < until {
+        tokio::time::sleep(interval).await;
+        signal.check()?;
+        // A dropped connection while waiting is not an answer: ask again.
+        let Ok((status, text)) = poster
+            .post_json(OPENAI_DEVICE_TOKEN_URL, body.clone(), signal.clone())
+            .await
+        else {
+            continue;
+        };
+        match read_device_poll(status, &text) {
+            DevicePoll::Waiting => {}
+            DevicePoll::Slower => interval += std::time::Duration::from_secs(5),
+            DevicePoll::Granted { code, verifier } => return Ok((code, verifier)),
+            DevicePoll::Failed(reason) => return Err(AuthError::oauth(reason)),
+        }
+    }
+    Err(AuthError::oauth("the sign-in code has expired"))
+}
+
 async fn race_openai_input(
     callback: impl std::future::Future<Output = Option<String>> + Send,
     manual: impl std::future::Future<Output = Result<String, AuthError>> + Send,
@@ -433,16 +573,59 @@ impl SubscriptionLogin for OpenAICodexOAuth {
                 url: url.clone(),
                 instructions: Some("Complete login in your browser; paste the final redirect URL if callback fails.".into()),
             });
+            let device = openai_device_code(self.poster.as_ref(), interaction.signal()).await;
+            if let Some(device) = &device {
+                interaction.notify(AuthEvent::DeviceCode {
+                    user_code: device.user_code.clone(),
+                    verification_uri: OPENAI_DEVICE_PAGE.into(),
+                    interval_seconds: Some(device.interval.as_secs()),
+                    expires_in_seconds: Some(OPENAI_DEVICE_LIFETIME.as_secs()),
+                });
+            }
+            let waiting = device.is_some();
+            let granted = async {
+                match device {
+                    Some(device) => {
+                        openai_device_grant(self.poster.as_ref(), device, interaction.signal())
+                            .await
+                    }
+                    None => std::future::pending().await,
+                }
+            };
             let cancel = CancelToken::new();
             let callback = openai_callback(&state, cancel.clone());
-            let input = race_openai_input(
+            // The browser way running out of time must not end the wait for the short code.
+            let callback = async {
+                match callback.await {
+                    None if waiting => std::future::pending().await,
+                    answer => answer,
+                }
+            };
+            let browser = race_openai_input(
                 callback,
                 interaction.prompt(AuthPrompt::ManualCode {
                     message: "Paste the authorization code or full redirect URL:".into(),
                     placeholder: Some(OPENAI_REDIRECT_URI.into()),
                 }),
-            )
-            .await;
+            );
+            let input = tokio::select! {
+                input = browser => input,
+                grant = granted => {
+                    cancel.cancel();
+                    let (code, verifier) = grant?;
+                    let request = client
+                        .authorization_request_for(OPENAI_DEVICE_REDIRECT_URI, &verifier)
+                        .map_err(|error| AuthError::oauth(error.to_string()))?;
+                    return redeem_openai_code(
+                        self.poster.as_ref(),
+                        &client,
+                        &request,
+                        &code,
+                        interaction.signal(),
+                    )
+                    .await;
+                }
+            };
             // Release the fixed callback port whichever side won.
             cancel.cancel();
             let input = input?;
@@ -653,8 +836,22 @@ mod codex_originator_refusal_tests {
         }
     }
 
+    /// Never reaches the network.
+    struct Offline;
+
+    impl FormPoster for Offline {
+        fn post_form<'a>(
+            &'a self,
+            _url: &'a str,
+            _body: BTreeMap<String, String>,
+            _signal: AuthSignal,
+        ) -> BoxFuture<'a, Result<String, String>> {
+            Box::pin(async { Err("offline".to_string()) })
+        }
+    }
+
     fn poster() -> Arc<dyn FormPoster> {
-        Arc::new(HttpFormPoster::default())
+        Arc::new(Offline)
     }
 
     #[tokio::test]
@@ -683,6 +880,38 @@ mod codex_originator_refusal_tests {
             .map(|(_, value)| value.into_owned())
             .collect();
         assert_eq!(originators, vec!["coderight".to_string()]);
+    }
+
+    #[test]
+    fn a_short_code_answer_is_read_with_either_interval_form() {
+        let text = r#"{"device_auth_id":"d","user_code":"AB-12","interval":"7"}"#;
+        let device = parse_device_code(text).unwrap();
+        assert_eq!(
+            (device.user_code.as_str(), device.interval.as_secs()),
+            ("AB-12", 7)
+        );
+        let number = r#"{"device_auth_id":"d","user_code":"AB-12","interval":3}"#;
+        assert_eq!(parse_device_code(number).unwrap().interval.as_secs(), 3);
+        assert!(parse_device_code(r#"{"interval":5}"#).is_none());
+    }
+
+    #[test]
+    fn a_short_code_poll_waits_slows_grants_or_fails() {
+        assert_eq!(read_device_poll(403, "{}"), DevicePoll::Waiting);
+        let pending = r#"{"error":{"code":"deviceauth_authorization_pending"}}"#;
+        assert_eq!(read_device_poll(400, pending), DevicePoll::Waiting);
+        assert_eq!(
+            read_device_poll(400, r#"{"error":"slow_down"}"#),
+            DevicePoll::Slower
+        );
+        let granted = r#"{"authorization_code":"c","code_verifier":"v"}"#;
+        assert!(matches!(
+            read_device_poll(200, granted),
+            DevicePoll::Granted { .. }
+        ));
+        assert!(matches!(read_device_poll(200, "{}"), DevicePoll::Failed(_)));
+        let failed = read_device_poll(500, r#"{"error":"boom secret"}"#);
+        assert!(matches!(failed, DevicePoll::Failed(reason) if !reason.contains("secret")));
     }
 
     #[test]

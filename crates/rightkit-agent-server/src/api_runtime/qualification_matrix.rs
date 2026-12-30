@@ -151,6 +151,7 @@ pub(super) async fn post_qualification_matrix_run(
         let (response, receiver) = tokio::sync::oneshot::channel();
         let probe = crate::api::DriverToolRequest {
             call: rightkit_agent_engine_protocol::ToolCall {
+                extra_content: None,
                 id: format!("ops006:{session_id}:{index}"),
                 name: capability.clone(),
                 arguments_json: arguments.to_string(),

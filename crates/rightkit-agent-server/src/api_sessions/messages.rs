@@ -67,9 +67,115 @@ fn evt005_qualification_fault(point: &str) {
     }
 }
 
+/// The session's config key the queued messages are kept under, so they outlive the daemon.
+const QUEUED_KEY: &str = "queuedMessages";
+
+/// Write the session's queue beside the session: it is otherwise held only in this process, and
+/// a message handed to a turn counted as sent although a killed daemon never gave it to a model.
+async fn store_queue(state: &DaemonState, id: &str) {
+    let Some(storage) = state.storage.clone() else {
+        return;
+    };
+    let items: Vec<serde_json::Value> = steering::with_session(id, |queue| queue.list())
+        .into_iter()
+        .map(|item| serde_json::json!({"text": item.text, "afterSeq": item.after_seq}))
+        .collect();
+    let text = (!items.is_empty()).then(|| serde_json::Value::Array(items).to_string());
+    let stored = storage.lock().await.update_session_config_string(
+        id,
+        QUEUED_KEY,
+        text.as_deref(),
+        &now_iso(),
+    );
+    if let Err(error) = stored {
+        tracing::warn!(session_id = %id, %error, "the queued messages could not be stored");
+    }
+}
+
+/// On a revived session: queue again every stored message no turn was given, in order.
+pub(crate) async fn restore_queued_steering(
+    state: &DaemonState,
+    live: &crate::api::LiveSession,
+    stored: &str,
+) {
+    let Some(storage) = state.storage.clone() else {
+        return;
+    };
+    let items: Vec<serde_json::Value> = serde_json::from_str(stored).unwrap_or_default();
+    let from = items
+        .iter()
+        .filter_map(|item| item["afterSeq"].as_i64())
+        .min()
+        .unwrap_or(0);
+    let delivered: Vec<(i64, String)> = {
+        let store = storage.lock().await;
+        store
+            .all_events(&live.id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|event| event.seq > from && event.kind == "humanSteeringInjected")
+            .filter_map(|event| {
+                let payload: serde_json::Value = serde_json::from_str(&event.payload_json).ok()?;
+                let text = payload["text"].as_str()?;
+                // A long message is stored cut, with this mark.
+                Some((
+                    event.seq,
+                    text.trim_end_matches("... [truncated]").to_string(),
+                ))
+            })
+            .collect()
+    };
+    let mut used = std::collections::HashSet::new();
+    for item in items {
+        let (Some(text), after) = (
+            item["text"].as_str(),
+            item["afterSeq"].as_i64().unwrap_or(0),
+        ) else {
+            continue;
+        };
+        let given = delivered.iter().find(|(seq, sent)| {
+            *seq > after && !sent.is_empty() && text.starts_with(sent) && !used.contains(seq)
+        });
+        if let Some((seq, _)) = given {
+            used.insert(*seq);
+            continue;
+        }
+        // A queued stop belonged to the turn that died with the daemon.
+        if ["/cancel", "/stop", "/interrupt"]
+            .iter()
+            .any(|command| text.starts_with(command))
+        {
+            continue;
+        }
+        let queued = steering::with_session(&live.id, |queue| {
+            let item = queue.enqueue(text.to_string())?;
+            queue.set_after_seq(&item.id, after);
+            Ok::<_, steering::QueueError>(item)
+        });
+        let (Ok(queued), Some(tx)) = (queued, &live.steer_tx) else {
+            continue;
+        };
+        if tx.try_send(queued.text).is_ok() {
+            let _ = steering::with_session(&live.id, |queue| queue.mark_dispatched(&queued.id));
+        }
+    }
+    store_queue(state, &live.id).await;
+}
+
 /// Release a deleted session's steering queue (called when the session is deleted).
 pub(crate) fn retire_steering_queue(session_id: &str) {
     steering::retire_session(session_id);
+}
+
+pub(crate) fn has_undelivered_steering(session_id: &str) -> bool {
+    steering::has_undelivered(session_id)
+}
+
+/// Drop the queue of a session that ended, unless it still holds input for when it is resumed.
+pub(crate) fn retire_delivered_steering_queue(session_id: &str) {
+    if !steering::has_undelivered(session_id) {
+        steering::retire_session(session_id);
+    }
 }
 
 /// Whether `POST /sessions/{id}/messages` may create a new session under the
@@ -144,10 +250,17 @@ pub(crate) async fn post_message(
                     .flatten()
                     .is_some();
                 if stored {
+                    let refusal = crate::resume_refusal::take(&id);
+                    let detail = refusal.as_ref().map_or_else(
+                        || "this session has stored history but could not be resumed; see the daemon log for the reason".to_string(),
+                        |refusal| refusal.message(&id),
+                    );
                     return Err(machine_error(
                         StatusCode::CONFLICT,
-                        "session_resume_failed",
-                        "this session has stored history but could not be resumed; see the daemon log for the reason",
+                        refusal
+                            .as_ref()
+                            .map_or("session_resume_failed", |refusal| refusal.code()),
+                        &detail,
                         &rightkit_agent_engine_protocol::uuid_v7(),
                         false,
                         "none",
@@ -190,6 +303,7 @@ pub(crate) async fn post_message(
                 let _ = tx.send(true);
             }
             existing.kill_background_shells();
+            existing.mark_removed();
             drop(existing);
             lock_recover(&state.sessions, "sessions").remove(&id);
             state
@@ -406,6 +520,22 @@ pub(crate) async fn post_message(
         seq
     };
     evt005_qualification_fault("after_admission_before_dispatch");
+    // `rules`: only a message with user trust may change a standing rule, and only once its
+    // event is stored. The engine reads the ledger before the request this message starts.
+    if rightkit_agent_engine_core::harness_options::rules()
+        && transcript_trust.trust == ContentTrust::User
+    {
+        if let Some(storage) = &live.storage {
+            crate::user_rules::record_user_message(
+                storage,
+                &live.workspace_root,
+                &id,
+                user_seq,
+                &body.text,
+            )
+            .await;
+        }
+    }
     let user_message_id = format!("user-{user_seq}");
     let _accepting = live.accept_prompt();
     // The transcript guard must not be part of this future's state: holding a
@@ -428,11 +558,10 @@ pub(crate) async fn post_message(
         }
     }
 
-    let reminder = crate::api::user_turn_reminder_in_session(
+    let reminder = crate::api::user_turn_reminder_with_state_at(
         &user_created_at,
         &[],
         crate::api::session_state_note(&live, &id, user_seq).as_deref(),
-        Some(live.created_at.as_str()),
     );
     let direct_engine_content =
         direct_message_engine_payload(&engine_content, &transcript_trust, &reminder);
@@ -476,14 +605,15 @@ pub(crate) async fn post_message(
     // that enforces licences, only with the `routing` Pro feature.
     // W8G-01 (#494): a session carrying the per-session trust grant reads the workspace layer
     // whole, like its conductor (W7T-02), so its conductor-routing setting is honoured.
-    let routing_enabled = crate::daemon_state::load_workspace_config_granted(
-        std::path::Path::new(live.workspace_root.trim()),
-        crate::daemon_state::session_config_granted(&id),
-    )
-    .orchestration
-    .conductor_routing()
+    // The configuration files are read last: the other two answers cost nothing.
+    let routing_enabled = live.isolation_refusal.is_none()
         && require_license_feature(&state, "routing").is_ok()
-        && live.isolation_refusal.is_none();
+        && crate::daemon_state::load_workspace_config_granted(
+            std::path::Path::new(live.workspace_root.trim()),
+            crate::daemon_state::session_config_granted(&id),
+        )
+        .orchestration
+        .conductor_routing();
     let classifier = state.dispatch_classifier();
     let dispatch_conduit = live.conduit.clone();
     let dispatch_session_id = id.clone();
@@ -922,6 +1052,7 @@ async fn steer_session_once(
                 .ok_or(StatusCode::BAD_REQUEST)?;
             let item = steering::with_session(&id, |queue| queue.edit(item_id, text.to_owned()))
                 .map_err(|_| StatusCode::CONFLICT)?;
+            store_queue(&state, &id).await;
             return Ok(Json(serde_json::json!({ "edited": true, "item": item })));
         }
         if action == "reorder" {
@@ -931,11 +1062,13 @@ async fn steer_session_once(
                 .ok_or(StatusCode::BAD_REQUEST)? as usize;
             steering::with_session(&id, |queue| queue.reorder(item_id, position))
                 .map_err(|_| StatusCode::CONFLICT)?;
+            store_queue(&state, &id).await;
             return Ok(Json(serde_json::json!({ "reordered": true })));
         }
         if action == "remove" {
             steering::with_session(&id, |queue| queue.remove(item_id))
                 .map_err(|_| StatusCode::CONFLICT)?;
+            store_queue(&state, &id).await;
             return Ok(Json(serde_json::json!({ "removed": true })));
         }
         let Some(tx) = &live.steer_tx else {
@@ -963,6 +1096,12 @@ async fn steer_session_once(
             steering::QueueError::Full => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::BAD_REQUEST,
         })?;
+    // Stored before it is handed on: from the answer to this request the message is kept.
+    if let Some(storage) = state.storage.clone() {
+        let seq = storage.lock().await.latest_seq(&id).unwrap_or(0);
+        steering::with_session(&id, |queue| queue.set_after_seq(&item.id, seq));
+    }
+    store_queue(&state, &id).await;
     match &live.steer_tx {
         Some(tx) => {
             touch_session(&live);

@@ -168,7 +168,7 @@ pub fn spawn_schedule_runner(state: DaemonState) {
 static RECONCILED_ROOTS: std::sync::LazyLock<std::sync::Mutex<HashSet<PathBuf>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashSet::new()));
 
-async fn run_once(state: &DaemonState) {
+pub(crate) async fn run_once(state: &DaemonState) {
     let epoch_minute = current_epoch_minute();
     for root in scheduled_workspace_roots(state, true) {
         // R7: the first time this daemon sees a workspace, close the runs a previous daemon left open.

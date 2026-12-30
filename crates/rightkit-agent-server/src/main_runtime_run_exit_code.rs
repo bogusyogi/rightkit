@@ -139,6 +139,8 @@ pub(super) fn run_exit_code_from_failure_kind(kind: &str, error: &str) -> RunExi
         // The engine's output-limit failure: it has its own runFailed.kind but no
         // error.code of its own (headless-cli.md fixes that set per contract version).
         "incomplete_output" => RunExitCode::Generic,
+        // A guard stop requires review or a changed task, not blind retry.
+        "tool_loop_stalled" => RunExitCode::Generic,
         // Unmapped kinds (provider_error, other) funnel through the legacy
         // error-text classifier so api-key error text keeps mapping to Auth.
         _ => run_exit_code_from_cli(cli_exit_code_from_error(error)),
@@ -171,4 +173,14 @@ pub(crate) fn final_run_exit_code(
         return terminal_event.unwrap_or(RunExitCode::Success);
     }
     terminal_event.unwrap_or(fallback_for_err)
+}
+
+#[cfg(test)]
+#[test]
+fn tool_loop_stalled_is_nonzero_and_nonretryable_by_kind() {
+    // The message deliberately resembles an auth failure. The typed kind wins.
+    let code = run_exit_code_from_failure_kind("tool_loop_stalled", "api-key unauthorized");
+    assert_eq!(code, RunExitCode::Generic);
+    assert_ne!(code.as_i32(), 0);
+    assert!(!code.retryable());
 }

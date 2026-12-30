@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tool-spi"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The `Tool` trait, `ToolContext` and the state the coding tools share (workspace file service, sandbox, process records)."
@@ -20,12 +20,14 @@ os-keyring = ["rightkit-mcp/agent_mcp-os-keyring"]
 embeddings = []
 
 [dependencies]
-rightkit-daemon = { version = "0.9.0", path = "../rightkit-daemon" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+rightkit-agent-syntax = { version = "0.1.0", path = "../rightkit-agent-syntax" }
 tokio = { workspace = true }
 bytes = "1"
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
+rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
+regex = "1"
 rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources" }
 rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
@@ -38,8 +40,6 @@ url = "2"
 async-trait = "0.1"
 rightkit-child-process = { version = "0.5.22", features = ["tokio"], path = "../rightkit-child-process" }
 tempfile = "3"
-rightkit-pdf = { version = "0.5.0", path = "../rightkit-pdf", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"

@@ -1,3 +1,4 @@
+use super::normalize_provider_stream::is_summary_request;
 use super::*;
 
 impl ProviderLlmClient {
@@ -130,7 +131,7 @@ impl ProviderLlmClient {
     pub(super) fn anthropic_options(&self, metadata: &LlmRequestMetadata) -> AnthropicOptions {
         AnthropicOptions {
             cache_retention: provider_cache_retention(metadata),
-            deferred_tools: lock_recover(&self.deferred_tool_defs, "deferred tool defs").clone(),
+            deferred_tools: DeferredTools(Some(lock_recover(&self.tools, "tool registry").clone())),
             prefix_mismatch: if self.drop_block.load(Ordering::SeqCst) {
                 rightkit_llm::agent_providers::ThinkingBlockBinding::DropBlock
             } else {
@@ -159,7 +160,7 @@ impl ProviderLlmClient {
         let options = self.anthropic_options(metadata);
         let mut client = client
             .with_cache_retention(options.cache_retention)
-            .with_deferred_tools(options.deferred_tools)
+            .with_deferred_tools(options.deferred_tools.definitions())
             .with_retry_notifier(metadata.retry_notifier.clone());
         if let Some(binding) = self.request_authority_binding(metadata)? {
             client = client.with_request_authority(binding);
@@ -222,9 +223,7 @@ impl ProviderLlmClient {
                 _ => None,
             })
             .sum();
-        let tool_prelude_bytes = serde_json::to_string(tool_defs)
-            .map(|encoded| encoded.len())
-            .unwrap_or_default();
+        let tool_prelude_bytes = encoded_bytes(tool_defs);
         let (provider, model) = self.telemetry_attribution();
         rightkit_agent_telemetry::record_prompt_overhead(
             rightkit_agent_telemetry::PromptOverheadEvent {
@@ -246,12 +245,14 @@ impl ProviderLlmClient {
         tool_defs: &[serde_json::Value],
         promoted_names: &std::collections::HashSet<String>,
     ) {
-        let visible_turn_ids: Vec<String> = messages
-            .iter()
-            .filter(|message| transcript_to_wire(message).is_some())
-            .map(|message| message.id().to_string())
-            .collect();
-        let transcript_counts = transcript_tool_counts(messages);
+        // Only the newest identities: the telemetry store keeps no more, and naming every message
+        // once per tool per request made a long session's cost grow with the square of its length.
+        let visible_turn_ids = newest_visible_turn_ids(messages);
+        let transcript_counts = {
+            let mut tally = lock_recover(&self.transcript_tally, "transcript tool tally");
+            tally.read(messages);
+            tally.counts()
+        };
         for definition in tool_defs {
             let Some(name) = definition["function"]["name"].as_str() else {
                 continue;
@@ -312,7 +313,8 @@ impl ProviderLlmClient {
                         "provider_request_transcript",
                         visible_turn_ids.clone(),
                     ),
-                ),
+                )
+                .with_visible_turn_total(messages.len() as u64),
             );
         }
     }
@@ -401,8 +403,6 @@ impl ProviderLlmClient {
 
         // P0-C 2b/2c: canonically-ordered, ceiling-checked tool schema block.
         let tool_registry = lock_recover(&self.tools, "tool registry").clone();
-        *lock_recover(&self.deferred_tool_defs, "deferred tool defs") =
-            rightkit_agent_coding_tools::registry::deferred_tool_defs(tool_registry.as_ref());
         let tool_defs = {
             let promoted = lock_recover(&self.promoted_tools, "promoted tool state");
             tool_defs_for_messages_checked(tool_registry.as_ref(), &promoted)
@@ -416,6 +416,14 @@ impl ProviderLlmClient {
         };
         self.record_tool_schema_observations(messages, &tool_defs, &promoted_snapshot);
         self.record_prompt_overhead_metric(messages, &tool_defs);
+
+        // A summary writer is asked for text alone: offered tools, a model may answer with calls
+        // and the compaction fails. The session's catalogue above is observed either way.
+        let tool_defs = if is_summary_request(messages) {
+            Vec::new()
+        } else {
+            tool_defs
+        };
 
         // P0-C 2c: fold tool_defs into this request's stable_prefix_key
         // (telemetry attribution + OpenAI's official prompt_cache_key hint —
@@ -495,7 +503,7 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
-            deferred_tool_defs: Mutex::new(Vec::new()),
+            transcript_tally: Mutex::new(TranscriptToolTally::default()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -536,7 +544,7 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
-            deferred_tool_defs: Mutex::new(Vec::new()),
+            transcript_tally: Mutex::new(TranscriptToolTally::default()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -562,7 +570,7 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
-            deferred_tool_defs: Mutex::new(Vec::new()),
+            transcript_tally: Mutex::new(TranscriptToolTally::default()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -595,7 +603,7 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: Some(lineage_budget),
             promoted_tools: Mutex::new(PromotedToolState::new()),
-            deferred_tool_defs: Mutex::new(Vec::new()),
+            transcript_tally: Mutex::new(TranscriptToolTally::default()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -700,81 +708,215 @@ pub(super) struct TranscriptToolCounts {
     pub(super) bytes_complete: bool,
 }
 
-/// Derive only facts present in transcript rows. A tool result without a
-/// retrievable `OutputRef` is not silently treated as a zero-byte result.
-pub(super) fn transcript_tool_counts(
-    messages: &[TranscriptMessage],
-) -> BTreeMap<String, TranscriptToolCounts> {
-    let mut calls = BTreeMap::<String, String>::new();
-    for message in messages {
-        if let TranscriptMessage::Assistant { tool_calls, .. } = message {
-            for call in tool_calls {
-                calls
-                    .entry(call.id.clone())
-                    .or_insert_with(|| call.name.clone());
+/// Bytes `values` takes as JSON, counted without building the text.
+pub(crate) fn encoded_bytes(values: &[serde_json::Value]) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    match serde_json::to_writer(&mut count, values) {
+        Ok(()) => count.0,
+        Err(_) => 0,
+    }
+}
+
+/// Message identities one tool-schema observation names, newest last.
+const VISIBLE_TURN_IDS_PER_OBSERVATION: usize = 16;
+
+/// The newest messages that reach the wire, in transcript order.
+fn newest_visible_turn_ids(messages: &[TranscriptMessage]) -> Vec<String> {
+    let mut newest: Vec<String> = messages
+        .iter()
+        .rev()
+        .filter(|message| transcript_to_wire(message).is_some())
+        .take(VISIBLE_TURN_IDS_PER_OBSERVATION)
+        .map(|message| message.id().to_string())
+        .collect();
+    newest.reverse();
+    newest
+}
+
+/// One tool's calls and results in the transcript read so far.
+#[derive(Default)]
+struct ToolTally {
+    invocations: u64,
+    successes: u64,
+    failures: u64,
+    bytes: u64,
+    /// A result had no size, or the sum overflowed.
+    bytes_unknown: bool,
+}
+
+/// The transcript facts of the tool-schema telemetry, kept between requests. A transcript that grew
+/// is read from where the last request stopped. One that was compacted, rewound or otherwise
+/// rewritten no longer has the marked message in its place, and is read again from the start.
+#[derive(Default)]
+pub(crate) struct TranscriptToolTally {
+    /// Position and identity of the last assistant or tool message read.
+    mark: Option<(usize, String)>,
+    /// Every call read, by id: its tool, and whether its result was read.
+    calls: std::collections::HashMap<String, (String, bool)>,
+    tools: BTreeMap<String, ToolTally>,
+}
+
+impl TranscriptToolTally {
+    fn read(&mut self, messages: &[TranscriptMessage]) {
+        let grown = self
+            .mark
+            .as_ref()
+            .is_some_and(|(at, id)| messages.get(*at).is_some_and(|message| message.id() == id));
+        if !grown {
+            *self = Self::default();
+        }
+        let from = self.mark.as_ref().map_or(0, |(at, _)| at + 1);
+        let mut last = None;
+        for (at, message) in messages.iter().enumerate().skip(from) {
+            match message {
+                TranscriptMessage::Assistant { tool_calls, .. } => {
+                    last = Some((at, message.id()));
+                    for call in tool_calls {
+                        if self.calls.contains_key(&call.id) {
+                            continue;
+                        }
+                        self.calls
+                            .insert(call.id.clone(), (call.name.clone(), false));
+                        let row = self.tools.entry(call.name.clone()).or_default();
+                        row.invocations = row.invocations.saturating_add(1);
+                    }
+                }
+                TranscriptMessage::Tool {
+                    tool_call_id,
+                    is_error,
+                    output,
+                    ..
+                } => {
+                    last = Some((at, message.id()));
+                    let Some((tool, settled)) = self.calls.get_mut(tool_call_id) else {
+                        continue;
+                    };
+                    if std::mem::replace(settled, true) {
+                        continue;
+                    }
+                    let row = self.tools.entry(tool.clone()).or_default();
+                    if *is_error {
+                        row.failures = row.failures.saturating_add(1);
+                    } else {
+                        row.successes = row.successes.saturating_add(1);
+                    }
+                    // A result without a retrievable `OutputRef` is not a zero-byte result.
+                    let total = output
+                        .as_ref()
+                        .and_then(|output| u64::try_from(output.size_bytes).ok())
+                        .and_then(|size| row.bytes.checked_add(size));
+                    match total {
+                        Some(total) => row.bytes = total,
+                        None => row.bytes_unknown = true,
+                    }
+                }
+                _ => {}
             }
         }
+        if let Some((at, id)) = last {
+            self.mark = Some((at, id.to_string()));
+        }
     }
 
-    let mut counts = BTreeMap::<String, TranscriptToolCounts>::new();
-    for name in calls.values() {
-        let row = counts.entry(name.clone()).or_default();
-        row.invocations = row.invocations.saturating_add(1);
+    fn counts(&self) -> BTreeMap<String, TranscriptToolCounts> {
+        self.tools
+            .iter()
+            .map(|(tool, row)| {
+                let results_complete =
+                    row.successes.saturating_add(row.failures) == row.invocations;
+                let bytes_complete = results_complete && !row.bytes_unknown;
+                (
+                    tool.clone(),
+                    TranscriptToolCounts {
+                        invocations: row.invocations,
+                        successes: row.successes,
+                        failures: row.failures,
+                        result_bytes: bytes_complete.then_some(row.bytes),
+                        results_complete,
+                        bytes_complete,
+                    },
+                )
+            })
+            .collect()
     }
-    let mut completed = std::collections::HashSet::new();
-    let mut bytes_by_tool = BTreeMap::<String, u64>::new();
-    let mut bytes_complete = BTreeMap::<String, bool>::new();
-    for message in messages {
-        let TranscriptMessage::Tool {
-            tool_call_id,
-            is_error,
-            output,
-            ..
-        } = message
-        else {
-            continue;
-        };
-        let Some(tool_name) = calls.get(tool_call_id) else {
-            continue;
-        };
-        if !completed.insert(tool_call_id.clone()) {
-            continue;
+}
+
+#[cfg(test)]
+mod transcript_tally_tests {
+    use super::*;
+
+    fn call(id: &str, tool: &str) -> TranscriptMessage {
+        TranscriptMessage::Assistant {
+            id: format!("assistant-{id}"),
+            created_at: String::new(),
+            content: String::new(),
+            reasoning_content: None,
+            tool_calls: vec![rightkit_agent_engine_protocol::ToolCall {
+                extra_content: None,
+                id: id.to_string(),
+                name: tool.to_string(),
+                arguments_json: "{}".to_string(),
+            }],
+            pinned: false,
+            origin: None,
         }
-        let row = counts.entry(tool_name.clone()).or_default();
-        if *is_error {
-            row.failures = row.failures.saturating_add(1);
-        } else {
-            row.successes = row.successes.saturating_add(1);
-        }
-        let Some(output) = output else {
-            bytes_complete.insert(tool_name.clone(), false);
-            continue;
-        };
-        let Some(size) = u64::try_from(output.size_bytes).ok() else {
-            bytes_complete.insert(tool_name.clone(), false);
-            continue;
-        };
-        let Some(total) = bytes_by_tool
-            .entry(tool_name.clone())
-            .or_insert(0)
-            .checked_add(size)
-        else {
-            bytes_complete.insert(tool_name.clone(), false);
-            continue;
-        };
-        bytes_by_tool.insert(tool_name.clone(), total);
     }
 
-    for (name, row) in &mut counts {
-        let completed_count = row.successes.saturating_add(row.failures);
-        row.results_complete = completed_count == row.invocations;
-        row.bytes_complete =
-            row.results_complete && bytes_complete.get(name).copied().unwrap_or(true);
-        if row.bytes_complete {
-            row.result_bytes = Some(bytes_by_tool.get(name).copied().unwrap_or(0));
+    fn said(id: usize) -> TranscriptMessage {
+        TranscriptMessage::User {
+            id: format!("user-{id}"),
+            created_at: String::new(),
+            content: "hello".to_string(),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
         }
     }
-    counts
+
+    #[test]
+    fn an_observation_names_only_the_newest_messages() {
+        let messages: Vec<TranscriptMessage> = (0..100).map(said).collect();
+        let ids = newest_visible_turn_ids(&messages);
+        assert_eq!(ids.len(), VISIBLE_TURN_IDS_PER_OBSERVATION);
+        assert_eq!(ids.first().map(String::as_str), Some("user-84"));
+        assert_eq!(ids.last().map(String::as_str), Some("user-99"));
+    }
+
+    #[test]
+    fn a_grown_transcript_counts_each_call_once() {
+        let mut tally = TranscriptToolTally::default();
+        let mut messages = vec![said(0), call("a", "read_file")];
+        tally.read(&messages);
+        tally.read(&messages);
+        messages.push(said(1));
+        messages.push(call("b", "read_file"));
+        messages.push(call("c", "search"));
+        tally.read(&messages);
+        let counts = tally.counts();
+        assert_eq!(counts["read_file"].invocations, 2);
+        assert_eq!(counts["search"].invocations, 1);
+        assert!(!counts["search"].results_complete, "no result was read");
+    }
+
+    #[test]
+    fn a_rewritten_transcript_is_counted_from_the_start() {
+        let mut tally = TranscriptToolTally::default();
+        tally.read(&[said(0), call("a", "read_file"), call("b", "read_file")]);
+        tally.read(&[said(9), call("b", "read_file")]);
+        assert_eq!(tally.counts()["read_file"].invocations, 1);
+        tally.read(&[]);
+        assert!(tally.counts().is_empty());
+    }
 }
 
 /// P0-C 2c/2d: one observation of the combined cache-prefix hash.
@@ -903,7 +1045,11 @@ pub(crate) fn compaction_policy_with_limits(
     );
     // The user's `[model-limits]` override the catalogue and give an uncatalogued model a known
     // window; default limits leave the catalogue policy standing.
-    catalogue.with_user_limits(limits.context_window, limits.compaction_trigger_percent)
+    let window = limits.context_window.or_else(|| {
+        (!catalogue.capacity_known)
+            .then_some(rightkit_llm::agent_providers::model_metadata::ASSUMED_CONTEXT_WINDOW)
+    });
+    catalogue.with_user_limits(window, limits.compaction_trigger_percent)
 }
 
 pub(super) fn build_client(route: &ProviderRoute) -> OpenAiCompatClient {
@@ -1162,9 +1308,71 @@ impl AttemptClient {
 #[derive(Clone)]
 pub(super) struct AnthropicOptions {
     pub(super) cache_retention: rightkit_llm::agent_providers::CacheRetention,
-    pub(super) deferred_tools: Vec<serde_json::Value>,
+    pub(super) deferred_tools: DeferredTools,
     /// What the native client sends as `thinking.block_binding.prefix_mismatch_behavior`.
     pub prefix_mismatch: rightkit_llm::agent_providers::ThinkingBlockBinding,
+}
+
+/// The registry whose deferred tools the native Anthropic client may surface. The definitions are
+/// about a hundred JSON trees, so they are built when a request to that client is, and dropped with
+/// it: no session keeps a copy, and a request to any other provider builds none.
+#[derive(Clone)]
+pub(crate) struct DeferredTools(pub(crate) Option<Arc<ToolRegistry>>);
+
+impl DeferredTools {
+    /// Building the definitions cost about a fifth of a request's own work, so the last few are
+    /// kept, shared, and handed out while the registry they came from is the same one and would
+    /// define the same tools.
+    pub(crate) fn definitions(&self) -> Arc<Vec<serde_json::Value>> {
+        let Some(registry) = self.0.as_ref() else {
+            return Arc::default();
+        };
+        static KEPT: Mutex<Vec<KeptDefinitions>> = Mutex::new(Vec::new());
+        let names = rightkit_agent_coding_tools::registry::deferred_tool_names(registry);
+        let options = (
+            rightkit_agent_coding_tools::harness_options::core_diet(),
+            rightkit_agent_coding_tools::tool_options::tool_schema_strict_enums(),
+        );
+        let found = lock_recover(&KEPT, "kept tool definitions")
+            .iter()
+            .find(|kept| {
+                std::ptr::eq(kept.registry.as_ptr(), Arc::as_ptr(registry))
+                    && kept.options == options
+                    && kept.names == names
+            })
+            .map(|kept| kept.definitions.clone());
+        if let Some(definitions) = found {
+            return definitions;
+        }
+        let definitions = Arc::new(rightkit_agent_coding_tools::registry::deferred_tool_defs(
+            registry,
+        ));
+        let mut kept = lock_recover(&KEPT, "kept tool definitions");
+        // An entry whose registry is gone is dead weight: its address cannot be taken again while
+        // the entry holds it weakly, so it would never be found.
+        kept.retain(|kept| kept.registry.strong_count() > 0);
+        if kept.len() >= KEPT_DEFINITIONS {
+            kept.remove(0);
+        }
+        kept.push(KeptDefinitions {
+            registry: Arc::downgrade(registry),
+            options,
+            names,
+            definitions: definitions.clone(),
+        });
+        definitions
+    }
+}
+
+/// How many registries' definitions are kept: a host with more sessions at work than this builds
+/// them again, as it did for every request before.
+const KEPT_DEFINITIONS: usize = 4;
+
+struct KeptDefinitions {
+    registry: std::sync::Weak<ToolRegistry>,
+    options: (bool, bool),
+    names: Vec<String>,
+    definitions: Arc<Vec<serde_json::Value>>,
 }
 
 /// One session's thinking prefix flip: the shared flag and the session name for the log line.
@@ -1208,7 +1416,7 @@ impl AnthropicOptions {
     pub(super) fn short() -> Self {
         Self {
             cache_retention: rightkit_llm::agent_providers::CacheRetention::Short,
-            deferred_tools: Vec::new(),
+            deferred_tools: DeferredTools(None),
             prefix_mismatch: rightkit_llm::agent_providers::ThinkingBlockBinding::Error,
         }
     }
@@ -1324,7 +1532,7 @@ pub(super) async fn build_attempt_client(
         let mut client = build_checked_anthropic_client(route)
             .await?
             .with_cache_retention(options.cache_retention)
-            .with_deferred_tools(options.deferred_tools)
+            .with_deferred_tools(options.deferred_tools.definitions())
             .with_thinking_block_binding(options.prefix_mismatch);
         if let Some(binding) = request_authority {
             client = client.with_request_authority(binding.clone());
@@ -1513,8 +1721,7 @@ pub(super) async fn dynamic_stream_with_fallback(
         rightkit_llm::agent_providers::is_priced_model(&route.model_id)
             && !rightkit_llm::agent_providers::is_subscription_billed_route(&route.base_url)
     });
-    let request_bytes = serde_json::to_string(&wire).map_or(0, |text| text.len())
-        + serde_json::to_string(&tool_defs).map_or(0, |text| text.len());
+    let request_bytes = encoded_bytes(&wire) + encoded_bytes(&tool_defs);
     let max_output_tokens = request_metadata.max_output_tokens;
     let reservation = match (is_metered, lineage_budget) {
         (true, Some(budget)) => Some(

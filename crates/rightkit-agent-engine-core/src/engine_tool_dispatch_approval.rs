@@ -13,13 +13,31 @@ pub(crate) const APPROVAL_DETACHED_SUMMARY: &str =
 pub(crate) const APPROVAL_CANCELLED_SUMMARY: &str =
     "approval cancelled: the request was cancelled without an answer, so the call was not run";
 
+/// Set by the host as a waiting card's policy source when the person approved it but its files changed
+/// after it was shown. The context's reason then says which.
+const APPROVAL_FILE_CHANGED: &str = "approval_file_changed";
+
+/// The refusal text of a card the host ended because its files changed; `None` for any other end.
+fn changed_file_denial(
+    context: Option<&rightkit_agent_engine_protocol::PendingApprovalContext>,
+) -> Option<String> {
+    let context = context?;
+    if context.policy_source.as_deref() != Some(APPROVAL_FILE_CHANGED) {
+        return None;
+    }
+    Some(match context.reason.as_deref().map(str::trim) {
+        Some(reason) if !reason.is_empty() => crate::post_turn_gate::bound_gate_text(reason),
+        _ => "The approved call was not run, because its files changed after it was shown".into(),
+    })
+}
+
 /// What the model can do instead, for the refusals that are routine in an unattended run. On the
 /// task-set baseline of build 92 the bare refusal was repeated: 71 shell and 26 test-file refusals
 /// in 50 runs, with no word on what would be accepted.
 fn unattended_hint(policy_source: &str) -> &'static str {
     match policy_source {
         "shell-command:posix" => ". Unattended, the shell runs routine programs (interpreters, test runners, checkers, file and text tools) with variables, pipes, loops and redirects. What needs approval: deleting (rm), git stash, a program that is not routine, running in the background (&), or a variable used as the program name. Use the file tools to delete or rewrite files",
-        "destructive:escalated" => ". A deletion needs approval: leave temporary files in place, or delete a workspace file with the file tools",
+        "destructive:escalated" => ". A command that deletes files or throws changes away needs approval: only files this session made can go without it, named plainly (rm -f NAME, no wildcard)",
         "test-file:protected" => ". Changing or removing existing text in a test file needs approval. Adding is allowed: make an edit whose new_string keeps the whole old_string and adds to it, or put new tests in a new file",
         _ => "",
     }
@@ -45,6 +63,52 @@ pub(in crate::engine) struct PermissionRequest<'a> {
 }
 
 impl SessionEngine {
+    /// Whether `call` asks only because it deletes, and deletes only what the session itself made.
+    fn clears_own_files(
+        &self,
+        call: &ToolCall,
+        args: &serde_json::Value,
+        policy_source: &str,
+    ) -> bool {
+        if self.permission_mode != rightkit_agent_policy::PermissionMode::AutoSafe {
+            return false;
+        }
+        let root = &self.workspace_root;
+        let text = |key: &str| args.get(key).and_then(serde_json::Value::as_str);
+        if call.name == "file_service" {
+            return policy_source == "mode:auto-safe"
+                && matches!(
+                    text("operation").or_else(|| text("action")),
+                    Some("trash" | "delete")
+                )
+                && text("path").is_some_and(|path| {
+                    let folders = args.get("recursive") == Some(&serde_json::Value::Bool(true));
+                    self.own_files.all_own(root, &[root.join(path)], folders)
+                });
+        }
+        if policy_source != "destructive:escalated" {
+            return false;
+        }
+        let Some(command) = text("command").filter(|_| call.name == "shell") else {
+            return false;
+        };
+        let folder = text("workdir").map_or_else(|| root.clone(), |folder| root.join(folder));
+        let Some(cleanup) = crate::own_files::cleanup_of(command, &folder) else {
+            return false;
+        };
+        // What is left of the command is judged like any other call.
+        let mut rest = args.clone();
+        rest["command"] = cleanup.rest.into();
+        let rest = ToolCall {
+            arguments_json: rest.to_string(),
+            ..call.clone()
+        };
+        self.permission_verdict_for(&rest).decision == PermissionDecision::Allow
+            && self
+                .own_files
+                .all_own(root, &cleanup.targets, cleanup.folders)
+    }
+
     /// The facts an approval card shows for `call`: what it changes, whether it leaves the
     /// sandbox and whether it can be undone. Derived from the tool's declared capability, the
     /// call arguments and the sandbox tier the call would run under (`approval_effects.rs`).
@@ -311,6 +375,21 @@ impl SessionEngine {
                     && !repeated_call
                     && self.approved_effect_digests.lock().unwrap().get(&call.id) == Some(&digest)
                 {
+                    return Some(true);
+                }
+                if guardrail.is_none()
+                    && middleware_approval.is_none()
+                    && !repeated_call
+                    && self.clears_own_files(call, &args, &verdict.policy_source)
+                {
+                    self.approved_effect_digests
+                        .lock()
+                        .unwrap()
+                        .insert(call.id.clone(), digest.clone());
+                    self.approval_required_calls
+                        .lock()
+                        .unwrap()
+                        .insert(call.id.clone());
                     return Some(true);
                 }
                 // EFF-002: a session grant covers only a byte-identical final
@@ -649,10 +728,18 @@ impl SessionEngine {
                         }
                     }
                 };
-                self.pending_approval_contexts
+                let context = self
+                    .pending_approval_contexts
                     .lock()
                     .unwrap()
                     .remove(&call.id);
+                let stopped_or_detached = denial_cause == APPROVAL_CANCELLED_SUMMARY
+                    || denial_cause == APPROVAL_DETACHED_SUMMARY;
+                let file_changed = if approved || stopped_or_detached {
+                    None
+                } else {
+                    changed_file_denial(context.as_ref())
+                };
 
                 let call_id = call.id.clone();
                 // Tools rule 6: a denial names its cause on the wire.
@@ -662,6 +749,8 @@ impl SessionEngine {
                     Some("cancelled".to_string())
                 } else if denial_cause == APPROVAL_DETACHED_SUMMARY {
                     Some("detached".to_string())
+                } else if file_changed.is_some() {
+                    Some("file_changed".to_string())
                 } else {
                     Some("user".to_string())
                 };
@@ -683,13 +772,14 @@ impl SessionEngine {
                         None => "the operator approved the card",
                         Some("cancelled") => "the card was cancelled",
                         Some("detached") => "no client was attached to answer the card",
+                        Some("file_changed") => "the content changed after the card was shown",
                         _ => "the operator refused the card",
                     },
                 );
 
                 if !approved {
                     self.clear_unapproved_request(&call.id);
-                    let summary = denial_cause.to_string();
+                    let summary = file_changed.unwrap_or_else(|| denial_cause.to_string());
                     crate::tool_policy::run_permission_denied_hooks(
                         self.hook_bus.clone(),
                         sid,
@@ -774,5 +864,34 @@ impl SessionEngine {
                 Some(authorized)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_agent_engine_protocol::PendingApprovalContext;
+
+    fn context(source: &str) -> PendingApprovalContext {
+        PendingApprovalContext {
+            policy_source: Some(source.into()),
+            reason: Some("a.rs changed after the card was shown".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_changed_file_is_not_worded_as_the_users_refusal() {
+        let mut changed = context(APPROVAL_FILE_CHANGED);
+        assert_eq!(changed_file_denial(Some(&changed)), changed.reason);
+        changed.reason = None;
+        let text = changed_file_denial(Some(&changed)).expect("a cause without a reason");
+        assert!(text.contains("not run"), "{text}");
+    }
+
+    #[test]
+    fn a_refusal_by_the_user_keeps_its_own_words() {
+        assert_eq!(changed_file_denial(Some(&context("mode:ask"))), None);
+        assert_eq!(changed_file_denial(None), None);
     }
 }

@@ -73,8 +73,8 @@ pub(crate) fn refuse_exit(method: &str, code: RunExitCode, reason: &str) -> i32 
 }
 
 /// R38: `--permission-mode bypass` runs headless only in a workspace the user
-/// has trusted with `{app} trust`, and only with `--yes` named in the same
-/// call. Returns the refusal reason, or `None` when the call may go on.
+/// has trusted with `{app} trust` or trusts for this run, and only with
+/// `--yes` (or `--yolo`) named in the same call. Returns the refusal reason, or `None` when the call may go on.
 pub(crate) fn bypass_refusal(
     mode: Option<rightkit_agent_policy::PermissionMode>,
     yes: bool,
@@ -91,7 +91,7 @@ pub(crate) fn bypass_refusal(
     }
     if trust != rightkit_agent_policy::WorkspaceTrust::Trusted {
         return Some(format!(
-            "`--permission-mode bypass` needs a workspace trusted with `{} trust`",
+            "`--permission-mode bypass` needs a workspace trusted with `{} trust`, or `--trust-workspace` for this run",
             crate::host_identity::app()
         ));
     }
@@ -132,7 +132,7 @@ pub(crate) fn untrusted_workspace_refusal(
     )
 }
 
-fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'static str {
+pub(crate) fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'static str {
     match trust {
         rightkit_agent_policy::WorkspaceTrust::Trusted => "trusted",
         _ => "untrusted",

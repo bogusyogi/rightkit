@@ -28,6 +28,12 @@ macro_rules! match_event_meta {
                 created_at: $created_at,
                 ..
             }
+            | ProtocolEvent::AssistantStepRecorded {
+                session_id: $session_id,
+                seq: $seq,
+                created_at: $created_at,
+                ..
+            }
             | ProtocolEvent::ToolCallStarted {
                 session_id: $session_id,
                 seq: $seq,
@@ -367,6 +373,7 @@ fn assign_seq(event: &mut ProtocolEvent, new_seq: i64) {
         | ProtocolEvent::SessionTitleUpdated { seq, .. }
         | ProtocolEvent::AssistantDelta { seq, .. }
         | ProtocolEvent::AssistantMessageCompleted { seq, .. }
+        | ProtocolEvent::AssistantStepRecorded { seq, .. }
         | ProtocolEvent::ToolCallStarted { seq, .. }
         | ProtocolEvent::ToolApprovalRequested { seq, .. }
         | ProtocolEvent::ToolApprovalResolved { seq, .. }
@@ -429,7 +436,8 @@ fn assign_seq(event: &mut ProtocolEvent, new_seq: i64) {
 /// deciding the identifier semantics here.
 fn rewrite_message_id<F: FnOnce(&mut TranscriptMessage)>(event: &mut ProtocolEvent, rewrite: F) {
     match event {
-        ProtocolEvent::AssistantMessageCompleted { message, .. } => rewrite(message),
+        ProtocolEvent::AssistantMessageCompleted { message, .. }
+        | ProtocolEvent::AssistantStepRecorded { message, .. } => rewrite(message),
         ProtocolEvent::ToolResultAdded { result, .. } => rewrite(result),
         ProtocolEvent::SessionContextFolded { fold, .. } => rewrite(fold),
         _ => {}

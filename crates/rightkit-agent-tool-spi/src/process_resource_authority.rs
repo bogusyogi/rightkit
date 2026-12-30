@@ -115,18 +115,25 @@ pub struct ProcessAdmission {
 }
 
 /// KRN-009: the Practical profile admits one active external execution
-/// *group*. Processes launched for the same scope (a session's foreground
-/// shell beside its background dev server) join that scope's live group
-/// instead of competing for a second aggregate slot; per-kind ceilings still
-/// bound how many processes the group may hold.
+/// *group*. A Practical host is one task in one process, and its processes are
+/// reserved under different scopes (a foreground shell under the workspace, a
+/// background dev server or a worker's shell under its session), so all of them
+/// join the host's one live group instead of competing for a second aggregate
+/// slot. An Expanded host has a group for each scope. Per-kind ceilings still
+/// bound how many processes run.
 fn join_external_group(
     governor: &Arc<ResourceGovernor>,
     scope: &ServiceScope,
     foreground: bool,
 ) -> Result<Arc<ResourcePermit>, AdmissionError> {
-    type Groups = std::collections::HashMap<(usize, ServiceScope), std::sync::Weak<ResourcePermit>>;
+    type Groups =
+        std::collections::HashMap<(usize, Option<ServiceScope>), std::sync::Weak<ResourcePermit>>;
     static GROUPS: OnceLock<std::sync::Mutex<Groups>> = OnceLock::new();
-    let key = (Arc::as_ptr(governor) as usize, scope.clone());
+    let shared = governor.profile() == ResourceProfile::Practical;
+    let key = (
+        Arc::as_ptr(governor) as usize,
+        (!shared).then(|| scope.clone()),
+    );
     let mut groups = GROUPS
         .get_or_init(Default::default)
         .lock()

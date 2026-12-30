@@ -25,8 +25,8 @@ use crate::tool_dispatch_plumbing::{
 };
 use crate::tool_policy::{
     effective_rule_match_for_call, evaluate_tool_guardrails, extract_command_arg, extract_path_arg,
-    names_another, pre_tool_approval_reason, shell_call_of, trigger_arguments, RuleArguments,
-    RuleValues, ToolGuardrailAction, ToolGuardrailDecision,
+    pre_tool_approval_reason, shell_call_of, trigger_arguments, RuleArguments, RuleValues,
+    ToolGuardrailAction, ToolGuardrailDecision,
 };
 use crate::tool_result_store::ToolResultStore;
 use crate::transcript::{tool_result_trust, Transcript};
@@ -52,7 +52,7 @@ use rightkit_agent_engine_runtime_middleware::{
 };
 use rightkit_agent_policy::{
     parse_capability, PermissionDecision, PermissionEngine, PermissionMode, PermissionVerdict,
-    RuleSource, RuleStore, WorkspaceTrust,
+    RuleStore, WorkspaceTrust,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -81,8 +81,13 @@ fn canonical_rule_revision(rules: &RuleStore) -> String {
 
 #[path = "engine_config.rs"]
 mod config;
+#[path = "engine_edit_check.rs"]
+mod edit_check;
 #[path = "engine_loop.rs"]
 mod engine_loop;
+pub use engine_loop::{
+    replayed_interjection, set_one_shot_process, take_abandoned_background_commands,
+};
 #[path = "engine_loop_completion.rs"]
 mod engine_loop_completion;
 #[path = "engine_loop_dispatch.rs"]
@@ -91,18 +96,18 @@ mod engine_loop_dispatch;
 mod engine_loop_max_iterations;
 #[path = "engine_loop_tool_activity.rs"]
 mod engine_loop_tool_activity;
-#[path = "iteration_budget.rs"]
-pub(crate) mod iteration_budget;
+pub(crate) use rightkit_agent_turn_recovery::iteration_budget;
 pub(crate) use rightkit_agent_turn_recovery::loop_detector_config;
 #[path = "engine_session_controls.rs"]
 mod session_controls;
 use config::normalize_mcp_channel;
 pub use config::SessionEngineConfig;
 pub use loop_detector_config::LoopDetectorConfig;
+pub(crate) use prompt_cache_plumbing::forget_pending_estimate;
 pub use prompt_cache_plumbing::WarmStartPolicy;
-use rightkit_agent_turn_recovery::tool_loop_idempotency;
 pub use session_controls::retire_session_compaction_state;
-pub(crate) use tool_loop_idempotency::IdempotencyAxis;
+#[path = "accepted_todo_projection.rs"]
+mod accepted_todo_projection;
 #[path = "engine_composition.rs"]
 pub(crate) mod composition;
 #[path = "engine_helpers.rs"]
@@ -125,6 +130,8 @@ pub enum EngineError {
     Llm(String),
     #[error("max tool iterations exceeded ({0})")]
     MaxIterations(usize),
+    #[error("the tool-loop guard stopped this turn before the requested work finished")]
+    ToolLoopStalled,
     #[error("run was interrupted")]
     Interrupted,
     #[error("compaction failed: {0}")]
@@ -299,6 +306,7 @@ pub struct SessionEngine {
     auto_post_edit_diagnostics: bool,
     max_worker_tool_calls: usize,
     budget_ceiling_usd: f64,
+    budget_needs_price: bool,
     interrupt_rx: Option<tokio::sync::watch::Receiver<bool>>,
     /// Live permission-mode override. When set, the engine refreshes its mode
     /// from this channel at the start of each turn so the UI can switch between
@@ -443,6 +451,10 @@ pub struct SessionEngine {
     /// Optional-verifier gaps (verifier id + reason) already reported to the model this session; see
     /// `optional_gap_keys`.
     reported_optional_gaps: std::collections::HashSet<String>,
+    /// `check_in_edit`, held here so a test can set it for one engine.
+    check_in_edit: bool,
+    edit_check: Option<edit_check::EditCheck>,
+    unrecorded_edit: Option<edit_check::UnrecordedEdit>,
     /// SessionStart hooks fire once per engine, on the first user turn.
     session_start_hooks_fired: bool,
     /// Notes from tool-call hooks (source, text), held until every call of the reply has its
@@ -507,6 +519,23 @@ pub struct SessionEngine {
     /// `sessionCompacted` event so cache accounting and Membrane can tell an
     /// expected break from an unexpected one.
     compaction_epoch: u64,
+    /// Provider replies this session has had, those of a resumed history included; the priced
+    /// compaction trigger estimates the remaining work from it.
+    replies_seen: u64,
+    /// `keep_warm`: when the request in flight, or the last one, began.
+    request_began: Option<(std::time::Instant, std::time::SystemTime)>,
+    /// `keep_warm`: the cached history to keep alive while the chat is idle.
+    warm_cache: Option<crate::warm_cache::WarmCache>,
+    /// Fold-away tokens below which the priced trigger does not fire again after an attempt that
+    /// did not compact. Zero after a compaction.
+    priced_retry_floor: u64,
+    /// The next automatic compaction was asked for by its price, not by the window.
+    compacting_for_price: bool,
+    /// Renders the user's active standing rules for a request; the flag says whether the history
+    /// was compacted. `None` unless the host runs the rule ledger.
+    standing_rules: Option<Arc<dyn Fn(bool) -> Option<String> + Send + Sync>>,
+    /// Text about this session placed after the system block of every request, not part of it.
+    session_context: Option<String>,
     /// Restricted async post-turn reviewer. It can only file quarantined
     /// learning proposals through the sink contract.
     self_review_fork: Option<Arc<dyn RestrictedSelfReviewFork>>,
@@ -523,12 +552,15 @@ pub struct SessionEngine {
     /// Cross-iteration `repeated_call` counter (sessions rule 32): the fourth
     /// identical tool call in a row is an Ask. The flat `MAX_NO_PROGRESS=3`
     /// global counter stays as a separate goal-level safety net.
+    /// The user's `model.max-tokens`; `None` leaves the provider client's default.
+    pub configured_output_cap: Option<u32>,
     pub stall_guardrail: crate::engine::stall_guardrail::StallGuardrail,
     /// Call ids the counter flagged as the fourth-or-later identical call in a
     /// row; the permission path turns each into an Ask and removes it.
     pub repeated_call_ids: std::collections::HashSet<String>,
     /// Ids of the durable tasks this session's own `task_create` calls made.
     owned_task_ids: std::collections::BTreeSet<String>,
+    accepted_todo_snapshot: Option<accepted_todo_projection::AcceptedTodoSnapshot>,
     /// Context folding store for archiving sub-trajectories. When enabled,
     /// fold(subtask_id, summary) replaces sub-trajectory messages with the
     /// outcome summary; full sub-trajectory archived to disk for on-demand retrieval.
@@ -539,10 +571,6 @@ pub struct SessionEngine {
     /// Unified loop-detector thresholds (parity P-3). All three
     /// loop-guard axes read from this single config block.
     pub loop_detector_config: LoopDetectorConfig,
-    /// Idempotency-aware third axis of the loop guard (parity P-3).
-    /// Owned by the engine so it persists across turns; reset on
-    /// context-folding or a fresh session.
-    pub idempotency_axis: IdempotencyAxis,
     /// Durable origin seam (Lane B3/C3 task 1). When set, every dispatched
     /// tool call must produce a successful origin write before the side
     /// effect fires. None means the engine refuses dispatch on every call —
@@ -550,6 +578,8 @@ pub struct SessionEngine {
     origin_sink: Option<Arc<dyn crate::run_origin::RunOriginSink>>,
     /// Durable post-effect capture for the desktop review surface. Tool
     /// mutations are recorded before their visible result is published.
+    /// What the session made itself (`own_files.rs`).
+    own_files: crate::own_files::OwnFiles,
     run_changes_sink: Option<Arc<dyn crate::run_changes::RunChangesSink>>,
     /// Host-bound native Diagnostics transaction sink. Every production
     /// workspace mutation is bracketed by this sink before visible success.
@@ -809,6 +839,7 @@ impl SessionEngine {
         // `end_active_run` once the turn concludes (success, failure, or
         // interruption all count).
         self.idle_grace.begin_turn();
+        self.own_files.start(&self.workspace_root);
         let Some(sink) = self.run_changes_sink.as_ref() else {
             return Err("no run-changes sink wired".to_string());
         };
@@ -1069,7 +1100,7 @@ impl SessionEngine {
         // are restored before the engine (and the user) see them.
         let llm: Arc<dyn LlmClient> = Arc::new(crate::secret_redaction::RedactingLlm::new(
             llm,
-            Arc::new(crate::secret_redaction::SecretRedactor::new()),
+            crate::secret_redaction::SecretRedactor::for_session(&config.session_id),
         ));
         let async_inbox_producer =
             rightkit_agent_coding_tools::async_inbox::activate_session(&config.session_id);
@@ -1117,6 +1148,7 @@ impl SessionEngine {
             auto_post_edit_diagnostics: config.auto_post_edit_diagnostics,
             max_worker_tool_calls: config.max_worker_tool_calls,
             budget_ceiling_usd: config.budget_ceiling_usd,
+            budget_needs_price: config.budget_needs_price,
             interrupt_rx: None,
             permission_mode_rx: None,
             permission_rules: config.permission_rules,
@@ -1180,6 +1212,9 @@ impl SessionEngine {
             hook_bus: None,
             subagent_role: None,
             reported_optional_gaps: std::collections::HashSet::new(),
+            check_in_edit: crate::harness_options::check_in_edit(),
+            edit_check: None,
+            unrecorded_edit: None,
             session_start_hooks_fired: false,
             pending_hook_notes: Vec::new(),
             stopped_hooks: Default::default(),
@@ -1217,13 +1252,22 @@ impl SessionEngine {
             compaction_decision_provider: None,
             compaction_lineage: Default::default(),
             compaction_epoch: 0,
+            replies_seen: 0,
+            request_began: None,
+            warm_cache: None,
+            priced_retry_floor: 0,
+            compacting_for_price: false,
+            standing_rules: None,
+            session_context: None,
             self_review_fork: global_self_review_fork(),
             turns_since_self_review: 0,
             self_review_turn_interval: crate::self_review::DEFAULT_SELF_REVIEW_TURN_INTERVAL,
             // `repeated_call` counter; the engine resets it on progress.
             stall_guardrail: crate::engine::stall_guardrail::StallGuardrail::default(),
+            configured_output_cap: None,
             repeated_call_ids: std::collections::HashSet::new(),
             owned_task_ids: std::collections::BTreeSet::new(),
+            accepted_todo_snapshot: None,
             // Empty config.day_key → fill from the wall clock here (the only
             // site that does so). Tests pre-set `cfg.day_key` to avoid this.
             day_key: if config.day_key.is_empty() {
@@ -1234,20 +1278,12 @@ impl SessionEngine {
             // Unified loop-detector thresholds (parity P-3). Defaults
             // reproduce pre-P-3 hard-coded call sites byte-identically.
             loop_detector_config: config.loop_detector_config.clone(),
-            // Idempotency-aware third axis (parity P-3). Window size
-            // matches the legacy `ToolLoopDetector` window so the
-            // bookkeeping stays in step with the existing counters.
-            idempotency_axis: IdempotencyAxis::new(
-                config.loop_detector_config.mutating_repeat_warn_threshold,
-                config.loop_detector_config.read_only_repeat_warn_threshold,
-                config.loop_detector_config.same_name_varying_warn_threshold,
-                config.loop_detector_config.tool_loop_window_size,
-            ),
             origin_sink: {
                 {
                     None
                 }
             },
+            own_files: Default::default(),
             run_changes_sink: {
                 {
                     None

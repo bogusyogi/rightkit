@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ObservationBody {
+pub(crate) struct ObservationBody {
     observation: ExternalObservationInput,
     #[serde(default)]
     approval_granted: bool,
@@ -27,7 +27,7 @@ pub fn routes() -> Router<DaemonState> {
     Router::new().route("/sessions/{session_id}/external-observations", post(intake))
 }
 
-async fn intake(
+pub(crate) async fn intake(
     State(state): State<DaemonState>,
     Path(session_id): Path<String>,
     headers: HeaderMap,

@@ -667,6 +667,7 @@ mod reject_malformed_tests {
 
     fn reply(finish: &str) -> LlmResponse {
         let call = |id: &str, arguments: &str| ToolCall {
+            extra_content: None,
             id: id.into(),
             name: "write_file".into(),
             arguments_json: arguments.into(),

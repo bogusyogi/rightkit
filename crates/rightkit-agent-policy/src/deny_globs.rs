@@ -401,8 +401,35 @@ fn collapse(path: &str) -> String {
     }
 }
 
-/// Build a `GlobSet` from a slice of pattern strings with optional case-insensitivity.
+/// Compiled sets by their patterns. Every session and every tool call without configured patterns
+/// asks for the default lists again, and compiling them takes milliseconds.
+type CompiledSets = std::collections::HashMap<(Vec<String>, bool), GlobSet>;
+static COMPILED_SETS: std::sync::LazyLock<std::sync::Mutex<CompiledSets>> =
+    std::sync::LazyLock::new(Default::default);
+const KEPT_SETS: usize = 64;
+
+/// The `GlobSet` of a slice of pattern strings, compiled once per list. A `GlobSet` never changes
+/// and its clones share the compiled matcher.
 fn build_glob_set(patterns: &[String], case_insensitive: bool) -> Result<GlobSet, DenyGlobError> {
+    let key = (patterns.to_vec(), case_insensitive);
+    let sets = || {
+        COMPILED_SETS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(set) = sets().get(&key) {
+        return Ok(set.clone());
+    }
+    let set = compile_glob_set(patterns, case_insensitive)?;
+    let mut kept = sets();
+    if kept.len() >= KEPT_SETS {
+        kept.clear();
+    }
+    kept.insert(key, set.clone());
+    Ok(set)
+}
+
+fn compile_glob_set(patterns: &[String], case_insensitive: bool) -> Result<GlobSet, DenyGlobError> {
     let mut builder = GlobSetBuilder::new();
     for pat in patterns {
         // Honor case-insensitivity at glob-build time so a write to `.ENV` is still

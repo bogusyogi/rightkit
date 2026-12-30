@@ -506,10 +506,14 @@ mod tests {
     }
 
     #[test]
-    fn a_multiplexer_selects_the_safe_insert_mode() {
+    fn tmux_keeps_the_scroll_region_and_zellij_does_not() {
         let p = TerminalProfile::from_env(&env(&[("TERM", "xterm"), ("TMUX", "/s")]), None);
-        assert_eq!(p.insert_mode, InsertMode::MultiplexerSafe);
+        if !cfg!(windows) {
+            assert_eq!(p.insert_mode, InsertMode::ScrollRegion);
+        }
         assert_eq!(p.capabilities.image_protocol, ImageProtocol::None);
+        let z = TerminalProfile::from_env(&env(&[("TERM", "xterm"), ("ZELLIJ", "0")]), None);
+        assert_eq!(z.insert_mode, InsertMode::FullScreen);
     }
 
     // ── S:I4 OSC52 copy fallback ────────────────────────────────────────

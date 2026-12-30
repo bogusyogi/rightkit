@@ -38,11 +38,12 @@ pub(super) fn api_contract_openapi_components() -> Map<String, Value> {
 
 /// Every `$kind` a `ProtocolEvent` can carry (crates/protocol `protocol_event.rs`; the test below
 /// keeps this list equal to the enum's `serde(rename)` names).
-pub(super) const PROTOCOL_EVENT_KINDS: [&str; 58] = [
+const PROTOCOL_EVENT_KINDS: [&str; 59] = [
     "sessionStarted",
     "sessionTitleUpdated",
     "assistantDelta",
     "assistantMessageCompleted",
+    "assistantStepRecorded",
     "toolCallStarted",
     "toolApprovalRequested",
     "toolApprovalResolved",

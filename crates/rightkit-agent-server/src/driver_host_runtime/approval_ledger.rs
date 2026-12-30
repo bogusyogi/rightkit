@@ -15,7 +15,7 @@ enum State {
     Withdrawn,
 }
 
-struct Request {
+pub(crate) struct Request {
     state: State,
     /// The approval card's call id, once a card was asked for.
     call_id: Option<String>,

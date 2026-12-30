@@ -57,7 +57,9 @@ pub(in super::super) fn build_turn_args(
         disallowed_tools: Vec::new(),
         toolset: None,
         own_toolset: None,
-        trust_workspace: false,
+        // `--yolo` names both the mode and the trust, as in `run --yolo`: the chat then works
+        // in the folder it was started in, not in a worktree the screen never mentions.
+        trust_workspace: LAUNCH_YOLO.load(std::sync::atomic::Ordering::Relaxed),
         max_budget_usd: None,
         bare: false,
         safe_mode: false,
@@ -174,6 +176,10 @@ pub(in super::super) enum ReplLine {
     /// `/effort <level>` — queue a reasoning-effort value for the *next*
     /// turn. Does not itself submit a turn.
     EffortSelect(String),
+    /// `/clear` or `/new` — start a fresh chat; the old one stays in history.
+    NewChat,
+    /// A command only the terminal UI runs. It is answered, never sent to the model as text.
+    TerminalOnly(String),
 }
 
 /// Pure classifier for one raw line read from stdin. Split out from the
@@ -221,7 +227,9 @@ pub(in super::super) fn classify_line(raw: Option<&str>) -> ReplLine {
         }
         Some(name) if name == "/repo" => ReplLine::RepoSelect(rest.to_string()),
         Some(name) if name == "/effort" => ReplLine::EffortSelect(rest.to_string()),
-        _ => ReplLine::Prompt(trimmed.to_string()),
+        Some(name) if name == "/clear" => ReplLine::NewChat,
+        Some(name) => ReplLine::TerminalOnly(name),
+        None => ReplLine::Prompt(trimmed.to_string()),
     }
 }
 
@@ -282,6 +290,9 @@ pub(in super::super) fn is_workspace_candidate(root: &std::path::Path) -> bool {
         .map(|home| home.canonicalize().unwrap_or(home));
     root.is_dir() && root.parent().is_some() && home.as_deref() != Some(root.as_path())
 }
+
+/// Set when this terminal UI was launched with `--yolo` (or a preset that means it).
+static LAUNCH_YOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(in super::super) fn fresh_interactive_session_id() -> String {
     format!("interactive-{}", rightkit_agent_engine_protocol::uuid_v7())
@@ -377,7 +388,13 @@ pub(in super::super::super) async fn resolve_launch_route_state(
         }
     } else if let Some(route) = super::super::load_model_selection() {
         route
-    } else if launch.prompt.is_some() {
+    } else if launch.prompt.is_some()
+        || !super::super::load_current_merged_config()
+            .model
+            .default_model
+            .trim()
+            .is_empty()
+    {
         let configured_model = super::super::load_current_merged_config()
             .model
             .default_model;
@@ -1143,9 +1160,18 @@ pub(in super::super) fn group_catalog_by_provider(
                 oauth,
                 None,
             );
+            let off = super::super::provider_is_off(
+                &super::super::load_current_merged_config(),
+                &provider,
+            );
             let label = super::super::provider_setup::screen_label(screen, status_text);
+            let label = if off {
+                format!("{label} · off")
+            } else {
+                label
+            };
             let hidden = |model: &str| {
-                visibility
+                off || visibility
                     .get(&provider)
                     .is_some_and(|ids| ids.iter().any(|id| id == model))
             };
@@ -1276,7 +1302,12 @@ pub(crate) async fn cli_models(provider_arg: Option<String>, json: bool) -> i32 
             super::super::resolve_default_provider_id(&super::super::load_current_merged_config())
         });
     match models_for_provider(&provider).await {
-        Ok(ids) => {
+        Ok(mut ids) => {
+            let config = super::super::load_current_merged_config();
+            ids.retain(|id| {
+                !super::super::provider_is_off(&config, &provider)
+                    && !super::super::model_is_off(&config, &provider, id)
+            });
             if json {
                 println!("{}", models_json(&provider, &ids));
             } else {
@@ -1308,7 +1339,7 @@ pub(in super::super::super) fn models_json(provider: &str, ids: &[String]) -> St
 
 /// The model ids one provider can serve: the vendor catalog, the live
 /// account catalog of a sign-in provider, or the canonical table.
-pub(in super::super) async fn models_for_provider(provider: &str) -> Result<Vec<String>, String> {
+pub(crate) async fn models_for_provider(provider: &str) -> Result<Vec<String>, String> {
     let provider = provider.to_string();
     if let Some(kind) =
         rightkit_agents::driver_host::vendor_cli::VendorCli::from_provider_id(&provider)
@@ -1716,6 +1747,15 @@ where
                 }
                 continue;
             }
+            ReplLine::NewChat => {
+                active_session_id = fresh_interactive_session_id();
+                println!("Started a new chat. The one before stays in history (--resume).");
+                continue;
+            }
+            ReplLine::TerminalOnly(name) => {
+                println!("{name} works in the terminal UI only; this is the plain prompt.");
+                continue;
+            }
             ReplLine::Prompt(prompt) => {
                 // A model switch mutates the cached prompt prefix, so the
                 // break has to be attributable — otherwise a cache miss
@@ -1936,11 +1976,16 @@ pub(crate) async fn run(launch: super::super::LaunchCli) -> i32 {
     }
     let attached = crate::daemon::lifecycle_backend::attach_tui_presence("interactive").await;
     if FIRST_RUN_PROVIDER_SCREEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
-        // Nothing configured: open the provider setup screen first.
-        host.queue_startup_picker(crate::tui_host::PickerRequest::Providers);
+        // Nothing configured: the first screen, and no model picker stacked under it.
+        host.drop_startup_picker(&crate::tui_host::PickerRequest::Model);
+        host.queue_startup_picker(crate::tui_host::PickerRequest::FirstRun);
     }
     if let Some(mode) = launch.permission_mode() {
         host.store_permission_mode(mode);
+        LAUNCH_YOLO.store(
+            mode == rightkit_agent_policy::PermissionMode::Bypass,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
     if let Some(root) = launch.workspace.as_deref() {
         crate::custom_commands::set_active_workspace(std::path::Path::new(root));
@@ -1953,7 +1998,21 @@ pub(crate) async fn run(launch: super::super::LaunchCli) -> i32 {
     if let Some(prompt) = launch.prompt.clone() {
         drop(crate::tui_host::TurnHost::spawn_turn(&host, prompt));
     }
-    let code = crate::tui_host::drive(host).await;
+    let server = rightkit_agent_server_tui::ServerHost {
+        app: crate::host_identity::app(),
+        version: crate::host_identity::version(),
+        open_stderr_sink: crate::cli_log::open_stderr_sink,
+        no_alt_screen_requested: crate::main_runtime::no_alt_screen_requested,
+        scoped_cycle_models: crate::main_runtime::scoped_cycle_models,
+        is_screen_provider: |id| crate::main_runtime::provider_setup::screen_provider(id).is_some(),
+        custom_command_rows: crate::custom_commands::popup_rows,
+        toggle_pin: crate::session_seen::toggle_pin,
+        git_read: crate::git_workspace::read,
+        git_read_text: crate::git_workspace::read_text,
+        git_write: crate::git_workspace::write,
+        resolve_github_token: crate::github_signin::resolve_access_token,
+    };
+    let code = crate::tui_host::drive(host, server).await;
 
     if attached {
         crate::daemon::lifecycle_backend::detach_tui_presence("interactive").await;

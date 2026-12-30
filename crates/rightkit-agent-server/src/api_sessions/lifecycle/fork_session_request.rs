@@ -36,6 +36,18 @@ pub(crate) struct SessionListQuery {
     /// `needsYou=true` (or `needs_you=true`): only chats waiting on the person (an approval or a question).
     #[serde(default, alias = "needs_you")]
     pub(super) needs_you: Option<bool>,
+    /// Only this chat, read by its key.
+    id: Option<String>,
+}
+
+impl SessionListQuery {
+    pub(crate) fn one(id: &str) -> Self {
+        Self {
+            id: Some(id.to_string()),
+            include_subagents: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Longest first-message preview a session-list row carries, in characters
@@ -68,7 +80,10 @@ pub(crate) async fn list_sessions(
     State(state): State<DaemonState>,
     Query(query): Query<SessionListQuery>,
 ) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
-    let live = state.list_sessions();
+    let mut live = state.list_sessions();
+    if let Some(id) = &query.id {
+        live.retain(|session| session.id == *id);
+    }
     let mut out: Vec<serde_json::Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     // What each live session is waiting on, for the state mark added at the end.
@@ -110,9 +125,33 @@ pub(crate) async fn list_sessions(
         // Previews come from storage only for sessions not held live; live rows
         // read their preview from the in-memory transcript above.
         let live_ids = seen.clone();
+        let only = query.id.clone();
+        let with_helpers = query.include_subagents;
         let (rows, history_ids, stored_previews) = tokio::task::spawn_blocking(move || {
             let store = storage2.blocking_lock();
-            let rows = store.list_sessions().unwrap_or_default();
+            // One chat costs three keyed reads, however many the account holds.
+            let (rows, history_ids) = match &only {
+                Some(id) => (
+                    store.get_session(id).ok().flatten().into_iter().collect(),
+                    store
+                        .has_chat_history(id)
+                        .unwrap_or_default()
+                        .then(|| id.clone())
+                        .into_iter()
+                        .collect(),
+                ),
+                None => (
+                    store.list_sessions().unwrap_or_default(),
+                    store.session_ids_with_chat_history().unwrap_or_default(),
+                ),
+            };
+            // A list without helpers drops their rows below: do not read a preview for each first.
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|row: &rightkit_agent_engine_storage::SessionRow| {
+                    with_helpers || row.parent_session_id.is_none()
+                })
+                .collect();
             let previews: std::collections::HashMap<String, String> = rows
                 .iter()
                 .filter(|r| !live_ids.contains(&r.id))
@@ -124,11 +163,7 @@ pub(crate) async fn list_sessions(
                         .map(|text| (r.id.clone(), bounded_session_preview(&text)))
                 })
                 .collect();
-            (
-                rows,
-                store.session_ids_with_chat_history().unwrap_or_default(),
-                previews,
-            )
+            (rows, history_ids, previews)
         })
         .await
         .unwrap_or_default();
@@ -473,8 +508,8 @@ pub(crate) async fn delete_session_handler(
         }
     }
 
-    // Mark the complete tree before touching storage. Persisters hold this same
-    // lock through writes, so deletion is ordered after any already-started write
+    // Mark the complete tree before touching storage. Persisters read the mark while
+    // they hold the store, so deletion is ordered after any already-started write
     // and before every later event from an interrupted engine.
     // Only the ids this call tombstoned are lifted again if the storage delete fails.
     let newly_tombstoned: Vec<String> = {
@@ -688,6 +723,8 @@ pub(crate) async fn delete_session_handler(
     }
     // A deleted chat's "seen" mark would otherwise stay in the seen file for good.
     for session_id in &deleted_ids {
+        crate::session_release::forget_slept(session_id);
+        rightkit_agent_coding_tools::session_memory::forget_session(session_id).await;
         super::super::messages::retire_steering_queue(session_id);
         super::super::chat_state::forget_seen(session_id);
     }
@@ -766,11 +803,17 @@ pub(super) fn create_bypass_refusal(state: &DaemonState, body: &CreateSession) -
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let mode = match requested {
+        // The request names both the mode and the trust: a headless run started with `--yolo`. A
+        // workspace file can name neither, and `create_session_route` drops the grant of a client
+        // that may not give it.
+        Some(_) if body.trust_workspace && crate::daemon_state::trust_grant_allowed(root) => {
+            return None;
+        }
         Some(mode) => rightkit_agent_policy::parse_permission_mode_strict(mode)?,
         None => {
             // C6: the request's `trustWorkspace` makes the configured mode visible here (so a
             // `bypass` the workspace file configures is refused), while the trust below still
-            // comes from the store only: the grant never enables bypass.
+            // comes from the store only: here the grant never enables bypass.
             let config = rightkit_agent_config::ConfigLoader::new()
                 .load_files_for_workspace_granted(FsPath::new(root), body.trust_workspace);
             let configured = config.permissions.mode.trim();
@@ -867,6 +910,19 @@ pub(super) async fn create_session_checked(
         return Err(StatusCode::CONFLICT);
     }
     if explicit_id {
+        // The person asked this run to trust the workspace and the chat is one the daemon no
+        // longer holds (it restarted, or the chat is a fork): revive it with that grant, as a
+        // run without a daemon does. Otherwise a provider route in the project's own settings
+        // was lost with the daemon.
+        if body.trust_workspace
+            && !body.safe_mode
+            && crate::daemon_state::trust_grant_allowed(&body.workspace_root)
+            && state
+                .resume_session_trusted(&id, body.workspace_root.trim())
+                .await
+        {
+            return Ok(Json(serde_json::json!({ "id": id, "resumed": true })));
+        }
         // A stored (dormant) session already owns this id. Creating a fresh one over it would
         // restart the event counter at 1 and collide with the durable rows, so the caller must
         // resume it instead (the message route does that), exactly as for a live session.
@@ -1139,6 +1195,8 @@ pub(super) async fn create_session_checked(
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let mut acknowledged = false;
         let mut saw_error: Option<String> = None;
+        // The row is usually written within a few milliseconds.
+        let mut pause = std::time::Duration::from_millis(2);
         while std::time::Instant::now() < deadline {
             let snap = live_persistence.snapshot();
             if let Some(err) = snap.last_error.clone() {
@@ -1163,7 +1221,8 @@ pub(super) async fn create_session_checked(
                 acknowledged = true;
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(std::time::Duration::from_millis(50));
         }
         if let Some(err) = saw_error {
             tracing::error!(session_id = %live.id, error = %err, "session creation persistence failed");
@@ -1332,6 +1391,8 @@ pub(super) async fn fork_session_once(
         let mut config: serde_json::Value =
             serde_json::from_str(&parent_row.config_json).unwrap_or_else(|_| serde_json::json!({}));
         if let Some(object) = config.as_object_mut() {
+            // What is queued was queued for the source.
+            object.remove("queuedMessages");
             object.insert(
                 "forkedFromSessionId".to_string(),
                 serde_json::Value::String(parent_id_for_storage.clone()),
@@ -1414,6 +1475,7 @@ pub(super) async fn fork_session_once(
                 parent_event.kind.as_str(),
                 "userMessageSubmitted"
                     | "assistantMessageCompleted"
+                    | "assistantStepRecorded"
                     | "toolCallStarted"
                     | "toolApprovalRequested"
                     | "toolResultAdded"
@@ -1709,12 +1771,29 @@ pub(crate) async fn resume_session_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    enforce_trusted_source_authority(&headers)?;
-    match state.resume_session(&id).await {
-        Some(_) => Ok(Json(serde_json::json!({ "resumed": true, "id": id }))),
-        None => Err(StatusCode::NOT_FOUND),
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    use axum::response::IntoResponse;
+    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
+    if state.resume_session(&id).await.is_some() {
+        return Ok(Json(serde_json::json!({ "resumed": true, "id": id })));
     }
+    // "Not found" is for a session that is not stored. A stored one that was refused says why.
+    Err(match crate::resume_refusal::take(&id) {
+        None => StatusCode::NOT_FOUND.into_response(),
+        Some(refusal) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "schemaVersion": crate::host_identity::schema("error.v1"),
+                "code": refusal.code(),
+                "detail": refusal.message(&id),
+                "correlationId": rightkit_agent_engine_protocol::uuid_v7(),
+                "retryable": false,
+                "effectState": "none",
+                "remediation": serde_json::Value::Null,
+            })),
+        )
+            .into_response(),
+    })
 }
 
 pub(crate) async fn interrupt_session(
@@ -1835,6 +1914,9 @@ pub(crate) async fn kill_session(
         })?;
     }
     lock_recover(&state.sessions, "sessions").remove(&id);
+    // A stream that is still open must not keep the engine of a killed session running.
+    live.mark_removed();
+    crate::session_release::forget_slept(&id);
     // A killed session goes dormant; rehydrate never revives the config grant.
     crate::daemon_state::set_session_config_grant(&id, false);
     Ok(Json(serde_json::json!({ "killed": true })))
@@ -2058,6 +2140,7 @@ pub(crate) async fn patch_session(
                 }
                 live.kill_background_shells();
                 lock_recover(&state.sessions, "sessions").remove(&id);
+                live.mark_removed();
                 state
                     .resume_session(&id)
                     .await

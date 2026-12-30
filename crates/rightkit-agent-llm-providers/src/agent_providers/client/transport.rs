@@ -15,7 +15,7 @@ use super::retry::{
 use super::wire::{
     admit_terminal_tool_calls, can_continue_incomplete, continuation_messages,
     incomplete_output_error, is_incomplete_finish_reason, merge_continuation, strip_think_tags,
-    validate_complete_tool_calls, Chunk, StreamAccum,
+    validate_complete_tool_calls, CallSlots, Chunk, StreamAccum,
 };
 use super::{
     CompletedTurn, OpenAiCompatClient, ProviderRequestMetadata, ProviderResponseStream,
@@ -71,7 +71,7 @@ pub(super) fn prepare_and_admit_chat_request(
         modality,
     );
     let gate = PreparedRequestGateV1::new(profile);
-    let measured = gate.admit(&prepared)?;
+    let measured = gate.admit_send(&prepared)?;
     Ok((prepared, measured))
 }
 
@@ -102,6 +102,7 @@ impl CodexStreamAccum {
     /// else sorted by call id.
     fn ordered_tool_calls(&self) -> Vec<ToolCall> {
         let make = |id: &String, name: &String, arguments_json: &String| ToolCall {
+            extra_content: None,
             id: id.clone(),
             name: name.clone(),
             arguments_json: if arguments_json.trim().is_empty() {
@@ -428,7 +429,7 @@ fn codex_responses_event_stream_with_deadline(
                         let call_id = raw_id.and_then(|id| accum.item_to_call.get(id).map(String::as_str).or(Some(id)));
                         if let Some(id) = call_id {
                             if let Some((name, arguments_json)) = accum.tool_calls.get(id) {
-                                let call = ToolCall { id: id.to_string(), name: name.clone(), arguments_json: if arguments_json.trim().is_empty() { "{}".into() } else { arguments_json.clone() } };
+                                let call = ToolCall { extra_content: None, id: id.to_string(), name: name.clone(), arguments_json: if arguments_json.trim().is_empty() { "{}".into() } else { arguments_json.clone() } };
                                 // With either host option the terminal event decides: the reply may
                                 // turn out cut here, or finished with arguments to answer.
                                 let options = crate::agent_providers::host::host_options();
@@ -596,6 +597,60 @@ impl OpenAiCompatClient {
                 request
             }
         }
+    }
+
+    /// The request as this route is known to take it. Without a known change the typed body is
+    /// sent as built, byte for byte.
+    fn prepare_changed(
+        &self,
+        body: &super::wire::ChatRequest,
+        changes: &[crate::agent_providers::route_learning::Change],
+        metadata: &ProviderRequestMetadata,
+        continuation: bool,
+    ) -> Result<PreparedProviderRequestV1, ProviderError> {
+        if changes.is_empty() {
+            return prepare_actual_chat_request(self, body, metadata, continuation);
+        }
+        let mut value = serde_json::to_value(body)
+            .map_err(|error| ProviderError::Provider(error.to_string()))?;
+        crate::agent_providers::route_learning::apply(&mut value, changes);
+        prepare_actual_chat_request(self, &value, metadata, continuation)
+    }
+
+    /// Say so when `change` takes away a setting the person chose.
+    fn tell(
+        &self,
+        change: &crate::agent_providers::route_learning::Change,
+        metadata: &ProviderRequestMetadata,
+    ) {
+        if self.effort.is_none() && self.reasoning_budget_tokens.is_none() {
+            return;
+        }
+        if let Some(said) = crate::agent_providers::route_learning::notice(change) {
+            super::retry::notify_retry(
+                &metadata.retry_notifier,
+                &self.base_url,
+                said,
+                1,
+                1,
+                std::time::Duration::ZERO,
+            );
+        }
+    }
+
+    /// The next form to try after a refusal, or `None` when the refusal is not about an optional
+    /// field or that change was already made.
+    fn change_for(
+        &self,
+        body: &super::wire::ChatRequest,
+        changes: &[crate::agent_providers::route_learning::Change],
+        status: u16,
+        message: &str,
+    ) -> Option<crate::agent_providers::route_learning::Change> {
+        let mut sent = serde_json::to_value(body).ok()?;
+        crate::agent_providers::route_learning::apply(&mut sent, changes);
+        crate::agent_providers::route_learning::answer_to(status, message, &sent)
+            .filter(|change| !changes.contains(change))
     }
 
     /// Send one attempt of an already-built request on this client's transport.
@@ -904,7 +959,10 @@ impl OpenAiCompatClient {
             ));
         }
         let body = self.build_chat_request(wire_messages, tools, metadata);
-        let prepared = prepare_actual_chat_request(self, &body, metadata, continuation)?;
+        let mut changes =
+            crate::agent_providers::route_learning::known(&self.base_url, &self.model_id);
+        let mut learning = false;
+        let mut prepared = self.prepare_changed(&body, &changes, metadata, continuation)?;
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let Some(mut admission) = breaker_admit(&self.base_url, &self.model_id) else {
             return Err(ProviderError::Provider(format!(
@@ -912,22 +970,35 @@ impl OpenAiCompatClient {
                 self.base_url
             )));
         };
-        let response = record_stream_establishment_outcome(
-            &mut admission,
-            crate::agent_providers::transport::send_observed_stream_request_with_retry(
-                &self.http,
-                || {
-                    self.request_builder(&url)
-                        .header("Content-Type", prepared.content_type)
-                        .body(prepared.bytes.clone())
-                },
-                &prepared,
-                &self.submission_observer,
-                &metadata.retry_notifier,
-                &self.base_url,
-            )
-            .await,
-        )?;
+        let response = loop {
+            let result =
+                crate::agent_providers::transport::send_observed_stream_request_with_retry(
+                    &self.http,
+                    || {
+                        self.request_builder(&url)
+                            .header("Content-Type", prepared.content_type)
+                            .body(prepared.bytes.clone())
+                    },
+                    &prepared,
+                    &self.submission_observer,
+                    &metadata.retry_notifier,
+                    &self.base_url,
+                )
+                .await;
+            if let Err(ProviderError::Http { status, body: said }) = &result {
+                if let Some(change) = self.change_for(&body, &changes, *status, said) {
+                    self.tell(&change, metadata);
+                    changes.push(change);
+                    learning = true;
+                    prepared = self.prepare_changed(&body, &changes, metadata, continuation)?;
+                    continue;
+                }
+            }
+            break record_stream_establishment_outcome(&mut admission, result)?;
+        };
+        if learning {
+            crate::agent_providers::route_learning::keep(&self.base_url, &self.model_id, &changes);
+        }
         let progress_limit = self
             .semantic_progress_limit
             .unwrap_or(std::time::Duration::from_secs(SEMANTIC_PROGRESS_SECS));
@@ -938,246 +1009,253 @@ impl OpenAiCompatClient {
                 None
             };
         let output = async_stream::try_stream! {
-            if let Some(rate_limit) = reported_rate_limit {
-                yield ProviderStreamEvent::RateLimit(rate_limit);
-            }
-            let mut bytes = response.bytes_stream();
-            // CR-13: byte-oriented decoder — never `from_utf8_lossy` a raw
-            // chunk directly, which corrupts a multibyte codepoint split
-            // across a chunk boundary.
-            let mut decoder = rightkit_http::SseDecoder::eager();
+                    if let Some(rate_limit) = reported_rate_limit {
+                        yield ProviderStreamEvent::RateLimit(rate_limit);
+                    }
+                    let mut bytes = response.bytes_stream();
+                    // CR-13: byte-oriented decoder — never `from_utf8_lossy` a raw
+                    // chunk directly, which corrupts a multibyte codepoint split
+                    // across a chunk boundary.
+                    let mut decoder = rightkit_http::SseDecoder::eager();
+                    let mut slots = CallSlots::default();
             let mut reassembler = ToolCallChunkReassembler::new();
-            let mut previews = crate::agent_providers::partial_tool_args::ToolArgsPreviews::default();
-            let mut preview_names: std::collections::HashMap<usize, (String, String)> = std::collections::HashMap::new();
-            let options = *crate::agent_providers::host::host_options();
-            let mut emitted_tool_call_ids = std::collections::HashSet::new();
-            let mut partial = CompletedTurn::default();
-            // Complete tool calls are held until a terminal signal
-            // (finish_reason or `[DONE]`); an EOF after complete arguments
-            // must not look like a finished turn.
-            let mut pending_calls: Vec<ToolCall> = Vec::new();
-            let mut finish_reason = None;
-            let mut got_done = false;
-            // Semantic-progress deadline: keepalives and comment lines never
-            // reset it; only text, reasoning, tool-call deltas or a terminal
-            // signal do.
-            let mut last_progress = std::time::Instant::now();
-            loop {
-                let remaining = progress_limit.saturating_sub(last_progress.elapsed());
-                let next = match tokio::time::timeout(remaining, bytes.next()).await {
-                    Ok(next) => next,
-                    Err(_elapsed) => { Err(semantic_progress_error(progress_limit))?; unreachable!() }
-                };
-                let Some(chunk) = next else { break };
-                let chunk = chunk.map_err(|error| ProviderError::Network(error.to_string()))?;
-                let frames = decoder.push(&chunk).map_err(|error| ProviderError::Sse(error.to_string()))?;
-                for frame in frames {
-                    let payload = frame.data.trim();
-                    if payload == "[DONE]" {
-                        got_done = true;
-                        break;
-                    }
-                    // An empty `data:` line is a keep-alive and carries no output. `[DONE]` and
-                    // this are the only payloads that are not a chunk; anything else must parse.
-                    if payload.is_empty() {
-                        continue;
-                    }
-                    let chunk: Chunk = serde_json::from_str(payload)
-                        .map_err(|error| ProviderError::Sse(error.to_string()))?;
-                    let failure = chunk.failure();
-                    if let Some(usage) = chunk.usage {
-                        let provider_cost = usage.provider_cost_usd();
-                        let normalized = usage.normalize();
-                        let prompt_tokens = normalized.input_tokens;
-                        let completion_tokens = normalized.output_tokens;
-                        let cache_read_tokens = normalized.cache_read_tokens;
-                        let cache_creation_tokens = normalized.cache_creation_tokens;
-                        yield ProviderStreamEvent::Usage {
-                            prompt_tokens,
-                            completion_tokens,
-                            cache_read_tokens,
-                            cache_creation_tokens,
+                    let mut previews = crate::agent_providers::partial_tool_args::ToolArgsPreviews::default();
+                    let mut preview_names: std::collections::HashMap<usize, (String, String)> = std::collections::HashMap::new();
+                    let options = *crate::agent_providers::host::host_options();
+                    let mut emitted_tool_call_ids = std::collections::HashSet::new();
+                    let mut partial = CompletedTurn::default();
+                    // Complete tool calls are held until a terminal signal
+                    // (finish_reason or `[DONE]`); an EOF after complete arguments
+                    // must not look like a finished turn.
+                    let mut pending_calls: Vec<ToolCall> = Vec::new();
+                    let mut finish_reason = None;
+                    let mut got_done = false;
+                    // Semantic-progress deadline: keepalives and comment lines never
+                    // reset it; only text, reasoning, tool-call deltas or a terminal
+                    // signal do.
+                    let mut last_progress = std::time::Instant::now();
+                    loop {
+                        let remaining = progress_limit.saturating_sub(last_progress.elapsed());
+                        let next = match tokio::time::timeout(remaining, bytes.next()).await {
+                            Ok(next) => next,
+                            Err(_elapsed) => { Err(semantic_progress_error(progress_limit))?; unreachable!() }
                         };
-                        yield ProviderStreamEvent::UsageDetail {
-                            reasoning_tokens: normalized.reasoning_tokens,
-                        };
-                        if options.usage_and_rate_limit_events {
-                            if let Some(cost_usd) = provider_cost {
-                                yield ProviderStreamEvent::UsageCost { cost_usd };
+                        let Some(chunk) = next else { break };
+                        let chunk = chunk.map_err(|error| ProviderError::Network(error.to_string()))?;
+                        let frames = decoder.push(&chunk).map_err(|error| ProviderError::Sse(error.to_string()))?;
+                        for frame in frames {
+                            let payload = frame.data.trim();
+                            if payload == "[DONE]" {
+                                got_done = true;
+                                break;
                             }
-                        }
-                        partial.prompt_tokens = prompt_tokens;
-                        partial.completion_tokens = completion_tokens;
-                        partial.cache_read_tokens = cache_read_tokens;
-                        partial.cache_creation_tokens = cache_creation_tokens;
-                        partial.reasoning_tokens = normalized.reasoning_tokens;
-                    }
-                    // What arrived before this frame has already been yielded to the caller.
-                    if let Some(message) = failure {
-                        Err(ProviderError::Provider(message))?;
-                    }
-                    let Some(choice) = chunk.choices.as_ref().and_then(|choices| choices.first()) else {
-                        continue;
-                    };
-                    if let Some(reason) = &choice.finish_reason {
-                        finish_reason = Some(reason.clone());
-                        partial.finish_reason = Some(reason.clone());
-                        last_progress = std::time::Instant::now();
-                    }
-                    let Some(delta) = &choice.delta else {
-                        continue;
-                    };
-                    if delta.reasoning_content.as_deref().or(delta.reasoning.as_deref()).is_some_and(|t| !t.is_empty())
-                        || delta.content.as_deref().is_some_and(|t| !t.is_empty())
-                        || delta.tool_calls.is_some()
-                    {
-                        last_progress = std::time::Instant::now();
-                    }
-                    // A provider can place both channels in one choice delta.
-                    // Keep the semantic Thought event ahead of its answer so
-                    // transcript projections receive canonical reasoning first.
-                    if let Some(reasoning_text) = delta.reasoning_content.as_deref()
-                        .or(delta.reasoning.as_deref())
-                        .filter(|text| !text.is_empty())
-                    {
-                        let partial_reasoning = partial.reasoning.get_or_insert_with(String::new);
-                        partial_reasoning.push_str(reasoning_text);
-                        yield ProviderStreamEvent::Reasoning(reasoning_text.to_string());
-                    }
-                    if let Some(text) = delta.content.as_deref().filter(|text| !text.is_empty()) {
-                        partial.text.push_str(text);
-                        yield ProviderStreamEvent::Text(text.to_string());
-                    }
-                    if let Some(tool_calls) = &delta.tool_calls {
-                        for raw in tool_calls {
-                            if options.partial_tool_argument_events {
-                                // A live view of the call's arguments for the screen; the call still
-                                // dispatches only from the completed generation.
-                                let slot = raw.index.to_string();
-                                let (call_id, call_name) = preview_names.entry(raw.index).or_default();
-                                if let Some(id) = raw.id.as_deref().filter(|id| !id.is_empty()) {
-                                    *call_id = id.to_string();
-                                }
-                                if let Some(name) = raw.function.as_ref().and_then(|f| f.name.as_deref()) {
-                                    if call_name.is_empty() {
-                                        call_name.push_str(name);
+                            // An empty `data:` line is a keep-alive and carries no output. `[DONE]` and
+                            // this are the only payloads that are not a chunk; anything else must parse.
+                            if payload.is_empty() {
+                                continue;
+                            }
+                            let chunk: Chunk = serde_json::from_str(payload)
+                                .map_err(|error| ProviderError::Sse(error.to_string()))?;
+                            let failure = chunk.failure();
+                            if let Some(usage) = chunk.usage {
+                                let provider_cost = usage.provider_cost_usd();
+                                let normalized = usage.normalize();
+                                let prompt_tokens = normalized.input_tokens;
+                                let completion_tokens = normalized.output_tokens;
+                                let cache_read_tokens = normalized.cache_read_tokens;
+                                let cache_creation_tokens = normalized.cache_creation_tokens;
+                                yield ProviderStreamEvent::Usage {
+                                    prompt_tokens,
+                                    completion_tokens,
+                                    cache_read_tokens,
+                                    cache_creation_tokens,
+                                };
+                                yield ProviderStreamEvent::UsageDetail {
+                                    reasoning_tokens: normalized.reasoning_tokens,
+                                };
+                                if options.usage_and_rate_limit_events {
+                                    if let Some(cost_usd) = provider_cost {
+                                        yield ProviderStreamEvent::UsageCost { cost_usd };
                                     }
                                 }
-                                let fragment = raw.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or("");
-                                if let Some(preview) = previews.push(&slot, call_id, call_name, fragment) {
-                                    yield preview;
-                                }
+                                partial.prompt_tokens = prompt_tokens;
+                                partial.completion_tokens = completion_tokens;
+                                partial.cache_read_tokens = cache_read_tokens;
+                                partial.cache_creation_tokens = cache_creation_tokens;
+                                partial.reasoning_tokens = normalized.reasoning_tokens;
                             }
-                            reassembler
-                                .process_delta(
-                                    raw.index as u64,
-                                    raw.id.as_deref(),
-                                    raw.function.as_ref().and_then(|f| f.name.as_deref()),
-                                    raw.function
-                                        .as_ref()
-                                        .and_then(|f| f.arguments.as_deref())
-                                        .unwrap_or(""),
-                                )
-                                .map_err(|error| ProviderError::Sse(error.to_string()))?;
-                            for ready in reassembler.drain_ready() {
-                                let call = ToolCall {
-                                    id: ready.id,
-                                    name: ready.name,
-                                    arguments_json: ready.arguments,
-                                };
-                                validate_complete_tool_calls(std::slice::from_ref(&call))?;
-                                if !emitted_tool_call_ids.insert(call.id.clone()) {
-                                    Err(ProviderError::Sse(format!(
-                                        "provider emitted duplicate tool call id `{}`",
-                                        call.id
-                                    )))?;
+                            // What arrived before this frame has already been yielded to the caller.
+                            if let Some(message) = failure {
+                                Err(ProviderError::Provider(message))?;
+                            }
+                            let Some(choice) = chunk.choices.as_ref().and_then(|choices| choices.first()) else {
+                                continue;
+                            };
+                            if let Some(reason) = &choice.finish_reason {
+                                finish_reason = Some(reason.clone());
+                                partial.finish_reason = Some(reason.clone());
+                                last_progress = std::time::Instant::now();
+                            }
+                            let Some(delta) = &choice.delta else {
+                                continue;
+                            };
+                            if delta.reasoning_content.as_deref().or(delta.reasoning.as_deref()).is_some_and(|t| !t.is_empty())
+                                || delta.content.as_deref().is_some_and(|t| !t.is_empty())
+                                || delta.tool_calls.is_some()
+                            {
+                                last_progress = std::time::Instant::now();
+                            }
+                            // A provider can place both channels in one choice delta.
+                            // Keep the semantic Thought event ahead of its answer so
+                            // transcript projections receive canonical reasoning first.
+                            if let Some(reasoning_text) = delta.reasoning_content.as_deref()
+                                .or(delta.reasoning.as_deref())
+                                .filter(|text| !text.is_empty())
+                            {
+                                let partial_reasoning = partial.reasoning.get_or_insert_with(String::new);
+                                partial_reasoning.push_str(reasoning_text);
+                                yield ProviderStreamEvent::Reasoning(reasoning_text.to_string());
+                            }
+                            if let Some(text) = delta.content.as_deref().filter(|text| !text.is_empty()) {
+                                partial.text.push_str(text);
+                                yield ProviderStreamEvent::Text(text.to_string());
+                            }
+                            if let Some(tool_calls) = &delta.tool_calls {
+                                for raw in tool_calls {
+                                    let slot_index = slots.of(raw);
+                                    if let Some(extra) = &raw.extra_content {
+                                        reassembler.attach(slot_index as u64, extra.clone());
+                                    }
+                                    if options.partial_tool_argument_events {
+                                        // A live view of the call's arguments for the screen; the call still
+                                        // dispatches only from the completed generation.
+                                        let slot = slot_index.to_string();
+                                        let (call_id, call_name) = preview_names.entry(slot_index).or_default();
+                                        if let Some(id) = raw.id.as_deref().filter(|id| !id.is_empty()) {
+                                            *call_id = id.to_string();
+                                        }
+                                        if let Some(name) = raw.function.as_ref().and_then(|f| f.name.as_deref()) {
+                                            if call_name.is_empty() {
+                                                call_name.push_str(name);
+                                            }
+                                        }
+                                        let fragment = raw.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or("");
+                                        if let Some(preview) = previews.push(&slot, call_id, call_name, fragment) {
+                                            yield preview;
+                                        }
+                                    }
+                                    reassembler
+                                        .process_delta(
+                                            slot_index as u64,
+                                            raw.id.as_deref(),
+                                            raw.function.as_ref().and_then(|f| f.name.as_deref()),
+                                            raw.function
+                                                .as_ref()
+                                                .and_then(|f| f.arguments.as_deref())
+                                                .unwrap_or(""),
+                                        )
+                                        .map_err(|error| ProviderError::Sse(error.to_string()))?;
+                                    for ready in reassembler.drain_ready() {
+                                        let call = ToolCall {
+        extra_content: ready.extra_content,
+                                            id: ready.id,
+                                            name: ready.name,
+                                            arguments_json: ready.arguments,
+                                        };
+                                        validate_complete_tool_calls(std::slice::from_ref(&call))?;
+                                        if !emitted_tool_call_ids.insert(call.id.clone()) {
+                                            Err(ProviderError::Sse(format!(
+                                                "provider emitted duplicate tool call id `{}`",
+                                                call.id
+                                            )))?;
+                                        }
+                                        pending_calls.push(call);
+                                    }
                                 }
-                                pending_calls.push(call);
                             }
                         }
+                        if got_done {
+                            break;
+                        }
                     }
-                }
-                if got_done {
-                    break;
-                }
-            }
-            if decoder.has_pending() {
-                Err(ProviderError::Sse("stream ended with an incomplete SSE frame".into()))?;
-            }
-            // RightKit's end-of-stream drain releases whatever is still pending in
-            // index order and fails on a call with no id/name or with arguments
-            // that are not JSON.
-            // With the host's `truncated_tool_call_recovery`, a reply cut at the output limit can
-            // end inside a call's arguments; that call is dropped so the engine's larger-cap
-            // retry is reached.
-            let cut_at_limit = options.truncated_tool_call_recovery
-                && finish_reason.as_deref().is_some_and(is_incomplete_finish_reason);
-            let forward_malformed = options.forward_malformed_tool_calls
-                && finish_reason.as_deref().is_some_and(|reason| !is_incomplete_finish_reason(reason));
-            let drained = if forward_malformed {
-                reassembler.drain_unchecked_arguments()
-            } else {
-                reassembler.drain_completed()
-            };
-            let leftover = match drained {
-                Ok(ready) => ready,
-                Err(_) if cut_at_limit => {
-                    dropped_tool.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Vec::new()
-                }
-                Err(error) => Err(ProviderError::Sse(error.to_string()))?,
-            };
-            for ready in leftover {
-                let call = ToolCall {
-                    id: ready.id,
-                    name: ready.name,
-                    arguments_json: ready.arguments,
+                    if decoder.has_pending() {
+                        Err(ProviderError::Sse("stream ended with an incomplete SSE frame".into()))?;
+                    }
+                    // RightKit's end-of-stream drain releases whatever is still pending in
+                    // index order and fails on a call with no id/name or with arguments
+                    // that are not JSON.
+                    // With the host's `truncated_tool_call_recovery`, a reply cut at the output limit can
+                    // end inside a call's arguments; that call is dropped so the engine's larger-cap
+                    // retry is reached.
+                    let cut_at_limit = options.truncated_tool_call_recovery
+                        && finish_reason.as_deref().is_some_and(is_incomplete_finish_reason);
+                    let forward_malformed = options.forward_malformed_tool_calls
+                        && finish_reason.as_deref().is_some_and(|reason| !is_incomplete_finish_reason(reason));
+                    let drained = if forward_malformed {
+                        reassembler.drain_unchecked_arguments()
+                    } else {
+                        reassembler.drain_completed()
+                    };
+                    let leftover = match drained {
+                        Ok(ready) => ready,
+                        Err(_) if cut_at_limit => {
+                            dropped_tool.store(true, std::sync::atomic::Ordering::SeqCst);
+                            Vec::new()
+                        }
+                        Err(error) => Err(ProviderError::Sse(error.to_string()))?,
+                    };
+                    for ready in leftover {
+                        let call = ToolCall {
+        extra_content: ready.extra_content,
+                            id: ready.id,
+                            name: ready.name,
+                            arguments_json: ready.arguments,
+                        };
+                        let admitted = admit_terminal_tool_calls(
+                            vec![call], finish_reason.as_deref(), false, forward_malformed,
+                        )?;
+                        for call in admitted {
+                            if !emitted_tool_call_ids.insert(call.id.clone()) {
+                                Err(ProviderError::Sse(format!(
+                                    "provider emitted duplicate tool call id `{}`",
+                                    call.id
+                                )))?;
+                            }
+                            pending_calls.push(call);
+                        }
+                    }
+                    // Completion needs a finish_reason, or a `[DONE]` that closed a
+                    // non-empty generation (some compatible servers omit the
+                    // finish_reason). A bare `[DONE]` with no content is an empty,
+                    // unproven response, never a success.
+                    let produced_output = !partial.text.is_empty()
+                        || partial.reasoning.as_ref().is_some_and(|text| !text.is_empty())
+                        || !pending_calls.is_empty();
+                    if finish_reason.is_none() && got_done && !produced_output {
+                        // The provider closed the stream on purpose with nothing in it: told apart from a
+                        // cut stream so a caller that retries cuts does not replay it.
+                        Err(ProviderError::Sse(
+                            "stream ended before completion: bare [DONE] with no content".into(),
+                        ))?;
+                    }
+                    if finish_reason.is_none() && !(got_done && produced_output) {
+                        Err(ProviderError::Sse("stream ended before completion".into()))?;
+                    }
+                    if options.forward_malformed_tool_calls
+                        && finish_reason
+                            .as_deref()
+                            .is_some_and(crate::agent_providers::client::is_safety_finish_reason)
+                    {
+                        pending_calls.clear();
+                    }
+                    for call in pending_calls {
+                        partial.tool_calls.push(call.clone());
+                        yield ProviderStreamEvent::ToolCall(call);
+                    }
+                    // Preserve provider truncation on streaming seam. Engine owns
+                    // final completeness gate after adapter delivery.
+                    yield ProviderStreamEvent::Finished(finish_reason);
                 };
-                let admitted = admit_terminal_tool_calls(
-                    vec![call], finish_reason.as_deref(), false, forward_malformed,
-                )?;
-                for call in admitted {
-                    if !emitted_tool_call_ids.insert(call.id.clone()) {
-                        Err(ProviderError::Sse(format!(
-                            "provider emitted duplicate tool call id `{}`",
-                            call.id
-                        )))?;
-                    }
-                    pending_calls.push(call);
-                }
-            }
-            // Completion needs a finish_reason, or a `[DONE]` that closed a
-            // non-empty generation (some compatible servers omit the
-            // finish_reason). A bare `[DONE]` with no content is an empty,
-            // unproven response, never a success.
-            let produced_output = !partial.text.is_empty()
-                || partial.reasoning.as_ref().is_some_and(|text| !text.is_empty())
-                || !pending_calls.is_empty();
-            if finish_reason.is_none() && got_done && !produced_output {
-                // The provider closed the stream on purpose with nothing in it: told apart from a
-                // cut stream so a caller that retries cuts does not replay it.
-                Err(ProviderError::Sse(
-                    "stream ended before completion: bare [DONE] with no content".into(),
-                ))?;
-            }
-            if finish_reason.is_none() && !(got_done && produced_output) {
-                Err(ProviderError::Sse("stream ended before completion".into()))?;
-            }
-            if options.forward_malformed_tool_calls
-                && finish_reason
-                    .as_deref()
-                    .is_some_and(crate::agent_providers::client::is_safety_finish_reason)
-            {
-                pending_calls.clear();
-            }
-            for call in pending_calls {
-                partial.tool_calls.push(call.clone());
-                yield ProviderStreamEvent::ToolCall(call);
-            }
-            // Preserve provider truncation on streaming seam. Engine owns
-            // final completeness gate after adapter delivery.
-            yield ProviderStreamEvent::Finished(finish_reason);
-        };
         Ok(observe_stream_breaker_outcome(admission, Box::pin(output)))
     }
 
@@ -1193,8 +1271,11 @@ impl OpenAiCompatClient {
                 .complete_codex_responses(wire_messages, tools, metadata)
                 .await;
         }
-        let body = self.build_chat_request(wire_messages, tools, metadata);
-        let prepared = prepare_actual_chat_request(self, &body, metadata, continuation)?;
+        let request = self.build_chat_request(wire_messages, tools, metadata);
+        let mut changes =
+            crate::agent_providers::route_learning::known(&self.base_url, &self.model_id);
+        let mut learning = false;
+        let mut prepared = self.prepare_changed(&request, &changes, metadata, continuation)?;
 
         // Replay policy (published `rightkit-http` attempt-delivery semantics): the chat
         // completion is a paid, non-idempotent POST. An HTTP answer, 429 and 5xx included, is
@@ -1258,6 +1339,14 @@ impl OpenAiCompatClient {
                             retry_after_secs: hint.unwrap_or(2),
                         });
                     }
+                    if let Some(change) = self.change_for(&request, &changes, code, &body) {
+                        self.tell(&change, metadata);
+                        changes.push(change);
+                        learning = true;
+                        prepared =
+                            self.prepare_changed(&request, &changes, metadata, continuation)?;
+                        continue;
+                    }
                     return Err(ProviderError::Http { status: code, body });
                 }
                 Err(e) => {
@@ -1279,6 +1368,10 @@ impl OpenAiCompatClient {
             }
         };
 
+        if learning {
+            crate::agent_providers::route_learning::keep(&self.base_url, &self.model_id, &changes);
+        }
+
         // S:M2/S:M3 amendment: capture rate-limit metadata off the initial
         // response headers before the body is consumed by the stream loop —
         // OpenAI-compatible routes that expose `x-ratelimit-*` report it
@@ -1297,6 +1390,7 @@ impl OpenAiCompatClient {
         // typed `DeliveryUncertain` (with whether any output arrived) and the caller decides.
         let stream_resp = resp;
         let mut accum = 'stream_retry: {
+            let mut slots = CallSlots::default();
             let mut accum = StreamAccum::default();
 
             let mut bytes_stream = stream_resp.bytes_stream();
@@ -1416,11 +1510,15 @@ impl OpenAiCompatClient {
                     if let Some(tcs) = &delta.tool_calls {
                         last_semantic = std::time::Instant::now();
                         for raw_tc in tcs {
+                            let slot_index = slots.of(raw_tc);
                             accum.saw_tool_delta = true;
+                            if let Some(extra) = &raw_tc.extra_content {
+                                accum.reassembler.attach(slot_index as u64, extra.clone());
+                            }
                             accum
                                 .reassembler
                                 .process_delta(
-                                    raw_tc.index as u64,
+                                    slot_index as u64,
                                     raw_tc.id.as_deref(),
                                     raw_tc.function.as_ref().and_then(|f| f.name.as_deref()),
                                     raw_tc

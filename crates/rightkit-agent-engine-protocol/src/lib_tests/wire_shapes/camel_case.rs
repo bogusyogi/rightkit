@@ -47,6 +47,7 @@ fn camel_case_risk_label_field() {
         seq: 1,
         created_at: "t".into(),
         call: ToolCall {
+            extra_content: None,
             id: "tc1".into(),
             name: "write_file".into(),
             arguments_json: "{}".into(),
@@ -111,6 +112,7 @@ fn usage_updated_cost_known_defaults_true_for_legacy_payloads() {
 #[test]
 fn camel_case_arguments_json_field() {
     let tc = ToolCall {
+        extra_content: None,
         id: "tc1".into(),
         name: "fn".into(),
         arguments_json: r#"{"x":1}"#.into(),

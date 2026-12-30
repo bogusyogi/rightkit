@@ -180,7 +180,7 @@ fn dns_label(name: &str) -> String {
         .collect()
 }
 
-fn host_label() -> String {
+pub(crate) fn host_label() -> String {
     dns_label(
         &std::fs::read_to_string("/etc/hostname")
             .ok()
@@ -191,7 +191,7 @@ fn host_label() -> String {
     )
 }
 
-fn advertise(ip: IpAddr, port: u16) -> Result<(), String> {
+pub(crate) fn advertise(ip: IpAddr, port: u16) -> Result<(), String> {
     let service = service_type()?;
     let host = host_label();
     let properties = [

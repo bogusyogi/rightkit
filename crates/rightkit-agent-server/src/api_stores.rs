@@ -506,7 +506,7 @@ pub(crate) fn update_permission_rule_store<T, E>(
 
 /// Writes a JSON store atomically (`rightkit-fs`: temp file, flush, rename; parents created), so a
 /// crash mid-write leaves the previous file instead of a truncated one.
-fn write_store_file(path: &FsPath, raw: &str) -> Result<(), String> {
+pub(crate) fn write_store_file(path: &FsPath, raw: &str) -> Result<(), String> {
     rightkit_fs::atomic_write_with(
         path,
         rightkit_fs::AtomicOptions {
