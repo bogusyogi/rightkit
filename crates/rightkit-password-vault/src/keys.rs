@@ -415,8 +415,30 @@ pub fn worker_rotate_transcript(
     new_salt: &[u8; SALT_LEN],
     new_kdf: KdfParams,
 ) -> Vec<u8> {
+    worker_rotate_transcript_in(
+        WORKER_AUTH_DOMAIN,
+        [account_id, worker_origin],
+        nonce,
+        expires_at_unix,
+        new_public_key,
+        new_salt,
+        new_kdf,
+    )
+}
+
+/// [`worker_rotate_transcript`] under another app's proof domain.
+/// `vault` is the account id and the Worker origin.
+pub fn worker_rotate_transcript_in(
+    domain: &str,
+    vault: [&str; 2],
+    nonce: &[u8; 16],
+    expires_at_unix: u64,
+    new_public_key: &[u8; 32],
+    new_salt: &[u8; SALT_LEN],
+    new_kdf: KdfParams,
+) -> Vec<u8> {
     let mut out =
-        worker_auth_transcript(account_id, worker_origin, "rotate", nonce, expires_at_unix);
+        worker_auth_transcript_in(domain, vault[0], vault[1], "rotate", nonce, expires_at_unix);
     lp(&mut out, new_public_key);
     lp(&mut out, new_salt);
     for cost in [new_kdf.memory_kib, new_kdf.iterations, new_kdf.lanes] {
@@ -433,9 +455,28 @@ pub fn worker_auth_transcript(
     nonce: &[u8; 16],
     expires_at_unix: u64,
 ) -> Vec<u8> {
+    worker_auth_transcript_in(
+        WORKER_AUTH_DOMAIN,
+        account_id,
+        worker_origin,
+        action,
+        nonce,
+        expires_at_unix,
+    )
+}
+
+/// [`worker_auth_transcript`] under another app's proof domain.
+pub fn worker_auth_transcript_in(
+    domain: &str,
+    account_id: &str,
+    worker_origin: &str,
+    action: &str,
+    nonce: &[u8; 16],
+    expires_at_unix: u64,
+) -> Vec<u8> {
     let mut out = Vec::new();
     for field in [
-        WORKER_AUTH_DOMAIN.as_bytes(),
+        domain.as_bytes(),
         account_id.as_bytes(),
         worker_origin.as_bytes(),
         action.as_bytes(),

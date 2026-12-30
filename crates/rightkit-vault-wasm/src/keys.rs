@@ -6,11 +6,11 @@ use rightkit_password_vault::{check_master_password, KdfParams};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use crate::app::app;
 use crate::error::{from_vault, CoreError, Result};
 use crate::session::Core;
 use crate::signup::{CreatedVault, KeyCeremony};
 
-const SHEET_PURPOSE: &str = "ward/recovery-sheet/1";
 /// Replaced by the device's own id as soon as its keys exist.
 const UNNAMED_DEVICE: &str = "dev_pending";
 
@@ -102,10 +102,11 @@ impl KeyCeremony for CoreKeys<'_> {
     }
 
     fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
-        self.vault()?.seal_note(SHEET_PURPOSE, plain)
+        self.vault()?.seal_note(app().recovery_sheet_purpose, plain)
     }
 
     fn open(&self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-        self.vault()?.open_note(SHEET_PURPOSE, sealed)
+        self.vault()?
+            .open_note(app().recovery_sheet_purpose, sealed)
     }
 }

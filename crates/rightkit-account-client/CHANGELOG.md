@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- `AppProfile` with `WARD` and `PRANA`: everything signed, derived from, checked or named for one app. Requests and the password verifier are methods of it; the free functions stay Ward's, byte for byte.
+
 ## 0.1.0
 
 - First version: the verifier, sign-up and sign-in.

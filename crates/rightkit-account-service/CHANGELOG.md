@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- `CloudflareSetupProvisioner::for_app` installs another app's vault Worker. `service.rs` still serves Ward only.
+
 ## 0.1.0
 
 - Request limits count per network (IPv6 by /64) and per IPv6 /48, with a tight limit per network and login on the email routes; a successful sign-in does not clear them.

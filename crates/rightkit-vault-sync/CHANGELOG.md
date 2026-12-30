@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- `Challenge::with_app` and `RecoveryChallenge::with_app` sign under another app's proof domain.
+
 ## 0.3.0 (breaking)
 
 - `vault.sync.revoke` of a member needs the master password (`password_required`) unless the vault was opened with it, and always replaces the root key and the sign-in device.

@@ -51,8 +51,8 @@ pub use error::{Error, Result};
 pub use oidc::OidcProvider;
 #[cfg(feature = "service")]
 pub use provision::{
-    BundleSource, CloudflareSetupProvisioner, ProvisionRequest, Provisioner, CLEANUP_CRON,
-    VAULT_APP,
+    AppProvisioner, BundleSource, CloudflareSetupProvisioner, ProvisionRequest, Provisioner,
+    CLEANUP_CRON, VAULT_APP,
 };
 #[cfg(feature = "service")]
 pub use sellright::{SellRightSessions, Sessions};

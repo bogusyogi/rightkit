@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::{seconds, to_json, Core};
+use crate::app::app;
 use crate::crypt::random_array;
 use crate::error::{from_vault, CoreError, Result};
 use crate::recovery::recovery_prf_salt_hex;
@@ -19,9 +20,6 @@ use crate::wire::DeltaWire;
 /// The vault's local record of a recovery code made by a password reset and not yet seen by the person. Local records
 /// are sealed under the root key, stay in this browser and are never published.
 pub(crate) const UNSHOWN_CODE: &str = "unshown-recovery-code";
-
-const PASSKEY_RP_NAME: &str = "Ward";
-const PASSKEY_USER_NAME: &str = "Ward recovery";
 
 /// The clock in seconds; zero when it cannot be read.
 #[cfg(target_arch = "wasm32")]
@@ -145,11 +143,14 @@ impl Core {
             .ok_or_else(|| CoreError::invalid("Turn on sync before adding a recovery passkey."))?;
         self.open_sync_address(sealed)?;
         // The same id every time, so an authenticator replaces this account's earlier recovery passkey.
-        let user = digest(b"ward/recovery-passkey-user/1\0", self.account().as_bytes());
+        let user = digest(
+            app().passkey_user_domain.as_bytes(),
+            self.account().as_bytes(),
+        );
         to_json(&json!({
-            "rpName": PASSKEY_RP_NAME,
+            "rpName": app().passkey_rp_name,
             "userId": BASE64URL_NOPAD.encode(&user),
-            "userName": PASSKEY_USER_NAME,
+            "userName": app().passkey_user_name,
             "challenge": BASE64URL_NOPAD.encode(&random_array::<32>()?),
             "prfSalt": recovery_prf_salt_hex(self.account()),
         }))

@@ -16,6 +16,7 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::account::{self, AccountRequest, SignedIn};
+use crate::app::app;
 use crate::crypt::{hex_encode, seal_device_keys, seeds_of};
 use crate::error::{from_vault, Code, CoreError, Result};
 use crate::keys::Made;
@@ -152,7 +153,9 @@ impl SignIn {
         if status != 200 {
             return Err(worker_refusal(status));
         }
-        let challenge = Challenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = Challenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         crate::session::check_capacity(&challenge.kdf, 0)?;
         let (signed_in, origin) = self.account()?;
         let keys = challenge

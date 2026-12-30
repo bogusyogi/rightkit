@@ -8,6 +8,7 @@ use rightkit_account_client::{self as client, ClientError};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::app::app;
 use crate::error::{Code, CoreError, Result};
 use crate::origin::PinnedOrigin;
 
@@ -25,7 +26,8 @@ pub fn normalize_email(email: &str) -> Result<String> {
 
 /// `account_pw_verifier` of C4.
 pub fn account_pw_verifier(email: &str, password: &str) -> Result<Zeroizing<String>> {
-    client::account_pw_verifier(email, password)
+    app()
+        .account_pw_verifier(email, password)
         .map(Zeroizing::new)
         .ok_or_else(bad_input)
 }
@@ -44,7 +46,7 @@ impl core::fmt::Debug for AccountRequest {
 
 fn request<T: Serialize>(path: &str, body: &T) -> Result<AccountRequest> {
     Ok(AccountRequest {
-        url: format!("{ACCOUNT_BASE}{path}"),
+        url: format!("{}{path}", app().account_base),
         body: Zeroizing::new(serde_json::to_string(body).map_err(|_| CoreError::internal())?),
     })
 }
@@ -88,7 +90,8 @@ pub fn signup_email_with_totp(
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<AccountRequest> {
-    client::sign_up_with_totp_request(email, account_password, totp_seed)
+    app()
+        .sign_up_with_totp_request(email, account_password, totp_seed)
         .map(sent)
         .map_err(client_refusal)
 }
@@ -98,13 +101,15 @@ pub fn login_email(
     account_password: &str,
     totp_code: Option<&str>,
 ) -> Result<AccountRequest> {
-    client::sign_in_request(email, account_password, totp_code)
+    app()
+        .sign_in_request(email, account_password, totp_code)
         .map(sent)
         .map_err(client_refusal)
 }
 
 pub fn login_oauth(provider: &str, id_token: &str, nonce: Option<&str>) -> Result<AccountRequest> {
-    client::login_oauth_request(provider, id_token, nonce)
+    app()
+        .login_oauth_request(provider, id_token, nonce)
         .map(sent)
         .map_err(client_refusal)
 }
@@ -115,7 +120,8 @@ pub fn bind_email_with_session(
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<AccountRequest> {
-    client::bind_email_with_session_request(level1_session, email, account_password, totp_seed)
+    app()
+        .bind_email_with_session_request(level1_session, email, account_password, totp_seed)
         .map(sent)
         .map_err(client_refusal)
 }
@@ -126,7 +132,8 @@ pub fn bind_email_with_recovery(
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<AccountRequest> {
-    client::bind_email_with_recovery_request(recovery_session, email, account_password, totp_seed)
+    app()
+        .bind_email_with_recovery_request(recovery_session, email, account_password, totp_seed)
         .map(sent)
         .map_err(client_refusal)
 }
@@ -147,10 +154,9 @@ fn client_refusal(error: ClientError) -> CoreError {
             Code::Throttled,
             "Too many attempts. Wait a minute and try again.",
         ),
-        ClientError::Offline(_) | ClientError::Service => CoreError::new(
-            Code::Sync,
-            "Ward's account service did not answer. Try again.",
-        ),
+        ClientError::Offline(_) | ClientError::Service => {
+            CoreError::new(Code::Sync, app().service_silent)
+        }
     }
 }
 
@@ -202,10 +208,7 @@ fn refusal(status: u16, body: &str) -> CoreError {
             )
         }
         Some("provision_unavailable") => {
-            return CoreError::new(
-                Code::Unsupported,
-                "Ward's service cannot set up Cloudflare yet.",
-            )
+            return CoreError::new(Code::Unsupported, app().cannot_set_up)
         }
         _ => {}
     }
@@ -216,10 +219,7 @@ fn refusal(status: u16, body: &str) -> CoreError {
             Code::Throttled,
             "Too many attempts. Wait a minute and try again.",
         ),
-        _ => CoreError::new(
-            Code::Sync,
-            "Ward's account service did not answer. Try again.",
-        ),
+        _ => CoreError::new(Code::Sync, app().service_silent),
     }
 }
 
