@@ -701,6 +701,54 @@ pub fn first_device(server: &MemServer) -> R<Device> {
     Ok(device)
 }
 
+// ---- a password reset elsewhere -----------------------------------------------------------------------------------
+
+pub const NEW: &str = "violet anchor pudding 41";
+
+/// What `GET /v2/auth/header` answers.
+pub fn served(server: &MemServer) -> Value {
+    let log = held(&server.0).clone();
+    let auth = log.auth.unwrap_or_default();
+    json!({ "header": auth.header, "roster": log.roster, "record": auth.record })
+}
+
+/// The desktop under test and the device the password is reset on, both on one server with the proof routes.
+pub fn two_devices(server: &MemServer) -> R<(Device, Device)> {
+    held(&server.0).auth = Some(Auth::default());
+    let first = first_device(server)?;
+    let mut vault =
+        rightkit_password_vault::Vault::open(&first.file("rkpv")).map_err(|e| e.to_string())?;
+    vault.unlock(PASSPHRASE).map_err(|e| e.to_string())?;
+    let key = vault.master_keys().ok_or("no keys")?.proof_public_key();
+    if let Some(auth) = held(&server.0).auth.as_mut() {
+        auth.proof_key = key;
+    }
+    let second = join(&first, server)?;
+    first.sync()?;
+    Ok((first, second))
+}
+
+/// The second device changes the password and publishes the header, as the site does after a reset.
+pub fn reset(second: &Device) -> R {
+    second.run(
+        "vault.change_password",
+        json!({ "current_password": PASSPHRASE, "new_password": NEW }),
+    )?;
+    second.sync()?;
+    Ok(())
+}
+
+pub fn bytes(device: &Device) -> R<Vec<u8>> {
+    std::fs::read(device.file("rkpv")).map_err(|e| e.to_string())
+}
+
+pub fn opens(device: &Device, password: &str) -> bool {
+    let unlocked = device
+        .try_run("vault.unlock", json!({ "password": password }))
+        .is_ok();
+    unlocked && device.try_run("vault.lock", json!({})).is_ok()
+}
+
 /// Joins a new device by carrying every message by hand.
 pub fn join(approver: &Device, server: &MemServer) -> R<Device> {
     let new = Device::new("second", server)?;

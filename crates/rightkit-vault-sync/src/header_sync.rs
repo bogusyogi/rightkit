@@ -311,12 +311,15 @@ impl SyncClient {
             return Ok(false);
         }
         let root = vault.export_root_key().map_err(|_| Error::BadKey)?;
+        // One write: the file has the new header with the record of having taken it, or is as it was.
         vault
-            .adopt_header(&header.to_file(), root.expose())
-            .map_err(|_| Error::BadKey)?;
-        // The password is changed from here on. The next pass records what these two could not.
-        let _recorded = remember_replaces(vault, &record.replaces, mine.fingerprint())
-            .and_then(|()| mark(vault, record.version, header));
+            .in_one_write(|vault| {
+                vault.adopt_header(&header.to_file(), root.expose())?;
+                remember_replaces(vault, &record.replaces, mine.fingerprint())
+                    .and_then(|()| mark(vault, record.version, header))
+                    .map_err(|_| rightkit_password_vault::Error::Format("header record"))
+            })
+            .map_err(|_: rightkit_password_vault::Error| Error::BadKey)?;
         Ok(true)
     }
 
@@ -324,7 +327,9 @@ impl SyncClient {
         if record.suite != SUITE_HYBRID || record.account != self.account() {
             return Err(Error::BadSignature);
         }
-        let header = Header::from_value(&record.header).ok_or(Error::BadSignature)?;
+        let header = Header::from_value(&record.header)
+            .filter(|header| header.check(&record.account))
+            .ok_or(Error::BadSignature)?;
         let roster = self.roster();
         let signer = roster
             .device(&record.signer)
@@ -513,6 +518,40 @@ mod tests {
         assert!(opens(&copy, NEW) && !opens(&copy, PASSWORD));
         let root = |v: &Vault| v.export_root_key().map_err(vault_err);
         assert_eq!(root(&first)?.expose(), root(&copy)?.expose());
+        Ok(())
+    }
+
+    #[test]
+    fn a_member_signature_does_not_carry_another_accounts_header() -> Result<()> {
+        let (mut a, mut first, b, _copy) = pair()?;
+        let mut record = a
+            .sync_header(&mut first, None)?
+            .publish
+            .ok_or(Error::BadKey)?;
+        assert!(b.check_record(&record).is_ok());
+        record.header["vaultId"] = Value::from("acct_header_2");
+        let header = Header::from_value(&record.header).ok_or(Error::BadKey)?;
+        record.signature = a.device_keys().sign(&signing_bytes(&record, &header));
+        assert!(b.check_record(&record).is_err());
+        Ok(())
+    }
+
+    #[cfg(feature = "driver")]
+    #[test]
+    fn a_device_that_never_recorded_a_header_takes_only_one_that_names_its_own() -> Result<()> {
+        let (mut a, mut first, b, mut copy) = pair()?;
+        // The other is on a password of its own, which the record says nothing about.
+        copy.change_password(PASSWORD, "marble kettle orchid 58")
+            .map_err(vault_err)?;
+        first.change_password(PASSWORD, NEW).map_err(vault_err)?;
+        let record = a
+            .sync_header(&mut first, None)?
+            .publish
+            .ok_or(Error::BadKey)?;
+        let header = b.check_record(&record)?;
+        let before = copy.to_bytes().map_err(vault_err)?;
+        assert!(!b.take_checked_header(&mut copy, &record, &header)?);
+        assert_eq!(copy.to_bytes().map_err(vault_err)?, before);
         Ok(())
     }
 

@@ -7,41 +7,7 @@ use driver_support::*;
 
 use serde_json::{json, Value};
 
-const NEW: &str = "violet anchor pudding 41";
 const ACCOUNT: &str = "acct_drivertest";
-
-/// What `GET /v2/auth/header` answers.
-fn served(server: &MemServer) -> Value {
-    let log = held(&server.0).clone();
-    let auth = log.auth.unwrap_or_default();
-    json!({ "header": auth.header, "roster": log.roster, "record": auth.record })
-}
-
-/// The desktop under test and the device the password is reset on, both on one server with the proof routes.
-fn two_devices(server: &MemServer) -> R<(Device, Device)> {
-    held(&server.0).auth = Some(Auth::default());
-    let first = first_device(server)?;
-    let mut vault =
-        rightkit_password_vault::Vault::open(&first.file("rkpv")).map_err(|e| e.to_string())?;
-    vault.unlock(PASSPHRASE).map_err(|e| e.to_string())?;
-    let key = vault.master_keys().ok_or("no keys")?.proof_public_key();
-    if let Some(auth) = held(&server.0).auth.as_mut() {
-        auth.proof_key = key;
-    }
-    let second = join(&first, server)?;
-    first.sync()?;
-    Ok((first, second))
-}
-
-fn reset(second: &Device) -> R {
-    second.run(
-        "vault.change_password",
-        json!({ "current_password": PASSPHRASE, "new_password": NEW }),
-    )?;
-    second.sync()?;
-    Ok(())
-}
-
 fn take(device: &Device, password: &str, state: Value) -> Result<(), String> {
     device
         .try_run(
@@ -50,17 +16,6 @@ fn take(device: &Device, password: &str, state: Value) -> Result<(), String> {
         )
         .map(|_| ())
         .map_err(|e| e.code.to_string())
-}
-
-fn bytes(device: &Device) -> R<Vec<u8>> {
-    std::fs::read(device.file("rkpv")).map_err(|e| e.to_string())
-}
-
-fn opens(device: &Device, password: &str) -> bool {
-    let unlocked = device
-        .try_run("vault.unlock", json!({ "password": password }))
-        .is_ok();
-    unlocked && device.try_run("vault.lock", json!({})).is_ok()
 }
 
 #[test]
@@ -176,5 +131,42 @@ fn another_account_or_an_open_window_is_refused() -> R {
         other.err().map(|e| e.code).as_deref(),
         Some("other_account")
     );
+    Ok(())
+}
+
+#[test]
+fn a_record_no_member_signed_is_refused() -> R {
+    let server = MemServer::default();
+    let (first, second) = two_devices(&server)?;
+    first.run("vault.lock", json!({}))?;
+    reset(&second)?;
+    let mut altered = served(&server);
+    altered["record"]["version"] = json!(9);
+    let kept = bytes(&first)?;
+    assert_eq!(
+        take(&first, NEW, altered).err().as_deref(),
+        Some("header_untrusted")
+    );
+    assert_eq!(bytes(&first)?, kept);
+    Ok(())
+}
+
+#[test]
+fn a_vault_that_never_synced_takes_no_header() -> R {
+    let server = MemServer::default();
+    let (_first, second) = two_devices(&server)?;
+    reset(&second)?;
+    let alone = Device::new("alone", &server)?;
+    alone.run(
+        "vault.create",
+        json!({ "account_id": ACCOUNT, "password": PASSPHRASE }),
+    )?;
+    alone.run("vault.lock", json!({}))?;
+    let kept = bytes(&alone)?;
+    assert_eq!(
+        take(&alone, NEW, served(&server)).err().as_deref(),
+        Some("not_synced")
+    );
+    assert_eq!(bytes(&alone)?, kept);
     Ok(())
 }

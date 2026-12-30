@@ -14,7 +14,9 @@
 //! A forgotten master password is reset at the site (`reset_page`). The vault here still has the old one, so the sign-in
 //! begins with `forgot`, which needs a vault whose window is locked and keeps to that vault's account. `browser_open`
 //! then takes the server's newer header into it (`vault.sync.take_header`) and unlocks it as `vault.unlock` does.
-//! Nothing is replaced and no device is enrolled.
+//! Nothing is replaced and no device is enrolled. The password goes only to the sync server this vault already has
+//! (`other_server`). A lock, `browser_cancel`, a new `browser_begin` or shutdown after `browser_open` started refuses
+//! it (`locked_meanwhile`): the window stays locked, though the file may already hold the new password.
 //!
 //! The account is signed up first, because its id is the vault's account id; then the vault is created with the master
 //! password. The account password never equals the master password, and neither leaves this process: the service gets
@@ -30,6 +32,7 @@
 //! Signing in proves the master password to the person's own sync server (C2), takes the vault header and device list
 //! from it, enrols this computer, points sync there and writes the vault last (`vault.sync.sign_in_begin`, `_finish`). The
 //! routes and bodies are those of `rightkit-vault-sync`'s `account_device` module, the reference for them.
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -142,6 +145,24 @@ pub struct AccountCommands<T> {
     inner: Arc<dyn CommandSet>,
     transport: T,
     browser: Mutex<InBrowser>,
+    /// The opens of a vault already here that are under way. Counted under `browser`.
+    opening: AtomicUsize,
+}
+
+/// One such open, for as long as it lasts.
+struct Opening<'a>(&'a AtomicUsize);
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The vault here, as it was when an open of it began.
+struct LocalVault {
+    account: String,
+    /// The engine's count of locks.
+    generation: u64,
 }
 
 /// A sign-in in the browser: begun and not yet waited for, or being waited for.
@@ -162,6 +183,7 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             inner,
             transport,
             browser: Mutex::default(),
+            opening: AtomicUsize::new(0),
         }
     }
 
@@ -230,20 +252,41 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
         }
     }
 
-    /// The account of the vault here, whose window is locked.
-    fn locked_vault(&self, emit: &Sink) -> JobResult<String> {
-        let status = self.inner.call("vault.status", &json!({}), false, emit)?;
+    /// The vault here, whose window is locked.
+    fn locked_vault(&self, emit: &Sink) -> JobResult<LocalVault> {
+        let status = self.inner.call(
+            "vault.status",
+            &json!({ "lock_generation": true }),
+            false,
+            emit,
+        )?;
         if status.get("exists").and_then(Value::as_bool) != Some(true) {
             return Err(refuse("not_found", "this device has no vault"));
         }
         if status.get("unlocked").and_then(Value::as_bool) != Some(false) {
             return Err(refuse("unlocked", "the vault is already unlocked"));
         }
-        status
-            .get("account")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| refuse("error", "the vault's account could not be read"))
+        let unreadable = || refuse("error", "the vault's status could not be read");
+        Ok(LocalVault {
+            account: status
+                .get("account")
+                .and_then(Value::as_str)
+                .ok_or_else(unreadable)?
+                .to_string(),
+            generation: status
+                .get("lock_generation")
+                .and_then(Value::as_u64)
+                .ok_or_else(unreadable)?,
+        })
+    }
+
+    /// A sign-in that was left or replaced takes its open with it. That open may be past the last thing it can look
+    /// at here, so the window is locked: under the vault lock, its unlock is then either refused or locked again.
+    fn stop_opening(&self, emit: &Sink) -> JobResult<()> {
+        if self.opening.load(Ordering::SeqCst) > 0 {
+            self.inner.call("vault.lock", &json!({}), false, emit)?;
+        }
+        Ok(())
     }
 
     fn forgot(&self) -> bool {
@@ -283,6 +326,8 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             cancel: CancelToken::default(),
             session: None,
         };
+        drop(browser);
+        self.stop_opening(emit)?;
         Ok(json!({ "page": page }))
     }
 
@@ -292,7 +337,7 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             return Ok(json!({ "account": null }));
         }
         let local = if self.forgot() {
-            Some(self.locked_vault(emit)?)
+            Some(self.locked_vault(emit)?.account)
         } else {
             self.needs_no_vault(emit)?;
             None
@@ -338,13 +383,27 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
         if dry_run {
             return Ok(json!({ "signed_in": false }));
         }
-        let local = if self.forgot() {
-            Some(self.locked_vault(emit)?)
+        let ended = || refuse("signed_out", "sign in on the website again");
+        // Counted and its token taken before the vault's count of locks is read: a cancel from here on either is seen
+        // by the check below, or locks the window after that count.
+        let (cancel, forgot, _opening) = {
+            let browser = self.browser.lock().map_err(|_| ended())?;
+            let opening = browser.forgot.then(|| {
+                self.opening.fetch_add(1, Ordering::SeqCst);
+                Opening(&self.opening)
+            });
+            (browser.cancel.clone(), browser.forgot, opening)
+        };
+        let local = if forgot {
+            let local = self.locked_vault(emit)?;
+            if cancel.is_cancelled() {
+                return Err(ended());
+            }
+            Some(local)
         } else {
             self.needs_no_vault(emit)?;
             None
         };
-        let ended = || refuse("signed_out", "sign in on the website again");
         let session = self
             .browser
             .lock()
@@ -361,23 +420,27 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             other => refuse(other.code(), "the account service did not sign you in"),
         })?;
         let opened = match local {
-            Some(account) => self.take_new_password(&signed, &account, password, emit)?,
+            Some(local) => self.take_new_password(&signed, &local, password, emit)?,
             None => self.open_vault(&signed, password, emit)?,
         };
         if let Ok(mut browser) = self.browser.lock() {
-            browser.session = None;
-            browser.forgot = false;
+            // Not a sign-in that began meanwhile.
+            if !cancel.is_cancelled() {
+                browser.session = None;
+                browser.forgot = false;
+            }
         }
         Ok(opened)
     }
 
     /// The person left the sign-in: nothing waits for the browser any more and nothing of it is kept.
-    fn browser_cancel(&self, dry_run: bool) -> JobResult<Value> {
+    fn browser_cancel(&self, dry_run: bool, emit: &Sink) -> JobResult<Value> {
         if !dry_run {
             if let Ok(mut browser) = self.browser.lock() {
                 browser.cancel.cancel();
                 *browser = InBrowser::default();
             }
+            self.stop_opening(emit)?;
         }
         Ok(json!({}))
     }
@@ -386,28 +449,55 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
     fn take_new_password(
         &self,
         signed: &SignedIn,
-        account: &str,
+        local: &LocalVault,
         password: &str,
         emit: &Sink,
     ) -> JobResult<Value> {
+        let account = local.account.as_str();
         if signed.account_id != account {
             return Err(other_account());
         }
+        self.needs_own_server(signed, emit)?;
         let proved = self.prove(signed, password)?;
         self.inner.call(
             "vault.sync.take_header",
-            &json!({ "account": account, "password": password, "state": proved.state }),
+            &json!({ "account": account, "password": password, "state": proved.state,
+                "lock_generation": local.generation }),
             false,
             emit,
         )?;
-        // The window's own unlock: the same lock, idle clock, events and sync as any other.
+        // The window's own unlock: the same lock, idle clock, events and sync as any other. A lock since this open
+        // began, also one between these two calls, refuses it.
         self.inner.call(
             "vault.unlock",
-            &json!({ "password": password }),
+            &json!({ "password": password, "lock_generation": local.generation }),
             false,
             emit,
         )?;
         Ok(json!({ "signed_in": true, "account": account }))
+    }
+
+    /// A vault that is here keeps to its own sync server: nothing made from the password is sent to another.
+    fn needs_own_server(&self, signed: &SignedIn, emit: &Sink) -> JobResult<()> {
+        let status = self
+            .inner
+            .call("vault.sync.status", &json!({}), false, emit)?;
+        let own = status
+            .get("host")
+            .and_then(Value::as_str)
+            .ok_or_else(|| refuse("not_synced", "this vault has no sync server"))?;
+        let named = signed
+            .sync_worker_url
+            .as_deref()
+            .and_then(|url| host_of(url.trim_end_matches('/')))
+            .ok_or_else(no_vault)?;
+        if !named.eq_ignore_ascii_case(own) {
+            return Err(refuse(
+                "other_server",
+                "the account names another sync server than this vault's",
+            ));
+        }
+        Ok(())
     }
 
     /// Proves the master password to the person's own sync server and fetches what it holds for this account.
@@ -596,7 +686,7 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
             ACCOUNT_BROWSER_BEGIN => return self.browser_begin(params, dry_run, emit),
             ACCOUNT_BROWSER_FINISH => return self.browser_finish(dry_run, emit),
             ACCOUNT_BROWSER_OPEN => return self.browser_open(params, dry_run, emit),
-            ACCOUNT_BROWSER_CANCEL => return self.browser_cancel(dry_run),
+            ACCOUNT_BROWSER_CANCEL => return self.browser_cancel(dry_run, emit),
             ACCOUNT_RESET_PAGE => return Ok(reset_page()),
             _ => {}
         }
@@ -617,7 +707,7 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
             ACCOUNT_BROWSER_BEGIN => return self.browser_begin(params, dry_run, emit),
             ACCOUNT_BROWSER_FINISH => return self.browser_finish(dry_run, emit),
             ACCOUNT_BROWSER_OPEN => return self.browser_open(params, dry_run, emit),
-            ACCOUNT_BROWSER_CANCEL => return self.browser_cancel(dry_run),
+            ACCOUNT_BROWSER_CANCEL => return self.browser_cancel(dry_run, emit),
             ACCOUNT_RESET_PAGE => return Ok(reset_page()),
             _ => {}
         }

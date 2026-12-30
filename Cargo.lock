@@ -16532,6 +16532,7 @@ name = "rightkit-vault-engine"
 version = "0.8.0"
 dependencies = [
  "base64ct",
+ "ed25519-dalek",
  "getrandom 0.4.3",
  "p256",
  "psl",

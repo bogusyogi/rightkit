@@ -72,6 +72,8 @@ export function createAccountForm({ vault, open, onUnlocked }: AccountSources) {
     },
     /** A forgotten master password: opens the page where it is reset. */
     resetPassword: async (): Promise<void> => {
+      // A sign-in still waiting for the browser, or an open under way, is left.
+      if (form.step !== "start" && form.step !== "reset") void vault.accountBrowserCancel().catch(() => undefined);
       const mine = ++latest;
       forgotten = true;
       set(RESET);
@@ -113,9 +115,12 @@ export function createAccountForm({ vault, open, onUnlocked }: AccountSources) {
         set(refusal === "signed_out" ? { ...again(), refusal } : { password: "", step: "password", refusal });
         return;
       }
+      // Left while it was being opened: this says nothing any more.
+      if (mine !== latest) return;
       // The vault is here now. If it does not open, the locked screen is the way on, not this form. After a forgotten
       // password the engine has already unlocked it.
       if (!forgotten) await vault.unlock(password).catch(() => undefined);
+      if (mine !== latest) return;
       set(START);
       onUnlocked();
     },

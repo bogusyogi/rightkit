@@ -95,9 +95,7 @@ use surfaces::{Serving, Surfaces};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "protected-unlock")]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -507,9 +505,16 @@ pub struct VaultHandle {
     path: PathBuf,
     vault: Arc<Mutex<Option<Vault>>>,
     surfaces: Arc<Mutex<Surfaces>>,
+    lock_epoch: Arc<AtomicU64>,
 }
 
 impl VaultHandle {
+    /// How many locks there have been. Compared inside `access().with`, under the vault lock, it says whether one
+    /// happened since an earlier `vault.status {lock_generation: true}`.
+    pub fn lock_generation(&self) -> u64 {
+        self.lock_epoch.load(Ordering::SeqCst)
+    }
+
     /// Runs `f` as the extension's pop-up in the browser whose paired key is `browser`: every command and vault
     /// access on this thread is judged by `session`, not by the window. `host` is what the native host says started
     /// it (the browser family and the extension id); a kept session comes back only to the same.
@@ -649,10 +654,10 @@ pub struct VaultCommands {
     /// One device step (enrol, unlock, unenrol) at a time. Never held with `vault` taken first.
     #[cfg(feature = "protected-unlock")]
     device_gate: Mutex<()>,
-    /// Counts locks. A device unlock that was waiting on the person when a lock happened must not open the vault
-    /// afterwards: the lock (session lock, sleep, idle) is the later and stronger decision.
-    #[cfg(feature = "protected-unlock")]
-    lock_epoch: AtomicU64,
+    /// Counts locks, always under the vault lock. An unlock that was waiting when a lock happened (a device unlock on
+    /// the person, a reset password on the network) must not open the vault afterwards: the lock (session lock,
+    /// sleep, idle) is the later and stronger decision.
+    lock_epoch: Arc<AtomicU64>,
 }
 
 impl VaultCommands {
@@ -681,8 +686,7 @@ impl VaultCommands {
             events: Pending::new(),
             #[cfg(feature = "protected-unlock")]
             device_gate: Mutex::new(()),
-            #[cfg(feature = "protected-unlock")]
-            lock_epoch: AtomicU64::new(0),
+            lock_epoch: Arc::default(),
         }
     }
 
@@ -711,6 +715,7 @@ impl VaultCommands {
             path: self.path.clone(),
             vault: Arc::clone(&self.vault),
             surfaces: Arc::clone(&self.surfaces),
+            lock_epoch: Arc::clone(&self.lock_epoch),
         });
         self.agent = Some(hook);
         self
@@ -988,7 +993,6 @@ fn now() -> u64 {
 impl VaultCommands {
     /// Run lock side effects while the vault lock is held.
     fn notify_locked(&self) {
-        #[cfg(feature = "protected-unlock")]
         self.lock_epoch.fetch_add(1, Ordering::SeqCst);
         surfaces::state(&self.surfaces).close_all_surfaces();
         self.clear_captures();
@@ -1320,6 +1324,9 @@ impl VaultCommands {
                 if caller.channel == Channel::Window && surfaces::serving_now().is_none() {
                     self.add_extension_requests(&mut status);
                 }
+                if params.get("lock_generation").and_then(Value::as_bool) == Some(true) {
+                    status["lock_generation"] = json!(self.lock_epoch.load(Ordering::SeqCst));
+                }
                 Ok(status)
             }
             "vault.extension.ask" => self.ask_extension(slot),
@@ -1352,6 +1359,15 @@ impl VaultCommands {
                 Ok(json!({ "account": account }))
             }
             "vault.unlock" => {
+                // Asked for after a wait: a lock since then wins. Under the vault lock, as every lock is.
+                if let Some(since) = params.get("lock_generation") {
+                    if since.as_u64() != Some(self.lock_epoch.load(Ordering::SeqCst)) {
+                        return Err(refuse(
+                            "locked_meanwhile",
+                            "the vault was locked while this was under way",
+                        ));
+                    }
+                }
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
                 vault
                     .unlock(text(params, "password")?)

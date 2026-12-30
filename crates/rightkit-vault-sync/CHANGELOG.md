@@ -2,7 +2,7 @@
 
 ## 0.3.5
 
-- `driver`: `vault.sync.take_header {account, password, state}` takes the header of a master password reset elsewhere into the locked vault, under the same checks as a sync pass (`other_account`, `not_synced`, `header_old`, `header_untrusted`, `other_root`).
+- `driver`: `vault.sync.take_header {account, password, state}` takes the header of a master password reset elsewhere into the locked vault, under the same checks as a sync pass (`other_account`, `not_synced`, `header_old`, `header_untrusted`, `other_root`, `locked_meanwhile`), in one write.
 - `driver`: sync and backup go on while either the window or the extension holds the keys.
 - `driver`: **changed:** `vault.sync.configure`, `vault.sync.set_token`, `vault.backup.configure`, `vault.travel.leave` and `vault.travel.return` answer `locked` on a locked vault, also with nothing open.
 - `driver`: recovery and joining answer `extension_open` while only the extension is open.

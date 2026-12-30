@@ -157,3 +157,37 @@ test("a sign-in for another account waits for a new try on the reset step", asyn
   await form.haveNewPassword();
   assert.deepEqual(form.getState(), { password: "", step: "reset", refusal: "other_account" });
 });
+
+test("an open that succeeds after the person left changes nothing", async () => {
+  for (const forgot of [false, true]) {
+    const { calls, vault } = engine();
+    let done: (answer: { account: string }) => void = () => undefined;
+    const form = createAccountForm({
+      vault: { ...vault, accountBrowserOpen: () => new Promise<{ account: string }>((resolve) => { done = resolve; }) },
+      open: () => undefined,
+      onUnlocked: () => assert.fail("the person had left"),
+    });
+    await (forgot ? form.haveNewPassword() : form.start());
+    form.type("made-up master words");
+    const opening = form.open();
+    form.cancel();
+    done({ account: "made-up-account" });
+    await opening;
+    assert.deepEqual(form.getState(), { password: "", step: "start", refusal: undefined });
+    assert.ok(!calls.includes("unlock"));
+  }
+});
+
+test("asking for the reset page leaves a sign-in that is still waiting", async () => {
+  const { calls, vault } = engine();
+  const form = createAccountForm({
+    vault: { ...vault, accountBrowserFinish: () => new Promise<{ account: string }>(() => undefined) },
+    open: () => undefined,
+    onUnlocked: () => undefined,
+  });
+  void form.haveNewPassword();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  await form.resetPassword();
+  assert.equal(calls.filter((call) => call === "cancel").length, 1);
+  assert.equal(form.getState().step, "reset");
+});

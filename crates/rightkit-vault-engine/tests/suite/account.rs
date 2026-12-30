@@ -152,7 +152,7 @@ fn signing_in_needs_a_server_and_writes_nothing_when_it_refuses() {
 }
 
 /// The browser coming back to this computer with `query`.
-fn come_back(port: &str, query: &str) -> std::io::Result<String> {
+pub(crate) fn come_back(port: &str, query: &str) -> std::io::Result<String> {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}"))?;
     write!(
@@ -479,7 +479,13 @@ impl CommandSet for Forgotten {
 
     fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
         if method == "vault.status" {
-            return Ok(json!({ "exists": true, "unlocked": false, "account": self.account }));
+            return Ok(
+                json!({ "exists": true, "unlocked": false, "account": self.account,
+                "lock_generation": 1 }),
+            );
+        }
+        if method == "vault.sync.status" {
+            return Ok(json!({ "host": "vault.example.workers.dev" }));
         }
         self.asked
             .lock()

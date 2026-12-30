@@ -868,7 +868,8 @@ fn sign_in_begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     }))
 }
 
-/// `vault.sync.take_header {account, password, state}`: the master password was reset elsewhere, and this vault still
+/// `vault.sync.take_header {account, password, state, lock_generation?}`: the master password was
+/// reset elsewhere, and this vault still
 /// has the forgotten one. `state` is the answer of `GET /v2/auth/header`, fetched with a session the new password proved.
 /// The signed record in it is checked as a sync pass checks one, its header is opened with the password, and the vault
 /// here takes it over when the root key inside opens this vault too. Items, unsent changes, device keys and sync state
@@ -876,7 +877,8 @@ fn sign_in_begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
 ///
 /// `other_account`: not this vault's account. `not_synced`: this vault never synced, so it cannot check the server.
 /// `header_old`: the server's header is not a newer one that the password opens. `header_untrusted`: no member device
-/// signed it. `other_root`: it belongs to another root key.
+/// signed it. `other_root`: it belongs to another root key. `locked_meanwhile`: there was a lock since the
+/// `lock_generation` given, so nothing is taken.
 fn take_header(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     let account = text(params, "account")?;
     let password = Zeroizing::new(text(params, "password")?.to_string());
@@ -955,6 +957,15 @@ fn take_header(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         handle.access().with(|vault| {
             if vault.account() != account {
                 return Err(other_account());
+            }
+            // Under the vault lock, as every lock is: none can come between this and the write.
+            if let Some(since) = params.get("lock_generation") {
+                if since.as_u64() != Some(handle.lock_generation()) {
+                    return Err(refuse(
+                        "locked_meanwhile",
+                        "the vault was locked while this was under way",
+                    ));
+                }
             }
             let held = vault.is_unlocked();
             if !held {
