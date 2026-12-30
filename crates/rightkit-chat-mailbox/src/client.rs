@@ -71,6 +71,8 @@ pub struct Trust {
     pub computers: Vec<Peer>,
     /// The Ed25519 keys of the owner's computers, which sign cloud keys.
     pub owners: Vec<[u8; 32]>,
+    /// The keys of computers that have left: their removal lists still count.
+    pub former: Vec<[u8; 32]>,
     /// Everything removed, as the app kept it.
     pub removed: Removed,
 }
@@ -531,6 +533,7 @@ impl Running {
     /// Takes a removal list the mailbox passed on. Only one an owner computer signed counts.
     fn learn(&mut self, list: &Signed) {
         let mut checker = Checker::new(self.trust.owners.clone());
+        checker.set_former(self.trust.former.clone());
         checker.restore(&self.trust.removed);
         if checker.apply_removals(list) == Ok(true) {
             self.trust.removed = checker.removed().clone();

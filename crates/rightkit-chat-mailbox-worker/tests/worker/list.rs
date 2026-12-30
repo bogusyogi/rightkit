@@ -217,7 +217,7 @@ fn a_device_taken_off_the_list_is_cut_and_what_it_left_is_dropped() {
     assert!(matches!(answer, FromMailbox::Refused { .. }));
     let (_, answer) = worker.sign_in_as(&cloud.session(3600), &session.keys);
     assert!(matches!(answer, FromMailbox::Refused { .. }));
-    // Nothing is taken for it, and its removal lists count for nothing.
+    // Nothing is taken for it.
     let mut owner: Link = worker.connect(&first.party);
     let id = new_id().unwrap();
     owner.send(&first.party.envelope(&second.party, &id, "gone"));
@@ -228,21 +228,40 @@ fn a_device_taken_off_the_list_is_cut_and_what_it_left_is_dropped() {
             ..
         }
     ));
+}
+
+#[test]
+fn a_removal_a_departed_device_signed_still_takes_access_away() {
+    let (first, second) = (computer(), computer());
+    let mut entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[]);
+    let cloud = Cloud::new(&first.party, 3600);
+    // Signed while it was on the list, and not yet told to the mailbox.
+    let removals = Removals {
+        seq: 1,
+        issued_at: now_ms() as u64 / 1000,
+        removed: vec![cloud.grant_id.clone()],
+    }
+    .signed(&second.party.keys);
+    append(&mut entries, Action::Revoke, &first.device, &second.device);
+    worker.list(&entries);
+    let mut owner: Link = worker.connect(&first.party);
     owner.say(&FromClient::Removals {
-        list: Removals {
-            seq: 1,
-            issued_at: 1,
-            removed: vec![],
-        }
-        .signed(&second.party.keys),
+        list: removals.clone(),
     });
-    assert!(matches!(
-        owner.read(),
-        FromMailbox::Refused {
-            reason: Reason::NotAdmitted,
-            ..
-        }
-    ));
+    assert_eq!(owner.read(), FromMailbox::Removed {});
+    let session = cloud.session(600);
+    let (_, answer) = worker.sign_in_as(&session, &session.keys);
+    assert!(
+        matches!(
+            answer,
+            FromMailbox::Refused {
+                reason: Reason::Removed,
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
 }
 
 #[test]
