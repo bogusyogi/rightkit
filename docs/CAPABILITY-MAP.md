@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 381 (56 with fingerprints, 325 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -49,6 +49,7 @@ Capabilities: 381 (56 with fingerprints, 325 declaration-only). Internal owners 
 | agent-sessions | `rightkit-agents` | none | declaration-only | 0 | rightkit-agents: published 0.4.2 (crates.io) |
 | agent-skills | `rightkit-agent-skills` | none | declaration-only | 0 | rightkit-agent-skills: published 0.3.0 (crates.io) |
 | agent-storage | `rightkit-agent-engine-storage` | none | declaration-only | 0 | rightkit-agent-engine-storage: published 0.4.1 (crates.io) |
+| agent-syntax | `rightkit-agent-syntax` | none | declaration-only | 0 | rightkit-agent-syntax: none recorded |
 | agent-task-journal | `rightkit-agent-task-journal` | none | declaration-only | 0 | rightkit-agent-task-journal: published 0.2.0 (crates.io) |
 | agent-tasks | `rightkit-agent-engine-tasks` | none | declaration-only | 0 | rightkit-agent-engine-tasks: published 0.4.0 (crates.io) |
 | agent-telemetry | `rightkit-agent-telemetry` | none | declaration-only | 0 | rightkit-agent-telemetry: published 0.1.2 (crates.io) |

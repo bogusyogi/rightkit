@@ -9,10 +9,10 @@ use crate::read_file::{show_span, version_tag, PathAccess};
 use crate::symbol_index;
 use crate::syntax::{self, Lang, Step};
 use crate::tool_trait::ToolResult;
+use rightkit_agent_syntax::Node;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use rightkit_agent_syntax::Node;
 
 pub const LANGUAGES: &str = "Rust, Python, Go, JavaScript, TypeScript";
 

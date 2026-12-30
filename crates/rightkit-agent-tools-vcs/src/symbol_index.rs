@@ -31,11 +31,13 @@ const SAVE_AT: usize = 200;
 const SAVE_EVERY: Duration = Duration::from_secs(60);
 const THREADS: usize = 4;
 
-/// What tells one state of a file from another. The change time cannot be set back by a program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub strpub use rightkit_agent_tools_fs_exec::file_stamp::{nanos, Stamp};
+use rightkit_agent_tools_fs_exec::file_stamp::{nanos, Stamp};
 
-<[u32]>,
+struct Entry {
+    stamp: Stamp,
+    settled: bool,
+    content: u64,
+    words: Box<[u32]>,
     defined: Option<Box<[u32]>>,
 }
 

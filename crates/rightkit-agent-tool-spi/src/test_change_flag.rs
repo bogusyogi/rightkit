@@ -2,12 +2,12 @@
 //! weakened a test, inline ones included, and names the tests it added. It asks for a review and
 //! never refuses anything. Adding lines to a test is not flagged.
 
-use rightkit_agent_syntax::{self as syntax, Lang, Step};
 use regex::Regex;
+use rightkit_agent_syntax::Node;
+use rightkit_agent_syntax::{self as syntax, Lang, Step};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
-use rightkit_agent_syntax::Node;
 
 /// Most tests named in one note.
 const MAX_NAMED: usize = 8;
@@ -538,12 +538,7 @@ pub fn content_before_removal(path: &Path) -> Option<String> {
 
 /// Add a review note to an edit's result when the edit made existing tests weaker. `before` is
 /// `None` for a file that was not there, `after` is `None` for one that is gone.
-pub fn annotate(
-    message: &mut String,
-    path: &Path,
-    before: Option<&str>,
-    after: Option<&str>,
-) {
+pub fn annotate(message: &mut String, path: &Path, before: Option<&str>, after: Option<&str>) {
     if !crate::harness_options::test_flag() {
         return;
     }
