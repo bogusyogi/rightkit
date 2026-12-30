@@ -248,7 +248,9 @@ pub fn report(
 
 /// Tell the sender how the delivery of `env` to chat `session` here ended, after it was told
 /// `queued` or may have given up waiting: `delivered` only when the chat or its own queue has it,
-/// else `sent`, `held` or `refused`. An `unknown` end says nothing. The outbox key is per message
+/// else `sent`, `held` or `refused`. A `queued` receipt proves the chat's own queue only with a
+/// watched row of the whole message in Codex's queue (`watch_codex_queue`); every other one (a
+/// hook inbox here, a bare wake line) waits on this computer and is `held`. An `unknown` end says nothing. The outbox key is per message
 /// and state, so a repeat of the same id replaces the update, never doubles it.
 pub fn final_receipt(
     store: &Store,
@@ -258,8 +260,15 @@ pub fn final_receipt(
     detail: &str,
 ) {
     use super::ReceiptState as S;
+    let in_own_queue = || {
+        store
+            .read_record::<Watch>(&store.record_path(WATCH_DIR, &env.id))
+            .is_some_and(|watch| !watch.wake_only)
+    };
     let update = match state {
-        S::Delivered | S::Queued => DELIVERED,
+        S::Delivered => DELIVERED,
+        S::Queued if in_own_queue() => DELIVERED,
+        S::Queued => HELD,
         S::Sent => SENT,
         S::Held => HELD,
         S::Refused | S::Unsupported => REFUSED,

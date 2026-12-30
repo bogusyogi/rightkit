@@ -43,6 +43,9 @@ pub use rightkit_chat_bridge_core::chat::receipts::*;
 use serde::Deserialize;
 use serde::Serialize;
 
+/// How `post_receipt`'s error names a computer's `invalid-receipt` answer.
+const UNREADABLE_RECEIPT: &str = "(invalid-receipt)";
+
 /// The hub's background pass: report picked-up or expired watches, then post queued updates.
 pub fn background(store: &Store) {
     // One pass at a time in this process: `drain_outbox` takes no lock of its own, so two passes
@@ -134,10 +137,18 @@ pub fn drain_outbox(store: &Store) {
             .and_then(|device| links::find(store, &device));
         let linked = link.is_some();
         let span = super::trace::start(store, &item.update.msg_id, "receipt_post");
-        let posted = match link {
-            Some(link) => links::post_receipt(&link, &item.update).is_ok(),
-            None => false,
-        };
+        let answer = link.map(|link| links::post_receipt(&link, &item.update));
+        // That computer cannot read this update (an older build has no `sent` or `held`) and
+        // will answer the same every time: drop it rather than post it again.
+        if answer
+            .as_ref()
+            .is_some_and(|a| matches!(a, Err(why) if why.contains(UNREADABLE_RECEIPT)))
+        {
+            span.finish("unreadable");
+            discard_outbox(store, &path, &item.update);
+            continue;
+        }
+        let posted = answer.is_some_and(|a| a.is_ok());
         span.finish(if posted {
             "posted"
         } else if linked {

@@ -64,6 +64,11 @@ impl rightkit_app_host::AppHost for ScratchHost {
 }
 
 #[test]
+fn an_update_an_older_computer_cannot_read_is_not_posted_again() {
+    run_child("older");
+}
+
+#[test]
 fn scenario_process() {
     if std::env::var_os(SCENARIO).is_some() {
         rightkit_app_host::install(Box::new(ScratchHost));
@@ -72,6 +77,7 @@ fn scenario_process() {
         Ok("delivered") => slow_delivery("SUCCESS", 0, "delivered"),
         Ok("held") => slow_delivery("ERROR", 1, "held"),
         Ok("outwaited") => outwaited(),
+        Ok("older") => older_computer(),
         _ => {}
     }
 }
@@ -251,7 +257,8 @@ fn scratch_store(name: &str) -> Store {
 fn each_late_end_is_stored_by_the_sender_under_its_own_word() {
     let cases = [
         (ReceiptState::Delivered, "delivered"),
-        (ReceiptState::Queued, "delivered"),
+        // Queued with no row in the chat's own queue: it waits in the hook inbox here.
+        (ReceiptState::Queued, "held"),
         (ReceiptState::Sent, "sent"),
         (ReceiptState::Held, "held"),
         (ReceiptState::Refused, "refused"),
@@ -291,4 +298,60 @@ fn each_late_end_is_stored_by_the_sender_under_its_own_word() {
             .collect();
         assert_eq!(stored, vec![word.to_string()]);
     }
+}
+
+#[test]
+fn a_message_in_the_chat_s_own_queue_is_delivered() {
+    let store = scratch_store("own-queue");
+    let env = post();
+    receipts::watch_codex_queue(&store, &env, "queue-row-1", "Codex chat");
+    receipts::late_delivered(
+        &store,
+        CHAT,
+        &env,
+        ReceiptState::Queued,
+        receipts::LATE_AFTER_MS,
+    );
+    assert_eq!(updates(&store), vec!["delivered".to_string()]);
+}
+
+/// A paired computer on chat-bridge 0.3.11, which has no `sent` or `held`: this is what its
+/// `chat.receipt` answers to either, word for word (run against the published 0.3.11).
+struct OlderComputer;
+
+impl mesh::MeshChat for OlderComputer {
+    fn peers(&self) -> Vec<mesh::MeshPeer> {
+        vec![mesh::MeshPeer {
+            device_id: "mac-device-id".to_string(),
+            name: "Mac".to_string(),
+        }]
+    }
+
+    fn call(
+        &self,
+        _device_id: &str,
+        _method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, mesh::MeshFailure> {
+        Ok(serde_json::json!({
+            "ok": false,
+            "code": "invalid-receipt",
+            "error": "unknown receipt state held",
+        }))
+    }
+}
+
+fn older_computer() {
+    mesh::set_provider(std::sync::Arc::new(OlderComputer));
+    let store = Store::open_default().expect("store");
+    receipts::late_delivered(
+        &store,
+        CHAT,
+        &post(),
+        ReceiptState::Held,
+        receipts::LATE_AFTER_MS,
+    );
+    assert_eq!(updates(&store), vec!["held".to_string()]);
+    receipts::drain_outbox(&store);
+    assert_eq!(updates(&store), Vec::<String>::new(), "not posted again");
 }
