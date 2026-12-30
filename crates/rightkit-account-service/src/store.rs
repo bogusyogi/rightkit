@@ -36,13 +36,12 @@ pub trait AccountStore {
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool>;
     /// Count an attempt and return the time `key` is blocked until (past or `0`: not blocked).
     async fn count_attempt(&self, key: &str, now_ms: i64) -> Result<i64>;
-    async fn clear_attempts(&self, key: &str) -> Result<()>;
 }
 
 /// SQL for SQL-backed hosts. The one-use and throttle statements are the sync server's.
 pub mod sql {
     pub use rightkit_vault_sync_server::worker_auth::sql::{
-        CLEAR_ATTEMPTS, COUNT_ATTEMPT, INSERT_ONCE, PRUNE_ATTEMPTS, PRUNE_ONCE,
+        COUNT_ATTEMPT, INSERT_ONCE, PRUNE_ATTEMPTS, PRUNE_ONCE,
     };
 
     pub const INSERT_ACCOUNT: &str = "INSERT INTO accounts
@@ -152,9 +151,5 @@ impl AccountStore for MemoryAccountStore {
 
     async fn count_attempt(&self, key: &str, now_ms: i64) -> Result<i64> {
         Ok(self.auth.count_proof_attempt(key, now_ms).await?)
-    }
-
-    async fn clear_attempts(&self, key: &str) -> Result<()> {
-        Ok(self.auth.clear_proof_attempts(key).await?)
     }
 }

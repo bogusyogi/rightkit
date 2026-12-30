@@ -7,7 +7,7 @@ import Observation
 
 /// What Rust says to draw, and on `done` what to keep.
 public struct VaultPhoneScreen: Decodable, Equatable, Sendable {
-    /// `signed_up`, `waiting_offer`, `confirm_code`, `waiting_bundle`, `done`, `wiped` or `refused`.
+    /// `signed_up`, `waiting_offer`, `confirm_code`, `waiting_bundle`, `done`, `bound`, `wiped` or `refused`.
     public let screen: String
     public let code: String?
     public let newRecoveryCode: String?
@@ -50,6 +50,25 @@ public struct VaultAccountLogin: Sendable {
     }
 }
 
+/// A Cloudflare sign-in Rust started: open `url` in the system's web sheet and hand back where it lands.
+public struct VaultCloudflareSignIn: Sendable {
+    public let url: URL
+    let pending: String
+}
+
+/// Rust's proof that the person holds the Cloudflare account. Opaque and secret; good for one recovery.
+public struct VaultCloudflareProof: Sendable {
+    let sealed: String
+}
+
+private struct CloudflareReply: Decodable {
+    let screen: String
+    let url: String?
+    let pending: String?
+    let proof: String?
+    let message: String?
+}
+
 @available(iOS 17.0, macOS 14.0, *)
 @MainActor
 @Observable
@@ -86,34 +105,56 @@ public final class VaultPhoneAccount {
         }
     }
 
-    /// A forgotten master password, after the Cloudflare account was proven in the system's web sheet.
-    /// `login` is optional under Contracts v1.4: Cloudflare proof alone supplies account + sync worker coordinates.
-    public func recover(_ login: VaultAccountLogin? = nil, oauthCode: String, codeVerifier: String, redirectURI: String,
-                        recoveryCode: String, newPassword: String) async {
+    /// Starts the Cloudflare sign-in a recovery needs. State, verifier and scopes are Rust's.
+    public func beginCloudflareSignIn(clientID: String, redirectURI: String) async throws -> VaultCloudflareSignIn {
+        let reply = try await cloudflare(["op": "cf_begin", "client_id": clientID, "redirect_uri": redirectURI])
+        guard reply.screen == "cf_begun", let url = reply.url.flatMap(URL.init(string:)),
+              let pending = reply.pending else {
+            throw ProviderError.failed(reply.message ?? "incomplete answer")
+        }
+        return VaultCloudflareSignIn(url: url, pending: pending)
+    }
+
+    /// Where the web sheet landed. Rust refuses an answer that is not this sign-in's or that granted nothing.
+    public func finishCloudflareSignIn(_ signIn: VaultCloudflareSignIn,
+                                       callbackURL: URL) async throws -> VaultCloudflareProof {
+        let reply = try await cloudflare(["op": "cf_finish", "pending": signIn.pending,
+                                          "callback_url": callbackURL.absoluteString])
+        guard reply.screen == "cf_proved", let proof = reply.proof else {
+            throw ProviderError.failed(reply.message ?? "incomplete answer")
+        }
+        return VaultCloudflareProof(sealed: proof)
+    }
+
+    /// A step that draws nothing: `screen` stays as it is.
+    private func cloudflare(_ request: [String: Any]) async throws -> CloudflareReply {
+        let data = try JSONSerialization.data(withJSONObject: request)
+        let library = self.library
+        let reply = try await Task.detached { try library.phoneAccount(requestJSON: data) }.value
+        return try JSONDecoder().decode(CloudflareReply.self, from: reply)
+    }
+
+    /// A forgotten master password. The Cloudflare proof supplies the account and its Worker (Contracts v1.4).
+    public func recover(proof: VaultCloudflareProof, recoveryCode: String, newPassword: String) async {
         activeRecoveryCode = recoveryCode
         defer { activeRecoveryCode = nil }
         await run {
-            var payload = try self.files()
-            if let login {
-                payload.merge(login.fields) { a, _ in a }
-            }
-            payload.merge([
+            try self.files().merging([
                 "op": "recover",
-                "proof": ["oauth_code": oauthCode, "code_verifier": codeVerifier, "redirect_uri": redirectURI],
+                "proof": proof.sealed,
                 "recovery_code": recoveryCode,
                 "new_password": newPassword,
             ]) { a, _ in a }
-            return payload
         }
     }
 
-    /// Replace a forgotten level-1 email/password login or authenticator using the Cloudflare `recovery_session`.
-    public func recoverBindEmail(oauthCode: String, codeVerifier: String, redirectURI: String,
-                                 email: String, accountPassword: String, totpSeed: String? = nil) async {
+    /// Replace a forgotten level-1 email/password login or authenticator, with the Cloudflare proof alone.
+    public func recoverBindEmail(proof: VaultCloudflareProof, email: String, accountPassword: String,
+                                 totpSeed: String? = nil) async {
         await run {
             var payload: [String: Any] = [
                 "op": "recover_bind_email",
-                "proof": ["oauth_code": oauthCode, "code_verifier": codeVerifier, "redirect_uri": redirectURI],
+                "proof": proof.sealed,
                 "email": email,
                 "account_password": accountPassword,
             ]

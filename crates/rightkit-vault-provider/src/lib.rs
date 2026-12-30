@@ -25,6 +25,8 @@
 
 pub mod assetlinks;
 pub mod caller;
+#[cfg(feature = "sync")]
+pub mod cloudflare;
 mod error;
 mod filelock;
 mod layout;

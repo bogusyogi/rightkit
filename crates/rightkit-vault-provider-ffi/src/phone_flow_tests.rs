@@ -219,3 +219,50 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
     assert!(path.exists());
     Ok(())
 }
+
+struct Offline;
+
+impl Http for Offline {
+    fn send(
+        &self,
+        _: &str,
+        url: &str,
+        _: Option<&str>,
+        _: Option<&Value>,
+    ) -> Result<(u16, Value), Failure> {
+        assert!(url.is_empty(), "nothing is sent: {url}");
+        Ok((500, Value::Null))
+    }
+}
+
+fn asked(request: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(reply(answer(&Offline, serde_json::from_value(request)?)))
+}
+
+#[test]
+fn the_cloudflare_sign_in_goes_through_the_account_request() -> R {
+    let begun = asked(json!({
+        "op": "cf_begin", "client_id": "made-up-client", "redirect_uri": "ward://cloudflare",
+    }))?;
+    let url = begun.get("url").and_then(Value::as_str).ok_or("url")?;
+    let state = url
+        .split('&')
+        .find_map(|p| p.strip_prefix("state="))
+        .ok_or("state")?;
+    let pending = begun.get("pending").ok_or("pending")?;
+
+    let refused = asked(json!({
+        "op": "cf_finish", "pending": pending,
+        "callback_url": "ward://cloudflare?code=x&state=other",
+    }))?;
+    assert_eq!(refused.get("screen"), Some(&json!("refused")), "{refused}");
+
+    let proved = asked(json!({
+        "op": "cf_finish", "pending": pending,
+        "callback_url": format!("ward://cloudflare?code=x&state={state}"),
+    }))?;
+    assert_eq!(proved.get("screen"), Some(&json!("cf_proved")), "{proved}");
+    assert!(proved.get("proof").and_then(Value::as_str).is_some());
+    assert!(proved.get("code_verifier").is_none());
+    Ok(())
+}

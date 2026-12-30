@@ -1274,6 +1274,63 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(followUpOutcome, .synced(appliedOps: 1, pushedOps: 0, appliedSeq: 1, checkpointPosted: true))
     }
 
+    // MARK: Cloudflare sign-in is Rust's
+
+    @MainActor
+    func testCloudflareSignInHandsRustTheAddressAndRebindsWithItsProofAlone() async throws {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        let library = FakePhoneVaultLibrary()
+        library.accountReplies = [
+            #"{"screen":"cf_begun","url":"https://dash.cloudflare.com/oauth2/auth?x=1","pending":"made-up-pending"}"#,
+            #"{"screen":"refused","message":"Cloudflare did not grant access"}"#,
+            #"{"screen":"cf_proved","proof":"made-up-proof"}"#,
+            #"{"screen":"bound","account_id":"acct_made_up"}"#,
+        ]
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
+                                       deviceKeys: InMemoryDeviceKeyStore())
+        let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
+
+        let signIn = try await account.beginCloudflareSignIn(clientID: "made-up-client",
+                                                             redirectURI: "ward://cloudflare")
+        XCTAssertEqual(signIn.url.host, "dash.cloudflare.com")
+        let landed = try XCTUnwrap(URL(string: "ward://cloudflare?code=c&state=s"))
+        do {
+            _ = try await account.finishCloudflareSignIn(signIn, callbackURL: landed)
+            XCTFail("a refused answer is no proof")
+        } catch {}
+        let proof = try await account.finishCloudflareSignIn(signIn, callbackURL: landed)
+        XCTAssertNil(account.screen)
+        await account.recoverBindEmail(proof: proof, email: "pat@example.com", accountPassword: "made up words")
+        XCTAssertNil(account.error)
+
+        let sent = try library.accountRequests.map {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: $0) as? [String: String])
+        }
+        XCTAssertEqual(sent.map { $0["op"] }, ["cf_begin", "cf_finish", "cf_finish", "recover_bind_email"])
+        XCTAssertEqual(sent[2]["pending"], "made-up-pending")
+        XCTAssertEqual(sent[2]["callback_url"], landed.absoluteString)
+        XCTAssertEqual(sent[3]["proof"], "made-up-proof")
+    }
+
+    @MainActor
+    func testAFailedEnrolmentAfterABiometryChangeStillAsksForReEnrolment() async throws {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        keys.readFailure = .needsApp(.biometricsChanged)
+        let library = FullFakeVaultLibrary()
+        library.enrolledKey = Data([1])
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: nil, enrolLibrary: library)
+        let unlocked = await controller.unlockWithBiometry(reason: "Unlock")
+        XCTAssertFalse(unlocked)
+        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+        let enrolled = await controller.enrolWithPassphrase(password: "p")
+        XCTAssertFalse(enrolled)
+        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+    }
+
     // MARK: A6 — Phone Recovery Takeover Codes
 
     @MainActor
@@ -1311,9 +1368,7 @@ final class VaultViewModelsTests: XCTestCase {
         let account = VaultPhoneAccount(library: phoneLib, vaultURL: vaultURL, phone: phoneSync)
 
         await account.recover(
-            oauthCode: "cf-code",
-            codeVerifier: "verifier-0123456789abcdefghijklmnopqrstuvwxyz",
-            redirectURI: "ward://cloudflare",
+            proof: VaultCloudflareProof(sealed: "made-up-proof"),
             recoveryCode: "RPR1-OLD-CODE",
             newPassword: "new master passphrase 42"
         )
@@ -1360,7 +1415,12 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String, userVerified: Bool) throws -> Data { Data() }
     func oneTimeCode(_ vault: Int, recordID: String, serviceURL: String) throws -> Data { Data() }
     func loginEntries(_ vault: Int, requestJSON: String) throws -> Data { Data() }
+    var accountRequests: [Data] = []
+    var accountReplies: [String] = []
+
     func phoneAccount(requestJSON: Data) throws -> Data {
+        accountRequests.append(requestJSON)
+        if !accountReplies.isEmpty { return Data(accountReplies.removeFirst().utf8) }
         let root = Data(repeating: 0x33, count: 32).base64EncodedString()
         let sign = Data(repeating: 0x44, count: 32).base64EncodedString()
         let enc = Data(repeating: 0x55, count: 32).base64EncodedString()

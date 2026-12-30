@@ -180,10 +180,6 @@ impl AccountStore for D1AccountStore {
         row.map(|r| r.blocked_until as i64)
             .ok_or_else(Error::storage)
     }
-
-    async fn clear_attempts(&self, key: &str) -> Result<()> {
-        self.run(sql::CLEAR_ATTEMPTS, &[text(key)]).await
-    }
 }
 
 struct FetchOutbound;

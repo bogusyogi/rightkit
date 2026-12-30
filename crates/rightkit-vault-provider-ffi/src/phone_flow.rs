@@ -6,7 +6,7 @@ use std::ffi::c_char;
 use std::path::Path;
 
 use rightkit_vault_provider::net::{host_of, Http, Https};
-use rightkit_vault_provider::{lock, phone, signin, Failure, Status};
+use rightkit_vault_provider::{cloudflare, lock, phone, signin, Failure, Status};
 use rightkit_vault_sync::wire::{base64_decode, base64_encode};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -43,13 +43,6 @@ impl Credentials {
 }
 
 #[derive(Deserialize)]
-struct Proof {
-    oauth_code: String,
-    code_verifier: String,
-    redirect_uri: String,
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
     SignUp {
@@ -63,18 +56,27 @@ enum Request {
         login: Credentials,
         master_password: String,
     },
+    /// Starts the Cloudflare sign-in (`rightkit_vault_provider::cloudflare`).
+    CfBegin {
+        client_id: String,
+        redirect_uri: String,
+    },
+    /// The address the browser came back to, and the record [`Request::CfBegin`] answered.
+    CfFinish {
+        callback_url: String,
+        pending: String,
+    },
+    /// A forgotten master password: the Cloudflare proof is enough (Contracts v1.4), no Ward login.
     Recover {
         vault_path: String,
         state_path: String,
-        #[serde(flatten)]
-        login: Option<Credentials>,
-        proof: Proof,
+        proof: String,
         recovery_code: String,
         new_password: String,
     },
     /// Replace a forgotten level-1 email/password login using the Cloudflare `recovery_session` (Contracts v1.4).
     RecoverBindEmail {
-        proof: Proof,
+        proof: String,
         email: String,
         account_password: String,
         #[serde(default)]
@@ -127,34 +129,42 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             };
             Ok(done(&signin::sign_in(http, &account, &master, &files)?))
         }
+        Request::CfBegin {
+            client_id,
+            redirect_uri,
+        } => {
+            let begun = cloudflare::begin(&client_id, &redirect_uri)?;
+            Ok(json!({ "screen": "cf_begun", "url": begun.url, "pending": begun.pending.as_str() }))
+        }
+        Request::CfFinish {
+            callback_url,
+            pending,
+        } => {
+            let proof = cloudflare::finish(&callback_url, &pending)?;
+            Ok(json!({ "screen": "cf_proved", "proof": proof.as_str() }))
+        }
         Request::Recover {
             vault_path,
             state_path,
-            login,
             proof,
             recovery_code,
             new_password,
         } => {
             let new_password = Zeroizing::new(new_password);
             let code = Zeroizing::new(recovery_code);
+            let proof = cloudflare::open_proof(&proof)?;
             let cf = signin::cloudflare_proof(
                 http,
                 &proof.oauth_code,
                 &proof.code_verifier,
                 &proof.redirect_uri,
             )?;
-            let ticket = cf
-                .recovery_ticket
-                .ok_or_else(|| Failure::new("not_found", "this account has no vault yet"))?;
-            let account = match login {
-                Some(login) => login.log_in(http, Some(&new_password))?,
-                None => signin::Account {
-                    account_id: cf.account_id,
-                    worker_origin: cf.worker_origin,
-                    ticket: cf.access_ticket.ok_or_else(|| {
-                        Failure::new("not_found", "this account has no vault yet")
-                    })?,
-                },
+            let no_vault = || Failure::new("not_found", "this account has no vault yet");
+            let ticket = cf.recovery_ticket.ok_or_else(no_vault)?;
+            let account = signin::Account {
+                account_id: cf.account_id,
+                worker_origin: cf.worker_origin,
+                ticket: cf.access_ticket.ok_or_else(no_vault)?,
             };
             let files = signin::Files {
                 vault: Path::new(&vault_path),
@@ -176,6 +186,7 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             totp_seed,
         } => {
             let account_password = Zeroizing::new(account_password);
+            let proof = cloudflare::open_proof(&proof)?;
             let cf = signin::cloudflare_proof(
                 http,
                 &proof.oauth_code,
@@ -212,7 +223,8 @@ fn reply(result: Result<Value, Failure>) -> Value {
     )
 }
 
-/// One step of getting in (`op`: `sign_up`, `sign_in`, `recover`, `wipe`). `out` is `{screen, ...}`; a refusal is the
+/// One step of getting in (`op`: `sign_up`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `recover_bind_email`,
+/// `wipe`). `out` is `{screen, ...}`; a refusal is the
 /// screen `refused` with `code` and `message`. Blocks for the requests and the password derivation: never on the main
 /// thread.
 ///

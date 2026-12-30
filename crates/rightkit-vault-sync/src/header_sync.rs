@@ -223,7 +223,13 @@ impl SyncClient {
         if record.is_some() && !changed_here && server_version >= known_version {
             return Ok(found);
         }
-        let version = known_version.max(server_version).saturating_add(1);
+        // Only a change made here earns a higher version. A header this device merely holds is repeated at the version it
+        // is known at: a server that hides the newer record must not get an old header signed as the newest one.
+        let version = if changed_here {
+            known_version.max(server_version).saturating_add(1)
+        } else {
+            known_version
+        };
         found.publish = Some(self.signed_header(vault, &mine, version)?);
         found.current = true;
         Ok(found)
@@ -392,7 +398,34 @@ mod tests {
         copy.unlock(NEW).map_err(vault_err)?;
         let replay = b.sync_header(&mut copy, Some(&one))?;
         assert!(!replay.adopted && opens(&copy, NEW));
-        assert!(replay.publish.is_some_and(|r| r.version > 2));
+        assert!(replay.publish.is_some_and(|r| r.version == 2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_the_server_kept_in_the_dark_cannot_be_used_to_roll_others_back() -> Result<()> {
+        let (mut a, mut first, mut b, mut copy) = pair()?;
+        let one = a
+            .sync_header(&mut first, None)?
+            .publish
+            .ok_or(Error::BadKey)?;
+        published(&mut first, &one)?;
+        assert!(b.sync_header(&mut copy, Some(&one))?.current);
+        copy.change_password(PASSWORD, NEW).map_err(vault_err)?;
+        let two = b
+            .sync_header(&mut copy, Some(&one))?
+            .publish
+            .ok_or(Error::BadKey)?;
+        published(&mut copy, &two)?;
+
+        // The server tells the first device, again and again, that there is no record at all.
+        for _ in 0..3 {
+            if let Some(old) = a.sync_header(&mut first, None)?.publish {
+                published(&mut first, &old)?;
+                assert!(!b.sync_header(&mut copy, Some(&old))?.adopted);
+            }
+        }
+        assert!(opens(&copy, NEW) && !opens(&copy, PASSWORD));
         Ok(())
     }
 

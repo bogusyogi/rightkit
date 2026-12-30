@@ -91,6 +91,17 @@ fn email_of(body: &Body) -> Result<String> {
     normalize_email(text(body, "email")?).ok_or_else(Error::bad_request)
 }
 
+/// What one caller is counted as: an IPv4 address, or the /64 an IPv6 caller can pick any address in.
+fn network(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) if v6.to_ipv4_mapped().is_none() => {
+            let [a, b, c, d, ..] = v6.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        _ => ip.to_owned(),
+    }
+}
+
 fn digest_hex(parts: &[&[u8]]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
@@ -240,7 +251,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         };
         let address = format!(
             "ip|{}",
-            digest_hex(&[request.client_ip.unwrap_or("unknown").as_bytes()])
+            digest_hex(&[network(request.client_ip.unwrap_or("unknown")).as_bytes()])
         );
         let now = request.now_ms;
         match path {
@@ -323,13 +334,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let verifier = bytes32(text(body, "account_pw_verifier")?)?;
         let code = optional(body, "totp_code")?;
         let identity = format!("email:{email}");
-        let keys = [
-            format!("login|{address}"),
-            format!("login|{}", digest_hex(&[identity.as_bytes()])),
-        ];
-        for key in &keys {
-            self.throttle(key, now_ms).await?;
-        }
+        // Only the address is limited. The route asks for no credential, so a limit on the account would let a stranger
+        // keep its owner out; and it is not reset by a success, which anyone can have with an account of their own.
+        self.throttle(&format!("login|{address}"), now_ms).await?;
         let account = self.store.by_login(&identity).await?;
         let check = account.as_ref().and_then(|a| a.password_check.as_deref());
         if !password_matches(check, &verifier) {
@@ -355,18 +362,12 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 return Err(login_refused());
             }
         }
-        for key in &keys {
-            self.store.clear_attempts(key).await?;
-        }
         self.signed_in(&account, now_ms)
     }
 
     async fn login_oauth(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
         self.throttle(&format!("oauth|{address}"), now_ms).await?;
         let login_identity = self.provider_identity(body, now_ms).await?;
-        self.store
-            .clear_attempts(&format!("oauth|{address}"))
-            .await?;
         if let Some(account) = self.store.by_login(&login_identity).await? {
             return self.signed_in(&account, now_ms);
         }
@@ -471,9 +472,6 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 "that sign-in belongs to another account",
             ));
         }
-        self.store
-            .clear_attempts(&format!("bind|{address}"))
-            .await?;
         self.signed_in(&account, now_ms)
     }
 
@@ -566,9 +564,6 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         // A permission left standing is the more urgent thing to say.
         revoked?;
         let url = done?;
-        self.store
-            .clear_attempts(&format!("provision|{address}"))
-            .await?;
         Ok((200, json!({"sync_worker_url": url})))
     }
 

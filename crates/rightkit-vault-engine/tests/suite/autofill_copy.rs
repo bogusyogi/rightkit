@@ -84,6 +84,13 @@ fn the_copy_follows_the_vault_holds_no_plain_text_and_goes_with_it() {
     });
     assert_eq!(opened.ok(), Some(1));
 
+    let marker = target.with_extension("rkpv.sync");
+    assert!(!marker.exists(), "an unsynced vault says nothing");
+    copy.serve_backup_state(Arc::new(|| true));
+    assert_eq!(copy.refresh().ok(), Some(true));
+    assert!(marker.is_file(), "the copy of a synced vault says so");
+    assert_eq!(copy.refresh().ok(), Some(false));
+
     assert!(run("vault.lock", json!({})).is_some());
     assert_eq!(
         copy.refresh().ok(),
@@ -94,6 +101,7 @@ fn the_copy_follows_the_vault_holds_no_plain_text_and_goes_with_it() {
     assert!(std::fs::remove_file(&source).is_ok());
     assert_eq!(copy.refresh().ok(), Some(true));
     assert!(!target.exists());
+    assert!(!marker.exists());
     let _removed = std::fs::remove_dir_all(&dir).is_ok();
 }
 

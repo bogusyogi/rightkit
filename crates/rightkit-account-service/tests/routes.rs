@@ -682,24 +682,50 @@ fn the_email_route_checks_password_and_authenticator_and_limits_guesses() -> Out
     // A wrong password and an unknown address answer alike, and both run out.
     let mut wrong = login_body("a@example.com");
     set(&mut wrong, "account_pw_verifier", json!("22".repeat(32)));
-    for _ in 0..4 {
-        let (status, body) = harness.post("/login/email", &wrong);
-        assert_eq!((status, code(&body)), (401, "login_refused"));
+    for (ip, body) in [
+        ("203.0.113.5", &wrong),
+        ("203.0.113.6", &login_body("nobody@example.com")),
+    ] {
+        for _ in 0..5 {
+            let (status, body) = harness.post_from(ip, "/login/email", body);
+            assert_eq!((status, code(&body)), (401, "login_refused"));
+        }
+        let (status, body) = harness.post_from(ip, "/login/email", body);
+        assert_eq!((status, code(&body)), (429, "rate_limited"));
     }
-    let (status, body) = harness.post("/login/email", &wrong);
-    assert_eq!((status, code(&body)), (429, "rate_limited"));
-    // The account stays limited from another address.
-    assert_eq!(
-        harness.post_from("203.0.113.5", "/login/email", &wrong).0,
-        429
-    );
-    for _ in 0..5 {
-        let (status, _) = harness.post_from(
-            "203.0.113.6",
-            "/login/email",
-            &login_body("nobody@example.com"),
-        );
-        assert_eq!(status, 401);
+    Ok(())
+}
+
+#[test]
+fn a_stranger_cannot_lock_an_owner_out_of_sign_in() -> Outcome {
+    let harness = Harness::new();
+    let owner = login_body("a@example.com");
+    assert_eq!(harness.post("/signup/email", &owner).0, 200);
+    let mut wrong = login_body("a@example.com");
+    set(&mut wrong, "account_pw_verifier", json!("22".repeat(32)));
+    for ip in ["203.0.113.5", "203.0.113.6"] {
+        for _ in 0..6 {
+            harness.post_from(ip, "/login/email", &wrong);
+        }
+        assert_eq!(harness.post_from(ip, "/login/email", &wrong).0, 429);
+    }
+    assert_eq!(harness.post("/login/email", &owner).0, 200);
+    Ok(())
+}
+
+#[test]
+fn signing_in_to_ones_own_account_does_not_buy_more_guesses() -> Outcome {
+    let harness = Harness::new();
+    let own = login_body("mine@example.com");
+    assert_eq!(harness.post("/signup/email", &own).0, 200);
+    let guess = login_body("nobody@example.com");
+    // The last two callers are one IPv6 network.
+    for ips in [["203.0.113.5"; 2], ["2001:db8::1", "2001:db8::2"]] {
+        for _ in 0..4 {
+            assert_eq!(harness.post_from(ips[0], "/login/email", &guess).0, 401);
+        }
+        assert_eq!(harness.post_from(ips[0], "/login/email", &own).0, 200);
+        assert_eq!(harness.post_from(ips[1], "/login/email", &guess).0, 429);
     }
     Ok(())
 }

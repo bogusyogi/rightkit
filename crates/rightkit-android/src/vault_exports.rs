@@ -248,6 +248,8 @@ macro_rules! export_vault_jni {
             }
 
             /// `fun nativeAccountRecover(requestJson: String, accountPassword: String, recoveryCode: String, newPassword: String): String?`
+            ///
+            /// One step of recovery, named by `op` in the request (`sync_flow::recover`).
             #[no_mangle]
             pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeAccountRecover<
                 'local,
