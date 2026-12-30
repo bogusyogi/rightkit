@@ -371,6 +371,12 @@ features = "swift,windows-resources"
 [workspace.rightkit-dictation-core]
 features = "settings-store"
 
+# The replay of recorded commands through the production cut. It needs a GPU, models and recordings, so nobody runs it here.
+[workspace.rightkit-dictation-engine]
+extra_build = [
+  { systems = ["windows"], cmd = "cargo build --release --locked -p rightkit-dictation-engine --example windows_kws_control_replay", outputs = ["release/examples/windows_kws_control_replay{exe}"] },
+]
+
 [workspace.rightkit-dictation-ffi]
 features = "session"
 

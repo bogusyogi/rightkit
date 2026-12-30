@@ -14,7 +14,7 @@ mod worker_main;
 #[cfg(test)]
 mod worker_tests;
 
-pub use unified_probe_lane::FileProgress;
+pub use unified_probe_lane::{FileProgress, CONTROL_ALIGNMENT_BUDGET};
 pub(crate) use unified_probe_lane::FILE_CANCELLED;
 
 pub use worker_api::{

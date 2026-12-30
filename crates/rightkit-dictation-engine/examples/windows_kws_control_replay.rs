@@ -1,6 +1,7 @@
 //! Native Windows replay of production KWS confirmation & control cleanup.
 //! Input JSON: {"rows":[{"id":"...","path":"...","expected":"zephyr send"}]}
-//! Run through RightKit: cargo run --release --example windows_kws_control_replay -- INPUT.json MODELS_DIR [--kws-only|--asr-only] [--feed-20ms]
+//! Run through RightKit: cargo run --release --example windows_kws_control_replay -- INPUT.json MODELS_DIR [--kws-only|--asr-only] [--feed-20ms] [--budget-ms=N]
+//! The search for the command runs under the budget the app uses; `--budget-ms` replaces it, to show what another one does.
 
 #[cfg(target_os = "windows")]
 fn main() -> Result<(), String> {
@@ -47,6 +48,15 @@ fn main() -> Result<(), String> {
     // Diagnostic comparison: use exact alignment through production cleanup's
     // callback to distinguish locator boundaries from text/token trimming.
     let force_exact_cleanup = flags.iter().any(|flag| flag == "--force-exact-cleanup");
+    let budget = match flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--budget-ms="))
+    {
+        Some(ms) => {
+            std::time::Duration::from_millis(ms.parse().map_err(|e| format!("--budget-ms: {e}"))?)
+        }
+        None => rightkit_dictation_engine::worker::CONTROL_ALIGNMENT_BUDGET,
+    };
     let feed_samples = if flags.iter().any(|flag| flag == "--feed-20ms") {
         320
     } else {
@@ -289,16 +299,28 @@ fn main() -> Result<(), String> {
             let asr_began = Instant::now();
             let full = asr.transcribe_final_result_under_lease(&conditioned)?;
             let decode_ms = asr_began.elapsed().as_millis();
+            let mut deadline = None;
             let cleaned = cleanup_confirmed_control_with_exact_retry(
                 full.clone(),
                 &audio,
                 intent,
                 onset,
                 |conditioned, command, earliest, exact| {
+                    let deadline = Some(*deadline.get_or_insert_with(|| Instant::now() + budget));
                     if exact || force_exact_cleanup {
-                        asr.align_control_suffix_exact_under_lease(conditioned, command, earliest)
+                        asr.align_control_suffix_exact_until_under_lease(
+                            conditioned,
+                            command,
+                            earliest,
+                            deadline,
+                        )
                     } else {
-                        asr.align_control_suffix_under_lease(conditioned, command, earliest)
+                        asr.align_control_suffix_until_under_lease(
+                            conditioned,
+                            command,
+                            earliest,
+                            deadline,
+                        )
                     }
                 },
             );
@@ -344,6 +366,7 @@ fn main() -> Result<(), String> {
                 "final":full_lane_text,"final_onset_sample":full_lane_onset,
                 "audio_samples":audio.len(),"cleanup":cleanup,
                 "cleanup_elapsed_ms":cleanup_elapsed_ms,
+                "cleanup_budget_ms":budget.as_millis(),
             })
         );
     }

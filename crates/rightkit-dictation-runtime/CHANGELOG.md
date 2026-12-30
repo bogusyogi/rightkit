@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `worker::CONTROL_ALIGNMENT_BUDGET` is public, so a replay runs the search under the time the app gives it.
+
 ## 0.4.12
 
 - **Fixed:** the search for the spoken "zephyr stop" or "zephyr send" in the audio gets up to 3 seconds instead of 400 ms. The short limit ended 10 of 27 searches on a busy Windows laptop, so a misheard command such as "is for send" stayed at the end of the text. Most searches still take 100 to 500 ms.

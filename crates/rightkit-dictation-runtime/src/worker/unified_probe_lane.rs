@@ -6,7 +6,8 @@ use super::{
     worker_main::*,
 };
 
-const CONTROL_ALIGNMENT_BUDGET: Duration = Duration::from_secs(3); // Bounds a stuck search; no latency target.
+/// How long the search for a confirmed command may run. It bounds a stuck search and is no latency target.
+pub const CONTROL_ALIGNMENT_BUDGET: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub(crate) struct ProbeRequest {

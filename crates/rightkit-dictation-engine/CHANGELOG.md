@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `windows_kws_control_replay` runs the search for the command under the runtime's `CONTROL_ALIGNMENT_BUDGET`. It had no limit, so it did not show that 400 ms ended searches in the app. `--budget-ms=N` replaces it. Needs the next rightkit-dictation-runtime.
+
 ## 0.4.2
 
 - Requires rightkit-dictation-runtime 0.4.9, which loads the macOS speech detector again. The example uses its public setup call. (bogusyogi/rightkit#3725)
