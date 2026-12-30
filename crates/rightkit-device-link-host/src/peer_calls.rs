@@ -72,7 +72,8 @@ pub(crate) fn serve_chat(
     let caller = chat_mesh::Caller {
         device_id: record.device.device_id.clone(),
         name: device_name(&record.device),
-        owner: rule == "owner",
+        // A computer the owner signed in on is the owner's own, for chat.
+        owner: rule == "owner" || rule == "listed",
         role: record.member_role(),
     };
     if let Some(answer) = rightkit_chat_bridge::chat::cross_user::forward(&caller, method, params)

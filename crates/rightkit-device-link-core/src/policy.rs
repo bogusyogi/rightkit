@@ -186,6 +186,9 @@ pub fn is_owner_role(record: &PairedDevice, rule: &str, role: MemberRole) -> boo
     rule == "owner" && record.member_role() == role
 }
 
+/// `introduced_by` of a record that stands for a device of the account's signed list.
+pub const LISTED_BY: &str = "account-list";
+
 /// Whether the paired computer `record` may use chat here, and by which rule. Ok("owner"): the
 /// owner's own computer, one the owner check admitted (`admit`, a trusted owner-check key, an
 /// endorsement) or joined through an owner-check token (`grant_pair`), and the owner has not taken
@@ -206,6 +209,10 @@ pub fn authorize(record: &PairedDevice, now_ms: u64) -> Result<&'static str, Str
     let unexpired = record.grants_expire_at_ms.is_none_or(|at| at > now_ms);
     if unexpired && record.grants.contains(&EffectClass::Reversible) {
         return Ok("grant");
+    }
+    // On the owner's signed device list and nothing more: chat, and no method that asks for an owner computer.
+    if record.introduced_by.as_deref() == Some(LISTED_BY) && !record.admit_denied {
+        return Ok("listed");
     }
     Err(
         "this computer does not take chat from that device: it is not one the owner check \
@@ -272,4 +279,48 @@ pub fn owner_phone_listed(admin_root: &std::path::Path, phone_id: &str) -> bool 
         .devices
         .iter()
         .any(|d| d.device.device_id == phone_id && owner_phone(d, admin_root))
+}
+
+#[cfg(test)]
+mod listed_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn listed(extra: serde_json::Value) -> PairedDevice {
+        let mut record = json!({
+            "schema_version": 1,
+            "pairing_id": "list:x",
+            "device": {"schema_version": 1, "device_id": "a".repeat(32), "platform": "windows",
+                       "display_name": "Listed"},
+            "public_key": "b".repeat(64),
+            "paired_at_ms": 1,
+            "revision": 1,
+            "state": {"state": "active"},
+            "grants": [],
+            "grants_expire_at_ms": null,
+            "manage_peers": false,
+            "introduced_by": LISTED_BY,
+        });
+        for (key, value) in extra.as_object().cloned().unwrap_or_default() {
+            record[key] = value;
+        }
+        serde_json::from_value(record).unwrap()
+    }
+
+    #[test]
+    fn a_device_of_the_account_list_may_chat_and_is_not_an_owner_computer() {
+        let record = listed(json!({}));
+        assert_eq!(authorize(&record, 10), Ok("listed"));
+        // No owner-only method is opened by it: files, terminal and screen stay with their own yes.
+        assert!(!is_owner_paired(&record));
+        assert!(!is_owner_role(&record, "listed", MemberRole::Computer));
+    }
+
+    #[test]
+    fn a_listed_device_that_was_removed_or_denied_is_out() {
+        let revoked = listed(json!({"state": {"state": "revoked", "at_ms": 2, "by": "x"}}));
+        assert!(authorize(&revoked, 10).is_err());
+        assert!(authorize(&listed(json!({"admit_denied": true})), 10).is_err());
+        assert!(authorize(&listed(json!({"introduced_by": "a-device"})), 10).is_err());
+    }
 }
