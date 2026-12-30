@@ -25,11 +25,11 @@ permissions:
 jobs:
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
-    # Windows starts and links programs slowest, so its four parts run at the same time, each on a kept build of its own.
+    # The parts run at the same time, each on a kept build of its own. Windows starts and links programs slowest, so it has four.
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.system == 'windows' && '["tests-1", "tests-2", "lint", "docs"]' || '["all"]') }}
+        part: ${{ fromJSON(inputs.system == 'windows' && '["tests-1", "tests-2", "lint", "docs"]' || inputs.system == 'linux' && '["tests", "checks"]' || '["all"]') }}
     runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
     timeout-minutes: 45
     defaults:
@@ -74,7 +74,12 @@ jobs:
           Add-MpPreference -ExclusionProcess rustc.exe, cargo.exe, link.exe, rust-lld.exe, clippy-driver.exe -ErrorAction Continue
           Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Continue
           Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List
-      # The kept build of the newest run of this system and toolchain. A run on main's workflow may read and write it for any branch.
+      - name: Give this list of crates a name of its own for the kept build
+        id: list
+        run: |
+          read -ra names <<< "$CRATES"
+          echo "id=$(printf '%s\n' "${names[@]}" | sort -u | git hash-object --stdin | cut -c1-10)" >> "$GITHUB_OUTPUT"
+      # The newest kept build of the same crates, else of any others: their outside libraries serve too. A run on main's workflow may read and write it for any branch.
       - name: Take the kept build
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
@@ -83,8 +88,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.list.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.list.outputs.id }}-
             crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Show Cargo only what changed since the kept build
         run: node "$LOOP" fresh --crates "$CRATES" --part "$PART"
@@ -130,7 +136,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.list.outputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Keep the times and the results
         if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -138,7 +144,7 @@ jobs:
           name: crate-loop-${{ inputs.system }}-${{ matrix.part }}
           path: ${{ runner.temp }}/crate-loop/crate-loop.json
           retention-days: 30
-  # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per part is all a run takes.
+  # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per part and list of crates is all a run takes.
   only-the-newest-build:
     needs: loop
     if: ${{ !cancelled() }}
@@ -152,7 +158,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYSTEM: ${{ inputs.system }}
         run: |
-          for part in all tests-1 tests-2 lint docs; do
-            gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-2-$SYSTEM-$part-" --sort created_at --order desc --limit 50 --json id --jq '.[1:][].id' \
-              | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done
-          done
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-2-$SYSTEM-" --limit 100 --json id,key,createdAt \
+            --jq 'group_by(.key | sub("-[0-9]+-[0-9]+$"; ""))[] | sort_by(.createdAt) | .[:-1][].id' \
+            | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done

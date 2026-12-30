@@ -2,8 +2,8 @@
 // The everyday compile loop on GitHub: the named crates linted, built and tested together, on a target folder that is kept between
 // runs. measure-build.mjs is the stopwatch, always cold and one crate at a time; this is what a crate's author waits for.
 //   node scripts/ci/crate-loop.mjs fresh --crates "a b" [--part P]   after the cache is restored: only what changed since looks new to Cargo
-//   node scripts/ci/crate-loop.mjs run --crates "a b" --out DIR [--part all|tests-1|tests-2|lint|docs]
-// On Windows each part has a machine and a kept build of its own. A part's kept build is never given to another: the list of what is
+//   node scripts/ci/crate-loop.mjs run --crates "a b" --out DIR [--part P]
+// A part is all, tests (or a half: tests-1, tests-2), checks (lint and docs), lint or docs. Each has a machine and a kept build of its own. A part's kept build is never given to another: the list of what is
 // built speaks only for the part that wrote it.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,9 +14,9 @@ import { fileURLToPath } from "node:url";
 import { crateList, gateFeatures } from "./measure-build.mjs";
 
 const SOURCES = "crate-loop-sources.json";
-// The slowest test program of the 106 measured took 19 s.
-const TEST_LIMIT = 180_000;
-export const PARTS = ["all", "tests-1", "tests-2", "lint", "docs"];
+// The slowest one known, the vault's password tests, takes 190 s in a debug build.
+const TEST_LIMIT = 600_000;
+export const PARTS = ["all", "tests", "tests-1", "tests-2", "checks", "lint", "docs"];
 
 /** The crates one part takes: every second one for each half of the tests, all of them for the rest. */
 export function cratesOf(part, crates) {
@@ -160,7 +160,7 @@ export function run(cmd, args, { cwd, env, log, limit }) {
 
 export async function loop({ crates, root, target, out, part = "all", cargo = "cargo", lanes = Math.max(2, Math.floor(os.cpus().length / 2)) }) {
   if (!PARTS.includes(part)) throw new Error(`--part is one of ${PARTS.join(", ")}`);
-  const does = (name) => part === "all" || part.split("-")[0] === name;
+  const does = (name) => part === "all" || part.split("-")[0] === name || (part === "checks" && name !== "tests");
   crates = cratesOf(part, crates);
   fs.mkdirSync(out, { recursive: true });
   fs.mkdirSync(target, { recursive: true });
@@ -233,7 +233,7 @@ export function told(text, most = 400) {
   const at = lines.findIndex((line) => line === "failures:");
   // libtest says after a minute which test still runs.
   const slow = lines.filter((line) => /has been running for over \d+ seconds/.test(line));
-  if (slow.length > 0 && at >= 0) return [...slow, ...lines.slice(at, at + most)].join("\n");
+  if (slow.length > 0 && at >= 0) return [...lines.filter((line) => /^test .* \.\.\. /.test(line)).slice(-most), ...slow, ...lines.slice(at, at + most)].join("\n");
   return (errors.length > 0 ? errors : at >= 0 ? lines.slice(at, at + most) : lines.slice(-80)).join("\n");
 }
 
@@ -256,7 +256,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       process.exit(1);
     }
   } else {
-    console.error('usage: crate-loop.mjs fresh|run --crates "a b" --out DIR [--part all|tests-1|tests-2|lint|docs]');
+    console.error('usage: crate-loop.mjs fresh|run --crates "a b" --out DIR [--part P]');
     process.exit(2);
   }
 }
