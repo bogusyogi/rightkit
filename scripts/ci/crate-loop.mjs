@@ -142,7 +142,7 @@ export async function loop({ crates, root, target, out, cargo = "cargo", lanes =
   };
   const list = path.join(target, SOURCES);
   const kept = fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, "utf8")) : {};
-  const built = await step("tests-build", ["test", "--locked", "--no-run", "--keep-going", "--message-format=json-render-diagnostics", ...named]);
+  const built = await step("tests-build", ["build", "--locked", "--tests", "--keep-going", "--message-format=json-render-diagnostics", ...named]);
   const linted = await step("clippy", ["clippy", "--locked", "--all-targets", "--no-deps", "--keep-going", ...named, "--", "-D", "warnings"]);
   fs.writeFileSync(list, JSON.stringify(builtSources(kept, tracked(root), finished(built, linted, metadata.packages), metadata.packages, root)));
 
