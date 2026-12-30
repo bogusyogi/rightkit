@@ -135,7 +135,7 @@ fn the_windows_pins_are_the_sealed_archive_values_and_cover_the_layout() {
         assert_eq!(file.size, Some(*size), "{path}");
         assert_eq!(file.sha256, Some(*sha), "{path}");
     }
-    assert_eq!(pins.installed_size_bytes, 363_322_003);
+    assert_eq!(pins.installed_size_bytes, 363_325_439);
     assert_eq!(
         pins.installed_size_bytes,
         pins.files.iter().filter_map(|f| f.size).sum::<u64>()
@@ -440,7 +440,7 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     );
     assert!(spec.can_download() && spec.requires_grant());
     assert_eq!(spec.files.len(), 7);
-    assert_eq!(spec.size_hint_bytes, 363_322_003);
+    assert_eq!(spec.size_hint_bytes, 363_325_439);
     let SpecSource::Archive {
         url,
         sha256,
