@@ -3050,11 +3050,9 @@ version = "0.1.0"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
- "rightkit-fs",
  "serde",
  "serde_json",
  "tauri",
- "tokio",
 ]
 
 [[package]]
