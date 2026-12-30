@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13
+
+- `offscreen-qa`: a window that is never shown now answers a posted pointer, so its hover and buttons work, and the newest frame of each overlay is written to the folder in `RIGHTKIT_OFFSCREEN_FRAMES`. Installed apps are unchanged.
+
 ## 0.1.12
 
 - Fixed a Windows idle CPU loop when a hidden layered overlay was excluded from capture before its first frame. Capture protection stays enabled.
