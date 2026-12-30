@@ -16619,7 +16619,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -16658,7 +16658,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-extension-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "data-encoding",
  "js-sys",

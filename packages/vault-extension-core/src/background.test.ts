@@ -463,6 +463,15 @@ test("background: on a page that asks only for a one-time code, the fill writes 
   assert.equal(f.asked("fill").length, 0);
 });
 
+test("background: on a page that asks only for the user name, the fill writes the name and sends the page no password", async () => {
+  const f = fake();
+  f.state.fields = [field("user", "text", "username")];
+  assert.deepEqual(await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1" }), { ok: true, result: {} });
+  const write = f.toPage.find((sent) => sent.message.type === PAGE_MESSAGES.write);
+  assert.deepEqual(write?.message.steps, [{ fieldKey: "user", value: "sam" }]);
+  assert.equal(JSON.stringify(f.toPage).includes("synthetic-pass"), false);
+});
+
 test("background: a held sign-in goes when an agent appears or its time is up, and no page is left locked", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const signer = {

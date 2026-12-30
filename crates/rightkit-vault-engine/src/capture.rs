@@ -6,13 +6,22 @@
 //! popup.keep  {origin, username, password}  -> {kind}        spends a click bound to the origin; decides again itself
 //! popup.never {origin}                      -> {}
 //! ```
+//!
+//! The never list is a JSON array of origins in a private file ([`crate::assembly::VaultFiles::never_file`]). It holds
+//! no secret and is not encrypted: it can be read on disk while the vault is locked. The window reads and shortens it
+//! through [`crate::pairing`]; nothing a browser, an agent or the command line may call does either.
+use std::sync::Mutex;
+
 use rightkit_password_vault::engine::{JobResult, VaultHandle, AGENT_COLLECTION};
 use rightkit_password_vault::{ItemKind, Origin};
 use serde_json::{json, Value};
 
 use crate::pairing::PairingStore;
 use crate::popup::PopupVault;
-use crate::{invalid, refuse, vault_error};
+use crate::{invalid, lock, refuse, vault_error};
+
+/// Held over each read and write of the never list: the pop-up adds to it while the window may be removing from it.
+static NEVER_WRITES: Mutex<()> = Mutex::new(());
 
 /// The most sites kept in the never list.
 const MAX_NEVER: usize = 2000;
@@ -73,6 +82,12 @@ fn never_list(store: &dyn PairingStore) -> JobResult<Vec<String>> {
             .map_err(|_| refuse("key_store", "the never list cannot be read")),
         None => Ok(Vec::new()),
     }
+}
+
+fn keep_never_list(store: &dyn PairingStore, list: &[String]) -> JobResult<()> {
+    let bytes = serde_json::to_vec(list)
+        .map_err(|_| refuse("error", "the never list could not be written"))?;
+    store.save(&bytes).map_err(|e| refuse("key_store", e))
 }
 
 /// The logins saved for `login`'s origin, and what keeping it would change.
@@ -213,17 +228,32 @@ impl PopupVault {
 
     pub(crate) fn never(&self, params: &Value) -> JobResult<Value> {
         let origin = origin_of(params)?;
+        let _writing = lock(&NEVER_WRITES);
         let mut list = never_list(self.never.as_ref())?;
         if !list.contains(&origin) {
             if list.len() >= MAX_NEVER {
                 list.remove(0);
             }
             list.push(origin);
-            let bytes = serde_json::to_vec(&list)
-                .map_err(|_| refuse("error", "the never list could not be written"))?;
-            self.never
-                .save(&bytes)
-                .map_err(|e| refuse("key_store", e))?;
+            keep_never_list(self.never.as_ref(), &list)?;
+        }
+        Ok(json!({}))
+    }
+
+    /// `vault.browser.never_list`, for the window.
+    pub(crate) fn never_sites(&self) -> JobResult<Value> {
+        Ok(json!({ "origins": never_list(self.never.as_ref())? }))
+    }
+
+    /// `vault.browser.never_remove {origin}`, for the window: that site is offered again. A site not listed is no error.
+    pub(crate) fn never_remove(&self, params: &Value) -> JobResult<Value> {
+        let origin = origin_of(params)?;
+        let _writing = lock(&NEVER_WRITES);
+        let mut list = never_list(self.never.as_ref())?;
+        let before = list.len();
+        list.retain(|site| *site != origin);
+        if list.len() != before {
+            keep_never_list(self.never.as_ref(), &list)?;
         }
         Ok(json!({}))
     }

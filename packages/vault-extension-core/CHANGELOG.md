@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- A sign-in that asks for the user name first is filled: after the person's click, a form with one clear user name field and no shown password gets the user name alone, and the password step after it is filled as before. A field counts with `autocomplete="username"`, with `autocomplete="email"` in a form that shows it signs in, or with an unmistakable name and a submit button. Search, newsletter, sign-up and reset forms are not offered. The same origin, frame, https and form target checks apply. `rightkit-vault-extension-wasm` 0.1.2.
+
 ## 0.5.0
 
 - `unlockInApp` asks the app to open the extension with the master password.

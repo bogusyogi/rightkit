@@ -199,6 +199,24 @@ fn a_signature_the_browser_made_is_accepted() {
 }
 
 #[test]
+fn the_never_list_is_the_windows_alone_and_shut_while_no_vault_is_open() {
+    let (pairing, mut extension, _) = paired();
+    let now = Instant::now();
+    for method in ["vault.browser.never_list", "vault.browser.never_remove"] {
+        assert!(METHODS.contains(&method), "{method}");
+        assert!(popup::lookup(method).is_none(), "{method}");
+        assert_eq!(
+            code(pairing.call(method, &json!({ "origin": PAGE }))),
+            "locked",
+            "{method}"
+        );
+        // Signed by a paired browser it is a name the pop-up does not have: it does nothing.
+        let asked = extension.request(method, json!({ "origin": PAGE }));
+        assert_eq!(pairing.authorize(&asked, now).ok(), Some(json!({})));
+    }
+}
+
+#[test]
 fn a_click_on_one_page_load_does_not_fill_the_next() {
     let (pairing, mut extension, _) = paired();
     let now = Instant::now();

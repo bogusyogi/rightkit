@@ -419,6 +419,221 @@ fn submit_capture_filters_non_capturable_input_types_in_rust() {
     );
 }
 
+/// A made-up page of one form: where it sends, whether it has a submit button, and its fields.
+fn step_page(action: &str, button: bool, fields: Vec<Value>) -> Value {
+    let snapshot = if button {
+        json!([action, ["submit", null]])
+    } else {
+        json!([action])
+    };
+    raw_page(fields, snapshot)
+}
+
+fn chosen(raw: &Value) -> Result<login::Chosen, &'static str> {
+    let report = page::judge_report(raw)
+        .and_then(|r| login::parse_page_report(&r))
+        .ok_or("unreadable")?;
+    login::choose_fill(&report, &target(), |form| {
+        page::has_submit_control(raw, form)
+    })
+}
+
+/// `value` with the text at `pointer` replaced.
+fn with(mut value: Value, pointer: &str, to: &str) -> Value {
+    if let Some(slot) = value.pointer_mut(pointer) {
+        *slot = to.into();
+    }
+    value
+}
+
+fn named(key: &str, kind: &str, autocomplete: &str, name: &str) -> Value {
+    let field = with(raw_field(key, kind, autocomplete), "/name", name);
+    with(field, "/id", name)
+}
+
+const SITE: &str = "https://site.example";
+
+#[test]
+fn a_clear_user_name_step_is_filled_with_the_name_alone() {
+    let hidden_password = with(
+        raw_field("p", "password", "current-password"),
+        "/facts/display",
+        "none",
+    );
+    let pages = [
+        (
+            "declared",
+            step_page(
+                &format!("{SITE}/in"),
+                false,
+                vec![named("u", "text", "username webauthn", "a")],
+            ),
+        ),
+        (
+            "email where it signs in",
+            step_page(
+                &format!("{SITE}/users/sign_in"),
+                false,
+                vec![named("u", "email", "email", "e")],
+            ),
+        ),
+        (
+            "email beside a hidden password",
+            step_page(
+                &format!("{SITE}/next"),
+                false,
+                vec![named("u", "email", "email", "e"), hidden_password],
+            ),
+        ),
+        (
+            "name and button",
+            step_page(
+                &format!("{SITE}/next"),
+                true,
+                vec![named("u", "text", "", "user_name")],
+            ),
+        ),
+    ];
+    for (what, raw) in pages {
+        let Ok(login::Chosen::UserName(step)) = chosen(&raw) else {
+            unreachable!("{what}: {:?}", chosen(&raw))
+        };
+        let write = page::user_name_write(&step, &raw, SITE, "sam");
+        assert_eq!(write.get("type"), Some(&json!("vault:write")), "{what}");
+        assert_eq!(
+            write.get("steps"),
+            Some(&json!([{ "fieldKey": "u", "value": "sam" }])),
+            "{what}"
+        );
+        assert!(write.get("password").is_none(), "{what}");
+        assert!(write.get("passwordKey").is_none(), "{what}");
+    }
+}
+
+#[test]
+fn a_search_newsletter_sign_up_or_unclear_field_is_not_a_user_name_step() {
+    let page = |action: &str, button: bool, fields: Vec<Value>| {
+        step_page(&format!("{SITE}{action}"), button, fields)
+    };
+    let user = || named("u", "text", "username", "username");
+    let pages = [
+        (
+            "search box",
+            page("/search", true, vec![named("u", "search", "", "q")]),
+        ),
+        (
+            "text search box",
+            page("/find", true, vec![named("u", "text", "", "search")]),
+        ),
+        (
+            "newsletter",
+            page(
+                "/newsletter",
+                true,
+                vec![named("u", "email", "email", "email")],
+            ),
+        ),
+        (
+            "footer email",
+            page("/", true, vec![named("u", "email", "email", "email")]),
+        ),
+        (
+            "bare email name",
+            page("/login", true, vec![named("u", "email", "", "email")]),
+        ),
+        ("sign-up address", page("/signup", true, vec![user()])),
+        ("reset", page("/password/reset", true, vec![user()])),
+        (
+            "two fields",
+            page(
+                "/next",
+                true,
+                vec![user(), named("n", "text", "name", "name")],
+            ),
+        ),
+        (
+            "new password beside it",
+            page(
+                "/next",
+                true,
+                vec![
+                    user(),
+                    with(
+                        raw_field("p", "password", "new-password"),
+                        "/facts/display",
+                        "none",
+                    ),
+                ],
+            ),
+        ),
+        (
+            "name without a button",
+            page("/next", false, vec![named("u", "text", "", "username")]),
+        ),
+        (
+            "declared as something else",
+            page(
+                "/next",
+                true,
+                vec![named("u", "text", "nickname", "username")],
+            ),
+        ),
+        (
+            "one-time code",
+            page(
+                "/login",
+                true,
+                vec![named("u", "text", "one-time-code", "username")],
+            ),
+        ),
+        (
+            "shown password elsewhere",
+            page(
+                "/next",
+                true,
+                vec![
+                    user(),
+                    with(
+                        raw_field("p", "password", "new-password"),
+                        "/formId",
+                        "document",
+                    ),
+                ],
+            ),
+        ),
+    ];
+    for (what, raw) in pages {
+        assert_eq!(chosen(&raw).map(|_| ()), Err("no_login_form"), "{what}");
+    }
+}
+
+#[test]
+fn a_user_name_step_passes_the_same_target_checks_and_must_not_change_under_the_fill() {
+    let user = || vec![named("u", "text", "username", "username")];
+    for (action, refusal) in [
+        ("https://evil.test/in", "submit_cross_origin"),
+        ("http://site.example/in", "submit_not_https"),
+    ] {
+        let raw = step_page(action, true, user());
+        assert_eq!(chosen(&raw).map(|_| ()), Err(refusal), "{action}");
+    }
+    let step = chosen(&step_page(&format!("{SITE}/in"), true, user()));
+    let elsewhere = chosen(&step_page(&format!("{SITE}/other"), true, user()));
+    let password = chosen(&step_page(
+        &format!("{SITE}/in"),
+        true,
+        vec![raw_field("p", "password", "current-password")],
+    ));
+    let (Ok(step), Ok(elsewhere), Ok(password)) = (step, elsewhere, password) else {
+        unreachable!("all three pages are filled")
+    };
+    assert_eq!(login::same_step(&step, &step), Ok(()));
+    for after in [&elsewhere, &password] {
+        assert_eq!(login::same_step(&step, after), Err("binding_changed"));
+    }
+    assert_eq!(login::same_step(&password, &step), Err("binding_changed"));
+}
+
 #[test]
 fn login_fallback_to_password_only_is_decided_in_rust() {
     let u = raw_field("u", "text", "username");

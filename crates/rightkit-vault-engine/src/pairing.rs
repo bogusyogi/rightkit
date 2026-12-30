@@ -14,6 +14,8 @@
 //! vault.browser.pairings                           -> {paired: [{key, code, paired_at}], pending: [{key, code}]}
 //! vault.browser.pair_decide {key, approve}         -> {}
 //! vault.browser.unpair      {key}                  -> {}
+//! vault.browser.never_list                         -> {origins}   the sites never offered a save; unlocked only
+//! vault.browser.never_remove {origin}              -> {}          unlocked only
 //! ```
 //!
 //! `body` is the JSON text `{"method": .., "params": .., "counter": ..}` and `signature` is over its exact bytes, so
@@ -44,6 +46,8 @@ pub const METHODS: &[&str] = &[
     "vault.browser.pairings",
     "vault.browser.pair_decide",
     "vault.browser.unpair",
+    "vault.browser.never_list",
+    "vault.browser.never_remove",
 ];
 
 /// How long a click's token may be spent.
@@ -318,10 +322,7 @@ impl BrowserPairing {
                 }
                 // A device unlock waits on the person: nothing is held while the command runs.
                 drop(state);
-                let popup = self
-                    .popup
-                    .get()
-                    .ok_or_else(|| refuse("unknown_method", "this app serves no pop-up"))?;
+                let popup = self.served()?;
                 let handle = self.vault.get()?;
                 // Who the native host says it is; not part of what the extension signed.
                 let said = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or("-");
@@ -345,6 +346,12 @@ impl BrowserPairing {
                 Err(crate::locked())
             }
         })
+    }
+
+    fn served(&self) -> JobResult<&PopupVault> {
+        self.popup
+            .get()
+            .ok_or_else(|| refuse("unknown_method", "this app serves no pop-up"))
     }
 
     fn decide(&self, params: &Value, now: Instant) -> JobResult<Value> {
@@ -423,6 +430,15 @@ impl WindowModule for BrowserPairing {
             "vault.browser.pairings" => self.pairings(Instant::now()),
             "vault.browser.pair_decide" => self.decide(params, Instant::now()),
             "vault.browser.unpair" => self.unpair(params),
+            // Unlocked only: which sites the owner visits is shown to nobody else through the window.
+            "vault.browser.never_list" => {
+                self.unlocked()?;
+                self.served()?.never_sites()
+            }
+            "vault.browser.never_remove" => {
+                self.unlocked()?;
+                self.served()?.never_remove(params)
+            }
             other => Err(refuse("unknown_method", format!("unknown method: {other}"))),
         }
     }

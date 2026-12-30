@@ -895,8 +895,12 @@ impl Ports for Gesture<'_> {
     }
 }
 
-fn login_or_refuse(page: &Described, target: &FillTarget) -> Res<login::Login> {
-    login::choose_login(&page.report, target).map_err(Fail::from)
+/// The password form of the page, or else its user name step.
+fn login_or_refuse(page: &Described, target: &FillTarget) -> Res<login::Chosen> {
+    login::choose_fill(&page.report, target, |form| {
+        page::has_submit_control(&page.raw, form)
+    })
+    .map_err(Fail::from)
 }
 
 struct LoginFill<'a> {
@@ -907,7 +911,7 @@ struct LoginFill<'a> {
 
 impl Spec<Described> for LoginFill<'_> {
     type Answer = Value;
-    type Step = (login::Login, Value, Value);
+    type Step = (login::Chosen, Value, Value);
 
     /// Refuses before any secret is asked for when the page has no login form accepted here.
     fn precheck(&self, page: &Described, target: &FillTarget) -> Res<()> {
@@ -939,22 +943,33 @@ impl Spec<Described> for LoginFill<'_> {
     }
     fn plan(
         &self,
-        _: &Described,
+        before: &Described,
         after: &Described,
         target: &FillTarget,
         secret: &Value,
     ) -> Res<Self::Step> {
-        Ok((
-            login_or_refuse(after, target)?,
-            after.raw.clone(),
-            secret.clone(),
-        ))
+        let chosen = login_or_refuse(after, target)?;
+        login::same_step(&login_or_refuse(before, target)?, &chosen).map_err(Fail::from)?;
+        Ok((chosen, after.raw.clone(), secret.clone()))
     }
-    async fn deliver(&self, target: &FillTarget, (login, raw, secret): Self::Step) -> Res<()> {
+    async fn deliver(&self, target: &FillTarget, (chosen, raw, secret): Self::Step) -> Res<()> {
         let username = match secret.get("username") {
             Some(Value::String(s)) => s.clone(),
             None | Some(Value::Null) => String::new(),
             Some(other) => other.to_string(),
+        };
+        let login = match chosen {
+            login::Chosen::Password(login) => login,
+            login::Chosen::UserName(step) => {
+                if username.is_empty() {
+                    return Err("no_secret".into());
+                }
+                if crate::rules::js_len(&username) > page::MAX_VALUE_CHARS {
+                    return Err("bad_message".into());
+                }
+                let message = page::user_name_write(&step, &raw, &target.origin, &username);
+                return self.bg.write(self.tab, target, message).await;
+            }
         };
         let password = wire::text_of(secret.get("password"));
         let mut steps = Vec::new();

@@ -434,6 +434,26 @@ fn a_sign_in_is_offered_and_kept_on_the_real_vault_and_an_offer_is_not_the_owner
     let never = browser.signed(&extension, "popup.never", json!({ "origin": PAGE }));
     assert_eq!(never["ok"], true, "{never}");
     assert_eq!(offer("u", "newer-made-up"), "none");
+
+    // The window lists the refused site and takes it back; the browser cannot.
+    let listed = || {
+        browser
+            .pairing
+            .call("vault.browser.never_list", &json!({}))
+            .ok()
+    };
+    assert_eq!(listed(), Some(json!({ "origins": [PAGE] })));
+    for method in ["vault.browser.never_list", "vault.browser.never_remove"] {
+        let asked = browser.signed(&extension, method, json!({ "origin": PAGE }));
+        assert!(asked.pointer("/result/origins").is_none(), "{asked}");
+    }
+    assert_eq!(listed(), Some(json!({ "origins": [PAGE] })));
+    let removed = browser
+        .pairing
+        .call("vault.browser.never_remove", &json!({ "origin": PAGE }));
+    assert_eq!(removed.ok(), Some(json!({})));
+    assert_eq!(listed(), Some(json!({ "origins": [] })));
+    assert_eq!(offer("u", "newer-made-up"), "update");
     let revealed = window(
         &browser.commands,
         "vault.reveal",

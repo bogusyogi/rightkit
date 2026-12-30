@@ -338,6 +338,34 @@ fn target_of_snapshot(snapshot: &str) -> Option<String> {
     Some(submit_target_of(&action, &buttons))
 }
 
+/// True when the form's submit snapshot lists a button that submits it.
+pub fn has_submit_control(raw: &Value, form_id: &str) -> bool {
+    raw.get("forms")
+        .and_then(|forms| forms.get(form_id))
+        .and_then(Value::as_str)
+        .and_then(|snapshot| serde_json::from_str::<Vec<Value>>(snapshot).ok())
+        .is_some_and(|parts| {
+            parts.iter().skip(1).any(|button| {
+                matches!(
+                    button.get(0).and_then(Value::as_str),
+                    Some("submit" | "image")
+                )
+            })
+        })
+}
+
+/// The write for a user name step: one field, the user name. It takes no password, so it can carry none.
+pub fn user_name_write(step: &login::UserStep, raw: &Value, origin: &str, username: &str) -> Value {
+    let key = step.username_key.as_str();
+    json!({
+        "type": super::routing::types::WRITE,
+        "origin": origin,
+        "formId": step.form_id,
+        "steps": [{ "fieldKey": key, "value": username }],
+        "expect": expectations_for_origin(raw, &step.form_id, &[key], origin),
+    })
+}
+
 /// The page's description facts as the report the login rules read, or `None` when it is not as described. The report
 /// is still checked by type and size by [`login::parse_page_report`].
 pub fn judge_report(raw: &Value) -> Option<Value> {
