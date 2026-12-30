@@ -5,6 +5,7 @@
 - Breaking (`WASM_ABI_VERSION = 12`): needs `rightkit-vault-wasm` 0.8.0. `totp` also answers `period`.
 - `browse` takes `offset` and `limit`, and says how many items are in the trash.
 - New commands `trash`, `manage`, `item_forms`, `item_form` and `password_strength`. `import_file` takes a `folder`. `delete_item` stays the deletion for good.
+- `save_item` keeps what `item_form` does not show, whatever the draft says of it.
 - An item leaves the trash for good after its retention time: once an unlock, after a sync that sent everything, or when the trash is opened in a vault without a server.
 
 ## 0.9.0

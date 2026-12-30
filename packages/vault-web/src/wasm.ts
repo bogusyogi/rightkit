@@ -256,7 +256,9 @@ export interface Trash {
 
 export type ManageAction =
   | { readonly do: "trash" | "restore"; readonly id: string }
-  | { readonly do: "empty_trash" | "purge_due" }
+  | { readonly do: "empty_trash" }
+  /** The worker asks this itself. */
+  | { readonly do: "purge_due"; readonly server: boolean }
   | { readonly do: "add_folder"; readonly name: string }
   | { readonly do: "move"; readonly id: string; readonly folder: string };
 

@@ -98,6 +98,8 @@ fn a_stored_items_form_names_everything_it_holds_but_what_the_vault_keeps_for_it
             ("x.pin_hint".to_string(), "made up".to_string()),
             ("old_note".to_string(), "made up".to_string()),
             ("password_rules".to_string(), "made up".to_string()),
+            ("recovery_used".to_string(), "1".to_string()),
+            ("app_bindings".to_string(), "made up".to_string()),
         ]),
         secret_fields: vec![
             "password".into(),
@@ -122,7 +124,16 @@ fn a_stored_items_form_names_everything_it_holds_but_what_the_vault_keeps_for_it
     let form = form_of_item(&item);
     let count = |name: &str| form.fields.iter().filter(|f| f.name == name).count();
     assert_eq!((count("password"), count("x.pin_hint")), (1, 1));
-    assert_eq!((count("password_rules"), count("passkey_record")), (0, 0));
+    let mut kept = kept_out_of_form(&item);
+    kept.sort();
+    let own = [
+        ("app_bindings", false),
+        ("passkey_record", true),
+        ("password_rules", false),
+        ("recovery_used", false),
+    ];
+    assert_eq!(kept, own.map(|(name, secret)| (name.to_string(), secret)));
+    assert!(own.iter().all(|(name, _)| count(name) == 0));
     let input = |name: &str| named(&form, name).map(|f| (f.input, f.secret));
     assert_eq!(input("old_note"), Some((Input::Text, false)));
     assert_eq!(input("fields_raw"), Some((Input::Secret, true)));

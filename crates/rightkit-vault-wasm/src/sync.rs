@@ -568,12 +568,17 @@ impl WebSync {
             Some("ok" | "self_revoked") => self.verified_roster()?,
             _ => None,
         };
+        let sent = header_sent && self.all_sent();
+        let taken = ["import_waiting", "import_refused"]
+            .iter()
+            .all(|name| status.get(name).and_then(Value::as_u64) == Some(0));
+        core.in_step = sent && taken;
         let text = json_text(&json!({
             "status": status,
             "roster": roster,
             "state": state,
             "persisted": persisted,
-            "sent": header_sent && self.all_sent(),
+            "sent": sent,
             "header_sent": header_sent,
         }))?;
         Ok(text)

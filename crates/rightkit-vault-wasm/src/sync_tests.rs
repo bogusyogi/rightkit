@@ -496,6 +496,7 @@ fn a_new_folder_a_move_and_the_trash_reach_the_server() -> TestRes {
     let report = b.pass(&mut sync, NOW + 500.0)?;
     assert_eq!(report.get("sent"), Some(&json!(true)), "{report}");
 
+    assert!(b.core.in_step);
     let made: Value = serde_json::from_str(
         &b.core
             .manage(r#"{"do":"add_folder","name":"Work"}"#, 1002.0)?,
@@ -504,6 +505,9 @@ fn a_new_folder_a_move_and_the_trash_reach_the_server() -> TestRes {
     let steps = [
         json!({"do": "move", "id": b.item, "folder": folder}),
         json!({"do": "trash", "id": b.item}),
+        json!({"do": "restore", "id": b.item}),
+        json!({"do": "trash", "id": b.item}),
+        json!({"do": "empty_trash"}),
     ];
     for (n, step) in (1_u32..).zip(&steps) {
         let before = b.net.0.borrow().ops.len();

@@ -48,14 +48,12 @@ interface Probe {
   roster: unknown;
   /** The HTTP status of each request a pass makes, in order. `null` is no answer. */
   answers: (number | null)[];
-  /** What a pass reports as `sent`. */
-  sent: boolean;
   /** The actions the core was given. */
   readonly managed: unknown[];
 }
 
 function newProbe(): Probe {
-  return { opened: [], steps: [], passFails: undefined, roster: null, answers: [], sent: false, managed: [] };
+  return { opened: [], steps: [], passFails: undefined, roster: null, answers: [], managed: [] };
 }
 
 function stepAnswer(state: string, recovery: object = {}): string {
@@ -110,7 +108,7 @@ function bindings(probe: Probe): WasmBindings {
             probe.steps.push(nowMs);
             for (let i = 0; i < probe.answers.length; i++) fetch(true, "/v2/device/challenge", null, null);
             if (probe.passFails !== undefined) throw new Error(probe.passFails);
-            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster, sent: probe.sent });
+            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster });
           },
           free: () => undefined,
         };
@@ -296,30 +294,25 @@ test("sync refuses when no sync address is stored", async () => {
   assert.equal(probe.steps.length, 0);
 });
 
-test("what is due in the trash is deleted once an unlock, and only after a sync that sent everything", async () => {
+test("the core is asked after each sync, and told of the server, whether the trash may be cleared", async () => {
   const backend = new Backend();
   await joined(backend);
   const probe = newProbe();
   const h = harness(backend, probe);
   await ok(h, "unlock", { password: PASSWORD });
+  await ok(h, "sync.pass", {});
   await ok(h, "trash", {});
-  await ok(h, "sync.pass", {});
-  assert.deepEqual(probe.managed, [], "the server does not have everything yet");
-  probe.sent = true;
-  await ok(h, "sync.pass", {});
-  await ok(h, "sync.pass", {});
-  assert.deepEqual(probe.managed, [{ do: "purge_due" }]);
+  assert.deepEqual(probe.managed, [{ do: "purge_due", server: true }, { do: "purge_due", server: true }]);
 });
 
-test("a vault without a server clears its trash when it is opened", async () => {
+test("a vault without a server says so when its trash is opened", async () => {
   const backend = new Backend();
   await joined(backend, false);
   const probe = newProbe();
   const h = harness(backend, probe);
   await ok(h, "unlock", { password: PASSWORD });
   await ok(h, "trash", {});
-  await ok(h, "trash", {});
-  assert.deepEqual(probe.managed, [{ do: "purge_due" }]);
+  assert.deepEqual(probe.managed, [{ do: "purge_due", server: false }]);
   await ok(h, "manage", { action: { do: "empty_trash" } });
   assert.deepEqual(probe.managed.at(-1), { do: "empty_trash" });
 });

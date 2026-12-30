@@ -18,6 +18,7 @@
 use std::io::Write;
 
 use data_encoding::BASE64;
+use rightkit_password_vault::form::kept_out_of_form;
 use rightkit_password_vault::revealable::{has_totp_seed, is_revealable};
 use rightkit_password_vault::{
     generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
@@ -334,6 +335,10 @@ pub struct Core {
     recovery_wrap: Option<String>,
     /// The recovery passkey's wrap (`session_recovery.rs`).
     passkey_wrap: Option<String>,
+    /// What the last sync here learned: the server and this vault hold the same.
+    pub(crate) in_step: bool,
+    /// What was due in the trash has been deleted since the vault was opened.
+    pub(crate) purged: bool,
 }
 
 impl Core {
@@ -350,6 +355,8 @@ impl Core {
             device_id,
             recovery_wrap,
             passkey_wrap: None,
+            in_step: false,
+            purged: false,
         };
         core.stamp_unstamped();
         core
@@ -1064,6 +1071,16 @@ impl Core {
                 draft
                     .secrets
                     .insert(name.clone(), stored.expose().to_string());
+            }
+        }
+        // What the form does not show keeps its value, whatever the draft says of it.
+        let item = self.vault.get(id).map_err(from_vault)?;
+        for (name, secret) in kept_out_of_form(&item) {
+            if secret {
+                let stored = self.vault.reveal(id, &name).map_err(from_vault)?;
+                draft.secrets.insert(name, stored.expose().to_string());
+            } else if let Some(value) = item.fields.get(&name) {
+                draft.fields.insert(name, value.clone());
             }
         }
         Ok(draft)

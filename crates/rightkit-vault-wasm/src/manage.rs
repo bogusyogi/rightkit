@@ -30,8 +30,11 @@ enum Action {
     },
     /// Deletes everything in the trash for good.
     EmptyTrash {},
-    /// Deletes for good what has been in the trash for the retention time.
-    PurgeDue {},
+    /// Deletes for good what has been in the trash for the retention time, once after each unlock. A vault with a server
+    /// waits until it holds what the server holds, so that an item restored on another device is not deleted here.
+    PurgeDue {
+        server: bool,
+    },
     AddFolder {
         name: String,
     },
@@ -144,8 +147,8 @@ impl Core {
         to_json(&form::form_of_item(&item))
     }
 
-    /// One action on the trash or a folder: `{do: "trash"|"restore", id}`, `{do: "empty_trash"|"purge_due"}`,
-    /// `{do: "add_folder", name}` or `{do: "move", id, folder}`. Returns `{items, folder, kept, delta}`.
+    /// One action on the trash or a folder: `{do: "trash"|"restore", id}`, `{do: "empty_trash"}`,
+    /// `{do: "purge_due", server}`, `{do: "add_folder", name}` or `{do: "move", id, folder}`. Returns `{items, folder, kept, delta}`.
     pub fn manage(&mut self, action_json: &str, now_seconds: f64) -> Result<String> {
         self.check_open()?;
         let now = seconds(now_seconds)?;
@@ -173,7 +176,9 @@ impl Core {
                 out.items = self.guard(done)?;
                 out.kept = self.vault().trashed().map_err(from_vault)?.len();
             }
-            Action::PurgeDue {} => {
+            Action::PurgeDue { server } if self.purged || (server && !self.in_step) => {}
+            Action::PurgeDue { .. } => {
+                self.purged = true;
                 let done = self.vault_mut().purge_trash(now);
                 out.items = self.guard(done)?;
             }
@@ -273,9 +278,20 @@ mod tests {
         assert_eq!(rows(&read(&core.trash(DAY * 2.0)?)?), 0);
 
         run(&mut core, &json!({"do": "trash", "id": id}), DAY * 3.0)?;
-        let early = run(&mut core, &json!({"do": "purge_due"}), DAY * 32.0)?;
+        let purge = |server: bool| json!({"do": "purge_due", "server": server});
+        let early = run(&mut core, &purge(false), DAY * 32.0)?;
         assert_eq!(early.get("delta"), Some(&Value::Null));
-        let due = run(&mut core, &json!({"do": "purge_due"}), DAY * 33.0)?;
+        let again = run(&mut core, &purge(false), DAY * 33.0)?;
+        assert_eq!(again.get("items"), Some(&json!([])), "once an unlock");
+        core.purged = false;
+        let behind = run(&mut core, &purge(true), DAY * 33.0)?;
+        assert_eq!(
+            behind.get("items"),
+            Some(&json!([])),
+            "not in step with the server"
+        );
+        core.in_step = true;
+        let due = run(&mut core, &purge(true), DAY * 33.0)?;
         assert_eq!(due.get("items"), Some(&json!([id])));
         assert_eq!(rows(&read(&core.trash(DAY * 33.0)?)?), 0);
         Ok(())
@@ -343,6 +359,30 @@ mod tests {
         run(&mut core, &json!({"do": "trash", "id": id}), DAY)?;
         assert!(core.item_form(&id).is_err());
         assert_eq!(read(&core.browse("{}")?)?.get("trashed"), Some(&json!(1)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_save_from_the_form_keeps_what_the_form_does_not_show() -> Result<()> {
+        let mut core = core()?;
+        let folder = text(&read(&core.collections()?)?, "/0/id");
+        let draft = json!({"collection": folder, "kind": "login", "title": "Example",
+            "fields": {"recovery_used": "1", "app_bindings": "made up"},
+            "secrets": {"password": "made-up", "passkey_record": "made up"}});
+        let saved = read(&core.save(Zeroizing::new(draft.to_string()), 1.0)?)?;
+        let id = text(&saved, "/item/id");
+        let form = core.item_form(&id)?;
+        for name in ["recovery_used", "app_bindings", "passkey_record"] {
+            assert!(!form.contains(name), "{form}");
+        }
+        let edited = json!({"id": id, "collection": folder, "kind": "login", "title": "Example 2",
+            "fields": {"recovery_used": ""}, "secrets": {"password": "made-up-2"}});
+        core.save(Zeroizing::new(edited.to_string()), 2.0)?;
+        let item = read(&core.get(&id)?)?;
+        assert_eq!(text(&item, "/title"), "Example 2");
+        assert_eq!(text(&item, "/fields/recovery_used"), "1");
+        assert_eq!(text(&item, "/fields/app_bindings"), "made up");
+        assert!(item.to_string().contains("passkey_record"));
         Ok(())
     }
 
