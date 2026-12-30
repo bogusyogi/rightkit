@@ -1,4 +1,4 @@
-pub use rightkit_agent_daemon::{DaemonSettingsStore, EngineConfig, LiveTurnHandle};
+use super::*;
 
 /// Bounded engine mailbox capacity for `LiveSession::msg_tx`. A route update
 /// treats `capacity() < SESSION_MSG_CHANNEL_CAPACITY` as queued user work.
@@ -273,8 +273,8 @@ pub struct PendingElicitation {
 }
 
 pub struct PendingElicitationCleanup {
-    pending: Arc<Mutex<HashMap<String, PendingElicitation>>>,
-    key: String,
+    pub(super) pending: Arc<Mutex<HashMap<String, PendingElicitation>>>,
+    pub(super) key: String,
 }
 
 impl PendingElicitationCleanup {
@@ -293,7 +293,7 @@ impl Drop for PendingElicitationCleanup {
 }
 
 /// One prompt counted in [`LiveSession::accepting_prompts`] until this is dropped.
-pub(crate) struct AcceptingPrompt(Arc<std::sync::atomic::AtomicUsize>);
+pub(crate) struct AcceptingPrompt(pub(super) Arc<std::sync::atomic::AtomicUsize>);
 
 impl Drop for AcceptingPrompt {
     fn drop(&mut self) {
@@ -432,15 +432,15 @@ pub struct CompletionEvidence {
 
 // ── ask_user questioner ─────────────────────────────────────────────────────
 
-static QUESTION_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(super) static QUESTION_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Bridges the `ask_user` tool to the operator: emits `UserQuestionAsked` on the
 /// session conduit, then blocks on a oneshot until the answer route resolves it.
-struct DaemonQuestioner {
-    session_id: String,
-    conduit: Arc<Conduit>,
-    store: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>>>,
-    sandbox_grant_prompts: Arc<std::sync::atomic::AtomicBool>,
+pub(super) struct DaemonQuestioner {
+    pub(super) session_id: String,
+    pub(super) conduit: Arc<Conduit>,
+    pub(super) store: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<serde_json::Value>>>>,
+    pub(super) sandbox_grant_prompts: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl rightkit_agent_coding_tools::UserQuestioner for DaemonQuestioner {
@@ -779,8 +779,8 @@ impl axum::extract::FromRef<DaemonState> for rightkit_agent_engine_attention::At
 
 #[derive(Clone)]
 pub struct SharedStorage {
-    writer: Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
-    read_pool: Option<rightkit_agent_engine_storage::StoragePool>,
+    pub(super) writer: Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
+    pub(super) read_pool: Option<rightkit_agent_engine_storage::StoragePool>,
 }
 
 impl SharedStorage {

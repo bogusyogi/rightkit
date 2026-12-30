@@ -1,7 +1,9 @@
+use super::*;
+
 /// Change a session's permission mode at runtime. The engine adopts the new mode
 /// at the start of its next turn. Accepts `plan` / `ask` / `accept-edits` /
 /// `auto-safe` / `bypass`.
-async fn set_permission_mode_handler(
+pub(super) async fn set_permission_mode_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -66,7 +68,7 @@ pub(crate) fn parse_requested_permission_mode(
         .or_else(|| rightkit_agent_policy::PermissionMode::from_user_name(value))
 }
 
-fn set_permission_mode_and_tighten_descendants(
+pub(super) fn set_permission_mode_and_tighten_descendants(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
@@ -117,13 +119,13 @@ fn set_permission_mode_and_tighten_descendants(
     }
 }
 
-fn notify_compaction_revision(live: &std::sync::Arc<LiveSession>) {
+pub(super) fn notify_compaction_revision(live: &std::sync::Arc<LiveSession>) {
     if let Some(notifier) = &live.compaction_revision_notifier {
         notifier();
     }
 }
 
-fn stricter_permission_mode(
+pub(super) fn stricter_permission_mode(
     left: rightkit_agent_policy::PermissionMode,
     right: rightkit_agent_policy::PermissionMode,
 ) -> rightkit_agent_policy::PermissionMode {
@@ -134,7 +136,7 @@ fn stricter_permission_mode(
     }
 }
 
-fn permission_mode_rank(mode: rightkit_agent_policy::PermissionMode) -> u8 {
+pub(super) fn permission_mode_rank(mode: rightkit_agent_policy::PermissionMode) -> u8 {
     match mode {
         rightkit_agent_policy::PermissionMode::Plan => 0,
         rightkit_agent_policy::PermissionMode::Ask => 1,
@@ -189,7 +191,7 @@ pub(crate) async fn add_permission_rule_handler(
     Ok(Json(serde_json::json!({ "rule": row })))
 }
 
-async fn delete_permission_rule_handler(
+pub(super) async fn delete_permission_rule_handler(
     State(state): State<DaemonState>,
     Path((id, index)): Path<(String, usize)>,
     headers: HeaderMap,
@@ -209,14 +211,14 @@ async fn delete_permission_rule_handler(
     }
 }
 
-async fn get_workspace_trust_handler(
+pub(super) async fn get_workspace_trust_handler(
     State(state): State<DaemonState>,
     Query(query): Query<WorkspaceTrustQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     workspace_trust_json(&state, &query.workspace_root)
 }
 
-async fn set_workspace_trust_handler(
+pub(super) async fn set_workspace_trust_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<SetWorkspaceTrust>,
@@ -249,7 +251,7 @@ async fn set_workspace_trust_handler(
     workspace_trust_json(&state, &body.workspace_root)
 }
 
-fn workspace_trust_json(
+pub(super) fn workspace_trust_json(
     state: &DaemonState,
     workspace_root: &str,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -359,7 +361,7 @@ pub(crate) async fn add_persistent_permission_rule_handler(
     Ok(Json(serde_json::json!({ "rule": row })))
 }
 
-async fn delete_persistent_permission_rule_handler(
+pub(super) async fn delete_persistent_permission_rule_handler(
     State(state): State<DaemonState>,
     Path(index): Path<usize>,
     Query(query): Query<PersistentPermissionRuleQuery>,
@@ -444,7 +446,7 @@ async fn delete_persistent_permission_rule_handler(
 
 /// The HTTP status of a refused or failed rule update: the handler's own refusal as it is, a
 /// storage failure (file locked too long, unreadable, unwritable) as 500 with the reason logged.
-fn permission_rule_update_status(
+pub(super) fn permission_rule_update_status(
     error: crate::api_stores::PermissionRuleUpdateError<StatusCode>,
 ) -> StatusCode {
     match error {
@@ -460,7 +462,7 @@ fn permission_rule_update_status(
 /// that index (`shown`). A client that names both `pattern` and `effect` has identified the rule
 /// itself and needs no such check. Otherwise the index is all it gave, and it can only mean what
 /// this process listed: when another process has changed the file since, the delete is refused.
-fn persistent_rule_is_the_one_shown(
+pub(super) fn persistent_rule_is_the_one_shown(
     rule: &PersistentPermissionRule,
     shown: Option<&PersistentPermissionRule>,
     query: &PersistentPermissionRuleQuery,
@@ -473,7 +475,7 @@ fn persistent_rule_is_the_one_shown(
 
 /// Write `next` to disk and only then make it the live store. On a failed write (including the
 /// refusal to replace a rule file that failed to load) the live store is left as it was.
-fn commit_permission_rule_store(
+pub(super) fn commit_permission_rule_store(
     store: &mut PersistentPermissionRuleStore,
     next: PersistentPermissionRuleStore,
     path: &std::path::Path,
@@ -485,7 +487,7 @@ fn commit_permission_rule_store(
 
 /// Whether `rule` is the one the client named in a delete (`pattern` and `effect` query
 /// fields). A field the client left out is not checked.
-fn persistent_rule_is_expected(
+pub(super) fn persistent_rule_is_expected(
     rule: &PersistentPermissionRule,
     query: &PersistentPermissionRuleQuery,
 ) -> bool {
@@ -500,7 +502,7 @@ fn persistent_rule_is_expected(
     pattern_ok && effect_ok
 }
 
-async fn export_permission_rules_handler(
+pub(super) async fn export_permission_rules_handler(
     State(state): State<DaemonState>,
 ) -> Json<PersistentPermissionRuleStore> {
     // Also picks up rules another host process wrote since this one last read the file.
@@ -511,7 +513,7 @@ async fn export_permission_rules_handler(
     Json(lock_recover(&state.permission_rule_store, "state.permission_rule_store").clone())
 }
 
-async fn import_permission_rules_handler(
+pub(super) async fn import_permission_rules_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<PersistentPermissionRuleStore>,
@@ -546,7 +548,7 @@ async fn import_permission_rules_handler(
     })))
 }
 
-async fn list_permission_denials_handler(
+pub(super) async fn list_permission_denials_handler(
     State(state): State<DaemonState>,
     Query(query): Query<PermissionDenialQuery>,
 ) -> Json<serde_json::Value> {

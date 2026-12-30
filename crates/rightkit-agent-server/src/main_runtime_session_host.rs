@@ -5,44 +5,37 @@
 // InlineHost reuses the same in-process `DaemonState`/`LiveSession` runtime
 // without binding HTTP. ServiceHost is the existing daemon transport.
 
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use super::*;
 
 /// R15 (headless-cli.md section 2.5): how long an interrupt may wait for the
 /// turn to settle before the outcome is reported as unknown (exit 3).
-const RUN_INTERRUPT_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-use axum::extract::{Path as AxumPath, Query as AxumQuery, State as AxumState};
-use axum::http::HeaderMap;
-use axum::response::Json as AxumJson;
-use rightkit_agent_engine_core::conduit::{
-    seq_of, ConduitReceive, ConduitReplay, ConduitSubscription,
-};
-use rightkit_agent_engine_protocol::{ProtocolEvent, ToolCall};
+pub(in super::super) const RUN_INTERRUPT_SETTLE_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(10);
 
 /// Error text of `wait_for_quiescence` when a turn is still running after ten seconds.
-const TURN_SETTLE_TIMEOUT_MESSAGE: &str = "engine turn did not settle within ten seconds";
+pub(in super::super) const TURN_SETTLE_TIMEOUT_MESSAGE: &str =
+    "engine turn did not settle within ten seconds";
 
 /// The environment variable that names the run host (`{prefix}_RUN_HOST`), computed at use.
-fn run_host_env() -> String {
+pub(in super::super) fn run_host_env() -> String {
     rightkit_agent_config::env_name("RUN_HOST")
 }
 
 /// Per-presentation-turn cancellation. Completion is published only before
 /// admission or after the engine has settled; dropping a feed is not completion.
-struct RunCancellation {
-    host: OnceLock<(SessionExecutionHost, String)>,
-    requested: tokio_util::sync::CancellationToken,
-    admission_started: std::sync::atomic::AtomicBool,
-    completion: tokio::sync::watch::Sender<Option<Result<(), String>>>,
+pub(in super::super) struct RunCancellation {
+    pub(in super::super) host: OnceLock<(SessionExecutionHost, String)>,
+    pub(in super::super) requested: tokio_util::sync::CancellationToken,
+    pub(in super::super) admission_started: std::sync::atomic::AtomicBool,
+    pub(in super::super) completion: tokio::sync::watch::Sender<Option<Result<(), String>>>,
     /// Live projection events (token/tool-output deltas) observed on this
     /// turn's live conduit stream, drained by the interactive presentation.
     /// The durable journal does not store them (EVT-002).
-    live_projections: Mutex<VecDeque<serde_json::Value>>,
+    pub(in super::super) live_projections: Mutex<VecDeque<serde_json::Value>>,
 }
 
 impl RunCancellation {
-    fn new() -> Arc<Self> {
+    pub(in super::super) fn new() -> Arc<Self> {
         let (completion, _) = tokio::sync::watch::channel(None);
         Arc::new(Self {
             host: OnceLock::new(),
@@ -55,9 +48,9 @@ impl RunCancellation {
 
     /// Bound on undrained live projections; the oldest are dropped first
     /// (a projection may be dropped without changing settled truth).
-    const LIVE_PROJECTION_CAP: usize = 4096;
+    pub(in super::super) const LIVE_PROJECTION_CAP: usize = 4096;
 
-    fn push_live_projection(&self, event: &serde_json::Value) {
+    pub(in super::super) fn push_live_projection(&self, event: &serde_json::Value) {
         if !matches!(
             event.get("$kind").and_then(serde_json::Value::as_str),
             Some("assistantDelta" | "toolOutputDelta" | "toolArgumentsPartial")
@@ -74,7 +67,7 @@ impl RunCancellation {
         queue.push_back(event.clone());
     }
 
-    fn drain_live_projections(&self) -> Vec<serde_json::Value> {
+    pub(in super::super) fn drain_live_projections(&self) -> Vec<serde_json::Value> {
         self.live_projections
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -82,7 +75,7 @@ impl RunCancellation {
             .collect()
     }
 
-    async fn cancel_and_wait(&self) -> Result<(), String> {
+    pub(in super::super) async fn cancel_and_wait(&self) -> Result<(), String> {
         self.requested.cancel();
         let mut completion = self.completion.subscribe();
         tokio::time::timeout(RUN_INTERRUPT_SETTLE_WAIT, async {
@@ -103,7 +96,7 @@ impl RunCancellation {
         })?
     }
 
-    fn settled(&self) {
+    pub(in super::super) fn settled(&self) {
         self.completion.send_replace(Some(Ok(())));
     }
 
@@ -111,17 +104,17 @@ impl RunCancellation {
     /// pre-admission waits (e.g. context readiness) that run before any
     /// engine turn is actually admitted, so a cancel arriving during that
     /// wait resolves promptly instead of only being observable afterward.
-    async fn cancelled(&self) {
+    pub(in super::super) async fn cancelled(&self) {
         self.requested.cancelled().await
     }
 
-    fn require_settled(&self) -> Result<(), String> {
+    pub(in super::super) fn require_settled(&self) -> Result<(), String> {
         self.completion.borrow().clone().unwrap_or_else(|| {
             Err("Previous engine turn has not settled; new turn was not started.".to_string())
         })
     }
 
-    fn finish(&self) {
+    pub(in super::super) fn finish(&self) {
         if self.completion.borrow().is_none() {
             let result = if self
                 .admission_started
@@ -136,7 +129,7 @@ impl RunCancellation {
     }
 }
 
-struct RunCompletionGuard(Arc<RunCancellation>);
+pub(in super::super) struct RunCompletionGuard(pub(in super::super) Arc<RunCancellation>);
 
 impl Drop for RunCompletionGuard {
     fn drop(&mut self) {
@@ -145,7 +138,7 @@ impl Drop for RunCompletionGuard {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunHostMode {
+pub(in super::super) enum RunHostMode {
     Inline,
     Service,
 }
@@ -168,7 +161,7 @@ pub(crate) fn classify_cli_host_route(command: &Command) -> CliHostRoute {
 /// Classify a command without reading process state. Production dispatch
 /// supplies explicit ServiceHost selection; tests cover both choices without
 /// mutating a shared environment variable.
-fn classify_cli_host_route_with_service_selection(
+pub(in super::super) fn classify_cli_host_route_with_service_selection(
     command: &Command,
     service_selected: bool,
 ) -> CliHostRoute {
@@ -262,13 +255,13 @@ fn classify_cli_host_route_with_service_selection(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostCapabilityRequirement {
+pub(in super::super) enum HostCapabilityRequirement {
     OrdinaryLocal,
     ExplicitService,
 }
 
 impl HostCapabilityRequirement {
-    const fn host_mode(self) -> RunHostMode {
+    pub(in super::super) const fn host_mode(self) -> RunHostMode {
         match self {
             Self::OrdinaryLocal => RunHostMode::Inline,
             Self::ExplicitService => RunHostMode::Service,
@@ -276,7 +269,7 @@ impl HostCapabilityRequirement {
     }
 }
 
-fn parse_run_host_mode(raw: Option<&str>) -> Result<RunHostMode, String> {
+pub(in super::super) fn parse_run_host_mode(raw: Option<&str>) -> Result<RunHostMode, String> {
     match raw.map(str::trim).filter(|value| !value.is_empty()) {
         None | Some("inline") | Some("local") => {
             Ok(HostCapabilityRequirement::OrdinaryLocal.host_mode())
@@ -312,17 +305,20 @@ pub(crate) fn service_host_explicitly_selected() -> bool {
 }
 
 /// The host route this process decided, `None` until the first question.
-static HOST_ROUTE: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+pub(in super::super) static HOST_ROUTE: std::sync::Mutex<Option<bool>> =
+    std::sync::Mutex::new(None);
 
 /// The value composed once (per context mode) by [`InlineHost::build`] and
 /// cached by [`inline_host_initializer`]'s single-flight initializer.
-type InlineHostState = (api::DaemonState, ());
+pub(in super::super) type InlineHostState = (api::DaemonState, ());
 
 /// Compose the memory backend for a fresh inline `DaemonState` through the
 /// Membrane CLI adapter. Pulse absent resolves to the adapter's `Unavailable`
 /// backend: context off with `rightkit_memory_client::membrane::OFF_REASON`, memory save
 /// an explicit tool error. Every adapter call carries its own timeout.
-fn apply_membrane_cli_composition(mut state: api::DaemonState) -> api::DaemonState {
+pub(in super::super) fn apply_membrane_cli_composition(
+    mut state: api::DaemonState,
+) -> api::DaemonState {
     state = state.with_membrane(crate::native_transcript_exporter::membrane_backend());
     // Same transcript exporter wiring as ServiceHost; inert when Pulse is absent.
     state = state.with_transcript_exporter(Some(Arc::new(
@@ -359,7 +355,7 @@ fn apply_membrane_cli_composition(mut state: api::DaemonState) -> api::DaemonSta
 /// `OnceLock<Result<...>>` this used to be: a failed attempt is never
 /// cached, concurrent callers share one in-flight attempt, and a success
 /// is kept for the life of the process.
-fn inline_host_initializer(
+pub(in super::super) fn inline_host_initializer(
 ) -> &'static crate::inline_host_init::InlineHostInitializer<InlineHostState> {
     static INIT: OnceLock<crate::inline_host_init::InlineHostInitializer<InlineHostState>> =
         OnceLock::new();
@@ -370,9 +366,11 @@ fn inline_host_initializer(
 /// (headless R8). Set once before the InlineHost is built; never persisted.
 /// The `--request-id` of this call (headless R14), used as the first
 /// message's idempotency nonce. Set once before the run starts.
-static RUN_REQUEST_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub(in super::super) static RUN_REQUEST_ID: std::sync::OnceLock<String> =
+    std::sync::OnceLock::new();
 
-static RUN_TRUSTED_WORKSPACE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub(in super::super) static RUN_TRUSTED_WORKSPACE: std::sync::OnceLock<String> =
+    std::sync::OnceLock::new();
 
 /// Keep an already-built InlineHost's in-memory trust view in step with the
 /// canonical persisted store after an explicit TUI/CLI trust decision.
@@ -399,12 +397,12 @@ pub(crate) fn sync_inline_workspace_trust(workspace_root: &str) {
 }
 
 #[derive(Clone)]
-struct InlineHost {
-    state: api::DaemonState,
+pub(in super::super) struct InlineHost {
+    pub(in super::super) state: api::DaemonState,
 }
 
 impl InlineHost {
-    fn build() -> Result<InlineHostState, String> {
+    pub(in super::super) fn build() -> Result<InlineHostState, String> {
         // InlineHost owns a session-lifetime Membrane holder while retaining
         // local execution. ServiceHost has an independent holder path.
         let config = load_current_merged_config();
@@ -501,7 +499,7 @@ impl InlineHost {
     /// initializer (see `inline_host_init.rs`). A cached success
     /// is never rebuilt; a cached
     /// failure is never returned twice -- the next call always retries.
-    async fn shared() -> Result<Self, String> {
+    pub(in super::super) async fn shared() -> Result<Self, String> {
         let (state, ()) = inline_host_initializer().ensure(Self::build).await?;
         Ok(Self { state })
     }
@@ -513,7 +511,7 @@ impl InlineHost {
     /// path instead of stalling the first submitted message. `shared()`
     /// still performs its own -- cheap once the cache is warm -- lease
     /// acquisition per call; this only ensures the expensive part is done.
-    async fn warm() -> Result<Option<String>, String> {
+    pub(in super::super) async fn warm() -> Result<Option<String>, String> {
         inline_host_initializer()
             .ensure(Self::build)
             .await
@@ -523,7 +521,7 @@ impl InlineHost {
     /// Read the canonical session projection from InlineHost's existing
     /// composition and durable store. This is a local read-only view; it does
     /// not discover/bind ServiceHost or create another persistence authority.
-    async fn list_sessions_for_workspace(
+    pub(in super::super) async fn list_sessions_for_workspace(
         workspace_root: &str,
     ) -> Result<Vec<serde_json::Value>, String> {
         // Never builds: this feeds navigation from the terminal loop, which
@@ -551,7 +549,9 @@ impl InlineHost {
 
     /// Sessions whose message text matches `query`, from the same full-text search `/sessions/search` runs, called
     /// in-process. `(session id, title, snippet)`, best match first. Never builds.
-    async fn search_sessions_content(query: &str) -> Vec<(String, String, String)> {
+    pub(in super::super) async fn search_sessions_content(
+        query: &str,
+    ) -> Vec<(String, String, String)> {
         let Some((state, _)) = inline_host_initializer().peek() else {
             return Vec::new();
         };
@@ -579,7 +579,7 @@ impl InlineHost {
 
     /// Every durable session row (all workspaces) from the already-built
     /// inline composition -- the project/chat browser's feed. Never builds.
-    async fn list_all_sessions() -> Result<Vec<serde_json::Value>, String> {
+    pub(in super::super) async fn list_all_sessions() -> Result<Vec<serde_json::Value>, String> {
         let (state, _) = inline_host_initializer()
             .peek()
             .ok_or_else(|| "inline host state is not built yet".to_string())?;
@@ -592,7 +592,7 @@ impl InlineHost {
         Ok(rows)
     }
 
-    async fn ensure_session(
+    pub(in super::super) async fn ensure_session(
         &self,
         args: &RunArgs,
         session_id: &str,
@@ -644,7 +644,7 @@ impl InlineHost {
 
     /// Submit with an idempotency nonce: the same nonce replays the first
     /// admission and never starts a second turn.
-    async fn submit_message_with_nonce(
+    pub(in super::super) async fn submit_message_with_nonce(
         &self,
         session_id: &str,
         prompt: &str,
@@ -684,7 +684,7 @@ impl InlineHost {
         }
     }
 
-    async fn open_event_stream(
+    pub(in super::super) async fn open_event_stream(
         &self,
         session_id: &str,
         after: i64,
@@ -724,7 +724,7 @@ impl InlineHost {
         })
     }
 
-    async fn events_after(
+    pub(in super::super) async fn events_after(
         &self,
         session_id: &str,
         after: i64,
@@ -764,7 +764,7 @@ impl InlineHost {
     /// storage-fault continuity error, and the missing-session distinction.
     /// This never substitutes `events_after` and never materializes the
     /// full log; an exhausted page returns an empty JSON array.
-    async fn fetch_history(
+    pub(in super::super) async fn fetch_history(
         &self,
         session_id: &str,
         before_seq: i64,
@@ -806,7 +806,7 @@ impl InlineHost {
     /// normalization, daemon executors (`execute_daemon_command`), shared
     /// `CommandRegistry`, then plugin commands. Returns the canonical
     /// `CommandResult` JSON; there is no second command executor.
-    async fn execute_command(
+    pub(in super::super) async fn execute_command(
         &self,
         input: &str,
         session_id: Option<&str>,
@@ -828,13 +828,14 @@ impl InlineHost {
 /// executor: schemas come from the live session's catalog and calls are sent
 /// through that session's normal governed external-call seam.
 pub(crate) struct InlineMcpProjection {
-    state: api::DaemonState,
-    session_id: String,
-    vendor_grants: Mutex<Vec<(String, serde_json::Value, String, std::time::Instant)>>,
+    pub(in super::super) state: api::DaemonState,
+    pub(in super::super) session_id: String,
+    pub(in super::super) vendor_grants:
+        Mutex<Vec<(String, serde_json::Value, String, std::time::Instant)>>,
 }
 
 impl InlineMcpProjection {
-    async fn for_vendor(
+    pub(in super::super) async fn for_vendor(
         workspace: &std::path::Path,
         session_id: &str,
         mode: rightkit_agent_policy::PermissionMode,
@@ -888,7 +889,7 @@ impl InlineMcpProjection {
         Self::build_with_state_impl(host.state, workspace, allow_mutate).await
     }
 
-    async fn build_with_state_impl(
+    pub(in super::super) async fn build_with_state_impl(
         state: api::DaemonState,
         workspace: &std::path::Path,
         allow_mutate: bool,
@@ -897,7 +898,7 @@ impl InlineMcpProjection {
         Self::build_with_state_and_mode(state, workspace, allow_mutate, permission_mode).await
     }
 
-    async fn build_with_state_and_mode(
+    pub(in super::super) async fn build_with_state_and_mode(
         state: api::DaemonState,
         workspace: &std::path::Path,
         allow_mutate: bool,
@@ -1057,7 +1058,7 @@ impl InlineMcpProjection {
         }))
     }
 
-    async fn dispatch_call(
+    pub(in super::super) async fn dispatch_call(
         &self,
         call_id: String,
         name: &str,
@@ -1140,7 +1141,7 @@ pub(crate) fn governed_child_process_launcher_settled(
     governed_launcher(adapter)
 }
 
-fn governed_launcher(
+pub(in super::super) fn governed_launcher(
     adapter: impl rightkit_sandbox::execution::ProcessLaunchAdapter + 'static,
 ) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
     let governor =
@@ -1158,16 +1159,16 @@ fn governed_launcher(
 }
 
 #[derive(Clone)]
-struct ServiceHost {
-    client: Arc<DaemonSessionClient>,
-    context_degraded_reason: Option<String>,
+pub(in super::super) struct ServiceHost {
+    pub(in super::super) client: Arc<DaemonSessionClient>,
+    pub(in super::super) context_degraded_reason: Option<String>,
     /// R26: who hosted Membrane's resident when this host connected. A snapshot;
     /// [`SessionExecutionHost::refresh_context_host`] reads it again.
-    context_host: Option<String>,
+    pub(in super::super) context_host: Option<String>,
 }
 
 impl ServiceHost {
-    async fn connect() -> Result<Self, String> {
+    pub(in super::super) async fn connect() -> Result<Self, String> {
         let (base_url, token) = crate::cli_presence::resolve_daemon_or_autostart()
             .await
             .ok_or_else(|| {
@@ -1179,7 +1180,7 @@ impl ServiceHost {
         Ok(Self::with_daemon(base_url, token).await)
     }
 
-    async fn with_daemon(base_url: String, token: String) -> Self {
+    pub(in super::super) async fn with_daemon(base_url: String, token: String) -> Self {
         let client = Arc::new(DaemonSessionClient::new(base_url, token));
         let (context_degraded_reason, context_host) = client
             .context_reason_and_host()
@@ -1197,7 +1198,7 @@ impl ServiceHost {
 /// writes the database only while it holds the daemon's single-instance lock,
 /// so a CLI call and a daemon never write at once. The lock is taken once and
 /// held for the rest of the process. `Err` names why nothing may run.
-fn hold_inline_writer_lock() -> Result<(), String> {
+pub(in super::super) fn hold_inline_writer_lock() -> Result<(), String> {
     match try_hold_inline_writer_lock()? {
         None => Ok(()),
         Some(held_elsewhere) => Err(held_elsewhere),
@@ -1206,7 +1207,7 @@ fn hold_inline_writer_lock() -> Result<(), String> {
 
 /// [`hold_inline_writer_lock`] that tells contention apart: `Ok(None)` means
 /// the lock is held here, `Ok(Some(message))` means another process holds it.
-fn try_hold_inline_writer_lock() -> Result<Option<String>, String> {
+pub(in super::super) fn try_hold_inline_writer_lock() -> Result<Option<String>, String> {
     static HELD: std::sync::Mutex<Option<crate::daemon::ownership::OwnershipLock>> =
         std::sync::Mutex::new(None);
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1247,7 +1248,8 @@ fn try_hold_inline_writer_lock() -> Result<Option<String>, String> {
 /// Take the account lock shared (`Ok(None)`), or, while a process holds it for itself (a daemon
 /// starting or stopping, or a run of a build from before issue 510), poll until it is released or
 /// a daemon answers (`Ok(Some(..))`). After the bounded wait the lock error stands.
-async fn wait_for_inline_writer_lock_or_daemon() -> Result<Option<(String, String)>, String> {
+pub(in super::super) async fn wait_for_inline_writer_lock_or_daemon(
+) -> Result<Option<(String, String)>, String> {
     // Issue 510: in-process runs no longer take turns, so this wait only covers a daemon that
     // is starting or draining, and a run of an older build that still holds the lock for
     // itself. The wait stays bounded so a holder that never exits cannot hang a caller for
@@ -1282,7 +1284,7 @@ async fn wait_for_inline_writer_lock_or_daemon() -> Result<Option<(String, Strin
 }
 
 #[derive(Clone)]
-enum SessionExecutionHost {
+pub(in super::super) enum SessionExecutionHost {
     Inline(Box<InlineHost>),
     Service(ServiceHost),
 }
@@ -1291,7 +1293,7 @@ impl SessionExecutionHost {
     /// The inline host if its composed state is already built -- never builds
     /// one. A read-only presentation poll has nothing to read before the
     /// state exists, and must not wait on (or retry) a slow context build.
-    fn select_if_ready() -> Option<Self> {
+    pub(in super::super) fn select_if_ready() -> Option<Self> {
         let raw = std::env::var(run_host_env()).ok();
         parse_run_host_mode(raw.as_deref()).ok()?;
         if service_host_explicitly_selected() {
@@ -1305,14 +1307,14 @@ impl SessionExecutionHost {
     /// The host a session operation of the open TUI (rewind, undo, redo) goes
     /// through: the daemon when the TUI submits to one, else the in-process
     /// host once it is built.
-    async fn for_session_ops() -> Result<Self, String> {
+    pub(in super::super) async fn for_session_ops() -> Result<Self, String> {
         if service_host_explicitly_selected() {
             return Ok(Self::Service(ServiceHost::connect().await?));
         }
         Self::select_if_ready().ok_or_else(|| "the session has not started yet".to_string())
     }
 
-    async fn session_snapshot(
+    pub(in super::super) async fn session_snapshot(
         &self,
         session_id: &str,
     ) -> Result<Option<serde_json::Value>, String> {
@@ -1333,7 +1335,10 @@ impl SessionExecutionHost {
             .find(|row| row["id"].as_str() == Some(session_id)))
     }
 
-    async fn get_session_agents(&self, session_id: &str) -> Result<Vec<serde_json::Value>, String> {
+    pub(in super::super) async fn get_session_agents(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<serde_json::Value>, String> {
         match self {
             Self::Inline(host) => {
                 let AxumJson(rows) = crate::api_sessions::orchestration::get_session_agents(
@@ -1350,7 +1355,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn update_route(
+    pub(in super::super) async fn update_route(
         &self,
         session_id: &str,
         model: &str,
@@ -1366,7 +1371,7 @@ impl SessionExecutionHost {
 
     /// The route PATCH alone: applies to a live session, or to the stored row
     /// so the next resume uses it.
-    async fn patch_route(
+    pub(in super::super) async fn patch_route(
         &self,
         session_id: &str,
         model: &str,
@@ -1397,7 +1402,7 @@ impl SessionExecutionHost {
     /// Goal control (`/goal`) over the same handlers the daemon routes use.
     /// `op`: `get|set|edit|pause|resume|clear`. `text` is the goal text for
     /// `set`/`edit`. Returns the route's JSON body.
-    async fn goal_op(
+    pub(in super::super) async fn goal_op(
         &self,
         session_id: &str,
         op: &str,
@@ -1451,7 +1456,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn session_action(
+    pub(in super::super) async fn session_action(
         &self,
         action: &str,
         session_id: &str,
@@ -1545,7 +1550,10 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn insights(&self, workspace_root: Option<&str>) -> Result<serde_json::Value, String> {
+    pub(in super::super) async fn insights(
+        &self,
+        workspace_root: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
         let body = serde_json::json!({
             "sessionIds": [],
             "workspaceRoot": workspace_root,
@@ -1570,14 +1578,14 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn hooks_status(&self) -> Result<serde_json::Value, String> {
+    pub(in super::super) async fn hooks_status(&self) -> Result<serde_json::Value, String> {
         match self {
             Self::Inline(_) => crate::hooks::current_hook_status_value(),
             Self::Service(host) => host.client.hooks_status().await,
         }
     }
 
-    async fn worktree_action(
+    pub(in super::super) async fn worktree_action(
         &self,
         action: &str,
         workspace_root: &str,
@@ -1652,7 +1660,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn resolve_approval(
+    pub(in super::super) async fn resolve_approval(
         &self,
         session_id: &str,
         tool_call_id: &str,
@@ -1667,7 +1675,7 @@ impl SessionExecutionHost {
         .await
     }
 
-    async fn resolve_approval_decision(
+    pub(in super::super) async fn resolve_approval_decision(
         &self,
         session_id: &str,
         tool_call_id: &str,
@@ -1678,7 +1686,7 @@ impl SessionExecutionHost {
         })).await
     }
 
-    async fn resolve_approval_body(
+    pub(in super::super) async fn resolve_approval_body(
         &self,
         session_id: &str,
         response: serde_json::Value,
@@ -1706,7 +1714,10 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn permission_rules(&self, session_id: &str) -> Result<Vec<(String, String)>, String> {
+    pub(in super::super) async fn permission_rules(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<(String, String)>, String> {
         match self {
             Self::Inline(host) => {
                 let session = crate::api_permissions::list_permission_rules_handler(
@@ -1732,7 +1743,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn install_permission_rule(
+    pub(in super::super) async fn install_permission_rule(
         &self,
         session_id: &str,
         pattern: &str,
@@ -1772,7 +1783,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn resolve_credential_request(
+    pub(in super::super) async fn resolve_credential_request(
         &self,
         session_id: &str,
         tool_call_id: &str,
@@ -1802,7 +1813,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn resolve_mcp_elicitation(
+    pub(in super::super) async fn resolve_mcp_elicitation(
         &self,
         session_id: &str,
         request_id: &str,
@@ -1828,7 +1839,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn answer_question(
+    pub(in super::super) async fn answer_question(
         &self,
         session_id: &str,
         question_id: &str,
@@ -1859,7 +1870,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn resolve_plan(
+    pub(in super::super) async fn resolve_plan(
         &self,
         session_id: &str,
         plan_id: &str,
@@ -1870,7 +1881,7 @@ impl SessionExecutionHost {
     }
 
     /// Answer a plan card; `clear_context` with `approved` is "approve and clear context".
-    async fn resolve_plan_with_context(
+    pub(in super::super) async fn resolve_plan_with_context(
         &self,
         session_id: &str,
         plan_id: &str,
@@ -1903,7 +1914,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn steer(&self, session_id: &str, text: &str) -> Result<(), String> {
+    pub(in super::super) async fn steer(&self, session_id: &str, text: &str) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::messages::steer_session(
                 AxumState(host.state.clone()),
@@ -1920,7 +1931,11 @@ impl SessionExecutionHost {
 
     /// One read-only side question on the live session, answered on its request prefix with
     /// nothing written back (`/side`, `/btw`). Both hosts reach the same engine operation.
-    async fn side_question(&self, session_id: &str, question: &str) -> Result<String, String> {
+    pub(in super::super) async fn side_question(
+        &self,
+        session_id: &str,
+        question: &str,
+    ) -> Result<String, String> {
         match self {
             Self::Inline(host) => {
                 crate::api_side_question::answer(&host.state, session_id, question.to_string())
@@ -1931,7 +1946,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn interrupt(&self, session_id: &str) -> Result<(), String> {
+    pub(in super::super) async fn interrupt(&self, session_id: &str) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::lifecycle::interrupt_session(
                 AxumState(host.state.clone()),
@@ -1948,7 +1963,7 @@ impl SessionExecutionHost {
     /// Prior user prompts of the session, oldest first (rewind picker rows).
     /// InlineHost reads its in-process session; ServiceHost uses the daemon's
     /// `rewind/points` route. Both reach the same engine operation.
-    async fn rewind_points(
+    pub(in super::super) async fn rewind_points(
         &self,
         session_id: &str,
     ) -> Result<Vec<crate::api_sessions::rewind::RewindPoint>, String> {
@@ -1960,7 +1975,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn rewind_to(
+    pub(in super::super) async fn rewind_to(
         &self,
         session_id: &str,
         point: &crate::api_sessions::rewind::RewindPoint,
@@ -1976,7 +1991,7 @@ impl SessionExecutionHost {
     }
 
     /// Re-apply the most recent undo. A refusal is its message.
-    async fn redo_last_undo(
+    pub(in super::super) async fn redo_last_undo(
         &self,
         session_id: &str,
     ) -> Result<crate::api_sessions::rewind::RewindReport, String> {
@@ -1990,7 +2005,10 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn wait_for_quiescence(&self, session_id: &str) -> Result<(), String> {
+    pub(in super::super) async fn wait_for_quiescence(
+        &self,
+        session_id: &str,
+    ) -> Result<(), String> {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 let active = match self {
@@ -2014,7 +2032,7 @@ impl SessionExecutionHost {
 
     /// The TUI's host: the daemon when one holds the lock, else in-process
     /// under the single-writer lock (cli-and-tui R42, storage 27).
-    async fn select() -> Result<Self, String> {
+    pub(in super::super) async fn select() -> Result<Self, String> {
         let raw = std::env::var(run_host_env()).ok();
         parse_run_host_mode(raw.as_deref())?;
         if service_host_explicitly_selected() {
@@ -2028,7 +2046,7 @@ impl SessionExecutionHost {
     /// daemon when one answers, otherwise in-process under the daemon's
     /// single-instance lock. No environment switch picks the route, and a
     /// headless call never starts a daemon.
-    async fn select_for_call() -> Result<Self, String> {
+    pub(in super::super) async fn select_for_call() -> Result<Self, String> {
         if let Some((base_url, token)) = resolve_daemon() {
             return Ok(Self::Service(
                 ServiceHost::with_daemon(base_url, token).await,
@@ -2046,7 +2064,7 @@ impl SessionExecutionHost {
     /// the context state. `None` when this host's `membrane_resident_host` option is off: those
     /// surfaces then say nothing, as before. Under a daemon this is what the daemon reported at
     /// connect; inline it is what this process can see now.
-    fn context_host(&self) -> Option<String> {
+    pub(in super::super) fn context_host(&self) -> Option<String> {
         if !crate::host_options::membrane_resident_host() {
             return None;
         }
@@ -2058,7 +2076,7 @@ impl SessionExecutionHost {
 
     /// As [`Self::context_host`], read again: a daemon starts hosting at the first Membrane use,
     /// which is after a run connected.
-    async fn refresh_context_host(&self) -> Option<String> {
+    pub(in super::super) async fn refresh_context_host(&self) -> Option<String> {
         if !crate::host_options::membrane_resident_host() {
             return None;
         }
@@ -2073,21 +2091,21 @@ impl SessionExecutionHost {
     }
 
     /// Why Membrane context is off for this host, when turns run degraded.
-    fn context_degraded_reason(&self) -> Option<String> {
+    pub(in super::super) fn context_degraded_reason(&self) -> Option<String> {
         match self {
             Self::Inline(host) => host.state.context_degraded_reason().map(str::to_string),
             Self::Service(host) => host.context_degraded_reason.clone(),
         }
     }
 
-    fn label(&self) -> &'static str {
+    pub(in super::super) fn label(&self) -> &'static str {
         match self {
             Self::Inline(_) => "inline",
             Self::Service(_) => "service",
         }
     }
 
-    async fn ensure_session(
+    pub(in super::super) async fn ensure_session(
         &self,
         args: &RunArgs,
         session_id: &str,
@@ -2157,7 +2175,7 @@ impl SessionExecutionHost {
     /// Push the live permission mode onto an existing session. Inline goes
     /// through the same in-process path as the `permission-mode` route
     /// (including descendant tightening); Service posts to that route.
-    async fn apply_permission_mode(
+    pub(in super::super) async fn apply_permission_mode(
         &self,
         session_id: &str,
         mode: rightkit_agent_policy::PermissionMode,
@@ -2181,7 +2199,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn submit_message(
+    pub(in super::super) async fn submit_message(
         &self,
         session_id: &str,
         prompt: &str,
@@ -2191,7 +2209,7 @@ impl SessionExecutionHost {
             .await
     }
 
-    async fn submit_message_with_attachments(
+    pub(in super::super) async fn submit_message_with_attachments(
         &self,
         session_id: &str,
         prompt: &str,
@@ -2210,7 +2228,7 @@ impl SessionExecutionHost {
         .await
     }
 
-    async fn submit_message_with_nonce(
+    pub(in super::super) async fn submit_message_with_nonce(
         &self,
         session_id: &str,
         prompt: &str,
@@ -2246,7 +2264,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn open_event_stream(
+    pub(in super::super) async fn open_event_stream(
         &self,
         session_id: &str,
         after: i64,
@@ -2265,7 +2283,7 @@ impl SessionExecutionHost {
         }
     }
 
-    async fn events_after(
+    pub(in super::super) async fn events_after(
         &self,
         session_id: &str,
         after: i64,
@@ -2282,7 +2300,7 @@ impl SessionExecutionHost {
     /// `?before&limit` history endpoint through the existing client
     /// transport. Paging never requires an active turn and never triggers
     /// daemon discovery on the InlineHost path.
-    async fn fetch_history(
+    pub(in super::super) async fn fetch_history(
         &self,
         session_id: &str,
         before_seq: i64,
@@ -2303,7 +2321,7 @@ impl SessionExecutionHost {
     /// state; ServiceHost keeps the existing `/commands/execute` client
     /// transport. Both return the canonical `CommandResult` JSON
     /// (`success`, `output`, `action`).
-    async fn execute_command(
+    pub(in super::super) async fn execute_command(
         &self,
         input: &str,
         session_id: Option<&str>,
@@ -2313,7 +2331,7 @@ impl SessionExecutionHost {
 
     /// [`Self::execute_command`] with the caller's workspace, which a plugin
     /// command uses when the session is not stored yet.
-    async fn execute_command_in(
+    pub(in super::super) async fn execute_command_in(
         &self,
         input: &str,
         session_id: Option<&str>,
@@ -2333,13 +2351,15 @@ impl SessionExecutionHost {
     }
 }
 
-enum SessionEventStream {
+pub(in super::super) enum SessionEventStream {
     Inline(InlineEventStream),
     Service(DaemonEventStream),
 }
 
 impl SessionEventStream {
-    async fn next_event(&mut self) -> Result<Option<serde_json::Value>, String> {
+    pub(in super::super) async fn next_event(
+        &mut self,
+    ) -> Result<Option<serde_json::Value>, String> {
         match self {
             Self::Inline(stream) => stream.next_event().await,
             Self::Service(stream) => stream.next_event().await,
@@ -2347,15 +2367,17 @@ impl SessionEventStream {
     }
 }
 
-struct InlineEventStream {
-    live: Arc<api::LiveSession>,
-    subscription: ConduitSubscription,
-    pending: VecDeque<ProtocolEvent>,
-    last_delivered_seq: i64,
+pub(in super::super) struct InlineEventStream {
+    pub(in super::super) live: Arc<api::LiveSession>,
+    pub(in super::super) subscription: ConduitSubscription,
+    pub(in super::super) pending: VecDeque<ProtocolEvent>,
+    pub(in super::super) last_delivered_seq: i64,
 }
 
 impl InlineEventStream {
-    async fn next_event(&mut self) -> Result<Option<serde_json::Value>, String> {
+    pub(in super::super) async fn next_event(
+        &mut self,
+    ) -> Result<Option<serde_json::Value>, String> {
         loop {
             if let Some(event) = self.pending.pop_front() {
                 if !matches!(event, ProtocolEvent::StreamResyncRequired { .. }) {
@@ -2417,7 +2439,7 @@ impl InlineEventStream {
     }
 }
 
-fn inline_resync_event(
+pub(in super::super) fn inline_resync_event(
     session_id: &str,
     after_seq: i64,
     oldest_available_seq: i64,

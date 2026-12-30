@@ -1,7 +1,9 @@
+use super::*;
+
 #[path = "openapi_components/core.rs"]
-mod specs_openapi_core;
+pub(super) mod specs_openapi_core;
 #[path = "openapi_components/workflow.rs"]
-mod specs_openapi_workflow;
+pub(super) mod specs_openapi_workflow;
 
 pub(crate) fn specs_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();

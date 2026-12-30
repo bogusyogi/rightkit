@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum SkillCommand {
     /// List installed skills from the running daemon, or with `--workspace` this workspace's

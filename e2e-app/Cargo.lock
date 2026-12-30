@@ -5893,6 +5893,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-driver-host"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-engine-protocol",
+ "rightkit-child-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-agent-engine-protocol"
 version = "0.5.1"
 dependencies = [
@@ -5903,6 +5913,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rightkit-agent-llm-providers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-http",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5918,7 +5937,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -5932,8 +5951,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agents"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
+ "rightkit-agent-driver-host",
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",
  "serde",
@@ -5992,18 +6012,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "half",
  "hound",
  "libloading",
- "libm",
  "ndarray",
  "objc2",
  "objc2-core-ml",
  "objc2-foundation",
  "realfft",
  "rightkit-ffmpeg",
+ "rightkit-kws",
  "rightkit-onnx",
  "rightkit-transcript",
  "rightkit-vad",
@@ -6039,10 +6059,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
+ "rightkit-automation-core",
  "rightkit-wait",
  "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-automation-core"
+version = "0.1.0"
+dependencies = [
  "url",
  "windows 0.62.2",
 ]
@@ -6183,18 +6211,32 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.15"
+version = "0.9.16"
 dependencies = [
- "core-foundation 0.10.1",
- "getrandom 0.4.3",
  "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon-lan",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
  "rightkit-sys",
  "rightkit-wait",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-daemon-lan"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.1",
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-roots",
+ "rightkit-sidecar",
  "security-framework",
  "serde",
  "serde_json",
@@ -6235,7 +6277,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "calamine",
  "lopdf 0.47.0",
@@ -6366,16 +6408,36 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.8"
+version = "0.6.9"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-fs",
- "rightkit-sidecar",
+ "rightkit-job-supervisor",
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "rightkit-job-supervisor"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-kws"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rightkit-onnx",
+ "serde_json",
 ]
 
 [[package]]
@@ -6395,8 +6457,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
+ "rightkit-agent-llm-providers",
  "rightkit-http",
  "serde",
  "serde_json",
@@ -6419,7 +6482,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.2"
+version = "0.11.3"
+dependencies = [
+ "rightkit-mcp-core",
+]
+
+[[package]]
+name = "rightkit-mcp-core"
+version = "0.12.0"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -6538,7 +6608,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -6554,13 +6624,25 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
+ "lopdf 0.47.0",
+ "pdf-extract",
+ "rightkit-pdf-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rightkit-pdf-core"
+version = "0.1.0"
+dependencies = [
  "fontdb 0.24.0",
  "getrandom 0.4.3",
  "lopdf 0.47.0",
- "pdf-extract",
  "rightkit-fs",
  "serde",
  "serde_json",
@@ -6746,14 +6828,25 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
+ "rightkit-sync-core",
  "ring",
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sync-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -6781,8 +6874,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-tauri-daemon-bridge"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-license",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "block2",
  "libc",
@@ -6805,6 +6912,7 @@ dependencies = [
  "rightkit-notifications",
  "rightkit-presence",
  "rightkit-signal",
+ "rightkit-tauri-daemon-bridge",
  "serde",
  "serde_json",
  "sha2 0.11.1",

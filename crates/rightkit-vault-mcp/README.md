@@ -37,6 +37,19 @@ The engine hosts all state: keys, grants, the principal pairing, the approval qu
 
 There is no method that returns a credential, no grants method and no receipt-writing method: the engine decides, uses and records. An agent never sends a `plan` or a host. The engine re-checks everything it is told. In particular `vault.agent.call` runs `policy::authorize` for the connection's bound principal, on the engine's own grants and clock, for the host, method and canonical path the engine itself planned; it spends one use of the grant before sending and writes the receipt; it files the pending request itself when no grant allows the call, and de-duplicates it by plan hash; it limits each principal's request rate and pending queue; and it runs a call at most once per `idempotency_key`. An unknown alias and an alias outside the principal's pairing both answer `denied`.
 
+## Which principal a session is
+
+`--principal` names the pairing; the capability token proves it. Pairing returns the token once. Start the server with it in
+`RIGHTKIT_VAULT_MCP_TOKEN` (`TOKEN_ENV`), or use `SessionDeclaration::with_token` with `AgentClient`. The server removes the
+variable from its own environment at once, sends the token at `hello`, and refuses one on the command line. The engine
+requires the paired program, the OS user and the token.
+
+A harness needs `rightkit-vault-mcp` 0.4.0 or later and a pairing made by `rightkit-vault-agent` 0.3.0 or later. Without a
+token a call answers `token_required`; a pairing made earlier answers `re_pair_required` until the owner pairs it again.
+
+Limits: the token keeps one agent from declaring itself another. It does not protect against code that can read the
+harness's own memory, environment or configuration, so keep it where only that harness reads it.
+
 ## Link to the engine
 
 `DaemonEngine` connects through `rightkit-daemon` with `Client::connect_expecting`: the OS names the process on the listening end and its executable must be the one `EngineOptions` expects, before the first byte is written. It sends only `AGENT_METHODS`, keeps no engine message (a failure is one of a fixed set), ties the engine session to one connection (a reconnect is a new generation and says hello again), and ignores the environment for the suite root unless a QA build opts in.

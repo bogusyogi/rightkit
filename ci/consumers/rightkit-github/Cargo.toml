@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-github = { version = "=0.4.0" }
+rightkit-github = { version = "=0.4.1" }
 

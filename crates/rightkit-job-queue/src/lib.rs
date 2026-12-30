@@ -2,32 +2,28 @@
 #![deny(unsafe_code)]
 //! Shared engine base: job store, runner, and stdio/CLI command contract.
 
-#[cfg(feature = "supervisor")]
-mod child_supervisor;
-#[cfg(feature = "supervisor")]
-mod client;
+// The database-free layer is `rightkit-job-supervisor`; it is re-exported here under the same
+// names and features, so a consumer depends on this crate only. The two private modules keep
+// this crate's internal paths.
+#[cfg(feature = "contract")]
+mod contract {
+    pub use rightkit_job_supervisor::{CommandSet, Dispatcher, Sink};
+}
+#[cfg(feature = "store")]
+mod error {
+    pub use rightkit_job_supervisor::*;
+}
+#[cfg(feature = "ffi")]
+pub use rightkit_job_supervisor::ffi;
+pub use rightkit_job_supervisor::lease;
 #[cfg(feature = "store")]
 mod config;
-#[cfg(feature = "serve")]
-mod contract;
-#[cfg(feature = "doctor")]
-mod doctor_probe;
-mod error;
-#[cfg(feature = "ffi")]
-#[allow(unsafe_code)]
-pub mod ffi;
-mod inline;
 #[cfg(feature = "inventory")]
 pub mod inventory_worker;
 #[cfg(feature = "contract")]
 mod job_commands;
-#[cfg(feature = "protocol")]
-mod launch;
-pub mod lease;
 #[cfg(feature = "store")]
 mod lock_queue;
-#[cfg(feature = "doctor")]
-mod one_shot;
 #[cfg(feature = "store")]
 pub mod pool;
 #[cfg(feature = "service")]
@@ -38,64 +34,79 @@ mod runner;
 mod sched;
 #[cfg(feature = "service")]
 mod service;
-#[cfg(feature = "protocol")]
-#[allow(unsafe_code)]
-mod stdio_takeover;
 #[cfg(feature = "store")]
 mod store;
-#[cfg(feature = "supervisor")]
-mod supervisor;
-#[cfg(feature = "protocol")]
-mod wire;
 #[cfg(feature = "service")]
 pub mod worker_cli;
 
-#[cfg(feature = "supervisor")]
-pub use child_supervisor::{
-    ChildBoot, ChildSession, ChildStatus, ChildStdio, ChildSupervisor, ChildSupervisorConfig,
-    DEFAULT_CHILD_READY_TIMEOUT,
-};
-#[cfg(feature = "supervisor")]
-pub use client::{
-    ChildExit, ClientOptions, ContractRequirement, EngineClient, EventFrame, OnEventFrame,
-    ProgressDeadline, ProtocolError, ProtocolErrorSink, DEFAULT_HELLO_TIMEOUT,
-};
+#[cfg(feature = "protocol")]
+pub use rightkit_job_supervisor::take_frame_io;
+#[cfg(feature = "crash")]
+pub use rightkit_job_supervisor::CrashExitObserver;
 #[cfg(feature = "store")]
-pub use config::{
-    ArtifactNames, ClockFn, ColumnType, Ext, ExtColumn, ProgressPolicy, StatusModel, StoreConfig,
-    StoreHook, DEFAULT_JOBS_TABLE,
+pub use rightkit_job_supervisor::OpenFailure;
+/// The buffer type [`HandshakeCall::new`] takes for its params, re-exported so a host builds it
+/// with the `zeroize` this crate links.
+#[cfg(feature = "supervisor")]
+pub use rightkit_job_supervisor::Zeroizing;
+pub use rightkit_job_supervisor::{
+    cancel_dry_run, ActivityOptions, ActivityRegistry, ActivitySnapshot, CountUnit, Counts,
+    InlineCancelRegistry, InlineJobGuard,
 };
 #[cfg(feature = "serve")]
-pub use contract::{
+pub use rightkit_job_supervisor::{
     exit_code_for, exit_with_error, parse_flags, read_only_reply, run_cli, run_cli_delivered,
     run_cli_framed, serve, serve_report, CommandSet, Dispatcher, DoctorFn, ErrorRedactor,
     EventEmitter, Flags, Framing, Outcome, ReadinessFn, ServeReport, Sink,
 };
 #[cfg(feature = "input-file")]
-pub use contract::{expand_input_file, INPUT_FILE_MAX};
+pub use rightkit_job_supervisor::{expand_input_file, INPUT_FILE_MAX};
+#[cfg(feature = "protocol")]
+pub use rightkit_job_supervisor::{
+    finite_frame_limit, CONTRACT_VERSION, DEFAULT_FRAME_LIMIT, MAX_FRAME_LIMIT,
+};
 #[cfg(feature = "doctor")]
-pub use doctor_probe::{
+pub use rightkit_job_supervisor::{
     parse_doctor, run_doctor, DoctorOptions, DoctorProbe, DEFAULT_DOCTOR_TIMEOUT,
     DOCTOR_CLEANUP_TIMEOUT, MAX_DOCTOR_BYTES, MAX_DOCTOR_CACHE_ENTRIES,
 };
-#[cfg(feature = "store")]
-pub use error::OpenFailure;
-pub use error::{
+#[cfg(feature = "protocol")]
+pub use rightkit_job_supervisor::{read_launch_frame, LaunchError};
+#[cfg(feature = "supervisor")]
+pub use rightkit_job_supervisor::{
+    CallOptions, EngineSupervisor, ExitObserver, ExitReason, HandshakeCall, HandshakeMode,
+    HealthCheck, InitialFailure, LaunchFrame, Lifecycle, LifecycleEvent, RawParams, Readiness,
+    ShutdownOutcome, ShutdownReport, SupervisorConfig, SupervisorStatus, Terminal,
+    LAUNCH_FRAME_FAILED, MAX_LAUNCH_FRAME_BYTES,
+};
+#[cfg(feature = "supervisor")]
+pub use rightkit_job_supervisor::{
+    ChildBoot, ChildSession, ChildStatus, ChildStdio, ChildSupervisor, ChildSupervisorConfig,
+    DEFAULT_CHILD_READY_TIMEOUT,
+};
+#[cfg(feature = "supervisor")]
+pub use rightkit_job_supervisor::{
+    ChildExit, ClientOptions, ContractRequirement, EngineClient, EventFrame, OnEventFrame,
+    ProgressDeadline, ProtocolError, ProtocolErrorSink, DEFAULT_HELLO_TIMEOUT,
+};
+pub use rightkit_job_supervisor::{
     ErrorOrigin, JobError, JobResult, CONTRACT_VERSION_MISMATCH, CURSOR_MISMATCH, DB_UNREADABLE,
     DELIVERY_UNKNOWN, HANDLER_UNSETTLED, HOST_HANDOFF, INTERRUPTED, INVALID_CURSOR, JOB_EXISTS,
     REVISION_CONFLICT, STALE_ATTEMPT, STALLED, SUPERSEDED,
 };
-pub use inline::{
-    cancel_dry_run, ActivityOptions, ActivityRegistry, ActivitySnapshot, CountUnit, Counts,
-    InlineCancelRegistry, InlineJobGuard,
-};
-#[cfg(feature = "contract")]
-pub use job_commands::{JobCommands, PayloadMapper, JOB_METHODS};
 #[cfg(feature = "doctor")]
-pub use one_shot::{
+pub use rightkit_job_supervisor::{
     OneShot, RawOutput, DEFAULT_CAPTURE_LIMIT, DEFAULT_MAX_ARG_BYTES, DEFAULT_ONE_SHOT_TIMEOUT,
     ONE_SHOT_CLEANUP_TIMEOUT,
 };
+// Re-exported so a host that only depends on rightkit-job-queue can build the policy and spawn command.
+#[cfg(feature = "store")]
+pub use config::{
+    ArtifactNames, ClockFn, ColumnType, Ext, ExtColumn, ProgressPolicy, StatusModel, StoreConfig,
+    StoreHook, DEFAULT_JOBS_TABLE,
+};
+#[cfg(feature = "contract")]
+pub use job_commands::{JobCommands, PayloadMapper, JOB_METHODS};
 #[cfg(feature = "store")]
 pub use pool::{OutcomeFn, PoolConfig, Staged, StagedHandler, StagedPool};
 #[cfg(feature = "store")]
@@ -105,6 +116,8 @@ pub use rightkit_db::rusqlite;
 /// Recovery policy for [`JobStore::open_recovering`] (re-exported from `rightkit-db`; also under
 /// [`db`]).
 pub use rightkit_db::RecoveryPolicy;
+#[cfg(feature = "supervisor")]
+pub use rightkit_job_supervisor::{JobAssignmentMode, OwnedCommand, RestartMode, RestartPolicy};
 #[cfg(feature = "store")]
 pub use runner::{
     AttemptPolicy, EventSink, FifoScope, HandlerOutcome, JobControl, JobHandler, JobLock, JobLocks,
@@ -127,30 +140,6 @@ pub use store::{
     MAX_QUERY_LIMIT, META_TABLE, OUTBOX_CURSOR_TABLE, OUTBOX_TABLE, OWNER_TABLE, PATH_OUTSIDE_ROOT,
     QUEUED, RUNNING, SUBMISSIONS_TABLE, UNCERTAIN,
 };
-#[cfg(feature = "supervisor")]
-pub use supervisor::{
-    CallOptions, EngineSupervisor, ExitObserver, ExitReason, HandshakeCall, HandshakeMode,
-    HealthCheck, InitialFailure, LaunchFrame, Lifecycle, LifecycleEvent, RawParams, Readiness,
-    ShutdownOutcome, ShutdownReport, SupervisorConfig, SupervisorStatus, Terminal,
-    LAUNCH_FRAME_FAILED, MAX_LAUNCH_FRAME_BYTES,
-};
-/// The buffer type [`HandshakeCall::new`] takes for its params, re-exported so a host builds it
-/// with the `zeroize` this crate links.
-#[cfg(feature = "supervisor")]
-pub use zeroize::Zeroizing;
-#[cfg(feature = "crash")]
-mod crash_observer;
-#[cfg(feature = "crash")]
-pub use crash_observer::CrashExitObserver;
-#[cfg(feature = "protocol")]
-pub use launch::{read_launch_frame, LaunchError};
-#[cfg(feature = "protocol")]
-pub use stdio_takeover::take_frame_io;
-#[cfg(feature = "protocol")]
-pub use wire::{finite_frame_limit, CONTRACT_VERSION, DEFAULT_FRAME_LIMIT, MAX_FRAME_LIMIT};
-// Re-exported so a host that only depends on rightkit-job-queue can build the policy and spawn command.
-#[cfg(feature = "supervisor")]
-pub use rightkit_child_process::{JobAssignmentMode, OwnedCommand, RestartMode, RestartPolicy};
 
 #[cfg(feature = "store")]
 /// The `rightkit-db` types that appear in this crate's public API, so a consumer that only opens
@@ -166,6 +155,3 @@ pub mod db {
         StorageProblem, UnreadableCause, UnreadablePolicy,
     };
 }
-
-#[cfg(test)]
-mod test_programs;

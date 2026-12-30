@@ -142,37 +142,37 @@
     {
       "name": "RIGHTKIT_JOBS_TEST_LOCK_HOLDER",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/job_lock_process_tests.rs"
     },
     {
       "name": "RIGHTKIT_JOBS_TEST_FIFO_DIR",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/job_lock_fifo_tests.rs"
     },
     {
       "name": "RIGHTKIT_JOBS_TEST_FIFO_INDEX",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/job_lock_fifo_tests.rs"
     },
     {
       "name": "RIGHTKIT_JOBS_TEST_FIFO_OUT",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/job_lock_fifo_tests.rs"
     },
     {
       "name": "RIGHTKIT_JOBS_TEST_FIFO_HOLD_MS",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/job_lock_fifo_tests.rs"
     },
     {
       "name": "RIGHTKIT_JOBS_TEST_CRASH_DIR",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/restored_recovery_tests.rs"
     },
     {
       "name": "RIGHTKIT_JOBS_TEST_CRASH_ID",
       "class": "S1",
-      "source": "crates/rightkit-job-queue/src/runner.rs"
+      "source": "crates/rightkit-job-queue/tests/integration/restored_recovery_tests.rs"
     },
     {
       "name": "RIGHTKIT_MEDIA_FETCH_KILLED_PID_FILE",

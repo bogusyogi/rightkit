@@ -56,9 +56,6 @@ mod decoder;
 mod decoder_tdt;
 mod error;
 mod execution;
-pub mod kws;
-#[cfg(feature = "kws-ffi")]
-pub mod kws_ffi;
 mod model;
 mod model_eou;
 mod model_nemotron;
@@ -68,7 +65,6 @@ mod onnx_beam;
 mod model_unified;
 mod nemotron;
 pub mod platform;
-pub mod static_ort;
 // HF tokenizer users (CTC, EOU, Cohere, Whisper CoreML) are gated behind the
 // `whisper-tokenizers` feature so the Parakeet CoreML / ONNX TDT paths build
 // without the tokenizers C dependency.
@@ -101,6 +97,10 @@ pub mod parakeet_coreml;
 
 pub use error::{Error, Result, UNSUPPORTED_PREFIX};
 pub use platform::EngineSupport;
+pub use rightkit_kws as kws;
+#[cfg(feature = "kws-ffi")]
+pub use rightkit_kws::kws_ffi;
+pub use rightkit_kws::static_ort;
 pub use execution::{ExecutionProvider, ModelConfig as ExecutionConfig};
 #[cfg(feature = "whisper-tokenizers")]
 pub use parakeet::Parakeet;

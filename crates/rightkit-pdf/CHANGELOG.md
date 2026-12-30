@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- **Breaking:** `save::stage_prepared_save_against_base` takes a `save::ComposedCandidate`, and `write::Document::draw_text` takes a `write::TextLine`. Not compiled.
+- The platform-neutral modules moved to the new crate `rightkit-pdf-core` and are re-exported under the same paths; features keep their names. No behaviour change. Not compiled.
+
 ## 0.4.1
 
 - Added `tests/fixtures/proof-text-50page.pdf` to package `include` so packaged unit tests carry the fixture embedded by `src/compose.rs`.

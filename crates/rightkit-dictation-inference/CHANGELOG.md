@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7
+
+- Requires `rightkit-asr` 0.7.0, which re-exports keyword spotting from `rightkit-kws`.
+- Internal: two test programs are one. No behaviour change.
+
 ## 0.3.6
 
 - `vad::initialize_ort` (was the hidden `initialize_ort_for_probe`): an engine calls it at startup, before it loads any model, so the speech detector is not refused once keyword spotting has built a session.

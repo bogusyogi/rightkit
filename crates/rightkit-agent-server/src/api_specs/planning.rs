@@ -1,4 +1,6 @@
-fn generated_plan_tasks(
+use super::*;
+
+pub(super) fn generated_plan_tasks(
     spec: &FeatureSpec,
     existing_tasks: &[FeatureTask],
     request: &PlanSpecRequest,
@@ -81,7 +83,7 @@ fn generated_plan_tasks(
     out
 }
 
-fn checklist_items(
+pub(super) fn checklist_items(
     spec: &FeatureSpec,
     tasks: &[FeatureTask],
     analysis: &rightkit_evidence::SpecAnalysisRun,
@@ -185,7 +187,7 @@ fn checklist_items(
     items
 }
 
-fn implementation_prompt(
+pub(super) fn implementation_prompt(
     spec: &FeatureSpec,
     tasks: &[FeatureTask],
     analysis: &rightkit_evidence::SpecAnalysisRun,
@@ -235,7 +237,7 @@ fn implementation_prompt(
     prompt
 }
 
-fn looks_placeholder(text: &str) -> bool {
+pub(super) fn looks_placeholder(text: &str) -> bool {
     let t = text.trim().to_ascii_lowercase();
     t.is_empty()
         || matches!(

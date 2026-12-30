@@ -14,22 +14,40 @@
 //! list it and can answer it. On a computer with no host app (the Linux server) the same
 //! functions are run by `headless`, started from `<cli> chat bridge-serve`.
 
-use super::control::{self, Request};
-use super::deliver_claude::{self, ReplyHub, ReplyMessage};
-use super::envelope::{Envelope, Sender, Target};
-use super::links::{self, Link};
-use super::roster::{self, LocalSession};
+use super::ReceiptState;
+use super::control;
+use super::control::Request;
+use super::deliver_claude;
+use super::deliver_claude::ReplyHub;
+use super::deliver_claude::ReplyMessage;
+use super::deliver_local_via;
+use super::envelope::Envelope;
+use super::envelope::Sender;
+use super::envelope::Target;
+use super::links;
+use super::links::Link;
+use super::roster;
+use super::roster::LocalSession;
 use super::store::Store;
-use super::{ReceiptState, deliver_local_via};
+pub use rightkit_chat_bridge_adapters::chat::hub::*;
 use rightkit_fs::private_cached::PrivateDirCacheLease;
 use serde::Serialize;
-use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use serde_json::Value;
+use serde_json::json;
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::Instant;
 
 pub(super) const SESSION_SCAN_EVERY: Duration = Duration::from_secs(5);
+
 /// The longest rest after a sweep. The lane rests at least as long as the last sweep took, so a
 /// sweep slower than `SESSION_SCAN_EVERY` is not followed at once by the next: on the Dell a 31 s
 /// median sweep with a 5 s rest kept the lane sweeping 86% of the time (bogusyogi/pulse#856).
@@ -39,11 +57,14 @@ const SWEEP_REST_MAX: Duration = Duration::from_secs(60);
 fn scan_due(age: Duration, sweep: Duration) -> bool {
     age >= SESSION_SCAN_EVERY.max(sweep.min(SWEEP_REST_MAX))
 }
+
 /// The longest a snapshot stands while the host watches the session folders and reports no change.
 /// A chat whose process died without touching a file, and a chat of a harness whose folder is not
 /// watched, are seen at this age.
 const SWEEP_UNCHANGED_MAX: Duration = Duration::from_secs(30);
+
 static SESSIONS_WATCHED: AtomicBool = AtomicBool::new(false);
+
 static SESSIONS_CHANGED: AtomicBool = AtomicBool::new(true);
 
 /// The host's folder watch saw a chat's session files change.
@@ -66,6 +87,7 @@ fn sweep_due(age: Duration, sweep: Duration) -> bool {
             || !SESSIONS_WATCHED.load(Ordering::SeqCst)
             || SESSIONS_CHANGED.load(Ordering::SeqCst))
 }
+
 /// Whether the background pass asks the linked computers for their chat lists, which only the
 /// hub's page shows. The headless host has no page and turns it off, so it never starts the
 /// device-link broker every minute for a list nobody reads.
@@ -75,22 +97,29 @@ static POLL_LINKS: AtomicBool = AtomicBool::new(true);
 pub fn registered_name() -> &'static str {
     &super::brand::brand().hub_name
 }
+
 /// `entrypoint` in the registry entry; the roster hides it.
 pub fn entrypoint() -> &'static str {
     &super::brand::brand().hub_entrypoint
 }
+
 /// Control requests handled at once; more are answered "busy". A group send hands the hub one
 /// delivery per chat at once and stops waiting before they finish, so a whole group fits.
 const MAX_CONTROL_WORKERS: usize = 64;
+
 const _: () = assert!(MAX_CONTROL_WORKERS >= super::FANOUT_LIMIT);
+
 /// The longest one poll of the linked computers waits for any link, so a dead link (a name that
 /// no longer resolves) cannot hold the page's list for a whole ssh timeout (bogusyogi/pulse#693).
 const LINK_POLL_WAIT: Duration = Duration::from_secs(20);
+
 /// The longest one pass over the queued replies posts; the rest wait for the next pass, so one
 /// slow link cannot hold every other reply behind it (bogusyogi/pulse#693).
 const RETRY_PASS_BUDGET: Duration = Duration::from_secs(20);
+
 /// Posts of one queued reply tried before it is left for the next hub start.
 const MAX_REPLY_ATTEMPTS: u32 = 3;
+
 /// How far back reply routes are restored on start.
 const ROUTE_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -190,17 +219,9 @@ pub(super) const SCANNING_ANSWER: &str =
 
 /// The last snapshot. Locked only to take or replace the pointer, never across a sweep.
 static SNAPSHOT: Mutex<Option<Arc<Snapshot>>> = Mutex::new(None);
+
 /// The scan lane is sweeping (one sweep at a time in a process).
 static SCANNING: AtomicBool = AtomicBool::new(false);
-/// `start` has run in this process: it is the hub (the engine, or the headless host), and its scan
-/// lane keeps the snapshot. Never cleared by `stop`, so a request finishing after Chat went off
-/// still reads the snapshot rather than sweep on its own thread.
-static HUB_PROCESS: AtomicBool = AtomicBool::new(false);
-
-/// Whether this process is the hub (`HUB_PROCESS`): its lookups use the scan lane's snapshot.
-pub(super) fn is_hub_process() -> bool {
-    HUB_PROCESS.load(Ordering::Acquire)
-}
 
 fn current_snapshot() -> Option<Arc<Snapshot>> {
     roster::lock_timed(&SNAPSHOT).clone()
@@ -669,8 +690,10 @@ fn reply_route_keys(store: &Store) -> Vec<String> {
 
 /// A tick (or a background pass) running this long is logged once, with the stage it is in (T5).
 const SLOW_TICK: Duration = Duration::from_secs(30);
+
 /// How often the heartbeat thread looks (the writer itself rewrites at most every 10 s).
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(2);
+
 /// The heartbeat thread keeps writing while a tick has begun within this long. A slow or blocked
 /// tick (a registry write, a pipe) therefore cannot fake the hub's death, but a tick thread that
 /// is gone, or stuck for this long, still lets the beat go stale.
@@ -736,10 +759,13 @@ struct LaneGuard {
 }
 
 const FG: usize = 0;
+
 /// The sweep of this computer's chats.
 const BG_SCAN: usize = 1;
+
 /// Reply listeners, queued replies and receipts.
 const BG_DELIVERY: usize = 2;
+
 /// The slow poll of linked computers.
 const BG_LINKS: usize = 3;
 
@@ -918,6 +944,7 @@ pub fn tick(alias: &str) {
 
 /// Reply threads running (`start_chat`'s reply listener), at most `REPLY_THREADS_AT_ONCE`.
 static REPLY_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 const REPLY_THREADS_AT_ONCE: usize = 64;
 
 /// `work` on a thread of its own while fewer than `cap` such threads run (counted in `running`);
@@ -1425,8 +1452,10 @@ pub fn on_local_reply(reply: ReplyMessage) {
 struct WorkerSlot;
 
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
+
 /// Control request threads running: the reader's cap, so a burst never starts a thread each.
 static CONTROL_THREADS: AtomicUsize = AtomicUsize::new(0);
+
 /// The answer to a request the hub has no room for.
 fn busy_answer() -> Value {
     json!({"ok": true, "status": "unknown", "detail": "hub busy, try again"})
@@ -1560,6 +1589,7 @@ fn handle_control_inner(request: &Request) -> Value {
 
 /// The control op a CLI process hands a linked computer's post to (`chat::receive_posted`).
 pub(super) const RECEIVE: &str = "receive";
+
 /// How every hub answers an op it does not know, this version and the ones before `receive`.
 pub(super) const UNKNOWN_REQUEST: &str = "Unknown request";
 
@@ -2163,7 +2193,7 @@ pub(super) mod test_lane {
 #[cfg(test)]
 mod reply_receipt_tests {
     use super::{reply_settled, retry_outbound};
-    use crate::chat::store::read_fault_tests::{Scratch, message};
+    use crate::chat::store::read_fault_fixtures::{Scratch, message};
 
     #[test]
     fn a_queued_reply_stays_until_it_is_a_day_old() {

@@ -129,8 +129,19 @@ pub fn exit_code(report: &DiagnosticsReport) -> i32 {
     }
 }
 
-include!("doctor_impl.rs");
-include!("doctor_dimensions.rs");
-include!("doctor_runtime.rs");
+pub use rightkit_doctor::verdict::{Dimension, Evidence};
+use std::collections::BTreeMap;
+
+#[path = "doctor_impl.rs"]
+mod doctor_impl;
+pub(crate) use doctor_impl::*;
+#[path = "doctor_dimensions.rs"]
+mod doctor_dimensions;
+pub use doctor_dimensions::*;
+#[path = "doctor_runtime.rs"]
+mod doctor_runtime;
+pub use doctor_runtime::*;
 // Holds the `hooks_probe_tests` test module, so it must stay the last include.
-include!("doctor_dimension_probes.rs");
+#[path = "doctor_dimension_probes.rs"]
+mod doctor_dimension_probes;
+pub(crate) use doctor_dimension_probes::*;

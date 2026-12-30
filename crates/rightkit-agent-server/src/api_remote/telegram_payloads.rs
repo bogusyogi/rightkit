@@ -1,4 +1,6 @@
-async fn fetch_telegram_updates(
+use super::*;
+
+pub(super) async fn fetch_telegram_updates(
     api_base: &str,
     token: &str,
     limit: u32,
@@ -21,7 +23,7 @@ async fn fetch_telegram_updates(
         .map_err(|e| format!("Telegram returned {status}, but the response was not JSON: {e}"))
 }
 
-fn telegram_users_payload(value: &serde_json::Value) -> serde_json::Value {
+pub(super) fn telegram_users_payload(value: &serde_json::Value) -> serde_json::Value {
     let ok = value
         .get("ok")
         .and_then(serde_json::Value::as_bool)
@@ -94,7 +96,7 @@ fn telegram_users_payload(value: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-fn telegram_test_payload(
+pub(super) fn telegram_test_payload(
     state: &DaemonState,
     sql_binding_count: Option<usize>,
 ) -> serde_json::Value {
@@ -238,7 +240,7 @@ fn telegram_test_payload(
     })
 }
 
-fn telegram_state_label(state: &DaemonState) -> &'static str {
+pub(super) fn telegram_state_label(state: &DaemonState) -> &'static str {
     let status = &state.telegram_status;
     if !status.token_configured {
         "not_configured"
@@ -251,7 +253,13 @@ fn telegram_state_label(state: &DaemonState) -> &'static str {
     }
 }
 
-fn check(id: &str, label: &str, status: &str, detail: &str, fix: &str) -> serde_json::Value {
+pub(super) fn check(
+    id: &str,
+    label: &str,
+    status: &str,
+    detail: &str,
+    fix: &str,
+) -> serde_json::Value {
     serde_json::json!({
         "id": id,
         "label": label,

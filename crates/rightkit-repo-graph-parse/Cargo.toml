@@ -1,0 +1,69 @@
+[package]
+name = "rightkit-repo-graph-parse"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Parsing layer of the repository code graph: tree-sitter extraction, module resolution, language providers and skeletonization."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE", "assets/**"]
+
+[lib]
+name = "rightkit_repo_graph_parse"
+path = "src/lib.rs"
+
+[features]
+default = ["grammars-all"]
+# Rust, Python, JavaScript and TypeScript are always built.
+grammars-core = []
+grammars-systems = ["grammars-core", "dep:tree-sitter-c", "dep:tree-sitter-cpp", "dep:tree-sitter-c-sharp", "dep:tree-sitter-go", "dep:tree-sitter-java", "dep:tree-sitter-kotlin-ng", "dep:tree-sitter-swift", "dep:tree-sitter-objc", "dep:tree-sitter-zig", "dep:tree-sitter-scala", "dep:tree-sitter-bash"]
+grammars-web = ["grammars-core", "dep:tree-sitter-html", "dep:tree-sitter-css", "dep:tree-sitter-json", "dep:tree-sitter-yaml", "dep:tree-sitter-toml-ng", "dep:tree-sitter-php", "dep:tree-sitter-ruby", "dep:tree-sitter-embedded-template"]
+grammars-all = ["grammars-systems", "grammars-web", "dep:tree-sitter-dart", "dep:tree-sitter-lua", "dep:tree-sitter-ocaml", "dep:tree-sitter-elixir", "dep:tree-sitter-elm", "dep:tree-sitter-elisp", "dep:tree-sitter-solidity", "dep:tree-sitter-tlaplus", "dep:arborium-rescript", "dep:rightkit-repo-graph-grammars"]
+
+[dependencies]
+rightkit-repo-graph-types = { version = "0.1.0", path = "../rightkit-repo-graph-types" }
+rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+thiserror = { version = "2" }
+regex = { version = "1" }
+ignore = { version = "=0.4.33" }
+tree-sitter = { version = "0.27" }
+tree-sitter-rust = { version = "0.24" }
+tree-sitter-python = { version = "0.25" }
+tree-sitter-javascript = { version = "0.25" }
+tree-sitter-typescript = { version = "0.23" }
+tree-sitter-go = { optional = true, version = "0.25" }
+tree-sitter-java = { optional = true, version = "0.23" }
+tree-sitter-c = { optional = true, version = "0.24" }
+tree-sitter-cpp = { optional = true, version = "0.23" }
+tree-sitter-c-sharp = { optional = true, version = "0.23" }
+tree-sitter-ruby = { optional = true, version = "0.23" }
+tree-sitter-php = { optional = true, version = "0.25" }
+tree-sitter-bash = { optional = true, version = "0.25" }
+tree-sitter-kotlin-ng = { optional = true, version = "1" }
+tree-sitter-swift = { optional = true, version = "0.7" }
+tree-sitter-scala = { optional = true, version = "0.26" }
+tree-sitter-dart = { optional = true, version = "0.3" }
+tree-sitter-lua = { optional = true, version = "0.5" }
+tree-sitter-json = { optional = true, version = "0.24" }
+tree-sitter-yaml = { optional = true, version = "0.7" }
+tree-sitter-toml-ng = { optional = true, version = "0.7" }
+tree-sitter-html = { optional = true, version = "0.23" }
+tree-sitter-css = { optional = true, version = "0.25" }
+tree-sitter-objc = { optional = true, version = "3" }
+tree-sitter-ocaml = { optional = true, version = "0.26" }
+tree-sitter-elixir = { optional = true, version = "0.3" }
+tree-sitter-zig = { optional = true, version = "1" }
+tree-sitter-elm = { optional = true, version = "5.9.4" }
+tree-sitter-elisp = { optional = true, version = "=1.7.2" }
+tree-sitter-embedded-template = { optional = true, version = "=0.25.0" }
+tree-sitter-solidity = { optional = true, version = "=1.2.13" }
+tree-sitter-tlaplus = { optional = true, version = "=1.5.0" }
+arborium-rescript = { optional = true, version = "=2.18.2" }
+rightkit-repo-graph-grammars = { optional = true, version = "0.1.0", path = "../rightkit-repo-graph-grammars" }
+unicode-normalization = { version = "0.1" }
+
+[dev-dependencies]
+tempfile = { version = "3" }

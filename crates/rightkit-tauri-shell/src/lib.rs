@@ -25,13 +25,18 @@ pub use rightkit_presence::presence;
 /// Cross-process wake-up signals (Darwin notifications, Windows named events) for a native companion
 /// (#867): `post`, `Watcher`, `Lease`, `LeaseMonitor`.
 pub use rightkit_signal as signal;
+pub use rightkit_tauri_daemon_bridge::b64;
+#[cfg(feature = "daemon-stream")]
+pub use rightkit_tauri_daemon_bridge::stream_transport_connect_command;
+pub use rightkit_tauri_daemon_bridge::{
+    command_capabilities, competing_results_command, device_link_commands,
+};
 #[cfg(feature = "agent-room")]
-pub mod agent_room;
-pub mod b64;
+pub use rightkit_tauri_domain_bridges::agent_room;
 #[cfg(feature = "background-update")]
-pub mod background_update;
+pub use rightkit_tauri_updater::background_update;
 #[cfg(feature = "background-update")]
-pub mod background_update_session;
+pub use rightkit_tauri_updater::background_update_session;
 pub mod blocking_task;
 pub mod boot;
 pub mod broker;
@@ -40,13 +45,13 @@ pub mod bundled_program;
 pub mod caller_gate;
 pub mod carry_on;
 #[cfg(feature = "cli-accounts")]
-pub mod cli_accounts;
+pub use rightkit_tauri_domain_bridges::cli_accounts;
 pub mod clipboard;
 pub mod close_policy;
-pub mod command_policy;
+pub use rightkit_tauri_daemon_bridge::command_policy;
 pub mod commands;
 #[cfg(feature = "companion")]
-pub mod companion_tie;
+pub use rightkit_tauri_daemon_bridge::companion_tie;
 pub mod consent;
 #[cfg(feature = "viewer")]
 pub mod content_webview;
@@ -55,14 +60,14 @@ pub mod crash_commands;
 #[cfg(feature = "crash")]
 pub mod crash_hang;
 #[cfg(feature = "daemon-host")]
-pub mod daemon_env;
+pub use rightkit_tauri_daemon_bridge::daemon_env;
 #[cfg(feature = "daemon-host")]
 pub mod daemon_host;
 #[cfg(all(feature = "license", feature = "daemon-host"))]
-pub mod daemon_license;
-pub mod daemon_rpc;
+pub use rightkit_tauri_daemon_bridge::daemon_license;
+pub use rightkit_tauri_daemon_bridge::daemon_rpc;
 #[cfg(feature = "daemon-stream")]
-pub mod daemon_stream;
+pub use rightkit_tauri_daemon_bridge::daemon_stream;
 #[cfg(all(feature = "companion", target_os = "macos"))]
 pub mod darwin_notices;
 pub mod devtools;
@@ -138,7 +143,7 @@ pub mod quit;
 pub mod recovery;
 pub mod relaunch;
 #[cfg(feature = "resident-attach")]
-pub mod resident_attach;
+pub use rightkit_tauri_daemon_bridge::resident_attach;
 pub mod run_support;
 pub mod save_pdf;
 pub mod script_actions;
@@ -2467,197 +2472,7 @@ mod platform_init_tests {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn an_owner_session_keeps_the_main_webview_whole() {
-        let build = |owner| {
-            super::Shell::builder("app")
-                .owner_session(owner)
-                .webview_lifecycle(super::WebviewLifecycle::DestroyOnHide)
-                .webview_idle(std::time::Duration::from_secs(60))
-                .on_visibility(|_, _| {})
-                .build()
-                .cfg
-        };
-        let owner = build(true);
-        assert!(owner.webview_lifecycle == super::WebviewLifecycle::KeepAlive);
-        assert!(owner.idle_after.is_none() && owner.idle_options.is_none());
-        assert!(owner.on_visibility.is_none());
-        let person = build(false);
-        assert!(person.webview_lifecycle == super::WebviewLifecycle::DestroyOnHide);
-        assert!(person.idle_after.is_some() && person.on_visibility.is_some());
-    }
-
-    use super::*;
-    use tauri::plugin::Plugin;
-
-    #[test]
-    fn main_only_policy_guards_the_script_by_the_main_label() {
-        let guard = "if (rkLabel ? rkLabel !== \"shell\" : !rkLocal) return;";
-        let everywhere = Shell::builder("test-shell").main_label("shell").build();
-        let script = everywhere.plugin().initialization_script_2().unwrap();
-        assert!(!script.script.contains("rkLabel"));
-        for scope in [HardeningScript::AllFrames, HardeningScript::TopFrameOnly] {
-            let script = Shell::builder("test-shell")
-                .main_label("shell")
-                .hardening_script(scope)
-                .webview_policy_main_only()
-                .build()
-                .plugin()
-                .initialization_script_2()
-                .unwrap()
-                .script;
-            // The guard returns from the hardening's own function, before the hardening.
-            let (before, after) = script.split_once(guard).unwrap();
-            assert!(before.contains("(function () {"));
-            assert!(!before.contains("root.__rkShell"));
-            assert!(after.contains("root.__rkShell"));
-        }
-    }
-
-    #[test]
-    fn main_only_policy_covers_the_main_webview_alone() {
-        assert!(policy_covers(None, "svc-video"));
-        assert!(policy_covers(Some("main"), "main"));
-        for other in ["svc-video", "popup-0", "main-2", ""] {
-            assert!(!policy_covers(Some("main"), other));
-        }
-    }
-
-    #[test]
-    fn full_plugin_preserves_all_frame_default_and_supports_top_frame_or_off() {
-        let default = Shell::builder("test-shell").build().plugin();
-        let script = default.initialization_script_2().unwrap();
-        assert!(!script.for_main_frame_only);
-        assert!(script.script.contains("root.__rkShell"));
-        // The hardening is not behind a top-frame guard: it runs in child frames too.
-        let (everywhere, _) = script
-            .script
-            .split_once("if (window.top === window.self) {")
-            .unwrap();
-        assert!(everywhere.contains("root.__rkShell"));
-        assert!(!everywhere.contains("window.top !== window.self"));
-
-        let top = Shell::builder("test-shell")
-            .hardening_script(HardeningScript::TopFrameOnly)
-            .build()
-            .plugin();
-        let script = top.initialization_script_2().unwrap();
-        assert!(script.for_main_frame_only);
-        // WebView2 injects into child frames too: return before any DOM hardening runs.
-        assert!(script
-            .script
-            .starts_with("if (window.top !== window.self) { return; }"));
-        assert!(script.script.contains("root.__rkShell"));
-
-        let off = Shell::builder("test-shell")
-            .hardening_script(HardeningScript::Off)
-            .build()
-            .plugin();
-        // Other init scripts (titlebar, platform) may still be set; the DOM hardening must not be.
-        assert!(off
-            .initialization_script_2()
-            .is_none_or(|s| !s.script.contains("root.__rkShell")));
-    }
-
-    #[test]
-    fn every_hardening_scope_carries_each_script_once_and_the_hardening_first() {
-        for scope in [
-            HardeningScript::AllFrames,
-            HardeningScript::TopFrameOnly,
-            HardeningScript::Off,
-        ] {
-            let plugin = Shell::builder("test-shell")
-                .hardening_script(scope)
-                .build()
-                .plugin();
-            let script = plugin
-                .initialization_script_2()
-                .map(|script| script.script)
-                .unwrap_or_default();
-            let mut expected = Vec::new();
-            if scope != HardeningScript::Off {
-                expected.push("root.__rkShell = {".to_owned());
-            }
-            expected.extend(platform_init_script());
-            if cfg!(target_os = "macos") {
-                expected.push(include_str!("titlebar_zoom.js").to_owned());
-            }
-            let places: Vec<usize> = expected
-                .iter()
-                .map(|part| {
-                    assert_eq!(
-                        script.matches(part.as_str()).count(),
-                        1,
-                        "{scope:?}: {part}"
-                    );
-                    script.find(part.as_str()).unwrap()
-                })
-                .collect();
-            assert!(places.is_sorted(), "{scope:?}: {places:?}");
-            // Each script has an error guard of its own.
-            assert_eq!(
-                script.matches("try { (function () {").count(),
-                expected.len()
-            );
-        }
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod module_tests {
-    use super::*;
-    use tauri::plugin::Plugin;
-
-    // ---------------------------------------------------------------------------------------------
-    // Stream observer
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Setup recovery
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Modular install
-    // ---------------------------------------------------------------------------------------------
-
-    #[test]
-    fn opting_out_js_hardening_drops_the_injected_script() {
-        let full = ShellPlugin::builder()
-            .shell(Shell::builder("test-modular").build())
-            .build();
-        assert!(full.initialization_script_2().is_some());
-
-        let no_js = ShellPlugin::builder()
-            .shell(Shell::builder("test-modular").build())
-            .without(Module::JsHardening)
-            .build();
-        assert_eq!(no_js.name(), "rightkit-shell");
-        // Other init scripts (titlebar, platform) may still be set; the DOM hardening must not be.
-        assert!(no_js
-            .initialization_script_2()
-            .is_none_or(|s| !s.script.contains("root.__rkShell")));
-
-        let state_only = ShellPlugin::builder()
-            .shell(Shell::builder("test-modular").build())
-            .install_state_only();
-        assert_eq!(state_only.name(), "rightkit-shell");
-        assert!(state_only
-            .initialization_script_2()
-            .is_none_or(|s| !s.script.contains("root.__rkShell")));
-    }
-
-    #[test]
-    #[should_panic(expected = "needs .shell")]
-    fn a_modular_install_without_a_shell_config_is_a_startup_error() {
-        let _ = ShellPlugin::builder().build();
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // The broker as a plain library type
-    // ---------------------------------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------------------------------
-    // Traffic lights without the shell plugin
-    // ---------------------------------------------------------------------------------------------
-}
+mod module_tests;

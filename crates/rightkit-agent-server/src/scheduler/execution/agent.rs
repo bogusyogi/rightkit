@@ -1,4 +1,10 @@
-pub(super) async fn fire_schedule(state: &DaemonState, root: &Path, entry: &ScheduleEntry) {
+use super::*;
+
+pub(in super::super) async fn fire_schedule(
+    state: &DaemonState,
+    root: &Path,
+    entry: &ScheduleEntry,
+) {
     // A schedule may fire repeatedly; every occurrence gets an isolated
     // session namespace so transcript/provider/browser/tool/budget/evidence
     // state cannot bleed between runs.
@@ -40,7 +46,7 @@ pub(super) async fn fire_schedule(state: &DaemonState, root: &Path, entry: &Sche
     );
 }
 
-async fn fire_schedule_inner(
+pub(super) async fn fire_schedule_inner(
     state: &DaemonState,
     root: &Path,
     entry: &ScheduleEntry,
@@ -381,7 +387,7 @@ async fn fire_schedule_inner(
 /// the run is recorded as failed. Returns whether a live session was signalled.
 /// How long a scheduled agent run may take before it is interrupted: the profile's `max_seconds`, 300 s by
 /// default, between 1 s and 900 s. The session is told the same figure in its posture (`wall_clock_limit_s`).
-fn scheduled_timeout_seconds(metadata: &ScheduleRuntimeMetadata) -> u64 {
+pub(super) fn scheduled_timeout_seconds(metadata: &ScheduleRuntimeMetadata) -> u64 {
     metadata
         .profile
         .as_ref()
@@ -390,7 +396,7 @@ fn scheduled_timeout_seconds(metadata: &ScheduleRuntimeMetadata) -> u64 {
         .clamp(1, 900)
 }
 
-fn interrupt_timed_out_session(state: &DaemonState, session_id: &str) -> bool {
+pub(super) fn interrupt_timed_out_session(state: &DaemonState, session_id: &str) -> bool {
     let Some(live) = state.get_session(session_id) else {
         return false;
     };
@@ -407,23 +413,23 @@ fn interrupt_timed_out_session(state: &DaemonState, session_id: &str) -> bool {
 }
 
 /// How an agent run ended: its status and the human-readable message that goes with it.
-struct AgentRunTerminal<'a> {
-    status: &'a str,
-    human_message: &'a str,
+pub(super) struct AgentRunTerminal<'a> {
+    pub(super) status: &'a str,
+    pub(super) human_message: &'a str,
 }
 
 /// What the terminal run event is checked against: the receipt chain so far, the task isolation
 /// the run had, and the post-run verifier bound to the schedule.
-struct AgentRunEvidence<'a> {
-    chain: Vec<CausalReceipt>,
-    isolation: Option<&'a TaskIsolationV1>,
-    verifier_binding: Option<crate::api_schedules::VerifierBinding>,
+pub(super) struct AgentRunEvidence<'a> {
+    pub(super) chain: Vec<CausalReceipt>,
+    pub(super) isolation: Option<&'a TaskIsolationV1>,
+    pub(super) verifier_binding: Option<crate::api_schedules::VerifierBinding>,
 }
 
 /// S:N2 + S:N4 — fold the run's terminal outcome, the post-run verifier
 /// verdict, and the hop-distinct causal receipt chain into the terminal run
 /// event. Returns `(terminal status, structured message JSON)`.
-async fn finalize_agent_run(
+pub(super) async fn finalize_agent_run(
     state: &DaemonState,
     root: &Path,
     entry: &ScheduleEntry,
@@ -513,7 +519,7 @@ async fn finalize_agent_run(
 }
 
 /// Map the stored API binding onto the pure workflow-crate spec.
-fn verifier_spec(
+pub(super) fn verifier_spec(
     binding: &crate::api_schedules::VerifierBinding,
 ) -> rightkit_workflow::control_plane::verifier_binding::VerifierBindingSpec {
     rightkit_workflow::control_plane::verifier_binding::VerifierBindingSpec {
@@ -526,7 +532,7 @@ fn verifier_spec(
 /// S:N2 — execute the bound post-run verifier in its own isolated session and
 /// classify its terminal output into a typed verdict. Missing verdicts fail
 /// closed.
-async fn run_post_run_verifier(
+pub(super) async fn run_post_run_verifier(
     state: &DaemonState,
     root: &Path,
     entry: &ScheduleEntry,
@@ -654,7 +660,7 @@ async fn run_post_run_verifier(
 
 /// Bounded final assistant text of a session, used as the verified result
 /// excerpt and the verifier's own classified output.
-fn session_result_excerpt(state: &DaemonState, session_id: &str) -> String {
+pub(super) fn session_result_excerpt(state: &DaemonState, session_id: &str) -> String {
     let Some(session) = state.get_session(session_id) else {
         return String::new();
     };
@@ -669,7 +675,11 @@ fn session_result_excerpt(state: &DaemonState, session_id: &str) -> String {
     String::new()
 }
 
-fn outcome_result_id(status: &str, session_id: &str, verdict: Option<&VerifierVerdict>) -> String {
+pub(super) fn outcome_result_id(
+    status: &str,
+    session_id: &str,
+    verdict: Option<&VerifierVerdict>,
+) -> String {
     match verdict {
         Some(verdict) => {
             let tag = match verdict {
@@ -683,7 +693,7 @@ fn outcome_result_id(status: &str, session_id: &str, verdict: Option<&VerifierVe
     }
 }
 
-fn structured_terminal_message(
+pub(super) fn structured_terminal_message(
     display: &str,
     chain: &[CausalReceipt],
     isolation: Option<&TaskIsolationV1>,
@@ -706,7 +716,7 @@ fn structured_terminal_message(
     payload.to_string()
 }
 
-fn render_scheduled_recipe(
+pub(super) fn render_scheduled_recipe(
     state: &DaemonState,
     entry: &ScheduleEntry,
 ) -> Result<Option<rightkit_agent_recipes::RenderedRecipe>, String> {
@@ -729,7 +739,7 @@ fn render_scheduled_recipe(
         .map_err(|e| e.message)
 }
 
-fn record_scheduled_recipe_run(
+pub(super) fn record_scheduled_recipe_run(
     state: &DaemonState,
     entry: &ScheduleEntry,
     session_id: &str,

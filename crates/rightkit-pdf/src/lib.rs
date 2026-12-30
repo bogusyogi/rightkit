@@ -25,40 +25,33 @@
 //! | `optimize`| (feature `optimize`) unused objects, measured image downsampling  |
 //! | `write`   | build a new PDF: JPEG pages, ICC profiles, page sizes (`write_to` needs `edit`) |
 
-#[cfg(feature = "edit")]
-pub mod commit;
-#[cfg(feature = "edit")]
-pub mod compose;
 #[cfg(feature = "extract")]
 pub mod extract;
-#[cfg(feature = "fonts")]
-pub mod font;
-#[cfg(feature = "forms")]
-pub mod forms;
 #[cfg(feature = "host")]
 pub mod host;
-pub mod inspect;
-#[cfg(feature = "merge")]
-pub mod merge;
-pub mod model;
-#[cfg(feature = "optimize")]
-pub mod optimize;
-#[cfg(feature = "merge")]
-pub mod organize;
 #[cfg(feature = "raster")]
 pub mod raster;
 #[cfg(feature = "redact")]
 pub mod redact;
-#[cfg(feature = "edit")]
-pub mod save;
-pub mod scan;
 #[cfg(test)]
-mod test_fixtures;
-pub mod write;
+use rightkit_pdf_core::test_fixtures;
+
+// The platform-neutral engine lives in `rightkit-pdf-core`; every path keeps its old name here.
+#[cfg(feature = "fonts")]
+pub use rightkit_pdf_core::font;
+#[cfg(feature = "forms")]
+pub use rightkit_pdf_core::forms;
+#[cfg(feature = "optimize")]
+pub use rightkit_pdf_core::optimize;
+#[cfg(feature = "edit")]
+pub use rightkit_pdf_core::{commit, compose, save};
+pub use rightkit_pdf_core::{inspect, model, scan, write};
+#[cfg(feature = "merge")]
+pub use rightkit_pdf_core::{merge, organize};
 
 /// A file with only an owner password opens without one, and every entry that would read it out or
 /// write it again must still refuse it.
-#[cfg(test)]
+#[cfg(all(test, any(feature = "raster", feature = "redact", feature = "host")))]
 mod owner_password_tests {
     use crate::test_fixtures::{custom_page_pdf, helvetica_font};
     use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
@@ -83,67 +76,6 @@ mod owner_password_tests {
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
         out
-    }
-
-    #[test]
-    fn the_page_graph_refuses_it() {
-        let refused = crate::inspect::page_graph_from_bytes(&owner_protected(), 1).err();
-        assert!(
-            matches!(refused, Some(crate::model::PdfEditError::EncryptedDocument)),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
-    fn scan_classification_refuses_it() {
-        use crate::scan::{classify_page, scanned_pages, RasterError};
-        let bytes = owner_protected();
-        assert!(matches!(scanned_pages(&bytes), Err(RasterError::Encrypted)));
-        assert!(matches!(
-            classify_page(&bytes, 1),
-            Err(RasterError::Encrypted)
-        ));
-    }
-
-    #[cfg(feature = "edit")]
-    #[test]
-    fn editing_refuses_it() {
-        let fonts = crate::font::FontCatalog::discover();
-        let refused =
-            crate::compose::compose_candidate_on_base("", &owner_protected(), &[], &fonts).err();
-        assert!(
-            matches!(refused, Some(crate::model::PdfEditError::EncryptedDocument)),
-            "{refused:?}"
-        );
-    }
-
-    #[cfg(feature = "merge")]
-    #[test]
-    fn merging_refuses_it() {
-        use crate::merge::{merge_pdfs, MergeError};
-        let bytes = owner_protected();
-        assert!(matches!(
-            merge_pdfs(&[bytes.as_slice()]),
-            Err(MergeError::Encrypted(0))
-        ));
-    }
-
-    #[cfg(feature = "forms")]
-    #[test]
-    fn forms_refuse_it() {
-        use crate::forms::{list_fields, FormError};
-        assert!(matches!(
-            list_fields(&owner_protected()),
-            Err(FormError::Encrypted)
-        ));
-    }
-
-    #[cfg(feature = "optimize")]
-    #[test]
-    fn optimising_refuses_it() {
-        use crate::optimize::{optimize, OptimizeError, OptimizeOptions};
-        let refused = optimize(&owner_protected(), &OptimizeOptions::default());
-        assert!(matches!(refused, Err(OptimizeError::Encrypted)));
     }
 
     #[cfg(feature = "raster")]

@@ -226,3 +226,55 @@ fn timed_formats_refuse_text_without_words() {
         EXIT_SERVICE
     );
 }
+
+fn transcribe_args(parts: &[&str]) -> Result<TranscribeArgs, CliError> {
+    match parsed(parts)? {
+        Command::Transcribe(args) => Ok(args),
+        other => panic!("not a transcribe command: {other:?}"),
+    }
+}
+
+#[test]
+fn one_file_parses_as_before() {
+    let args = transcribe_args(&["transcribe", "a.wav"]).unwrap();
+    assert_eq!(args.files, vec![PathBuf::from("a.wav")]);
+    assert_eq!(args.list, None);
+    assert_eq!(args.format, Format::Txt);
+}
+
+#[test]
+fn several_files_and_a_list_parse() {
+    let args = transcribe_args(&[
+        "transcribe",
+        "a.wav",
+        "b.wav",
+        "--list",
+        "more.txt",
+        "--format=json",
+        "--out",
+        "dir",
+    ])
+    .unwrap();
+    assert_eq!(
+        args.files,
+        vec![PathBuf::from("a.wav"), PathBuf::from("b.wav")]
+    );
+    assert_eq!(args.list, Some(PathBuf::from("more.txt")));
+    assert_eq!(args.format, Format::Json);
+    assert_eq!(args.out, Some(PathBuf::from("dir")));
+}
+
+#[test]
+fn a_list_alone_is_enough() {
+    let args = transcribe_args(&["transcribe", "--list=all.txt"]).unwrap();
+    assert!(args.files.is_empty());
+    assert_eq!(args.list, Some(PathBuf::from("all.txt")));
+}
+
+#[test]
+fn no_input_is_a_usage_error() {
+    assert!(matches!(
+        transcribe_args(&["transcribe", "--format", "json"]),
+        Err(CliError::Usage(_))
+    ));
+}

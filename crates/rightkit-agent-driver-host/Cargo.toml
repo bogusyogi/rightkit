@@ -1,0 +1,50 @@
+[package]
+name = "rightkit-agent-driver-host"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Lower layer of rightkit-agents: agent event model, Claude Code and Codex protocol clients, CLI discovery and the driver host core. Use it through rightkit-agents."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["agent", "claude", "codex", "json-rpc", "stream-json"]
+categories = ["development-tools"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = []
+claude = ["dep:rightkit-agent-engine-protocol"]
+codex = []
+driver_host = ["claude", "codex", "dep:rightkit-crypto", "dep:async-trait", "dep:rightkit-agent-coding-tools", "rightkit-child-process/tokio", "dep:rightkit-agent-config", "dep:rightkit-sandbox", "dep:rightkit-fs", "dep:rightkit-sidecar", "dep:rightkit-time", "dep:thiserror", "dep:tokio", "dep:tracing"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+rightkit-child-process = { version = "0.5.17", path = "../rightkit-child-process" }
+rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol", optional = true }
+tracing = { version = "0.1", optional = true }
+rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto", optional = true}
+async-trait = {version = "0.1", optional = true}
+rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"], optional = true }
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"], optional = true }
+rightkit-sandbox = {version = "0.7.0", path = "../rightkit-sandbox", features = ["execution"], optional = true}
+rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs", optional = true}
+rightkit-sidecar = {version = "0.3.0", path = "../rightkit-sidecar", optional = true}
+rightkit-time = {version = "0.1.1", path = "../rightkit-time", optional = true}
+thiserror = {version = "2", optional = true}
+tokio = { workspace = true, optional = true }
+
+[package.metadata.rightkit]
+continuous = "held-resource"
+
+[[package.metadata.rightkit.resources]]
+api = "detect"
+file = "src/discovery.rs"
+holds = ["memory"]
+scale = "two process-wide OnceLock slots (one per vendor CLI: Claude, Codex), each one VendorCliStatus (installed flag, path, version line, sign-in flag) filled once by the first detect call for that vendor; fixed size, independent of conversation length or data"
+release = "process exit (the statics have no release function; the cached snapshot is never re-probed)"
+static_note = "fn detect's two OnceLock statics hold a bounded value: one snapshot per vendor, two slots in total, no collection and no data-scale growth. Nothing long-lived is spawned here: probe runs bounded child processes via rightkit_child_process::run and waits for each before returning. The cache has no per-caller hold, so it lasts for the process; it is reachable only through detect and list_models."
+
+[dev-dependencies]
+futures = { version = "0.3" }
+tempfile = { version = "3" }

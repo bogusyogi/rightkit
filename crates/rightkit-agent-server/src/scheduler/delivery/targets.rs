@@ -1,4 +1,6 @@
-pub(super) async fn deliver_schedule_result(
+use super::*;
+
+pub(in super::super) async fn deliver_schedule_result(
     state: &DaemonState,
     root: &Path,
     entry: &ScheduleEntry,
@@ -91,7 +93,7 @@ pub(super) async fn deliver_schedule_result(
 
 /// The overall `deliveryStatus` of a run's targets (R12): `suppressed` when nothing was delivered
 /// and a target was held back by quiet hours; otherwise delivered, partial or failed.
-fn delivery_status(delivered: usize, suppressed: usize, errors: usize) -> &'static str {
+pub(super) fn delivery_status(delivered: usize, suppressed: usize, errors: usize) -> &'static str {
     if errors == 0 && suppressed == 0 {
         "delivered"
     } else if errors == 0 && delivered == 0 {
@@ -103,7 +105,7 @@ fn delivery_status(delivered: usize, suppressed: usize, errors: usize) -> &'stat
     }
 }
 
-async fn deliver_session_message(
+pub(super) async fn deliver_session_message(
     state: &DaemonState,
     session_id: &str,
     target: &DeliveryTarget,
@@ -129,7 +131,7 @@ async fn deliver_session_message(
     .map(|_| ())
 }
 
-fn deliver_desktop_notification(
+pub(super) fn deliver_desktop_notification(
     root: &Path,
     entry: &ScheduleEntry,
     session_id: &str,
@@ -148,7 +150,10 @@ fn deliver_desktop_notification(
     .map(|(_, shown)| shown)
 }
 
-fn desktop_notification_body(source_artifact: Option<&Path>, fallback_content: &str) -> String {
+pub(super) fn desktop_notification_body(
+    source_artifact: Option<&Path>,
+    fallback_content: &str,
+) -> String {
     let artifact = source_artifact
         .map(|path| format!("Artifact: {}\n\n", path.display()))
         .unwrap_or_default();

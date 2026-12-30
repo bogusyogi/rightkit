@@ -1,10 +1,12 @@
+use super::*;
+
 /// The run a schedule result belongs to: the session that ran and the status it ended with.
-struct DeliveredRun<'a> {
-    session_id: &'a str,
-    result_status: &'a str,
+pub(super) struct DeliveredRun<'a> {
+    pub(super) session_id: &'a str,
+    pub(super) result_status: &'a str,
 }
 
-async fn deliver_webhook_result(
+pub(super) async fn deliver_webhook_result(
     state: &DaemonState,
     root: &Path,
     entry: &ScheduleEntry,
@@ -67,7 +69,7 @@ async fn deliver_webhook_result(
     Ok(())
 }
 
-async fn record_sql_remote_delivery(
+pub(super) async fn record_sql_remote_delivery(
     state: &DaemonState,
     record: &rightkit_bot_messaging::RemoteDeliveryRecord,
 ) {

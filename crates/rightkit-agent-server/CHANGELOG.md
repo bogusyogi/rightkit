@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: needs `rightkit-agent-coding-tools` 0.4; browser sessions in server state are type-erased.
+
+## 0.6.3
+
+- Internal: every `include!` fragment is now a module, and source files are at most 2,500 lines; public paths are unchanged.
+- Host options, store writes, session leases, project binding, model policy and terminal status state now live in `rightkit-agent-server-contract`; public paths are unchanged.
+
+## 0.6.2
+
+- Plugin packages are unpacked under resource limits: 64 MiB compressed, 4096 entries, 32 MiB per file and 64 MiB in total. Only regular files and directories are accepted, and a refused package leaves nothing behind. A `file://` URL is read no further than 64 MiB.
+
 ## 0.6.1
 
 - Preserve untracked diffs and counts when an untracked file is edited again by checking Git index membership for `WorkspaceMutationKind::Modified` in `DaemonRunChangesSink::record_mutations`.

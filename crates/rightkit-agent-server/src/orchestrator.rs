@@ -41,15 +41,44 @@ use crate::api::{
 use crate::provider_client::ProviderLlmClient;
 use rightkit_llm::agent_providers::client::capacity::measure_o200k_base as token_count;
 
-include!("orchestrator/worker.rs");
-include!("orchestrator/planning.rs");
-include!("orchestrator/router.rs");
-include!("orchestrator/mechanism_host.rs");
-include!("orchestrator/run_conductor.rs");
-include!("orchestrator/run_conductor/core_helpers.rs");
-include!("orchestrator/run_conductor/finalize_goal.rs");
-include!("orchestrator/run_conductor/victory_gate.rs");
-include!("orchestrator/run_conductor/routing_direct.rs");
-include!("orchestrator/run_conductor/plan_jury.rs");
-include!("orchestrator/run_conductor/benchmark_promotion.rs");
-include!("orchestrator/helpers.rs");
+use rightkit_agent_orchestration::coding::mechanism::{
+    CapabilityDescriptor, CapabilitySource, MechanismDecision, MechanismRequest, MechanismResolver,
+    StaticCapabilitySource, StructuredSignals,
+};
+use rightkit_agent_orchestration::coding::personas::PersonaRegistry;
+use rightkit_agent_orchestration::coding::role_pack::{
+    self, RolePackCatalogEntry, RolePackError as SpawnRolePackError,
+};
+
+#[path = "orchestrator/worker.rs"]
+mod worker;
+pub use worker::*;
+#[path = "orchestrator/planning.rs"]
+mod planning;
+pub use planning::*;
+#[path = "orchestrator/router.rs"]
+mod router_part;
+pub use router_part::*;
+#[path = "orchestrator/mechanism_host.rs"]
+mod mechanism_host;
+pub(crate) use mechanism_host::*;
+#[path = "orchestrator/run_conductor/core_helpers.rs"]
+mod core_helpers;
+#[path = "orchestrator/run_conductor.rs"]
+mod run_conductor;
+use core_helpers::*;
+#[path = "orchestrator/run_conductor/finalize_goal.rs"]
+mod finalize_goal;
+pub(crate) use finalize_goal::*;
+#[path = "orchestrator/run_conductor/victory_gate.rs"]
+mod victory_gate;
+use victory_gate::*;
+#[path = "orchestrator/run_conductor/benchmark_promotion.rs"]
+mod benchmark_promotion;
+#[path = "orchestrator/helpers.rs"]
+mod helpers;
+#[path = "orchestrator/run_conductor/plan_jury.rs"]
+mod plan_jury;
+#[path = "orchestrator/run_conductor/routing_direct.rs"]
+mod routing_direct;
+use helpers::*;

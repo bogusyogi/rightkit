@@ -1,6 +1,7 @@
 //! Job runner (§3, §4.3): one process at a time drives a job, holding an
 //! exclusive per-job lock file.
 
+pub use rightkit_media_gen_core::jobs::{MAX_ATTEMPTS, RESULT_RECOVERED, RESULT_UNUSABLE};
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 
@@ -11,11 +12,6 @@ use rightkit_job_queue::{JobError, JobLocks, Resolution, Submission};
 use crate::providers::{GenRequest, Output, PollOutcome, Provider, ProviderError, SubmitOutcome};
 use crate::store::{self, je, rk_err, Db, Job, SUBMITTED};
 use crate::{credentials, descriptor, ledger, Context, GenError, GenResult};
-
-/// Resubmissions after confirmed provider failures are bounded. Only an idempotent adapter is
-/// resubmitted automatically; a paid, non-idempotent job that the provider CONFIRMS failed ends
-/// `failed` with its reservation released and the user retries explicitly.
-pub const MAX_ATTEMPTS: i64 = 3;
 
 /// Extra sends of the SAME attempt after a failure where the request provably never left (name
 /// lookup, TCP connect, TLS handshake). Such a failure consumes no paid attempt and opens no
@@ -28,25 +24,6 @@ pub const MAX_CONNECT_RETRIES: u32 = 3;
 fn request_never_left(e: &ProviderError) -> bool {
     e.retryable && !e.ambiguous && e.code == "transport"
 }
-
-/// A paid submit that may already be running remotely is never sent twice
-/// without the user's say-so: the job is held as `outcome_unknown`, its
-/// reservation kept, until `job resolve`.
-///
-/// A synchronous paid result that arrived but could not be stored in the
-/// library is held under the same status with the distinct error code
-/// [`RESULT_RECOVERED`]: the bytes are saved under `<data_dir>/recovered`, the
-/// attempt is settled as spent, and only `job resolve --adopt` (store the
-/// recovered file, no provider call) or `--abandon` leaves it. `--resubmit` is
-/// refused for it.
-pub const RESULT_RECOVERED: &str = "result_recovered";
-
-/// A paid provider finished the work (or a download of its finished result failed for good) but
-/// nothing usable is in hand: no bytes were received, so nothing can be adopted. The job is held
-/// under `outcome_unknown` with this error code and the reservation SETTLED at the estimate (the
-/// provider did the work). `--resubmit` is refused (the attempt is settled); `--abandon` closes
-/// it, and the user requests the media again explicitly.
-pub const RESULT_UNUSABLE: &str = "result_unusable";
 
 /// The error code a held job was held with.
 fn held_code(job: &Job) -> Option<String> {

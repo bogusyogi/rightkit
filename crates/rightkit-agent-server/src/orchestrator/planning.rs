@@ -1,3 +1,5 @@
+use super::*;
+
 /// Build the planner's system prompt, advertising the available agent roles and
 /// reusable team presets so the model can only assign work to agents that
 /// actually exist while still respecting user-defined collaboration patterns.
@@ -161,7 +163,7 @@ pub fn parse_plan(raw: &str, registry: &AgentRegistry) -> Result<Vec<TaskNode>, 
 }
 
 /// Extract the outermost `{...}` JSON object from a possibly-fenced response.
-fn extract_json_object(raw: &str) -> Option<&str> {
+pub(super) fn extract_json_object(raw: &str) -> Option<&str> {
     let start = raw.find('{')?;
     let end = raw.rfind('}')?;
     if end > start {

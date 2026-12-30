@@ -55,13 +55,29 @@ The host reads the files beside it under `<host_name>.json` and `<host_name>.fir
 * Any broker method outside `upstream::ALLOWED_METHODS`. No list, reveal-by-id, save, delete, lock or unlock is exposed.
 * Echoing engine text: errors are fixed codes.
 
+## Parent browser
+
+After the allowlist and before the first byte of stdin, the parent process must be a browser of the family the command line
+claims. Otherwise the host exits 2 with `parent_refused`.
+
+| Platform | What the parent must be |
+|---|---|
+| macOS | running code signed by the browser's own identifier and team: Chrome, Brave, Edge, Arc, Vivaldi, Opera; Firefox |
+| Windows | a browser image name (`chrome.exe`, `msedge.exe`, `brave.exe`, `arc.exe`, `vivaldi.exe`, `opera.exe`; `firefox.exe`) with a trusted Authenticode signature by that vendor, checked from cached data only on a handle that shares neither write nor delete, and a signed version resource whose `OriginalFilename` is that name and whose `ProductName` is that browser's. For Chromium the system `cmd.exe` in between is allowed and the process behind it is checked |
+| Linux | a root-owned image at a browser's installed path (distribution packages, vendor packages, snap) |
+| Other | nothing: every launch is refused |
+
+Unsigned or self-built Chromium, Flatpak browsers, portable Linux installs, and scripts or test runners that start the host
+are refused.
+
 ## Engine identity
 
 The broker connection uses `Client::connect_expecting` with the sibling engine executable named by `HostProfile::engine_name`; suite overrides are ignored.
 
 ## Limits (be honest)
 
-* The command line naming the extension is an assertion by whoever spawned the host; any same-user process can spawn it with any argv. The allowlist stops misconfiguration and other extensions, not a local attacker. The real gates are the broker's signed-caller check on the host binary, the engine's lock, and for a one-time code, a card or an identity the owner's approval of each one in the app. **A login's password has no such approval**: a local program that starts this host and names the right site gets it while the vault is unlocked and no agent is at work. While an agent is at work the engine refuses all of them.
+* The parent check says which program is the host's parent. It does not prove that program wrote the input, and a program running as the same user can arrange what appears as a parent, or drive or modify a real browser. So it stops programs that start the host directly; it is not a boundary against hostile code of the same user. The other gates are the broker's signed-caller check on the host binary, the engine's lock, and for a one-time code, a card or an identity the owner's approval of each one in the app. **A login's password has no such approval**: it is given to an admitted caller while the vault is unlocked and no agent is at work. While an agent is at work the engine refuses all of them.
+* On Windows the signature says who published a file and the version resource it covers says which of their programs it is. The names expected of Brave, Vivaldi and Opera come from public file listings, and those of Arc are unconfirmed: a build that names itself otherwise is refused.
 * JS and serde strings are zeroized on a best-effort basis only (reply and request buffers are; intermediate `Value` trees are not).
 * Needs a broker that serves the app's extension label: `rightkit-password-vault` `BrokerConfig::extension_app` (`EXTENSION_METHODS`). The engine must limit `vault.reveal` on that label to the `password` of a login the `url` matches; 0.2.3 and later do.
 * All app-specific names (`host_name`, `service`, `app`, `engine_name`) come from the app's `HostProfile` and registration calls; the crate embeds no product name or legacy fallback.

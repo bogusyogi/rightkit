@@ -1,24 +1,26 @@
-fn cli_json_line(value: &serde_json::Value) -> String {
+use super::*;
+
+pub(super) fn cli_json_line(value: &serde_json::Value) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string())
 }
 
-fn emit_cli_json_line(value: &serde_json::Value) {
+pub(super) fn emit_cli_json_line(value: &serde_json::Value) {
     println!("{}", cli_json_line(value));
     let _ = std::io::stdout().flush();
 }
 
-fn emit_cli_error_json(value: &serde_json::Value) {
+pub(super) fn emit_cli_error_json(value: &serde_json::Value) {
     eprintln!("{}", cli_json_line(value));
 }
 
 /// R10: every error prints the stderr object `{"error":{code,message,retryable}}`
 /// in machine-output mode and the plain message otherwise; stdout carries no
 /// error text.
-fn cli_error_exit(stream_json: bool, code: CliExitCode, message: &str) -> i32 {
+pub(super) fn cli_error_exit(stream_json: bool, code: CliExitCode, message: &str) -> i32 {
     run_error_exit_on_stderr(stream_json, run_exit_code_from_cli(code), message)
 }
 
-fn run_error_exit_on_stderr(machine: bool, code: RunExitCode, message: &str) -> i32 {
+pub(super) fn run_error_exit_on_stderr(machine: bool, code: RunExitCode, message: &str) -> i32 {
     if machine {
         eprintln!("{}", cli_json_line(&run_error_envelope(code, message)));
     } else {
@@ -31,13 +33,13 @@ fn run_error_exit_on_stderr(machine: bool, code: RunExitCode, message: &str) -> 
 /// the host found none and nothing ran. The call is safe to retry, so the exit
 /// is the suite code 3, not 1. `machine` selects the stderr object (`--json`)
 /// over the plain message.
-fn host_unreachable_exit(machine: bool) -> i32 {
+pub(super) fn host_unreachable_exit(machine: bool) -> i32 {
     run_error_exit_on_stderr(machine, RunExitCode::Unreachable, &no_daemon_message())
 }
 
 /// The text of the "no daemon" refusal. Helpers that return `Err(String)` use it so their
 /// callers can tell "no host" (exit 3) from any other failure (exit 1).
-fn no_daemon_message() -> String {
+pub(super) fn no_daemon_message() -> String {
     format!(
         "No running daemon found. Start one with `{app} serve`.",
         app = crate::host_identity::app()
@@ -46,7 +48,7 @@ fn no_daemon_message() -> String {
 
 /// Exit code for a daemon-helper `Err(message)`: 3 when the message is the "no daemon" refusal
 /// (nothing ran, safe to retry), 1 otherwise. Prints the message either way.
-fn daemon_error_exit(machine: bool, message: &str) -> i32 {
+pub(super) fn daemon_error_exit(machine: bool, message: &str) -> i32 {
     if message == no_daemon_message() {
         return host_unreachable_exit(machine);
     }
@@ -56,7 +58,7 @@ fn daemon_error_exit(machine: bool, message: &str) -> i32 {
 
 /// The stable error object (headless-cli.md section 2.5): `code` is fixed per
 /// contract version, `message` is the human text, `retryable` is fixed per code.
-fn run_error_envelope(code: RunExitCode, message: &str) -> serde_json::Value {
+pub(super) fn run_error_envelope(code: RunExitCode, message: &str) -> serde_json::Value {
     serde_json::json!({
         "error": {
             "code": code.class(),
@@ -66,7 +68,7 @@ fn run_error_envelope(code: RunExitCode, message: &str) -> serde_json::Value {
     })
 }
 
-fn cli_exit_code_from_event(
+pub(super) fn cli_exit_code_from_event(
     event: &rightkit_agent_engine_protocol::ProtocolEvent,
 ) -> Option<CliExitCode> {
     use rightkit_agent_engine_protocol::ProtocolEvent::*;
@@ -84,7 +86,7 @@ fn cli_exit_code_from_event(
     }
 }
 
-fn cli_exit_code_from_failure_kind(kind: &str, error: &str) -> CliExitCode {
+pub(super) fn cli_exit_code_from_failure_kind(kind: &str, error: &str) -> CliExitCode {
     match kind {
         "auth" => CliExitCode::Auth,
         "budget" => CliExitCode::Budget,
@@ -98,7 +100,7 @@ fn cli_exit_code_from_failure_kind(kind: &str, error: &str) -> CliExitCode {
     }
 }
 
-fn cli_exit_code_from_error(error: &str) -> CliExitCode {
+pub(super) fn cli_exit_code_from_error(error: &str) -> CliExitCode {
     let error = error.to_ascii_lowercase();
     // Transient provider failures first: a retry can help, and their text may
     // carry words ("auth", "denied") that would otherwise misclassify them.
@@ -132,7 +134,7 @@ fn cli_exit_code_from_error(error: &str) -> CliExitCode {
     }
 }
 
-fn render_cli_stream_event(
+pub(super) fn render_cli_stream_event(
     ev: &rightkit_agent_engine_protocol::ProtocolEvent,
 ) -> serde_json::Value {
     let data = serde_json::to_value(ev).unwrap_or_else(|_| serde_json::json!({}));
@@ -173,8 +175,7 @@ fn render_cli_stream_event(
     value
 }
 
-/// The sequence number of any protocol event. The one definition is RightKit's (#305).
-use rightkit_bot_messaging::daemon::event_seq;
+// The sequence number of any protocol event. The one definition is RightKit's (#305).
 
 /// `--color` resolution: `always`/`never` are absolute; `auto` colors only
 /// when the destination stream is a terminal and `NO_COLOR` is unset.
@@ -190,7 +191,10 @@ pub(crate) fn resolve_color_enabled(
     }
 }
 
-fn print_event(ev: &rightkit_agent_engine_protocol::ProtocolEvent, color: crate::cli::CliColor) {
+pub(super) fn print_event(
+    ev: &rightkit_agent_engine_protocol::ProtocolEvent,
+    color: crate::cli::CliColor,
+) {
     use std::io::IsTerminal as _;
     // The ANSI sequences below are written to stderr, so auto mode keys on
     // stderr being a terminal (Codex exec: --color auto) and honors NO_COLOR.
@@ -269,7 +273,7 @@ fn print_event(ev: &rightkit_agent_engine_protocol::ProtocolEvent, color: crate:
     }
 }
 
-async fn cli_diff(workspace: Option<&str>, staged: bool) -> i32 {
+pub(super) async fn cli_diff(workspace: Option<&str>, staged: bool) -> i32 {
     use rightkit_agent_coding_tools::Tool;
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
 
@@ -314,7 +318,7 @@ async fn cli_diff(workspace: Option<&str>, staged: bool) -> i32 {
     0
 }
 
-fn render_cli_diff_output(
+pub(super) fn render_cli_diff_output(
     workspace: &std::path::Path,
     scope: &str,
     status: &str,
@@ -338,7 +342,7 @@ fn render_cli_diff_output(
 /// What a `{app} review` looks at: the current changes (default), the
 /// changes against a base ref, what is not committed yet, or one commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ReviewScope {
+pub(super) enum ReviewScope {
     Current,
     Base(String),
     Uncommitted,
@@ -348,7 +352,7 @@ enum ReviewScope {
 /// The scope the review flags name. `--base`, `--uncommitted` and `--commit`
 /// exclude one another (clap enforces it; this also refuses a blank value and a
 /// commit that could be read as a git option).
-fn review_scope(
+pub(super) fn review_scope(
     base: Option<&str>,
     uncommitted: bool,
     commit: Option<&str>,
@@ -376,7 +380,11 @@ fn review_scope(
     )
 }
 
-fn build_cli_review_goal(focus: &[String], scope: &ReviewScope, dirs: &[String]) -> String {
+pub(super) fn build_cli_review_goal(
+    focus: &[String],
+    scope: &ReviewScope,
+    dirs: &[String],
+) -> String {
     let mut prompt = format!("Run a read-only auditor pass for the current workspace changes. Create a task categorized as `code-review` so {host} routes this to `auditor`, not the plan-review jury/council. Review git status, git diff, and relevant files as evidence. Findings should lead, ordered by severity, with concrete file/line references wherever possible. Keep summaries brief. If there are no actionable issues, say that clearly and mention any remaining test gaps or residual risk.", host = rightkit_agent_config::app_name());
     match scope {
         ReviewScope::Current => {}
@@ -416,7 +424,7 @@ fn build_cli_review_goal(focus: &[String], scope: &ReviewScope, dirs: &[String])
     prompt
 }
 
-fn is_review_findings_request(focus: &[String]) -> bool {
+pub(super) fn is_review_findings_request(focus: &[String]) -> bool {
     focus
         .first()
         .map(|word| word == "findings")
@@ -427,7 +435,7 @@ fn is_review_findings_request(focus: &[String]) -> bool {
 /// survive from the retired single-agent review; leaving them silently
 /// discarded made `{app} review --max-budget-usd 1` look accepted while
 /// having no effect. Reject them before a session is created instead.
-fn review_rejected_options(
+pub(super) fn review_rejected_options(
     provider: Option<&str>,
     stream_json: bool,
     max_turns: Option<u32>,
@@ -449,7 +457,10 @@ fn review_rejected_options(
     rejected
 }
 
-fn review_findings_session_arg(focus: &[String], explicit: Option<&str>) -> Result<String, String> {
+pub(super) fn review_findings_session_arg(
+    focus: &[String],
+    explicit: Option<&str>,
+) -> Result<String, String> {
     explicit
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -470,7 +481,7 @@ fn review_findings_session_arg(focus: &[String], explicit: Option<&str>) -> Resu
         })
 }
 
-fn is_auditor_transcript_artifact(artifact: &serde_json::Value) -> bool {
+pub(super) fn is_auditor_transcript_artifact(artifact: &serde_json::Value) -> bool {
     let kind = artifact.get("kind").and_then(|value| value.as_str());
     let producer = artifact
         .get("producer")
@@ -480,7 +491,7 @@ fn is_auditor_transcript_artifact(artifact: &serde_json::Value) -> bool {
     kind == Some("subagent_transcript") && producer.contains("auditor")
 }
 
-fn final_assistant_content(messages: &serde_json::Value) -> Option<String> {
+pub(super) fn final_assistant_content(messages: &serde_json::Value) -> Option<String> {
     messages.as_array()?.iter().rev().find_map(|message| {
         (message.get("$kind").and_then(|value| value.as_str()) == Some("assistant"))
             .then(|| message.get("content").and_then(|value| value.as_str()))
@@ -491,7 +502,7 @@ fn final_assistant_content(messages: &serde_json::Value) -> Option<String> {
     })
 }
 
-fn json_string(value: &str) -> String {
+pub(super) fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
 
@@ -504,7 +515,7 @@ fn json_string(value: &str) -> String {
 
 /// Upper bound for a CLI-entered secret; matches the daemon's own
 /// `SaveProviderKey` bound so both sides reject the same input.
-const CLI_SECRET_MAX_LEN: usize = 16_384;
+pub(super) const CLI_SECRET_MAX_LEN: usize = 16_384;
 
 /// Read one secret from stdin without echoing or logging it.
 ///
@@ -585,7 +596,7 @@ pub(crate) fn redact_config_json(value: &mut serde_json::Value) {
 /// serde casing variants the same field can serialize under
 /// (snake_case/camelCase/kebab-case): separators are stripped and the name is
 /// lowercased before matching.
-fn config_key_is_secret(key: &str) -> bool {
+pub(super) fn config_key_is_secret(key: &str) -> bool {
     let normalized: String = key
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())

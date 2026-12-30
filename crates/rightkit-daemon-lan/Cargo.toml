@@ -1,0 +1,51 @@
+[package]
+name = "rightkit-daemon-lan"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The host layer of rightkit-daemon: loopback HTTP host, LAN discovery, and the current-user-only local host, transport and peer checks."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
+# Private per-run child service (`private`): constant-time secret check and the secret itself.
+subtle = "2.6"
+zeroize = "1.9"
+getrandom = "0.4"
+# LAN service discovery (`lan-discovery`): multicast DNS announce and browse.
+mdns-sd = { version = "0.13", optional = true }
+# `app-client`.
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
+tokio = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
+url = { version = "2", optional = true }
+
+# Peer code-signature check (`peer_signature`, rightkit#1319): Security.framework on macOS,
+# WinVerifyTrust on Windows.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3.7", default-features = false }
+core-foundation = { version = "0.10" }
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+# Windows named pipes with a current-user-only DACL.
+windows = { workspace = true }
+
+[features]
+default = []
+# Loopback-only HTTP host with a bearer token (`loopback`). std threads only.
+remote-loopback = []
+# Multicast DNS announce and browse (`lan_discovery`).
+lan-discovery = ["dep:mdns-sd"]
+# `loopback::app_client` and `loopback::session_stream`.
+app-client = ["remote-loopback", "dep:rightkit-http", "dep:tokio", "dep:futures-util", "dep:url"]
+
+[dev-dependencies]
+tempfile = "3"

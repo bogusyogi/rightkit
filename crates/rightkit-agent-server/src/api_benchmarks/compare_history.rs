@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompareRequest {
@@ -20,7 +22,7 @@ pub struct CompareRequest {
 /// Run a blind comparison: either between two models answering a prompt, or between
 /// two agent roles running a task. The outputs are returned blinded (labelled A/B/…
 /// with identities withheld) so the operator can judge without bias.
-async fn run_compare_handler(
+pub(super) async fn run_compare_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<CompareRequest>,
@@ -38,18 +40,18 @@ async fn run_compare_handler(
     }
 }
 
-const MAX_COMPARE_MODELS: usize = 8;
+pub(super) const MAX_COMPARE_MODELS: usize = 8;
 
 /// Unjudged comparisons kept at once; the oldest is dropped first.
-const MAX_PENDING_COMPARISONS: usize = 64;
+pub(super) const MAX_PENDING_COMPARISONS: usize = 64;
 
 /// A comparison id that cannot collide with one finished in the same millisecond.
-fn new_comparison_id() -> String {
+pub(super) fn new_comparison_id() -> String {
     format!("cmp-{}", rightkit_agent_engine_protocol::uuid_v7())
 }
 
 /// Hold a comparison until it is judged. Ids are time-ordered, so the smallest is the oldest.
-fn keep_comparison(
+pub(super) fn keep_comparison(
     comparisons: &mut std::collections::HashMap<
         String,
         rightkit_agent_orchestration::coding::BlindComparison,
@@ -67,7 +69,7 @@ fn keep_comparison(
 }
 
 /// Legacy model-based blind comparison using OpenRouter.
-async fn run_model_compare(
+pub(super) async fn run_model_compare(
     state: &DaemonState,
     body: CompareRequest,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -113,7 +115,7 @@ async fn run_model_compare(
 }
 
 /// Agent-based blind comparison: run two agent roles on the same task and compare results.
-async fn run_agent_compare(
+pub(super) async fn run_agent_compare(
     state: &DaemonState,
     body: CompareRequest,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -194,7 +196,7 @@ pub struct JudgeRequest {
 
 /// Record the winning label for a comparison, reveal the field, and feed the
 /// pick to the audit log as model-selection evidence.
-async fn judge_compare_handler(
+pub(super) async fn judge_compare_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<JudgeRequest>,
@@ -225,9 +227,9 @@ async fn judge_compare_handler(
     })))
 }
 
-const BENCHMARK_OUTPUT_LIMIT: usize = 16 * 1024;
+pub(super) const BENCHMARK_OUTPUT_LIMIT: usize = 16 * 1024;
 
-fn bounded_benchmark_output(text: impl Into<String>) -> String {
+pub(super) fn bounded_benchmark_output(text: impl Into<String>) -> String {
     let text = text.into();
     if text.len() <= BENCHMARK_OUTPUT_LIMIT {
         return text;
@@ -250,7 +252,7 @@ pub(crate) async fn record_benchmark_history(
     record_benchmark_history_with_detail(state, report, None).await
 }
 
-async fn record_benchmark_history_with_detail(
+pub(super) async fn record_benchmark_history_with_detail(
     state: &DaemonState,
     report: &rightkit_agent_orchestration::coding::BenchmarkReport,
     detail: Option<rightkit_agent_engine_storage::BenchmarkDetail>,

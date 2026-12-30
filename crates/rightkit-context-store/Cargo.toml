@@ -1,0 +1,41 @@
+[package]
+name = "rightkit-context-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Durable memory store layer of the context runtime: records, admission, recall, lifecycle and host paths."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_context_store"
+path = "src/lib.rs"
+
+[features]
+default = []
+
+[dependencies]
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
+rightkit-memory-store = { version = "0.4.0", path = "../rightkit-memory-store" }
+rightkit-memory-core = { version = "0.4.0", path = "../rightkit-memory-core", features = ["embed"] }
+rightkit-context-protocol = { version = "0.4.0", path = "../rightkit-context-protocol" }
+rightkit-repo-graph = { version = "0.7.0", path = "../rightkit-repo-graph" }
+rightkit-context-federation = { version = "0.5.0", path = "../rightkit-context-federation" }
+rightkit-adapt = { version = "0.2.2", path = "../rightkit-adapt" }
+rightkit-db = { version = "0.5.3", features = ["bundled", "hooks"], path = "../rightkit-db" }
+rightkit-embed = { version = "0.7.2", path = "../rightkit-embed" }
+rightkit-logs = { version = "0.4.9", default-features = false, path = "../rightkit-logs" }
+rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
+rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+thiserror = { version = "2" }
+tokio-util = { version = "0.7" }
+getrandom = { version = "0.4" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-models = { version = "0.7.10", path = "../rightkit-models" }
+tempfile = { version = "3" }

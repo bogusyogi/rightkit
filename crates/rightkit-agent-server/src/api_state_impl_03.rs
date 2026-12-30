@@ -1,3 +1,5 @@
+use super::*;
+
 impl DaemonState {
     pub(crate) fn create_recipe_session_with_toolset_policy(
         &self,
@@ -35,7 +37,7 @@ impl DaemonState {
         Ok(self.create_session_with_options(id, None, workspace_root, title, None, options))
     }
 
-    fn resolve_session_execution_network_profile(
+    pub(super) fn resolve_session_execution_network_profile(
         &self,
         workspace_root: &str,
         execution_backend: Option<&str>,
@@ -69,7 +71,7 @@ impl DaemonState {
         }
     }
 
-    fn resolve_session_execution_resource_limits(
+    pub(super) fn resolve_session_execution_resource_limits(
         &self,
         workspace_root: &str,
         execution_backend: Option<&str>,

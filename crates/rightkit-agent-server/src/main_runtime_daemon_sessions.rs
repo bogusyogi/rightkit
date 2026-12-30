@@ -1,4 +1,6 @@
-fn same_cli_path(left: &str, right: &str) -> bool {
+use super::*;
+
+pub(super) fn same_cli_path(left: &str, right: &str) -> bool {
     fn normalize(raw: &str) -> String {
         let trimmed = raw.trim().trim_end_matches(['\\', '/']);
         std::fs::canonicalize(trimmed)
@@ -10,7 +12,7 @@ fn same_cli_path(left: &str, right: &str) -> bool {
     !left.trim().is_empty() && normalize(left) == normalize(right)
 }
 
-async fn daemon_session(command: SessionCommand) -> i32 {
+pub(super) async fn daemon_session(command: SessionCommand) -> i32 {
     match command {
         SessionCommand::List { status, tag, json } => daemon_session_list(status, tag, json).await,
         SessionCommand::Search { query, limit } => daemon_session_search(&query, limit).await,
@@ -34,7 +36,7 @@ async fn daemon_session(command: SessionCommand) -> i32 {
 
 /// `--json` output of a session list: the rows under one `schema_version`
 /// object, so every `--json` result is one tagged value (headless R12, D12).
-fn sessions_json_envelope(listed: &str) -> String {
+pub(super) fn sessions_json_envelope(listed: &str) -> String {
     let rows: serde_json::Value =
         serde_json::from_str(listed).unwrap_or_else(|_| serde_json::json!([]));
     serde_json::json!({
@@ -44,7 +46,11 @@ fn sessions_json_envelope(listed: &str) -> String {
     .to_string()
 }
 
-async fn daemon_session_list(status: Option<String>, tag: Option<String>, json: bool) -> i32 {
+pub(super) async fn daemon_session_list(
+    status: Option<String>,
+    tag: Option<String>,
+    json: bool,
+) -> i32 {
     // DL-014: `{app} ps`/`{app} sessions` reach the daemon through
     // the shared `LifecycleAuthority` (`Start { Background }`) rather than
     // calling the autostart coordinator directly; see
@@ -118,7 +124,7 @@ async fn daemon_session_list(status: Option<String>, tag: Option<String>, json: 
     }
 }
 
-async fn daemon_session_search(query: &str, limit: usize) -> i32 {
+pub(super) async fn daemon_session_search(query: &str, limit: usize) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -152,7 +158,7 @@ async fn daemon_session_search(query: &str, limit: usize) -> i32 {
     }
 }
 
-async fn daemon_session_delete(session_id: &str) -> i32 {
+pub(super) async fn daemon_session_delete(session_id: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -188,7 +194,7 @@ async fn daemon_session_delete(session_id: &str) -> i32 {
     }
 }
 
-async fn daemon_session_set_status(session_id: &str, status: &str) -> i32 {
+pub(super) async fn daemon_session_set_status(session_id: &str, status: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -225,7 +231,7 @@ async fn daemon_session_set_status(session_id: &str, status: &str) -> i32 {
     }
 }
 
-async fn daemon_session_set(
+pub(super) async fn daemon_session_set(
     session_id: &str,
     title: Option<String>,
     model: Option<String>,
@@ -299,7 +305,7 @@ async fn daemon_session_set(
     }
 }
 
-fn url_encode_component(input: &str) -> String {
+pub(super) fn url_encode_component(input: &str) -> String {
     let mut out = String::new();
     for byte in input.bytes() {
         match byte {

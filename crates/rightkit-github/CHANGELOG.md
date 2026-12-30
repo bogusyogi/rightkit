@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Needs `rightkit-agent-orchestration` 0.4.
+
 ## 0.4.0
 
 - Breaking for dependents: needs `rightkit-agent-orchestration` 0.3, and types of that crate are in the public API.

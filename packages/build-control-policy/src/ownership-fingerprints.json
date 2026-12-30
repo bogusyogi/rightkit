@@ -437,6 +437,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-tool-spi",
+      "capability": "agent-tool-spi",
+      "summary": "The Tool trait, ToolContext and the state the coding tools share (workspace file service, sandbox, process records).; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    },
+    {
       "package": "rightkit-agent-tools",
       "capability": "agent-tools",
       "summary": "One typed tool interface for agents over rightkit-automation, rightkit-qa, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI.; declaration-only detection (no precise implementation fingerprint)",
@@ -445,6 +455,46 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-tools-fs-exec",
+      "capability": "agent-tools-fs-exec",
+      "summary": "The coding tools for reading, editing and patching files and for running processes (shell, background shells, PTY).; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    },
+    {
+      "package": "rightkit-agent-tools-runtime-ext",
+      "capability": "agent-tools-runtime-ext",
+      "summary": "The coding tools for MCP, LSP, notebooks, media, tasks, sub-agents and the other runtime extensions.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    },
+    {
+      "package": "rightkit-agent-tools-vcs",
+      "capability": "agent-tools-vcs",
+      "summary": "The coding tools for git, GitHub, worktrees, workspace checkpoints and workspace search.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    },
+    {
+      "package": "rightkit-agent-tools-web-cloud",
+      "capability": "agent-tools-web-cloud",
+      "summary": "The coding tools for the browser, web fetch and search, cloud providers and tunnels.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
       ]
     },
     {
@@ -1404,9 +1454,31 @@
       ]
     },
     {
+      "package": "rightkit-code-audit-providers-security",
+      "capability": "code-audit-providers-security",
+      "summary": "Security providers used by the code audit engine; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-code-audit-qualification",
       "capability": "code-audit-qualification",
       "summary": "Qualification tooling for the code audit engine: fixture bench scoring, semantic capsule bridge, assurance record validation and security-control observation; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-code-audit-review-runtime",
+      "capability": "code-audit-review-runtime",
+      "summary": "Audit workflow ports used by the code audit engine; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5355,9 +5427,31 @@
       ]
     },
     {
+      "package": "rightkit-sync-core",
+      "capability": "cloud-sync-engine",
+      "summary": "Engine, ledger, adapter traits and helper-process backend behind rightkit-sync; apps depend on rightkit-sync.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-sync-keys",
       "capability": "sync-key-management",
       "summary": "End-to-end sync key management: account data key, versioned rotation, per-zone key derivation, OS credential storage and device-approval key transfer (X25519, short code, AEAD); declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-sync-transcripts",
+      "capability": "transcript-sync",
+      "summary": "Transcript records, migration, recovery and transcript sync host behind rightkit-sync; apps depend on rightkit-sync.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5395,6 +5489,26 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-tauri-daemon-bridge",
+      "capability": "tauri-daemon-bridge",
+      "summary": "The Tauri side of a loopback daemon or resident engine: command policy, typed daemon calls, event forwarding, attach and companion tie.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-tauri-domain-bridges",
+      "capability": "tauri-domain-bridges",
+      "summary": "Optional Tauri commands for one product domain each: Agent Room and vendor CLI accounts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
@@ -5498,6 +5612,16 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-tauri-updater",
+      "capability": "tauri-background-update",
+      "summary": "Background update checks for Tauri apps: native scheduling around tauri-plugin-updater.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {

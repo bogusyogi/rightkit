@@ -25,6 +25,9 @@ The app supplies names, wording and screens: the service name, the agent label, 
 
 ## Job sign-in
 
+The broker reports each agent's id and, once, its capability token (`Event::AgentToken`); start the agent's MCP server with
+the token in `RIGHTKIT_VAULT_MCP_TOKEN`. The broker keeps only the token's digest.
+
 On a machine that runs many jobs under one user, bind an agent to a job with `oidc`: `issuer`, `keys_url`, `audience`, `subject` and optional `claims`. The agent then calls `vault.workload.identify` with `{principal_id, token}` before its hello.
 
 - RS256 and ES256 only. All values are compared exactly; patterns are refused.

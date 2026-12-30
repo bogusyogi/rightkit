@@ -66,6 +66,12 @@ pub(crate) async fn fire_bot_once(
     );
 }
 
-include!("execution/agent.rs");
-include!("execution/script.rs");
-include!("execution/manual_and_events.rs");
+#[path = "execution/agent.rs"]
+mod agent;
+pub(super) use agent::*;
+#[path = "execution/script.rs"]
+mod script;
+pub(crate) use script::*;
+#[path = "execution/manual_and_events.rs"]
+mod manual_and_events;
+pub use manual_and_events::*;

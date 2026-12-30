@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn command_status(
     state: &DaemonState,
     active_session_id: Option<&str>,
@@ -102,7 +104,7 @@ MCP config: {}",
     command_ok(output)
 }
 
-fn doctor_status_label(status: crate::doctor::Status) -> &'static str {
+pub(super) fn doctor_status_label(status: crate::doctor::Status) -> &'static str {
     match status {
         crate::doctor::Status::Pass => "ready",
         crate::doctor::Status::Warn => "ready with warnings",

@@ -24,6 +24,9 @@ impl BlueprintOperation for Counting {
 
 #[test]
 fn an_identical_refresh_runs_again() {
+    if !crate::alone(concat!(module_path!(), "::an_identical_refresh_runs_again")) {
+        return;
+    }
     let root = tempfile::tempdir().expect("scratch dir");
     let path = root.path().to_string_lossy().into_owned();
     let service = NativeService::new(

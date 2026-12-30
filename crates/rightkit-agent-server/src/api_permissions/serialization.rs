@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn parse_permission_decision(
     s: &str,
 ) -> Option<rightkit_agent_policy::PermissionDecision> {
@@ -9,7 +11,9 @@ pub(crate) fn parse_permission_decision(
     }
 }
 
-fn permission_decision_label(decision: rightkit_agent_policy::PermissionDecision) -> &'static str {
+pub(super) fn permission_decision_label(
+    decision: rightkit_agent_policy::PermissionDecision,
+) -> &'static str {
     match decision {
         rightkit_agent_policy::PermissionDecision::Allow => "allow",
         rightkit_agent_policy::PermissionDecision::Ask => "ask",
@@ -17,7 +21,9 @@ fn permission_decision_label(decision: rightkit_agent_policy::PermissionDecision
     }
 }
 
-fn permission_rule_source_label(source: rightkit_agent_policy::RuleSource) -> &'static str {
+pub(super) fn permission_rule_source_label(
+    source: rightkit_agent_policy::RuleSource,
+) -> &'static str {
     match source {
         rightkit_agent_policy::RuleSource::Builtin => "builtin",
         rightkit_agent_policy::RuleSource::Project => "project",
@@ -26,7 +32,10 @@ fn permission_rule_source_label(source: rightkit_agent_policy::RuleSource) -> &'
     }
 }
 
-fn permission_rule_row(index: usize, rule: &rightkit_agent_policy::Rule) -> serde_json::Value {
+pub(super) fn permission_rule_row(
+    index: usize,
+    rule: &rightkit_agent_policy::Rule,
+) -> serde_json::Value {
     serde_json::json!({
         "index": index,
         "pattern": &rule.pattern,
@@ -35,7 +44,7 @@ fn permission_rule_row(index: usize, rule: &rightkit_agent_policy::Rule) -> serd
     })
 }
 
-fn persistent_permission_rule_row(
+pub(super) fn persistent_permission_rule_row(
     index: usize,
     rule: &PersistentPermissionRule,
     scope: &str,
@@ -50,7 +59,7 @@ fn persistent_permission_rule_row(
     })
 }
 
-fn persistent_permission_rules_json(
+pub(super) fn persistent_permission_rules_json(
     state: &DaemonState,
     store: &PersistentPermissionRuleStore,
     scope: &str,
@@ -100,7 +109,9 @@ fn persistent_permission_rules_json(
     }
 }
 
-fn validate_permission_rule_store(store: &PersistentPermissionRuleStore) -> Result<(), String> {
+pub(super) fn validate_permission_rule_store(
+    store: &PersistentPermissionRuleStore,
+) -> Result<(), String> {
     for rule in &store.user {
         validate_persistent_permission_rule(rule)?;
     }
@@ -112,7 +123,9 @@ fn validate_permission_rule_store(store: &PersistentPermissionRuleStore) -> Resu
     Ok(())
 }
 
-fn validate_persistent_permission_rule(rule: &PersistentPermissionRule) -> Result<(), String> {
+pub(super) fn validate_persistent_permission_rule(
+    rule: &PersistentPermissionRule,
+) -> Result<(), String> {
     if rule.pattern.trim().is_empty() {
         return Err("empty permission rule pattern".to_string());
     }
@@ -127,7 +140,7 @@ fn validate_persistent_permission_rule(rule: &PersistentPermissionRule) -> Resul
     .map_err(|e| e.to_string())
 }
 
-fn permission_mode_label(mode: rightkit_agent_policy::PermissionMode) -> &'static str {
+pub(super) fn permission_mode_label(mode: rightkit_agent_policy::PermissionMode) -> &'static str {
     match mode {
         rightkit_agent_policy::PermissionMode::Plan => "Plan",
         rightkit_agent_policy::PermissionMode::Ask => "Ask",
@@ -170,7 +183,7 @@ pub(crate) fn project_rule_key(workspace_root: &str) -> String {
     project_rule_key_with(&resolved, cfg!(any(windows, target_os = "macos")))
 }
 
-fn project_rule_key_with(workspace_root: &str, fold_case: bool) -> String {
+pub(super) fn project_rule_key_with(workspace_root: &str, fold_case: bool) -> String {
     let mut key = workspace_root.trim().replace('\\', "/");
     let drive_root =
         |k: &str| k.len() == 3 && k.as_bytes()[0].is_ascii_alphabetic() && k.ends_with(":/");

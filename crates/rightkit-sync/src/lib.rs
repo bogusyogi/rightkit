@@ -5,59 +5,45 @@
 pub mod adapter;
 #[cfg(feature = "archive")]
 pub mod archive;
-mod backoff;
 #[cfg(feature = "cipher")]
 pub mod cipher;
 #[cfg(feature = "drive")]
 pub mod drive;
 pub mod duty_lease;
-mod engine;
-mod error;
 #[cfg(feature = "cipher")]
 pub mod families;
-#[cfg(feature = "helper")]
-pub mod helper;
-#[cfg(feature = "history-recovery")]
-pub mod history_recovery;
 #[cfg(feature = "http")]
 pub mod http;
-mod ledger;
 #[cfg(feature = "memory-rows")]
 pub mod memory_rows;
-mod record;
-#[cfg(feature = "transcripts")]
-pub mod recovery_marker;
 #[cfg(all(feature = "cipher", feature = "drive"))]
 pub mod runtime;
-mod schedule;
 #[cfg(any(feature = "drive", feature = "http"))]
 pub mod scope;
-mod storage;
-mod swift_observer;
-mod traits;
-#[cfg(feature = "transcript-host")]
-pub mod transcript_host;
-#[cfg(feature = "transcripts")]
-pub mod transcripts;
 #[cfg(feature = "vault")]
 pub mod vault;
-pub mod wire;
-mod zone_copy;
 
-pub use backoff::BackoffPolicy;
-pub use engine::{
-    ConsentChoice, PassOutcome, PassReport, SyncConfig, SyncEngine, SyncEngineBuilder, SyncMetrics,
-    SyncStatus,
+#[cfg(feature = "helper")]
+pub use rightkit_sync_core::helper;
+pub use rightkit_sync_core::traits::*;
+pub use rightkit_sync_core::wire;
+pub use rightkit_sync_core::{
+    copy_zone, field, next_delay, read_tombstone, should_continue, sync_once, work_outcome,
+    write_tombstone, BackoffPolicy, ConsentChoice, ConsentRequest, FieldValue, FileStorage, Ledger,
+    LedgerStorage, LedgerStore, PassOutcome, PassReport, RawRecord, RemoteVersion, SchedulePolicy,
+    SyncBudget, SyncConfig, SyncEngine, SyncEngineBuilder, SyncError, SyncMetrics, SyncReport,
+    SyncResult, SyncStatus, WorkOutcome, ZoneCopy,
 };
-pub use error::{SyncError, SyncResult};
-pub use ledger::{ConsentRequest, Ledger, LedgerStore, RemoteVersion};
-pub use record::{field, read_tombstone, write_tombstone, FieldValue, RawRecord};
+
+#[cfg(feature = "history-recovery")]
+pub use rightkit_sync_transcripts::history_recovery;
 #[cfg(feature = "transcripts")]
-pub use recovery_marker::{RecoveryConsent, ReplayReceipt};
-pub use schedule::{
-    next_delay, should_continue, sync_once, work_outcome, SchedulePolicy, SyncBudget, SyncReport,
-    WorkOutcome,
-};
-pub use storage::{FileStorage, LedgerStorage};
-pub use traits::*;
-pub use zone_copy::{copy_zone, ZoneCopy};
+pub use rightkit_sync_transcripts::{recovery_marker, transcripts, RecoveryConsent, ReplayReceipt};
+#[cfg(feature = "transcript-host")]
+pub use rightkit_sync_transcripts::{swift_native_observer, transcript_host};
+
+// The modules name the core's items as `crate::engine::X` and the like.
+#[cfg(feature = "vault")]
+use rightkit_sync_core::storage;
+#[cfg(any(feature = "cipher", feature = "drive", feature = "http"))]
+use rightkit_sync_core::{engine, error, record, traits};

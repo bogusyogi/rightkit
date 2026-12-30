@@ -752,51 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn one_file_parses_as_before() {
-        let args = transcribe(&["transcribe", "a.wav"]).unwrap();
-        assert_eq!(args.files, vec![PathBuf::from("a.wav")]);
-        assert_eq!(args.list, None);
-        assert_eq!(args.format, Format::Txt);
-    }
-
-    #[test]
-    fn several_files_and_a_list_parse() {
-        let args = transcribe(&[
-            "transcribe",
-            "a.wav",
-            "b.wav",
-            "--list",
-            "more.txt",
-            "--format=json",
-            "--out",
-            "dir",
-        ])
-        .unwrap();
-        assert_eq!(
-            args.files,
-            vec![PathBuf::from("a.wav"), PathBuf::from("b.wav")]
-        );
-        assert_eq!(args.list, Some(PathBuf::from("more.txt")));
-        assert_eq!(args.format, Format::Json);
-        assert_eq!(args.out, Some(PathBuf::from("dir")));
-    }
-
-    #[test]
-    fn a_list_alone_is_enough() {
-        let args = transcribe(&["transcribe", "--list=all.txt"]).unwrap();
-        assert!(args.files.is_empty());
-        assert_eq!(args.list, Some(PathBuf::from("all.txt")));
-    }
-
-    #[test]
-    fn no_input_is_a_usage_error() {
-        assert!(matches!(
-            transcribe(&["transcribe", "--format", "json"]),
-            Err(CliError::Usage(_))
-        ));
-    }
-
-    #[test]
     fn several_files_without_out_need_json() {
         let args = transcribe(&["transcribe", "a.wav", "b.wav"]).unwrap();
         let inputs = collect_inputs(&args).unwrap();

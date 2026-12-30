@@ -12,9 +12,6 @@
 //! The host app installs a [`chat::brand::Brand`] and a `rightkit_app_host::AppHost` once at
 //! start; until then the bridge answers with neutral names and no state folder.
 
+pub use rightkit_chat_bridge_adapters::*;
+
 pub mod chat;
-pub mod claude_chats;
-#[cfg(windows)]
-pub mod claude_watch;
-#[cfg(feature = "reply-watch")]
-pub mod reply_source;

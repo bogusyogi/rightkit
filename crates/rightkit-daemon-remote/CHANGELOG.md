@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- A request body must arrive within 15 seconds; otherwise the answer is `408 {"error": "body_read_timeout"}` and the connection closes.
+- One peer address holds at most 64 connections at once; further ones are closed at accept.
+
 ## 0.1.1
 
 - `tokio` (feature `remote`/`relay`) now asks for the `full` feature list and at least 1.53.3. No source change.

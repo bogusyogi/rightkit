@@ -1,4 +1,5 @@
-//! One program for the tests that change nothing shared by their process, so the crate links once for them all.
+//! Suites that leave the process environment alone.
+
 mod assurance_projection;
 mod attack_path_synthesis;
 mod audit_conformance;
@@ -10,6 +11,7 @@ mod domain_contracts;
 mod family_ast_grep_container_iac;
 mod family_dependency_osv;
 mod family_imported_sarif;
+mod finding_history;
 mod javascript_native_accuracy;
 mod kotlin_detekt_accuracy;
 mod legacy_registry_command_parity;

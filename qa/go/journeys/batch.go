@@ -2,13 +2,14 @@ package journeys
 
 import (
 	"bytes"
-
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/gateoutput"
@@ -37,14 +39,18 @@ type Exclusion struct {
 
 // Attempt describes one process. Test output is never copied to disk.
 type Attempt struct {
-	Session    *observation.Session `json:"session,omitempty"`
-	Program    string               `json:"program"`
-	SHA256     string               `json:"sha256"`
-	Tests      []string             `json:"tests"`
-	StartedAt  time.Time            `json:"started_at"`
-	DurationMS int64                `json:"duration_ms"`
-	Status     string               `json:"status"`
-	Reason     string               `json:"reason,omitempty"`
+	Session *observation.Session `json:"session,omitempty"`
+	// SessionState is recorded, or unknown when the program left no usable record: nobody knows then what became of the app and the data.
+	SessionState string `json:"session_state,omitempty"`
+	// Unproven names the programs beside the app that Gate did not store under that name, so nothing says whose they are.
+	Unproven   []string  `json:"unproven_beside,omitempty"`
+	Program    string    `json:"program"`
+	SHA256     string    `json:"sha256"`
+	Tests      []string  `json:"tests"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason,omitempty"`
 }
 
 type leaf struct {
@@ -144,16 +150,36 @@ func checkpoint(out string, r *Result) error {
 }
 
 // digests are the SHA-256 of the app and the right-ctl a desktop session must run. code is the app's without its signature.
-type digests struct{ app, code, controller string }
+type digests struct {
+	app, code, controller string
+	// stored holds every SHA-256 the records give for a file name, with that of its code on a Mac.
+	stored map[string][]string
+}
 
-// ran says whether the session ran Gate's app, signed since or not, and Gate's right-ctl.
+// ran says whether the session ran Gate's app, signed since or not, and Gate's right-ctl. A program beside the app whose name Gate
+// stored must be Gate's too; the receipt lists the others.
 func (d digests) ran(s *observation.Session) bool {
+	for name, beside := range s.Beside {
+		if known := d.stored[name]; len(known) > 0 && !slices.Contains(known, beside.SHA256) && (beside.Code == "" || !slices.Contains(known, beside.Code)) {
+			return false
+		}
+	}
 	return s.HelperSHA256 == d.controller && (s.AppSHA256 == d.app || d.code != "" && s.AppCodeSHA256 == d.code)
+}
+
+func (d digests) unproven(s *observation.Session) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(s.Beside)) {
+		if len(d.stored[name]) == 0 {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // underTest finds both in Gate's records when a picked journey drives the desktop. The app must be of the tested commit.
 func underTest(records []gateoutput.Record, commit string, programs Programs, picked []Journey) (digests, error) {
-	if !slices.ContainsFunc(picked, func(j Journey) bool { return j.Surface == "dev" }) {
+	if !slices.ContainsFunc(picked, managed) {
 		return digests{}, nil
 	}
 	if programs == (Programs{}) {
@@ -185,10 +211,29 @@ func underTest(records []gateoutput.Record, commit string, programs Programs, pi
 	if Platform() == "macos" {
 		under.code, _ = observation.CodeDigest(app.Path) // Without one only the exact file qualifies.
 	}
+	under.stored = map[string][]string{}
+	for _, r := range records {
+		if r.Commit != commit {
+			continue // An older build of the same name proves nothing.
+		}
+		for _, workspace := range r.Workspaces {
+			for _, kept := range workspace.Stored {
+				for name, sum := range kept.SHA256 {
+					base := filepath.Base(filepath.FromSlash(name))
+					under.stored[base] = append(under.stored[base], sum)
+					if Platform() == "macos" {
+						if code, err := observation.CodeDigest(filepath.Join(kept.Folder, filepath.FromSlash(name))); err == nil {
+							under.stored[base] = append(under.stored[base], code)
+						}
+					}
+				}
+			}
+		}
+	}
 	return under, nil
 }
 
-func execute(root string, stored []string, out string, text []byte, commit string, records []gateoutput.Record, m *Manifest, picked []Journey, stdout, stderr io.Writer) int {
+func execute(root string, stored []string, out string, text []byte, commit string, records []gateoutput.Record, m *Manifest, picked []Journey, stdout, stderr, show io.Writer) int {
 	refuse := func(err error) int { fmt.Fprintln(stderr, "qa-journeys:", err); return 2 }
 	record := records[0]
 	batches, err := plan(record, commit, picked)
@@ -214,7 +259,7 @@ func execute(root string, stored []string, out string, text []byte, commit strin
 		return refuse(err)
 	}
 	r := Result{Schema: Schema, App: m.App, Platform: Platform(), Commit: commit, Tree: record.Tree,
-		RunnerSHA256: runner, BuildDigest: record.BuildDigest, TestDigest: record.TestDigest, Toolchain: runtime.Version(),
+		RunnerSHA256: runner, BuildDigest: record.BuildDigest, TestDigest: record.TestDigest, Toolchain: runtime.Version(), RunID: rand.Text(), Host: host(),
 		ManifestSHA256: digest(text), StartedAt: time.Now().UTC(), Verdict: pending, Excluded: exclusions(m, picked)}
 	for _, j := range picked {
 		r.Journeys = append(r.Journeys, Outcome{ID: j.ID, Surface: j.Surface, Tokens: j.Tokens, Batch: j.Batch, Reset: j.Reset,
@@ -248,7 +293,7 @@ func execute(root string, stored []string, out string, text []byte, commit strin
 		if !save() {
 			return 1
 		}
-		results, aborted := runBatch(root, out, m.App, under, i+1, b, &a, min(time.Until(stop), 90*time.Minute))
+		results, appBuild, aborted := runBatch(root, out, m.App, under, i+1, b, &a, min(time.Until(stop), 90*time.Minute), show)
 		a.DurationMS = time.Since(a.StartedAt).Milliseconds()
 		r.Programs[i] = a
 		for _, l := range b.leaves {
@@ -262,6 +307,10 @@ func execute(root string, stored []string, out string, text []byte, commit strin
 				o.Status, o.Reason = t.Status, t.Reason
 			}
 			o.Tests = append(o.Tests, t)
+			// Of two builds the worse one stands for the journey.
+			if o.AppBuild == "" || o.AppBuild == "matched" {
+				o.AppBuild = appBuild
+			}
 			o.DurationMS = time.Since(o.StartedAt).Milliseconds()
 			o.Actual = fmt.Sprintf("%d of %d tests reported, outcome %s", len(o.Tests), len(picked[l.row].Go.Tests), o.Status)
 		}
@@ -275,6 +324,14 @@ func execute(root string, stored []string, out string, text []byte, commit strin
 	r.Verdict = Passed
 	// A program that failed after its tests reported does not qualify the run, whatever they reported.
 	for _, a := range r.Programs {
+		if s := a.Session; s != nil {
+			fmt.Fprintf(stdout, "session  %s  close %s, restore %s, reopen %s\n", a.Program, s.Close, s.Restore, s.Reopen)
+			if len(a.Unproven) > 0 {
+				fmt.Fprintf(stdout, "session  %s  not compared with Gate: %s\n", a.Program, strings.Join(a.Unproven, ", "))
+			}
+		} else if a.SessionState != "" {
+			fmt.Fprintf(stdout, "session  %s  close, restore and reopen unknown\n", a.Program)
+		}
 		if a.Status != Passed {
 			r.Verdict = Failed
 			fmt.Fprintln(stdout, strings.TrimSpace(fmt.Sprintf("%-8s program %s  %s", a.Status, a.Program, a.Reason)))
@@ -288,8 +345,17 @@ func execute(root string, stored []string, out string, text []byte, commit strin
 		if o.Status != Passed {
 			r.Verdict = Failed
 		}
-		fmt.Fprintln(stdout, strings.TrimSpace(fmt.Sprintf("%-8s %s  %s", o.Status, o.ID, o.Reason)))
+		note := o.Reason
+		if o.Status == Passed && o.AppBuild != "matched" {
+			note = "app build not checked"
+		}
+		fmt.Fprintln(stdout, strings.TrimSpace(fmt.Sprintf("%-8s %s  %s", o.Status, o.ID, note)))
 	}
+	where := ""
+	if r.Host.Remote {
+		where = ", over SSH"
+	}
+	fmt.Fprintf(stdout, "%-8s run on %s %s, login session %s%s\n", r.Verdict, r.Platform, r.Host.OS, r.Host.Session, where)
 	r.EndedAt = time.Now().UTC()
 	if !save() || r.Verdict != Passed {
 		return 1
@@ -303,10 +369,24 @@ type transcript struct {
 	progress, cases chan struct{}
 	buf             bytes.Buffer
 	overflow        bool
+	mu              sync.Mutex
+	frozen          bool
+}
+
+// freeze keeps what is written until now and drains the rest.
+func (t *transcript) freeze() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.frozen = true
 }
 
 func (t *transcript) Write(p []byte) (int, error) {
 	t.activity(p)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.frozen {
+		return len(p), nil
+	}
 	n := min(len(p), maxTranscript-t.buf.Len())
 	if n < len(p) {
 		t.overflow = true
@@ -315,12 +395,14 @@ func (t *transcript) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func runBatch(root, out, app string, under digests, index int, b batch, a *Attempt, budget time.Duration) (map[string]TestOutcome, bool) {
-	tests := map[string]TestOutcome{}
+func runBatch(root, out, app string, under digests, index int, b batch, a *Attempt, budget time.Duration, show io.Writer) (map[string]TestOutcome, string, bool) {
+	tests, appBuild := map[string]TestOutcome{}, "not-checked"
+	var buf transcript
+	// Nothing trustworthy was reported, so no test has an outcome. That is no failure of the app.
 	abort := func(why string) {
 		a.Status, a.Reason = Failed, why
 		for _, name := range a.Tests {
-			tests[name] = TestOutcome{Test: name, Status: Failed, Reason: why}
+			tests[name] = TestOutcome{Test: name, Status: Missing, Reason: why}
 		}
 	}
 	// The tests reported. What failed is the program or its session, so their outcomes stay.
@@ -329,7 +411,6 @@ func runBatch(root, out, app string, under digests, index int, b batch, a *Attem
 	if err != nil || got != b.program.SHA256 {
 		abort("stored test program changed before launch")
 	} else {
-		var buf transcript
 		var pattern []string
 		for _, name := range a.Tests {
 			pattern = append(pattern, regexp.QuoteMeta(name))
@@ -341,17 +422,15 @@ func runBatch(root, out, app string, under digests, index int, b batch, a *Attem
 		var runErr error
 		var interrupted string
 		if pathErr == nil {
-			runErr, interrupted = runWorker(cmd, &buf, budget, file, b.policy.Reset)
+			runErr, interrupted = runWorker(cmd, &buf, budget, file, b.policy)
 		}
-		switch {
-		case pathErr != nil:
+		if pathErr != nil {
 			abort("invalid managed session path")
-		case interrupted != "":
-			abort(interrupted)
-		case buf.overflow:
-			abort("test transcript exceeded the in-memory limit")
-		default:
-			observed, err := reconcile(buf.buf.Bytes(), a.Tests, runErr)
+		} else {
+			if interrupted == "" && buf.overflow {
+				interrupted = "test transcript exceeded the in-memory limit"
+			}
+			observed, err := outcomes(buf.buf.Bytes(), a.Tests, runErr, interrupted)
 			if observed == nil {
 				abort(err.Error())
 			} else {
@@ -367,13 +446,31 @@ func runBatch(root, out, app string, under digests, index int, b batch, a *Attem
 				}
 			}
 		}
-		if a.Reason == "" && file != "" {
-			session, err := observation.Read(file, app, b.policy.Reset, cmd.Process.Pid, a.Tests)
-			if err != nil {
+		// A program that did not end well may still have closed its session. Its record says what became of the data.
+		if file != "" && cmd.Process != nil {
+			a.SessionState = "unknown"
+			var passed []string
+			for _, name := range a.Tests {
+				if tests[name].Status == Passed {
+					passed = append(passed, name)
+				}
+			}
+			session, err := observation.Read(file, app, b.policy.Reset, cmd.Process.Pid, a.Tests, passed)
+			switch {
+			case err != nil && a.Reason == "":
 				unqualified(err.Error())
-			} else {
-				a.Session = session
-				if !under.ran(session) {
+			case err != nil:
+				unqualified(a.Reason + "; close, restore and reopen are unknown")
+			default:
+				a.Session, a.SessionState, a.Unproven = session, "recorded", under.unproven(session)
+				ran := under.ran(session)
+				appBuild = "different"
+				if ran {
+					appBuild = "matched"
+				}
+				if why := session.Unqualified(); why != "" {
+					unqualified(why)
+				} else if !ran {
 					unqualified("the session did not run the app and right-ctl that Gate stored")
 				}
 			}
@@ -386,12 +483,16 @@ func runBatch(root, out, app string, under digests, index int, b batch, a *Attem
 	data := []byte(log.String())
 	file := fmt.Sprintf("program-%03d.log", index)
 	if err := os.WriteFile(filepath.Join(out, file), data, 0o600); err != nil {
-		abort("cannot persist program observations")
+		unqualified("cannot persist program observations")
 	} else {
 		for name, t := range tests {
 			t.Log, t.LogSHA256 = file, digest(data)
 			tests[name] = t
 		}
 	}
-	return tests, a.Reason != ""
+	if show != nil && a.Status != Passed {
+		// On the caller's terminal only, because the caller asked. It can hold private text, so no file gets it.
+		fmt.Fprintf(show, "--- output of %s\n%s--- end of output\n", a.Program, bytes.ReplaceAll(buf.buf.Bytes(), []byte{0x16}, nil))
+	}
+	return tests, appBuild, a.Reason != ""
 }

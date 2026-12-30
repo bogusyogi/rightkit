@@ -1,4 +1,6 @@
-async fn cli_spec(command: SpecCommand) -> i32 {
+use super::*;
+
+pub(super) async fn cli_spec(command: SpecCommand) -> i32 {
     match command {
         SpecCommand::List {
             workspace,
@@ -229,20 +231,20 @@ async fn cli_spec(command: SpecCommand) -> i32 {
     }
 }
 
-fn cli_spec_store_path(store: Option<&str>) -> std::path::PathBuf {
+pub(super) fn cli_spec_store_path(store: Option<&str>) -> std::path::PathBuf {
     store
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| spec_store_path(&default_db_path_required()))
 }
 
-fn default_cli_workspace() -> String {
+pub(super) fn default_cli_workspace() -> String {
     std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .display()
         .to_string()
 }
 
-fn print_spec_status(
+pub(super) fn print_spec_status(
     spec: &rightkit_evidence::FeatureSpec,
     task_count: usize,
     latest: Option<&rightkit_evidence::SpecAnalysisRun>,
@@ -271,7 +273,7 @@ fn print_spec_status(
     }
 }
 
-fn format_spec_status(status: &rightkit_evidence::SpecStatus) -> &'static str {
+pub(super) fn format_spec_status(status: &rightkit_evidence::SpecStatus) -> &'static str {
     match status {
         rightkit_evidence::SpecStatus::Draft => "draft",
         rightkit_evidence::SpecStatus::Planned => "planned",
@@ -281,7 +283,7 @@ fn format_spec_status(status: &rightkit_evidence::SpecStatus) -> &'static str {
     }
 }
 
-fn format_analysis_status(status: &rightkit_evidence::AnalysisStatus) -> &'static str {
+pub(super) fn format_analysis_status(status: &rightkit_evidence::AnalysisStatus) -> &'static str {
     match status {
         rightkit_evidence::AnalysisStatus::Pass => "pass",
         rightkit_evidence::AnalysisStatus::Warn => "warn",

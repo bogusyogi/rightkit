@@ -1,3 +1,5 @@
+use super::*;
+
 impl DaemonState {
     pub(crate) fn record_permission_denial_from_tool_result(
         &self,
@@ -277,7 +279,7 @@ impl DaemonState {
         self
     }
 
-    fn configured_provider_route(
+    pub(super) fn configured_provider_route(
         &self,
         config: &rightkit_agent_config::HostConfig,
         provider_id: &str,
@@ -440,7 +442,7 @@ impl DaemonState {
     }
 
     /// Unit tests never read the machine's key store: it may prompt, and may hold a real key.
-    fn saved_provider_key(provider_id: &str) -> Option<String> {
+    pub(super) fn saved_provider_key(provider_id: &str) -> Option<String> {
         if cfg!(test) {
             return None;
         }
@@ -645,8 +647,8 @@ impl DaemonState {
     }
 }
 
-struct StorageAttestationStore {
-    storage: SharedStorage,
+pub(super) struct StorageAttestationStore {
+    pub(super) storage: SharedStorage,
 }
 
 impl rightkit_agents::driver_host::cli_runtime::AttestationStore for StorageAttestationStore {
@@ -719,7 +721,7 @@ impl rightkit_agents::driver_host::cli_runtime::AttestationStore for StorageAtte
     }
 }
 
-fn rfc3339_unix_seconds(value: &str) -> Option<u64> {
+pub(super) fn rfc3339_unix_seconds(value: &str) -> Option<u64> {
     // Fixed shape `YYYY-MM-DDTHH:MM:SSZ` only (no fraction, no offset, no leap second).
     let bytes = value.as_bytes();
     if bytes.len() != 20 || bytes[10] != b'T' || bytes[19] != b'Z' {

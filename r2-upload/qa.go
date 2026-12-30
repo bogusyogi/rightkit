@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/bogusyogi/rightkit/r2-upload/internal/archive"
+	"github.com/bogusyogi/rightkit/r2-upload/internal/signinput"
 )
 
 // qaCode is the text each kind of QA code leaves in a program that contains it. The marks come from
@@ -30,6 +32,11 @@ var qaCode = []struct {
 	{"a development owner key", 1, []string{linuxDevelopmentKey}},
 	{"the WebDriver test driver", 2, []string{"tauri-plugin-wdio-webdriver", "tauri_plugin_wdio_webdriver", "wdio-webdriver:default"}},
 }
+
+// qaSource is the source path of RightKit's QA code, which a compiler writes into a program for its panic and build messages. It
+// finds QA code that carries no mark: a new crate, or the old control service that shipped inside apps without one.
+// packages/qa-chrome and the word alone are not matches.
+var qaSource = regexp.MustCompile(`rightkit-(?:qa(?:-[a-z]+)*|control)(?:-[0-9][0-9A-Za-z.+-]{0,40})?[/\\]{1,2}src[/\\]|bogusyogi/rightkit/qa/go[/@\t\n]`)
 
 // Keep refusing historical Linux development key material in old artifacts.
 const linuxDevelopmentKey = "\x04\xce\xf7\xc9\x94\x6a\xee\xe9\xdc\x80\x64\xe4\x3e\x6b\xfe\xab\x0e\xd4\xb2\xd1\x2b\x55\xee\x42\x9d\x6e\x75\x4a\x9d\x82\xd9\x91\x4e" +
@@ -72,29 +79,10 @@ func CheckFolderHasNoQACode(folder string) error {
 	return nil
 }
 
-// CheckWindowsSigningInput applies the same exclusions before Tauri signs
-// any individual PE, even a helper added after the initial application scan.
+// CheckWindowsSigningInput applies the same exclusions before Tauri or an installer hook
+// signs a Windows executable or an unsigned MSIX package.
 func CheckWindowsSigningInput(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	var magic [2]byte
-	_, err = io.ReadFull(f, magic[:])
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	if string(magic[:]) != "MZ" {
-		return errors.New("not a Windows executable")
-	}
-	n, err := scanFile(path, 1)
-	if err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(path), err)
-	}
-	if n == 0 {
-		return errors.New("no program to check before signing")
-	}
-	return nil
+	return signinput.Check(path, func(p string) (int, error) { return scanFile(p, 1) }, func(r io.Reader) error { _, err := scanProgram(r); return err })
 }
 
 // scanFile returns how many programs it read.
@@ -140,6 +128,8 @@ func scanFile(path string, depth int) (int, error) {
 		return inFolder(func(dir string) error { return archive.Zip(file, info.Size(), dir) }, depth)
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
 		return inFolder(func(dir string) error { return archive.Gzip(file, dir) }, depth)
+	case archive.Kind(file) != "":
+		return inFolder(func(dir string) error { return Unpack(path, archive.Kind(file), dir) }, depth)
 	case !isProgram(head):
 		lower := strings.ToLower(path)
 		if filepath.Ext(lower) == ".exe" && bytes.HasPrefix(head, []byte("#!")) {
@@ -202,12 +192,14 @@ func scanScript(file io.Reader) error {
 func scanProgram(r io.Reader) (installer bool, err error) {
 	const overlap = 256
 	found := map[string]bool{}
+	source := false
 	chunk := make([]byte, 4<<20)
 	var window []byte
 	for {
 		n, readErr := io.ReadFull(r, chunk)
 		window = append(window, chunk[:n]...)
 		installer = installer || bytes.Contains(window, []byte("NullsoftInst"))
+		source = source || qaSource.Match(window)
 		for _, kind := range qaCode {
 			for _, text := range kind.text {
 				found[text] = found[text] || bytes.Contains(window, []byte(text)) || bytes.Contains(window, utf16le(text))
@@ -231,6 +223,9 @@ func scanProgram(r io.Reader) (installer bool, err error) {
 		if hits >= kind.min {
 			return installer, fmt.Errorf("contains %s", kind.name)
 		}
+	}
+	if source {
+		return installer, errors.New("contains code compiled from a RightKit QA package")
 	}
 	return installer, nil
 }

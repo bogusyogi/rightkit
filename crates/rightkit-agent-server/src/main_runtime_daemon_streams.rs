@@ -1,4 +1,6 @@
-async fn daemon_logs(session_id: &str) -> i32 {
+use super::*;
+
+pub(super) async fn daemon_logs(session_id: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -50,15 +52,15 @@ async fn daemon_logs(session_id: &str) -> i32 {
 // finished) and returns success, and reconnects are bounded so a dead daemon fails loudly (1)
 // instead of retrying forever. A close that follows `streamResyncRequired` is not that end: the
 // missed events are read from the daemon's log and the tail reconnects after them.
-const STREAM_RECONNECT_MAX_ATTEMPTS: u32 = 6;
+pub(super) const STREAM_RECONNECT_MAX_ATTEMPTS: u32 = 6;
 
 /// What RightKit's replay stream reports when the daemon closed the stream itself.
-const STREAM_ENDED: &str = "the stream ended";
+pub(super) const STREAM_ENDED: &str = "the stream ended";
 
 /// Tail `GET /sessions/{id}/events` from `start_after_seq`, printing each event to stdout as an
 /// SSE frame, as the daemon sent it. `print_status` controls whether reconnect attempts are
 /// reported on stderr (quiet for the `attach` background tailer, visible for `logs`).
-async fn stream_events_with_reconnect(
+pub(super) async fn stream_events_with_reconnect(
     base_url: &str,
     token: &str,
     session_id: &str,
@@ -79,7 +81,7 @@ async fn stream_events_with_reconnect(
     .await
 }
 
-async fn tail_session_events(
+pub(super) async fn tail_session_events(
     base_url: &str,
     token: &str,
     session_id: &str,
@@ -207,7 +209,7 @@ async fn tail_session_events(
 /// kick off the conductor (`/orchestrate`), then stream its progress events
 /// (plan → task graph → verdict) until the stream ends. Reuses the same daemon
 /// client + SSE-tail path as `{app} logs`.
-fn conduct_create_session_body(
+pub(super) fn conduct_create_session_body(
     session_id: &str,
     workspace_root: &str,
     safe_mode: bool,
@@ -226,7 +228,7 @@ fn conduct_create_session_body(
     })
 }
 
-async fn daemon_conduct(
+pub(super) async fn daemon_conduct(
     goal: &str,
     dry_run: bool,
     safe_mode: bool,
@@ -313,7 +315,7 @@ async fn daemon_conduct(
     daemon_logs_until_terminal(&base_url, &token, &session_id).await
 }
 
-async fn daemon_attach(session_id: &str) -> i32 {
+pub(super) async fn daemon_attach(session_id: &str) -> i32 {
     // DL-014: the daemon-reachability step now flows through the shared
     // `LifecycleAuthority` (`Start { Background }`) instead of calling the
     // autostart coordinator directly; see
@@ -394,7 +396,7 @@ async fn daemon_attach(session_id: &str) -> i32 {
     0
 }
 
-async fn daemon_logs_inner(base_url: &str, token: &str, session_id: &str) -> i32 {
+pub(super) async fn daemon_logs_inner(base_url: &str, token: &str, session_id: &str) -> i32 {
     // `attach` backgrounds this tailer alongside interactive stdin, so
     // reconnect status stays quiet (print_status=false) — but it still
     // resumes from the last-seen cursor with bounded backoff instead of
@@ -402,7 +404,7 @@ async fn daemon_logs_inner(base_url: &str, token: &str, session_id: &str) -> i32
     stream_events_with_reconnect(base_url, token, session_id, 0, false).await
 }
 
-fn parse_sse_json_event(line: &str) -> Option<serde_json::Value> {
+pub(super) fn parse_sse_json_event(line: &str) -> Option<serde_json::Value> {
     let payload = line.strip_prefix("data:")?.trim();
     if payload.is_empty() || payload == "[DONE]" {
         return None;
@@ -410,7 +412,7 @@ fn parse_sse_json_event(line: &str) -> Option<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(payload).ok()
 }
 
-fn terminal_sse_exit_code(line: &str) -> Option<i32> {
+pub(super) fn terminal_sse_exit_code(line: &str) -> Option<i32> {
     let event = parse_sse_json_event(line)?;
     match event.get("$kind").and_then(|value| value.as_str()) {
         Some("assistantMessageCompleted") => {
@@ -454,7 +456,7 @@ fn terminal_sse_exit_code(line: &str) -> Option<i32> {
 
 /// Default page size for scrollback. Bounded so a long transcript never loads
 /// unbounded into memory.
-const SCROLLBACK_PAGE_LIMIT: usize = 100;
+pub(super) const SCROLLBACK_PAGE_LIMIT: usize = 100;
 
 /// Result of one bounded history fetch.
 #[derive(Debug, Clone)]

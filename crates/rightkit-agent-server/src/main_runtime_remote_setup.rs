@@ -1,4 +1,6 @@
-async fn cli_remote(command: RemoteCommand) -> i32 {
+use super::*;
+
+pub(super) async fn cli_remote(command: RemoteCommand) -> i32 {
     match command {
         RemoteCommand::Status => daemon_remote_status().await,
         RemoteCommand::Test => daemon_remote_test().await,
@@ -32,7 +34,7 @@ async fn cli_remote(command: RemoteCommand) -> i32 {
     }
 }
 
-fn cli_remote_setup(
+pub(super) fn cli_remote_setup(
     telegram_token: Option<String>,
     allowed_users: Vec<u64>,
     clear_token: bool,
@@ -66,7 +68,9 @@ fn cli_remote_setup(
     0
 }
 
-fn remote_setup_summary_payload(cfg: &rightkit_agent_config::HostConfig) -> serde_json::Value {
+pub(super) fn remote_setup_summary_payload(
+    cfg: &rightkit_agent_config::HostConfig,
+) -> serde_json::Value {
     serde_json::json!({
         "saved": true,
         "configPath": user_config_path().map(|p| p.display().to_string()),
@@ -80,7 +84,9 @@ fn remote_setup_summary_payload(cfg: &rightkit_agent_config::HostConfig) -> serd
     })
 }
 
-fn remote_setup_next_steps(cfg: &rightkit_agent_config::HostConfig) -> Vec<&'static str> {
+pub(super) fn remote_setup_next_steps(
+    cfg: &rightkit_agent_config::HostConfig,
+) -> Vec<&'static str> {
     if cfg.remote.telegram_token.is_none() {
         return vec![
             crate::host_identity::interned(format!("Create a bot with Telegram BotFather, then run `{app} remote setup --telegram-token <token>`.", app = crate::host_identity::app())),
@@ -117,7 +123,7 @@ fn remote_setup_next_steps(cfg: &rightkit_agent_config::HostConfig) -> Vec<&'sta
     ]
 }
 
-fn apply_remote_setup_to_config(
+pub(super) fn apply_remote_setup_to_config(
     mut cfg: rightkit_agent_config::HostConfig,
     telegram_token: Option<&str>,
     allowed_users: &[u64],
@@ -144,11 +150,11 @@ fn apply_remote_setup_to_config(
     cfg
 }
 
-fn user_config_path() -> Option<std::path::PathBuf> {
+pub(super) fn user_config_path() -> Option<std::path::PathBuf> {
     rightkit_agent_config::state_root().map(|root| root.join("config.toml"))
 }
 
-async fn cli_remote_validate(telegram_token: Option<String>, api_base: &str) -> i32 {
+pub(super) async fn cli_remote_validate(telegram_token: Option<String>, api_base: &str) -> i32 {
     let Some(token) = resolve_telegram_token_arg(telegram_token.as_deref()) else {
         print_json_value(serde_json::json!({
             "verdict": "block",
@@ -181,7 +187,11 @@ async fn cli_remote_validate(telegram_token: Option<String>, api_base: &str) -> 
     }
 }
 
-async fn cli_remote_users(telegram_token: Option<String>, api_base: &str, limit: u32) -> i32 {
+pub(super) async fn cli_remote_users(
+    telegram_token: Option<String>,
+    api_base: &str,
+    limit: u32,
+) -> i32 {
     let Some(token) = resolve_telegram_token_arg(telegram_token.as_deref()) else {
         print_json_value(serde_json::json!({
             "verdict": "block",
@@ -214,7 +224,7 @@ async fn cli_remote_users(telegram_token: Option<String>, api_base: &str, limit:
     }
 }
 
-fn resolve_telegram_token_arg(telegram_token: Option<&str>) -> Option<String> {
+pub(super) fn resolve_telegram_token_arg(telegram_token: Option<&str>) -> Option<String> {
     let configured = load_current_merged_config().remote.telegram_token;
     telegram_token
         .map(str::trim)
@@ -223,7 +233,10 @@ fn resolve_telegram_token_arg(telegram_token: Option<&str>) -> Option<String> {
         .or_else(|| configured.filter(|token| !token.trim().is_empty()))
 }
 
-async fn fetch_telegram_get_me(api_base: &str, token: &str) -> Result<serde_json::Value, String> {
+pub(super) async fn fetch_telegram_get_me(
+    api_base: &str,
+    token: &str,
+) -> Result<serde_json::Value, String> {
     let base = api_base.trim_end_matches('/');
     let url = format!("{base}/bot{token}/getMe");
     let client = rightkit_agent_daemon::http_client::endpoint_client(
@@ -243,7 +256,7 @@ async fn fetch_telegram_get_me(api_base: &str, token: &str) -> Result<serde_json
     Ok(value)
 }
 
-async fn fetch_telegram_updates(
+pub(super) async fn fetch_telegram_updates(
     api_base: &str,
     token: &str,
     limit: u32,
@@ -266,7 +279,7 @@ async fn fetch_telegram_updates(
     Ok(value)
 }
 
-fn telegram_validate_payload(value: &serde_json::Value) -> serde_json::Value {
+pub(super) fn telegram_validate_payload(value: &serde_json::Value) -> serde_json::Value {
     let ok = value
         .get("ok")
         .and_then(serde_json::Value::as_bool)
@@ -302,7 +315,7 @@ fn telegram_validate_payload(value: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-fn telegram_users_payload(value: &serde_json::Value) -> serde_json::Value {
+pub(super) fn telegram_users_payload(value: &serde_json::Value) -> serde_json::Value {
     let ok = value
         .get("ok")
         .and_then(serde_json::Value::as_bool)
@@ -374,10 +387,10 @@ fn telegram_users_payload(value: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-async fn daemon_remote_status() -> i32 {
+pub(super) async fn daemon_remote_status() -> i32 {
     daemon_remote_json("status", "/remote/telegram/status").await
 }
 
-async fn daemon_remote_test() -> i32 {
+pub(super) async fn daemon_remote_test() -> i32 {
     daemon_remote_json("test", "/remote/telegram/test").await
 }

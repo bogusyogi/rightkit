@@ -77,6 +77,14 @@
 
 use serde_json::Value;
 
+// The settings, approvals and computer-acting tools live in `rightkit-remote-gateway-tools`; the
+// module paths of this crate stay what they were.
+pub use rightkit_remote_gateway_tools::{Call, GATEWAY_CLIENT};
+pub use rightkit_remote_gateway_tools::{
+    approvals, apps, audit, clipboard, config, confine, files, files_write, foreground, media,
+    owner_settings, procs, protected_store, screen, settings, take_over, term, unlock,
+};
+
 pub mod agent_catalog;
 #[cfg(feature = "agent-effects")]
 pub mod agent_effects;
@@ -84,10 +92,6 @@ pub mod agent_effects;
 pub mod agent_run;
 pub mod agent_secrets;
 pub mod agent_tools;
-pub mod approvals;
-pub mod apps;
-pub mod audit;
-mod b64;
 pub mod bounded;
 // The page address of the front browser on Windows (UI Automation), read by `agent_secrets`.
 #[cfg(windows)]
@@ -98,40 +102,25 @@ pub mod chat_phone;
 pub mod chat_start;
 pub mod chat_term;
 pub mod cli;
-pub mod clipboard;
-pub mod config;
-pub mod confine;
 pub mod docs;
 pub mod docs_write;
 pub mod domains;
 #[cfg(feature = "engine-door")]
 pub mod engine_door;
-pub mod files;
 pub mod files_fetch;
-pub mod files_write;
-pub mod foreground;
 pub mod google;
 pub mod google_write;
 pub mod gptchat;
 pub mod manifest;
 #[cfg(feature = "mcp-server")]
 pub mod mcp_server;
-pub mod media;
 pub mod memory;
 #[cfg(feature = "engine-door")]
 pub mod owner_door;
-pub mod owner_settings;
 pub mod package;
-pub mod procs;
-pub mod protected_store;
 pub mod push_key;
-pub mod screen;
 // What is never typed or handed over for the user: rightkit-automation's rules, the one copy.
 use rightkit_automation::sensitive;
-pub mod settings;
-pub mod take_over;
-pub mod term;
-pub mod unlock;
 pub mod web_read;
 
 pub use unlock::Requester;
@@ -165,47 +154,6 @@ impl rightkit_owner_approvals::ApprovalHooks for ApprovalBridge {
 /// Returns `false` when something else already installed approval hooks.
 pub fn init() -> bool {
     rightkit_owner_approvals::set_hooks(Box::new(ApprovalBridge))
-}
-
-/// The client name the ChatGPT gateway gives every call. The tunnel's key is never a requester
-/// identity: the gateway is one local principal, and Activity shows it under this name. The
-/// name is a label the caller supplies (the engine takes `client` from its own callers), so a
-/// reader that must tell the gateway's calls apart goes by `origin`, never by `client`.
-pub const GATEWAY_CLIENT: &str = "chatgpt-gateway";
-
-/// One remote call, as the CLI, the engine or the gateway received it.
-#[derive(Clone, Debug, Default)]
-pub struct Call {
-    /// Who asked: `cli`, `engine`, `chatgpt-gateway`, or a name the caller gave (letters,
-    /// digits, `.`, `_`, `-`).
-    pub client: String,
-    /// The door the call came in by; `Local` unless the gateway made it.
-    pub origin: Origin,
-    /// The manifest tool name: `files.info`, `files.read`, `files.find`, `files.image`,
-    /// `docs.read`, `chat_read`, `chat_peers`, and for structured arguments `files.patch`,
-    /// `term.exec`, `chat_send`, `chat_start`, `files.fetch` and the rest of the manifest.
-    pub tool: String,
-    pub path: Option<String>,
-    pub offset: Option<u64>,
-    pub limit: Option<u64>,
-    pub query: Option<String>,
-    pub root: Option<String>,
-    pub ext: Vec<String>,
-    pub chat: Option<String>,
-    pub max_pixel: Option<u64>,
-    /// `docs.read`: the pages wanted, `N` or `A-B`.
-    pub pages: Option<String>,
-    /// `docs.read`: the most characters of text to return.
-    pub max_chars: Option<u64>,
-    /// Who asks on the local door: an external chat by its session id, or the agent the engine
-    /// started. Set by the process that makes the call (`unlock::Requester::from_params` for a
-    /// request, `Agent` and `AgentFor` only inside the engine, from its sealed stamp of the task's
-    /// submitter), never taken as a claim of being the agent. The
-    /// tools that change this computer need an unlocked chat (`unlock`).
-    pub requester: Requester,
-    /// The process that made the call, as the engine's socket reported it; `None` when the door
-    /// cannot tell. The unlock checks it descends from the chat it names (`unlock.rs`).
-    pub caller_pid: Option<u32>,
 }
 
 /// What a host adds to the gateway's own tool table and wording. Installed once with

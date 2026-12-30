@@ -1,4 +1,6 @@
-async fn get_harness_radar() -> Json<serde_json::Value> {
+use super::*;
+
+pub(super) async fn get_harness_radar() -> Json<serde_json::Value> {
     let radar = current_harness_radar_snapshot();
     Json(serde_json::json!({
         "sources": radar.sources,
@@ -16,7 +18,7 @@ async fn get_harness_radar() -> Json<serde_json::Value> {
     }))
 }
 
-async fn promote_harness_radar_proposal(
+pub(super) async fn promote_harness_radar_proposal(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -48,7 +50,7 @@ async fn promote_harness_radar_proposal(
     Ok(Json(serde_json::to_value(stored).unwrap()))
 }
 
-async fn schedule_harness_radar_refresh(
+pub(super) async fn schedule_harness_radar_refresh(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<HarnessRadarScheduleBody>,
@@ -135,25 +137,25 @@ async fn schedule_harness_radar_refresh(
     })))
 }
 
-fn harness_radar_refresh_prompt() -> String {
+pub(super) fn harness_radar_refresh_prompt() -> String {
     format!(
         "Harness Radar refresh: read assets/harness-radar/sources.toml, fetch the configured public watchlist sources when network is available, compare them with assets/harness-radar/projects.snapshot.yaml, validate required capabilities/categories, summarize new or changed agent-harness projects, and propose only {}-relevant backlog updates with source evidence. Do not auto-promote proposals without operator approval.",
         rightkit_agent_config::app_name()
     )
 }
 
-struct RuntimeHarnessRadarSnapshot {
-    sources: Vec<crate::harness_radar_feed::HarnessRadarSource>,
-    entries: Vec<crate::harness_radar_feed::HarnessRadarEntry>,
-    proposals: Vec<crate::harness_radar_feed::HarnessRadarProposal>,
-    changes: Vec<crate::harness_radar_feed::HarnessRadarChange>,
-    validations: Vec<crate::harness_radar_feed::HarnessRadarValidation>,
-    capability_map: std::collections::BTreeMap<String, usize>,
+pub(super) struct RuntimeHarnessRadarSnapshot {
+    pub(super) sources: Vec<crate::harness_radar_feed::HarnessRadarSource>,
+    pub(super) entries: Vec<crate::harness_radar_feed::HarnessRadarEntry>,
+    pub(super) proposals: Vec<crate::harness_radar_feed::HarnessRadarProposal>,
+    pub(super) changes: Vec<crate::harness_radar_feed::HarnessRadarChange>,
+    pub(super) validations: Vec<crate::harness_radar_feed::HarnessRadarValidation>,
+    pub(super) capability_map: std::collections::BTreeMap<String, usize>,
 }
 
 /// The feed over the host app's watch-list ([`crate::HostIdentity::with_harness_radar`]); empty
 /// when the app gives none.
-fn current_harness_radar_snapshot() -> RuntimeHarnessRadarSnapshot {
+pub(super) fn current_harness_radar_snapshot() -> RuntimeHarnessRadarSnapshot {
     let empty = crate::host_identity::HarnessRadarData::default();
     let data = crate::host_identity::host()
         .harness_radar()

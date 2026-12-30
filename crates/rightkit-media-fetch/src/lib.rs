@@ -57,6 +57,7 @@ pub mod protocol;
 pub mod slide_folder;
 pub mod source_auth;
 mod spec;
+mod ssrf_proxy;
 pub mod text;
 pub mod tiktok;
 pub mod web;
@@ -281,6 +282,7 @@ pub fn fetch_media_cancelable(
         // -----------------------------------------------------------------
         // URL branch — yt-dlp download, then normalize.
         // -----------------------------------------------------------------
+        ssrf_proxy::require_web_url(input)?;
         progress("yt-dlp", 5, text.stage_starting);
 
         // yt-dlp merges and remuxes with ffmpeg, so it gets the same verified
@@ -302,6 +304,11 @@ pub fn fetch_media_cancelable(
             tools.deno.as_deref(),
         );
 
+        // Every request the tool makes leaves through this proxy, which lives until the
+        // download is over.
+        let egress = ssrf_proxy::EgressProxy::start()
+            .map_err(|e| format!("start the local fetch proxy: {e}"))?;
+
         progress("download", 10, text.stage_download_started);
 
         // First try + one retry on transient download failures (5xx, socket
@@ -313,9 +320,8 @@ pub fn fetch_media_cancelable(
         let ytdlp_out = loop {
             attempt += 1;
 
-            let mut cmd =
-                process::fetch_command(&tools.ytdlp_cmd).map_err(|e| format!("tools.{e}"))?;
-            cmd.command_mut().args(&ytdlp_args);
+            let mut cmd = process::proxied_fetch_command(&tools.ytdlp_cmd, &ytdlp_args, &egress)
+                .map_err(|e| format!("tools.{e}"))?;
 
             // Set cwd to work_dir so relative output paths land there.
             cmd.command_mut().current_dir(&work_dir);

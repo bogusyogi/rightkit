@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.19
+- Split, no API removed: backends and shared types moved to `rightkit-automation-core`, `desktop` to `rightkit-automation-desktop`; both are re-exported at the same paths. Some items the split needed are now public. To drop lint waivers, `macos::Cf::retain` is now `unsafe`. Not compiled.
+
 ## 0.7.18
 - Fixed, macOS: a long paste into an empty rich editor could stay unconfirmed because the editor kept answering with its old value. The whole text range of the same editor now also counts, when the editor was blank before and holds exactly the pasted text.
 

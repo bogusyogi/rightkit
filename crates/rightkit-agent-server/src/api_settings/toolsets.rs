@@ -1,4 +1,6 @@
-fn apply_budget_to_store(
+use super::*;
+
+pub(super) fn apply_budget_to_store(
     store: &mut crate::api::DaemonSettingsStore,
     budget: &rightkit_agent_config::BudgetConfig,
 ) {
@@ -12,7 +14,7 @@ fn apply_budget_to_store(
     store.max_workers = budget.max_workers;
 }
 
-fn configured_toolset_profiles(
+pub(super) fn configured_toolset_profiles(
     config: &rightkit_agent_config::HostConfig,
 ) -> Vec<ToolsetSettingsProfile> {
     config
@@ -24,7 +26,7 @@ fn configured_toolset_profiles(
         .collect()
 }
 
-fn toolset_settings_profile(
+pub(super) fn toolset_settings_profile(
     id: &str,
     profile: &rightkit_agent_config::ToolsetConfig,
 ) -> ToolsetSettingsProfile {
@@ -39,7 +41,7 @@ fn toolset_settings_profile(
     }
 }
 
-fn clean_list(values: Vec<String>) -> Vec<String> {
+pub(super) fn clean_list(values: Vec<String>) -> Vec<String> {
     let mut cleaned = Vec::new();
     for value in values {
         let value = value.trim();
@@ -50,7 +52,7 @@ fn clean_list(values: Vec<String>) -> Vec<String> {
     cleaned
 }
 
-fn validate_toolset_id(id: &str) -> Result<(), String> {
+pub(super) fn validate_toolset_id(id: &str) -> Result<(), String> {
     let trimmed = id.trim();
     if trimmed.is_empty() || trimmed != id {
         return Err("toolset id must be non-empty and trimmed".to_string());

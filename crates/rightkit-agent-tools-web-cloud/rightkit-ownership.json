@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-tools-web-cloud",
+  "capabilities": [
+    {
+      "capability": "agent-tools-web-cloud",
+      "summary": "The coding tools for the browser, web fetch and search, cloud providers and tunnels.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    }
+  ]
+}

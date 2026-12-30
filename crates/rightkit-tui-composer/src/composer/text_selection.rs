@@ -1,0 +1,58 @@
+//! Shared selection gestures and source-text boundaries; each view owns its hit testing and state.
+
+use std::ops::Range;
+use std::time::Duration;
+use std::time::Instant;
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionUnit {
+    Character,
+    Word,
+    Line,
+}
+
+impl SelectionUnit {
+    pub fn from_clicks(clicks: u8) -> Self {
+        match clicks {
+            2 => Self::Word,
+            3 => Self::Line,
+            _ => Self::Character,
+        }
+    }
+
+    pub fn range(self, text: &str, offset: usize) -> Range<usize> {
+        let offset = text.floor_char_boundary(offset.min(text.len()));
+        match self {
+            Self::Character => offset..offset,
+            Self::Word => text
+                .split_word_bound_indices()
+                .map(|(start, word)| start..start + word.len())
+                .find(|range| range.contains(&offset))
+                .unwrap_or(text.len()..text.len()),
+            // Logical lines include their hard newline, regardless of visual wrapping.
+            Self::Line => {
+                let start = text[..offset]
+                    .rfind('\n')
+                    .map_or(/*default*/ 0, |newline| newline + 1);
+                let end = text[offset..]
+                    .find('\n')
+                    .map_or(text.len(), |newline| offset + newline + 1);
+                start..end
+            }
+        }
+    }
+}
+
+pub fn click_count(last_click: &mut Option<(Instant, u16, u16, u8)>, column: u16, row: u16) -> u8 {
+    let now = Instant::now();
+    let clicks = last_click
+        .filter(|(at, x, y, _)| {
+            now.duration_since(*at) < Duration::from_millis(/*millis*/ 400)
+                && *x == column
+                && *y == row
+        })
+        .map_or(/*default*/ 1, |(_, _, _, clicks)| clicks % 3 + 1);
+    *last_click = Some((now, column, row, clicks));
+    clicks
+}

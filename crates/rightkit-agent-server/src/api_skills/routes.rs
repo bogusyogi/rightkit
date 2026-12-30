@@ -1,17 +1,4 @@
-use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
-    response::Json,
-    routing::{get, post},
-    Router,
-};
-use rightkit_agent_skills::{SkillCategory, SkillEffects, SkillLifecycle, SkillManifest};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-use std::path::{Path as FsPath, PathBuf};
-
-use crate::api::DaemonState;
-use crate::api_permissions::enforce_trusted_source_authority;
+use super::*;
 
 pub(crate) fn default_skills_dirs() -> Vec<PathBuf> {
     let mut dirs = users_skills_dirs();
@@ -20,7 +7,7 @@ pub(crate) fn default_skills_dirs() -> Vec<PathBuf> {
 }
 
 /// The skill folders that are the user's own; a skill the user makes or changes goes into the first.
-fn users_skills_dirs() -> Vec<PathBuf> {
+pub(super) fn users_skills_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(root) = rightkit_agent_config::state_root() {
         dirs.push(root.join("skills"));

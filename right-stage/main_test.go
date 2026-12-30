@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -272,5 +273,48 @@ func TestRefusesAProgramThatIsNoInstaller(t *testing.T) {
 	err := members(path, func(string, io.Reader) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "7-Zip") {
 		t.Errorf("said %v", err)
+	}
+}
+
+// A link in the app folder never carries a read or a write outside it.
+func TestRefusesALinkOutOfTheAppFolder(t *testing.T) {
+	for name, one := range map[string]struct {
+		config, link string
+		toFile       bool
+	}{
+		"source file":        {`{"files":[{"to":"out/a","from":"in"}]}`, "in", true},
+		"source parent":      {`{"files":[{"to":"out/a","from":"in/kept"}]}`, "in", false},
+		"destination parent": {`{"files":[{"to":"out/kept","from":"own"}]}`, "out", false},
+		"destination":        {`{"files":[{"to":"out","from":"own"}]}`, "out", true},
+		"cleared folder":     {`{"clear":["out/kept"]}`, "out", false},
+		"listed folder":      {`{"lists":[{"to":"out/list.json"}]}`, "out", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outside := t.TempDir()
+			kept := filepath.Join(outside, "kept")
+			s, app, _ := setup(t, nil, func(string) string { return one.config })
+			target := outside
+			if one.toFile {
+				target = kept
+			}
+			if err := errors.Join(os.WriteFile(kept, []byte("theirs"), 0o644), os.WriteFile(filepath.Join(app, "own"), []byte("ours"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(app, one.link)); err != nil {
+				t.Skip("this system makes no links:", err)
+			}
+			if err := s.run(filepath.Join(app, "right-stage.json")); err == nil {
+				t.Error("was accepted")
+			}
+			if got := read(t, kept); got != "theirs" {
+				t.Errorf("the file outside was changed: %q", got)
+			}
+			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 {
+				t.Errorf("the folder outside was changed: %v %v", entries, err)
+			}
+			if copied, err := os.ReadFile(filepath.Join(app, "out", "a")); err == nil && string(copied) == "theirs" {
+				t.Error("the file outside was read")
+			}
+		})
 	}
 }

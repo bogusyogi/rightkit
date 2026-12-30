@@ -1,6 +1,8 @@
+use super::*;
+
 /// Export captured high-quality run trajectories as OpenAI chat fine-tuning
 /// JSONL (one record per line). `?min_gds=` filters by quality (default 0.90).
-async fn export_finetuning(
+pub(super) async fn export_finetuning(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Query(q): Query<FinetuneExportQuery>,
@@ -23,7 +25,7 @@ async fn export_finetuning(
     }
 }
 
-async fn get_audit(
+pub(super) async fn get_audit(
     State(state): State<DaemonState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -36,13 +38,15 @@ async fn get_audit(
     })))
 }
 
-async fn get_runtime_middleware(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_runtime_middleware(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     crate::api_plugins::sync_runtime_middleware_from_plugins(&state);
     let registry = lock_recover(&state.runtime_middleware, "state.runtime_middleware");
     Json(serde_json::to_value(registry.snapshot()).unwrap_or(serde_json::Value::Null))
 }
 
-async fn set_runtime_middleware_enabled(
+pub(super) async fn set_runtime_middleware_enabled(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -60,7 +64,7 @@ async fn set_runtime_middleware_enabled(
     })))
 }
 
-async fn get_runtime_spans(
+pub(super) async fn get_runtime_spans(
     State(state): State<DaemonState>,
     Query(q): Query<RuntimeSessionQuery>,
 ) -> Json<serde_json::Value> {
@@ -70,7 +74,7 @@ async fn get_runtime_spans(
     }))
 }
 
-async fn get_runtime_span(
+pub(super) async fn get_runtime_span(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -83,7 +87,7 @@ async fn get_runtime_span(
     ))
 }
 
-async fn get_runtime_observations(
+pub(super) async fn get_runtime_observations(
     State(state): State<DaemonState>,
     Query(q): Query<RuntimeSessionQuery>,
 ) -> Json<serde_json::Value> {
@@ -98,7 +102,7 @@ async fn get_runtime_observations(
 /// Takes a task description and optional template, runs synthesize -> jury-verify
 /// -> refine cycles (up to 4), and returns the resulting `SkillBundle` as JSON.
 /// Returns 503 if no provider is configured.
-async fn synthesize_skill_handler(
+pub(super) async fn synthesize_skill_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<SynthesizeSkillBody>,
@@ -136,11 +140,11 @@ async fn synthesize_skill_handler(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AdmissionTraceQuery {
-    call_id: String,
+pub(super) struct AdmissionTraceQuery {
+    pub(super) call_id: String,
 }
 
-async fn get_admission_trace(
+pub(super) async fn get_admission_trace(
     Query(q): Query<AdmissionTraceQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let stages = rightkit_agent_engine_core::admission_trace::stages(&q.call_id);

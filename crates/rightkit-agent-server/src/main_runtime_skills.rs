@@ -1,4 +1,6 @@
-async fn cli_skill(command: SkillCommand) -> i32 {
+use super::*;
+
+pub(super) async fn cli_skill(command: SkillCommand) -> i32 {
     match command {
         SkillCommand::List {
             json: _json,
@@ -338,14 +340,14 @@ async fn cli_skill(command: SkillCommand) -> i32 {
 }
 
 /// The current directory, as the workspace a `--workspace` skill command acts on.
-fn workspace_root_for_skill_command() -> Result<String, String> {
+pub(super) fn workspace_root_for_skill_command() -> Result<String, String> {
     std::env::current_dir()
         .map(|path| path.display().to_string())
         .map_err(|error| format!("cannot read the current directory: {error}"))
 }
 
 /// Activate or deactivate one project skill of the current workspace through the daemon (mcp R13).
-async fn workspace_skill_action(action: &str, slug: &str) -> i32 {
+pub(super) async fn workspace_skill_action(action: &str, slug: &str) -> i32 {
     let root = match workspace_root_for_skill_command() {
         Ok(root) => root,
         Err(message) => {

@@ -1,3 +1,3 @@
-mod implementation;
+//! Facade: the implementation is `rightkit_agent_tools_fs_exec::background_shell`.
 
-pub use implementation::*;
+pub use rightkit_agent_tools_fs_exec::background_shell::*;

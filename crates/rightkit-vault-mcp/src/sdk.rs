@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::error::VaultMcpError;
 use crate::schema::TOOL_NAMES;
-use crate::types::{SessionDeclaration, ToolOutcome};
+use crate::types::{SessionDeclaration, ToolOutcome, TOKEN_ENV};
 
 /// `auth_request`: ask the owner for a grant to use one service for one operation.
 #[derive(Debug, Clone)]
@@ -83,10 +83,14 @@ impl AgentClient {
         options: ClientOptions,
     ) -> Result<Self, VaultMcpError> {
         declaration.check()?;
+        let mut env = BTreeMap::new();
+        if let Some(token) = declaration.token() {
+            env.insert(TOKEN_ENV.to_string(), token.to_string());
+        }
         let spec = ServerSpec::Stdio {
             command: command.to_string(),
             args: declaration.to_args(),
-            env: BTreeMap::new(),
+            env,
             cwd: None,
         };
         // The server is the user's own configured program: exempt from the workspace trust gate.

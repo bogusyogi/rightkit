@@ -1,4 +1,6 @@
-fn load_execution_workspaces(
+use super::*;
+
+pub(super) fn load_execution_workspaces(
     workspace_root: &std::path::Path,
 ) -> Result<Vec<ExecutionWorkspaceRecord>, ExecutionError> {
     let path = execution_workspace_store_path(workspace_root);
@@ -11,7 +13,7 @@ fn load_execution_workspaces(
         .map_err(|e| ExecutionError::internal(format!("parse execution workspaces: {e}")))
 }
 
-fn save_execution_workspaces(
+pub(super) fn save_execution_workspaces(
     workspace_root: &std::path::Path,
     records: &[ExecutionWorkspaceRecord],
 ) -> Result<(), ExecutionError> {
@@ -27,7 +29,7 @@ fn save_execution_workspaces(
         .map_err(|e| ExecutionError::internal(format!("write execution workspaces: {e}")))
 }
 
-fn load_execution_process_records(
+pub(super) fn load_execution_process_records(
     workspace_root: &std::path::Path,
 ) -> Result<Vec<ExecutionProcessRecord>, ExecutionError> {
     let path = execution_process_store_path(workspace_root);
@@ -40,7 +42,7 @@ fn load_execution_process_records(
         .map_err(|e| ExecutionError::internal(format!("parse execution processes: {e}")))
 }
 
-fn save_execution_process_records(
+pub(super) fn save_execution_process_records(
     workspace_root: &std::path::Path,
     records: &[ExecutionProcessRecord],
 ) -> Result<(), ExecutionError> {
@@ -56,7 +58,7 @@ fn save_execution_process_records(
         .map_err(|e| ExecutionError::internal(format!("write execution processes: {e}")))
 }
 
-fn persist_execution_process_snapshots(
+pub(super) fn persist_execution_process_snapshots(
     processes: &[ExecutionProcessRow],
 ) -> Result<(), ExecutionError> {
     let now = now_iso();
@@ -116,7 +118,7 @@ fn persist_execution_process_snapshots(
     Ok(())
 }
 
-fn merge_historical_processes(
+pub(super) fn merge_historical_processes(
     workspace_root: &std::path::Path,
     processes: &mut Vec<ExecutionProcessRow>,
 ) -> Result<(), ExecutionError> {
@@ -131,7 +133,7 @@ fn merge_historical_processes(
     Ok(())
 }
 
-fn historical_execution_process_from_query(
+pub(super) fn historical_execution_process_from_query(
     query: &ExecutionProcessQuery,
     id: &str,
 ) -> Result<Option<ExecutionProcessRow>, ExecutionError> {
@@ -147,7 +149,7 @@ fn historical_execution_process_from_query(
     historical_execution_process(&root, id)
 }
 
-fn historical_execution_process_from_logs_query(
+pub(super) fn historical_execution_process_from_logs_query(
     query: &ExecutionProcessLogsQuery,
     id: &str,
 ) -> Result<Option<ExecutionProcessRow>, ExecutionError> {
@@ -163,7 +165,7 @@ fn historical_execution_process_from_logs_query(
     historical_execution_process(&root, id)
 }
 
-fn historical_execution_process(
+pub(super) fn historical_execution_process(
     workspace_root: &std::path::Path,
     id: &str,
 ) -> Result<Option<ExecutionProcessRow>, ExecutionError> {
@@ -173,7 +175,7 @@ fn historical_execution_process(
         .map(historical_process_row))
 }
 
-fn clean_workspace_id(value: Option<&str>) -> Result<String, ExecutionError> {
+pub(super) fn clean_workspace_id(value: Option<&str>) -> Result<String, ExecutionError> {
     let id = value
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -195,7 +197,7 @@ fn clean_workspace_id(value: Option<&str>) -> Result<String, ExecutionError> {
     Ok(id)
 }
 
-fn execution_workspace_paths(
+pub(super) fn execution_workspace_paths(
     workspace_root: &std::path::Path,
     backend: &rightkit_sandbox::execution::ExecutionBackendConfig,
     workspace_id: &str,
@@ -229,7 +231,9 @@ fn execution_workspace_paths(
     })
 }
 
-fn create_execution_workspace_dirs(paths: &ExecutionWorkspacePaths) -> Result<(), ExecutionError> {
+pub(super) fn create_execution_workspace_dirs(
+    paths: &ExecutionWorkspacePaths,
+) -> Result<(), ExecutionError> {
     for path in [
         &paths.uploads,
         &paths.workspace,
@@ -243,7 +247,7 @@ fn create_execution_workspace_dirs(paths: &ExecutionWorkspacePaths) -> Result<()
     Ok(())
 }
 
-fn normalize_lexical(path: &std::path::Path) -> PathBuf {
+pub(super) fn normalize_lexical(path: &std::path::Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
@@ -257,13 +261,13 @@ fn normalize_lexical(path: &std::path::Path) -> PathBuf {
     normalized
 }
 
-fn current_epoch_millis() -> u128 {
+pub(super) fn current_epoch_millis() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or_default()
 }
 
-fn now_iso() -> String {
+pub(super) fn now_iso() -> String {
     rightkit_agent_engine_protocol::now_iso()
 }

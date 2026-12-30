@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-pdf"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -9,8 +9,6 @@ readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 include = [
   "src/**",
-  "assets/**",
-  "tests/fixtures/proof-text-50page.pdf",
   "Cargo.toml",
   "README.md",
   "CHANGELOG.md",
@@ -22,23 +20,23 @@ include = [
 # Default keeps every pre-existing surface: merge, edit (compose/save/commit) and fonts.
 default = ["merge", "edit", "fonts"]
 # Font catalog (fontdb), parsing (ttf-parser), subsetting (subsetter) and WOFF2 (wuff).
-fonts = ["dep:fontdb", "dep:ttf-parser", "dep:subsetter", "dep:wuff"]
+fonts = ["rightkit-pdf-core/fonts"]
 # Compose, staged save and atomic commit (getrandom tokens; the replacement is rightkit-fs's
 # AtomicWriter). Add-text needs `fonts`.
-edit = ["fonts", "dep:getrandom", "dep:rightkit-fs", "dep:serde_json", "dep:base64"]
+edit = ["fonts", "rightkit-pdf-core/edit", "dep:serde_json", "dep:base64"]
 # Page merge / selection built on lopdf (Legion deck export donor, hardened for inherited page attributes).
-merge = []
+merge = ["rightkit-pdf-core/merge"]
 # Whole-document and per-page text extraction (ScrapeRight donor; pdf-extract, no PDFium).
 extract = ["dep:pdf-extract"]
 # Page rasterization of scanned (image) pages to gray/RGBA buffers or PNG, for OCR. Draws image
 # XObjects only (no PDFium); JPEG and PNG through `image` with just those two codecs.
 raster = ["dep:image"]
 # Redaction: remove text, images, paths and annotations under marked areas, fail closed, full rewrite (`src/redact.rs`).
-redact = ["dep:subsetter", "dep:ttf-parser", "dep:image"]
+redact = ["rightkit-pdf-core/redact", "dep:subsetter", "dep:ttf-parser", "dep:image"]
 # AcroForm: list fields, set values, generate appearances, typed refusals (`src/forms.rs`).
-forms = []
+forms = ["rightkit-pdf-core/forms"]
 # Size reduction: unused-object clean-up, stream compression, measured image downsampling (`src/optimize.rs`).
-optimize = []
+optimize = ["rightkit-pdf-core/optimize"]
 # Native PDF view host (`src/host`): one PDFKit view per window with owner isolation, a bounded cache
 # of suspended views, find, print and typed events. macOS builds the PDFKit backend (the objc2 crates
 # below); every other platform builds no native code and answers `HostError::Unsupported`. Needs no
@@ -46,23 +44,18 @@ optimize = []
 host = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-pdf-kit", "dep:block2"]
 
 [dependencies]
+rightkit-pdf-core = { version = "0.1.0", path = "../rightkit-pdf-core", default-features = false }
 lopdf = { version = "0.47", default-features = false, features = ["rayon"] }
 thiserror = "2.0.21"
-fontdb = { version = "0.24.0", optional = true }
 ttf-parser = { version = "0.25.1", optional = true }
 subsetter = { version = "0.2.6", optional = true }
-wuff = { version = "0.2.9", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11"
-getrandom = { version = "0.4", optional = true }
 # Save diagnostics and the annotation payload of `host::save_flow`.
 serde_json = { version = "1", optional = true }
 base64 = { version = "0.23", optional = true }
 pdf-extract = { version = "0.12", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
-# The one writer behind a commit (temp sibling, flush, rename, directory sync). `fs` is the smallest
-# feature set that has `AtomicWriter`; `json`, `lock` and `digest` are not needed.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 
 # The PDFKit backend of the `host` feature (macOS only; the target table keeps them out of every other
 # platform's build even with the feature on). Versions match rightkit-tauri-shell's objc2 family.
@@ -73,14 +66,10 @@ objc2-foundation = { version = "0.3.2", optional = true }
 objc2-pdf-kit = { version = "0.3.2", optional = true }
 block2 = { version = "0.6.2", optional = true }
 
-# Windows file identity (volume serial + file id) read from an opened handle; see `commit.rs`. Only
-# that: the file replacement itself is rightkit-fs's.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true }
-
 # Test-only: the JSON wire-shape tests in model, inspect and compose (the optional normal
 # dependency of the same name exists only with `edit`).
 [dev-dependencies]
+rightkit-pdf-core = { version = "0.1.0", path = "../rightkit-pdf-core", default-features = false, features = ["test-fixtures"] }
 # The macOS render tests decode PNGs on feature rows where `image` is otherwise off.
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1.0.154"

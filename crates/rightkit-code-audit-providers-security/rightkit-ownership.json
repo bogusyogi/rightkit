@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-code-audit-providers-security",
+  "capabilities": [
+    {
+      "capability": "code-audit-providers-security",
+      "summary": "Security providers used by the code audit engine; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

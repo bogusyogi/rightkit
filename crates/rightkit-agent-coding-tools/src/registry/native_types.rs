@@ -34,18 +34,6 @@ impl std::fmt::Display for RegistrationScopeId {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CapabilityDescriptor {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub input_schema: serde_json::Value,
-    pub schema_digest: String,
-    pub read_only: bool,
-    pub availability: String,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ModelToolInterface {
     #[default]

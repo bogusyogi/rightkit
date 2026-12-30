@@ -3,6 +3,8 @@
 // state root (`workspace-skills.json`), keyed by workspace trust key + slug + the `SKILL.md`
 // content digest, so a changed file needs re-activation. Included into `surface.rs`.
 
+use super::*;
+
 /// The activation store: `<state root>/workspace-skills.json`.
 pub(crate) fn workspace_skill_store_path() -> Option<PathBuf> {
     rightkit_agent_config::state_root().map(|root| root.join("workspace-skills.json"))
@@ -47,22 +49,22 @@ pub(crate) fn stage_activated_project_skills(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WorkspaceSkillQuery {
-    workspace_root: String,
+pub(super) struct WorkspaceSkillQuery {
+    pub(super) workspace_root: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WorkspaceSkillAction {
-    workspace_root: String,
-    slug: String,
+pub(super) struct WorkspaceSkillAction {
+    pub(super) workspace_root: String,
+    pub(super) slug: String,
 }
 
-fn workspace_skills_trusted(state: &DaemonState, root: &str) -> bool {
+pub(super) fn workspace_skills_trusted(state: &DaemonState, root: &str) -> bool {
     state.workspace_trust_for(root) == rightkit_agent_policy::WorkspaceTrust::Trusted
 }
 
-async fn list_workspace_skills_handler(
+pub(super) async fn list_workspace_skills_handler(
     State(state): State<DaemonState>,
     axum::extract::Query(query): axum::extract::Query<WorkspaceSkillQuery>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -98,7 +100,7 @@ async fn list_workspace_skills_handler(
     })))
 }
 
-async fn set_workspace_skill_activation(
+pub(super) async fn set_workspace_skill_activation(
     state: DaemonState,
     headers: HeaderMap,
     body: WorkspaceSkillAction,
@@ -148,7 +150,7 @@ async fn set_workspace_skill_activation(
     ))
 }
 
-async fn activate_workspace_skill_handler(
+pub(super) async fn activate_workspace_skill_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<WorkspaceSkillAction>,
@@ -156,7 +158,7 @@ async fn activate_workspace_skill_handler(
     set_workspace_skill_activation(state, headers, body, true).await
 }
 
-async fn deactivate_workspace_skill_handler(
+pub(super) async fn deactivate_workspace_skill_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<WorkspaceSkillAction>,
