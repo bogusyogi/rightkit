@@ -99,7 +99,10 @@ final class RequestKey: RootKeyStore, @unchecked Sendable {
 /// list, then one fill) until `end`, which its owner calls on completion, cancel and dismissal.
 @MainActor
 final class ProviderRequests {
-    typealias Work = @MainActor (CredentialBackend) async throws -> Void
+    /// Hands the answer to the system. The key is wiped before it runs.
+    typealias Completion = @MainActor () async -> Void
+    /// Returns the completion of the request, or nil while the sheet goes on.
+    typealias Work = @MainActor (CredentialBackend) async throws -> Completion?
     typealias Ask = @MainActor (_ wrong: Bool, _ submit: @escaping (String) -> Void, _ cancel: @escaping () -> Void) -> Void
 
     private let askPassword: Ask
@@ -110,6 +113,10 @@ final class ProviderRequests {
     private var expiry: Task<Void, Never>?
     /// Counts the ends. What started before one may not ask, keep a key or go on.
     private var ticket: UInt64 = 0
+    /// One sheet is one of these, so this bounds the guesses a sheet takes.
+    private var wrongPasswords = 0
+    static let wrongPasswordLimit = 5
+    var idleSeconds = RequestKey.idleSeconds
 
     init(askPassword: @escaping Ask,
          cancelled: @escaping @MainActor () -> Void,
@@ -129,9 +136,14 @@ final class ProviderRequests {
         let verified = VerifiedBackend(session?.backend ?? backend)
         Task { @MainActor in
             do {
-                try await work(verified)
+                let completion = try await work(verified)
                 self.busy = false
-                self.restartExpiry()
+                if let completion {
+                    self.end()
+                    await completion()
+                } else {
+                    self.restartExpiry()
+                }
             } catch ProviderError.needsApp(.deviceUnlockOff) where backend is any MasterPasswordBackend {
                 self.busy = false
                 guard self.ticket == started else { return }
@@ -139,6 +151,7 @@ final class ProviderRequests {
                 self.ask(wrong: false, backend, stale: stale, work)
             } catch {
                 self.busy = false
+                self.end()
                 await self.failed(error, stale)
             }
         }
@@ -153,6 +166,10 @@ final class ProviderRequests {
     }
 
     private func ask(wrong: Bool, _ backend: CredentialBackend, stale: IdentityRecord?, _ work: @escaping Work) {
+        guard wrongPasswords < Self.wrongPasswordLimit else {
+            Task { await failed(ProviderError.needsApp(.tooManyWrongPasswords), stale) }
+            return
+        }
         let asked = ticket
         askPassword(wrong, { password in
             self.unlock(password, asked: asked, backend, stale: stale, work)
@@ -178,6 +195,12 @@ final class ProviderRequests {
             } catch ProviderError.needsApp(.vaultKeyMismatch) {
                 self.busy = false
                 guard self.ticket == asked else { return }
+                self.wrongPasswords += 1
+                guard self.wrongPasswords < Self.wrongPasswordLimit else {
+                    self.end()
+                    await self.failed(ProviderError.needsApp(.tooManyWrongPasswords), stale)
+                    return
+                }
                 self.ask(wrong: true, backend, stale: stale, work)
             } catch {
                 self.busy = false
@@ -190,8 +213,9 @@ final class ProviderRequests {
     private func restartExpiry() {
         expiry?.cancel()
         guard session != nil else { return }
+        let wait = UInt64(idleSeconds * 1_000_000_000)
         expiry = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(RequestKey.idleSeconds * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: wait)
             guard !Task.isCancelled else { return }
             self?.end()
         }

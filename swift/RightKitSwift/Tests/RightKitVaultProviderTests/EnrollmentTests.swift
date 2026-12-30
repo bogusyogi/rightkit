@@ -69,6 +69,7 @@ final class EnrollmentTests: XCTestCase {
         let url = try temporaryVaultURL()
         let keys = FakeRootKeys(protection: .biometryCurrentSet)
         keys.present = true
+        try Data([0]).write(to: url)
         var copyPresentAtStore = false
         keys.onStore = { copyPresentAtStore = FileManager.default.fileExists(atPath: url.path) }
         try VaultCopyEnrollment(vaultURL: url, rootKeys: keys)
@@ -81,6 +82,7 @@ final class EnrollmentTests: XCTestCase {
         let url = try temporaryVaultURL()
         let keys = FakeRootKeys(protection: .biometryCurrentSet)
         let enrollment = VaultCopyEnrollment(vaultURL: url, rootKeys: keys)
+        try Data([0]).write(to: url)
         try enrollment.install(sealedVault: Data([1]), rootKey: Data(repeating: 2, count: 32))
         keys.removeFails = true
         XCTAssertThrowsError(try enrollment.remove()) { error in

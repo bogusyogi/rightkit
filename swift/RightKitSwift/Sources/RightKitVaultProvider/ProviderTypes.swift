@@ -11,6 +11,8 @@ public enum NeedsAppReason: String, Equatable, Sendable {
     case deviceUnlockOff
     /// No root key is stored and the password cannot be worked here (the vault asks for too much memory): open the app.
     case passwordNeedsApp
+    /// Too many wrong passwords in one AutoFill sheet: open the app.
+    case tooManyWrongPasswords
     /// The root key no longer opens the vault copy (the vault was re-keyed or the file replaced).
     case vaultKeyMismatch
     /// The biometric set changed (`.biometryCurrentSet` invalidated the stored key) or the key item is gone.

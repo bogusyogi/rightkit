@@ -69,6 +69,7 @@ public final class VaultPhoneSync {
     public func adopt(account: String, origin: String, signSeed: Data, encSeed: Data, rootKey: Data,
                       pendingRecovery: VaultPendingRecoveryCodes? = nil) async throws {
         guard !isSetUp else { throw ProviderError.failed("this device already has a vault") }
+        session.discardStoredKeys()
         do {
             let pendingJSON = try pendingRecovery.map { try Self.encodePending($0) } ?? ""
             try deviceKeys.saveDeviceState(VaultPersistedDeviceState(

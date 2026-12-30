@@ -1,6 +1,9 @@
 #if canImport(CryptoKit) && canImport(AuthenticationServices) && !os(watchOS)
 import CryptoKit
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 import XCTest
 @testable import RightKitVaultProvider
 
@@ -44,8 +47,12 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
     var removeIndexCount = 0
 
     var storeFailure: ProviderError?
+    var removeFails = false
+    var storeCount = 0
+    var removals: [String] = []
 
     func store(_ key: Data) throws {
+        storeCount += 1
         if let storeFailure { throw storeFailure }
         storedKey = key
         present = true
@@ -65,8 +72,18 @@ private final class MockChooserKeyStore: ChooserKeySessionStore, @unchecked Send
     }
     func exists() -> Bool { present }
     func indexKeyExists() -> Bool { indexPresent }
-    func remove() throws { removeCount += 1; present = false }
-    func removeIndexKey() throws { removeIndexCount += 1; indexPresent = false }
+    func remove() throws {
+        removeCount += 1
+        removals.append("root")
+        if removeFails { throw ProviderError.unavailable }
+        present = false
+    }
+    func removeIndexKey() throws {
+        removeIndexCount += 1
+        removals.append("index")
+        if removeFails { throw ProviderError.unavailable }
+        indexPresent = false
+    }
 }
 
 private final class IndexedOnlyLibrary: IndexedChooserLibrary, @unchecked Sendable {
@@ -714,7 +731,7 @@ final class VaultViewModelsTests: XCTestCase {
         let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
             VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
         }
-        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store,
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: FullFakeVaultLibrary(),
                                                  verifier: FakeVerifier())
         _ = await session.unlockWithBiometry(reason: "Unlock")
 
@@ -773,7 +790,7 @@ final class VaultViewModelsTests: XCTestCase {
         try Data([3]).write(to: vaultURL)
         let library = FullFakeVaultLibrary()
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil,
-                                                 identityStore: RecordingIdentityStore())
+                                                 identityStore: RecordingIdentityStore(), enrolLibrary: FullFakeVaultLibrary())
         _ = await session.unlockWithBiometry(reason: "Unlock")
         return (VaultItemsModel(library: library, vaultURL: vaultURL, session: session), library, session)
     }
@@ -885,7 +902,7 @@ final class VaultViewModelsTests: XCTestCase {
         try Data([3]).write(to: vaultURL)
         let library = FullFakeVaultLibrary()
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil,
-                                                 identityStore: RecordingIdentityStore())
+                                                 identityStore: RecordingIdentityStore(), enrolLibrary: FullFakeVaultLibrary())
         _ = await session.unlockWithBiometry(reason: "Unlock")
         let model = VaultItemsModel(library: library, vaultURL: vaultURL, session: session)
 
@@ -1158,7 +1175,7 @@ final class VaultViewModelsTests: XCTestCase {
         let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
             VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
         }
-        let lockController = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store)
+        let lockController = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: host, identityStore: store, enrolLibrary: FullFakeVaultLibrary())
         _ = await lockController.unlockWithBiometry(reason: "Unlock")
         XCTAssertTrue(lockController.isUnlocked)
 
@@ -1488,7 +1505,7 @@ final class VaultViewModelsTests: XCTestCase {
             #"{"screen":"cf_proved","proof":"made-up-proof"}"#,
             #"{"screen":"refused","message":"made up"}"#,
         ]
-        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: FullFakeVaultLibrary())
         let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
                                        deviceKeys: InMemoryDeviceKeyStore(), defaults: try ownDefaults())
         let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
@@ -1577,7 +1594,7 @@ final class VaultViewModelsTests: XCTestCase {
             #"{"screen":"refused","code":"verification_required","message":"wrong","open_screen":"confirm_code","pairing_code":"123456"}"#,
             #"{"screen":"refused","code":"caller_refused","message":"pairing was refused"}"#,
         ]
-        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: FullFakeVaultLibrary())
         let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
                                        deviceKeys: InMemoryDeviceKeyStore(), defaults: try ownDefaults())
         let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
@@ -1617,7 +1634,7 @@ final class VaultViewModelsTests: XCTestCase {
     private func makePhoneAccount(_ library: FakePhoneVaultLibrary) throws
         -> (VaultPhoneAccount, InMemoryDeviceKeyStore) {
         let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
-        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: FullFakeVaultLibrary())
         let store = InMemoryDeviceKeyStore()
         let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session, deviceKeys: store,
                                        defaults: try ownDefaults())
@@ -1748,7 +1765,7 @@ final class VaultViewModelsTests: XCTestCase {
         keys.present = false
         let store = InMemoryDeviceKeyStore()
         store.failNextSave = true
-        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: nil)
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: nil, enrolLibrary: FullFakeVaultLibrary())
         let phone = VaultPhoneSync(library: FakePhoneVaultLibrary(), vaultURL: vaultURL, session: session,
                                    deviceKeys: store, defaults: try ownDefaults())
         func adopt(_ account: String) async throws {
@@ -1793,7 +1810,7 @@ final class VaultViewModelsTests: XCTestCase {
         let suiteName = "rightkit.test.phone.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: FullFakeVaultLibrary())
         func phone() -> VaultPhoneSync {
             VaultPhoneSync(library: library, vaultURL: vaultURL, session: session, deviceKeys: store, defaults: defaults)
         }
@@ -2228,6 +2245,18 @@ private struct FakeVerifier: UserVerifier {
     }
 }
 
+#if os(macOS)
+@available(macOS 14.0, *)
+private final class PasswordController: VaultProviderController {
+    var submit: ((String) -> Void)?
+    override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)) }
+    override func presentMasterPassword(wrongPassword: Bool, onSubmit: @escaping (String) -> Void,
+                                        onCancel: @escaping () -> Void) {
+        submit = onSubmit
+    }
+}
+#endif
+
 // MARK: - The stored key is opt-in
 
 @available(iOS 17.0, macOS 14.0, *)
@@ -2397,12 +2426,12 @@ final class DeviceUnlockTests: XCTestCase {
 
     private let asked = PasswordFillRequest(recordID: "login_1", serviceURL: "https://github.com", expectedUser: nil)
 
-    private func fill(_ sheet: Sheet, then end: ProviderRequests? = nil) -> ProviderRequests.Work {
+    private func fill(_ sheet: Sheet, completes: Bool = false) -> ProviderRequests.Work {
         let asked = self.asked
         return { backend in
             sheet.used = backend
             sheet.answers.append(try await backend.fillPassword(asked).password)
-            end?.end()
+            return completes ? {} : nil
         }
     }
 
@@ -2426,7 +2455,7 @@ final class DeviceUnlockTests: XCTestCase {
         let sheet = Sheet()
         let requests = makeRequests(sheet)
         let backend = copyBackend(try vault())
-        requests.run(backend, stale: nil, fill(sheet, then: requests))
+        requests.run(backend, stale: nil, fill(sheet, completes: true))
         await eventually { sheet.asks == [false] }
         sheet.submit?("right")
         await eventually { sheet.answers == ["synthetic-password"] }
@@ -2477,6 +2506,178 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertEqual(sheet.asks, [])
         XCTAssertThrowsError(try backend.session(password: "right"))
         XCTAssertEqual(library.calls, [])
+    }
+
+    private func answered(_ sheet: Sheet, _ requests: ProviderRequests, _ url: URL) async {
+        requests.run(copyBackend(url), stale: nil, fill(sheet))
+        await eventually { sheet.asks.count == 1 }
+        sheet.submit?("right")
+        await eventually { sheet.answers.count == 1 }
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    func testAFailureAfterThePasswordEndsTheSession() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        await answered(sheet, requests, try vault())
+        requests.run(copyBackend(try vault()), stale: nil) { _ in throw ProviderError.unavailable }
+        await eventually { sheet.failures.count == 1 }
+        await expectWiped(sheet.used)
+    }
+
+    func testAnIdleSheetLosesTheKey() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        requests.idleSeconds = 0.05
+        await answered(sheet, requests, try vault())
+        try await Task.sleep(nanoseconds: 300_000_000)
+        await expectWiped(sheet.used)
+    }
+
+    func testTheFifthWrongPasswordSendsThePersonToTheApp() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        requests.run(copyBackend(try vault()), stale: nil, fill(sheet))
+        for attempt in 1...4 {
+            await eventually { sheet.asks.count == attempt }
+            sheet.submit?("wrong")
+        }
+        await eventually { sheet.asks.count == 5 }
+        sheet.submit?("wrong")
+        await eventually { sheet.failures == [.needsApp(.tooManyWrongPasswords)] }
+        XCTAssertEqual(sheet.asks.count, 5)
+    }
+
+    #if os(macOS)
+    private func sheetController(_ url: URL) async -> (PasswordController, Sheet) {
+        let sheet = Sheet()
+        let controller = PasswordController(nibName: nil, bundle: nil)
+        controller.cancelSystemRequest = { _ in sheet.cancels += 1 }
+        controller.requests.run(copyBackend(url), stale: nil, fill(sheet))
+        await eventually { controller.submit != nil }
+        controller.submit?("right")
+        await eventually { sheet.answers.count == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        return (controller, sheet)
+    }
+
+    func testADismissedSheetKeepsNoKey() async throws {
+        let (controller, sheet) = await sheetController(try vault())
+        controller.viewDidDisappear()
+        await expectWiped(sheet.used)
+    }
+
+    func testACancelledRequestKeepsNoKey() async throws {
+        let (controller, sheet) = await sheetController(try vault())
+        controller.cancel(.userCanceled)
+        XCTAssertEqual(sheet.cancels, 1)
+        await expectWiped(sheet.used)
+    }
+    #endif
+
+    // MARK: A key nobody owns
+
+    private func turnedOnBefore() {
+        keys.present = true
+        keys.indexPresent = true
+    }
+
+    func testAKeyLeftByADeletedAppIsRemovedAtStart() async throws {
+        turnedOnBefore()
+        let url = try vault()
+        try FileManager.default.removeItem(at: url)
+        _ = controller(url)
+        XCTAssertFalse(keys.exists())
+        XCTAssertFalse(keys.indexKeyExists())
+    }
+
+    func testASetUpDoesNotTakeAKeyThatWasThereBefore() async throws {
+        turnedOnBefore()
+        let url = try vault()
+        let session = controller(url)
+        let name = "rightkit.test.phone.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        let phone = VaultPhoneSync(library: FakePhoneVaultLibrary(), vaultURL: url, session: session,
+                                   deviceKeys: InMemoryDeviceKeyStore(), defaults: defaults)
+        try await phone.adopt(account: "acct_made_up", origin: "https://w.example.workers.dev",
+                              signSeed: Data(repeating: 1, count: 32), encSeed: Data(repeating: 2, count: 32),
+                              rootKey: key)
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(keys.exists())
+    }
+
+    func testAnotherAccountsVaultDoesNotTakeTheStoredKey() async throws {
+        let url = try vault()
+        turnedOnBefore()
+        let session = await opened(url)
+        let stored = keys.storeCount
+        try await session.adoptEnrolledVault(sealedVault: Data(#"{"account":"other"}"#.utf8), rootKey: key)
+        XCTAssertEqual(keys.storeCount, stored)
+        XCTAssertFalse(session.deviceUnlockIsOn)
+    }
+
+    func testAKeyThatCannotBeRemovedReadsAsOff() async throws {
+        turnedOnBefore()
+        keys.removeFails = true
+        let url = try vault()
+        try FileManager.default.removeItem(at: url)
+        let session = controller(url)
+        try Data(#"{"kdf":{"memory_kib":65536}}"#.utf8).write(to: url)
+        XCTAssertTrue(keys.exists())
+        XCTAssertFalse(session.deviceUnlockIsOn)
+        try await session.adoptInstalledVault(rootKey: key)
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    func testALeftOverIndexKeyIsRemovedAtStartAndGoesFirst() async throws {
+        keys.indexPresent = true
+        let session = controller(try vault())
+        XCTAssertFalse(keys.indexKeyExists())
+        keys.removals = []
+        try await session.turnOffDeviceUnlock()
+        XCTAssertEqual(keys.removals, ["index", "root"])
+    }
+
+    func testAnEarlierKeyIsClearedOnce() async throws {
+        turnedOnBefore()
+        let session = controller(try vault())
+        let name = "rightkit.test.once.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        XCTAssertTrue(session.deviceUnlockIsOn)
+        try await session.turnOffDeviceUnlockOnce(defaults: defaults)
+        XCTAssertFalse(session.deviceUnlockIsOn)
+        turnedOnBefore()
+        try await session.turnOffDeviceUnlockOnce(defaults: defaults)
+        XCTAssertTrue(session.deviceUnlockIsOn)
+    }
+
+    func testTurningOffDuringAnAdoptAfterAFaceChangeHolds() async throws {
+        let gate = ReadGate()
+        let store = RecordingIdentityStore(replaceGate: gate)
+        let url = try vault()
+        turnedOnBefore()
+        keys.readFailure = .needsApp(.biometricsChanged)
+        let library = self.library
+        let host = ProviderSyncHost(vaultURL: url, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        let session = VaultSessionLockController(vaultURL: url, rootKeys: keys, syncHost: host, identityStore: store,
+                                                 enrolLibrary: library)
+        _ = await session.unlockWithBiometry(reason: "Unlock")
+        XCTAssertEqual(session.phase, .biometricsInvalidated)
+        keys.present = false
+        let sealed = try Data(contentsOf: url)
+        let adopting = Task { try await session.adoptEnrolledVault(sealedVault: sealed, rootKey: Data(repeating: 0x33, count: 32)) }
+        await gate.reached()
+        let turningOff = Task { try await session.turnOffDeviceUnlock() }
+        for _ in 0..<20 { await Task.yield() }
+        await gate.open()
+        try await adopting.value
+        try await turningOff.value
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(session.deviceUnlockIsOn)
     }
 
     func testATypedKeyGoesAfterTwoMinutesWithoutUse() async throws {

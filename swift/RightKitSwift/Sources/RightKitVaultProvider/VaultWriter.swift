@@ -114,7 +114,7 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         guard FileManager.default.fileExists(atPath: vaultURL.path) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
-        guard rootKeys.exists() else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
+        guard rootKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
         return try await rootKeys.read(reason: reason)
     }
 

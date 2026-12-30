@@ -113,7 +113,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
         guard FileManager.default.fileExists(atPath: vaultURL.path) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
-        guard rootKeys.exists() else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
+        guard rootKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
         var key = try await rootKeys.read(reason: reason)
         defer { key.resetBytes(in: 0..<key.count) }
         return try body(key)
@@ -127,7 +127,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
         guard FileManager.default.fileExists(atPath: vaultURL.path) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
-        guard chooserKeys.exists() else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
+        guard chooserKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
         guard FileManager.default.fileExists(atPath: indexURL.path),
               chooserKeys.indexKeyExists() else {
             throw ProviderError.needsApp(.notEnrolled)

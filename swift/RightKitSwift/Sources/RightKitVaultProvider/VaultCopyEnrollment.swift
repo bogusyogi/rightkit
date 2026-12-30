@@ -37,7 +37,8 @@ public struct VaultCopyEnrollment: Sendable {
         self.minimumProtection = minimumProtection
     }
 
-    /// Writes the sealed vault file, then replaces the stored root key if there is one. It never stores a first key.
+    /// Writes the sealed vault file, then replaces the stored root key if there is one. It never stores a first key. Where
+    /// no vault of the same account was here, a stored key is nobody's and is removed.
     /// Nothing is written unless the protection is strong enough. A replacement that fails leaves no key.
     public func install(sealedVault: Data, rootKey: Data) throws {
         try install(sealedVault: sealedVault, rootKey: rootKey, sealedIndex: nil, indexKey: nil)
@@ -50,6 +51,7 @@ public struct VaultCopyEnrollment: Sendable {
             throw EnrollmentError.protectionTooWeak(have: rootKeys.protection, need: minimumProtection)
         }
         guard let url = vaultURL else { throw EnrollmentError.containerUnavailable }
+        if !VaultAccount.isKept(at: url, by: sealedVault) { try? rootKeys.discardKeys(for: url) }
         try writeProtectedFile(sealedVault, to: url)
         if let sealedIndex, let indexKey {
             guard let indexURL else { throw EnrollmentError.containerUnavailable }
@@ -57,7 +59,7 @@ public struct VaultCopyEnrollment: Sendable {
                 throw ProviderError.failed("the key store cannot hold a chooser index key")
             }
             try writeProtectedFile(sealedIndex, to: indexURL)
-            guard rootKeys.exists() else { return }
+            guard rootKeys.isStored(for: url) else { return }
             do {
                 try chooserStore.storeIndexKey(indexKey)
             } catch {
@@ -65,7 +67,7 @@ public struct VaultCopyEnrollment: Sendable {
                 throw error
             }
         }
-        guard rootKeys.exists() else { return }
+        guard rootKeys.isStored(for: url) else { return }
         do {
             try rootKeys.store(rootKey)
         } catch {
@@ -79,7 +81,7 @@ public struct VaultCopyEnrollment: Sendable {
     public func remove() throws {
         var failure: Error?
         do {
-            try rootKeys.removeKeys()
+            try rootKeys.discardKeys(for: vaultURL)
         } catch {
             failure = error
         }
