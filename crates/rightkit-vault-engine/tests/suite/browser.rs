@@ -445,7 +445,7 @@ fn a_sign_in_is_offered_and_kept_on_the_real_vault_and_an_offer_is_not_the_owner
     assert_eq!(listed(), Some(json!({ "origins": [PAGE] })));
     for method in ["vault.browser.never_list", "vault.browser.never_remove"] {
         let asked = browser.signed(&extension, method, json!({ "origin": PAGE }));
-        assert!(asked.pointer("/result/origins").is_none(), "{asked}");
+        assert_eq!(asked.get("ok"), Some(&json!(false)), "{asked}");
     }
     assert_eq!(listed(), Some(json!({ "origins": [PAGE] })));
     let removed = browser

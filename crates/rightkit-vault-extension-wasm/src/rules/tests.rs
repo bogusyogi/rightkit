@@ -30,7 +30,8 @@ fn raw_field(key: &str, kind: &str, autocomplete: &str) -> Value {
 }
 
 fn raw_page(fields: Vec<Value>, snapshot: Value) -> Value {
-    json!({ "viewport": { "width": 800, "height": 600 }, "forms": { "form0": snapshot.to_string() }, "fields": fields })
+    json!({ "viewport": { "width": 800, "height": 600 }, "forms": { "form0": snapshot.to_string() }, "fields": fields,
+        "otherControls": [], "address": "https://site.example/start" })
 }
 
 #[test]
@@ -433,9 +434,7 @@ fn chosen(raw: &Value) -> Result<login::Chosen, &'static str> {
     let report = page::judge_report(raw)
         .and_then(|r| login::parse_page_report(&r))
         .ok_or("unreadable")?;
-    login::choose_fill(&report, &target(), |form| {
-        page::has_submit_control(raw, form)
-    })
+    login::choose_fill(&report, raw, &target())
 }
 
 /// `value` with the text at `pointer` replaced.
@@ -455,11 +454,6 @@ const SITE: &str = "https://site.example";
 
 #[test]
 fn a_clear_user_name_step_is_filled_with_the_name_alone() {
-    let hidden_password = with(
-        raw_field("p", "password", "current-password"),
-        "/facts/display",
-        "none",
-    );
     let pages = [
         (
             "declared",
@@ -475,14 +469,6 @@ fn a_clear_user_name_step_is_filled_with_the_name_alone() {
                 &format!("{SITE}/users/sign_in"),
                 false,
                 vec![named("u", "email", "email", "e")],
-            ),
-        ),
-        (
-            "email beside a hidden password",
-            step_page(
-                &format!("{SITE}/next"),
-                false,
-                vec![named("u", "email", "email", "e"), hidden_password],
             ),
         ),
         (
@@ -605,6 +591,156 @@ fn a_search_newsletter_sign_up_or_unclear_field_is_not_a_user_name_step() {
     for (what, raw) in pages {
         assert_eq!(chosen(&raw).map(|_| ()), Err("no_login_form"), "{what}");
     }
+}
+
+/// `raw` with one member of the description set, or with `None` left out.
+fn member(mut raw: Value, name: &str, value: Option<Value>) -> Value {
+    if let Some(map) = raw.as_object_mut() {
+        match value {
+            Some(value) => map.insert(name.into(), value),
+            None => map.remove(name),
+        };
+    }
+    raw
+}
+
+fn not_offered(what: &str, raw: &Value) {
+    assert_eq!(chosen(raw).map(|_| ()), Err("no_login_form"), "{what}");
+}
+
+#[test]
+fn a_lost_password_or_new_password_page_is_not_a_user_name_step() {
+    let wordpress = format!("{SITE}/wp-login.php?action=lostpassword");
+    let field = vec![named("u", "text", "", "user_login")];
+    not_offered("WordPress", &step_page(&wordpress, true, field));
+    for path in ["/password/new", "/users/password", "/account/new"] {
+        let field = vec![named("u", "text", "username", "username")];
+        not_offered(path, &step_page(&format!("{SITE}{path}"), true, field));
+    }
+}
+
+#[test]
+fn a_form_with_a_text_area_or_unknown_controls_is_not_a_user_name_step() {
+    let field = vec![named("u", "text", "", "username")];
+    let raw = step_page(&format!("{SITE}/next"), true, field);
+    assert!(chosen(&raw).is_ok());
+    let holding = |display: &str| {
+        let control = json!({ "formId": "form0", "tabIndex": 0, "box": { "width": 100, "height": 20 },
+            "facts": { "display": display, "visibility": "visible", "opacity": "1", "ariaHidden": false } });
+        member(raw.clone(), "otherControls", Some(json!([control])))
+    };
+    not_offered("visible text area", &holding("block"));
+    assert!(chosen(&holding("none")).is_ok(), "a hidden response box");
+    let unsaid = member(raw.clone(), "otherControls", Some(json!(["form0"])));
+    not_offered("an entry that says nothing", &unsaid);
+    not_offered("older page script", &member(raw, "otherControls", None));
+}
+
+#[test]
+fn a_formless_user_name_is_held_to_the_address_of_the_page() {
+    let field = raw_field("u", "text", "username");
+    let raw = raw_page(vec![with(field, "/formId", "document")], json!([]));
+    let at = |path: &str| {
+        let address = json!(format!("{SITE}{path}"));
+        member(raw.clone(), "address", Some(address))
+    };
+    assert!(chosen(&at("/login")).is_ok());
+    for path in ["/signup", "/forgot"] {
+        not_offered(path, &at(path));
+    }
+    not_offered("no address", &member(raw.clone(), "address", None));
+}
+
+/// `value` with the member at `pointer` set to `to`, or added when its parent has none.
+fn set(mut value: Value, parent: &str, name: &str, to: Value) -> Value {
+    if let Some(map) = value.pointer_mut(parent).and_then(Value::as_object_mut) {
+        map.insert(name.into(), to);
+    }
+    value
+}
+
+fn password() -> Value {
+    raw_field("p", "password", "current-password")
+}
+
+/// A first step like Google's: the identifier, and a password field beside it.
+fn first_step(password: Value) -> Value {
+    let user = named("u", "email", "username webauthn", "identifier");
+    step_page(
+        &format!("{SITE}/signin/identifier"),
+        false,
+        vec![user, password],
+    )
+}
+
+#[test]
+fn a_first_step_with_a_password_field_hidden_from_the_person_gets_the_name_alone() {
+    let marked = set(password(), "/facts", "ariaHidden", json!(true));
+    let hidden = [
+        ("not displayed", with(password(), "/facts/display", "none")),
+        ("invisible", with(password(), "/facts/visibility", "hidden")),
+        ("no size", set(password(), "/box", "height", json!(0))),
+        ("transparent", with(password(), "/facts/opacity", "0")),
+        (
+            "aria-hidden and out of the tab order",
+            set(marked.clone(), "", "tabIndex", json!(-1)),
+        ),
+    ];
+    for (what, field) in hidden {
+        let raw = first_step(field);
+        let Ok(login::Chosen::UserName(step)) = chosen(&raw) else {
+            unreachable!("{what}: {:?}", chosen(&raw))
+        };
+        let write = page::user_name_write(&step, &raw, SITE, "sam");
+        assert_eq!(
+            write.get("steps"),
+            Some(&json!([{ "fieldKey": "u", "value": "sam" }])),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_password_field_within_the_persons_reach_means_no_user_name_step() {
+    let marked = set(password(), "/facts", "ariaHidden", json!(true));
+    let fields = [
+        ("below the fold", set(password(), "/box", "y", json!(5000))),
+        ("scrolled away", set(password(), "/box", "x", json!(-5000))),
+        ("covered", with(password(), "/facts/hit", "other")),
+        ("faint", with(password(), "/facts/opacity", "0.05")),
+        ("aria-hidden, tab index not reported", marked.clone()),
+        (
+            "aria-hidden, still in the tab order",
+            set(marked, "", "tabIndex", json!(0)),
+        ),
+    ];
+    for (what, field) in fields {
+        not_offered(what, &first_step(field));
+    }
+}
+
+#[test]
+fn a_hidden_password_field_that_shows_itself_stops_the_write() {
+    let before = chosen(&first_step(with(password(), "/facts/display", "none")));
+    let shown = chosen(&first_step(password()));
+    let (Ok(before), Ok(shown)) = (before, shown) else {
+        unreachable!("the step before, the password form after")
+    };
+    assert_eq!(login::same_step(&before, &shown), Err("binding_changed"));
+    not_offered(
+        "shown but covered",
+        &first_step(with(password(), "/facts/hit", "other")),
+    );
+}
+
+#[test]
+fn the_name_of_a_name_step_comes_from_the_hosts_matches_for_the_chosen_item() {
+    let found = json!({ "items": [{ "id": "i1", "username": "sam" }] });
+    assert_eq!(
+        wire::username_of(&found, "i1", 50),
+        Ok(json!({ "username": "sam" }))
+    );
+    assert_eq!(wire::username_of(&found, "i2", 50), Err("no_match"));
 }
 
 #[test]

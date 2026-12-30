@@ -236,15 +236,15 @@ pub enum Chosen {
     UserName(UserStep),
 }
 
-/// A password form as [`choose_login`] picks it, or else a user name step. `has_submit` says whether a form has a submit
-/// control.
+/// A password form as [`choose_login`] picks it, or else a user name step. `raw` is the page's own description: the
+/// step also needs to know the page's address, each form's buttons and whether it holds other controls.
 pub fn choose_fill(
     page: &PageReport,
+    raw: &Value,
     target: &FillTarget,
-    has_submit: impl Fn(&str) -> bool,
 ) -> Result<Chosen, &'static str> {
     match choose_login(page, target) {
-        Err("no_login_form") => choose_user_step(page, target, has_submit).map(Chosen::UserName),
+        Err("no_login_form") => choose_user_step(page, raw, target).map(Chosen::UserName),
         other => other.map(Chosen::Password),
     }
 }
@@ -259,19 +259,22 @@ pub fn same_step(before: &Chosen, after: &Chosen) -> Result<(), &'static str> {
     }
 }
 
-/// The one form that asks for a user name and nothing else, on a page that shows no password and asks for no one-time
-/// code. It passes the same guard as a password form. In doubt the answer is that there is none.
+/// The one form that asks for a user name and nothing else, on a page with no password field in the person's reach and
+/// no one-time code. It passes the same guard as a password form. In doubt the answer is that there is none.
 fn choose_user_step(
     page: &PageReport,
+    raw: &Value,
     target: &FillTarget,
-    has_submit: impl Fn(&str) -> bool,
 ) -> Result<UserStep, &'static str> {
-    let asks_for_more = page
+    // A password field below the fold or covered still means this is no name step. One hidden from the person does not:
+    // some first steps carry one, and nothing is written into it.
+    let password_in_reach = super::page::password_in_reach(raw);
+    let asks_for_a_code = page
         .forms
         .iter()
         .flat_map(|form| forms::fill_targets(&form.fields, page.viewport))
-        .any(|field| forms::is_password(field) || has_token(field, "one-time-code"));
-    if asks_for_more {
+        .any(|field| has_token(field, "one-time-code"));
+    if password_in_reach || asks_for_a_code {
         return Err("no_login_form");
     }
     let mut found = None;
@@ -281,7 +284,7 @@ fn choose_user_step(
         let [only] = targets.as_slice() else {
             continue;
         };
-        if !names_the_user(only, form, &has_submit) {
+        if !names_the_user(only, form, raw) {
             continue;
         }
         guard_form(
@@ -303,7 +306,7 @@ fn choose_user_step(
 }
 
 /// In the address a form sends to: it makes an account, a subscription, a search or a reset, not a sign-in.
-const NOT_A_SIGN_IN: [&str; 11] = [
+const NOT_A_SIGN_IN: [&str; 33] = [
     "signup",
     "regist",
     "subscri",
@@ -315,9 +318,31 @@ const NOT_A_SIGN_IN: [&str; 11] = [
     "forgot",
     "reset",
     "recover",
+    "lost",
+    "retrieve",
+    "remind",
+    "password/new",
+    "passwords/new",
+    "password/email",
+    "user/password",
+    "users/password",
+    "user/new",
+    "users/new",
+    "account/new",
+    "accounts/new",
+    "user/create",
+    "users/create",
+    "account/create",
+    "accounts/create",
+    "newaccount",
+    "newuser",
+    "getstarted",
+    "activat",
+    "contact",
+    "comment",
 ];
 /// In a field's name or id: it is not the name of the person signing in.
-const NOT_THEIR_NAME: [&str; 10] = [
+const NOT_THEIR_NAME: [&str; 14] = [
     "search",
     "query",
     "newsletter",
@@ -328,6 +353,10 @@ const NOT_THEIR_NAME: [&str; 10] = [
     "confirm",
     "invite",
     "friend",
+    "lost",
+    "forgot",
+    "reset",
+    "recover",
 ];
 /// Names and ids that mean the user name and nothing else.
 const USER_NAMES: [&str; 9] = [
@@ -356,17 +385,32 @@ fn has_token(field: &Field, token: &str) -> bool {
         .any(|t| t == token)
 }
 
-/// `autocomplete="username"`; `autocomplete="email"` in a form that shows it signs in; or, with a submit control, a name
-/// that can mean nothing else. Only the first counts outside a form, where nothing says where the value goes.
-fn names_the_user(field: &Field, form: &PageForm, has_submit: impl Fn(&str) -> bool) -> bool {
+/// Whether the path, query or fragment of an address is one of [`NOT_A_SIGN_IN`].
+fn is_other_business(address: &url::Url) -> bool {
+    let rest = squeezed(&format!(
+        "{}?{}#{}",
+        address.path(),
+        address.query().unwrap_or_default(),
+        address.fragment().unwrap_or_default()
+    ));
+    NOT_A_SIGN_IN.iter().any(|word| rest.contains(word))
+}
+
+/// `autocomplete="username"`; `autocomplete="email"` in a form that sends to a sign-in address; or, with a submit
+/// control, a name that can mean nothing else. Only the first counts outside a form.
+fn names_the_user(field: &Field, form: &PageForm, raw: &Value) -> bool {
     let kind = field.kind.to_lowercase();
-    if !matches!(kind.as_str(), "" | "text" | "email" | "tel") {
+    // A text area or a list to choose from makes it a comment or contact form.
+    if !matches!(kind.as_str(), "" | "text" | "email" | "tel")
+        || super::page::has_other_controls(raw, &form.form_id)
+    {
         return false;
     }
     let names = [squeezed(&field.name), squeezed(&field.id)];
     if names
         .iter()
         .any(|name| NOT_THEIR_NAME.iter().any(|word| name.contains(word)))
+        // A hidden field for a new password still says sign-up.
         || form
             .fields
             .iter()
@@ -374,20 +418,14 @@ fn names_the_user(field: &Field, form: &PageForm, has_submit: impl Fn(&str) -> b
     {
         return false;
     }
-    let action = form
-        .form_action
-        .as_deref()
-        .and_then(|action| url::Url::parse(action).ok());
-    if let Some(action) = &action {
-        let rest = squeezed(&format!(
-            "{}?{}#{}",
-            action.path(),
-            action.query().unwrap_or_default(),
-            action.fragment().unwrap_or_default()
-        ));
-        if NOT_A_SIGN_IN.iter().any(|word| rest.contains(word)) {
-            return false;
-        }
+    // The page's own address counts too: outside a form it is all there is. A page that does not say is not offered.
+    let parsed = |address: &str| url::Url::parse(address).ok();
+    let Some(address) = raw.get("address").and_then(Value::as_str).and_then(parsed) else {
+        return false;
+    };
+    let action = form.form_action.as_deref().and_then(parsed);
+    if is_other_business(&address) || action.as_ref().is_some_and(is_other_business) {
+        return false;
     }
     if has_token(field, "username") {
         return true;
@@ -411,16 +449,12 @@ fn names_the_user(field: &Field, form: &PageForm, has_submit: impl Fn(&str) -> b
                     )
             })
         });
-        // A sign-in that keeps its password field hidden until the next step.
-        let holds_the_password = form
-            .fields
-            .iter()
-            .any(|f| forms::is_password(f) && has_token(f, "current-password"));
-        if signs_in_there || holds_the_password {
+        if signs_in_there {
             return true;
         }
     }
-    names.iter().any(|name| USER_NAMES.contains(&name.as_str())) && has_submit(&form.form_id)
+    names.iter().any(|name| USER_NAMES.contains(&name.as_str()))
+        && super::page::has_submit_control(raw, &form.form_id)
 }
 
 /// The first form of one of the kinds that passes the common guard for this place.

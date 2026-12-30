@@ -90,6 +90,32 @@ fn keep_never_list(store: &dyn PairingStore, list: &[String]) -> JobResult<()> {
     store.save(&bytes).map_err(|e| refuse("key_store", e))
 }
 
+/// Adds `origin` to the never list, dropping the oldest at the cap.
+fn add_never(store: &dyn PairingStore, origin: String) -> JobResult<()> {
+    let _writing = lock(&NEVER_WRITES);
+    let mut list = never_list(store)?;
+    if list.contains(&origin) {
+        return Ok(());
+    }
+    if list.len() >= MAX_NEVER {
+        list.remove(0);
+    }
+    list.push(origin);
+    keep_never_list(store, &list)
+}
+
+/// Takes `origin` off the never list.
+fn drop_never(store: &dyn PairingStore, origin: &str) -> JobResult<()> {
+    let _writing = lock(&NEVER_WRITES);
+    let mut list = never_list(store)?;
+    let before = list.len();
+    list.retain(|site| site != origin);
+    if list.len() == before {
+        return Ok(());
+    }
+    keep_never_list(store, &list)
+}
+
 /// The logins saved for `login`'s origin, and what keeping it would change.
 ///
 /// Read through the vault's handle, not the window's commands: a page can cause an offer by itself, and a command of
@@ -227,16 +253,7 @@ impl PopupVault {
     }
 
     pub(crate) fn never(&self, params: &Value) -> JobResult<Value> {
-        let origin = origin_of(params)?;
-        let _writing = lock(&NEVER_WRITES);
-        let mut list = never_list(self.never.as_ref())?;
-        if !list.contains(&origin) {
-            if list.len() >= MAX_NEVER {
-                list.remove(0);
-            }
-            list.push(origin);
-            keep_never_list(self.never.as_ref(), &list)?;
-        }
+        add_never(self.never.as_ref(), origin_of(params)?)?;
         Ok(json!({}))
     }
 
@@ -247,14 +264,72 @@ impl PopupVault {
 
     /// `vault.browser.never_remove {origin}`, for the window: that site is offered again. A site not listed is no error.
     pub(crate) fn never_remove(&self, params: &Value) -> JobResult<Value> {
-        let origin = origin_of(params)?;
-        let _writing = lock(&NEVER_WRITES);
-        let mut list = never_list(self.never.as_ref())?;
-        let before = list.len();
-        list.retain(|site| *site != origin);
-        if list.len() != before {
-            keep_never_list(self.never.as_ref(), &list)?;
-        }
+        drop_never(self.never.as_ref(), &origin_of(params)?)?;
         Ok(json!({}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A list in memory. A read takes a while, so two writers that are not held apart read the same list.
+    #[derive(Default)]
+    struct Slow {
+        kept: Mutex<Option<Vec<u8>>>,
+        full: bool,
+    }
+
+    impl PairingStore for Slow {
+        fn load(&self) -> Result<Option<Vec<u8>>, String> {
+            let found = lock(&self.kept).clone();
+            std::thread::sleep(Duration::from_millis(100));
+            Ok(found)
+        }
+
+        fn save(&self, bytes: &[u8]) -> Result<(), String> {
+            if self.full {
+                return Err("the disk is full".to_string());
+            }
+            *lock(&self.kept) = Some(bytes.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn two_never_list_writes_at_once_both_stay() {
+        let store = Slow::default();
+        std::thread::scope(|scope| {
+            for site in ["https://a.example", "https://b.example"] {
+                let store = &store;
+                scope.spawn(move || assert!(add_never(store, site.to_string()).is_ok()));
+            }
+        });
+        let mut list = never_list(&store).unwrap_or_default();
+        list.sort();
+        assert_eq!(list, ["https://a.example", "https://b.example"]);
+    }
+
+    #[test]
+    fn a_write_that_fails_is_reported_and_the_list_stays() {
+        let store = Slow {
+            kept: Mutex::new(Some(br#"["https://a.example"]"#.to_vec())),
+            full: true,
+        };
+        for result in [
+            drop_never(&store, "https://a.example"),
+            add_never(&store, "https://b.example".to_string()),
+        ] {
+            assert_eq!(
+                result.err().map(|e| e.code.to_string()),
+                Some("key_store".to_string())
+            );
+        }
+        assert_eq!(
+            never_list(&store).unwrap_or_default(),
+            ["https://a.example"]
+        );
     }
 }

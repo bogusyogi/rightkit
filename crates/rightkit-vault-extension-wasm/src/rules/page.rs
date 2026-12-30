@@ -354,6 +354,51 @@ pub fn has_submit_control(raw: &Value, form_id: &str) -> bool {
         })
 }
 
+/// True only when the reported facts show that a person can neither see nor reach the element: not rendered, without
+/// size, fully transparent, or marked `aria-hidden` and taken out of the tab order. Below the fold, scrolled away and
+/// covered are all within reach, and so is anything the description does not say enough about.
+fn hidden_from_person(element: &Value) -> bool {
+    let fact = |name: &str| element.get("facts").and_then(|facts| facts.get(name));
+    let text = |name: &str| fact(name).and_then(Value::as_str);
+    let side = |name: &str| {
+        let size = element.get("box").and_then(|rect| rect.get(name));
+        size.and_then(Value::as_f64)
+    };
+    text("display") == Some("none")
+        || text("visibility").is_some_and(|value| value != "visible")
+        || side("width").is_some_and(|width| width <= 0.0)
+        || side("height").is_some_and(|height| height <= 0.0)
+        || text("opacity").is_some_and(|chain| seen_opacity(chain) <= 0.0)
+        || (fact("ariaHidden").and_then(Value::as_bool) == Some(true)
+            && element.get("tabIndex").and_then(Value::as_i64) == Some(-1))
+}
+
+/// Whether the page has a password field a person could see or reach.
+pub fn password_in_reach(raw: &Value) -> bool {
+    let password =
+        |field: &Value| field.pointer("/facts/type").and_then(Value::as_str) == Some("password");
+    raw.get("fields")
+        .and_then(Value::as_array)
+        .is_none_or(|fields| {
+            fields
+                .iter()
+                .any(|field| password(field) && !hidden_from_person(field))
+        })
+}
+
+/// Whether the form holds a text area or a list a person could see or reach. `otherControls` describes each one; a
+/// description without it (an older page script), or an entry that does not say its form, counts as holding one.
+pub fn has_other_controls(raw: &Value, form_id: &str) -> bool {
+    raw.get("otherControls")
+        .and_then(Value::as_array)
+        .is_none_or(|controls| {
+            controls.iter().any(|control| {
+                let form = control.get("formId").and_then(Value::as_str);
+                form.is_none_or(|form| form == form_id) && !hidden_from_person(control)
+            })
+        })
+}
+
 /// The write for a user name step: one field, the user name. It takes no password, so it can carry none.
 pub fn user_name_write(step: &login::UserStep, raw: &Value, origin: &str, username: &str) -> Value {
     let key = step.username_key.as_str();
