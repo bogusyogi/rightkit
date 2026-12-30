@@ -29,7 +29,7 @@ const PATCH_TOOLS: [&str; 4] = ["edit_file", "multi_edit", "write_file", "apply_
 
 /// One tool result the guard has not judged yet.
 #[derive(Debug, Clone)]
-pub(crate) struct FreshResult {
+pub struct FreshResult {
     shape: u64,
     /// What a repeat is recognised by; `None` when only the change of tree matters.
     key: Option<(u64, String)>,
@@ -37,13 +37,13 @@ pub(crate) struct FreshResult {
 
 impl FreshResult {
     /// Whether this result can be a repeat, which is what reading the tree is worth.
-    pub(crate) fn is_keyed(&self) -> bool {
+    pub fn is_keyed(&self) -> bool {
         self.key.is_some()
     }
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct TreeLoopGuard {
+pub struct TreeLoopGuard {
     seen: VecDeque<(u64, u64)>,
     tree_at_last_result: HashMap<u64, u64>,
     judged: HashSet<String>,
@@ -51,7 +51,7 @@ pub(crate) struct TreeLoopGuard {
 
 impl TreeLoopGuard {
     /// The results at the end of `messages` that were not taken before, oldest first.
-    pub(crate) fn take_fresh(&mut self, messages: &[TranscriptMessage]) -> Vec<FreshResult> {
+    pub fn take_fresh(&mut self, messages: &[TranscriptMessage]) -> Vec<FreshResult> {
         let mut results: Vec<(&str, &str, bool)> = Vec::new();
         let mut fresh = Vec::new();
         for message in messages.iter().rev() {
@@ -83,11 +83,7 @@ impl TreeLoopGuard {
     /// Record the results of one reply against the state they left. What fails alike within one reply
     /// counts once: the model has not seen an answer in between. Returns the shapes of the calls that were
     /// made before on a different tree, and the verdict.
-    pub(crate) fn judge(
-        &mut self,
-        results: &[FreshResult],
-        tree: u64,
-    ) -> (Vec<u64>, Option<LoopSignal>) {
+    pub fn judge(&mut self, results: &[FreshResult], tree: u64) -> (Vec<u64>, Option<LoopSignal>) {
         let mut progressed = Vec::new();
         let mut worst: Option<(usize, &str)> = None;
         let mut in_this_reply = HashSet::new();
@@ -185,7 +181,7 @@ fn without_timings(text: &str) -> String {
 /// A digest of the workspace's contents: in a git repository the commit and every changed or
 /// untracked file, elsewhere every file outside build and tool folders. Ignored files are not seen
 /// in a repository. `None` when the tree is too large to read or cannot be read.
-pub(crate) fn tree_state(root: &Path) -> Option<u64> {
+pub fn tree_state(root: &Path) -> Option<u64> {
     let mut digest = TreeDigest::default();
     let snapshot = rightkit_agent_coding_tools::git_read::workspace_snapshot(root, MAX_DIRTY_FILES);
     match (snapshot, repository_root(root)) {

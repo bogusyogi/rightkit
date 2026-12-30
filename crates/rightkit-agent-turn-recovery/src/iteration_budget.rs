@@ -39,21 +39,12 @@
 // summary turn also fails or produces no text does the engine fall
 // through to the existing `RunFailed` path — preserving the
 // regression guarantee that the abrupt-failure path still exists.
-//
-// NOTE: this file is pulled in via `#[path] mod iteration_budget;`
-// from `engine.rs`. Per the crate's `include!`/`#[path] mod`
-// conventions it uses `//` (not `//!`) for the file-level header,
-// relies on `use super::*` to inherit the parent's imports, and
-// declares its test module as `iteration_budget_tests` (not `tests`,
-// which the parent already declares via `engine_tests.rs`).
 
-use super::*;
+use crate::llm::{LlmClient, LlmResponse};
+use crate::transcript::Transcript;
+use rightkit_agent_coding_tools::ToolRegistry;
+use rightkit_agent_engine_protocol::ToolCall;
 use std::sync::Arc;
-
-// `LlmResponse` is NOT imported by the parent, so we add it here.
-// (Everything else we need — `LlmClient`, `Transcript`, `ToolCall`,
-// `ToolRegistry`, `TranscriptMessage` — comes from `use super::*`.)
-use crate::llm::LlmResponse;
 
 /// Cost of a single non-programmatic (user-visible / mutating) turn.
 const COST_FULL_TURN: f64 = 1.0;

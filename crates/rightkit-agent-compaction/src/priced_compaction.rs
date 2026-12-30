@@ -36,7 +36,7 @@ const TIER_LEAD_REQUESTS: u64 = 2;
 const DEFAULT_SUMMARY_CAP_TOKENS: u64 = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct PricedPolicy {
+pub struct PricedPolicy {
     pub cache_read: f64,
     pub cache_write: f64,
     pub output: f64,
@@ -67,14 +67,14 @@ impl Default for PricedPolicy {
 /// write the rest of the history to its cache again, at over ten times the price of reading it.
 /// It pays for itself only by keeping the prompt under a length at which the model gets dearer, or
 /// where nothing is cached. A model without known prices is taken to cache, as nearly all do.
-pub(crate) fn clearing_only_costs(prices: &crate::usage::ModelPrices) -> bool {
+pub fn clearing_only_costs(prices: &crate::usage::ModelPrices) -> bool {
     prices.long_context_tier.is_none() && (!prices.priced || prices.cache_per_1k.is_some())
 }
 
 impl PricedPolicy {
     /// The price ratios of the model in use. A model with no curated prices, or none for its
     /// cache, keeps the defaults: a guess must not decide when to compact.
-    pub(crate) fn for_prices(prices: &crate::usage::ModelPrices) -> Self {
+    pub fn for_prices(prices: &crate::usage::ModelPrices) -> Self {
         let defaults = Self::default();
         let Some((read, write)) = prices.cache_per_1k else {
             return defaults;
@@ -102,7 +102,7 @@ impl PricedPolicy {
 
 /// Token counts of the history a compaction would act on, by the engine's own estimate.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Measured {
+pub struct Measured {
     /// `A`: as the provider sees it, after stale tool output has been cleared from the request.
     pub evictable: u64,
     /// `S`
@@ -114,7 +114,7 @@ pub(crate) struct Measured {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Verdict {
+pub struct Verdict {
     pub remaining_requests: u64,
     pub saving: f64,
     pub cost: f64,
@@ -159,7 +159,7 @@ fn split_tokens(
 /// Measure the history. `wire` is `canonical` as the request projection renders it.
 /// The expected summary is the size of the last one when there is one, else a tenth of what it
 /// would replace, within `[800, summary_cap]`.
-pub(crate) fn measure(
+pub fn measure(
     canonical: &[TranscriptMessage],
     wire: &[TranscriptMessage],
     summary_cap: Option<u32>,
@@ -223,7 +223,7 @@ fn long_prompt_saving(
         .sum()
 }
 
-pub(crate) fn evaluate(
+pub fn evaluate(
     policy: &PricedPolicy,
     sizes: &Measured,
     prompt: u64,

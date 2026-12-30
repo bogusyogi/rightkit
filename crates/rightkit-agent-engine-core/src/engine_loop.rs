@@ -2072,7 +2072,8 @@ impl SessionEngine {
 
     /// `keep_warm`: how long until the cached history of this idle chat has to be used again.
     pub fn cache_ping_in(&self) -> Option<std::time::Duration> {
-        self.warm_cache.map(|warm| warm.due_in())
+        self.warm_cache
+            .map(|warm| warm.due_in(crate::harness_options::keep_warm_after()))
     }
 
     /// `keep_warm`: send the last request again and ask for no output, so the provider keeps its

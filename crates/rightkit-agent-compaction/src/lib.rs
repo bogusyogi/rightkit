@@ -16,6 +16,8 @@ pub mod llm;
 pub mod message_meter;
 pub mod outcome;
 pub mod pinned_context;
+#[doc(hidden)]
+pub mod priced_compaction;
 pub mod prompt_cache_break;
 pub mod provider_turn_boundary;
 pub mod secret_redaction;
@@ -24,6 +26,8 @@ pub mod tool_result_store;
 pub mod transcript;
 pub mod usage;
 pub mod verify_budgets;
+#[doc(hidden)]
+pub mod warm_cache;
 
 pub use compaction_archive::{
     CompactionArchiveInput, CompactionArchiveReceipt, CompactionArchiveSink,

@@ -11284,7 +11284,6 @@ dependencies = [
  "rightkit-agent-policy",
  "rightkit-agent-telemetry",
  "rightkit-agent-turn-recovery",
- "rightkit-fs",
  "rightkit-hooks",
  "rightkit-mcp",
  "rightkit-sandbox",
