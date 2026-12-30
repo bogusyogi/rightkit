@@ -1367,20 +1367,20 @@ impl AsrExecutor {
                                     };
                                 }
                                 let original_text = full.text.clone();
-                                let cut = rightkit_dictation_inference::command_cut::cut_confirmed_command(
+                                let (cut, trigger_removed) = rightkit_dictation_inference::control_cleanup::cut_confirmed_command(
                                     full,
                                     intent,
                                     onset_sample,
                                 );
                                 FinalControlResult {
                                     original_text,
-                                    trigger_removed: cut.resolved(),
+                                    transcript: cut.transcript,
+                                    trigger_removed,
                                     method: cut.method,
                                     boundary_sec: cut.boundary_sec,
-                                    transcript: cut.transcript,
-                                    score: None,
-                                    joint_calls: 0,
-                                    error: None,
+                                    score: cut.score,
+                                    joint_calls: cut.joint_calls,
+                                    error: cut.error,
                                 }
                             });
                             scheduled_static.reset();

@@ -1,9 +1,6 @@
-//! Cuts a confirmed spoken "zephyr stop" or "zephyr send" off the finished transcript.
+//! Finds a confirmed spoken "zephyr stop" or "zephyr send" at the end of the finished transcript.
 //! It combines the keyword spotter's wake time with the times the transcript already has for its words, so no model runs.
-use crate::control_cleanup::strip_explicit_control_tail;
-use crate::trigger_audio_cut::drop_words_from_boundary;
-use crate::{TimedToken, TranscriptionResult};
-use rightkit_text_polish::text_pipeline::ControlIntent;
+use super::control::ControlIntent;
 
 // Fitted on 123 recordings the owner ended by voice. The spotter reports its wake word this long after the word starts.
 const WAKE_LAG_SEC: f32 = 0.26;
@@ -16,21 +13,18 @@ const SOUND_WORDS: usize = 6;
 const WAKE_REACH_SEC: f32 = 0.45;
 const WAKE_WORDS: usize = 5;
 
-pub struct CommandCut {
-    pub transcript: TranscriptionResult,
-    pub method: &'static str,
-    /// Start of the first word removed.
-    pub boundary_sec: Option<f32>,
-}
-
-impl CommandCut {
-    /// Whether nothing of the command is known to be left in the text.
-    pub fn resolved(&self) -> bool {
-        matches!(
-            self.method,
-            "text" | "sound_and_time" | "wake_time" | "not_transcribed"
-        )
-    }
+/// Where the dictation ends, and how that was decided.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CommandStart {
+    /// The start of the first word of the command.
+    At {
+        start_sec: f32,
+        method: &'static str,
+    },
+    /// The transcript has no word from the command.
+    NotTranscribed,
+    /// The times do not say which words are the command.
+    Unknown(&'static str),
 }
 
 struct Word {
@@ -38,20 +32,18 @@ struct Word {
     letters: String,
 }
 
-fn words(tokens: &[TimedToken]) -> Vec<Word> {
+fn words<'a>(tokens: impl IntoIterator<Item = (&'a str, f32)>) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
-    for token in tokens {
-        if token.text.starts_with(char::is_whitespace) || words.is_empty() {
+    for (text, start) in tokens {
+        if text.starts_with(char::is_whitespace) || words.is_empty() {
             words.push(Word {
-                start: token.start,
+                start,
                 letters: String::new(),
             });
         }
         if let Some(word) = words.last_mut() {
             word.letters.extend(
-                token
-                    .text
-                    .chars()
+                text.chars()
                     .flat_map(char::to_lowercase)
                     .filter(char::is_ascii_lowercase),
             );
@@ -131,53 +123,32 @@ fn first_command_word(words: &[Word], wake: f32, command: &str) -> Option<(usize
     (first < words.len()).then_some((first, "wake_time"))
 }
 
-/// `wake_sample` is the spotter's wake time in the 16 kHz recording that `full` transcribes.
-pub fn cut_confirmed_command(
-    mut full: TranscriptionResult,
+/// The first word of a confirmed command at the end of a transcript. `tokens` are the transcript's pieces with their
+/// starts, a piece that opens a word leading with a space; `wake_sec` is the spotter's wake time on the same clock.
+pub fn find_command_start<'a>(
+    tokens: impl IntoIterator<Item = (&'a str, f32)>,
     intent: ControlIntent,
-    wake_sample: usize,
-) -> CommandCut {
-    let unchanged = |transcript, method| CommandCut {
-        transcript,
-        method,
-        boundary_sec: None,
-    };
-    if let Some(text) = strip_explicit_control_tail(&full.text, intent) {
-        full.text = text;
-        full.tokens.clear();
-        return unchanged(full, "text");
-    }
+    wake_sec: f32,
+) -> CommandStart {
     let command = match intent {
         ControlIntent::Stop => "zephyrstop",
         ControlIntent::Send => "zephyrsend",
-        ControlIntent::Cancel => return unchanged(full, "cancel"),
+        ControlIntent::Cancel => return CommandStart::Unknown("cancel"),
     };
-    if wake_sample == 0 || full.tokens.is_empty() {
-        return unchanged(full, "no_times");
-    }
-    if full
-        .tokens
-        .iter()
-        .any(|token| !token.start.is_finite() || !token.end.is_finite())
+    let words = words(tokens);
+    if words.is_empty() || !wake_sec.is_finite() || words.iter().any(|word| !word.start.is_finite())
     {
-        return unchanged(full, "bad_times");
+        return CommandStart::Unknown("no_times");
     }
-    let words = words(&full.tokens);
-    let Some((first, method)) = first_command_word(&words, wake_sample as f32 / 16_000.0, command)
-    else {
-        return unchanged(full, "not_transcribed");
+    let Some((first, method)) = first_command_word(&words, wake_sec, command) else {
+        return CommandStart::NotTranscribed;
     };
     if method == "wake_time" && words.len() - first > WAKE_WORDS {
-        return unchanged(full, "too_many_words");
+        return CommandStart::Unknown("too_many_words");
     }
-    let boundary = words[first].start;
-    let Some((text, tokens)) = drop_words_from_boundary(&full.text, &full.tokens, boundary) else {
-        return unchanged(full, "text_and_times_differ");
-    };
-    CommandCut {
-        transcript: TranscriptionResult { text, tokens },
+    CommandStart::At {
+        start_sec: words[first].start,
         method,
-        boundary_sec: Some(boundary),
     }
 }
 

@@ -7,8 +7,9 @@
 fn main() -> Result<(), String> {
     use rightkit_dictation_engine::asr::{AsrEp, AsrRuntime};
     use rightkit_dictation_engine::kws::{Kws, CONFIRM_TIMEOUT_SAMPLES};
-    use rightkit_dictation_inference::command_cut::cut_confirmed_command;
-    use rightkit_dictation_inference::control_cleanup::cleanup_confirmed_control_with_exact_retry;
+    use rightkit_dictation_inference::control_cleanup::{
+        cleanup_confirmed_control_with_exact_retry, cut_confirmed_command,
+    };
     use rightkit_text_polish::text_pipeline::ControlIntent;
     use serde_json::{json, Value};
     use std::{fs, io::Write, path::Path, time::Instant};
@@ -99,7 +100,7 @@ fn main() -> Result<(), String> {
             .map(|token| json!([token.text, token.start, token.end]))
             .collect();
         let began = Instant::now();
-        let new = cut_confirmed_command(full.clone(), intent, at.unwrap_or(0));
+        let (new, _) = cut_confirmed_command(full.clone(), intent, at.unwrap_or(0));
         let new_us = began.elapsed().as_secs_f64() * 1e6;
         let began = Instant::now();
         let old = cleanup_confirmed_control_with_exact_retry(

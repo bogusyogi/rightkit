@@ -1,19 +1,28 @@
 use super::*;
 
 /// Words with their starts. The wake time is 10 s; the endings and offsets are ones recognition gave in the field.
+/// Returns the words before the command and how it was found.
 fn cut(words: &[(&str, f32)], intent: ControlIntent) -> (String, &'static str) {
-    let tokens: Vec<TimedToken> = words
+    let tokens: Vec<(String, f32)> = words
         .iter()
-        .enumerate()
-        .map(|(index, (text, offset))| TimedToken {
-            text: format!("{}{text}", if index == 0 { "" } else { " " }),
-            start: 10.0 + offset,
-            end: 10.0 + offset + 0.1,
-        })
+        .map(|(text, offset)| (format!(" {text}"), 10.0 + offset))
         .collect();
-    let text = tokens.iter().map(|token| token.text.as_str()).collect();
-    let cut = cut_confirmed_command(TranscriptionResult { text, tokens }, intent, 160_000);
-    (cut.transcript.text, cut.method)
+    let found = find_command_start(
+        tokens.iter().map(|(text, start)| (text.as_str(), *start)),
+        intent,
+        10.0,
+    );
+    let (end, method) = match found {
+        CommandStart::At { start_sec, method } => (start_sec, method),
+        CommandStart::NotTranscribed => (f32::INFINITY, "not_transcribed"),
+        CommandStart::Unknown(why) => (f32::INFINITY, why),
+    };
+    let kept: String = tokens
+        .iter()
+        .filter(|(_, start)| *start < end)
+        .map(|(text, _)| text.as_str())
+        .collect();
+    (kept.trim().to_string(), method)
 }
 
 #[test]
@@ -86,29 +95,17 @@ fn a_command_that_was_not_transcribed_costs_nothing() {
 }
 
 #[test]
-fn unusable_times_leave_the_text_alone() {
-    let spoken = || TranscriptionResult {
-        text: "keep this Jefferson".into(),
-        tokens: vec![TimedToken {
-            text: "keep".into(),
-            start: f32::NAN,
-            end: 1.0,
-        }],
-    };
-    for (full, wake) in [
-        (spoken(), 160_000),
-        (spoken(), 0),
-        (
-            TranscriptionResult {
-                tokens: Vec::new(),
-                ..spoken()
-            },
-            160_000,
-        ),
+fn unusable_times_say_nothing_about_the_command() {
+    let send = ControlIntent::Send;
+    for (tokens, wake) in [
+        (vec![(" keep", f32::NAN)], 10.0),
+        (vec![(" keep", 9.9)], f32::NAN),
+        (Vec::new(), 10.0),
     ] {
-        let cut = cut_confirmed_command(full, ControlIntent::Send, wake);
-        assert_eq!(cut.transcript.text, "keep this Jefferson");
-        assert!(!cut.resolved());
+        assert_eq!(
+            find_command_start(tokens, send, wake),
+            CommandStart::Unknown("no_times")
+        );
     }
 }
 
