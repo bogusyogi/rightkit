@@ -5,7 +5,7 @@
 use rightkit_password_vault::{ItemKind, ItemSummary};
 use serde::{Deserialize, Serialize};
 
-use crate::error::{CoreError, Result};
+use crate::error::{from_vault, CoreError, Result};
 use crate::session::Core;
 use crate::{MAX_ID_BYTES, MAX_QUERY_CHARS, MAX_SEARCH_HITS};
 
@@ -63,6 +63,8 @@ struct Folder {
 struct Page {
     /// Every item, whatever the query.
     total: usize,
+    /// Items in the trash. They are in none of the other numbers.
+    trashed: usize,
     tabs: Vec<Tab>,
     folders: Vec<Folder>,
     rows: Vec<Row>,
@@ -101,6 +103,7 @@ impl Core {
         let terms: Vec<&str> = lowered.split_whitespace().collect();
         let all = self.summaries()?;
         let total = all.len();
+        let trashed = self.vault().trashed().map_err(from_vault)?.len();
         let folders = self
             .folder_names()?
             .into_iter()
@@ -158,6 +161,7 @@ impl Core {
             .collect();
         self.json(&Page {
             total,
+            trashed,
             tabs,
             folders,
             rows,

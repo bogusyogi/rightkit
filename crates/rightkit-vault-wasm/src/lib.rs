@@ -74,7 +74,7 @@ pub use signup::{
     sign_up_pending, sign_up_takes_over, CreatedVault, Effect, KeyCeremony, SignUp, SignUpConfig,
     Stage, View,
 };
-pub use manage::{password_strength, templates};
+pub use manage::{forms, password_strength};
 pub use sync::{verify_device_ownership, Call, Fetch, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to

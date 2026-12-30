@@ -5,9 +5,9 @@
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::revealable::PASSKEY_RECORD_FIELD;
+use crate::revealable::{is_revealable, PASSKEY_RECORD_FIELD};
 use crate::template::{template_of, templates, FieldSpec, Template};
-use crate::vault::{CustomField, FieldKind, ItemKind, ItemMeta};
+use crate::vault::{CustomField, FieldKind, ItemKind, ItemMeta, ItemSummary};
 
 /// The template id of an item that defines a type of the owner's own. Its sections are the fields.
 pub const TYPE_DEFINITION: &str = "type_definition";
@@ -179,6 +179,35 @@ pub fn form_of(kind: ItemKind, meta: &ItemMeta) -> Form {
             .flat_map(|s| s.fields.iter())
             .map(custom),
     );
+    form
+}
+
+/// The form of a stored item: [`form_of`], then every value it holds that the form does not name, so that nothing kept is
+/// out of its owner's sight. What the vault keeps for itself is left out.
+pub fn form_of_item(item: &ItemSummary) -> Form {
+    let mut form = form_of(item.kind, &item.meta);
+    // A passkey is not entered field by field; the rest of it is the vault's.
+    if !form.editable {
+        return form;
+    }
+    let plain = item.fields.keys().map(|name| (name, false));
+    let secret = item.secret_fields.iter().map(|name| (name, true));
+    for (name, secret) in plain.chain(secret) {
+        let own = HIDDEN.contains(&name.as_str())
+            || (form.addresses && crate::template::is_address(name))
+            || (secret && !is_revealable(name));
+        if own || form.fields.iter().any(|f| f.name == *name) {
+            continue;
+        }
+        form.fields.push(FormField {
+            name: name.clone(),
+            label: None,
+            input: if secret { Input::Secret } else { Input::Text },
+            secret,
+            required: false,
+            generate: None,
+        });
+    }
     form
 }
 

@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use rightkit_password_vault::form::*;
 use rightkit_password_vault::template::templates;
-use rightkit_password_vault::{CustomField, FieldKind, ItemKind, ItemMeta, Result, Section};
+use rightkit_password_vault::{
+    CustomField, FieldKind, ItemKind, ItemMeta, ItemSummary, Result, Section,
+};
 
 fn named(form: &Form, name: &str) -> Option<FormField> {
     form.fields.iter().find(|f| f.name == name).cloned()
@@ -81,4 +83,47 @@ fn an_owner_type_gets_its_definitions_fields_and_its_values_are_checked() -> Res
     .is_err());
     assert!(from_definition("item-2", &made).is_err());
     Ok(())
+}
+
+#[test]
+fn a_stored_items_form_names_everything_it_holds_but_what_the_vault_keeps_for_itself() {
+    let item = ItemSummary {
+        id: "item_1".into(),
+        collection: "col_1".into(),
+        kind: ItemKind::Login,
+        title: "Imported".into(),
+        username: None,
+        origins: Vec::new(),
+        fields: BTreeMap::from([
+            ("x.pin_hint".to_string(), "made up".to_string()),
+            ("old_note".to_string(), "made up".to_string()),
+            ("password_rules".to_string(), "made up".to_string()),
+        ]),
+        secret_fields: vec![
+            "password".into(),
+            "fields_raw".into(),
+            "passkey_record".into(),
+        ],
+        meta: ItemMeta {
+            sections: vec![Section {
+                title: String::new(),
+                fields: vec![CustomField {
+                    id: "pin_hint".into(),
+                    label: "Hint".into(),
+                    kind: FieldKind::Text,
+                    sensitive: false,
+                }],
+            }],
+            ..ItemMeta::default()
+        },
+        revision: 1,
+        updated_at: 1,
+    };
+    let form = form_of_item(&item);
+    let count = |name: &str| form.fields.iter().filter(|f| f.name == name).count();
+    assert_eq!((count("password"), count("x.pin_hint")), (1, 1));
+    assert_eq!((count("password_rules"), count("passkey_record")), (0, 0));
+    let input = |name: &str| named(&form, name).map(|f| (f.input, f.secret));
+    assert_eq!(input("old_note"), Some((Input::Text, false)));
+    assert_eq!(input("fields_raw"), Some((Input::Secret, true)));
 }

@@ -5,7 +5,8 @@
 - Breaking (`ABI_VERSION = 12`): `totp` also returns `period`.
 - `browse` takes `offset` and `limit`, so a vault of any size can be scrolled.
 - `trash` lists the trash and says how long it keeps an item. `manage` moves an item to the trash, restores it, empties the trash, deletes what is due, adds a folder and moves an item to another.
-- `templates`: the fields of every item kind. `password_strength`: the score Check-up uses.
+- `item_forms`: the form of every item type. `itemForm`: that of a stored item, with every value it holds named. `password_strength`: the score Check-up uses, and whether the vault would take it as a master password.
+- Breaking: `importFile` takes the folder the items go to. `browse` also says how many items are in the trash.
 
 ## 0.7.0
 

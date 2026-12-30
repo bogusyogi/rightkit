@@ -365,6 +365,11 @@ pub fn template_of(kind: ItemKind, meta: &ItemMeta) -> Option<&'static Template>
     }
 }
 
+/// Whether a field is part of an address, or names a default one: [`addresses`] shows it.
+pub(crate) fn is_address(name: &str) -> bool {
+    name.starts_with(ADDRESS_PREFIX) || [DEFAULT_SHIPPING, DEFAULT_BILLING].contains(&name)
+}
+
 /// A chosen address: its id and the six parts a `address.<id>.<part>` field holds. Empty parts are not stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Address {

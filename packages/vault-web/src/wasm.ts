@@ -62,9 +62,10 @@ export interface VaultCoreHandle {
   collections(): string;
   importRevision(bytes: Uint8Array, nowSeconds: number): string;
   exportRevision(itemId: string, revisionId: string): Uint8Array;
-  importFile?(source: string, bytes: Uint8Array, nowSeconds: number): string;
+  importFile?(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number): string;
   browse?(queryJson: string): string;
   trash?(nowSeconds: number): string;
+  itemForm?(itemId: string): string;
   manage?(actionJson: string, nowSeconds: number): string;
   openSyncAddress(sealed: string): string;
   changePasswordLocal?(currentPassword: string, newPassword: string): string;
@@ -108,7 +109,7 @@ export interface WasmBindings {
   abi_version(): number;
   kdf_capacity_kib(): number;
   generate_password(optionsJson: string): string;
-  templates?(): string;
+  item_forms?(): string;
   password_strength?(password: string, about: string[]): string;
   VaultCore: VaultCoreStatic;
   VaultSync: VaultSyncStatic;
@@ -196,10 +197,11 @@ export interface VaultCoreAdapter {
   /** The vault screen's list. Counting and matching are the core's. */
   browse(query: BrowseQuery): BrowsePage;
   trash(nowSeconds: number): Trash;
+  itemForm(itemId: string): ItemForm;
   /** `delta` is absent when nothing changed. */
   manage(action: ManageAction, nowSeconds: number): ManageResult & { delta?: PersistDelta };
   /** Import another manager's export. `delta` is written in one transaction. */
-  importFile(source: string, bytes: Uint8Array, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
+  importFile(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
   /** This vault's sync for this browser: its device keys, roster pin and saved state. `origin` is `https://host`. */
   openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, sealedAddress: string): SyncAdapter;
   /** The sealed address sign-up's first sync goes to, to store before the sync is opened. */
@@ -267,31 +269,46 @@ export interface ManageResult {
   readonly kept: number;
 }
 
-export type TemplateFieldKind =
-  | "text" | "secret" | "multiline" | "date" | "month" | "url" | "email" | "phone" | "otp" | "number" | "country" | "reference";
+export type FieldInput =
+  | "text" | "multiline" | "date" | "month" | "url" | "email" | "phone" | "number" | "country" | "reference"
+  | "secret" | "card_number" | "card_expiry" | "pin" | "one_time_seed";
 
-/** `secret`: the value goes in the draft's `secrets`, any other in `fields`, under `name`. `otp` is a one-time code seed. */
-export interface TemplateField {
+export interface FormField {
+  /** The key of the value: in the draft's `secrets` when `secret`, in `fields` otherwise. */
   readonly name: string;
-  readonly kind: TemplateFieldKind;
+  /** The owner's own label; null for a field of the vault, which the app words. */
+  readonly label: string | null;
+  readonly input: FieldInput;
   readonly secret: boolean;
   readonly required: boolean;
+  /** What a Generate control makes; absent where there is none. */
+  readonly generate?: "password" | "pin" | "username";
 }
 
-export interface ItemTemplate {
-  readonly id: string;
+/** Which fields an item type has, in the order an editor shows them. */
+export interface ItemForm {
+  readonly template: string;
   readonly kind: ItemKind;
-  /** The template of an item of this kind that names none. */
-  readonly default: boolean;
-  readonly fields: readonly TemplateField[];
+  readonly username: boolean;
+  readonly websites: boolean;
+  readonly addresses: boolean;
+  readonly custom_fields: boolean;
+  readonly editable: boolean;
+  readonly fields: readonly FormField[];
 }
+
+export type WeakReason =
+  | "too_short" | "few_character_classes" | "common_password" | "keyboard_pattern" | "sequence" | "repetition"
+  | "low_variety" | "contains_account_name";
 
 export interface PasswordStrength {
   /** 0 to 4. */
   readonly score: number;
   /** Check-up would report it. */
   readonly weak: boolean;
-  readonly reasons: readonly string[];
+  readonly reasons: readonly WeakReason[];
+  /** Whether the vault would take it as a master password. */
+  readonly master: boolean;
 }
 
 export interface BrowseQuery {
@@ -316,6 +333,8 @@ export interface BrowseRow {
 
 export interface BrowsePage {
   readonly total: number;
+  /** Items in the trash. They are in none of the other numbers. */
+  readonly trashed: number;
   /** `kind: null` is the list without a type filter. */
   readonly tabs: readonly { readonly kind: ItemKind | null; readonly count: number }[];
   readonly folders: readonly { readonly id: string; readonly name: string; readonly count: number }[];
@@ -338,7 +357,7 @@ export interface VaultWasm {
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
   openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
-  templates(): Promise<readonly ItemTemplate[]>;
+  itemForms(): Promise<readonly ItemForm[]>;
   passwordStrength(password: string, about: readonly string[]): Promise<PasswordStrength>;
   startSignUp(clientId: string, redirectUri: string, workerHashesJson: string, checkpoint: string | undefined): Promise<SignUpMachineHandle>;
   signInMachine(): Promise<SignInMachineHandle>;
@@ -489,6 +508,10 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
       }
       return parse<BrowsePage>(core.browse(JSON.stringify(query)));
     }),
+    itemForm: (id) => guard(core, () => {
+      if (typeof core.itemForm !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
+      return parse<ItemForm>(core.itemForm(id));
+    }),
     trash: (now) => guard(core, () => {
       if (typeof core.trash !== "function") throw new CoreError("abi", "The vault core and this web build do not match.");
       return parse<Trash>(core.trash(now));
@@ -499,11 +522,11 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
       const { items, folder, kept } = raw;
       return { items, folder, kept, ...(raw.delta === null ? {} : { delta: delta(raw) }) };
     }),
-    importFile: (source, bytes, now) => guard(core, () => {
+    importFile: (source, bytes, folder, now) => guard(core, () => {
       if (typeof core.importFile !== "function") {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
-      const raw = parse<ImportFileReport>(core.importFile(source, bytes, now));
+      const raw = parse<ImportFileReport>(core.importFile(source, bytes, folder, now));
       const { saved, skipped, failed, rejected } = raw;
       return { report: { saved, skipped, failed, rejected }, delta: delta(raw) };
     }),
@@ -624,11 +647,11 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
         return coded(error);
       }
     },
-    async templates() {
+    async itemForms() {
       const wasm = await bindings();
-      if (wasm.templates === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      if (wasm.item_forms === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
       try {
-        return parse<ItemTemplate[]>(wasm.templates());
+        return parse<ItemForm[]>(wasm.item_forms());
       } catch (error) {
         return coded(error);
       }

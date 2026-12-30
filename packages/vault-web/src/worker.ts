@@ -625,10 +625,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return reply;
     },
 
-    async import_file({ source, bytes }) {
+    async import_file({ source, bytes, folder }) {
       const adapter = requireCore();
       try {
-        const { report, delta: changes } = adapter.importFile(source, bytes, nowSeconds());
+        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds());
         await persist(changes);
         rebuildIndex(adapter);
         return report;
@@ -656,8 +656,12 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return manage(requireCore(), action);
     },
 
-    async templates() {
-      return wasm.templates();
+    async item_forms() {
+      return wasm.itemForms();
+    },
+
+    async item_form({ id }) {
+      return requireCore().itemForm(id);
     },
 
     async password_strength({ password, about }) {

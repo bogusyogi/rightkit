@@ -2,9 +2,8 @@
 //! them for the page.
 #![deny(unsafe_code)]
 
-use rightkit_password_vault::template::{templates as all_templates, Template};
 use rightkit_password_vault::{
-    Error as VaultError, FieldKind, ItemKind, ItemPatch, TRASH_RETENTION_SECS,
+    check_master_password, form, Error as VaultError, ItemKind, ItemPatch, TRASH_RETENTION_SECS,
 };
 use rightkit_vault_health::{assess, WeakReason};
 use serde::{Deserialize, Serialize};
@@ -74,48 +73,9 @@ struct Trash {
     rows: Vec<TrashRow>,
 }
 
-#[derive(Serialize)]
-struct TemplateField {
-    name: &'static str,
-    kind: FieldKind,
-    secret: bool,
-    required: bool,
-}
-
-#[derive(Serialize)]
-struct TemplateWire {
-    id: &'static str,
-    kind: ItemKind,
-    /// The template an item of this kind has when it names none.
-    default: bool,
-    fields: Vec<TemplateField>,
-}
-
-/// The field templates as JSON, in the order an editor offers them.
-pub fn templates() -> Result<String> {
-    let all = all_templates();
-    let out: Vec<TemplateWire> = all
-        .iter()
-        .map(|t: &Template| TemplateWire {
-            id: t.id,
-            kind: t.kind,
-            default: all
-                .iter()
-                .find(|other| other.kind == t.kind)
-                .is_some_and(|first| first.id == t.id),
-            fields: t
-                .fields
-                .iter()
-                .map(|f| TemplateField {
-                    name: f.name,
-                    kind: f.kind,
-                    secret: f.secret,
-                    required: f.required,
-                })
-                .collect(),
-        })
-        .collect();
-    to_json(&out)
+/// The form of every item type as JSON, in the order an editor offers them.
+pub fn forms() -> Result<String> {
+    to_json(&form::forms())
 }
 
 #[derive(Serialize)]
@@ -125,6 +85,8 @@ struct StrengthWire {
     /// Check-up would report it.
     weak: bool,
     reasons: Vec<WeakReason>,
+    /// Whether the vault would take it as a master password.
+    master: bool,
 }
 
 /// How strong a typed password is, as JSON. `about` is what a guesser would try first: the item's title and user name.
@@ -140,6 +102,7 @@ pub fn password_strength(password: Zeroizing<String>, about: &[String]) -> Resul
         score: found.score,
         weak: found.score < 2,
         reasons: found.reasons,
+        master: check_master_password(&password).is_ok(),
     })
 }
 
@@ -171,6 +134,14 @@ impl Core {
             retention_days: TRASH_RETENTION_SECS / DAY_SECS,
             rows,
         })
+    }
+
+    /// The form of one stored item as JSON: every value it holds, and how each is entered and shown. No value.
+    pub fn item_form(&self, item_id: &str) -> Result<String> {
+        self.check_open()?;
+        check_id(item_id)?;
+        let item = self.vault().get(item_id).map_err(from_vault)?;
+        to_json(&form::form_of_item(&item))
     }
 
     /// One action on the trash or a folder: `{do: "trash"|"restore", id}`, `{do: "empty_trash"|"purge_due"}`,
@@ -353,16 +324,34 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_has_one_default_template() -> Result<()> {
-        let all = read(&templates()?)?;
-        let list = all.as_array().cloned().unwrap_or_default();
-        for one in &list {
-            let kind = one.get("kind");
-            let defaults = list
-                .iter()
-                .filter(|t| t.get("kind") == kind && t.get("default") == Some(&json!(true)));
-            assert_eq!(defaults.count(), 1);
-        }
+    fn a_form_never_carries_a_value_and_a_trashed_item_has_none() -> Result<()> {
+        let mut core = core()?;
+        let (_, id) = with_item(&mut core)?;
+        let form = core.item_form(&id)?;
+        assert!(
+            form.contains(r#""name":"password""#) && !form.contains("made-up"),
+            "{form}"
+        );
+        assert!(forms()?.contains("one_time_seed"));
+        run(&mut core, &json!({"do": "trash", "id": id}), DAY)?;
+        assert!(core.item_form(&id).is_err());
+        assert_eq!(read(&core.browse("{}")?)?.get("trashed"), Some(&json!(1)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_password_is_scored_and_the_vaults_own_rule_says_whether_it_opens_one() -> Result<()> {
+        let of = |text: &str| read(&password_strength(Zeroizing::new(text.into()), &[])?);
+        let weak = of("password1")?;
+        assert_eq!(
+            (weak.get("weak"), weak.get("master")),
+            (Some(&json!(true)), Some(&json!(false)))
+        );
+        let strong = of("lantern-orbit-velvet-cactus-42")?;
+        assert_eq!(
+            (strong.get("weak"), strong.get("master")),
+            (Some(&json!(false)), Some(&json!(true)))
+        );
         Ok(())
     }
 }

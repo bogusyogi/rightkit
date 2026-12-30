@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::app::app;
 use crate::error::{CoreError, Result};
-use crate::session::{seconds, Core};
+use crate::session::{check_id, seconds, Core};
 use crate::wire::DeltaWire;
 
 /// A browser export file larger than this is refused before it is parsed.
@@ -28,10 +28,22 @@ struct ImportWire {
 impl Core {
     /// `source` is an alias `SourceFormat::from_alias` knows (`nordpass`, `bitwarden_json`, ...). Returns
     /// `{saved, skipped, failed, rejected, delta}` as JSON.
-    pub fn import_file(&mut self, source: &str, bytes: &[u8], now_seconds: f64) -> Result<String> {
+    pub fn import_file(
+        &mut self,
+        source: &str,
+        bytes: &[u8],
+        folder: Option<&str>,
+        now_seconds: f64,
+    ) -> Result<String> {
         let now = seconds(now_seconds)?;
         if bytes.len() > MAX_IMPORT_BYTES {
             return Err(CoreError::invalid("The export file is too large."));
+        }
+        if let Some(folder) = folder {
+            check_id(folder)?;
+            if !self.folder_names()?.iter().any(|(id, _)| id == folder) {
+                return Err(CoreError::invalid("That folder is not in this vault."));
+            }
         }
         let format = SourceFormat::from_alias(source)
             .ok_or_else(|| CoreError::invalid(app().import_unreadable))?;
@@ -40,6 +52,7 @@ impl Core {
         let rejected = batch.report.rejected.len();
         // A source folder stays the item's folder; no collection (and so no new key) is made for it.
         let options = CommitOptions {
+            collection: folder.map(str::to_string),
             folders: FolderMode::Folder,
             ..CommitOptions::default()
         };
@@ -93,7 +106,7 @@ Beta,https://beta.example,ward-dev,made-up-pw-2,,,,,,,,,,,,,,,\n";
         let mut stored = String::new();
         for (source, file, saved) in [("nordpass", NORDPASS, 2), ("bitwarden_json", BITWARDEN, 1)] {
             let out: serde_json::Value =
-                serde_json::from_str(&core.import_file(source, file.as_bytes(), 200.0)?)
+                serde_json::from_str(&core.import_file(source, file.as_bytes(), None, 200.0)?)
                     .map_err(|_| CoreError::internal())?;
             assert_eq!(*at(&out, "/saved"), saved, "{out}");
             assert!(!out.to_string().contains("made-up-pw"));
@@ -101,7 +114,7 @@ Beta,https://beta.example,ward-dev,made-up-pw-2,,,,,,,,,,,,,,,\n";
             stored = serde_json::json!({ "meta": at(&out, "/delta/meta") }).to_string();
         }
         // The same file again saves nothing.
-        let again = core.import_file("nordpass", NORDPASS.as_bytes(), 300.0)?;
+        let again = core.import_file("nordpass", NORDPASS.as_bytes(), None, 300.0)?;
         assert!(again.contains(r#""saved":0"#), "{again}");
 
         let reopened = Core::open(&stored, Zeroizing::new(MASTER.into()))?;
@@ -117,10 +130,27 @@ Beta,https://beta.example,ward-dev,made-up-pw-2,,,,,,,,,,,,,,,\n";
         let (mut core, _) =
             Core::create(Zeroizing::new(MASTER.into()), &kdf_json(), "dev_1", 100.0)?;
         assert!(core
-            .import_file("bitwarden_json", b"not json", 1.0)
+            .import_file("bitwarden_json", b"not json", None, 1.0)
             .is_err());
-        assert!(core.import_file("some-other-app", b"x", 1.0).is_err());
+        assert!(core.import_file("some-other-app", b"x", None, 1.0).is_err());
+        assert!(core
+            .import_file("nordpass", NORDPASS.as_bytes(), Some("col_none"), 1.0)
+            .is_err());
         assert_eq!(core.list()?, "[]");
+        let made: serde_json::Value =
+            serde_json::from_str(&core.manage(r#"{"do":"add_folder","name":"Work"}"#, 1.0)?)
+                .map_err(|_| CoreError::internal())?;
+        let folder = at(&made, "/folder")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        core.import_file("nordpass", NORDPASS.as_bytes(), Some(&folder), 2.0)?;
+        let list = core.list()?;
+        assert!(
+            list.contains("Acme")
+                && list.matches("\"collection\"").count() == list.matches(&folder).count(),
+            "{list}"
+        );
         Ok(())
     }
 }

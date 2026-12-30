@@ -3,6 +3,7 @@
 ## 0.4.2
 
 - `Vault::empty_trash` deletes everything in the trash for good, and leaves an item in conflict.
+- `form::form_of_item`: the form of a stored item, with every value it holds that its form does not name.
 
 ## 0.4.1
 
