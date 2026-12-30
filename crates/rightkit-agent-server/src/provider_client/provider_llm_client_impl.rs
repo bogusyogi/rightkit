@@ -714,17 +714,17 @@ fn encoded_bytes(values: &[serde_json::Value]) -> usize {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.0 += bytes.len();
             Ok(bytes.len())
-    }
+        }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
-    }
+        }
     }
     let mut count = Count(0);
     match serde_json::to_writer(&mut count, values) {
         Ok(()) => count.0,
         Err(_) => 0,
     }
-    }
+}
 
 /// Message identities one tool-schema observation names, newest last.
 const VISIBLE_TURN_IDS_PER_OBSERVATION: usize = 16;
@@ -740,7 +740,7 @@ fn newest_visible_turn_ids(messages: &[TranscriptMessage]) -> Vec<String> {
         .collect();
     newest.reverse();
     newest
-    }
+}
 
 /// One tool's calls and results in the transcript read so far.
 #[derive(Default)]
@@ -751,7 +751,7 @@ struct ToolTally {
     bytes: u64,
     /// A result had no size, or the sum overflowed.
     bytes_unknown: bool,
-    }
+}
 
 /// The transcript facts of the tool-schema telemetry, kept between requests. A transcript that grew
 /// is read from where the last request stopped. One that was compacted, rewound or otherwise
@@ -763,7 +763,7 @@ struct TranscriptToolTally {
     /// Every call read, by id: its tool, and whether its result was read.
     calls: std::collections::HashMap<String, (String, bool)>,
     tools: BTreeMap<String, ToolTally>,
-    }
+}
 
 impl TranscriptToolTally {
     fn read(&mut self, messages: &[TranscriptMessage]) {
@@ -773,42 +773,42 @@ impl TranscriptToolTally {
             .is_some_and(|(at, id)| messages.get(*at).is_some_and(|message| message.id() == id));
         if !grown {
             *self = Self::default();
-    }
+        }
         let from = self.mark.as_ref().map_or(0, |(at, _)| at + 1);
         let mut last = None;
         for (at, message) in messages.iter().enumerate().skip(from) {
             match message {
                 TranscriptMessage::Assistant { tool_calls, .. } => {
                     last = Some((at, message.id()));
-            for call in tool_calls {
+                    for call in tool_calls {
                         if self.calls.contains_key(&call.id) {
-            continue;
-    }
+                            continue;
+                        }
                         self.calls
                             .insert(call.id.clone(), (call.name.clone(), false));
                         let row = self.tools.entry(call.name.clone()).or_default();
-        row.invocations = row.invocations.saturating_add(1);
-    }
-    }
+                        row.invocations = row.invocations.saturating_add(1);
+                    }
+                }
                 TranscriptMessage::Tool {
-            tool_call_id,
-            is_error,
-            output,
-            ..
+                    tool_call_id,
+                    is_error,
+                    output,
+                    ..
                 } => {
                     last = Some((at, message.id()));
                     let Some((tool, settled)) = self.calls.get_mut(tool_call_id) else {
-            continue;
-        };
+                        continue;
+                    };
                     if std::mem::replace(settled, true) {
-            continue;
-    }
+                        continue;
+                    }
                     let row = self.tools.entry(tool.clone()).or_default();
-        if *is_error {
-            row.failures = row.failures.saturating_add(1);
-        } else {
-            row.successes = row.successes.saturating_add(1);
-    }
+                    if *is_error {
+                        row.failures = row.failures.saturating_add(1);
+                    } else {
+                        row.successes = row.successes.saturating_add(1);
+                    }
                     // A result without a retrievable `OutputRef` is not a zero-byte result.
                     let total = output
                         .as_ref()
@@ -817,14 +817,14 @@ impl TranscriptToolTally {
                     match total {
                         Some(total) => row.bytes = total,
                         None => row.bytes_unknown = true,
-    }
-    }
+                    }
+                }
                 _ => {}
-    }
-    }
+            }
+        }
         if let Some((at, id)) = last {
             self.mark = Some((at, id.to_string()));
-    }
+        }
     }
 
     fn counts(&self) -> BTreeMap<String, TranscriptToolCounts> {
@@ -848,7 +848,7 @@ impl TranscriptToolTally {
             })
             .collect()
     }
-    }
+}
 
 #[cfg(test)]
 mod transcript_tally_tests {
@@ -868,7 +868,7 @@ mod transcript_tally_tests {
             }],
             pinned: false,
             origin: None,
-    }
+        }
     }
 
     fn said(id: usize) -> TranscriptMessage {
@@ -879,7 +879,7 @@ mod transcript_tally_tests {
             trust: None,
             pinned: false,
             attachments: Vec::new(),
-    }
+        }
     }
 
     #[test]
@@ -1342,7 +1342,7 @@ impl DeferredTools {
             .map(|kept| kept.definitions.clone());
         if let Some(definitions) = found {
             return definitions;
-}
+        }
         let definitions = Arc::new(rightkit_agent_coding_tools::registry::deferred_tool_defs(
             registry,
         ));
@@ -1352,7 +1352,7 @@ impl DeferredTools {
         kept.retain(|kept| kept.registry.strong_count() > 0);
         if kept.len() >= KEPT_DEFINITIONS {
             kept.remove(0);
-}
+        }
         kept.push(KeptDefinitions {
             registry: Arc::downgrade(registry),
             options,
@@ -1360,7 +1360,7 @@ impl DeferredTools {
             definitions: definitions.clone(),
         });
         definitions
-}
+    }
 }
 
 /// How many registries' definitions are kept: a host with more sessions at work than this builds

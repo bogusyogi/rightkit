@@ -67,7 +67,8 @@ impl PendingVerification {
     }
 
     /// [`arm`](Self::arm) with what `report` leaves open, remembering which verifiers failed.
-    pub(crate) fn arm_for(
+    #[doc(hidden)]
+    pub fn arm_for(
         &mut self,
         turn_results: &HashMap<String, ToolResult>,
         report: &super::FanoutReport,
@@ -89,7 +90,8 @@ impl PendingVerification {
     }
 
     /// True when a verifier that failed before gave no verdict this time: the failure still stands.
-    pub(crate) fn awaits_verdict(&self, report: &super::FanoutReport) -> bool {
+    #[doc(hidden)]
+    pub fn awaits_verdict(&self, report: &super::FanoutReport) -> bool {
         report.outcomes.iter().any(|outcome| {
             matches!(outcome.status, super::VerifierStatus::Unavailable { .. })
                 && self.failed.contains(&outcome.verifier.0)
@@ -112,7 +114,8 @@ impl PendingVerification {
 
     /// What to tell the model for `instruction`: the text itself, or one line when it would only
     /// repeat what it was told last.
-    pub(crate) fn say(&mut self, instruction: String) -> String {
+    #[doc(hidden)]
+    pub fn say(&mut self, instruction: String) -> String {
         if self.said == instruction {
             return "[post-edit verification] Checked again: the result is the same as above. \
                     Resolve it before finishing."

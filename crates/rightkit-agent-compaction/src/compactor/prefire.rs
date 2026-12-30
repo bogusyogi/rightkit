@@ -172,7 +172,8 @@ impl Compactor {
 
     /// Whether a kept early summary can still serve this transcript. A summary that cannot is
     /// dropped, so the caller may prepare another.
-    pub(crate) fn has_early(&self, transcript: &Transcript) -> bool {
+    #[doc(hidden)]
+    pub fn has_early(&self, transcript: &Transcript) -> bool {
         let mut early = self.early.lock().unwrap();
         if early
             .as_ref()
@@ -195,7 +196,8 @@ impl Compactor {
         self.early_usage.lock().unwrap().take()
     }
 
-    pub(crate) fn forget_early(&self) {
+    #[doc(hidden)]
+    pub fn forget_early(&self) {
         *self.early.lock().unwrap() = None;
     }
 

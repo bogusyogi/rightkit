@@ -72,7 +72,8 @@ fn nearest_commands<'a>(word: &str, names: impl Iterator<Item = &'a str>) -> Vec
     let mut near: Vec<(usize, &str)> = names
         .filter_map(|name| {
             let apart = letters_apart(&word, name);
-            let part = word.len() >= 4 && name.len() >= 4 && (name.contains(&word) || word.contains(name));
+            let part =
+                word.len() >= 4 && name.len() >= 4 && (name.contains(&word) || word.contains(name));
             (apart <= 2 || part).then_some((apart, name))
         })
         .collect();
@@ -87,7 +88,9 @@ fn letters_apart(a: &str, b: &str) -> usize {
         let mut before = row[0];
         row[0] = i + 1;
         for (j, y) in b.bytes().enumerate() {
-            let next = (before + usize::from(x != y)).min(row[j] + 1).min(row[j + 1] + 1);
+            let next = (before + usize::from(x != y))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
             before = row[j + 1];
             row[j + 1] = next;
         }
@@ -100,8 +103,14 @@ mod lone_word_tests {
     #[test]
     fn the_nearest_commands_are_named() {
         let names = ["models", "model", "provider", "doctor", "run"];
-        assert_eq!(super::nearest_commands("providers", names.into_iter()), ["provider"]);
-        assert_eq!(super::nearest_commands("modle", names.into_iter())[0], "model");
+        assert_eq!(
+            super::nearest_commands("providers", names.into_iter()),
+            ["provider"]
+        );
+        assert_eq!(
+            super::nearest_commands("modle", names.into_iter())[0],
+            "model"
+        );
         assert!(super::nearest_commands("usage", names.into_iter()).is_empty());
     }
 
@@ -371,10 +380,20 @@ pub(super) fn run_main() {
         // usage error (exit 2), never a panic or a silently altered value.
         let mut launch = parse_launch_cli(cli_args_os());
         // A lone word is a mistyped command far more often than a prompt, and a prompt is billed.
-        if let Some(word) = launch.prompt.as_deref().filter(|word| looks_like_command(word)) {
+        if let Some(word) = launch
+            .prompt
+            .as_deref()
+            .filter(|word| looks_like_command(word))
+        {
             let app = crate::host_identity::app();
             let command = crate::cli::localized_command();
-            let near = nearest_commands(word, command.get_subcommands().filter(|sub| !sub.is_hide_set()).map(clap::Command::get_name));
+            let near = nearest_commands(
+                word,
+                command
+                    .get_subcommands()
+                    .filter(|sub| !sub.is_hide_set())
+                    .map(clap::Command::get_name),
+            );
             let meant = if near.is_empty() {
                 String::new()
             } else {

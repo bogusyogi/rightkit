@@ -885,7 +885,10 @@ pub(super) fn vendor_conversation_scope(account: Option<&ClaudeAccountLaunch>) -
 /// (`--setting-sources ""`, so that no hook of theirs runs outside the host's rules): the
 /// instruction files and skills CodeRight's own loop loads, and the user's own `CLAUDE.md`.
 /// Appended to the system prompt.
-fn append_users_context(spec: &mut rightkit_agents::driver_host::LaunchSpec, workspace: &std::path::Path) {
+fn append_users_context(
+    spec: &mut rightkit_agents::driver_host::LaunchSpec,
+    workspace: &std::path::Path,
+) {
     /// One argument may not pass 128 KB on Linux.
     const MAX_BYTES: usize = 100_000;
     let config_dir = spec
@@ -893,7 +896,9 @@ fn append_users_context(spec: &mut rightkit_agents::driver_host::LaunchSpec, wor
         .get("CLAUDE_CONFIG_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".claude")));
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".claude"))
+        });
     let own = config_dir.and_then(|dir| std::fs::read_to_string(dir.join("CLAUDE.md")).ok());
     let instructions = load_cli_instruction_context_granted(workspace, &[], false);
     let skills = crate::api_skills::skill_runtime_context_with_behavioral(
@@ -907,16 +912,10 @@ fn append_users_context(spec: &mut rightkit_agents::driver_host::LaunchSpec, wor
     let project_skills = rightkit_agent_config::is_workspace_trusted(workspace)
         .then(|| claude_project_skills(workspace))
         .flatten();
-    let listed = compose_cli_system_prompt(
-        skills.as_deref(),
-        project_skills.as_deref(),
-        None,
-    );
-    let Some(mut context) = compose_cli_system_prompt(
-        own.as_deref(),
-        instructions.as_deref(),
-        listed.as_deref(),
-    ) else {
+    let listed = compose_cli_system_prompt(skills.as_deref(), project_skills.as_deref(), None);
+    let Some(mut context) =
+        compose_cli_system_prompt(own.as_deref(), instructions.as_deref(), listed.as_deref())
+    else {
         return;
     };
     if context.len() > MAX_BYTES {

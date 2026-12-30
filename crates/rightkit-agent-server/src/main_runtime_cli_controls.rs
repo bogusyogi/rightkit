@@ -493,7 +493,13 @@ pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
             model,
             protocol,
             key_env,
-        } => cli_provider_add(&name, &base_url, &model, protocol.as_deref(), key_env.as_deref()),
+        } => cli_provider_add(
+            &name,
+            &base_url,
+            &model,
+            protocol.as_deref(),
+            key_env.as_deref(),
+        ),
         ProviderCommand::Remove { name } => cli_provider_remove(&name),
         ProviderCommand::Enable { provider } => cli_provider_switch(&provider, false),
         ProviderCommand::Disable { provider } => cli_provider_switch(&provider, true),
@@ -691,8 +697,13 @@ async fn provider_rows() -> Vec<ProviderRow> {
                 ProviderRow {
                     id: id.to_string(),
                     kind: "subscription",
-                    status: provider_setup::project_status(ProviderKind::OAuth, false, signed_in, None)
-                        .to_string(),
+                    status: provider_setup::project_status(
+                        ProviderKind::OAuth,
+                        false,
+                        signed_in,
+                        None,
+                    )
+                    .to_string(),
                     signed_in,
                     credential: signed_in.then(|| "subscription sign-in".to_string()),
                     enabled: true,
@@ -732,8 +743,13 @@ async fn provider_rows() -> Vec<ProviderRow> {
                 ProviderRow {
                     id: id.to_string(),
                     kind: "api-key",
-                    status: provider_setup::project_status(ProviderKind::ApiKey, key_set, false, None)
-                        .to_string(),
+                    status: provider_setup::project_status(
+                        ProviderKind::ApiKey,
+                        key_set,
+                        false,
+                        None,
+                    )
+                    .to_string(),
                     signed_in: key_set,
                     credential,
                     enabled: true,
@@ -772,7 +788,10 @@ async fn cli_provider_list(json: bool) -> i32 {
         println!("{}", serde_json::json!({ "providers": rows }));
         return 0;
     }
-    println!("{:<16} {:<4} {:<13} {:<26} KEY FROM", "PROVIDER", "ON", "KIND", "STATUS");
+    println!(
+        "{:<16} {:<4} {:<13} {:<26} KEY FROM",
+        "PROVIDER", "ON", "KIND", "STATUS"
+    );
     for row in rows {
         println!(
             "{:<16} {:<4} {:<13} {:<26} {}",
@@ -850,7 +869,10 @@ async fn cli_model(command: ModelCommand) -> i32 {
             };
             let mut rows = Vec::new();
             for provider in providers {
-                for model in provider_model_ids(&config, &provider).await.unwrap_or_default() {
+                for model in provider_model_ids(&config, &provider)
+                    .await
+                    .unwrap_or_default()
+                {
                     let enabled = !provider_is_off(&config, &provider)
                         && !model_is_off(&config, &provider, &model);
                     if enabled || all {
@@ -900,7 +922,9 @@ async fn cli_model_switch(
             eprintln!("{}", unknown_provider(provider));
             return 2;
         }
-        let known = provider_model_ids(config, provider).await.unwrap_or_default();
+        let known = provider_model_ids(config, provider)
+            .await
+            .unwrap_or_default();
         // A model already listed as off may be turned on again whether or not it still exists.
         if off && !known.is_empty() && !known.iter().any(|have| have == model) {
             eprintln!(

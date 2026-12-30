@@ -79,7 +79,8 @@ const SNAPSHOT_TOOLS: &[&str] = &[
 ];
 
 /// True for the tools whose purpose is to write files, whatever their arguments.
-pub(crate) fn writes_files_by_name(tool_name: &str) -> bool {
+#[doc(hidden)]
+pub fn writes_files_by_name(tool_name: &str) -> bool {
     SNAPSHOT_TOOLS.contains(&tool_name)
 }
 

@@ -103,10 +103,8 @@ mod session_controls;
 use config::normalize_mcp_channel;
 pub use config::SessionEngineConfig;
 pub use loop_detector_config::LoopDetectorConfig;
+pub(crate) use prompt_cache_plumbing::forget_pending_estimate;
 pub use prompt_cache_plumbing::WarmStartPolicy;
-pub(crate) use prompt_cache_plumbing::{
-    forget_pending_estimate, provider_visible_message_hash as visible_message_hash,
-};
 pub use session_controls::retire_session_compaction_state;
 #[path = "accepted_todo_projection.rs"]
 mod accepted_todo_projection;

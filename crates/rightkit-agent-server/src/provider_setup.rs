@@ -356,7 +356,10 @@ pub async fn perform_action(
         (_, ProviderAction::ToggleProvider) => {
             let off = !super::provider_is_off(&super::load_current_merged_config(), provider_id);
             super::set_provider_off(provider_id, off)?;
-            Ok(format!("{provider_id} is {}.", if off { "off" } else { "on" }))
+            Ok(format!(
+                "{provider_id} is {}.",
+                if off { "off" } else { "on" }
+            ))
         }
         (ProviderKind::ApiKey, ProviderAction::AddKey | ProviderAction::ReplaceKey) => {
             let key = secret
@@ -391,7 +394,10 @@ pub async fn perform_action(
             // The address and short code work from any device, so a server over SSH can sign in.
             match tokio::time::timeout(Duration::from_secs(20), instructions).await {
                 Ok(Ok(text)) => Ok(text),
-                _ => Err("The sign-in did not start. Try `login openai` on the command line.".to_string()),
+                _ => Err(
+                    "The sign-in did not start. Try `login openai` on the command line."
+                        .to_string(),
+                ),
             }
         }
         (ProviderKind::OAuth, ProviderAction::SignOut) => {

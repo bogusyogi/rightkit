@@ -579,7 +579,10 @@ pub(crate) fn requested_route(
     let model = requested_model.map(str::trim).filter(|v| !v.is_empty());
     if let Some(provider) = requested_provider.map(str::trim).filter(|v| !v.is_empty()) {
         let model = model.map(str::to_string).or_else(|| {
-            config.provider_routes.get(provider).map(|route| route.model.clone())
+            config
+                .provider_routes
+                .get(provider)
+                .map(|route| route.model.clone())
         });
         return (provider.to_string(), model.unwrap_or_default());
     }
@@ -591,7 +594,9 @@ pub(crate) fn requested_route(
         .provider_routes
         .iter()
         .find(|(_, route)| route.model.trim().eq_ignore_ascii_case(model))
-        .map_or(DEFAULT_HOSTED_PROVIDER_PRIORITY[0], |(name, _)| name.as_str());
+        .map_or(DEFAULT_HOSTED_PROVIDER_PRIORITY[0], |(name, _)| {
+            name.as_str()
+        });
     (provider.to_string(), model.to_string())
 }
 

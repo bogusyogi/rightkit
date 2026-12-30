@@ -389,7 +389,11 @@ pub(in super::super::super) async fn resolve_launch_route_state(
     } else if let Some(route) = super::super::load_model_selection() {
         route
     } else if launch.prompt.is_some()
-        || !super::load_current_merged_config().model.default_model.trim().is_empty()
+        || !super::load_current_merged_config()
+            .model
+            .default_model
+            .trim()
+            .is_empty()
     {
         let configured_model = super::super::load_current_merged_config()
             .model

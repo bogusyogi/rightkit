@@ -61,7 +61,8 @@ pub struct UsageAccount {
 }
 
 impl UsageAccount {
-    pub(crate) fn current_prices(&self) -> ModelPrices {
+    #[doc(hidden)]
+    pub fn current_prices(&self) -> ModelPrices {
         ModelPrices {
             prompt_per_1k: self.prompt_price_per_1k,
             completion_per_1k: self.completion_price_per_1k,

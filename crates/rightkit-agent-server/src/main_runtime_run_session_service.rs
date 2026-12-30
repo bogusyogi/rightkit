@@ -22,7 +22,8 @@ impl RunOutputMode {
 }
 
 /// What a run says when its turn spent the round budget before the work was done.
-pub(in super::super) const UNEXPLAINED_FAILURE: &str = "the turn failed without saying why; the log has the reason";
+pub(in super::super) const UNEXPLAINED_FAILURE: &str =
+    "the turn failed without saying why; the log has the reason";
 pub(in super::super) const TURN_LIMIT_MESSAGE: &str =
     "the run reached its turn limit (--max-turns) before the work was finished; the answer is a summary of what was done so far";
 

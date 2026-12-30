@@ -510,7 +510,8 @@ pub fn render_followup_injection_bounded(
 
 /// True when a verifier found the edit wrong, or the run was fenced. A check that could not run is not
 /// a failure.
-pub(crate) fn check_failed(report: &super::FanoutReport) -> bool {
+#[doc(hidden)]
+pub fn check_failed(report: &super::FanoutReport) -> bool {
     report.is_fenced()
         || !actionable_findings(report).is_empty()
         || report.outcomes.iter().any(|outcome| {
@@ -529,7 +530,8 @@ const MAX_NOT_RUN_REASON_BYTES: usize = 160;
 /// The check's verdict as the last edit's result carries it: one line when nothing failed.
 /// `optional_gaps_known` leaves out why an optional verifier could not run, as the model was told
 /// before. `on_unchanged_line` says which findings sit on a line the edit did not touch.
-pub(crate) fn render_check_block(
+#[doc(hidden)]
+pub fn render_check_block(
     report: &super::FanoutReport,
     optional_gaps_known: bool,
     on_unchanged_line: &dyn Fn(&VerifiedFinding) -> bool,

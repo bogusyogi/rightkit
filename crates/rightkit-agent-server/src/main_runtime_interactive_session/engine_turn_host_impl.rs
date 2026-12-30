@@ -1843,15 +1843,11 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
         rows
     }
 
-    async fn keep_default_model(
-        &self,
-        provider: &str,
-        model: &str,
-    ) -> Result<String, String> {
+    async fn keep_default_model(&self, provider: &str, model: &str) -> Result<String, String> {
         let (value, path) =
             super::set_config("model.default-model", &format!("{provider}/{model}"))?;
-        let used = crate::tui_host::TurnHost::select_model(self, &format!("{provider}::{model}"))
-            .await;
+        let used =
+            crate::tui_host::TurnHost::select_model(self, &format!("{provider}::{model}")).await;
         let kept = format!(
             "Default model: {} (saved in {})",
             value.as_str().unwrap_or(model),
@@ -1888,7 +1884,10 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
             setting_row(
                 "Providers",
                 "add or sign in",
-                &format!("{} not set up", providers.iter().filter(|p| !mine(p)).count()),
+                &format!(
+                    "{} not set up",
+                    providers.iter().filter(|p| !mine(p)).count()
+                ),
                 "",
             ),
             PickAction::OpenProviders,
@@ -1912,7 +1911,11 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
 
         for (name, key, value) in [
             ("model", "model.default-model", &config.model.default_model),
-            ("helper model", "model.small-model", &config.model.small_model),
+            (
+                "helper model",
+                "model.small-model",
+                &config.model.small_model,
+            ),
             ("plan model", "model.plan-model", &config.model.plan_model),
         ] {
             let shown = if value.is_empty() { "not set" } else { value };
@@ -1933,7 +1936,11 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
             setting_row(
                 "Defaults",
                 "effort",
-                if effort.is_empty() { "the model's own" } else { effort },
+                if effort.is_empty() {
+                    "the model's own"
+                } else {
+                    effort
+                },
                 from("session.effort"),
             ),
             PickAction::SetSetting(
@@ -1948,9 +1955,21 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
         };
         for (name, value, means) in [
             ("ask first", "ask", "ask before edits and commands"),
-            ("edit freely", "accept-edits", "edit files; ask before commands"),
-            ("work alone", "auto-safe", "run safe actions; refuse destructive ones"),
-            ("plan only", "plan", "change nothing until a plan is approved"),
+            (
+                "edit freely",
+                "accept-edits",
+                "edit files; ask before commands",
+            ),
+            (
+                "work alone",
+                "auto-safe",
+                "run safe actions; refuse destructive ones",
+            ),
+            (
+                "plan only",
+                "plan",
+                "change nothing until a plan is approved",
+            ),
         ] {
             let chosen = value == mode;
             rows.push((

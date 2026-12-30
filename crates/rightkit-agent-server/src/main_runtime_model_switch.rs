@@ -290,16 +290,12 @@ mod model_switch_tests {
         ));
         // Another provider's model of the same name stays on.
         assert!(!model_is_off(&config, "openrouter", "openai/gpt"));
-        assert!(
-            switched_off(&config, "openai", "gpt")
-                .unwrap()
-                .contains("model enable openai/gpt")
-        );
+        assert!(switched_off(&config, "openai", "gpt")
+            .unwrap()
+            .contains("model enable openai/gpt"));
         config.model.disabled_providers = vec!["minimax".into()];
-        assert!(
-            switched_off(&config, "minimax", "m")
-                .unwrap()
-                .contains("provider enable minimax")
-        );
+        assert!(switched_off(&config, "minimax", "m")
+            .unwrap()
+            .contains("provider enable minimax"));
     }
 }

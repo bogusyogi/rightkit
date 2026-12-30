@@ -174,9 +174,7 @@ where
                 args.provider.as_deref(),
             ),
         };
-        if let Err(message) =
-            crate::api::normalize_effort(Some(config.session.effort.clone()))
-        {
+        if let Err(message) = crate::api::normalize_effort(Some(config.session.effort.clone())) {
             let message = format!("config.toml `session.effort`: {message}");
             return run_error_exit(output_mode, RunExitCode::Usage, &message);
         }

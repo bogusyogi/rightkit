@@ -193,7 +193,8 @@ impl ToolLoopDetector {
     }
 
     /// Forget the repeats of `shape`: the caller knows the workspace changed between them.
-    pub(crate) fn forget_shape(&mut self, shape: u64) {
+    #[doc(hidden)]
+    pub fn forget_shape(&mut self, shape: u64) {
         self.shapes.retain(|s| *s != shape);
         self.shape_counts.remove(&shape);
     }
@@ -205,7 +206,8 @@ impl ToolLoopDetector {
     /// `loop_distinct`: [`Self::record`], but a read is not counted against its tool yet.
     /// [`Self::judge_read`] counts it once its result says whether it brought anything. A repeat
     /// of one call still counts at once.
-    pub(crate) fn record_late_reads(
+    #[doc(hidden)]
+    pub fn record_late_reads(
         &mut self,
         calls: &[ToolCall],
         is_read: impl Fn(&ToolCall) -> bool,
@@ -217,7 +219,8 @@ impl ToolLoopDetector {
     /// succeeded, its arguments were not used before and its result is not one an earlier read
     /// gave. Any other counts as a call of its tool. Nothing happens for a call that is not such a
     /// read.
-    pub(crate) fn judge_read(&mut self, call_id: &str, result: &str, is_error: bool) {
+    #[doc(hidden)]
+    pub fn judge_read(&mut self, call_id: &str, result: &str, is_error: bool) {
         let Some((shape, name)) = self.unjudged_reads.remove(call_id) else {
             return;
         };
