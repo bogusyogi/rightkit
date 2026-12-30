@@ -548,4 +548,19 @@ mod tests {
         let result = std::fs::read_to_string(folder.path().join("results/1.json")).expect("result");
         assert!(result.contains("owner_channel_required"), "{result}");
     }
+
+    #[test]
+    fn a_command_file_naming_an_unlisted_key_is_refused_and_never_applied() {
+        let folder = tempfile::tempdir().expect("folder");
+        std::fs::write(
+            folder.path().join("1.json"),
+            r#"{"command":"set","key":"newGateKey","value":true}"#,
+        )
+        .expect("command");
+        let host = Counting::default();
+        channel().drain_files(folder.path(), &host);
+        assert_eq!(host.0.get(), 0);
+        let result = std::fs::read_to_string(folder.path().join("results/1.json")).expect("result");
+        assert!(result.contains("protected_setting"), "{result}");
+    }
 }

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-pub(crate) const STATE_FILE: &str = "share-state.json";
-pub(crate) const COMMANDS_DIR: &str = "share-commands";
+pub(crate) use crate::hub::{COMMANDS_DIR, STATE_FILE};
+
 /// A state not rewritten for this long means the hub stopped.
 const STATE_FRESH_MS: u64 = 20_000;
 const POLL: Duration = Duration::from_millis(200);
@@ -130,6 +130,18 @@ fn notice_id(state: &Value) -> u64 {
     state["notice"]["id"].as_u64().unwrap_or(0)
 }
 
+/// Why this request's send never got a transfer.
+fn own_failure(state: &Value, request_id: &str) -> Option<String> {
+    state["sendFailures"][request_id]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// A hub that says why each request failed: its notices are for the screen, not for a send.
+fn names_failures(state: &Value) -> bool {
+    state["sendFailures"].is_object()
+}
+
 fn pause() {
     rightkit_wait::named("the hub to report the send progress").settle(POLL);
 }
@@ -228,8 +240,14 @@ impl Hub {
                 }
             }
             let Some(current) = id.clone() else {
+                if let Some(why) = own_failure(&now, request_id) {
+                    return Err(SendEnd::Notice(Some(why)));
+                }
                 if let Some((at, end)) = &ended {
                     if at.elapsed() > RETRY_GRACE {
+                        if names_failures(&now) {
+                            return Err(end.clone());
+                        }
                         if notice_id(&now) > notice_before
                             && let Some(text) = now["notice"]["text"].as_str()
                         {
@@ -239,7 +257,7 @@ impl Hub {
                     }
                     continue;
                 }
-                if notice_id(&now) > notice_before {
+                if !names_failures(&now) && notice_id(&now) > notice_before {
                     return Err(SendEnd::Notice(
                         now["notice"]["text"].as_str().map(str::to_string),
                     ));
@@ -314,7 +332,10 @@ impl Hub {
                     .map(str::to_string);
             }
             let Some(current) = id.as_deref() else {
-                if notice_id(&now) > notice_before {
+                if let Some(why) = own_failure(&now, request_id) {
+                    return Err(SendEnd::Notice(Some(why)));
+                }
+                if !names_failures(&now) && notice_id(&now) > notice_before {
                     return Err(SendEnd::Notice(
                         now["notice"]["text"].as_str().map(str::to_string),
                     ));
@@ -503,6 +524,48 @@ pub fn sendable_target(state: &Value, to: &str, none_nearby: &str) -> Result<Tar
 /// How the hub begins the message of a transfer whose outcome it cannot tell.
 pub const UNCERTAIN: &str = "Uncertain";
 
+/// Whether the owner approved this device: paired with it, or set to Allow for this device itself
+/// (a default of Allow is not that).
+#[cfg(feature = "transport")]
+fn approved(state: &Value, fingerprint: &str) -> bool {
+    let is = |row: &&Value| {
+        row["fingerprint"]
+            .as_str()
+            .is_some_and(|f| f.eq_ignore_ascii_case(fingerprint))
+    };
+    let row = state["devices"].as_array().and_then(|a| a.iter().find(is));
+    if fingerprint.starts_with("dev_") {
+        return row.is_some_and(|r| r["state"].as_str() != Some("deny"));
+    }
+    state["trust"]["devices"]
+        .as_array()
+        .and_then(|a| a.iter().find(is))
+        .is_some_and(|record| record["state"].as_str() == Some("allow"))
+}
+
+/// Refuses a name typed in part whose only match is a device the owner did not approve: it could
+/// be any device that calls itself something like the one meant.
+#[cfg(feature = "transport")]
+fn refuse_a_guess(state: &Value, devices: &[(String, String)], to: &str) -> Result<(), String> {
+    let wanted = to.to_lowercase();
+    if devices
+        .iter()
+        .any(|(name, id)| name.to_lowercase() == wanted || id.eq_ignore_ascii_case(to))
+    {
+        return Ok(());
+    }
+    let partial: Vec<&(String, String)> = devices
+        .iter()
+        .filter(|(name, _)| name.to_lowercase().contains(&wanted))
+        .collect();
+    match partial.as_slice() {
+        [(name, id)] if !approved(state, id) => Err(format!(
+            "No device is called \"{to}\". Type the full name of one you have not approved: {name}"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The device `to` names; `none_nearby` is the answer when there is none at all.
 #[cfg(feature = "transport")]
 pub fn find_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target, String> {
@@ -519,6 +582,7 @@ pub fn find_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target,
             )
         })
         .collect();
+    refuse_a_guess(state, &pairs, to)?;
     let index = rightkit_app_cli::devices::choose(&pairs, to, none_nearby)?;
     let (alias, fingerprint) = pairs[index].clone();
     Ok(Target {

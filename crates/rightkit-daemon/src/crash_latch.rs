@@ -23,6 +23,12 @@ pub const AFTER: usize = 3;
 /// A latched supervisor stays alive and idle this long after the last exhaustion, then
 /// supervises again.
 pub const COOLDOWN_MS: u64 = 15 * 60 * 1000;
+/// How many latches a supervisor sits out, each twice as long as the one before. The next one
+/// is final: it stops supervising.
+pub const LATCHES_BEFORE_GIVING_UP: u32 = 2;
+/// The exit code of a supervisor that gave up. A host that runs it starts no other one until it
+/// is asked to.
+pub const EXIT_GAVE_UP: i32 = 72;
 /// A child that stays ready this long clears the latch.
 pub const CLEARS_AFTER: Duration = Duration::from_secs(600);
 /// The pause after an exhaustion that does not latch, before supervising again.
@@ -43,7 +49,8 @@ pub struct Exhaustion {
 }
 
 impl Exhaustion {
-    /// How long to stay idle when this one latched.
+    /// How long the first latch stays idle, when this one latched. Later latches are longer:
+    /// [`CrashLatch::cooldown`] knows this one's length.
     pub fn cooldown(&self) -> Option<Duration> {
         self.until_ms.map(|_| Duration::from_millis(COOLDOWN_MS))
     }
@@ -89,6 +96,9 @@ pub fn read_pause(path: &Path) -> Option<Pause> {
 #[derive(Debug, Default)]
 pub struct CrashLatch {
     exhaustions: Vec<u64>,
+    /// Latches since a child last stayed ready.
+    latches: u32,
+    gave_up: bool,
 }
 
 impl CrashLatch {
@@ -107,17 +117,35 @@ impl CrashLatch {
         self.exhaustions
             .retain(|at| now_ms.saturating_sub(*at) <= WINDOW_MS);
         self.exhaustions.push(now_ms);
-        let latched = self.exhaustions.len() >= AFTER;
+        let full = self.exhaustions.len() >= AFTER;
+        self.gave_up = full && self.latches >= LATCHES_BEFORE_GIVING_UP;
+        let until_ms = (full && !self.gave_up)
+            .then(|| now_ms.saturating_add(COOLDOWN_MS * u64::from(2u32.pow(self.latches))));
+        if until_ms.is_some() {
+            self.latches += 1;
+        }
         Exhaustion {
             count: self.exhaustions.len(),
-            until_ms: latched.then(|| now_ms.saturating_add(COOLDOWN_MS)),
+            until_ms,
         }
+    }
+
+    /// How long the last latch stays idle: each is twice as long as the one before.
+    pub fn cooldown(&self) -> Duration {
+        Duration::from_millis(COOLDOWN_MS * u64::from(2u32.pow(self.latches.saturating_sub(1))))
+    }
+
+    /// The latches are used up: stop for good.
+    pub fn gave_up(&self) -> bool {
+        self.gave_up
     }
 
     /// A child stayed ready long enough: the streak is over. Returns whether there was one.
     pub fn clear(&mut self) -> bool {
-        let had = !self.exhaustions.is_empty();
+        let had = !self.exhaustions.is_empty() || self.latches > 0;
         self.exhaustions.clear();
+        self.latches = 0;
+        self.gave_up = false;
         had
     }
 
@@ -157,6 +185,37 @@ mod tests {
         assert_eq!(third.count, 3);
         assert_eq!(third.until_ms, Some(3_000 + COOLDOWN_MS));
         assert_eq!(third.cooldown(), Some(Duration::from_millis(COOLDOWN_MS)));
+    }
+
+    #[test]
+    fn each_latch_is_longer_and_the_one_after_the_last_is_final() {
+        let mut latch = CrashLatch::new();
+        let mut now = 0;
+        let mut pauses = Vec::new();
+        loop {
+            now += 1_000;
+            let exhaustion = latch.record_exhaustion(now);
+            if latch.gave_up() {
+                break;
+            }
+            if let Some(until) = exhaustion.until_ms {
+                assert_eq!(until - now, latch.cooldown().as_millis() as u64);
+                pauses.push(latch.cooldown());
+                now = until;
+            }
+            assert!(pauses.len() <= 2, "it never stopped: {pauses:?}");
+        }
+        assert_eq!(
+            pauses,
+            [
+                Duration::from_millis(COOLDOWN_MS),
+                Duration::from_millis(2 * COOLDOWN_MS)
+            ]
+        );
+        // A healthy child starts the count again.
+        latch.clear();
+        latch.record_exhaustion(now);
+        assert!(!latch.gave_up());
     }
 
     #[test]

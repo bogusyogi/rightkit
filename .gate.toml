@@ -424,8 +424,10 @@ features = "tracing,timeline"
 
 [workspace.rightkit-send]
 features = "mesh"
-extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
-extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
+
+[workspace.rightkit-send-core]
+extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send-core --locked --release --features bonjour --lib --no-run" }]
+extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send-core --locked --release --features bonjour --lib bonjour::" }]
 # The application picks the SQLite library; Windows has none of its own to link.
 
 [workspace.rightkit-speech-client]
