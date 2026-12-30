@@ -338,11 +338,19 @@ pub fn body_confirmed(store: &Store, msg_id: &str) {
     );
 }
 
-/// How much of the end of a chat's transcript `picked_up_in_transcript` reads.
+/// How much of the end of a transcript `codex_hook::confirm_bodies` reads before it looks
+/// further.
 pub const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;
+
+/// How far back the first look of `picked_up_in_transcript` for a message reaches; each later
+/// look reads only what the chat wrote since the last one.
+pub const PICKUP_FIRST_LOOK: u64 = 64 * 1024 * 1024;
 
 /// Marks of messages already reported picked up from a transcript (one per message id).
 pub const PICKUP_DIR: &str = "receipt-pickup";
+
+/// How far the transcript was read without finding a message (one per message id).
+pub const PICKUP_SCAN_DIR: &str = "receipt-pickup-scan";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PickupMark {
@@ -350,13 +358,72 @@ pub struct PickupMark {
     pub ts: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PickupScan {
+    pub transcript: String,
+    pub offset: u64,
+    pub ts: u64,
+}
+
+/// Whether one string of the record `value` holds the whole body of message `id`.
+fn record_holds_body(value: &serde_json::Value, id: &str) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => {
+            super::envelope::BodyProof::of(id, text).is_some_and(|proof| proof.held_by(id, text))
+        }
+        Value::Array(items) => items.iter().any(|item| record_holds_body(item, id)),
+        Value::Object(fields) => fields.values().any(|item| record_holds_body(item, id)),
+        _ => false,
+    }
+}
+
+/// The ids of `wanted` whose whole body a record of `transcript` from byte `from` holds, and
+/// the byte after the last complete record read.
+fn bodies_in(
+    transcript: &std::path::Path,
+    from: u64,
+    wanted: &[String],
+) -> std::io::Result<(Vec<String>, u64)> {
+    use std::io::{BufRead, Seek};
+    let mut file = std::fs::File::open(transcript)?;
+    file.seek(std::io::SeekFrom::Start(from))?;
+    let mut reader = std::io::BufReader::new(file);
+    let (mut shown, mut read_to, mut line) = (Vec::new(), from, Vec::new());
+    loop {
+        line.clear();
+        let got = reader.read_until(b'\n', &mut line)?;
+        // A record still being written is read again on the next look.
+        if got == 0 || line.last() != Some(&b'\n') {
+            return Ok((shown, read_to));
+        }
+        read_to += got as u64;
+        let raw = String::from_utf8_lossy(&line);
+        let named: Vec<&String> = wanted
+            .iter()
+            .filter(|id| !shown.contains(*id) && raw.contains(id.as_str()))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_slice::<serde_json::Value>(&line) else {
+            continue;
+        };
+        for id in named {
+            if record_holds_body(&record, id) {
+                shown.push(id.clone());
+            }
+        }
+    }
+}
+
 /// A Claude chat's hook ran for `session` with its transcript at `transcript`. A message pushed
-/// over the chat's messaging socket gets no verdict from Claude when it takes it, so the send
-/// stays `sent`. The chat's own transcript is the proof: its header carries the message id, so a
-/// route saved here for this chat whose id now appears in the end of the transcript was taken
-/// into the conversation, and the sender gets `picked-up` once per message (a mark in
-/// `receipt-pickup` keeps later hook runs from reading again). Best effort and never slow: with
-/// no unmarked route newer than `WINDOW_MS` for this chat the transcript is not opened.
+/// over a Claude socket gets no verdict from Claude (delivery and release notices only), so it
+/// stays `sent`. The chat's own transcript is the proof: a route saved here for this chat whose
+/// whole body (length and SHA-256, `envelope::marked_body`) one record of the transcript holds
+/// was taken into the chat's context, and its sender hears `picked-up`, once. The id alone, as
+/// in a header or a wake line, proves nothing. With no unmarked route newer than `WINDOW_MS`
+/// for this chat the transcript is not opened.
 pub fn picked_up_in_transcript(store: &Store, session: &str, transcript: &str) {
     let now = now_ms();
     let open: Vec<_> = store
@@ -368,15 +435,42 @@ pub fn picked_up_in_transcript(store: &Store, session: &str, transcript: &str) {
     if open.is_empty() {
         return;
     }
-    let Ok(bytes) = rightkit_logs::tail_bytes(std::path::Path::new(transcript), TRANSCRIPT_TAIL)
-    else {
+    let path = std::path::Path::new(transcript);
+    let Ok(length) = std::fs::metadata(path).map(|m| m.len()) else {
         return;
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let from = open
+        .iter()
+        .map(|route| {
+            store
+                .list_records::<PickupScan>(PICKUP_SCAN_DIR)
+                .into_iter()
+                .find(|(file, scan)| {
+                    *file == store.record_path(PICKUP_SCAN_DIR, &route.msg_id)
+                        && scan.transcript == transcript
+                        && scan.offset <= length
+                })
+                .map_or(length.saturating_sub(PICKUP_FIRST_LOOK), |(_, scan)| {
+                    scan.offset
+                })
+        })
+        .min()
+        .unwrap_or(0);
+    let wanted: Vec<String> = open.iter().map(|r| r.msg_id.clone()).collect();
+    let Ok((shown, read_to)) = bodies_in(path, from, &wanted) else {
+        return;
+    };
     for route in open {
-        if !text.contains(route.msg_id.as_str()) {
+        if !shown.contains(&route.msg_id) {
+            let scan = PickupScan {
+                transcript: transcript.to_string(),
+                offset: read_to,
+                ts: now,
+            };
+            let _ = store.save_record(&store.record_path(PICKUP_SCAN_DIR, &route.msg_id), &scan);
             continue;
         }
+        store.remove_record(&store.record_path(PICKUP_SCAN_DIR, &route.msg_id));
         super::trace::resumed(
             store,
             &route.msg_id,
@@ -701,6 +795,11 @@ pub fn drop_old_pickup_marks(store: &Store) {
             store.remove_record(&path);
         }
     }
+    for (path, scan) in store.list_records::<PickupScan>(PICKUP_SCAN_DIR) {
+        if now_ms().saturating_sub(scan.ts) > 2 * WINDOW_MS {
+            store.remove_record(&path);
+        }
+    }
 }
 
 /// One receipt update as a line for people and chats, for example
@@ -746,3 +845,6 @@ pub fn take_notice(store: &Store, session: &str) -> Option<String> {
     let lines: Vec<String> = updates.iter().map(describe).collect();
     Some(lines.join("\n"))
 }
+
+#[cfg(test)]
+mod pickup_tests;

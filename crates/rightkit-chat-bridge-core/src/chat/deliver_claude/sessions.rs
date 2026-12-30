@@ -761,19 +761,23 @@ pub fn agent_text(env: &Envelope) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(64)
         .collect();
+    // Between body markers, so the chat's transcript can be asked for the whole body
+    // (`receipts::picked_up_in_transcript`). Defused here, as `wrap_content` will not then
+    // change a byte the markers count.
+    let body = super::super::envelope::marked_body(
+        &id,
+        &defuse_tags(&super::super::envelope::defuse_product_lines(
+            shim::env_text(env),
+        )),
+    );
     if super::super::envelope::is_chatgpt(env) {
-        return format!(
-            "{}\n{}",
-            super::super::envelope::chatgpt_header(&id),
-            super::super::envelope::defuse_product_lines(shim::env_text(env))
-        );
+        return format!("{}\n{body}", super::super::envelope::chatgpt_header(&id));
     }
     let origin = super::super::origin_of(env);
     let first = super::super::first_contact_pending(&env.to.session);
     format!(
-        "{}\n{}",
-        super::super::envelope::message_header(&origin, &id, first),
-        super::super::envelope::defuse_product_lines(shim::env_text(env))
+        "{}\n{body}",
+        super::super::envelope::message_header(&origin, &id, first)
     )
 }
 

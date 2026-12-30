@@ -23,44 +23,6 @@ fn emitted(claimed: &Path, id: &str, age: u64, text: &str) -> u64 {
     at
 }
 
-#[test]
-fn a_body_whose_marker_is_in_the_transcript_is_confirmed() {
-    let (dir, claimed, store) = thread("confirm");
-    emitted(&claimed, "m-seen", 5, "the body");
-    emitted(&claimed, "m-absent", 5, "the body");
-    let transcript = dir.join("rollout.jsonl");
-    let line = format!(
-        "{{\"text\":\"[chat from Codex chat \\\"A\\\"{}chat reply m-seen --stdin]\"}}\n",
-        super::super::envelope::body_marker("m-seen")
-    );
-    std::fs::write(&transcript, line).expect("a transcript");
-    assert!(confirm_bodies(
-        &store,
-        &claimed,
-        &transcript.to_string_lossy()
-    ));
-    assert!(!claimed.join("m-seen.pending").exists());
-    assert!(claimed.join("m-absent.pending").exists());
-}
-
-#[test]
-fn a_marker_with_more_output_after_it_than_the_tail_holds_still_confirms() {
-    let (dir, claimed, store) = thread("long-output");
-    emitted(&claimed, "m-long", CLAIM_TIMEOUT_SECS + 1, "the body");
-    emitted(&claimed, "m-lost", CLAIM_TIMEOUT_SECS + 1, "the body");
-    let transcript = dir.join("rollout.jsonl");
-    let marker = super::super::envelope::body_marker("m-long");
-    let output = "x".repeat(super::super::receipts::TRANSCRIPT_TAIL as usize + 1);
-    std::fs::write(&transcript, format!("{marker}\n{output}\n")).expect("a transcript");
-    assert!(confirm_bodies(
-        &store,
-        &claimed,
-        &transcript.to_string_lossy()
-    ));
-    assert!(!claimed.join("m-long.pending").exists());
-    assert!(claimed.join("m-lost.pending").exists());
-}
-
 /// A text as this computer writes it for Codex, and the transcript record that holds `shown`.
 fn marked(id: &str, body: &str) -> String {
     format!(
@@ -127,25 +89,9 @@ fn a_marked_body_older_than_the_tail_still_confirms() {
 }
 
 #[test]
-fn a_marker_split_between_two_reads_is_found() {
-    let (dir, _claimed, _store) = thread("split-marker");
-    let transcript = dir.join("rollout.jsonl");
-    let marker = "MARKER".to_string();
-    for before in SCAN_CHUNK - 7..=SCAN_CHUNK + 1 {
-        std::fs::write(&transcript, format!("{}{marker}", "x".repeat(before)))
-            .expect("a transcript");
-        assert_eq!(
-            markers_in(&transcript, &[marker.clone(), "ABSENT".into()]).expect("read"),
-            vec![true, false],
-            "{before}"
-        );
-    }
-}
-
-#[test]
 fn a_wake_line_with_the_id_but_no_marker_confirms_nothing() {
     let (dir, claimed, store) = thread("wake");
-    emitted(&claimed, "m-wake", 5, "the body");
+    emitted(&claimed, "m-wake", 5, &marked("m-wake", "the body"));
     let transcript = dir.join("rollout.jsonl");
     std::fs::write(&transcript, "a message m-wake is waiting\n").expect("a transcript");
     assert!(confirm_bodies(
