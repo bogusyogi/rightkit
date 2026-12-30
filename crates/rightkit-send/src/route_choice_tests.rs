@@ -102,6 +102,20 @@ pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// The names of the files under a folder, once per look.
+type Looked = Arc<Mutex<Vec<Vec<String>>>>;
+
+fn look(looked: &Looked, folder: &Path) {
+    let mut found = Vec::new();
+    files_under(folder, &mut found);
+    let names = found
+        .iter()
+        .filter_map(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .collect();
+    lock(looked).push(names);
+}
+
 // ---- the wire cutter -------------------------------------------------------
 
 /// Forwards to B's local-network service until it is cut.
@@ -490,6 +504,9 @@ struct Received {
     mesh: &'static Mesh<Host>,
     calls: Arc<Calls>,
     endpoint: OnceLock<Arc<SyncMesh>>,
+    /// Set to look into the device-link save folder while a file arrives.
+    folder: OnceLock<PathBuf>,
+    looked: Looked,
 }
 
 impl Received {
@@ -541,7 +558,11 @@ struct Sink(Box<dyn MeshSink>, Arc<Received>);
 
 impl BulkSink for Sink {
     fn write(&mut self, chunk: &[u8]) -> Result<(), MeshError> {
-        self.0.write(chunk).map_err(MeshError::Store)
+        self.0.write(chunk).map_err(MeshError::Store)?;
+        if let Some(folder) = self.1.folder.get() {
+            look(&self.1.looked, folder);
+        }
+        Ok(())
     }
     fn finish(self: Box<Self>) -> Result<(), MeshError> {
         self.0.finish().map_err(MeshError::Store)?;
@@ -726,6 +747,8 @@ enum Owner {
     ConnectionBreaksAtTheCard,
     /// Accepts, and the connection breaks while the file arrives.
     ConnectionBreaksMidFile,
+    /// Accepts, and looks into the save folder while the file arrives.
+    LooksAtTheFolder,
 }
 
 struct World {
@@ -740,6 +763,9 @@ struct World {
     log: Arc<Mutex<Vec<(String, Value)>>>,
     calls: Arc<Calls>,
     lan_cards: Arc<AtomicUsize>,
+    /// The files in B's local-network save folder, seen while one arrived.
+    looked: Looked,
+    received: Arc<Received>,
     _turn: std::sync::MutexGuard<'static, ()>,
 }
 
@@ -780,11 +806,14 @@ impl World {
         let b_slot: Arc<OnceLock<Arc<Service>>> = Arc::default();
         let proxy_slot: Arc<OnceLock<Proxy>> = Arc::default();
         let lan_cards: Arc<AtomicUsize> = Arc::default();
-        let (slot, proxy, cards, owner) = (
+        let looked: Looked = Arc::default();
+        let (slot, proxy, cards, owner, seen, folder) = (
             b_slot.clone(),
             proxy_slot.clone(),
             lan_cards.clone(),
             setup.owner,
+            looked.clone(),
+            b_home.join("lan-save"),
         );
         let b_lan = Arc::new(
             Service::start_loopback(
@@ -810,6 +839,13 @@ impl World {
                             && t.done_bytes < t.total_bytes =>
                     {
                         proxy.get().expect("proxy").cut();
+                    }
+                    Event::Progress(t)
+                        if owner == Owner::LooksAtTheFolder
+                            && t.done_bytes > 0
+                            && t.done_bytes < t.total_bytes =>
+                    {
+                        look(&seen, &folder);
                     }
                     _ => {}
                 }),
@@ -865,6 +901,8 @@ impl World {
             mesh: b,
             calls: calls.clone(),
             endpoint: OnceLock::new(),
+            folder: OnceLock::new(),
+            looked: Arc::default(),
         });
         let (b_end, b_port) = endpoint(
             PEER,
@@ -960,6 +998,8 @@ impl World {
             log,
             calls,
             lan_cards,
+            looked,
+            received,
             _turn: turn,
         }
     }
@@ -1241,4 +1281,48 @@ fn a_mesh_send_with_no_verdict_is_not_sent_again() {
         assert!(world.a_lan.snapshot().transfers.is_empty());
         assert!(world.saved("lan").is_empty());
     }
+}
+
+// ---- 4. nothing looks finished before it is (bogusyogi/prana#1013) ----------
+
+fn assert_never_looked_finished(looks: &[Vec<String>]) {
+    assert!(!looks.is_empty(), "the transfer was watched");
+    for names in looks {
+        assert!(
+            names.iter().all(|n| n.starts_with('.')),
+            "a file that looks finished while it arrives: {names:?}"
+        );
+    }
+}
+
+#[test]
+fn a_local_network_file_takes_its_name_only_when_it_is_whole() {
+    let world = World::new(Setup {
+        owner: Owner::LooksAtTheFolder,
+        ..Setup::default()
+    });
+    let id = world.send(Some(64 * 1024 * 1024));
+    assert_eq!(world.lan_end(&id).state, "done");
+    assert_never_looked_finished(&lock(&world.looked));
+    let saved = world.saved("lan");
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].ends_with("report.bin"), "{saved:?}");
+}
+
+#[test]
+fn a_device_link_file_takes_its_name_only_when_it_is_whole() {
+    let world = World::new(Setup {
+        twin: false,
+        ..Setup::default()
+    });
+    let folder = world.scratch.0.join("b").join("mesh-save");
+    let _ = world.received.folder.set(folder);
+    world.send(Some(8 * 1024 * 1024));
+    wait_for("the file", || {
+        world.mesh_rows().iter().any(|row| row["state"] == "done")
+    });
+    assert_never_looked_finished(&lock(&world.received.looked));
+    let saved = world.saved("mesh");
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].ends_with("report.bin"), "{saved:?}");
 }

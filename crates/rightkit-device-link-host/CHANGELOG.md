@@ -2,6 +2,7 @@
 ## 0.2.1
 
 - Fixed (bogusyogi/prana#562): the sharing link asks a peer's hello again before a Send is refused on it.
+- Fixed (bogusyogi/prana#1013): a phone's saved file is reported under the name it took, decided when it is whole.
 
 ## 0.2.0
 

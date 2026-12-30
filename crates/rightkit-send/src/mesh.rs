@@ -134,6 +134,11 @@ pub trait MeshSink: Send {
     fn finish_receipt(self: Box<Self>) -> Result<bool, String> {
         self.finish().map(|()| true)
     }
+    /// [`MeshSink::finish`], also saying where the item went.
+    fn finish_at(self: Box<Self>) -> Result<String, String> {
+        let path = self.saved_path().unwrap_or_default();
+        self.finish().map(|()| path)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

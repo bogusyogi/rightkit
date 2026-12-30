@@ -231,9 +231,7 @@ impl Sink for PhoneFile {
     }
 
     fn finish(self: Box<Self>) -> Result<String, PhoneError> {
-        let path = self.0.saved_path().unwrap_or_default();
-        self.0.finish().map_err(sink_error)?;
-        Ok(path)
+        self.0.finish_at().map_err(sink_error)
     }
 
     fn abort(self: Box<Self>) {

@@ -583,7 +583,8 @@ fn upload(
     }
 
     let parts = proto::sanitize_relative(&claimed.meta.file_name);
-    let final_path = match proto::reserve_unique(&claimed.save_dir, &parts) {
+    // The name itself is taken only once the file is whole.
+    let wanted = match proto::target_path(&claimed.save_dir, &parts) {
         Ok(path) => path,
         Err(e) => {
             discard(reader, request);
@@ -602,10 +603,9 @@ fn upload(
     // was already on disk (an earlier transfer's partial, a crash leftover, a
     // user's file with the same name) is ever opened, truncated or deleted.
     let suffix = lock(&inner.cfg).temp_suffix.clone();
-    let (mut out, part_path) = match reserve_partial(&final_path, &suffix) {
+    let (mut out, part_path) = match reserve_partial(&wanted, &suffix) {
         Ok(reserved) => reserved,
         Err(e) => {
-            let _ = std::fs::remove_file(&final_path);
             discard(reader, request);
             inner.end_transfer(
                 &claimed.transfer_id,
@@ -661,7 +661,6 @@ fn upload(
     drop(out);
     if withdrawn {
         let _ = std::fs::remove_file(&part_path);
-        let _ = std::fs::remove_file(&final_path);
         withdraw(inner, &claimed.peer);
         return message(403, "Rejected");
     }
@@ -682,7 +681,6 @@ fn upload(
     };
     if let Some(error) = failure {
         let _ = std::fs::remove_file(&part_path);
-        let _ = std::fs::remove_file(&final_path);
         if let Some(error) = error {
             inner.end_transfer(&claimed.transfer_id, "failed", Some(error));
         }
@@ -692,7 +690,6 @@ fn upload(
         let actual: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if !actual.eq_ignore_ascii_case(expected) {
             let _ = std::fs::remove_file(&part_path);
-            let _ = std::fs::remove_file(&final_path);
             inner.end_transfer(
                 &claimed.transfer_id,
                 "failed",
@@ -707,23 +704,31 @@ fn upload(
     // while the sender was quiet, leaves no file that looks finished.
     if refused(inner, &claimed.peer) {
         let _ = std::fs::remove_file(&part_path);
-        let _ = std::fs::remove_file(&final_path);
         withdraw(inner, &claimed.peer);
         return message(403, "Rejected");
     }
-    if let Err(e) = std::fs::rename(&part_path, &final_path) {
-        let _ = std::fs::remove_file(&part_path);
-        let _ = std::fs::remove_file(&final_path);
-        inner.end_transfer(
-            &claimed.transfer_id,
-            "failed",
-            Some(Error::SaveFailed {
-                file: parts.join("/"),
-                detail: e.to_string(),
-            }),
-        );
-        return message(500, "Unknown error by receiver");
-    }
+    let placed = proto::reserve_unique(&claimed.save_dir, &parts).and_then(|path| {
+        std::fs::rename(&part_path, &path)
+            .map(|()| path.clone())
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&path);
+            })
+    });
+    let final_path = match placed {
+        Ok(path) => path,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part_path);
+            inner.end_transfer(
+                &claimed.transfer_id,
+                "failed",
+                Some(Error::SaveFailed {
+                    file: parts.join("/"),
+                    detail: e.to_string(),
+                }),
+            );
+            return message(500, "Unknown error by receiver");
+        }
+    };
     let config = lock(&inner.cfg).clone();
     if let Err(reason) = finish_received(&final_path, &config) {
         if claimed.proven {
