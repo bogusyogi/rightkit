@@ -45,6 +45,10 @@ rightkit-sys = { version = "0.1.1", path = "../rightkit-sys", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
+[dev-dependencies]
+# Real device-link endpoints on loopback (src/route_choice_tests.rs).
+rightkit-mesh = { version = "0.3.4", path = "../rightkit-mesh", default-features = false, features = ["devicelink"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 

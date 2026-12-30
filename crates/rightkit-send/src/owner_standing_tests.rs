@@ -53,6 +53,9 @@ fn config(root: &Path) -> Config {
     }
 }
 
+/// Held by every test that starts services: a process presents one identity at a time.
+pub(crate) static SERVICES: Mutex<()> = Mutex::new(());
+
 const CLEAR: u8 = 0;
 const REFUSED: u8 = 1;
 const UNKNOWN: u8 = 2;
@@ -216,6 +219,7 @@ fn run(deny: Deny, files: &[(&str, u64)]) -> Outcome {
 
 #[test]
 fn the_owner_is_asked_at_the_offer_before_each_file_and_while_one_arrives() {
+    let _turn = lock(&SERVICES);
     let small = [("a.bin", 1024)];
 
     let trusted = run(Deny::Never, &[("a.bin", 1024), ("b.bin", 4 * 1024 * 1024)]);

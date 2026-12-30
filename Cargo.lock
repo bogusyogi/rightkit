@@ -15874,6 +15874,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-device-link-core",
  "rightkit-fs",
+ "rightkit-mesh",
  "rightkit-send-core",
  "rightkit-signal",
  "rightkit-sys",

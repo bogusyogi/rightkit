@@ -81,6 +81,8 @@ pub mod quota;
 mod receive;
 #[cfg(feature = "transport")]
 pub mod resend;
+#[cfg(all(test, feature = "mesh"))]
+mod route_choice_tests;
 #[cfg(feature = "transport")]
 pub mod send;
 #[cfg(feature = "mesh")]
