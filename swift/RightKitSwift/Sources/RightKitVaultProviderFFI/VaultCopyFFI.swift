@@ -148,6 +148,18 @@ public struct VaultCopyFFI: VaultCopyItemLibrary, IndexedChooserLibrary, VaultCo
         }
     }
 
+    public func vaultItems(path: String, key: Data, requestJSON: Data) throws -> Data {
+        try answer { out in
+            path.withCString { path in
+                Self.withText(requestJSON) { request in
+                    key.withUnsafeBytes { raw in
+                        rkvp_vault_items(path, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, request, &out)
+                    }
+                }
+            }
+        }
+    }
+
     public func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String,
                               userVerified: Bool) throws -> Data {
         try answer { out in

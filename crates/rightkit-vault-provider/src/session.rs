@@ -419,6 +419,11 @@ impl Session {
         })
     }
 
+    /// A read-only copy takes no claim, and nothing may write through it.
+    pub(crate) fn holds_claim(&self) -> bool {
+        self._claim.is_some()
+    }
+
     /// The readable passkeys of this session, outside the reserved agent collection.
     fn passkeys(&self) -> Result<Vec<Stored>, Failure> {
         store::load_passkeys(&self.vault, &self.layout)

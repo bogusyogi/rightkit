@@ -264,6 +264,58 @@ fn a_login_is_filled_through_the_boundary_for_its_exact_origin_only() -> TestRes
     Ok(())
 }
 
+#[test]
+fn an_items_request_goes_through_the_boundary_and_bad_json_is_refused() -> TestResult {
+    let secret = ["synthetic", "items", "1"].join("-");
+    let vault = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
+    let root = *vault.export_root_key()?.expose();
+    let folder = std::env::temp_dir().join(format!("rkvp-abi-items-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let file = folder.join("example.vault");
+    std::fs::write(&file, vault.to_bytes()?)?;
+    let path = CString::new(file.to_str().ok_or("temp path is not UTF-8")?)?;
+
+    let browse = CString::new(r#"{"op":"browse"}"#)?;
+    let mut out = empty();
+    // SAFETY: the strings are NUL-terminated, `root` is 32 readable bytes and `out` is writable; all outlive the call.
+    let status = unsafe {
+        rkvp_vault_items(
+            path.as_ptr(),
+            root.as_ptr(),
+            root.len(),
+            browse.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::Ok.code());
+    // SAFETY: the library filled `out` with `len` readable bytes, not yet freed.
+    let reply = serde_json::from_slice::<serde_json::Value>(unsafe {
+        std::slice::from_raw_parts(out.data, out.len)
+    });
+    // SAFETY: `out` was filled by the library and not freed.
+    unsafe { rkvp_buffer_free(&mut out) };
+    assert_eq!(
+        reply?.get("total").and_then(serde_json::Value::as_u64),
+        Some(0)
+    );
+
+    let bad = CString::new("{")?;
+    // SAFETY: as above.
+    let status = unsafe {
+        rkvp_vault_items(
+            path.as_ptr(),
+            root.as_ptr(),
+            root.len(),
+            bad.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::InvalidArgument.code());
+    assert!(out.data.is_null() && out.len == 0);
+    std::fs::remove_dir_all(&folder)?;
+    Ok(())
+}
+
 #[cfg(feature = "record-store")]
 fn write_hot_rollback_journal(
     db_path: &std::path::Path,
