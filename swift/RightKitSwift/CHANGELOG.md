@@ -1,6 +1,6 @@
 # RightKitSwift changelog
 
-## Unreleased
+## 0.18.0 - 2026-12-30
 
 - Fixed (`RightKitUI`): `SystemResourceUsageReader` compiles with Xcode 26, where the system does not have the preference yet; it then reports false, as it does before iOS 27.
 - Fixed (`RightKitJobQueue`, `RightKitAgentClient`, `RightKitStore`): `JobQueue` persists candidate mutations before updating actor state so a failed write never leaks into memory or later saves; `JobRecord.State.claimed(leaseUntil:token:)` binds claims to a `UUID` token (legacy JSON without `token` decodes cleanly with a fresh token) and rejects superseded `complete`/`fail` calls with `JobQueueError.leaseSuperseded`; `SessionViewModel` propagates outbox settlement persistence errors, schedules a cancellable wake at the earliest outstanding lease expiry (`MessageOutbox.earliestLeaseExpiry`), and triggers drain on online enqueue. Not compiled.
