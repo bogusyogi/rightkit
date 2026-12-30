@@ -1,15 +1,5 @@
 use super::*;
-
-pub(crate) fn default_mcp_user_config_path() -> PathBuf {
-    std::env::var_os(rightkit_agent_config::env_name("MCP_CONFIG"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            rightkit_agent_config::os_home_dir_required()
-                .join(".config")
-                .join(crate::host_identity::config_dir())
-                .join("mcp.json")
-        })
-}
+pub(crate) use rightkit_agent_server_launch::defaults::default_mcp_user_config_path;
 
 pub(crate) fn workspace_mcp_config_path(workspace_root: &str) -> Option<PathBuf> {
     let trimmed = workspace_root.trim();

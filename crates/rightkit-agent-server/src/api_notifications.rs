@@ -6,7 +6,7 @@ use axum::{
     Router,
 };
 pub use rightkit_agent_server_services::notifications::{
-    append_desktop_notification, notifications_store_path, NotificationRow,
+    append_desktop_notification, notifications_store_path,
 };
 use rightkit_agent_server_services::notifications::{
     current_unix_seconds, load_notifications, save_notifications,

@@ -10,3 +10,4 @@ pub mod live_session;
 pub mod presence;
 pub mod rewind;
 pub mod signals;
+pub mod steering;

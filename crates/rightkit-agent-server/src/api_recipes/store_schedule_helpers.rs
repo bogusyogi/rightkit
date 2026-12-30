@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use rightkit_agent_server_launch::defaults::load_recipe_store;
 
 pub(super) fn resolve_recipe(
     state: &DaemonState,
@@ -20,15 +21,6 @@ pub(super) fn resolve_recipe(
         .get(recipe_id)
         .map(|installed| installed.recipe)
         .ok_or_else(|| RecipeApiError::not_found("recipe not found"))
-}
-
-/// A missing file is an empty store. A file that exists but does not parse (partial or empty after an interrupted
-/// write) is set aside as `<name>.damaged-<time>` first, so the empty store the caller starts with is never saved over
-/// the only copy of the recipes.
-pub(crate) fn load_recipe_store(path: &FsPath) -> RecipeStore {
-    crate::store_write::load_shared_store::<RecipeStoreSnapshot>(path)
-        .map(RecipeStore::from_snapshot)
-        .unwrap_or_default()
 }
 
 pub(crate) fn write_recipe_store(

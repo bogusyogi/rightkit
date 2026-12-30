@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (380)
+## Rust crates (381)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -67,6 +67,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-contract` | crates.io | 0.1.2 | 0.1.0 | not yet published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | none recorded | never published | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
 | `rightkit-agent-server-host` | crates.io | 0.7.3 | none recorded | never published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
+| `rightkit-agent-server-launch` | crates.io | 0.1.0 | none recorded | never published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
 | `rightkit-agent-server-live` | crates.io | 0.1.0 | none recorded | never published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | none recorded | never published | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-provider` | crates.io | 0.1.0 | none recorded | never published | agent-server-provider | Provider requests, inference routing, credential broker and background completions |

@@ -90,51 +90,6 @@ pub(super) fn proposal_gate_mode(
     find_skill_item(dirs, slug).and_then(|(item, _)| item.metadata.host.gate_mode)
 }
 
-pub(super) fn discover_skill_items(dirs: &[PathBuf]) -> Vec<SkillItem> {
-    let mut rows = Vec::new();
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        let mut paths = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .collect::<Vec<_>>();
-        paths.sort();
-        for path in paths {
-            let (slug, skill_path, kind) =
-                if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
-                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                        continue;
-                    };
-                    (stem.to_string(), path.clone(), "file")
-                } else if path.is_dir() {
-                    let skill_md = path.join("SKILL.md");
-                    if !skill_md.is_file() {
-                        continue;
-                    }
-                    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                        continue;
-                    };
-                    (name.to_string(), skill_md, "directory")
-                } else {
-                    continue;
-                };
-            let Some(slug) = normalize_skill_slug(&slug) else {
-                continue;
-            };
-            if rows.iter().any(|row: &SkillItem| row.slug == slug) {
-                continue;
-            }
-            if let Some((item, _)) = load_skill_item(&slug, &skill_path, dir, kind) {
-                rows.push(item);
-            }
-        }
-    }
-    rows.sort_by(|a, b| a.slug.cmp(&b.slug));
-    rows
-}
-
 pub(super) fn transition_skill_lifecycle(
     dirs: &[PathBuf],
     slug: &str,
@@ -228,20 +183,6 @@ pub(super) fn append_skill_audit_log(
         serde_json::to_string_pretty(&rows).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     crate::store_write::write_store_file(&path, json.as_bytes())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
-}
-
-pub(super) fn managed_skill_dir(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> {
-    dirs.first()
-        .cloned()
-        .or_else(|| default_skills_dirs().into_iter().next())
-        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)
-}
-
-pub(super) fn skill_governance_store_path(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> {
-    Ok(managed_skill_dir(dirs)?.join(format!(
-        "{home}-skill-governance.json",
-        home = rightkit_agent_config::state_dir_name()
-    )))
 }
 
 pub(super) fn load_skill_governance_store(path: &FsPath) -> SkillGovernanceStore {

@@ -328,12 +328,6 @@ pub struct DaemonState {
             >,
         >,
     >,
-    /// Live executed-task evaluator. Production uses the daemon's real
-    /// conductor/sub-agent seams; tests may replace it with a deterministic
-    /// executor to exercise the authenticated HTTP contract without spending
-    /// provider credits.
-    #[cfg(feature = "benchmarks")]
-    pub(crate) executed_bakeoff_runtime: Arc<dyn crate::api_benchmarks::ExecutedBakeoffRuntime>,
     /// Broadcast one-shot: closed/sent when the client-presence reaper decides
     /// the daemon should shut down. `main_runtime_server::serve` races this
     /// against Ctrl-C/SIGTERM inside `axum::serve(...).with_graceful_shutdown`.

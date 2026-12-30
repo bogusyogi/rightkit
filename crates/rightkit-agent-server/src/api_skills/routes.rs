@@ -1,30 +1,5 @@
 use super::*;
 
-pub(crate) fn default_skills_dirs() -> Vec<PathBuf> {
-    let mut dirs = users_skills_dirs();
-    dirs.extend(bundled_skills_dir());
-    dirs
-}
-
-/// The skill folders that are the user's own; a skill the user makes or changes goes into the first.
-pub(super) fn users_skills_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(root) = rightkit_agent_config::state_root() {
-        dirs.push(root.join("skills"));
-    }
-    // The shared user folders other agents also read (mcp D32): the user's own, so they are
-    // scanned like the host's. A project's `.agents/skills` is never a root here (R13): see
-    // `rightkit_agent_skills::discover_project_skill_candidates`.
-    if crate::host_options::shared_user_skill_dirs() {
-        if let Some(home) = rightkit_agent_config::os_home_dir() {
-            dirs.push(rightkit_agent_skills::user_shared_skill_dir(&home));
-            // The user's own Claude Code skills folder, read the same way.
-            dirs.push(rightkit_agent_skills::user_claude_skill_dir(&home));
-        }
-    }
-    dirs
-}
-
 pub(crate) fn skills_routes() -> Router<DaemonState> {
     Router::new()
         .route("/skills", get(list_skills_handler))

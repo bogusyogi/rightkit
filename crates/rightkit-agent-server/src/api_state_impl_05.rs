@@ -958,7 +958,12 @@ impl DaemonState {
             .await;
         }
         if let Some(stored) = queued_messages {
-            crate::api_sessions::messages::restore_queued_steering(self, &live, &stored).await;
+            rightkit_agent_server_live::steering::restore_queued_steering(
+                self.storage.clone(),
+                &live,
+                &stored,
+            )
+            .await;
         }
         Some(live)
     }

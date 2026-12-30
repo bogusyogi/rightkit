@@ -20,11 +20,10 @@ use rightkit_agent_server_live::rewind::{
 };
 pub(crate) use rightkit_agent_server_session::reminders::strip_system_reminders;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use rightkit_agent_engine_protocol::{ProtocolEvent, TranscriptMessage};
 
-use crate::api::{lock_recover, now_iso, touch_session, DaemonState, LiveSession};
+use crate::api::{lock_recover, now_iso, touch_session, DaemonState};
 
 fn redo_stashes() -> &'static std::sync::Mutex<HashMap<String, RedoStash>> {
     static STASHES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, RedoStash>>> =

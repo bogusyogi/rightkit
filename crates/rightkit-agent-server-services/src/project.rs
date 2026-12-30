@@ -73,6 +73,45 @@ pub fn project_rules_for(
         .collect()
 }
 
+/// The activation store: `<state root>/workspace-skills.json`.
+pub fn workspace_skill_store_path() -> Option<PathBuf> {
+    rightkit_agent_config::state_root().map(|root| root.join("workspace-skills.json"))
+}
+
+/// Stage the activated project skills of `workspace_root` for a session and return the staging
+/// folder to scan like an installed one, or `None` (untrusted workspace, no store, or nothing
+/// activated). Staged copies hold exactly the activated content.
+pub fn stage_activated_project_skills(workspace_root: &FsPath, trusted: bool) -> Option<PathBuf> {
+    if !trusted {
+        return None;
+    }
+    let store_path = workspace_skill_store_path()?;
+    let key = rightkit_agent_config::workspace_trust_key(&workspace_root.to_string_lossy());
+    let store = rightkit_agent_skills::ActivationStore::load(&store_path);
+    let stage = store_path
+        .parent()?
+        .join("workspace-skills-active")
+        .join(rightkit_agent_skills::skill_digest(key.as_bytes()));
+    match rightkit_agent_skills::materialize_activated_project_skills(
+        workspace_root,
+        trusted,
+        &key,
+        &store,
+        &stage,
+    ) {
+        Ok(staged) => staged,
+        Err(error) => {
+            // Nothing is staged: a stale copy of a de-activated skill must not reach a session.
+            tracing::warn!(
+                stage = %stage.display(),
+                error = %error,
+                "could not stage the activated project skills"
+            );
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod project_rule_key_tests {
     use super::*;
@@ -149,44 +188,5 @@ mod project_rule_key_tests {
         let slots = project_rule_slots(&store, "/nonexistent/ws/");
         assert_eq!(slots[0], ("/nonexistent/ws".to_string(), 0));
         assert_eq!(slots[1], ("/nonexistent/ws/".to_string(), 0));
-    }
-}
-
-/// The activation store: `<state root>/workspace-skills.json`.
-pub fn workspace_skill_store_path() -> Option<PathBuf> {
-    rightkit_agent_config::state_root().map(|root| root.join("workspace-skills.json"))
-}
-
-/// Stage the activated project skills of `workspace_root` for a session and return the staging
-/// folder to scan like an installed one, or `None` (untrusted workspace, no store, or nothing
-/// activated). Staged copies hold exactly the activated content.
-pub fn stage_activated_project_skills(workspace_root: &FsPath, trusted: bool) -> Option<PathBuf> {
-    if !trusted {
-        return None;
-    }
-    let store_path = workspace_skill_store_path()?;
-    let key = rightkit_agent_config::workspace_trust_key(&workspace_root.to_string_lossy());
-    let store = rightkit_agent_skills::ActivationStore::load(&store_path);
-    let stage = store_path
-        .parent()?
-        .join("workspace-skills-active")
-        .join(rightkit_agent_skills::skill_digest(key.as_bytes()));
-    match rightkit_agent_skills::materialize_activated_project_skills(
-        workspace_root,
-        trusted,
-        &key,
-        &store,
-        &stage,
-    ) {
-        Ok(staged) => staged,
-        Err(error) => {
-            // Nothing is staged: a stale copy of a de-activated skill must not reach a session.
-            tracing::warn!(
-                stage = %stage.display(),
-                error = %error,
-                "could not stage the activated project skills"
-            );
-            None
-        }
     }
 }

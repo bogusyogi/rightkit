@@ -1,5 +1,6 @@
 use super::*;
 pub(crate) use crate::api_stores::strip_verbatim_prefix;
+pub(crate) use rightkit_agent_server_launch::defaults::parse_permission_decision;
 pub(super) use rightkit_agent_server_live::live_session::permission_mode_label;
 pub(crate) use rightkit_agent_server_live::live_session::{
     live_session_permission_mode, live_session_permission_mode_wire,
@@ -7,17 +8,6 @@ pub(crate) use rightkit_agent_server_live::live_session::{
 pub(crate) use rightkit_agent_server_services::project::{
     project_rule_key, project_rule_slots, project_rules_for,
 };
-
-pub(crate) fn parse_permission_decision(
-    s: &str,
-) -> Option<rightkit_agent_policy::PermissionDecision> {
-    match s.trim().to_lowercase().as_str() {
-        "allow" => Some(rightkit_agent_policy::PermissionDecision::Allow),
-        "ask" => Some(rightkit_agent_policy::PermissionDecision::Ask),
-        "deny" => Some(rightkit_agent_policy::PermissionDecision::Deny),
-        _ => None,
-    }
-}
 
 pub(super) fn permission_decision_label(
     decision: rightkit_agent_policy::PermissionDecision,
