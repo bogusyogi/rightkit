@@ -182,6 +182,11 @@ features = "control,in-app-shot,wv2-0_39"
 [workspace.rightkit-automation]
 features = "desktop-context"
 
+# The native server and its tests are off by default: the default host is the Cloudflare Worker.
+
+[workspace.rightkit-account-service]
+features = "server"
+
 # Two regression tests stand in for another computer and for installed programs; the stand-ins are off by default.
 
 [workspace.rightkit-chat-bridge-adapters]
