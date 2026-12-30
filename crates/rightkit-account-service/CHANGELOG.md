@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- `/session/app` and `/login/app`: a person signed in at the shop lets a desktop or phone app in. The code is for the app that began, for one use, for a minute.
+
 ## 0.5.1
 
 - A shop customer id that is not a UUID is refused: a counted one could be another person's in another store.

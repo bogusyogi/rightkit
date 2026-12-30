@@ -1513,6 +1513,81 @@ fn a_customer_id_that_another_store_could_also_give_is_refused() -> Outcome {
     Ok(())
 }
 
+/// What the page at the site sends for an app that began, and the code the browser carries back.
+fn let_in(harness: &Harness, app: &client::AppSignIn, cookie: &str) -> (u16, Value) {
+    let page = app.page().replace("%3A", ":").replace("%2F", "/");
+    let part = |name: &str| {
+        let from = page.split(&format!("{name}=")).nth(1).unwrap_or("");
+        from.split('&').next().unwrap_or("").to_owned()
+    };
+    let body = json!({"redirect_uri": part("redirect_uri"), "code_challenge": part("code_challenge"),
+        "state": part("state")});
+    harness.browser("/session/app", &body, Some(WEB), cookie)
+}
+
+#[test]
+fn an_app_signs_in_through_the_browser_to_the_same_account() -> Outcome {
+    let harness = Harness::new();
+    let person = "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b";
+    harness.world.shop.sign_in("tok1", person, "a@example.com");
+    let (_, web) = harness.session("sr_cust=tok1");
+    let begin = |seed: u8| client::AppSignIn::on_a_computer(&client::WARD, 50_123, &[seed; 64]);
+
+    let (status, body) = let_in(&harness, &begin(1), "sr_cust=tok1");
+    assert_eq!(status, 200, "{body}");
+    let returned = string(&body, "return_to")?;
+    let service = ToService(&harness);
+    // Another app that saw the address cannot use the code, and its try spends it.
+    let stolen: Value = serde_json::from_str(&begin(1).finish(&returned)?.body)?;
+    let mut other = stolen.clone();
+    set(&mut other, "code_verifier", json!("x".repeat(43)));
+    assert_eq!(harness.post("/login/app", &other).0, 401);
+    assert_eq!(harness.post("/login/app", &stolen).0, 401);
+
+    let (_, body) = let_in(&harness, &begin(1), "sr_cust=tok1");
+    let request = begin(1).finish(&string(&body, "return_to")?)?;
+    let (status, answer) = service.post(&request)?;
+    let signed = client::read_sign_in(status, &answer)?;
+    assert_eq!(signed.account_id, string(&web, "account_id")?);
+    assert_eq!(service.post(&request)?.0, 401, "a code works once");
+    Ok(())
+}
+
+#[test]
+fn a_code_for_an_app_goes_only_to_the_app_and_lives_a_minute() -> Outcome {
+    let harness = Harness::new();
+    let person = "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b";
+    harness.world.shop.sign_in("tok1", person, "a@example.com");
+    let challenge = "c".repeat(43);
+    let state = "s".repeat(43);
+    for redirect in [
+        "https://evil.example.com/signed-in",
+        "http://127.0.0.1:80/signed-in",
+        "http://127.0.0.1:50123/other",
+        "http://127.0.0.1:50123@evil.example.com/signed-in",
+        "http://localhost:50123/signed-in",
+        "https://prana.orthiclabs.com/signed-in/app",
+        "https://ward.orthiclabs.com/signed-in/app?x=1",
+    ] {
+        let body = json!({"redirect_uri": redirect, "code_challenge": challenge, "state": state});
+        let (status, _) = harness.browser("/session/app", &body, Some(WEB), "sr_cust=tok1");
+        assert_eq!(status, 400, "{redirect}");
+    }
+    let phone = || client::AppSignIn::on_a_phone(&client::WARD, &[3; 64]);
+    assert_eq!(let_in(&harness, &phone(), "").0, 401, "signed out");
+    let page = phone();
+    let (status, body) = let_in(&harness, &page, "sr_cust=tok1");
+    assert_eq!(status, 200, "{body}");
+    let request: Value = serde_json::from_str(&page.finish(&string(&body, "return_to")?)?.body)?;
+    // It is no session, and it is gone after a minute.
+    let code = request.get("code").cloned().unwrap_or(Value::Null);
+    let (status, _) = harness.post("/cf/provision", &json!({"level1_session": code}));
+    assert_eq!(status, 401);
+    harness.now.set(harness.now.get() + 61_000);
+    assert_eq!(harness.post("/login/app", &request).0, 401, "too late");
+    Ok(())
+}
+
 #[test]
 fn a_shop_session_is_refused_without_proof_and_an_outage_is_not_signed_out() -> Outcome {
     let harness = Harness::new();

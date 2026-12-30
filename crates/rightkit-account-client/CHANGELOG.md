@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `AppSignIn`: a desktop or phone app signs in through the person's own browser. `AppProfile` has `app_return` and `app_sign_in_domain`.
+
 ## 0.1.2
 
 - `PRANA` has one address, `prana.orthiclabs.com`, for accounts and the app.

@@ -59,6 +59,7 @@ fn no_text_is_shared_between_the_apps() {
             a.recovery_ticket_domain,
             a.recovery_session_domain,
             a.level1_session_domain,
+            a.app_sign_in_domain,
             a.proof_domain,
             a.sign_in_redirect_aad,
             a.cloudflare_redirect_aad,

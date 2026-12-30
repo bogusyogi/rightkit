@@ -25,6 +25,8 @@ pub struct AppProfile {
     /// The store of this app at the login, where the login keeps one for each app.
     pub login_store: Option<&'static str>,
     pub sign_in_address: &'static str,
+    /// Where a phone app takes the browser back after a sign-in there: an address only this app can claim.
+    pub app_return: &'static str,
 
     pub account_password_salt: &'static [u8],
     pub password_check_domain: &'static str,
@@ -33,6 +35,8 @@ pub struct AppProfile {
     pub recovery_ticket_domain: &'static str,
     pub recovery_session_domain: &'static str,
     pub level1_session_domain: &'static str,
+    /// The one-use code an app brings back from a sign-in in the browser.
+    pub app_sign_in_domain: &'static str,
     /// The master password's proof to the user's own Worker.
     pub proof_domain: &'static str,
 
@@ -72,12 +76,14 @@ pub const WARD: AppProfile = AppProfile {
     login_base: "https://ward.orthiclabs.com/api/account/v1",
     login_store: None,
     sign_in_address: "https://ward.orthiclabs.com/sign-in",
+    app_return: "https://ward.orthiclabs.com/signed-in/app",
     account_password_salt: b"ward.orthiclabs.com/l1-account-password/v1\0",
     password_check_domain: "ward-l1-password-check/v1",
     access_ticket_domain: "WARD-ACCESS-TICKET-V1",
     recovery_ticket_domain: "WARD-RECOVERY-TICKET-V1",
     recovery_session_domain: "WARD-RECOVERY-SESSION-V1",
     level1_session_domain: "WARD-LEVEL1-SESSION-V1",
+    app_sign_in_domain: "WARD-APP-SIGN-IN-V1",
     proof_domain: "WARD-WORKER-AUTH-V1",
     sign_in_redirect_aad: "ward/sign-in-redirect/1",
     cloudflare_redirect_aad: "ward/cloudflare-redirect/1",
@@ -110,12 +116,14 @@ pub const PRANA: AppProfile = AppProfile {
     login_base: "https://prana.orthiclabs.com/api/account/v1",
     login_store: None,
     sign_in_address: "https://prana.orthiclabs.com",
+    app_return: "https://prana.orthiclabs.com/signed-in/app",
     account_password_salt: b"prana.orthiclabs.com/l1-account-password/v1\0",
     password_check_domain: "prana-l1-password-check/v1",
     access_ticket_domain: "PRANA-ACCESS-TICKET-V1",
     recovery_ticket_domain: "PRANA-RECOVERY-TICKET-V1",
     recovery_session_domain: "PRANA-RECOVERY-SESSION-V1",
     level1_session_domain: "PRANA-LEVEL1-SESSION-V1",
+    app_sign_in_domain: "PRANA-APP-SIGN-IN-V1",
     proof_domain: "PRANA-WORKER-AUTH-V1",
     sign_in_redirect_aad: "prana/sign-in-redirect/1",
     cloudflare_redirect_aad: "prana/cloudflare-redirect/1",
