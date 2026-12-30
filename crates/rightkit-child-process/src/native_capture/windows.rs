@@ -167,6 +167,10 @@ pub(super) fn reader(prepared: Prepared) -> Reader {
     }
 }
 
+pub(super) fn wait(_pipe: &Reader, limit: std::time::Duration) {
+    std::thread::park_timeout(limit);
+}
+
 pub(super) fn read(pipe: &mut Reader, buffer: &mut [u8]) -> io::Result<usize> {
     if pipe.prepared.disconnected {
         return Ok(0);

@@ -90,7 +90,7 @@ pub use owned::{
 };
 #[cfg(feature = "tokio")]
 pub use owned_tokio::{AsyncStderr, AsyncStdin, AsyncStdout, OwnedTokioChild};
-pub use parent_tie::{tie_group_to_parent, tie_session_to_parent};
+pub use parent_tie::{tie_group_to_parent, tie_group_to_parent_after, tie_session_to_parent};
 pub use power::{PowerAssertion, PowerKind};
 pub use process_handle::ProcessHandle;
 pub use process_table::{process_table, ProcessEntry};

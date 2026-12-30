@@ -21,6 +21,8 @@ mod platform;
 pub(crate) mod platform;
 
 const CHUNK: usize = 8 * 1024;
+/// The longest a reader waits before it looks at the stop flag again. On Unix output ends the
+/// wait at once: a sleep of this length made every short command cost up to 20 ms.
 const IDLE_WAIT: Duration = Duration::from_millis(20);
 
 #[derive(Default)]
@@ -135,7 +137,7 @@ impl NativeOutputCapture {
                                 .push(&buffer[..count], max_bytes);
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            thread::park_timeout(IDLE_WAIT);
+                            platform::wait(&pipe, IDLE_WAIT);
                         }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                         Err(error) => {

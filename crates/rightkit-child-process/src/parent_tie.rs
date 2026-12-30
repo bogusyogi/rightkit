@@ -18,6 +18,21 @@ use std::io;
 /// macOS and Linux only. Every other platform returns [`io::ErrorKind::Unsupported`], never a
 /// silent no-op (Windows callers contain the child in a kill-on-close job instead).
 pub fn tie_group_to_parent(child_pid: u32) -> io::Result<()> {
+    tie_group(child_pid, None)
+}
+
+/// [`tie_group_to_parent`] for a child that is most likely done soon: on Linux the helper process is
+/// started only if the child still runs after `delay`. Until then nothing is tied but what the caller
+/// arranged itself: give the command a parent-death signal (`PR_SET_PDEATHSIG`), which covers the
+/// child from its start, though not what the child starts. A child that cannot be tied after `delay`
+/// is killed with its group. macOS ties at once, as it has no such signal.
+pub fn tie_group_to_parent_after(child_pid: u32, delay: std::time::Duration) -> io::Result<()> {
+    tie_group(child_pid, Some(delay))
+}
+
+fn tie_group(child_pid: u32, delay: Option<std::time::Duration>) -> io::Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = delay;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let pid = libc::pid_t::try_from(child_pid)
@@ -34,6 +49,10 @@ pub fn tie_group_to_parent(child_pid: u32) -> io::Result<()> {
                 io::ErrorKind::InvalidInput,
                 "the child does not lead its own process group; spawn it with lead_session or process_group(0)",
             ));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(delay) = delay {
+            return crate::process_unix::arm_parent_death_watch_after(child_pid, delay);
         }
         crate::process_unix::arm_parent_death_watch(child_pid)
     }

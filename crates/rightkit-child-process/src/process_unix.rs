@@ -268,8 +268,107 @@ pub(crate) fn arm_parent_death_watch(child: u32) -> io::Result<()> {
     // from ever seeing EOF.
     let inherited = open_descriptors();
     fork_watchdog(|ack_read, ack_write| {
-        run_watchdog(supervisor, child, ack_read, ack_write, &inherited)
+        run_watchdog(
+            supervisor,
+            child,
+            #[cfg(target_os = "linux")]
+            -1,
+            ack_read,
+            ack_write,
+            &inherited,
+        )
     })
+}
+
+/// A child that is tied once it has run for a while. The descriptor stands for the child itself, so
+/// a number given to another process in the meantime cannot be mistaken for it.
+#[cfg(target_os = "linux")]
+struct LaterTie {
+    child: libc::pid_t,
+    child_fd: std::os::fd::OwnedFd,
+    due: std::time::Instant,
+}
+
+/// Arms the watch of [`arm_parent_death_watch`] when `child` still runs after `delay`. Forking this
+/// process costs two copies of its page tables and a fault for every page written after it, more
+/// than a short command itself; most commands are done before the watch would start. A child that
+/// then cannot be tied is stopped with its group. `child` must be an unreaped child of this process
+/// that leads its own group. Kernels without `pidfd_open` are armed at once.
+#[cfg(target_os = "linux")]
+pub(crate) fn arm_parent_death_watch_after(
+    child: u32,
+    delay: std::time::Duration,
+) -> io::Result<()> {
+    use std::os::fd::FromRawFd;
+    use std::sync::{mpsc, OnceLock};
+    static LATER: OnceLock<Option<mpsc::Sender<LaterTie>>> = OnceLock::new();
+    let pid = child as libc::pid_t;
+    // SAFETY: getpgrp has no preconditions.
+    if pid <= 1 || pid == unsafe { libc::getpgrp() } {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    // SAFETY: pidfd_open takes no pointers; the child is unreaped, so the number is its own.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as RawFd;
+    if fd < 0 {
+        return arm_parent_death_watch(child);
+    }
+    let tie = LaterTie {
+        child: pid,
+        // SAFETY: a descriptor opened just above and owned by nobody else.
+        child_fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) },
+        due: std::time::Instant::now() + delay,
+    };
+    let sender = LATER.get_or_init(|| {
+        let (sender, ties) = mpsc::channel::<LaterTie>();
+        std::thread::Builder::new()
+            .name("tie-later".into())
+            .spawn(move || {
+                // Every caller waits equally long, so the ties fall due in the order they came.
+                while let Ok(tie) = ties.recv() {
+                    std::thread::sleep(
+                        tie.due.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    tie_if_running(&tie);
+                }
+            })
+            .ok()?;
+        Some(sender)
+    });
+    match sender.as_ref().map(|sender| sender.send(tie)) {
+        Some(Ok(())) => Ok(()),
+        _ => arm_parent_death_watch(child),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tie_if_running(tie: &LaterTie) {
+    use std::os::fd::AsRawFd;
+    let child_fd = tie.child_fd.as_raw_fd();
+    let running = || {
+        let mut entry = libc::pollfd {
+            fd: child_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd, as counted; a zero timeout never waits.
+        unsafe { libc::poll(&mut entry, 1, 0) == 0 }
+    };
+    if !running() {
+        return;
+    }
+    // SAFETY: getpid has no preconditions.
+    let supervisor = unsafe { libc::getpid() };
+    let mut inherited = open_descriptors();
+    inherited.retain(|fd| *fd != child_fd);
+    let armed = fork_watchdog(|ack_read, ack_write| {
+        run_watchdog(
+            supervisor, tie.child, child_fd, ack_read, ack_write, &inherited,
+        )
+    });
+    if armed.is_err() && running() {
+        // SAFETY: the child runs, so the number is still its own, and it leads this group.
+        unsafe { libc::kill(-tie.child, libc::SIGKILL) };
+    }
 }
 
 /// Forks a watchdog, re-parented away from this process, that runs `run(ack_read, ack_write)`,
@@ -543,12 +642,13 @@ fn run_watchdog(
     }
 }
 
-/// Linux watchdog body: the macOS one with pidfds in place of kqueue knotes. Never returns and
-/// never allocates. See [`arm_parent_death_watch`].
+/// Linux watchdog body: the macOS one with pidfds in place of kqueue knotes. `child_fd` is the
+/// child's pidfd, or -1 to open one here. Never returns and never allocates. See [`arm_parent_death_watch`].
 #[cfg(target_os = "linux")]
 fn run_watchdog(
     supervisor: libc::pid_t,
     child: libc::pid_t,
+    child_fd: RawFd,
     ack_read: libc::c_int,
     ack_write: libc::c_int,
     inherited: &[RawFd],
@@ -578,9 +678,13 @@ fn run_watchdog(
             }
         }
         let errno = || *libc::__errno_location();
-        // The child is still the supervisor's unreaped child here (the supervisor waits for
-        // the ack), so its number cannot have been recycled.
-        let child_fd = libc::syscall(libc::SYS_pidfd_open, child, 0) as libc::c_int;
+        // Without a descriptor from the supervisor, the child is still its unreaped child here (it
+        // waits for the ack), so its number cannot have been recycled.
+        let child_fd = if child_fd >= 0 {
+            child_fd
+        } else {
+            libc::syscall(libc::SYS_pidfd_open, child, 0) as libc::c_int
+        };
         let child_open_error = if child_fd < 0 { errno() } else { 0 };
         let parent_fd = libc::syscall(libc::SYS_pidfd_open, supervisor, 0) as libc::c_int;
         let parent_open_error = if parent_fd < 0 { errno() } else { 0 };

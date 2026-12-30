@@ -3,6 +3,7 @@ use std::{
     io::{self, Read},
     os::fd::{AsRawFd, OwnedFd},
     process::{ChildStderr, ChildStdout},
+    time::Duration,
 };
 
 pub(super) fn stdout(pipe: ChildStdout) -> File {
@@ -47,6 +48,20 @@ pub(super) fn reader(pipe: File) -> File {
 
 pub(super) fn shutdown(_pipe: &mut File) -> io::Result<()> {
     Ok(())
+}
+
+/// Waits until the pipe has bytes or its last writer is gone, at most `limit`.
+pub(super) fn wait(pipe: &File, limit: Duration) {
+    let mut entry = libc::pollfd {
+        fd: pipe.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd, as counted, over a descriptor this reader owns.
+    if unsafe { libc::poll(&mut entry, 1, limit.as_millis() as libc::c_int) } < 0 {
+        // Interrupted or refused: never spin.
+        std::thread::park_timeout(Duration::from_millis(1));
+    }
 }
 
 pub(super) fn read(pipe: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
