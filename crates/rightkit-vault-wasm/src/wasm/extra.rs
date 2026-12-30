@@ -139,7 +139,6 @@ impl PrfEnrollmentMachine {
     }
 
     /// `begin` for the open vault `core`, once, within a minute of its password unlock; else `password_required`.
-    #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(js_name = beginUnlocked)]
     pub fn begin_unlocked(
         &mut self,

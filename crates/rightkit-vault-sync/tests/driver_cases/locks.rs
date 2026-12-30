@@ -1,8 +1,6 @@
-//! The driver with the window locked and an extension open. A program of its own: each of these waits on sync.
+//! The driver with the window locked and an extension open.
 
-mod driver_support;
-
-use driver_support::*;
+use super::driver_support::*;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
