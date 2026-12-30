@@ -809,7 +809,7 @@ pub async fn execute_shell_unguarded(
         match args.get("workdir") {
             None | Some(Value::Null) => None,
             Some(Value::String(dir)) if !dir.trim().is_empty() => {
-                match crate::read_file::resolve_in_workspace(dir, &ctx.workspace_root) {
+                match crate::path_access::resolve_in_workspace(dir, &ctx.workspace_root) {
                     Ok(path) if path.is_dir() => Some(path),
                     Ok(_) => {
                         return ToolResult::error(format!(

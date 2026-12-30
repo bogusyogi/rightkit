@@ -1,6 +1,20 @@
 use super::*;
 
-pub struct ReadFileTool;
+pub struct ReadFileTool {
+    host: crate::FileToolHost,
+}
+
+impl ReadFileTool {
+    #[doc(hidden)]
+    pub const fn with_host(host: crate::FileToolHost) -> Self {
+        Self { host }
+    }
+}
+
+/// The value the tests of this crate use; the execution crate exports the real one.
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+pub(crate) const ReadFileTool: ReadFileTool = ReadFileTool::with_host(crate::FileToolHost::TEST);
 
 const PLAIN_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Use offset/limit to page through large files (default cap: 2000 lines). The path must resolve inside the workspace root.";
 const PLAIN_WINDOWS_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Each call returns at most 2000 lines or 128 KB; page a larger file with offset/limit, continuing from the offset the result names, or pass allow_large=true for up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. The path must resolve inside the workspace root.";
@@ -184,7 +198,7 @@ impl Tool for ReadFileTool {
         // `shell-output/<name>.txt`: the short name a shortened command output gives its copy.
         #[cfg(feature = "host")]
         let alias =
-            crate::shell::shell_output_alias(path_str, &ctx.workspace_root, &ctx.session_id);
+            (self.host.output_alias)(path_str, &ctx.workspace_root, &ctx.session_id);
         #[cfg(not(feature = "host"))]
         let alias: Option<std::path::PathBuf> = None;
         let recovery_candidate = alias
@@ -193,11 +207,11 @@ impl Tool for ReadFileTool {
         // Shell (and its recovery copies) exists only in host builds, not iOS.
         #[cfg(feature = "host")]
         if let Some(reason) =
-            crate::shell::shell_output_recovery_unavailable(recovery_candidate, &ctx.session_id)
+            (self.host.recovery_unavailable)(recovery_candidate, &ctx.session_id)
         {
             return ToolResult::error(format!(
                 "[shell output recovery unavailable: {}]",
-                reason.label()
+                reason
             ));
         }
         let is_recovery = recovery_candidate.is_absolute()
@@ -247,7 +261,13 @@ impl Tool for ReadFileTool {
         // fall through to the plain text read below.
         #[cfg(feature = "host")]
         if let Some(result) =
-            crate::rich_parser_worker::read_rich_file(&path, &args, &ctx.workspace_root).await
+            crate::rich_parser_worker::read_rich_file_with(
+                (self.host.launch_adapter)(),
+                &path,
+                &args,
+                &ctx.workspace_root,
+            )
+            .await
         {
             return result;
         }
