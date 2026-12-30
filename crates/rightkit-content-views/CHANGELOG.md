@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Fix, Windows: a popup whose page calls `window.close()` (a sign-in popup that has finished) now closes its window. The engine wrapper destroyed only the web view inside it, leaving an empty window open. macOS is not covered and keeps the window.
+
 ## 0.2.2
 
 - Additive: `ContentViews::popups_hidden(true)` builds popup windows hidden and unfocused, so a hidden test run does not put a sign-in popup in front of the person using the machine. Off by default.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-content-views"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Remote pages as child web views of a Tauri window: bounds, per-slot profiles, origin rule, popups, no app capability."
