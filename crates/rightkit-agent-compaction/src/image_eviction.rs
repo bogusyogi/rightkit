@@ -200,7 +200,8 @@ pub struct FinalImageProjection {
 impl PreparedImageHistory {
     /// The answer for a history without inline images: nothing to evict, so the request body is
     /// not measured. Its size only matters to a history that holds images.
-    pub(crate) fn without_images(policy: ImageBudgetPolicy) -> Self {
+    #[doc(hidden)]
+    pub fn without_images(policy: ImageBudgetPolicy) -> Self {
         Self {
             messages: None,
             evidence: ImageBudgetEvidence {

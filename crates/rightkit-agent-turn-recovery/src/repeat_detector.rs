@@ -155,7 +155,7 @@ mod tests {
         for session in ["repeat-retired", "repeat-kept"] {
             RepeatDetector::observe(7, session, "read_file", &args);
         }
-        crate::engine::retire_session_compaction_state("repeat-retired");
+        RepeatDetector::forget_session("repeat-retired");
         let retired = RepeatDetector::observe(7, "repeat-retired", "read_file", &args);
         assert!(!retired.repeated);
         let kept = RepeatDetector::observe(7, "repeat-kept", "read_file", &args);

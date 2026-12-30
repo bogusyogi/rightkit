@@ -2107,7 +2107,7 @@ pub(super) struct FooterContent<'a> {
     pub(super) cwd: &'a str,
     pub(super) branch: Option<&'a str>,
     pub(super) model: &'a str,
-    figures: &'a [String],
+    pub(super) figures: &'a [String],
     pub(super) mode: rightkit_agent_policy::PermissionMode,
     pub(super) readiness: Option<&'a HostReadiness>,
     pub(super) crumb: Option<&'a str>,

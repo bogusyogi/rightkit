@@ -6,6 +6,9 @@ use std::sync::OnceLock;
 
 use rightkit_terminal_ui::nav::ModelChoice;
 
+/// A `git` command that changes the repository: folder, arguments, standard input.
+pub type GitWrite = fn(&Path, &[&str], Option<&[u8]>) -> Result<(), String>;
+
 /// The server's side of the terminal UI. [`crate::tui_host::drive`] takes it and keeps it for the
 /// rest of the process.
 pub struct ServerHost {
@@ -30,7 +33,7 @@ pub struct ServerHost {
     /// [`ServerHost::git_read`] as text, without the line feed at its end.
     pub git_read_text: fn(&Path, &[&str]) -> Result<String, String>,
     /// Runs a `git` command that changes the repository, with its standard input.
-    pub git_write: fn(&Path, &[&str], Option<&[u8]>) -> Result<(), String>,
+    pub git_write: GitWrite,
     /// The stored GitHub access token, when signed in.
     pub resolve_github_token: fn() -> Result<Option<String>, String>,
 }

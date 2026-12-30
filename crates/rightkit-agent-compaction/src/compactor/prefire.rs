@@ -143,7 +143,8 @@ impl EarlySummary {
 impl Compactor {
     /// `prefire_once`, background half: summarize what a compaction now would fold away and
     /// keep it until the next one.
-    pub(crate) async fn prepare_early(
+    #[doc(hidden)]
+    pub async fn prepare_early(
         &self,
         transcript: &Transcript,
         summarizer: Arc<dyn FallibleSummarizer>,
@@ -183,12 +184,14 @@ impl Compactor {
     }
 
     /// Whether any early summary is kept, usable or not.
-    pub(crate) fn keeps_early(&self) -> bool {
+    #[doc(hidden)]
+    pub fn keeps_early(&self) -> bool {
         self.early.lock().unwrap().is_some()
     }
 
     /// What the early summary cost, once.
-    pub(crate) fn take_early_usage(&self) -> Option<CompactionUsage> {
+    #[doc(hidden)]
+    pub fn take_early_usage(&self) -> Option<CompactionUsage> {
         self.early_usage.lock().unwrap().take()
     }
 

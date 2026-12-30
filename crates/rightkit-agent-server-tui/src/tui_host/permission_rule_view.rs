@@ -90,61 +90,76 @@ pub(super) async fn refresh_deny_rules(
 
 pub trait TurnHost: Send + Sync + 'static {
     /// Snapshot active shells and tasks owned by current execution host.
-    async fn running_work(
+    fn running_work(
         &self,
         _session_id: &str,
-    ) -> Vec<rightkit_terminal_ui::bots_panel::RunningProjection> {
-        Vec::new()
+    ) -> impl std::future::Future<Output = Vec<rightkit_terminal_ui::bots_panel::RunningProjection>>
+    {
+        async move { Vec::new() }
     }
 
     /// Live plugin UI slots (A201-1): the declared status, band and toast slots of enabled plugins.
-    async fn plugin_ui_slots(&self) -> Vec<crate::tui_plugin_slots::SlotSpec> {
-        Vec::new()
+    fn plugin_ui_slots(
+        &self,
+    ) -> impl std::future::Future<Output = Vec<crate::tui_plugin_slots::SlotSpec>> {
+        async move { Vec::new() }
     }
 
     /// The text one slot's command produced, or None.
-    async fn plugin_slot_output(&self, _slot_id: &str) -> Option<String> {
-        None
+    fn plugin_slot_output(
+        &self,
+        _slot_id: &str,
+    ) -> impl std::future::Future<Output = Option<String>> {
+        async move { None }
     }
 
-    async fn stop_running_work(
+    fn stop_running_work(
         &self,
         _session_id: &str,
         _kind: &str,
         _id: &str,
-    ) -> Result<String, String> {
-        Err("Running work control is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Running work control is unavailable for this host".into()) }
     }
 
-    async fn running_output(&self, _id: &str) -> Result<String, String> {
-        Err("Live shell output is unavailable for this host".into())
+    fn running_output(
+        &self,
+        _id: &str,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Live shell output is unavailable for this host".into()) }
     }
 
     /// A070: take the input lease of a live interactive PTY process.
-    async fn pty_attach(
+    fn pty_attach(
         &self,
         _id: &str,
-    ) -> Result<rightkit_terminal_ui::pty_attach::PtyLease, String> {
-        Err("Interactive PTY attach is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<rightkit_terminal_ui::pty_attach::PtyLease, String>>
+    {
+        async move { Err("Interactive PTY attach is unavailable for this host".into()) }
     }
 
     /// A070: lease-fenced stdin write to an attached PTY process.
-    async fn pty_write(
+    fn pty_write(
         &self,
         _id: &str,
         _bytes: &[u8],
         _epoch: u64,
         _sequence: u64,
-    ) -> Result<(), String> {
-        Err("Interactive PTY input is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Interactive PTY input is unavailable for this host".into()) }
     }
 
-    async fn pty_resize(&self, _id: &str, _rows: u16, _cols: u16) -> Result<(), String> {
-        Err("Interactive PTY resize is unavailable for this host".into())
+    fn pty_resize(
+        &self,
+        _id: &str,
+        _rows: u16,
+        _cols: u16,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Interactive PTY resize is unavailable for this host".into()) }
     }
 
-    async fn pty_detach(&self, _id: &str) -> Result<(), String> {
-        Err("Interactive PTY detach is unavailable for this host".into())
+    fn pty_detach(&self, _id: &str) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Interactive PTY detach is unavailable for this host".into()) }
     }
 
     /// Start a new turn for `prompt` as its own task and return a handle to
@@ -162,118 +177,132 @@ pub trait TurnHost: Send + Sync + 'static {
     }
 
     /// P5/P6: mutate or export a selected session through canonical session APIs.
-    async fn session_action(
+    fn session_action(
         &self,
         _action: &str,
         _session_id: &str,
         _value: Option<&str>,
-    ) -> Result<String, String> {
-        Err("Session action is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Session action is unavailable for this host".into()) }
     }
 
-    async fn worktree_action(&self, _action: &str, _args: &[&str]) -> Result<String, String> {
-        Err("Worktree operations are unavailable for this host".into())
+    fn worktree_action(
+        &self,
+        _action: &str,
+        _args: &[&str],
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Worktree operations are unavailable for this host".into()) }
     }
 
     /// P6: retrieve session insight projection from Adapt.
-    async fn insights(&self) -> Result<String, String> {
-        Err("Session insights are unavailable for this host".into())
+    fn insights(&self) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Session insights are unavailable for this host".into()) }
     }
 
     /// Settle execution before the presentation handle is discarded. A failed
     /// acknowledgement must leave replacement work unstarted.
-    async fn cancel_turn(&self) -> Result<(), String>;
+    fn cancel_turn(&self) -> impl std::future::Future<Output = Result<(), String>>;
 
     /// Deliver `text` to the running turn now (Tab push). Hosts without a
     /// mid-turn delivery seam return `Err`, and the caller queues instead.
-    async fn steer_turn(&self, _text: &str) -> Result<(), String> {
-        Err("this host cannot steer a running turn".to_string())
+    fn steer_turn(&self, _text: &str) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("this host cannot steer a running turn".to_string()) }
     }
 
-    async fn resolve_approval(
+    fn resolve_approval(
         &self,
         _session_id: &str,
         _tool_call_id: &str,
         _decision: rightkit_agent_engine_protocol::ReviewDecision,
-    ) -> Result<(), String> {
-        Err("Approval controls are unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Approval controls are unavailable for this host".into()) }
     }
 
     /// Session and persistent permission rules visible to `session_id`
     /// (`GET /sessions/{id}/permission-rules` + `GET /permission-rules`).
     /// `Err` makes the approval card withhold "always allow": a deny that
     /// cannot be read is treated as present.
-    async fn permission_rules(&self, _session_id: &str) -> Result<Vec<PermissionRuleView>, String> {
-        Err("Permission rules are unavailable for this host".into())
+    fn permission_rules(
+        &self,
+        _session_id: &str,
+    ) -> impl std::future::Future<Output = Result<Vec<PermissionRuleView>, String>> {
+        async move { Err("Permission rules are unavailable for this host".into()) }
     }
 
     /// Install one allow rule for `session_id` (now, via the session-rule
     /// route) and for `workspace_root` (durably, via the project-scope
     /// persistent-rule route). Both routes validate the pattern first.
-    async fn install_permission_rule(
+    fn install_permission_rule(
         &self,
         _session_id: &str,
         _pattern: &str,
         _workspace_root: &str,
-    ) -> Result<(), String> {
-        Err("Permission rules are unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Permission rules are unavailable for this host".into()) }
     }
 
-    async fn answer_question(
+    fn answer_question(
         &self,
         _question_id: &str,
         _answers: serde_json::Value,
-    ) -> Result<(), String> {
-        Err("Question responses are unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Question responses are unavailable for this host".into()) }
     }
 
-    async fn resolve_credential_request(
+    fn resolve_credential_request(
         &self,
         _session_id: &str,
         _request_id: &str,
         _action: &str,
         _secret: Option<&str>,
-    ) -> Result<(), String> {
-        Err("Credential recovery is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Credential recovery is unavailable for this host".into()) }
     }
 
-    async fn resolve_mcp_elicitation(
+    fn resolve_mcp_elicitation(
         &self,
         _session_id: &str,
         _request_id: &str,
         _action: rightkit_agent_engine_protocol::ElicitationAction,
         _content: Option<serde_json::Value>,
-    ) -> Result<(), String> {
-        Err("MCP elicitation is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("MCP elicitation is unavailable for this host".into()) }
     }
 
-    async fn resolve_plan(&self, _plan_id: &str, _approved: bool) -> Result<(), String> {
-        Err("Plan responses are unavailable for this host".into())
+    fn resolve_plan(
+        &self,
+        _plan_id: &str,
+        _approved: bool,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Plan responses are unavailable for this host".into()) }
     }
 
     /// Answer the plan card; `clear_context` with `approved` is "approve and clear context".
     /// A host without the third choice refuses it rather than approving without clearing.
-    async fn resolve_plan_with_context(
+    fn resolve_plan_with_context(
         &self,
         plan_id: &str,
         approved: bool,
         clear_context: bool,
-    ) -> Result<(), String> {
-        if clear_context {
-            return Err("Clearing the context on approval is unavailable for this host".into());
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move {
+            if clear_context {
+                return Err("Clearing the context on approval is unavailable for this host".into());
+            }
+            self.resolve_plan(plan_id, approved).await
         }
-        self.resolve_plan(plan_id, approved).await
     }
 
     /// The TUI is quitting with cards still open (cli-and-tui R10): decline
     /// each approval, question and plan with the reason `detached`, so the
     /// turn reports `detached`, never "denied by user".
-    async fn decline_open_interactions_as_detached(
+    fn decline_open_interactions_as_detached(
         &self,
         _approval_ids: Vec<(String, String)>,
         _question_ids: Vec<String>,
         _plan_ids: Vec<String>,
-    ) {
+    ) -> impl std::future::Future<Output = ()> {
+        async move {}
     }
 
     /// Resolve typed input (with or without a leading `/`) to a command's
@@ -294,7 +323,7 @@ pub trait TurnHost: Send + Sync + 'static {
     /// if the host should exit after this call. Async because the host may
     /// delegate the command to the daemon slash surface (P1-1), which is an
     /// HTTP round trip.
-    async fn execute_command(&self, name: &str, rest: &str) -> bool;
+    fn execute_command(&self, name: &str, rest: &str) -> impl std::future::Future<Output = bool>;
 
     /// Give the host a handle to the TUI input reader's exclusive-pause
     /// handshake. When a host surface needs exclusive use of the tty (e.g.
@@ -328,8 +357,14 @@ pub trait TurnHost: Send + Sync + 'static {
     /// one agent — the state a host with no daemon connection actually has).
     /// Called whenever a picker is about to open, so running/done state always
     /// reflects what is true right now.
-    async fn refresh_nav(&self, nav: &mut NavView, turn_in_flight: bool) {
-        refresh_nav(nav, turn_in_flight, "-");
+    fn refresh_nav(
+        &self,
+        nav: &mut NavView,
+        turn_in_flight: bool,
+    ) -> impl std::future::Future<Output = ()> {
+        async move {
+            refresh_nav(nav, turn_in_flight, "-");
+        }
     }
 
     /// Scoped stop of a remote agent (an id this host does not own a local
@@ -341,23 +376,37 @@ pub trait TurnHost: Send + Sync + 'static {
     /// into "stop everything".
     /// #140: deliver a follow-up message to a running subagent (its own
     /// daemon session) over the live steer channel `followup_subagent` uses.
-    async fn message_remote_agent(&self, _agent: &AgentId, _text: &str) -> Result<(), String> {
-        Err("Cannot message a remote agent: no daemon feed is connected.".to_string())
+    fn message_remote_agent(
+        &self,
+        _agent: &AgentId,
+        _text: &str,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("Cannot message a remote agent: no daemon feed is connected.".to_string()) }
     }
 
-    async fn stop_remote_subtree(&self, _scope: &[AgentId]) -> Result<usize, String> {
-        Err(
-            "Cannot stop a remote agent: no daemon feed is connected. Nothing was stopped."
-                .to_string(),
-        )
+    fn stop_remote_subtree(
+        &self,
+        _scope: &[AgentId],
+    ) -> impl std::future::Future<Output = Result<usize, String>> {
+        async move {
+            Err(
+                "Cannot stop a remote agent: no daemon feed is connected. Nothing was stopped."
+                    .to_string(),
+            )
+        }
     }
 
     /// Re-point this host at another root session (P1-5 sideways movement).
     /// The default refuses: a single-session host has nothing to switch to.
-    async fn switch_session(&self, id: &SessionId) -> Result<(), String> {
-        Err(format!(
-            "Cannot switch to session {id}: no daemon feed is connected."
-        ))
+    fn switch_session(
+        &self,
+        id: &SessionId,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move {
+            Err(format!(
+                "Cannot switch to session {id}: no daemon feed is connected."
+            ))
+        }
     }
 
     /// Create a brand-new root session and return its id (S:I5's `/new`).
@@ -365,11 +414,13 @@ pub trait TurnHost: Send + Sync + 'static {
     /// feed, and refusing is honest -- `/new` then reports that nothing was
     /// started instead of clearing the view and calling it a new session.
     /// A daemon-backed host overrides this; see the lane report.
-    async fn new_session(&self) -> Result<SessionId, String> {
-        Err(
+    fn new_session(&self) -> impl std::future::Future<Output = Result<SessionId, String>> {
+        async move {
+            Err(
             "Cannot start a new session: no daemon feed is connected, so only this session exists."
                 .to_string(),
         )
+        }
     }
 
     /// `--plain` exactly as the CLI parsed it (S:I7). Defaults to "not
@@ -404,8 +455,11 @@ pub trait TurnHost: Send + Sync + 'static {
     /// records the last-seen event sequence for this agent as the starting
     /// cursor; the default (no feed) returns `None`, so the host says so
     /// honestly.
-    async fn fetch_agent_transcript(&self, _id: &AgentId) -> Option<String> {
-        None
+    fn fetch_agent_transcript(
+        &self,
+        _id: &AgentId,
+    ) -> impl std::future::Future<Output = Option<String>> {
+        async move { None }
     }
 
     /// Poll for NEW events of a viewed agent after the host's last-seen
@@ -414,22 +468,28 @@ pub trait TurnHost: Send + Sync + 'static {
     /// advances the cursor; `None` means nothing new. The default (no feed)
     /// never yields anything. Called on the maintenance tick while an agent
     /// view is open — polling never pauses or owns the viewed worker.
-    async fn poll_agent_transcript(&self, _id: &AgentId) -> Option<Vec<String>> {
-        None
+    fn poll_agent_transcript(
+        &self,
+        _id: &AgentId,
+    ) -> impl std::future::Future<Output = Option<Vec<String>>> {
+        async move { None }
     }
 
     /// Poll typed events for active session after host-owned cursor. This is
     /// deliberately separate from agent transcript projection: daemon event
     /// families retain their semantic shape through S:I3's reducer instead
     /// of being flattened into assistant text before the TUI sees them.
-    async fn poll_timeline_events(&self) -> Vec<DaemonEvent> {
-        Vec::new()
+    fn poll_timeline_events(&self) -> impl std::future::Future<Output = Vec<DaemonEvent>> {
+        async move { Vec::new() }
     }
 
     /// Sessions whose message text matches `query`, as `(session id, title, snippet)`, best first. The resume
     /// picker lists them beside its title matches. The default has no store to search.
-    async fn search_session_content(&self, _query: &str) -> Vec<(String, String, String)> {
-        Vec::new()
+    fn search_session_content(
+        &self,
+        _query: &str,
+    ) -> impl std::future::Future<Output = Vec<(String, String, String)>> {
+        async move { Vec::new() }
     }
 
     /// Whether a producer other than the in-flight turn can emit timeline
@@ -454,12 +514,12 @@ pub trait TurnHost: Send + Sync + 'static {
         None
     }
 
-    async fn fetch_older_history_page(
+    fn fetch_older_history_page(
         &self,
         _before_seq: i64,
         _limit: usize,
-    ) -> Result<Vec<HistoryPageEntry>, String> {
-        Err("no daemon feed is connected; older history cannot be paged".to_string())
+    ) -> impl std::future::Future<Output = Result<Vec<HistoryPageEntry>, String>> {
+        async move { Err("no daemon feed is connected; older history cannot be paged".to_string()) }
     }
 
     /// Truthful startup/context readiness (KRN defect #4). A host backed by
@@ -481,8 +541,10 @@ pub trait TurnHost: Send + Sync + 'static {
     /// the picker only displays. The default is an empty catalog: a host
     /// with no route authority opens the picker over nothing instead of
     /// fabricating entries.
-    async fn model_catalog(&self) -> Vec<rightkit_terminal_ui::nav::ModelChoice> {
-        Vec::new()
+    fn model_catalog(
+        &self,
+    ) -> impl std::future::Future<Output = Vec<rightkit_terminal_ui::nav::ModelChoice>> {
+        async move { Vec::new() }
     }
 
     /// The committed route: the model/effort the session's next admitted
@@ -505,19 +567,29 @@ pub trait TurnHost: Send + Sync + 'static {
     /// The picker emits ids from [`Self::model_catalog`] verbatim; unknown
     /// or unavailable ids must error here, never be clamped to another
     /// model. The default refuses: no route authority means no selection.
-    async fn select_model(&self, _model_id: &str) -> Result<(), String> {
-        Err("model selection is unavailable for this host".to_string())
+    fn select_model(
+        &self,
+        _model_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("model selection is unavailable for this host".to_string()) }
     }
 
     /// Apply an effort selection through the same route authority, exactly
     /// as `/effort` would. Same refusal semantics as [`Self::select_model`].
-    async fn select_effort(&self, _effort_id: &str) -> Result<(), String> {
-        Err("effort selection is unavailable for this host".to_string())
+    fn select_effort(
+        &self,
+        _effort_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("effort selection is unavailable for this host".to_string()) }
     }
 
     /// Commit one validated model/effort pair through one route update.
-    async fn select_route(&self, _model_id: &str, _effort_id: Option<&str>) -> Result<(), String> {
-        Err("route selection is unavailable for this host".into())
+    fn select_route(
+        &self,
+        _model_id: &str,
+        _effort_id: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("route selection is unavailable for this host".into()) }
     }
 
     /// The provider-grouped catalog for the provider-first `/model` picker
@@ -526,32 +598,34 @@ pub trait TurnHost: Send + Sync + 'static {
     /// every other known provider for `/providers`. Same build as
     /// [`Self::model_catalog`], grouped differently. Empty means the host
     /// has no route authority — the pickers notice instead of fabricating.
-    async fn provider_catalog(&self) -> Vec<rightkit_terminal_ui::nav::ProviderChoice> {
-        Vec::new()
+    fn provider_catalog(
+        &self,
+    ) -> impl std::future::Future<Output = Vec<rightkit_terminal_ui::nav::ProviderChoice>> {
+        async move { Vec::new() }
     }
 
     /// Persist one model's `/model` visibility for a provider (`/providers`
     /// Space toggle). `model` is the real catalog model id; `hidden` is the
     /// NEW state. Errors surface as transcript notices.
-    async fn set_model_visibility(
+    fn set_model_visibility(
         &self,
         _provider: &str,
         _model: &str,
         _hidden: bool,
-    ) -> Result<(), String> {
-        Ok(())
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Ok(()) }
     }
 
     /// Run one `/providers` level-2 action (sign in/out, add/replace/remove
     /// key, test connection, status) and return the message line to show.
     /// `secret` is the typed API key for add/replace only.
-    async fn provider_action(
+    fn provider_action(
         &self,
         _provider: &str,
         _action: rightkit_terminal_ui::nav::ProviderAction,
         _secret: Option<rightkit_terminal_ui::nav::SecretText>,
-    ) -> Result<String, String> {
-        Err("provider actions are unavailable for this host".to_string())
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("provider actions are unavailable for this host".to_string()) }
     }
 
     /// Canonical root & display label for each enrolled repository choice.
@@ -559,8 +633,11 @@ pub trait TurnHost: Send + Sync + 'static {
         Vec::new()
     }
 
-    async fn select_repository(&self, _root: &str) -> Result<(), String> {
-        Err("repository selection is unavailable for this host".into())
+    fn select_repository(
+        &self,
+        _root: &str,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("repository selection is unavailable for this host".into()) }
     }
 
     /// The active tool/admission scope, which may differ from the launch cwd.
@@ -580,8 +657,11 @@ pub trait TurnHost: Send + Sync + 'static {
     /// the drive loop cannot stall input on discovery. The default yields
     /// no matches: a host with no selected repository has no canonical
     /// scope to search and must not fabricate a listing.
-    async fn file_search(&self, _query: &str) -> Vec<rightkit_terminal_ui::composer::FileMatch> {
-        Vec::new()
+    fn file_search(
+        &self,
+        _query: &str,
+    ) -> impl std::future::Future<Output = Vec<rightkit_terminal_ui::composer::FileMatch>> {
+        async move { Vec::new() }
     }
 
     /// One-shot: a command surface (`/model`, `/effort`) asked the host to
@@ -601,22 +681,29 @@ pub trait TurnHost: Send + Sync + 'static {
 
     /// D3 rewind: this session's prior user prompts, oldest first. Default
     /// refuses: a host without a session ledger has nothing to rewind.
-    async fn rewind_points(&self) -> Result<Vec<crate::api_sessions::rewind::RewindPoint>, String> {
-        Err("Rewind is not available from this host.".to_string())
+    fn rewind_points(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<crate::api_sessions::rewind::RewindPoint>, String>>
+    {
+        async move { Err("Rewind is not available from this host.".to_string()) }
     }
 
     /// D3 rewind: restore conversation and/or files to just before `point`.
     /// `/redo`: re-apply the most recent `/undo`. A refusal is its message.
-    async fn redo_last_undo(&self) -> Result<crate::api_sessions::rewind::RewindReport, String> {
-        Err("Redo is not available from this host.".to_string())
+    fn redo_last_undo(
+        &self,
+    ) -> impl std::future::Future<Output = Result<crate::api_sessions::rewind::RewindReport, String>>
+    {
+        async move { Err("Redo is not available from this host.".to_string()) }
     }
 
-    async fn rewind_to(
+    fn rewind_to(
         &self,
         _point: &crate::api_sessions::rewind::RewindPoint,
         _mode: crate::api_sessions::rewind::RewindMode,
-    ) -> Result<crate::api_sessions::rewind::RewindReport, String> {
-        Err("Rewind is not available from this host.".to_string())
+    ) -> impl std::future::Future<Output = Result<crate::api_sessions::rewind::RewindReport, String>>
+    {
+        async move { Err("Rewind is not available from this host.".to_string()) }
     }
 
     /// The home screen closed (a choice was made or Esc): hosts release
@@ -624,8 +711,10 @@ pub trait TurnHost: Send + Sync + 'static {
     fn home_closed(&self) {}
 
     /// D14/D15: every known project with its chats, across ALL projects.
-    async fn project_catalog(&self) -> Vec<crate::tui_projects::ProjectEntry> {
-        Vec::new()
+    fn project_catalog(
+        &self,
+    ) -> impl std::future::Future<Output = Vec<crate::tui_projects::ProjectEntry>> {
+        async move { Vec::new() }
     }
 
     /// The session id the host's next turn targets, when it owns one.
@@ -640,34 +729,53 @@ pub trait TurnHost: Send + Sync + 'static {
 
     /// D5: persist one `[tui]` setting (`theme`, `notify`, `vim`,
     /// `statusline`) and return a confirmation line.
-    async fn set_tui_setting(&self, _key: &str, _value: &str) -> Result<String, String> {
-        Err("settings are unavailable for this host".into())
+    fn set_tui_setting(
+        &self,
+        _key: &str,
+        _value: &str,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("settings are unavailable for this host".into()) }
     }
 
     /// Every model of every provider that is ready: provider, model, on. What `model list --all`
     /// prints.
-    async fn model_rows(&self) -> Vec<(String, String, bool)> {
-        Vec::new()
+    fn model_rows(&self) -> impl std::future::Future<Output = Vec<(String, String, bool)>> {
+        async move { Vec::new() }
     }
 
     /// Keep a model as the default, and use it now.
-    async fn keep_default_model(&self, _provider: &str, _model: &str) -> Result<String, String> {
-        Err("settings are unavailable for this host".into())
+    fn keep_default_model(
+        &self,
+        _provider: &str,
+        _model: &str,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("settings are unavailable for this host".into()) }
     }
 
     /// The rows of `/config` above the look of the terminal: text and what Enter does.
-    async fn settings_rows(&self) -> Vec<(String, crate::tui_projects::PickAction)> {
-        Vec::new()
+    fn settings_rows(
+        &self,
+    ) -> impl std::future::Future<Output = Vec<(String, crate::tui_projects::PickAction)>> {
+        async move { Vec::new() }
     }
 
     /// Write one key of the settings file (or take it out) and apply it to this chat.
-    async fn apply_setting(&self, _key: &str, _value: Option<&str>) -> Result<String, String> {
-        Err("settings are unavailable for this host".into())
+    fn apply_setting(
+        &self,
+        _key: &str,
+        _value: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("settings are unavailable for this host".into()) }
     }
 
     /// Turn one model off or on again, as `model disable` / `enable` do.
-    async fn switch_model(&self, _provider: &str, _model: &str, _off: bool) -> Result<(), String> {
-        Err("settings are unavailable for this host".into())
+    fn switch_model(
+        &self,
+        _provider: &str,
+        _model: &str,
+        _off: bool,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("settings are unavailable for this host".into()) }
     }
 
     /// The end of the newest log file, or why there is none.
@@ -676,8 +784,12 @@ pub trait TurnHost: Send + Sync + 'static {
     }
 
     /// Write a server of one's own into the settings file, as `provider add` does.
-    async fn add_server(&self, _address: &str, _model: &str) -> Result<String, String> {
-        Err("settings are unavailable for this host".into())
+    fn add_server(
+        &self,
+        _address: &str,
+        _model: &str,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("settings are unavailable for this host".into()) }
     }
 
     /// D6: the footer chip for the active chat's goal, if one is open.
@@ -690,42 +802,58 @@ pub trait TurnHost: Send + Sync + 'static {
     /// `get|set|edit|pause|resume|clear`; `text` is required for set/edit.
     /// Returns the API's goal snapshot so the host can refresh its footer
     /// projection without creating a TUI-owned goal store.
-    async fn goal_op(&self, _op: &str, _text: Option<&str>) -> Result<serde_json::Value, String> {
-        Err("goals are unavailable for this host".into())
+    fn goal_op(
+        &self,
+        _op: &str,
+        _text: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<serde_json::Value, String>> {
+        async move { Err("goals are unavailable for this host".into()) }
     }
 
     /// D2: current policy for one canonical workspace root.
-    async fn workspace_trust(
+    fn workspace_trust(
         &self,
         _root: &str,
-    ) -> Result<rightkit_agent_policy::WorkspaceTrust, String> {
-        Err("workspace trust is unavailable for this host".into())
+    ) -> impl std::future::Future<Output = Result<rightkit_agent_policy::WorkspaceTrust, String>>
+    {
+        async move { Err("workspace trust is unavailable for this host".into()) }
     }
 
     /// D2: persist an explicit user trust decision for one workspace root.
-    async fn trust_workspace(&self, _root: &str) -> Result<(), String> {
-        Err("workspace trust is unavailable for this host".into())
+    fn trust_workspace(
+        &self,
+        _root: &str,
+    ) -> impl std::future::Future<Output = Result<(), String>> {
+        async move { Err("workspace trust is unavailable for this host".into()) }
     }
 
     /// P3: canonical workspace diff text for read-only inspection. With
     /// `turn_only`, limited to the files the last turn changed.
-    async fn workspace_diff(&self, _turn_only: bool) -> Result<String, String> {
-        Err("Workspace diff is unavailable for this host".into())
+    fn workspace_diff(
+        &self,
+        _turn_only: bool,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Workspace diff is unavailable for this host".into()) }
     }
 
     /// P15: bounded durable session event trace for native inspection.
     /// Every session row of this workspace (with `forkedFromSessionId`) for `/tree`.
-    async fn session_tree_rows(&self) -> Result<Vec<serde_json::Value>, String> {
-        Err("session tree is not available from this host".to_string())
+    fn session_tree_rows(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<serde_json::Value>, String>> {
+        async move { Err("session tree is not available from this host".to_string()) }
     }
 
-    async fn session_log(&self, _session_id: &str) -> Result<String, String> {
-        Err("Session event trace is unavailable for this host".into())
+    fn session_log(
+        &self,
+        _session_id: &str,
+    ) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Session event trace is unavailable for this host".into()) }
     }
 
     /// P15: redacted canonical hook readiness from `/hooks/status`.
-    async fn hooks_status(&self) -> Result<String, String> {
-        Err("Hook readiness is unavailable for this host".into())
+    fn hooks_status(&self) -> impl std::future::Future<Output = Result<String, String>> {
+        async move { Err("Hook readiness is unavailable for this host".into()) }
     }
 
     /// D18: reason displayed when context is unavailable and turns run

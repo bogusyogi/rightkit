@@ -441,7 +441,8 @@ pub const LINEAGE_TEXT_BYTES: u64 = 1024 * 1024;
 impl CompactionRolloutLineage {
     /// First ordinal of the next segment. Ordinals start at 1: the cutoff validator reserves zero
     /// for source metadata.
-    pub(crate) fn next_ordinal(&self) -> u64 {
+    #[doc(hidden)]
+    pub fn next_ordinal(&self) -> u64 {
         self.segments.last().map_or(1, |segment| {
             segment.end_ordinal().unwrap_or_else(|| {
                 segment
@@ -454,7 +455,8 @@ impl CompactionRolloutLineage {
     /// Drop the messages of the oldest segments until the rest hold at most `max_bytes`. A dropped
     /// segment keeps its place: `end` still says which ordinals it covered, so later segments and
     /// their ordinals are unchanged, and [`Self::materialize`] then starts after it.
-    pub(crate) fn shed_text(&mut self, max_bytes: u64) {
+    #[doc(hidden)]
+    pub fn shed_text(&mut self, max_bytes: u64) {
         let mut held = 0u64;
         for segment in self.segments.iter_mut().rev() {
             held = held.saturating_add(segment.byte_length);

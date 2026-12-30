@@ -56,7 +56,7 @@ pub use rightkit_agent_tools_fs_exec::{
 };
 #[cfg(feature = "host")]
 pub use rightkit_agent_tools_fs_exec::{
-    check_runner, managed_pty, process_launch, rich_parser_worker,
+    check_runner, edited_format, managed_pty, process_launch, rich_parser_worker,
 };
 pub use rightkit_agent_tools_runtime_ext::{
     advisor_tool, artifact_crud, ask_user, attach_verdict, brief_tool, computer_use, config_tool,

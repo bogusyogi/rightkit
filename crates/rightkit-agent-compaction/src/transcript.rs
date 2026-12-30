@@ -35,25 +35,29 @@ impl Transcript {
     }
 
     /// `estimate_transcript_tokens` of the whole transcript.
-    pub(crate) fn estimated_tokens(&self) -> u32 {
+    #[doc(hidden)]
+    pub fn estimated_tokens(&self) -> u32 {
         self.all_meters()
             .fold(0, |total, meter| total.saturating_add(meter.tokens))
     }
 
     /// The same estimate with inline image data blanked.
-    pub(crate) fn estimated_tokens_without_images(&self) -> u32 {
+    #[doc(hidden)]
+    pub fn estimated_tokens_without_images(&self) -> u32 {
         self.all_meters().fold(0, |total, meter| {
             total.saturating_add(meter.tokens_without_images)
         })
     }
 
-    pub(crate) fn inline_images(&self) -> u64 {
+    #[doc(hidden)]
+    pub fn inline_images(&self) -> u64 {
         self.all_meters().map(|meter| meter.inline_images).sum()
     }
 
     /// The length of `request` as a JSON array, when it is this transcript as it stands and holds
     /// no inline image (whose data the meters leave out): then the meters already have it.
-    pub(crate) fn json_array_len_of(&self, request: &[TranscriptMessage]) -> Option<u64> {
+    #[doc(hidden)]
+    pub fn json_array_len_of(&self, request: &[TranscriptMessage]) -> Option<u64> {
         if !std::ptr::eq(request, self.messages.as_slice()) || self.inline_images() != 0 {
             return None;
         }
@@ -67,7 +71,8 @@ impl Transcript {
 
     /// Measures of a request made from this transcript. A message the request carries as it
     /// stands here is not measured again; one that was rewritten or added is.
-    pub(crate) fn request_meters(&self, request: &[TranscriptMessage]) -> Vec<MessageMeter> {
+    #[doc(hidden)]
+    pub fn request_meters(&self, request: &[TranscriptMessage]) -> Vec<MessageMeter> {
         let mut next = 0;
         request
             .iter()
