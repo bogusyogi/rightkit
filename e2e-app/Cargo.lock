@@ -6476,7 +6476,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "libc",

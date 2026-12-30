@@ -11311,7 +11311,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-mobile-runtime"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "git2",
@@ -14336,7 +14336,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "libc 0.2.191",
