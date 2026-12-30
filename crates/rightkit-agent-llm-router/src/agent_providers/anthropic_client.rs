@@ -77,7 +77,7 @@ fn cache_control_marker(retention: CacheRetention) -> Option<Value> {
 /// `profile` before the request is issued. `route_fingerprint` should
 /// identify the exact Anthropic route/base URL in use.
 fn prepare_and_admit_message_body(
-    body: &Value,
+    bytes: Vec<u8>,
     route_fingerprint: impl Into<String>,
     model_id: impl Into<String>,
     serializer_generation: u64,
@@ -85,7 +85,6 @@ fn prepare_and_admit_message_body(
     modality: PreparedModalityV1,
     profile: CapacityProfileV1,
 ) -> Result<(PreparedProviderRequestV1, u64), CapacityError> {
-    let bytes = serde_json::to_vec(body).unwrap_or_default();
     let prepared = PreparedProviderRequestV1::new(
         bytes,
         "application/json",
@@ -96,15 +95,25 @@ fn prepare_and_admit_message_body(
         modality,
     );
     let gate = PreparedRequestGateV1::new(profile);
-    let measured = gate.admit(&prepared)?;
+    let measured = gate.admit_send(&prepared)?;
     Ok((prepared, measured))
 }
 
 const ANTHROPIC_MESSAGE_SERIALIZER_GENERATION_V1: u64 = 1;
 
+#[cfg(test)]
 fn prepare_actual_message_request(
     client: &AnthropicCompatClient,
     body: &Value,
+    continuation: bool,
+) -> Result<PreparedProviderRequestV1, ProviderError> {
+    prepare_owned_message_request(client, body.clone(), continuation)
+}
+
+/// Takes the body over: masking works on it in place, so the history is not copied for it.
+fn prepare_owned_message_request(
+    client: &AnthropicCompatClient,
+    mut body: Value,
     continuation: bool,
 ) -> Result<PreparedProviderRequestV1, ProviderError> {
     let profile = crate::agent_providers::model_metadata::send_capacity_profile(
@@ -112,9 +121,9 @@ fn prepare_actual_message_request(
         &client.base_url,
     )?;
     if client.request_authority.is_none() && (!continuation || client.direct_dispatch) {
-        let mut body = body.clone();
         crate::agent_providers::secret_mask::mask_request_secrets(&mut body);
-        let rendered_body = body.to_string();
+        let bytes = serde_json::to_vec(&body).unwrap_or_default();
+        let rendered_body = String::from_utf8_lossy(&bytes);
         let modality = if rendered_body.contains("image_url")
             || rendered_body.contains("\"type\":\"image\"")
         {
@@ -122,8 +131,9 @@ fn prepare_actual_message_request(
         } else {
             PreparedModalityV1::TextOnly
         };
+        drop(rendered_body);
         let (mut prepared, measured) = prepare_and_admit_message_body(
-            &body,
+            bytes,
             client.base_url.clone(),
             client.model_id.clone(),
             ANTHROPIC_MESSAGE_SERIALIZER_GENERATION_V1,
@@ -135,7 +145,7 @@ fn prepare_actual_message_request(
         return Ok(prepared);
     }
     crate::agent_providers::client::prepare_authorized_request(
-        body.clone(),
+        body,
         profile,
         ANTHROPIC_MESSAGE_SERIALIZER_GENERATION_V1,
         None,
@@ -199,7 +209,7 @@ pub struct AnthropicCompatClient {
     /// When `true` and the retention is `Long`, the stable breakpoints (tools, system) take the
     /// long lifetime and the moving message breakpoints keep the short one. Off by default.
     split_lifetimes: bool,
-    deferred_tools: Vec<Value>,
+    deferred_tools: std::sync::Arc<Vec<Value>>,
     retry_notifier: rightkit_agent_engine_protocol::RetryNotifier,
     /// Opt-in thinking-block binding (`None`: nothing is sent, nothing is dropped).
     thinking_binding: Option<ThinkingBlockBinding>,
@@ -229,7 +239,7 @@ impl AnthropicCompatClient {
             thinking: Default::default(),
             cache_retention: CacheRetention::default(),
             split_lifetimes: false,
-            deferred_tools: Vec::new(),
+            deferred_tools: Default::default(),
             retry_notifier: Default::default(),
             thinking_binding: None,
         }
@@ -259,7 +269,7 @@ impl AnthropicCompatClient {
             thinking: Default::default(),
             cache_retention: CacheRetention::default(),
             split_lifetimes: false,
-            deferred_tools: Vec::new(),
+            deferred_tools: Default::default(),
             retry_notifier: Default::default(),
             thinking_binding: None,
         }
@@ -312,8 +322,11 @@ impl AnthropicCompatClient {
     /// Tool definitions (OpenAI function shape) that are listed with `defer_loading` and announced
     /// to the model by `tool_addition` blocks after a `tool_search` call, instead of being sent in
     /// full. Ignored on models without inline tool additions. Empty by default.
-    pub fn with_deferred_tools(mut self, definitions: Vec<Value>) -> Self {
-        self.deferred_tools = definitions;
+    pub fn with_deferred_tools(
+        mut self,
+        definitions: impl Into<std::sync::Arc<Vec<Value>>>,
+    ) -> Self {
+        self.deferred_tools = definitions.into();
         self
     }
 
@@ -441,8 +454,22 @@ impl AnthropicCompatClient {
         } else {
             std::collections::HashSet::new()
         };
+        // With the switch on, an unloaded tool is not in the request at all: its definition goes in
+        // the message that loads it.
+        let definitions: std::collections::HashMap<String, Value> = if inline && define_on_load() {
+            self.deferred_tools
+                .iter()
+                .filter_map(|def| {
+                    let tool = anthropic_tool(def.clone())?;
+                    let name = tool.get("name").and_then(Value::as_str)?.to_string();
+                    Some((name, tool))
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         let messages = if inline {
-            insert_tool_additions(messages, &deferred_names)
+            insert_tool_additions(messages, &deferred_names, &definitions)
         } else {
             messages
         };
@@ -499,15 +526,25 @@ impl AnthropicCompatClient {
             max_output_tokens,
             tool_loop_lacks_thinking_block(&messages),
         );
+        let compacted = messages.iter().any(starts_with_summary);
         let mut body = json!({
             "model": self.model_id,
-            "messages": messages,
+            // Set below, after the last change to it: `json!` would copy the whole history here.
+            "messages": null,
             "max_tokens": thinking_plan.max_tokens,
-            "stream": true,
+            // A request for no output cannot be streamed.
+            "stream": max_output_tokens != Some(0),
         });
         if let Some(thinking) = thinking_plan.thinking {
             body["thinking"] = thinking;
             if let Some(binding) = self.thinking_binding {
+                // Thinking from before a summary is bound to the history the summary replaced: it
+                // would only be refused.
+                let binding = if compacted {
+                    ThinkingBlockBinding::DropBlock
+                } else {
+                    binding
+                };
                 if let Some(object) = body["thinking"].as_object_mut() {
                     if object.get("type").and_then(Value::as_str) != Some("disabled") {
                         object.insert(
@@ -545,7 +582,7 @@ impl AnthropicCompatClient {
         if let (Some(last), Some(marker)) = (tools.last_mut(), &marker) {
             last["cache_control"] = marker.clone();
         }
-        if inline {
+        if inline && !define_on_load() {
             // After the breakpoint: a deferred definition cannot carry `cache_control`.
             for def in self.deferred_tools.iter().filter(|def| {
                 def.pointer("/function/name")
@@ -608,7 +645,7 @@ impl AnthropicCompatClient {
             }
         }
         body["messages"] = Value::Array(messages);
-        body["tools"] = json!(tools);
+        body["tools"] = Value::Array(tools);
         body
     }
 
@@ -743,7 +780,7 @@ impl AnthropicCompatClient {
                         stream_retries += 1;
                         let delay = match &error {
                             ProviderError::RateLimited { retry_after_secs } => {
-                                std::time::Duration::from_secs((*retry_after_secs).clamp(1, 30))
+                                std::time::Duration::from_secs((*retry_after_secs).clamp(1, 120))
                             }
                             _ => std::time::Duration::from_secs(5 * (1u64 << (stream_retries - 1).min(4))),
                         };
@@ -831,7 +868,7 @@ impl AnthropicCompatClient {
             )));
         };
         let body = self.build_message_body(messages, tools, max_output_tokens);
-        let prepared = prepare_actual_message_request(self, &body, continuation)?;
+        let prepared = prepare_owned_message_request(self, body, continuation)?;
         let url = format!("{}/messages", self.base_url.trim_end_matches('/'));
         // CR-12: same transient-retry ladder the OpenAI-compatible client
         // uses to establish its stream — previously this was a single-shot
@@ -864,244 +901,267 @@ impl AnthropicCompatClient {
                     crate::agent_providers::transport::SEMANTIC_PROGRESS_SECS,
                 ));
         let logged_model = self.model_id.clone();
+        // What the provider has already counted for this request, until the reply's own total.
+        let counted = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let counting = counted.clone();
         let output = async_stream::try_stream! {
-            if let Some(rate_limit) = reported_rate_limit {
-                yield ProviderStreamEvent::RateLimit(rate_limit);
-            }
-            let mut stream = response.bytes_stream();
-            let mut previews = crate::agent_providers::partial_tool_args::ToolArgsPreviews::default();
-            // CR-13: the shared byte-oriented decoder preserves split UTF-8,
-            // accepts LF and CRLF, and bounds both incomplete lines and the
-            // aggregate frame before JSON decoding.
-            let mut decoder = AnthropicSseDecoder::new();
-            let mut total = 0usize;
-            let mut tools: Vec<(String, String, String, bool)> = Vec::new();
-            let mut tool_index: Option<u64> = None;
-            let mut emitted_tool_call_ids = std::collections::HashSet::new();
-            let mut finish_reason = None;
-            let mut prompt_tokens = 0;
-            let mut completion_tokens = 0;
-            let mut partial = CompletedTurn::default();
-            let mut thinking_tracker = ThinkingTracker::default();
-            let mut got_stop = false;
-            let progress_limit = progress_limit_cfg;
-            let mut last_progress = std::time::Instant::now();
-            loop {
-                let remaining = progress_limit.saturating_sub(last_progress.elapsed());
-                let next = match tokio::time::timeout(remaining, stream.next()).await {
-                    Ok(next) => next,
-                    Err(_elapsed) => { Err(crate::agent_providers::transport::semantic_progress_error(progress_limit))?; unreachable!() }
-                };
-                let Some(chunk) = next else { break };
-                let chunk = chunk.map_err(|error| ProviderError::Network(error.to_string()))?;
-                total = total.saturating_add(chunk.len());
-                if total > max_sse_bytes() {
-                    Err(ProviderError::Sse(sse_limit_message().into()))?;
-                }
-                let frames = decoder.push(&chunk).map_err(ProviderError::Sse)?;
-                for frame in frames {
-                    for line in frame.iter().map(String::as_str) {
-                        let value: Value = serde_json::from_str(line.trim())
-                            .map_err(|error| ProviderError::Sse(error.to_string()))?;
-                        thinking_tracker.observe(&value);
-                        // `ping` and `message_start` are liveness, not progress.
-                        if !matches!(value.get("type").and_then(Value::as_str), Some("ping" | "message_start")) {
-                            last_progress = std::time::Instant::now();
+                    if let Some(rate_limit) = reported_rate_limit {
+                        yield ProviderStreamEvent::RateLimit(rate_limit);
+                    }
+                    let mut stream = response.bytes_stream();
+                    let mut previews = crate::agent_providers::partial_tool_args::ToolArgsPreviews::default();
+                    // CR-13: the shared byte-oriented decoder preserves split UTF-8,
+                    // accepts LF and CRLF, and bounds both incomplete lines and the
+                    // aggregate frame before JSON decoding.
+                    let mut decoder = AnthropicSseDecoder::new();
+                    let mut total = 0usize;
+                    let mut tools: Vec<(String, String, String, bool)> = Vec::new();
+                    let mut tool_index: Option<u64> = None;
+                    let mut emitted_tool_call_ids = std::collections::HashSet::new();
+                    let mut finish_reason = None;
+                    let mut prompt_tokens = 0;
+                    let mut completion_tokens = 0;
+                    let mut partial = CompletedTurn::default();
+                    let mut thinking_tracker = ThinkingTracker::default();
+                    let mut got_stop = false;
+                    let progress_limit = progress_limit_cfg;
+                    let mut last_progress = std::time::Instant::now();
+                    loop {
+                        let remaining = progress_limit.saturating_sub(last_progress.elapsed());
+                        let next = match tokio::time::timeout(remaining, stream.next()).await {
+                            Ok(next) => next,
+                            Err(_elapsed) => { Err(crate::agent_providers::transport::semantic_progress_error(progress_limit))?; unreachable!() }
+                        };
+                        let Some(chunk) = next else { break };
+                        let chunk = chunk.map_err(|error| ProviderError::Network(error.to_string()))?;
+                        total = total.saturating_add(chunk.len());
+                        if total > max_sse_bytes() {
+                            Err(ProviderError::Sse(sse_limit_message().into()))?;
                         }
-                        match value.get("type").and_then(Value::as_str).unwrap_or_default() {
-                            "content_block_start"
-                                if value.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use") =>
-                            {
-                                let block = &value["content_block"];
-                                tool_index = value.get("index").and_then(Value::as_u64);
-                                tools.push((
-                                    block.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
-                                    block.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
-                                    String::new(),
-                                    false,
-                                ));
-                            }
-                            "content_block_delta" => match value.pointer("/delta/type").and_then(Value::as_str) {
-                                Some("text_delta") => {
-                                    if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
-                                        partial.text.push_str(text);
-                                        yield ProviderStreamEvent::Text(text.to_string());
-                                    }
+                        let frames = decoder.push(&chunk).map_err(ProviderError::Sse)?;
+                        for frame in frames {
+                            for line in frame.iter().map(String::as_str) {
+                                let value: Value = serde_json::from_str(line.trim())
+                                    .map_err(|error| ProviderError::Sse(error.to_string()))?;
+                                thinking_tracker.observe(&value);
+                                // `ping` and `message_start` are liveness, not progress.
+                                if !matches!(value.get("type").and_then(Value::as_str), Some("ping" | "message_start")) {
+                                    last_progress = std::time::Instant::now();
                                 }
-                                Some("thinking_delta") => {
-                                    // S:M2/S:M3 amendment item B: surface native
-                                    // thinking content into the same reasoning
-                                    // channel the OpenAI-compatible path uses.
-                                    if let Some(fragment) = value.pointer("/delta/thinking").and_then(Value::as_str).filter(|t| !t.is_empty()) {
-                                        push_reasoning(&mut partial.reasoning, fragment);
-                                        yield ProviderStreamEvent::Reasoning(fragment.to_string());
+                                match value.get("type").and_then(Value::as_str).unwrap_or_default() {
+                                    "content_block_start"
+                                        if value.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use") =>
+                                    {
+                                        let block = &value["content_block"];
+                                        tool_index = value.get("index").and_then(Value::as_u64);
+                                        tools.push((
+                                            block.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+                                            block.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
+                                            String::new(),
+                                            false,
+                                        ));
                                     }
-                                }
-                                Some("input_json_delta") => {
-                                    let slot = tools.len().to_string();
-                                    if let Some((id, name, arguments, _)) = tools.last_mut() {
-                                        let fragment = value.pointer("/delta/partial_json").and_then(Value::as_str).unwrap_or_default();
-                                        arguments.push_str(fragment);
-                                        if options.partial_tool_argument_events {
-                                            if let Some(preview) = previews.push(&slot, id, name, fragment) {
-                                                yield preview;
+                                    "content_block_delta" => match value.pointer("/delta/type").and_then(Value::as_str) {
+                                        Some("text_delta") => {
+                                            if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                                                partial.text.push_str(text);
+                                                yield ProviderStreamEvent::Text(text.to_string());
+                                            }
+                                        }
+                                        Some("thinking_delta") => {
+                                            // S:M2/S:M3 amendment item B: surface native
+                                            // thinking content into the same reasoning
+                                            // channel the OpenAI-compatible path uses.
+                                            if let Some(fragment) = value.pointer("/delta/thinking").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+                                                push_reasoning(&mut partial.reasoning, fragment);
+                                                yield ProviderStreamEvent::Reasoning(fragment.to_string());
+                                            }
+                                        }
+                                        Some("input_json_delta") => {
+                                            let slot = tools.len().to_string();
+                                            if let Some((id, name, arguments, _)) = tools.last_mut() {
+                                                let fragment = value.pointer("/delta/partial_json").and_then(Value::as_str).unwrap_or_default();
+                                                arguments.push_str(fragment);
+                                                if options.partial_tool_argument_events {
+                                                    if let Some(preview) = previews.push(&slot, id, name, fragment) {
+                                                        yield preview;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    },
+                                    "content_block_stop" => {
+                                        // Tool calls are buffered until `message_stop` with a
+                                        // stop_reason; a stream cut after a block stop must
+                                        // not surface an executable call (issue #63). A host
+                                        // whose consumer runs nothing before `Finished` may
+                                        // ask for them here (`surface_cut_tool_calls`).
+                                        if options.surface_cut_tool_calls {
+                                            let index = value.get("index").and_then(Value::as_u64);
+                                            if let Some((id, name, arguments, emitted)) = tools.last_mut() {
+                                                // `tool_index` keeps a text block's stop from
+                                                // releasing the previous tool block twice: `emitted`.
+                                                let call = closed_tool_call(id, name, arguments, options.truncated_tool_call_recovery)
+                                                    .filter(|_| !*emitted && index == tool_index);
+                                                if let Some(call) = call {
+                                                    if !emitted_tool_call_ids.insert(call.id.clone()) {
+                                                        Err(ProviderError::Sse(format!(
+                                                            "provider emitted duplicate tool call id `{}`",
+                                                            call.id
+                                                        )))?;
+                                                    }
+                                                    *emitted = true;
+                                                    partial.tool_calls.push(call.clone());
+                                                    yield ProviderStreamEvent::ToolCall(call);
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                _ => {}
-                            },
-                            "content_block_stop" => {
-                                // Tool calls are buffered until `message_stop` with a
-                                // stop_reason; a stream cut after a block stop must
-                                // not surface an executable call (issue #63). A host
-                                // whose consumer runs nothing before `Finished` may
-                                // ask for them here (`surface_cut_tool_calls`).
-                                if options.surface_cut_tool_calls {
-                                    let index = value.get("index").and_then(Value::as_u64);
-                                    if let Some((id, name, arguments, emitted)) = tools.last_mut() {
-                                        // `tool_index` keeps a text block's stop from
-                                        // releasing the previous tool block twice: `emitted`.
-                                        let call = closed_tool_call(id, name, arguments, options.truncated_tool_call_recovery)
-                                            .filter(|_| !*emitted && index == tool_index);
-                                        if let Some(call) = call {
-                                            if !emitted_tool_call_ids.insert(call.id.clone()) {
-                                                Err(ProviderError::Sse(format!(
-                                                    "provider emitted duplicate tool call id `{}`",
-                                                    call.id
-                                                )))?;
-                                            }
-                                            *emitted = true;
-                                            partial.tool_calls.push(call.clone());
-                                            yield ProviderStreamEvent::ToolCall(call);
+                                    "message_delta" => {
+                                        finish_reason = value.pointer("/delta/stop_reason").and_then(Value::as_str).map(str::to_string);
+                                        partial.finish_reason = finish_reason.clone();
+                                        if let Some(usage) = value.get("usage") {
+                                            completion_tokens = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                            partial.completion_tokens = completion_tokens;
+                                            // Newer API revisions repeat the cumulative input/cache
+                                            // counters on message_delta; prefer them when non-zero.
+                                            let (delta_read, delta_creation) = cache_usage(usage);
+                                            if delta_read > 0 { partial.cache_read_tokens = delta_read; }
+                                            if delta_creation > 0 { partial.cache_creation_tokens = delta_creation; }
                                         }
                                     }
+                                    "message_stop" => {
+                                        got_stop = true;
+                                    }
+                                    "message_start" => {
+                                        log_message_start_transformations(&value, &logged_model);
+                                        if let Some(usage) = value.pointer("/message/usage") {
+                                            prompt_tokens = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                            let (cache_read, cache_creation) = cache_usage(usage);
+                                            partial.cache_read_tokens = cache_read;
+                                            partial.cache_creation_tokens = cache_creation;
+                                            partial.prompt_tokens = prompt_tokens;
+                                            *counting.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                                Some(ProviderStreamEvent::Usage {
+                                                    prompt_tokens,
+                                                    completion_tokens: usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32,
+                                                    cache_read_tokens: cache_read,
+                                                    cache_creation_tokens: cache_creation,
+                                                });
+                                        }
+                                    }
+                                    "error" => {
+                                        Err(stream_error_event(&value))?;
+                                    }
+                                    _ => {}
                                 }
                             }
-                            "message_delta" => {
-                                finish_reason = value.pointer("/delta/stop_reason").and_then(Value::as_str).map(str::to_string);
-                                partial.finish_reason = finish_reason.clone();
-                                if let Some(usage) = value.get("usage") {
-                                    completion_tokens = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                                    partial.completion_tokens = completion_tokens;
-                                    // Newer API revisions repeat the cumulative input/cache
-                                    // counters on message_delta; prefer them when non-zero.
-                                    let (delta_read, delta_creation) = cache_usage(usage);
-                                    if delta_read > 0 { partial.cache_read_tokens = delta_read; }
-                                    if delta_creation > 0 { partial.cache_creation_tokens = delta_creation; }
-                                }
-                            }
-                            "message_stop" => {
-                                got_stop = true;
-                            }
-                            "message_start" => {
-                                log_message_start_transformations(&value, &logged_model);
-                                if let Some(usage) = value.pointer("/message/usage") {
-                                    prompt_tokens = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                                    let (cache_read, cache_creation) = cache_usage(usage);
-                                    partial.cache_read_tokens = cache_read;
-                                    partial.cache_creation_tokens = cache_creation;
-                                    partial.prompt_tokens = prompt_tokens;
-                                }
-                            }
-                            "error" => {
-                                Err(stream_error_event(&value))?;
-                            }
-                            _ => {}
+                        }
+                        if last_progress.elapsed() >= progress_limit {
+                            Err(crate::agent_providers::transport::semantic_progress_error(progress_limit))?;
                         }
                     }
-                }
-                if last_progress.elapsed() >= progress_limit {
-                    Err(crate::agent_providers::transport::semantic_progress_error(progress_limit))?;
-                }
-            }
-            if decoder.has_incomplete_frame() {
-                Err(ProviderError::Sse("stream ended with an incomplete SSE frame".into()))?;
-            }
-            thinking_tracker.finish();
-            // Explicit completion needs both a stop_reason and `message_stop`.
-            if finish_reason.is_some() && !got_stop {
-                Err(ProviderError::Sse(STOP_REASON_WITHOUT_MESSAGE_STOP.into()))?;
-            }
-            if !got_stop || finish_reason.is_none() {
-                Err(ProviderError::Sse("stream ended before completion".into()))?;
-            }
-            let output_truncated = finish_reason
-                .as_deref()
-                .is_some_and(crate::agent_providers::client::is_incomplete_finish_reason);
-            for (id, name, arguments, emitted) in &tools {
-                let arguments = if options.truncated_tool_call_recovery && arguments.trim().is_empty() {
-                    "{}"
-                } else {
-                    arguments.as_str()
-                };
-                // A safety-stopped reply hands a forwarding consumer no call.
-                let refused = options.forward_malformed_tool_calls
-                    && finish_reason
+                    if decoder.has_incomplete_frame() {
+                        Err(ProviderError::Sse("stream ended with an incomplete SSE frame".into()))?;
+                    }
+                    thinking_tracker.finish();
+                    // Explicit completion needs both a stop_reason and `message_stop`.
+                    if finish_reason.is_some() && !got_stop {
+                        Err(ProviderError::Sse(STOP_REASON_WITHOUT_MESSAGE_STOP.into()))?;
+                    }
+                    if !got_stop || finish_reason.is_none() {
+                        Err(ProviderError::Sse("stream ended before completion".into()))?;
+                    }
+                    let output_truncated = finish_reason
                         .as_deref()
-                        .is_some_and(crate::agent_providers::client::is_safety_finish_reason);
-                if !emitted && !refused {
-                    if serde_json::from_str::<Value>(arguments).is_ok() && !id.is_empty() && !name.is_empty() {
-                        if !emitted_tool_call_ids.insert(id.clone()) {
-                            Err(ProviderError::Sse(format!(
-                                "provider emitted duplicate tool call id `{id}`"
-                            )))?;
-                        }
-                        let call = rightkit_agent_engine_protocol::ToolCall {
-                            id: id.clone(), name: name.clone(), arguments_json: arguments.to_string(),
+                        .is_some_and(crate::agent_providers::client::is_incomplete_finish_reason);
+                    for (id, name, arguments, emitted) in &tools {
+                        let arguments = if options.truncated_tool_call_recovery && arguments.trim().is_empty() {
+                            "{}"
+                        } else {
+                            arguments.as_str()
                         };
-                        partial.tool_calls.push(call.clone());
-                        yield ProviderStreamEvent::ToolCall(call);
-                    } else if output_truncated {
-                        // Cut off mid-arguments by the output limit: the call
-                        // is never executed or continued; the turn keeps its
-                        // partial text and ends with the limit reason.
-                        dropped_tool.store(true, std::sync::atomic::Ordering::SeqCst);
-                    } else if options.forward_malformed_tool_calls && !id.is_empty() && !name.is_empty() {
-                        // The reply finished: the consumer answers the bad arguments.
-                        if !emitted_tool_call_ids.insert(id.clone()) {
-                            Err(ProviderError::Sse(format!(
-                                "provider emitted duplicate tool call id `{id}`"
-                            )))?;
+                        // A safety-stopped reply hands a forwarding consumer no call.
+                        let refused = options.forward_malformed_tool_calls
+                            && finish_reason
+                                .as_deref()
+                                .is_some_and(crate::agent_providers::client::is_safety_finish_reason);
+                        if !emitted && !refused {
+                            if serde_json::from_str::<Value>(arguments).is_ok() && !id.is_empty() && !name.is_empty() {
+                                if !emitted_tool_call_ids.insert(id.clone()) {
+                                    Err(ProviderError::Sse(format!(
+                                        "provider emitted duplicate tool call id `{id}`"
+                                    )))?;
+                                }
+                                let call = rightkit_agent_engine_protocol::ToolCall {
+        extra_content: None,
+                                    id: id.clone(), name: name.clone(), arguments_json: arguments.to_string(),
+                                };
+                                partial.tool_calls.push(call.clone());
+                                yield ProviderStreamEvent::ToolCall(call);
+                            } else if output_truncated {
+                                // Cut off mid-arguments by the output limit: the call
+                                // is never executed or continued; the turn keeps its
+                                // partial text and ends with the limit reason.
+                                dropped_tool.store(true, std::sync::atomic::Ordering::SeqCst);
+                            } else if options.forward_malformed_tool_calls && !id.is_empty() && !name.is_empty() {
+                                // The reply finished: the consumer answers the bad arguments.
+                                if !emitted_tool_call_ids.insert(id.clone()) {
+                                    Err(ProviderError::Sse(format!(
+                                        "provider emitted duplicate tool call id `{id}`"
+                                    )))?;
+                                }
+                                let call = rightkit_agent_engine_protocol::ToolCall {
+        extra_content: None,
+                                    id: id.clone(),
+                                    name: name.clone(),
+                                    arguments_json: if arguments.trim().is_empty() { "{}".into() } else { arguments.to_string() },
+                                };
+                                partial.tool_calls.push(call.clone());
+                                yield ProviderStreamEvent::ToolCall(call);
+                            } else {
+                                Err(ProviderError::Sse("stream ended with an incomplete tool call".into()))?;
+                            }
                         }
-                        let call = rightkit_agent_engine_protocol::ToolCall {
-                            id: id.clone(),
-                            name: name.clone(),
-                            arguments_json: if arguments.trim().is_empty() { "{}".into() } else { arguments.to_string() },
-                        };
-                        partial.tool_calls.push(call.clone());
-                        yield ProviderStreamEvent::ToolCall(call);
-                    } else {
-                        Err(ProviderError::Sse("stream ended with an incomplete tool call".into()))?;
+                    }
+                    counting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+                    yield ProviderStreamEvent::Usage {
+                        prompt_tokens,
+                        completion_tokens,
+                        cache_read_tokens: partial.cache_read_tokens,
+                        cache_creation_tokens: partial.cache_creation_tokens,
+                    };
+                    // The window ran out mid-answer: with the host's `extended_overflow_markers` the text
+                    // is cut, so report an overflow (which reactive compaction handles), never a
+                    // finished turn.
+                    if options.extended_overflow_markers
+                        && finish_reason.as_deref() == Some("model_context_window_exceeded")
+                    {
+                        Err(ProviderError::Provider(
+                            "finish_reason: model_context_window_exceeded".into(),
+                        ))?;
+                    }
+                    // Preserve provider truncation on streaming seam. Engine owns
+                    // final completeness gate after adapter delivery.
+                    yield ProviderStreamEvent::Finished(finish_reason);
+                };
+        let mut observed = crate::agent_providers::client::observe_stream_breaker_outcome(
+            admission,
+            Box::pin(output),
+        );
+        // A reply that is cut is billed for what it had read: say so before the error.
+        Ok(Box::pin(async_stream::stream! {
+            while let Some(event) = observed.next().await {
+                if event.is_err() {
+                    let billed = counted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+                    if let Some(usage) = billed {
+                        yield Ok(usage);
                     }
                 }
+                yield event;
             }
-            yield ProviderStreamEvent::Usage {
-                prompt_tokens,
-                completion_tokens,
-                cache_read_tokens: partial.cache_read_tokens,
-                cache_creation_tokens: partial.cache_creation_tokens,
-            };
-            // The window ran out mid-answer: with the host's `extended_overflow_markers` the text
-            // is cut, so report an overflow (which reactive compaction handles), never a
-            // finished turn.
-            if options.extended_overflow_markers
-                && finish_reason.as_deref() == Some("model_context_window_exceeded")
-            {
-                Err(ProviderError::Provider(
-                    "finish_reason: model_context_window_exceeded".into(),
-                ))?;
-            }
-            // Preserve provider truncation on streaming seam. Engine owns
-            // final completeness gate after adapter delivery.
-            yield ProviderStreamEvent::Finished(finish_reason);
-        };
-        Ok(
-            crate::agent_providers::client::observe_stream_breaker_outcome(
-                admission,
-                Box::pin(output),
-            ),
-        )
+        }))
     }
 
     async fn complete_with_tools_inner(
@@ -1112,7 +1172,7 @@ impl AnthropicCompatClient {
         continuation: bool,
     ) -> Result<CompletedTurn, ProviderError> {
         let body = self.build_message_body(messages, tools, max_output_tokens);
-        let prepared = prepare_actual_message_request(self, &body, continuation)?;
+        let prepared = prepare_owned_message_request(self, body, continuation)?;
         let url = format!("{}/messages", self.base_url.trim_end_matches('/'));
         let response = crate::agent_providers::http::send(
             &self.http,
@@ -1169,29 +1229,59 @@ impl AnthropicCompatClient {
             }
             return Err(ProviderError::Http { status, body });
         }
+        if max_output_tokens == Some(0) {
+            return usage_of_no_output(&response.text().await.unwrap_or_default());
+        }
         parse_sse(response).await
     }
+}
+
+/// The reply to a request for no output, sent only to use the prompt cache: nothing but usage.
+fn usage_of_no_output(body: &str) -> Result<CompletedTurn, ProviderError> {
+    let reply: Value = serde_json::from_str(body)
+        .map_err(|error| ProviderError::Provider(format!("unreadable reply: {error}")))?;
+    let usage = reply.get("usage").cloned().unwrap_or(Value::Null);
+    let (cache_read_tokens, cache_creation_tokens) = cache_usage(&usage);
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
+    Ok(CompletedTurn {
+        prompt_tokens: count("input_tokens"),
+        completion_tokens: count("output_tokens"),
+        cache_read_tokens,
+        cache_creation_tokens,
+        ..Default::default()
+    })
 }
 
 /// Like [`anthropic_messages`] but keeps each system message as its own block
 /// so the request builder can put cache breakpoints on the stable leading
 /// block(s) while volatile overlays that follow them stay outside the cached span.
+/// One `{"role", "content"}` turn that takes `content` over: `json!` would copy it.
+fn wire_turn(role: &str, content: Value) -> Value {
+    let mut turn = serde_json::Map::new();
+    turn.insert("role".into(), Value::from(role));
+    turn.insert("content".into(), content);
+    Value::Object(turn)
+}
+
 fn anthropic_messages_split(messages: Vec<Value>) -> (Vec<String>, Vec<Value>) {
     let mut system = Vec::new();
     let mut out = Vec::new();
-    for message in messages {
+    for mut message in messages {
+        let content = message
+            .get_mut("content")
+            .map(Value::take)
+            .unwrap_or(Value::Null);
         let role = message
             .get("role")
             .and_then(Value::as_str)
             .unwrap_or("user");
-        let content = message.get("content").cloned().unwrap_or(Value::Null);
         if role == "system" {
             if content.is_array() && message.get("inline_tool_additions").is_some() {
                 // A mid-conversation system message of `tool_addition` blocks (see
                 // `insert_tool_additions`) is sent as a system turn in place; before any history
                 // there is nothing for it to follow.
                 if !out.is_empty() {
-                    out.push(json!({"role": "system", "content": content}));
+                    out.push(wire_turn("system", content));
                 }
                 continue;
             }
@@ -1218,12 +1308,13 @@ fn anthropic_messages_split(messages: Vec<Value>) -> (Vec<String>, Vec<Value>) {
             let mut block = json!({
                 "type": "tool_result",
                 "tool_use_id": message.get("tool_call_id").and_then(Value::as_str).unwrap_or_default(),
-                "content": content,
+                "content": null,
             });
+            block["content"] = content;
             if message.get("is_error").and_then(Value::as_bool) == Some(true) {
                 block["is_error"] = Value::Bool(true);
             }
-            let appended = out
+            let open = out
                 .last_mut()
                 .filter(|last| {
                     last.get("role").and_then(Value::as_str) == Some("user")
@@ -1236,11 +1327,10 @@ fn anthropic_messages_split(messages: Vec<Value>) -> (Vec<String>, Vec<Value>) {
                                 })
                             })
                 })
-                .and_then(|last| last.get_mut("content").and_then(Value::as_array_mut))
-                .map(|blocks| blocks.push(block.clone()))
-                .is_some();
-            if !appended {
-                out.push(json!({"role": "user", "content": [block]}));
+                .and_then(|last| last.get_mut("content").and_then(Value::as_array_mut));
+            match open {
+                Some(blocks) => blocks.push(block),
+                None => out.push(wire_turn("user", Value::Array(vec![block]))),
             }
             continue;
         }
@@ -1275,12 +1365,9 @@ fn anthropic_messages_split(messages: Vec<Value>) -> (Vec<String>, Vec<Value>) {
                     }
                 }
             }
-            out.push(json!({
-                "role": role,
-                "content": content,
-            }));
+            out.push(wire_turn(role, content));
         } else {
-            out.push(json!({"role": role, "content": anthropic_user_content(content)}));
+            out.push(wire_turn(role, anthropic_user_content(content)));
         }
     }
     (system, out)
@@ -1353,7 +1440,9 @@ fn anthropic_assistant_content(message: &Value, content: Value) -> Value {
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
     {
-        if let Some(native) = recall_signed_thinking(thinking) {
+        let first_call_id = message.pointer("/tool_calls/0/id").and_then(Value::as_str);
+        let anchor = reply_anchor(first_call_id, content.as_str().unwrap_or_default());
+        if let Some(native) = recall_signed_thinking(thinking, &anchor) {
             // Verbatim signed blocks captured from the original stream.
             blocks.extend(native);
         } else if let Some(signature) = message.get("signature").and_then(Value::as_str) {
@@ -1373,18 +1462,20 @@ fn anthropic_assistant_content(message: &Value, content: Value) -> Value {
     }
     if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
         for call in calls {
-            let function = call.get("function").cloned().unwrap_or(Value::Null);
+            let function = call.get("function").unwrap_or(&Value::Null);
             let input = function
                 .get("arguments")
                 .and_then(Value::as_str)
                 .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
                 .unwrap_or_else(|| json!({}));
-            blocks.push(json!({
+            let mut block = json!({
                 "type":"tool_use",
                 "id":call.get("id").and_then(Value::as_str).unwrap_or_default(),
                 "name":function.get("name").and_then(Value::as_str).unwrap_or_default(),
-                "input":input,
-            }));
+                "input":null,
+            });
+            block["input"] = input;
+            blocks.push(block);
         }
     }
     Value::Array(blocks)
@@ -1572,6 +1663,15 @@ fn mark_last_message_breakpoint(messages: &mut [Value], marker: &Value) {
 /// Beta header for inline tool additions (`tool_addition` blocks in a mid-conversation system message).
 const INLINE_TOOLS_BETA: &str = "inline-tools-2026-09-15";
 
+/// Whether a wire message is the summary that replaced older history (`wire.rs` writes it).
+fn starts_with_summary(message: &Value) -> bool {
+    let content = &message["content"];
+    content
+        .as_str()
+        .or_else(|| content[0]["text"].as_str())
+        .is_some_and(|text| text.starts_with("[Context compacted: "))
+}
+
 /// Beta header for `thinking.block_binding`.
 const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
@@ -1666,12 +1766,32 @@ fn valid_tool_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Trial switch, off unless `RIGHTKIT_LLM_DEFINE_TOOLS_ON_LOAD=1`: send only loaded tools and
+/// define each other one in its `tool_addition` block. Not yet checked against the live API.
+fn define_on_load() -> bool {
+    #[cfg(test)]
+    if DEFINE_ON_LOAD_IN_TEST.with(std::cell::Cell::get) {
+        return true;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("RIGHTKIT_LLM_DEFINE_TOOLS_ON_LOAD").is_some_and(|value| value == "1")
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static DEFINE_ON_LOAD_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Models that accept inline tool additions (not Claude Sonnet 5).
 fn model_supports_inline_tools(model: &str) -> bool {
     [
         "claude-haiku-5-5",
         "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
         "claude-opus-5-5",
+        "claude-opus-5-6",
         "claude-fable-5-2",
         "claude-fable-5-1",
     ]
@@ -1689,6 +1809,7 @@ fn model_supports_inline_tools(model: &str) -> bool {
 fn insert_tool_additions(
     messages: Vec<Value>,
     deferred: &std::collections::HashSet<String>,
+    definitions: &std::collections::HashMap<String, Value>,
 ) -> Vec<Value> {
     let search_ids: std::collections::HashSet<String> = messages
         .iter()
@@ -1712,7 +1833,15 @@ fn insert_tool_additions(
         }
         let blocks: Vec<Value> = pending
             .drain(..)
-            .map(|name| json!({"type": "tool_addition", "tool": {"type": "tool_reference", "name": name}}))
+            .map(|name| {
+                let tool = match definitions.get(&name) {
+                    Some(definition) => {
+                        json!({"type": "tool_definition", "definition": definition})
+                    }
+                    None => json!({"type": "tool_reference", "name": name}),
+                };
+                json!({"type": "tool_addition", "tool": tool})
+            })
             .collect();
         out.push(json!({"role": "system", "content": blocks, "inline_tool_additions": true}));
     };
@@ -1775,7 +1904,7 @@ fn anthropic_tool(tool: Value) -> Option<Value> {
 /// `oneOf`/`anyOf`/`allOf`. Some registered tools use a top-level `oneOf` to offer several call
 /// shapes; merge the branches into one object (union of properties, `required` only where every
 /// branch agrees) so the model still sees every parameter name and enum instead of an empty schema.
-fn normalized_input_schema(parameters: Option<&Value>) -> Value {
+pub fn normalized_input_schema(parameters: Option<&Value>) -> Value {
     let Some(Value::Object(map)) = parameters else {
         return json!({"type":"object","properties":{}});
     };
@@ -1932,6 +2061,7 @@ async fn parse_sse(
                 ));
             }
             Ok(ToolCall {
+                extra_content: None,
                 id,
                 name,
                 arguments_json,
@@ -2097,28 +2227,52 @@ fn tool_loop_lacks_thinking_block(messages: &[Value]) -> bool {
     !matches!(first, Some("thinking" | "redacted_thinking"))
 }
 
-/// Native thinking blocks (with their signatures) captured from a stream,
-/// keyed by the normalized reasoning text the engine journals. The normalized
-/// transcript only carries plain reasoning text, so replay restores the exact
-/// signed blocks by looking the text back up here; a block without its
+/// Native thinking blocks (with their signatures) captured from a stream. The
+/// normalized transcript only carries plain reasoning text, so replay restores the
+/// exact signed blocks by looking the reply up here; a block without its
 /// signature is rejected by the API, so unsigned thinking is never replayed.
-static SIGNED_THINKING: crate::agent_providers::reasoning_store::ReasoningStore =
-    crate::agent_providers::reasoning_store::ReasoningStore::new("signed-thinking.jsonl", 256);
+///
+/// The key is the thinking text and the reply it belongs to (its first tool call,
+/// or what it said when it called nothing): two replies may think the same words,
+/// and each signature holds for its own reply only. Blocks stored by a version
+/// that did not say which reply are kept under the text alone.
+pub(super) static SIGNED_THINKING: crate::agent_providers::reasoning_store::ReasoningStore =
+    crate::agent_providers::reasoning_store::ReasoningStore::one_per_key("signed-thinking");
 
-fn remember_signed_thinking(blocks: Vec<Value>) {
-    let key: String = blocks
+/// What tells a reply apart from another with the same thinking.
+pub(super) fn reply_anchor(first_call_id: Option<&str>, text: &str) -> String {
+    match first_call_id.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => format!("call:{id}"),
+        None => format!("text:{}", text.trim()),
+    }
+}
+
+pub(super) fn signed_thinking_key(reasoning: &str, anchor: Option<&str>) -> String {
+    match anchor {
+        Some(anchor) => format!("{}\u{1f}{anchor}", reasoning.trim()),
+        None => reasoning.trim().to_string(),
+    }
+}
+
+pub(super) fn remember_signed_thinking(blocks: Vec<Value>, anchor: Option<&str>) {
+    let text: String = blocks
         .iter()
         .filter_map(|block| block.get("thinking").and_then(Value::as_str))
         .collect();
-    let key = key.trim().to_string();
-    if key.is_empty() || !blocks.iter().any(|b| b.get("signature").is_some()) {
+    if text.trim().is_empty() || !blocks.iter().any(|b| b.get("signature").is_some()) {
         return;
     }
-    SIGNED_THINKING.remember(key, blocks);
+    SIGNED_THINKING.remember(signed_thinking_key(&text, anchor), blocks);
 }
 
-fn recall_signed_thinking(reasoning: &str) -> Option<Vec<Value>> {
-    SIGNED_THINKING.recall(reasoning.trim())
+fn recall_signed_thinking(reasoning: &str, anchor: &str) -> Option<Vec<Value>> {
+    let own = signed_thinking_key(reasoning, Some(anchor));
+    if SIGNED_THINKING.holds(&own) {
+        return SIGNED_THINKING.recall(&own);
+    }
+    // The reply is not known as such (its words or calls were changed since, or it was stored
+    // without saying which it is). Its thinking still tells which signature when only one has it.
+    SIGNED_THINKING.recall_only(&signed_thinking_key(reasoning, None))
 }
 
 /// How many times a transient error inside the stream (before any content) sends the request again.
@@ -2177,6 +2331,9 @@ fn stream_error_event(value: &Value) -> ProviderError {
 struct ThinkingTracker {
     current: Option<Value>,
     done: Vec<Value>,
+    /// The reply's first tool call and its words, which tell it apart on replay.
+    first_call_id: Option<String>,
+    text: String,
 }
 
 impl ThinkingTracker {
@@ -2202,10 +2359,28 @@ impl ThinkingTracker {
                         }
                     }
                     Some("redacted_thinking") => self.done.push(block.clone()),
+                    Some("tool_use") if self.first_call_id.is_none() => {
+                        self.first_call_id =
+                            block.get("id").and_then(Value::as_str).map(str::to_string);
+                    }
+                    Some("text") => self.text.push_str(
+                        block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    ),
                     _ => {}
                 }
             }
             "content_block_delta" => {
+                if value.pointer("/delta/type").and_then(Value::as_str) == Some("text_delta") {
+                    self.text.push_str(
+                        value
+                            .pointer("/delta/text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    );
+                }
                 let Some(current) = self.current.as_mut() else {
                     return;
                 };
@@ -2246,7 +2421,8 @@ impl ThinkingTracker {
 
     fn finish(&mut self) {
         self.flush();
-        remember_signed_thinking(std::mem::take(&mut self.done));
+        let anchor = reply_anchor(self.first_call_id.as_deref(), &self.text);
+        remember_signed_thinking(std::mem::take(&mut self.done), Some(&anchor));
     }
 }
 
@@ -2293,6 +2469,7 @@ fn closed_tool_call(
     };
     (!id.is_empty() && !name.is_empty() && serde_json::from_str::<Value>(arguments).is_ok()).then(
         || rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
             id: id.to_string(),
             name: name.to_string(),
             arguments_json: arguments.to_string(),

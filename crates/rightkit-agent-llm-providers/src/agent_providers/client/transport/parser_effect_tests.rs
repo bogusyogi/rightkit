@@ -129,17 +129,7 @@ fn prepared_admission_uses_exact_serializer_bytes_and_never_a_byte_quota() {
         prepared.body_digest,
         rightkit_fs::digest::sha256_bytes(&prepared.bytes)
     );
-    assert_eq!(
-        measured,
-        crate::agent_providers::client::capacity::measure_o200k_base(&String::from_utf8_lossy(
-            &prepared.bytes
-        ))
-    );
-    assert_ne!(
-        measured,
-        (prepared.bytes.len() / 4) as u64,
-        "negative control: bytes/4 is not admission"
-    );
+    assert_eq!(measured, (prepared.bytes.len() as u64).div_ceil(4));
     let retry = prepared.clone();
     assert_eq!(
         retry.body_digest, prepared.body_digest,

@@ -63,12 +63,63 @@ pub fn provider_client(base_url: &str, route: Route<'_>) -> AsyncClient {
     provider_client_with_ceiling(base_url, route, REQUEST_CEILING)
 }
 
+/// Clients in use, newest last. More than this many endpoints at once only costs a new client.
+const KEPT_CLIENTS: usize = 16;
+static CLIENTS: std::sync::Mutex<Vec<(String, AsyncClient)>> = std::sync::Mutex::new(Vec::new());
+
+/// Everything that decides how a client behaves. The runtime is part of it because a pooled
+/// connection is driven by the runtime that opened it.
+fn client_key(base_url: &str, route: &Route<'_>, ceiling: Duration) -> Option<String> {
+    let runtime = tokio::runtime::Handle::try_current().ok()?.id();
+    let route = match route {
+        Route::Ambient => {
+            let mut proxies: Vec<_> = std::env::vars_os()
+                .filter(|(name, _)| {
+                    name.to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with("_proxy")
+                })
+                .collect();
+            proxies.sort();
+            format!("{proxies:?}")
+        }
+        Route::NoProxy => "direct".to_owned(),
+        Route::Pinned(addresses) => format!("{addresses:?}"),
+    };
+    let host = base_url_host(base_url);
+    let options = super::host::host_options();
+    Some(format!(
+        "{runtime} {host:?} {route} {ceiling:?} {} {}",
+        options.uncapped_stream_lifetime,
+        super::host::user_agent_product()
+    ))
+}
+
 /// [`provider_client`] with a caller-chosen whole-request ceiling.
+///
+/// A client that was built before for the same endpoint is used again: building one reads and parses
+/// every certificate of the machine, and only a client that lives on can reuse its open connection.
 pub fn provider_client_with_ceiling(
     base_url: &str,
     route: Route<'_>,
     ceiling: Duration,
 ) -> AsyncClient {
+    let Some(key) = client_key(base_url, &route, ceiling) else {
+        return build_client(base_url, route, ceiling);
+    };
+    let mut clients = CLIENTS.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((_, client)) = clients.iter().find(|(known, _)| *known == key) {
+        return client.clone();
+    }
+    let client = build_client(base_url, route, ceiling);
+    if clients.len() >= KEPT_CLIENTS {
+        clients.remove(0);
+    }
+    clients.push((key, client.clone()));
+    client
+}
+
+fn build_client(base_url: &str, route: Route<'_>, ceiling: Duration) -> AsyncClient {
     let mut policy = AddressPolicy::public_web();
     let host = base_url_host(base_url);
     match &route {

@@ -36,6 +36,10 @@ pub struct ModelCapability {
     pub slug: String,
     pub prompt_per_m: f64,
     pub completion_per_m: f64,
+    /// USD per million prompt tokens read from the provider's cache, where it is known. A native
+    /// Claude id takes the vendor's multiple of the prompt price instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_per_m: Option<f64>,
     pub context_window_tokens: u64,
     /// Percentage of the model context at which automatic compaction becomes
     /// eligible. The engine also preserves `compaction_reserve_tokens`, so the
@@ -171,7 +175,7 @@ const EMBEDDED_METADATA_TOML: &str = include_str!("../../assets/model-metadata.t
 const EXTRA_METADATA_TOML: &str = include_str!("../../assets/model-metadata-extra.toml");
 
 /// Parse a `model-metadata.toml` document into a flat list of rows.
-fn parse(toml_str: &str) -> Result<Vec<ModelCapability>, ModelMetadataError> {
+pub(super) fn parse(toml_str: &str) -> Result<Vec<ModelCapability>, ModelMetadataError> {
     let parsed: ModelMetadataFile =
         toml::from_str(toml_str).map_err(|e| ModelMetadataError::Toml(e.to_string()))?;
     Ok(parsed.model)
@@ -430,9 +434,17 @@ pub fn capability_of(slug: &str) -> Option<&'static ModelCapability> {
     capability_from_rows(table(), slug)
 }
 
+/// The context size a model is taken to have when neither the catalog nor the configuration knows
+/// it, so a new model works on the day it appears. It is below what current coding models hold: a
+/// larger model only compacts earlier than it must, and a smaller one refuses a prompt that is too
+/// long, which the engine answers by compacting.
+pub const ASSUMED_CONTEXT_WINDOW: u64 = 128_000;
+
 /// The capacity profile for a send on `route_id`: the model's catalog row, or, when the host set
 /// `lenient_model_lookup` and the model has no row, the context window the host's
-/// [`crate::agent_providers::host::set_context_window_resolver`] returns (a tenth of it reserved).
+/// [`crate::agent_providers::host::set_context_window_resolver`] returns, or
+/// [`ASSUMED_CONTEXT_WINDOW`] (a tenth of it reserved).
+#[allow(clippy::result_large_err)]
 #[doc(hidden)]
 pub fn send_capacity_profile(
     model_id: &str,
@@ -450,24 +462,14 @@ pub fn send_capacity_profile(
             },
         ));
     }
-    let window = super::host::context_window_for(model_id);
-    match window {
-        Some(window) => Ok(crate::agent_providers::client::CapacityProfileV1::new(
-            window,
-            (window / 10).max(1),
-            model_id,
-            route_id,
-            None,
-        )),
-        None => Err(crate::agent_providers::ProviderError::Capacity(
-            crate::agent_providers::client::CapacityError::CapacityUnavailable {
-                route_id: route_id.to_string(),
-                reason: format!(
-                    "model `{model_id}` has no entry in the model metadata table and no context window is configured, so its context window is unknown; set `context-window` under `[model-limits.<route or model>]`"
-                ),
-            },
-        )),
-    }
+    let window = super::host::context_window_for(model_id).unwrap_or(ASSUMED_CONTEXT_WINDOW);
+    Ok(crate::agent_providers::client::CapacityProfileV1::new(
+        window,
+        (window / 10).max(1),
+        model_id,
+        route_id,
+        None,
+    ))
 }
 
 #[cfg(test)]

@@ -18,7 +18,9 @@ pub mod partial_tool_args;
 #[doc(hidden)]
 pub mod reasoning_store;
 pub mod replay;
+mod route_learning;
 pub mod secret_mask;
+mod seen_text;
 pub mod tool_emulation;
 pub mod transport;
 

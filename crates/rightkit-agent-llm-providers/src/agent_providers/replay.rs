@@ -1611,6 +1611,7 @@ mod tests {
                 .expect("scripted tool call is complete")
                 .into_iter()
                 .map(|call| ToolCall {
+                    extra_content: None,
                     id: call.id,
                     name: call.name,
                     arguments_json: call.arguments,
