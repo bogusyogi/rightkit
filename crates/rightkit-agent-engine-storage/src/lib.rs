@@ -11,7 +11,7 @@ mod cli_attestation;
 mod cli_profile;
 mod compaction_archives;
 mod driver_host;
-mod error;
+use rightkit_agent_engine_storage_workflow::error;
 mod events;
 mod goals;
 mod handoff;
@@ -28,8 +28,6 @@ mod tasks;
 mod tool_invocations;
 mod transcript_export;
 mod user_rules;
-#[cfg(feature = "workflow")]
-mod workflow;
 
 pub use adapt::{
     AdaptApplicationReceiptRow, AdaptGuidanceRow, AdaptGuidanceWrite, AdaptReceiptAppend,
@@ -103,7 +101,7 @@ pub use tool_invocations::{
 pub use transcript_export::TranscriptExportCursor;
 pub use user_rules::{UserRuleChange, UserRuleRow, UserRuleScope};
 #[cfg(feature = "workflow")]
-pub use workflow::{
+pub use rightkit_agent_engine_storage_workflow::{
     parse_payload_json, HmacAdmittedTriggerEnvelope, JournalAppend, JournalAppendOutcome,
     LeaseRelease, LeaseUpdate, OccurrenceAdmission, ProjectionUpdate, TriggerAdmissionOutcome,
     TriggerEventInsert, TriggerRunAdmission, WorkflowApprovalDecision, WorkflowApprovalRow,
