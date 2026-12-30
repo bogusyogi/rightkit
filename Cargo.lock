@@ -11646,7 +11646,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -15034,7 +15034,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.16"
+version = "0.4.17"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",

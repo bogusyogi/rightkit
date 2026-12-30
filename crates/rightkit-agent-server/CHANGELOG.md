@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- The terminal interface moved to the new crate `rightkit-agent-server-tui`; this crate re-exports it under the same paths. Needs `rightkit-agent-server-contract` 0.1.1, which now holds the rewind types.
+- The harness fixes of December 2026: model switching and configuration commands in a running session, a check of permission rules, release of ended sessions, and the provider's own reasoning blocks kept with each stored reply.
+
 ## 0.7.0
 
 - Breaking: needs `rightkit-agent-coding-tools` 0.4; browser sessions in server state are type-erased.
