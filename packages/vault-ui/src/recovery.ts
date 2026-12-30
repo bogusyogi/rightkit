@@ -30,7 +30,7 @@ export interface RecoveryStatus {
   registered_generation: number | null;
   /** Unix seconds. */
   registered_at: number | null;
-  /** Whether a sync server is set, and whether a sync token is stored: both are needed to set a code. */
+  /** Whether a sync server is set, which a recovery code needs, and whether a sync token is stored. */
   configured: boolean;
   token_present: boolean;
 }
@@ -127,8 +127,11 @@ export function createBackupClient(call: EngineCall<BackupCommand>) {
 export type RecoveryClient = ReturnType<typeof createRecoveryClient>;
 export type BackupClient = ReturnType<typeof createBackupClient>;
 
-/** Whether a recovery code can be set or rotated now: a sync server is set and its token is stored. */
-export const recoveryReady = (status: RecoveryStatus | undefined): boolean => status?.configured === true && status.token_present;
+/**
+ * Whether a recovery code can be set or rotated now: a sync server is set. This device signs in there with its own key, so
+ * a stored token is not needed; the engine refuses a device the server does not know.
+ */
+export const recoveryReady = (status: RecoveryStatus | undefined): boolean => status?.configured === true;
 
 /**
  * The call a status leads to: the engine's own offer. With nothing on offer (an active code) a set code is rotated; only

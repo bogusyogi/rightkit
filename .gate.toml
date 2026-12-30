@@ -108,9 +108,8 @@ cmd = "node --test scripts/ci/ci-gate-start.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "ci/shards.json"]
 
 # The tests of the CI scripts and of preflight itself that no step started (27 December 2026). They run a file at a time side by side, so a slow file holds up the whole check: split it.
-# Split by what each test reads (traced 29 December 2026), because an entry of `reads` is a file or folder, never a pattern: an edit of a
-# crate's source reruns only repository-manifest-contracts. The two scans of every crate in reported-failures.test.mjs run again when the
-# scripts or this file change; the crates a build names are scanned by repository-preflight each time.
+# The scripts and their regression fixtures are separate from tests of the live manifests.
+# The named repository preflight still checks the sources of every requested crate.
 [[check]]
 id = "repository-script-contracts"
 kind = "node"
@@ -120,7 +119,16 @@ reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates/rightkit-docum
 id = "repository-manifest-contracts"
 kind = "node"
 cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/gate-plan-selection.test.mjs scripts/ci/no-live-versions.test.mjs scripts/ci/shards.test.mjs scripts/generate-index.test.mjs"
-reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
+# The planner and index tests read crate manifests, locks and the ownership catalogue.
+# Exclude only the direct src directories. The named repository preflight still scans them.
+reads = [
+  ".github", ".gate.toml", ".gitattributes", "ci", "crates",
+  "packages", "scripts", "swift", "docs", "contracts",
+  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock",
+  "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app",
+  "spikes",
+  "!crates/*/src",
+]
 [[check]]
 id = "license-contract-files"
 kind = "node"

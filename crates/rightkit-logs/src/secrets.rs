@@ -1091,8 +1091,12 @@ pub fn is_type_annotation(rest: &str) -> bool {
 }
 
 /// Whether an unquoted value is written as code after its name: see [`is_code_expression`] and
-/// [`is_type_annotation`]. Only the value's own line is read.
+/// [`is_type_annotation`]. Only the value's own line is read, and only spaces, `=` and `:` may stand between the two:
+/// a quote or a line break there is data, not code.
 fn is_written_as_code(name: &[u8], separator: &[u8], rest: &[u8]) -> bool {
+    if !separator.iter().all(|b| matches!(b, b' ' | b'=' | b':')) {
+        return false;
+    }
     let line = &rest[..rest
         .iter()
         .take(512)
@@ -1180,7 +1184,7 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
             && !value.eq_ignore_ascii_case(b"bearer")
             && !is_plain_value(word, value)
             && !is_code(&text[value_start..], value.len(), quoted)
-            && !(!quoted && is_written_as_code(word, &text[end..value_start], &text[value_start..]))
+            && !is_written_as_code(word, &text[end..value_start], &text[value_start..])
             && (strong || looks_random(value))
             && accept(value, quoted)
         {
@@ -1477,6 +1481,23 @@ mod tests {
             r#""password": "<string>""#,
         ] {
             // The strictest caller: it takes every value it is asked about.
+            assert_eq!(find(text.as_bytes(), |_, _| true), Vec::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_separator_makes_a_value_code() {
+        for text in [
+            "\"apiKey\": Sunflower,",
+            "token:\nSunflower;",
+            "access_token':\tSunflower,",
+        ] {
+            assert_eq!(find(text.as_bytes(), |_, _| true).len(), 1, "{text}");
+        }
+        for text in [
+            "    access_token: proc_macro2::TokenStream,",
+            "fn parse2(self, tokens: TokenStream) -> Result<Self::Output>;",
+        ] {
             assert_eq!(find(text.as_bytes(), |_, _| true), Vec::new(), "{text}");
         }
     }
