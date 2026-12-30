@@ -1037,8 +1037,14 @@ impl World {
         let mut end = None;
         wait_for("the local send to end", || {
             end = self.a_lan_side.lan_transfer(id).filter(|t| !t.is_open());
-            end.is_some()
+            // A fallback clears the local row: stop here and say so.
+            end.is_some() || !self.logged("share.fallback.mesh").is_empty()
         });
+        let fell_back = self.logged("share.fallback.mesh");
+        assert!(
+            fell_back.is_empty(),
+            "sent again over the device link: {fell_back:?}"
+        );
         end.expect("ended")
     }
 
