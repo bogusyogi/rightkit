@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.12
+
+- Windows Parakeet Ultra pins name a new archive under the same id: the same weights with the encoder exported for DirectML graph fusion (`dml_fusion_safe`). An installed copy of the earlier archive is replaced. Every app that uses this model must take this version together.
+
 ## 0.7.11
 
 - Security (not compiled): the grant host pin, the download-rewrite base and the dev loopback allowance read URLs with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).

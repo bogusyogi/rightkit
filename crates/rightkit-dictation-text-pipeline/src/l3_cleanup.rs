@@ -13,6 +13,7 @@ mod ops;
 mod policy;
 mod prompts;
 mod providers;
+mod race;
 mod state;
 mod transport;
 mod wire;

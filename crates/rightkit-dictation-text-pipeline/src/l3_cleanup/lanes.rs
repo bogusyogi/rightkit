@@ -4,7 +4,7 @@
 //! budgets, acceptance normalization, and success/failure accounting.
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -20,6 +20,7 @@ use super::ops::{
 use super::policy;
 use super::prompts::{PROMPT_POLISH_VERSION, SUMMARY_PROMPT_VERSION};
 use super::providers::provider_specs;
+use super::race;
 use super::state::{CleanupOutcome, PolishContext, Provider, ProviderSpec, ATTEMPTS, FAILURES};
 use super::transport::{call_provider, emit_runtime_diagnostic};
 use super::wire::{
@@ -133,6 +134,22 @@ where
             error_class: "no_provider",
             circuit_open: false,
         };
+    }
+
+    if super::platform_polish()
+        && is_dictation_lane(prompt_version)
+        && providers.len() > 1
+        && is_same_provider_fallback(&providers, 1, &providers[1])
+        && !provider_circuit_open(providers[0].provider)
+    {
+        return race_two_models(
+            input,
+            prompt_version,
+            failed_log,
+            &providers[..2],
+            build_payload,
+            normalize,
+        );
     }
 
     let (total_timeout, budget_cap) = lane_timeouts(input, prompt_version);
@@ -299,6 +316,114 @@ where
     CleanupOutcome::Failed {
         error_class: last_error,
         circuit_open: health.circuit_open,
+    }
+}
+
+/// Dictation polish on two models of one provider: the backup is asked when the first is slow or fails.
+fn race_two_models(
+    input: &str,
+    prompt_version: &'static str,
+    failed_log: &'static str,
+    models: &[ProviderSpec],
+    build_payload: impl Fn(&ProviderSpec, &str) -> Value,
+    normalize: impl Fn(&str, &str) -> Option<String>,
+) -> CleanupOutcome {
+    let operation_id = next_operation_id();
+    let head_start = race::head_start(input);
+    let longest = race::longest_wait(head_start);
+    let budgets = std::cell::Cell::new([Duration::ZERO; 2]);
+    let outcome = race::first_accepted(
+        head_start,
+        |model, budget, send| {
+            let spec = models[model].clone();
+            let mut given = budgets.get();
+            given[model] = budget;
+            budgets.set(given);
+            trace_attempt(
+                &operation_id,
+                &spec,
+                longest,
+                model,
+                budget,
+                model > 0,
+                prompt_version,
+            );
+            let payload = build_payload(&spec, input);
+            std::thread::spawn(move || {
+                let began = Instant::now();
+                let result = call_provider(
+                    &spec,
+                    "",
+                    budget,
+                    |_: &ProviderSpec, _: &str| payload.clone(),
+                    prompt_version,
+                );
+                let _ = send.send(race::Answer {
+                    model,
+                    result,
+                    took: began.elapsed(),
+                });
+            });
+        },
+        |answer| {
+            let spec = &models[answer.model];
+            let budget = budgets.get()[answer.model];
+            let judged = match &answer.result {
+                Ok(output) => normalize(input, output).ok_or_else(|| {
+                    tracing::warn!(
+                        operation_id = %operation_id,
+                        provider = ?spec.provider,
+                        model = %spec.model,
+                        rule = super::acceptance::rejection_rule(input, output, 1_200),
+                        input_len = input.len(),
+                        output_len = output.trim().len(),
+                        "l3_output_rejected"
+                    );
+                    "rejected_output"
+                }),
+                Err(failure) => Err(failure.class),
+            };
+            let (status, error, circuit) = match &judged {
+                Ok(_) => {
+                    record_success(spec.provider);
+                    ("success", "", "closed")
+                }
+                Err(class) => {
+                    let opened = record_failure(spec.provider);
+                    ("failure", *class, if opened { "open" } else { "closed" })
+                }
+            };
+            trace_result(
+                &operation_id,
+                spec,
+                status,
+                answer.model,
+                budget,
+                answer.took,
+                error,
+                circuit,
+                prompt_version,
+            );
+            judged
+        },
+    );
+    match outcome {
+        Ok(output) => CleanupOutcome::Cleaned(output),
+        Err(error_class) => {
+            let health = health();
+            tracing::warn!(
+                error_class,
+                circuit_open = health.circuit_open,
+                consecutive_failures = health.consecutive_failures,
+                prompt_version,
+                event = failed_log,
+                "ai_polish_all_providers_failed"
+            );
+            CleanupOutcome::Failed {
+                error_class,
+                circuit_open: health.circuit_open,
+            }
+        }
     }
 }
 

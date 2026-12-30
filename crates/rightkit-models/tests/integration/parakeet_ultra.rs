@@ -89,19 +89,19 @@ fn the_windows_pins_are_the_sealed_archive_values_and_cover_the_layout() {
     let pins = PARAKEET_ULTRA_WINDOWS_PINS.expect("the Windows archive is sealed");
     assert_eq!(
         pins.archive_sha256,
-        "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9"
+        "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e"
     );
-    assert_eq!(pins.archive_size, 316_610_098);
+    assert_eq!(pins.archive_size, 317_169_546);
     let expected: [(&str, u64, &str); 7] = [
         (
             "config.json",
-            125,
-            "0cfca69c4ae6930ecfa1ccc863f846a3e5a40e120d858161c31ece009dbe9734",
+            131,
+            "ea8bc6aff33d3c8f4eb3ce781596afb7cb434c40d02229fe1c246ecfbb7710c8",
         ),
         (
             "encoder-model.onnx",
-            343_814_723,
-            "e722a24615f5467496eea50a3f1cbb43636b7a0ec01999a1bfbe1656aaf5fd7b",
+            343_818_153,
+            "9e0a2b0ba99e3de4167cec7ae764ad2e1f591844ba7c94b9a8a1068bf6041a10",
         ),
         (
             "decoder_joint-model.onnx",
@@ -135,7 +135,7 @@ fn the_windows_pins_are_the_sealed_archive_values_and_cover_the_layout() {
         assert_eq!(file.size, Some(*size), "{path}");
         assert_eq!(file.sha256, Some(*sha), "{path}");
     }
-    assert_eq!(pins.installed_size_bytes, 363_322_003);
+    assert_eq!(pins.installed_size_bytes, 363_325_439);
     assert_eq!(
         pins.installed_size_bytes,
         pins.files.iter().filter_map(|f| f.size).sum::<u64>()
@@ -436,11 +436,11 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     assert_eq!(spec.id, PARAKEET_ULTRA_WINDOWS_ID);
     assert_eq!(
         spec.version,
-        "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9"
+        "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e"
     );
     assert!(spec.can_download() && spec.requires_grant());
     assert_eq!(spec.files.len(), 7);
-    assert_eq!(spec.size_hint_bytes, 363_322_003);
+    assert_eq!(spec.size_hint_bytes, 363_325_439);
     let SpecSource::Archive {
         url,
         sha256,
@@ -453,9 +453,9 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     assert_eq!(*url, Some(PARAKEET_ULTRA_WINDOWS_URL));
     assert_eq!(
         *sha256,
-        Some("0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9")
+        Some("f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e")
     );
-    assert_eq!(*size, Some(316_610_098));
+    assert_eq!(*size, Some(317_169_546));
     assert!(*requires_auth);
 }
 

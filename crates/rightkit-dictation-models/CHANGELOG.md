@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- The Windows Ultra pins match `rightkit-models` 0.7.12.
+
 ## 0.4.0 (unpublished)
 - Security (not compiled): the development worker base is read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); one with user data is refused.
 
