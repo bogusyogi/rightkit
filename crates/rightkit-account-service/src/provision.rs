@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use rightkit_account_client::AppProfile;
 use rightkit_cloudflare_setup::{
-    apply_over, D1BindingSpec, Reply, Secret, SecretPolicy, SecretSource, SecretSpec, SetupPlan,
-    WorkerBundle, WorkerSpec,
+    apply_over, D1BindingSpec, R2BindingSpec, Reply, Secret, SecretPolicy, SecretSource,
+    SecretSpec, SetupPlan, WorkerBundle, WorkerSpec,
 };
+use serde_json::Value;
 
+use crate::cloudflare::CF_API_BASE;
 use crate::error::{Error, Result};
 use crate::{HttpCall, Outbound};
 
@@ -166,7 +168,8 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
                 migrations: Vec::new(),
             }],
             // No bucket: Cloudflare gives one only after a checkout with a payment method, which a new account has not
-            // been through. The Worker keeps the vault without it and answers `blob_store_unavailable` for files.
+            // been through. The Worker keeps the vault without it and answers `blob_store_unavailable` for files. A bucket
+            // the Worker already has is added by the provisioner.
             r2: Vec::new(),
             durable_objects: Vec::new(),
             durable_object_migrations: Vec::new(),
@@ -186,9 +189,66 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
 #[async_trait(?Send)]
 impl<O: Outbound, B: BundleSource> Provisioner for CloudflareSetupProvisioner<O, B> {
     async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
-        let plan = plan(self.bundles.load().await?, request)?;
+        let mut plan = plan(self.bundles.load().await?, request)?;
+        if let Some(worker) = plan.workers.first_mut() {
+            worker.r2 = bound_buckets(
+                &self.outbound,
+                access_token,
+                &request.cloudflare_account,
+                &worker.name,
+            )
+            .await?;
+        }
         apply(&self.outbound, plan, access_token, request.now_ms).await
     }
+}
+
+fn setup_failed() -> Error {
+    Error::new(502, "setup_failed", "Cloudflare set-up did not finish")
+}
+
+/// The buckets the Worker already has. An upload drops every bucket it is not given, so an answer that cannot be read
+/// stops the set-up.
+async fn bound_buckets<O: Outbound>(
+    outbound: &O,
+    access_token: &str,
+    account: &str,
+    worker: &str,
+) -> Result<Vec<R2BindingSpec>> {
+    let reply = outbound
+        .send(HttpCall {
+            method: "GET",
+            url: format!("{CF_API_BASE}/accounts/{account}/workers/scripts/{worker}/settings"),
+            headers: vec![("authorization", format!("Bearer {access_token}"))],
+            body: None,
+        })
+        .await
+        .map_err(|_| setup_failed())?;
+    if reply.status == 404 {
+        return Ok(Vec::new());
+    }
+    if reply.status != 200 {
+        return Err(setup_failed());
+    }
+    let body: Value = serde_json::from_slice(&reply.body).map_err(|_| setup_failed())?;
+    let settings = body
+        .get("result")
+        .filter(|r| r.is_object())
+        .ok_or_else(setup_failed)?;
+    settings
+        .get("bindings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("r2_bucket"))
+        .map(|b| -> Result<R2BindingSpec> {
+            let text = |name: &str| b.get(name).and_then(Value::as_str).map(str::to_owned);
+            Ok(R2BindingSpec {
+                binding: text("name").ok_or_else(setup_failed)?,
+                bucket_name: text("bucket_name").ok_or_else(setup_failed)?,
+            })
+        })
+        .collect()
 }
 
 async fn apply<O: Outbound>(
@@ -219,7 +279,7 @@ async fn apply<O: Outbound>(
     )
     .await
     // The setup error can quote Cloudflare's reply, so only a fixed message goes back.
-    .map_err(|_| Error::new(502, "setup_failed", "Cloudflare set-up did not finish"))?;
+    .map_err(|_| setup_failed())?;
     report
         .workers
         .into_iter()

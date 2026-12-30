@@ -27,6 +27,8 @@ pub use rightkit_account_client as client;
 mod cloudflare;
 #[cfg(feature = "service")]
 mod error;
+#[cfg(feature = "service")]
+mod held;
 #[cfg(any(
     all(feature = "service", test),
     all(feature = "worker-host", target_arch = "wasm32")
@@ -54,6 +56,8 @@ pub mod server;
 pub use cloudflare::{CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL};
 #[cfg(feature = "service")]
 pub use error::{Error, Result};
+#[cfg(feature = "service")]
+pub use held::HeldPermissions;
 #[cfg(feature = "service")]
 pub use oidc::OidcProvider;
 #[cfg(feature = "service")]

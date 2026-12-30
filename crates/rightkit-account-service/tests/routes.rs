@@ -18,9 +18,9 @@ use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::client::{self, account_pw_verifier};
 use rightkit_account_service::{
     totp_code, Account, AccountConfig, AccountRequest, AccountService, AccountStore, Browser,
-    Error, HttpCall, HttpReply, MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest,
-    Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL,
-    CLEANUP_CRON,
+    Error, HeldPermissions, HttpCall, HttpReply, MemoryAccountStore, OidcProvider, Outbound,
+    ProvisionRequest, Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL,
+    CF_TOKEN_URL, CLEANUP_CRON,
 };
 use rightkit_account_service::{BundleSource, CloudflareSetupProvisioner};
 use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
@@ -71,6 +71,7 @@ struct World {
     /// The consent covers a second account of the person's too.
     owns_two: Rc<Cell<bool>>,
     cloudflare: Rc<Cell<Option<&'static str>>>,
+    account_name: Rc<Cell<Option<&'static str>>>,
 }
 
 const SHOP_ME: &str = "https://shop.example.com/v1/shop/auth/me";
@@ -120,6 +121,7 @@ impl Clone for World {
             role: self.role.clone(),
             owns_two: self.owns_two.clone(),
             cloudflare: self.cloudflare.clone(),
+            account_name: self.account_name.clone(),
         }
     }
 }
@@ -175,10 +177,14 @@ impl Outbound for World {
             let result = match path {
                 "/accounts?per_page=50" => {
                     let first = self.cloudflare.get().unwrap_or("cfaccount1");
+                    let mut first = json!({"id": first});
+                    if let Some(name) = self.account_name.get() {
+                        set(&mut first, "name", json!(name));
+                    }
                     if self.owns_two.get() {
-                        json!([{"id": first}, {"id": "cfaccount2"}])
+                        json!([first, {"id": "cfaccount2"}])
                     } else {
-                        json!([{"id": first}])
+                        json!([first])
                     }
                 }
                 "/memberships?status=accepted&per_page=50" => {
@@ -341,7 +347,8 @@ impl Harness {
             world.clone(),
             provisioner,
             config,
-        );
+        )
+        .with_held_permissions(HeldPermissions::default());
         let sessions = SellRightSessions::new(
             world.clone(),
             "https://shop.example.com",
@@ -1246,7 +1253,13 @@ fn worker_recovery_ticket_is_refused_on_login_bind() -> Outcome {
 #[derive(Clone, Default)]
 struct CloudflareApi {
     made: Rc<RefCell<Vec<String>>>,
+    /// The vault is there already, with a bucket bound to it.
+    bound: bool,
+    settings_down: bool,
+    uploads: Rc<RefCell<Vec<String>>>,
 }
+
+const DATABASE_ID: &str = "11111111-1111-1111-1111-111111111111";
 
 fn envelope(result: Value) -> Result<HttpReply> {
     reply(
@@ -1269,6 +1282,7 @@ impl Outbound for CloudflareApi {
         let path = path.split('?').next().unwrap_or(path);
         let did = format!("{} {path}", call.method);
         self.made.borrow_mut().push(did.clone());
+        let sent = String::from_utf8_lossy(call.body.as_deref().unwrap_or_default()).into_owned();
         let base = "/accounts/0123456789abcdef0123456789abcdef";
         let script = format!("{base}/workers/scripts/ward-vault");
         match (call.method, path) {
@@ -1278,16 +1292,38 @@ impl Outbound for CloudflareApi {
             ("GET", p) if p == format!("{base}/workers/subdomain") => {
                 envelope(json!({"subdomain": "someone"}))
             }
-            ("GET", p) if p == format!("{base}/workers/scripts") => envelope(json!([])),
+            ("GET", p) if p == format!("{base}/workers/scripts") => envelope(if self.bound {
+                json!([{"id": "ward-vault"}])
+            } else {
+                json!([])
+            }),
+            ("GET", p) if p == format!("{script}/settings") && self.settings_down => {
+                reply(500, json!({}))
+            }
+            ("GET", p) if p == format!("{script}/settings") && self.bound => envelope(json!({
+                "tags": ["ward-vault"],
+                "bindings": [
+                    {"type": "d1", "name": "DB_0", "id": DATABASE_ID},
+                    {"type": "r2_bucket", "name": "BLOBS", "bucket_name": "made-up-bucket"},
+                ],
+            })),
             ("GET", p) if p == format!("{script}/settings") => reply(
                 404,
                 json!({"success": false, "errors": [{"code": 10007, "message": "not found"}], "result": null}),
             ),
-            ("GET", p) if p == format!("{base}/d1/database") => envelope(json!([])),
+            ("GET", p) if p == format!("{base}/d1/database") => envelope(if self.bound {
+                json!([{"uuid": DATABASE_ID, "name": "ward-vault-db"}])
+            } else {
+                json!([])
+            }),
             ("POST", p) if p == format!("{base}/d1/database") => envelope(
                 json!({"uuid": "11111111-1111-1111-1111-111111111111", "name": "ward-vault-db"}),
             ),
-            ("GET", p) if p == format!("{base}/r2/buckets") => envelope(json!({"buckets": []})),
+            ("GET", p) if p == format!("{base}/r2/buckets") => envelope(if self.bound {
+                json!({"buckets": [{"name": "made-up-bucket"}]})
+            } else {
+                json!({"buckets": []})
+            }),
             ("POST", p) if p == format!("{base}/r2/buckets") => {
                 envelope(json!({"name": "ward-vault-blobs"}))
             }
@@ -1297,6 +1333,9 @@ impl Outbound for CloudflareApi {
                     || p == format!("{script}/secrets")
                     || p == format!("{script}/schedules") =>
             {
+                if p == script {
+                    self.uploads.borrow_mut().push(sent);
+                }
                 envelope(json!({}))
             }
             ("PATCH", p) if p == format!("{script}/settings") => envelope(json!({})),
@@ -1315,13 +1354,15 @@ impl BundleSource for FixedBundle {
     }
 }
 
-/// `apply_over` in `rightkit-cloudflare-setup`, driven through `Outbound`: the path the Worker host
-/// takes. The whole set-up: database, bucket, upload, secret, schedule, address.
-#[test]
-fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
+/// The provisioner of the hosts over `api`, and one request to it.
+fn real_set_up(
+    api: &CloudflareApi,
+) -> (
+    CloudflareSetupProvisioner<CloudflareApi, FixedBundle>,
+    ProvisionRequest,
+) {
     let code = b"export default {}".to_vec();
     let hash = sha256_hex(&code);
-    let api = CloudflareApi::default();
     let provisioner = CloudflareSetupProvisioner {
         outbound: api.clone(),
         bundles: FixedBundle(WorkerBundle {
@@ -1345,6 +1386,15 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
         crons: vec![CLEANUP_CRON.to_owned()],
         now_ms: NOW,
     };
+    (provisioner, request)
+}
+
+/// `apply_over` in `rightkit-cloudflare-setup`, driven through `Outbound`: the path the Worker host
+/// takes. The whole set-up: database, upload, secret, schedule, address.
+#[test]
+fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
+    let api = CloudflareApi::default();
+    let (provisioner, request) = real_set_up(&api);
     let url = run(provisioner.provision("made-up-token", &request))?;
     assert_eq!(url, WORKER_URL);
     let made = api.made.borrow();
@@ -1357,6 +1407,42 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
     }
     // A new free account has no R2 and would be refused.
     assert!(!made.iter().any(|m| m.contains("/r2/")), "{made:?}");
+    Ok(())
+}
+
+#[test]
+fn setting_up_again_keeps_the_bucket_the_vault_has() -> Outcome {
+    let api = CloudflareApi {
+        bound: true,
+        ..CloudflareApi::default()
+    };
+    let (provisioner, request) = real_set_up(&api);
+    assert_eq!(
+        run(provisioner.provision("made-up-token", &request))?,
+        WORKER_URL
+    );
+    let uploads = api.uploads.borrow();
+    assert_eq!(uploads.len(), 1);
+    assert!(uploads.iter().all(|u| u.contains(r#""type":"r2_bucket""#)
+        && u.contains(r#""bucket_name":"made-up-bucket""#)
+        && u.contains(r#""name":"BLOBS""#)));
+    assert!(!api
+        .made
+        .borrow()
+        .iter()
+        .any(|m| m.starts_with("POST") && m.contains("/r2/")));
+
+    // What the Worker has cannot be read: nothing is written over it.
+    let api = CloudflareApi {
+        bound: true,
+        settings_down: true,
+        ..CloudflareApi::default()
+    };
+    let (provisioner, request) = real_set_up(&api);
+    let failed = run(provisioner.provision("made-up-token", &request));
+    assert!(failed.is_err_and(|e| e.code == "setup_failed"));
+    assert!(api.uploads.borrow().is_empty());
+    assert!(api.made.borrow().iter().all(|m| m.starts_with("GET")));
     Ok(())
 }
 
@@ -2122,5 +2208,223 @@ fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
         Some("1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b")
     );
     assert_eq!(run(sessions.customer("sr_cust=planted"))?, None);
+    Ok(())
+}
+
+// ---- a permission that could not be revoked ----
+
+/// An account and a current session of it.
+fn signed_up(
+    harness: &Harness,
+    email: &str,
+) -> core::result::Result<(String, String), Box<dyn std::error::Error>> {
+    harness.post("/signup/email", &login_body(email));
+    let (status, body) = harness.post("/login/email", &login_body(email));
+    assert_eq!(status, 200, "{body}");
+    Ok((
+        string(&body, "account_id")?,
+        string(&body, "level1_session")?,
+    ))
+}
+
+fn revocations_tried(harness: &Harness) -> usize {
+    let calls = harness.world.calls.borrow();
+    calls.iter().filter(|c| c.ends_with(CF_REVOKE_URL)).count()
+}
+
+fn prove_body() -> Value {
+    json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT})
+}
+
+#[test]
+fn a_permission_that_stood_is_revoked_later_by_its_own_account_only() -> Outcome {
+    let harness = Harness::new();
+    let (account_id, session) = signed_up(&harness, "a@example.com")?;
+    let (_, stranger) = signed_up(&harness, "b@example.com")?;
+
+    harness.world.revoke_fails.set(true);
+    let (status, body) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!((status, code(&body)), (502, "revoke_failed"), "{body}");
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    assert!(body.get("setup_error").is_none());
+    let until = u64::try_from(NOW / 1000)? + 14 * 60;
+    assert_eq!(
+        body.get("cleanup_expires_at").and_then(Value::as_u64),
+        Some(until)
+    );
+    assert!(!body.to_string().contains("made-up-token"), "{body}");
+
+    let mine = json!({"level1_session": session});
+    let (status, body) = harness.post("/cf/cleanup", &mine);
+    assert_eq!((status, code(&body)), (502, "revoke_failed"), "{body}");
+    harness.world.revoke_fails.set(false);
+
+    let tried = revocations_tried(&harness);
+    let calls = harness.world.calls.borrow().len();
+    assert_eq!(
+        harness.post("/cf/cleanup", &json!({"level1_session": stranger})),
+        (200, json!({"removed": false}))
+    );
+    assert_eq!(revocations_tried(&harness), tried);
+    for bad in [
+        json!({}),
+        json!({"level1_session": session, "cleanup_token": "x"}),
+    ] {
+        assert_eq!(harness.post("/cf/cleanup", &bad).0, 400);
+    }
+    let forged = json!({"level1_session": "made-up"});
+    assert_eq!(harness.post("/cf/cleanup", &forged).0, 401);
+    let elsewhere = Some("https://evil.example.com");
+    let (status, body) = harness.browser("/cf/cleanup", &mine, elsewhere, "");
+    assert_eq!((status, code(&body)), (403, "origin_refused"));
+
+    assert_eq!(
+        harness.post("/cf/cleanup", &mine),
+        (200, json!({"removed": true}))
+    );
+    assert_eq!(*harness.world.revoked.borrow(), ["made-up-token"]);
+    // Revoking is all it did.
+    assert_eq!(harness.world.calls.borrow().len(), calls + 1);
+    assert_eq!(
+        harness.post("/cf/cleanup", &mine),
+        (200, json!({"removed": false}))
+    );
+    assert_eq!(revocations_tried(&harness), tried + 1);
+    Ok(())
+}
+
+#[test]
+fn a_permission_is_dropped_when_its_time_has_passed() -> Outcome {
+    let harness = Harness::new();
+    let (account_id, session) = signed_up(&harness, "a@example.com")?;
+    harness.world.revoke_fails.set(true);
+    harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    harness.world.revoke_fails.set(false);
+
+    harness.now.set(NOW + 14 * 60_000);
+    let old = json!({"level1_session": session});
+    assert_eq!(
+        harness.post("/cf/cleanup", &old).0,
+        401,
+        "the session has ended too"
+    );
+    let (_, session) = signed_up(&harness, "a@example.com")?;
+    let tried = revocations_tried(&harness);
+    assert_eq!(
+        harness.post("/cf/cleanup", &json!({"level1_session": session})),
+        (200, json!({"removed": false}))
+    );
+    assert_eq!(revocations_tried(&harness), tried);
+    Ok(())
+}
+
+#[test]
+fn a_set_up_that_failed_is_still_said_to_have_failed() -> Outcome {
+    let harness = Harness::new();
+    let (account_id, session) = signed_up(&harness, "a@example.com")?;
+    let mut bad = provision_body(&session, &account_id)?;
+    if let Some(seq) = bad.pointer_mut("/owner_claim/entry/seq") {
+        *seq = json!(2);
+    }
+    harness.world.revoke_fails.set(true);
+    let (status, body) = harness.post("/cf/provision", &bad);
+    assert_eq!((status, code(&body)), (502, "revoke_failed"), "{body}");
+    assert_eq!(string(&body, "setup_error")?, "claim_failed");
+    assert!(body.get("sync_worker_url").is_none());
+    assert!(body.get("cleanup_expires_at").is_some());
+    Ok(())
+}
+
+#[test]
+fn a_permission_left_by_a_recovery_proof_is_revoked_with_its_token_only() -> Outcome {
+    let harness = Harness::new();
+    harness.world.revoke_fails.set(true);
+    let (status, body) = harness.post("/recover/cf-prove", &prove_body());
+    assert_eq!((status, code(&body)), (502, "revoke_failed"), "{body}");
+    assert!(body.get("cleanup_expires_at").is_some());
+    let mine = json!({"cleanup_token": string(&body, "cleanup_token")?});
+    harness.world.revoke_fails.set(false);
+
+    let tried = revocations_tried(&harness);
+    assert_eq!(
+        harness.post("/cf/cleanup", &json!({"cleanup_token": "made-up"})),
+        (200, json!({"removed": false}))
+    );
+    assert_eq!(revocations_tried(&harness), tried);
+    assert_eq!(
+        harness.post("/cf/cleanup", &mine),
+        (200, json!({"removed": true}))
+    );
+    assert_eq!(
+        harness.post("/cf/cleanup", &mine),
+        (200, json!({"removed": false}))
+    );
+    assert_eq!(revocations_tried(&harness), tried + 1);
+    Ok(())
+}
+
+#[test]
+fn the_cloudflare_accounts_name_is_given_when_cloudflare_gives_one() -> Outcome {
+    let harness = Harness::new();
+    let (account_id, session) = signed_up(&harness, "a@example.com")?;
+    let (status, body) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("cloudflare_account_name").is_none());
+    harness.world.account_name.set(Some("made up account"));
+    let (_, session) = signed_up(&harness, "a@example.com")?;
+    let (status, body) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "cloudflare_account_name")?, "made up account");
+    Ok(())
+}
+
+#[test]
+fn several_vaults_are_listed_to_the_owner_and_no_one_elses() -> Outcome {
+    let harness = Harness::new();
+    let (first, session) = signed_up(&harness, "a@example.com")?;
+    let (status, _) = harness.post("/cf/provision", &provision_body(&session, &first)?);
+    assert_eq!(status, 200);
+    // A vault from before its time was kept, and one in a Cloudflare account that is not proved.
+    let store = harness.service.store();
+    for (id, email, cloudflare) in [
+        ("acct_old", "old@example.com", "cfaccount1"),
+        ("acct_other", "other@example.com", "cfaccount9"),
+    ] {
+        let account = Account {
+            account_id: id.to_owned(),
+            login_identity: format!("email:{email}"),
+            sync_worker_url: None,
+            password_check: None,
+            totp_seed: None,
+        };
+        assert!(run(store.create(&account))?);
+        assert!(run(store.set_worker(id, WORKER_URL, cloudflare))?);
+    }
+
+    let (status, body) = harness.post("/recover/cf-prove", &prove_body());
+    assert_eq!((status, code(&body)), (409, "choose_account"), "{body}");
+    let vaults = body
+        .get("vaults")
+        .and_then(Value::as_array)
+        .ok_or("no vaults")?;
+    assert_eq!(vaults.len(), 2, "{body}");
+    assert!(vaults.contains(&json!({
+        "id": first, "created_at": NOW / 1000, "email_masked": "a...@example.com"
+    })));
+    assert!(vaults.contains(&json!({"id": "acct_old", "email_masked": "o...@example.com"})));
+
+    let choose = |id: &str| {
+        let mut body = prove_body();
+        set(&mut body, "account_id", json!(id));
+        harness.post("/recover/cf-prove", &body)
+    };
+    let outside = choose("acct_other");
+    assert_eq!((outside.0, code(&outside.1)), (403, "not_proven"));
+    assert_eq!(outside, choose("acct_nobody"));
+    let (status, body) = choose("acct_old");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "account_id")?, "acct_old");
+    assert_eq!(string(&body, "email_masked")?, "o...@example.com");
+    assert!(!body.to_string().contains("old@example.com"), "{body}");
     Ok(())
 }
