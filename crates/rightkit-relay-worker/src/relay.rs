@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use rightkit_circle_list::host::{Host, Setup, MAX_STATEMENT_BYTES};
+use rightkit_circle_list::EndpointStatement;
 use serde::{Deserialize, Serialize};
 use worker::{
     durable_object, Date, DurableObject, Env, Error, Method, Request, Response, ResponseBuilder,
@@ -65,7 +67,9 @@ struct Live {
 #[durable_object]
 pub struct Relay {
     state: State,
+    /// Owner devices: the circle when one is set, else `OWNERS`.
     owners: HashSet<String>,
+    circle: Option<Host>,
     monthly_bytes: i64,
     live: RefCell<Live>,
 }
@@ -106,9 +110,15 @@ impl DurableObject for Relay {
         let var = |name| env.var(name).map(|v| v.to_string()).unwrap_or_default();
         let owners = access::owners(&var("OWNERS"));
         let monthly_bytes = budget::monthly_bytes(&var("MONTHLY_GB")).unwrap_or(0);
+        let circle = Setup::from_env(&env)
+            .expect("the circle's settings were checked before the object was asked")
+            .map(|setup| {
+                Host::new(setup, env, &state.storage().sql()).expect("the circle's storage opens")
+            });
         let relay = Relay {
             state,
             owners,
+            circle,
             monthly_bytes,
             live: RefCell::default(),
         };
@@ -118,6 +128,9 @@ impl DurableObject for Relay {
 
     async fn fetch(&self, request: Request) -> Result<Response> {
         if request.method() == Method::Post {
+            if request.path() == "/circle" {
+                return self.statement(request).await;
+            }
             return self.change(request).await;
         }
         let offered = request.headers().get("sec-websocket-protocol")?;
@@ -155,7 +168,7 @@ impl DurableObject for Relay {
         self.save()?;
         let mut next = None;
         for socket in self.state.get_websockets() {
-            if self.close_if_refused(&socket, now)? {
+            if self.close_if_refused(&socket, now).await? {
                 continue;
             }
             let signed_in = seat(&socket).is_some_and(|seat| seat.id.is_some());
@@ -189,7 +202,7 @@ impl DurableObject for Relay {
             return Ok(());
         };
         let Some(id) = &seat.id else {
-            return self.sign_in(&socket, seat, &bytes);
+            return self.sign_in(&socket, seat, &bytes).await;
         };
         match bytes[0] {
             wire::CLIENT_DATAGRAM | wire::CLIENT_DATAGRAM_BATCH => {
@@ -269,8 +282,15 @@ impl Relay {
         Ok(())
     }
 
-    fn allows(&self, id: &str, now: i64) -> Result<bool> {
-        if self.owners.contains(id) {
+    async fn owner(&self, id: &str, now: i64) -> Result<bool> {
+        match &self.circle {
+            Some(circle) => circle.admits(&self.state.storage().sql(), id, now).await,
+            None => Ok(self.owners.contains(id)),
+        }
+    }
+
+    async fn allows(&self, id: &str, now: i64) -> Result<bool> {
+        if self.owner(id, now).await? {
             return Ok(true);
         }
         let rows: Vec<Entry> = self
@@ -301,11 +321,9 @@ impl Relay {
     async fn change(&self, mut request: Request) -> Result<Response> {
         let headers = request.headers();
         let header = |name| headers.get(name).map(Option::unwrap_or_default);
-        let signer = match access::signer(
-            &header("x-relay-key")?,
-            &header("x-relay-signature")?,
-            &self.owners,
-        ) {
+        let key = header("x-relay-key")?;
+        let owner = self.owner(&key, now()).await?;
+        let signer = match access::signer(&key, &header("x-relay-signature")?, owner) {
             Ok(signer) => signer,
             Err(no) => return refused(no),
         };
@@ -327,14 +345,47 @@ impl Relay {
         self.state
             .storage()
             .transaction_sync(|| changes.iter().try_for_each(|one| self.apply(one)))?;
-        let mut closed = 0;
-        for socket in self.state.get_websockets() {
-            closed += usize::from(self.close_if_refused(&socket, now)?);
-        }
+        let closed = self.close_refused(now).await?;
         Response::from_json(&Applied {
             applied: changes.len(),
             closed,
         })
+    }
+
+    /// A device's statement of its endpoint. The signature is the authorization.
+    async fn statement(&self, mut request: Request) -> Result<Response> {
+        let Some(circle) = &self.circle else {
+            return Response::error("no circle is set", 404);
+        };
+        let announced = request.headers().get("content-length")?;
+        if announced.and_then(|n| n.parse::<usize>().ok()) > Some(MAX_STATEMENT_BYTES) {
+            return refused((413, "too large"));
+        }
+        let body = request.bytes().await?;
+        if body.len() > MAX_STATEMENT_BYTES {
+            return refused((413, "too large"));
+        }
+        let Ok(statement) = serde_json::from_slice::<EndpointStatement>(&body) else {
+            return refused((400, "not a statement"));
+        };
+        let now = now();
+        if let Err(why) = circle
+            .bind(&self.state.storage().sql(), &statement, now)
+            .await?
+        {
+            return Response::error(why.to_string(), 403);
+        }
+        // A device that named a new endpoint leaves the old one.
+        let closed = self.close_refused(now).await?;
+        Response::from_json(&Applied { applied: 1, closed })
+    }
+
+    async fn close_refused(&self, now: i64) -> Result<usize> {
+        let mut closed = 0;
+        for socket in self.state.get_websockets() {
+            closed += usize::from(self.close_if_refused(&socket, now).await?);
+        }
+        Ok(closed)
     }
 
     /// The latest change to a device wins, and a refusal wins a tie, so an old one changes nothing.
@@ -354,9 +405,9 @@ impl Relay {
         Ok(())
     }
 
-    fn close_if_refused(&self, socket: &WebSocket, now: i64) -> Result<bool> {
+    async fn close_if_refused(&self, socket: &WebSocket, now: i64) -> Result<bool> {
         let reason = match seat(socket) {
-            Some(Seat { id: Some(id), .. }) if self.allows(&id, now)? => return Ok(false),
+            Some(Seat { id: Some(id), .. }) if self.allows(&id, now).await? => return Ok(false),
             Some(Seat {
                 id: None, since, ..
             }) if now - since < SIGN_IN_MS => return Ok(false),
@@ -368,14 +419,22 @@ impl Relay {
         Ok(true)
     }
 
-    fn sign_in(&self, socket: &WebSocket, seat: Seat, bytes: &[u8]) -> Result<()> {
+    async fn sign_in(&self, socket: &WebSocket, seat: Seat, bytes: &[u8]) -> Result<()> {
         let challenge = seat.challenge.as_deref().and_then(unhex);
+        // One try, taken before the circle may be read: another frame finds no challenge.
+        socket.serialize_attachment(Seat {
+            challenge: None,
+            ..seat.clone()
+        })?;
         let device = challenge.and_then(|challenge| wire::proven_device(bytes, &challenge));
         let id = device.map(hex::encode);
         let allowed = match &id {
-            Some(id) => self.allows(id, now())?,
+            Some(id) => self.allows(id, now()).await?,
             None => false,
         };
+        if !is_open(socket) {
+            return Ok(());
+        }
         socket.serialize_attachment(Seat {
             challenge: None,
             id: id.clone().filter(|_| allowed),

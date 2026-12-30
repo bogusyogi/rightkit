@@ -386,3 +386,26 @@ fn a_grant_signed_before_a_long_past_end_does_not_come_back() {
     assert_eq!(relay.change(endless).0, 200);
     assert!(!relay.admitted(&guest));
 }
+
+#[test]
+fn a_deployment_with_only_owners_says_it_has_not_moved() {
+    let relay = relay();
+    let mut response = ureq::get(format!("http://{}/health", relay.host))
+        .config()
+        .timeout_global(Some(WAIT))
+        .build()
+        .call()
+        .unwrap();
+    let health: Value =
+        serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
+    assert_eq!(health["admission"], "owners");
+    assert_eq!(health["moved"], false);
+    let statement = ureq::post(format!("http://{}/circle", relay.host))
+        .config()
+        .http_status_as_error(false)
+        .timeout_global(Some(WAIT))
+        .build()
+        .send("{}")
+        .unwrap();
+    assert_eq!(statement.status().as_u16(), 404);
+}

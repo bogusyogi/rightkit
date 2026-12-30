@@ -779,6 +779,7 @@ extra_reads = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
+  "crates/rightkit-circle-list",
   "crates/rightkit-relay-worker",
   "crates/rightkit-signal-worker",
   "crates/rightkit-vault-sync-worker",
@@ -1373,7 +1374,7 @@ tests = ["xcrun swift build --package-path crates/rightkit-record/helpers/macos 
 # PATH (its README says which). The tests run that build in Cloudflare's local runtime.
 [workspace.rightkit-relay-worker]
 systems = ["macos", "linux"]
-extra_reads = ["crates/rightkit-vault-sync-worker/scripts"]
+extra_reads = ["crates/rightkit-vault-sync-worker/scripts", "crates/rightkit-vault-sync-worker/migrations", "crates/rightkit-circle-list/tests/support"]
 extra_build = [
   { cmd = "cargo build --locked --release -p rightkit-relay-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_relay_worker.wasm"] },
   { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_relay_worker.wasm\" --out crates/rightkit-relay-worker/build" },
@@ -1383,7 +1384,7 @@ setup = [{ cmd = "pnpm --dir crates/rightkit-relay-worker install --frozen-lockf
 # The signaling Worker, built and tested as the relay Worker is.
 [workspace.rightkit-signal-worker]
 systems = ["macos", "linux"]
-extra_reads = ["crates/rightkit-vault-sync-worker/scripts"]
+extra_reads = ["crates/rightkit-vault-sync-worker/scripts", "crates/rightkit-vault-sync-worker/migrations", "crates/rightkit-circle-list/tests/support"]
 extra_build = [
   { cmd = "cargo build --locked --release -p rightkit-signal-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_signal_worker.wasm"] },
   { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_signal_worker.wasm\" --out crates/rightkit-signal-worker/build" },

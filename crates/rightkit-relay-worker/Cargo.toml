@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-relay-worker"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Cloudflare Worker and Durable Object that carry the iroh relay protocol (iroh-relay-v1 and v2) for one owner's devices, with an access list the owner's computers sign."
@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 blake3 = { version = "1", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "fast"] }
 hex = "0.4"
+rightkit-circle-list = { version = "0.1.0", path = "../rightkit-circle-list", features = ["worker"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.10", default-features = false }
@@ -30,6 +31,7 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 getrandom = "0.4"
 
 [dev-dependencies]
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 tungstenite = "0.29"
 ureq = "3"
 

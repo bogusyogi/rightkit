@@ -45,9 +45,10 @@ pub struct Signer {
     signature: [u8; 64],
 }
 
-pub fn signer(key: &str, signature: &str, owners: &HashSet<String>) -> Result<Signer, Refusal> {
+/// `owner` says whether `key` is an owner device's.
+pub fn signer(key: &str, signature: &str, owner: bool) -> Result<Signer, Refusal> {
     match (unhex(key), unhex(signature)) {
-        (Some(key_bytes), Some(signature)) if owners.contains(key) => Ok(Signer {
+        (Some(key_bytes), Some(signature)) if owner => Ok(Signer {
             key: key_bytes,
             signature,
         }),
