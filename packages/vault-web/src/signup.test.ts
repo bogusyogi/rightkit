@@ -2,7 +2,7 @@
 // tested in Rust (`signup_tests.rs`); the machine here stands in for it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountHttp, driveSignUp, recoverOpenVault, signInSession, type SignInMachineHandle, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
+import { accountHttp, driveSignUp, recoverBindSession, recoverOpenVault, signInSession, type SignInMachineHandle, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
 
 test("a request is carried to its answer method and a redirect is passed back", async () => {
   const view = { stage: "provisioning" };
@@ -63,4 +63,18 @@ test("the account site's cookie goes only with the request the core marks", asyn
     globalThis.fetch = real;
   }
   assert.deepEqual(sent, ["include", "omit"]);
+});
+
+test("moving a vault to the signed-in person sends the cookie and reads its own answer", async () => {
+  const log: unknown[][] = [];
+  const machine = {
+    bindSessionRequest: () => JSON.stringify({ url: "https://a.example/login/bind", bearer: null, body: "{}", withSession: true }),
+    bindSessionAnswer: (status: number, body: string) => { log.push(["bindSessionAnswer", status, body]); return JSON.stringify({ syncAddress: "https://w.example" }); },
+  } as unknown as RecoveryMachineHandle;
+  const moved = await recoverBindSession(machine, async (url, _body, bearer, withSession) => {
+    log.push(["http", url, bearer, withSession]);
+    return { status: 200, body: "ok" };
+  });
+  assert.equal(moved.syncAddress, "https://w.example");
+  assert.deepEqual(log, [["http", "https://a.example/login/bind", undefined, true], ["bindSessionAnswer", 200, "ok"]]);
 });
