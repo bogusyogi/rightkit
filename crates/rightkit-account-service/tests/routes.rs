@@ -1603,6 +1603,28 @@ fn a_changed_sign_in_ends_the_sessions_issued_before_it() -> Outcome {
     Ok(())
 }
 
+/// Of two changes made from the same login, the second is refused.
+#[test]
+fn a_login_is_replaced_only_while_it_is_the_one_read() -> Outcome {
+    let store = MemoryAccountStore::default();
+    let was = Account {
+        account_id: "acct_1".to_owned(),
+        login_identity: "email:a@example.com".to_owned(),
+        sync_worker_url: None,
+        password_check: Some("00$00".to_owned()),
+        totp_seed: None,
+    };
+    assert!(run(store.create(&was))?);
+    let mut first = was.clone();
+    first.password_check = Some("11$11".to_owned());
+    let mut second = was.clone();
+    second.login_identity = "email:b@example.com".to_owned();
+    assert!(run(store.set_login(&was, &first))?);
+    assert!(!run(store.set_login(&was, &second))?);
+    assert_eq!(run(store.by_id("acct_1"))?, Some(first));
+    Ok(())
+}
+
 #[test]
 fn shop_sign_in_needs_all_its_settings() {
     for (origin, store, host) in [

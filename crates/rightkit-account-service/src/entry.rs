@@ -150,7 +150,7 @@ impl AccountStore for D1AccountStore {
         self.select("sync_worker_url", url).await
     }
 
-    async fn set_login(&self, account: &Account) -> Result<bool> {
+    async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
         let written: Option<serde_json::Value> = self
             .first(
                 sql::SET_LOGIN,
@@ -159,6 +159,9 @@ impl AccountStore for D1AccountStore {
                     text(&account.login_identity),
                     optional(account.password_check.as_deref()),
                     optional(account.totp_seed.as_deref()),
+                    text(&was.login_identity),
+                    optional(was.password_check.as_deref()),
+                    optional(was.totp_seed.as_deref()),
                 ],
             )
             .await?;

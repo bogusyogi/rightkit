@@ -584,14 +584,15 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     /// Free a shop login for the vault moving to it: signing in once already made an account for
     /// it. Only an account without a vault is set aside.
     async fn set_aside_empty(&self, login_identity: &str, keeping: &str) -> Result<()> {
-        let Some(mut other) = self.store.by_login(login_identity).await? else {
+        let Some(was) = self.store.by_login(login_identity).await? else {
             return Ok(());
         };
-        if other.account_id == keeping || other.sync_worker_url.is_some() {
+        if was.account_id == keeping || was.sync_worker_url.is_some() {
             return Ok(());
         }
+        let mut other = was.clone();
         other.login_identity = format!("retired:{}", other.account_id);
-        if !self.store.set_login(&other).await? {
+        if !self.store.set_login(&was, &other).await? {
             return Err(Error::storage());
         }
         Ok(())
@@ -712,10 +713,16 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.set_aside_empty(&new.login_identity, &account.account_id)
                 .await?;
         }
+        let was = account.clone();
         account.login_identity = new.login_identity;
         account.password_check = new.password_check;
         account.totp_seed = new.totp_seed;
-        if !self.store.set_login(&account).await? {
+        if !self.store.set_login(&was, &account).await? {
+            let now = self.store.by_id(&was.account_id).await?;
+            if !now.is_some_and(|now| now.same_login(&was)) {
+                // Another change came first and ended this session.
+                return Err(ticket_refused());
+            }
             return Err(Error::new(
                 409,
                 "account_exists",
