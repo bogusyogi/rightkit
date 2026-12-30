@@ -1,18 +1,22 @@
 //! A skipped first run neither stands in for the main window nor opens: `FirstRun::intercept` and
-//! `FirstRun::open` under a real Wry app, with setup published as not done.
+//! `FirstRun::open` under a real Wry app, with setup published as not done. And a main window opened
+//! after start, as a click on a tray icon does, answers: on Windows one built in a callback of the
+//! event loop appeared and answered nothing.
 //!
 //! `harness = false`: the event loop must run on the main thread on macOS.
 
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rightkit_tauri_shell::carry_on::CarryOn;
 use rightkit_tauri_shell::first_run::{FirstRun, FirstRunOptions};
+use rightkit_tauri_shell::open_main::MainWindow;
+use rightkit_tauri_shell::pending_route::PendingRoute;
 use rightkit_tauri_shell::{lifecycle, Shell};
 use tauri::test::{mock_context, noop_assets};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
-const NAME: &str = "a_skipped_first_run_opens_no_window";
+const NAME: &str = "a_skipped_first_run_opens_no_window_and_a_late_main_window_answers";
 const DEADLINE: Duration = Duration::from_secs(30);
 
 static FIRST_RUN: FirstRun = FirstRun::new(FirstRunOptions {
@@ -34,6 +38,23 @@ static FIRST_RUN: FirstRun = FirstRun::new(FirstRunOptions {
     open_main: |_, _| {},
 })
 .skip_when(|| true);
+
+static MAIN: MainWindow = MainWindow {
+    label: "late",
+    first_run: &FIRST_RUN,
+    create: |app| {
+        WebviewWindowBuilder::new(app, "late", WebviewUrl::App("index.html".into()))
+            .visible(false)
+            .focused(false)
+            .build()
+            .map(drop)
+            .map_err(|e| e.to_string())
+    },
+    section_event: "show-section",
+    carry_on: CarryOn(|what, error| panic!("{what}: {error}")),
+    open_failed: |error| panic!("{error}"),
+    show_in_dock: |_| {},
+};
 
 fn on_main<T: Send + 'static>(
     app: &AppHandle<Wry>,
@@ -58,6 +79,19 @@ fn journey(app: &AppHandle<Wry>) {
     assert!(on_main(app, |app| {
         app.get_webview_window("welcome").is_none() && app.get_webview_window("main").is_some()
     }));
+    MAIN.open(app, None);
+    let late = rightkit_wait::named("the late window")
+        .poll_until(Instant::now() + DEADLINE, Duration::from_millis(20), || {
+            app.get_webview_window("late")
+        })
+        .expect("the window opens");
+    let (tx, rx) = mpsc::channel();
+    late.eval_with_callback("6 * 7", move |answer| {
+        let _ = tx.send(answer);
+    })
+    .expect("ask the page");
+    assert_eq!(rx.recv_timeout(DEADLINE).as_deref(), Ok("42"));
+    assert!(on_main(app, |_| true), "the event loop goes on");
 }
 
 fn main() {
@@ -68,8 +102,8 @@ fn main() {
         }
         return;
     }
-    // A window comes up behind everything and takes no focus.
-    lifecycle::set_owner_reveal(|| (false, true));
+    // No window comes up: the person is working.
+    lifecycle::set_owner_reveal(|| (true, false));
     let dir = tempfile::tempdir().expect("temp dir");
     let shell = Shell::builder("rk-first-run-skip")
         .single_instance(false)
@@ -79,6 +113,7 @@ fn main() {
     context.config_mut().identifier = "app.rightkit.firstrunskiptest".into();
     let app = tauri::Builder::default()
         .plugin(shell.lifecycle_plugin())
+        .manage(PendingRoute::default())
         .build(context)
         .expect("app");
     // No Dock icon, no menu bar and never the front app: the person is working.

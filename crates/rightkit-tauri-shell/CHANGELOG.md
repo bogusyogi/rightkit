@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2
+
+- Fix (Windows): a window opened with `open_main::MainWindow` or `first_run::FirstRun` after start answered nothing, not even its close button. Both now build it in a thread of its own; `FirstRun::intercept` needs a `'static` value.
+
 ## 0.10.1
 
 - Requires `rightkit-pdf` 0.5.0.

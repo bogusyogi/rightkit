@@ -121,32 +121,3 @@ pub fn remove_legacy_files(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    fn log(event: &str, detail: &str) {
-        LOG.lock().unwrap().push(format!("{event}:{detail}"));
-    }
-
-    #[test]
-    fn legacy_files_removed_and_missing_ignored() {
-        let dir = tempfile::tempdir().unwrap();
-        let present = dir.path().join("a");
-        std::fs::write(&present, b"x").unwrap();
-        remove_legacy_files(
-            [
-                ("a".to_string(), present.clone()),
-                ("b".to_string(), dir.path().join("b")),
-            ],
-            "removed",
-            "err",
-            log,
-        );
-        assert!(!present.exists());
-        assert_eq!(*LOG.lock().unwrap(), vec!["removed:a".to_string()]);
-    }
-}

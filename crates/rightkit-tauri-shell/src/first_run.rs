@@ -138,7 +138,7 @@ impl FirstRun {
         .build()
     }
 
-    fn show(&self, app: &AppHandle<Wry>) {
+    fn show(&'static self, app: &AppHandle<Wry>) {
         let label = self.options.label;
         if app.get_webview_window(label).is_none() {
             if let Err(error) = self.create(app) {
@@ -146,15 +146,19 @@ impl FirstRun {
                 return;
             }
         }
-        crate::windows::reveal(app, Some(label));
-        if let Some(window) = app.get_webview_window(label) {
-            (self.options.shown)(app, &window);
-        }
+        let handle = app.clone();
+        self.options.carry_on.on_main_thread(app, move || {
+            crate::windows::reveal(&handle, Some(label));
+            if let Some(window) = handle.get_webview_window(label) {
+                (self.options.shown)(&handle, &window);
+            }
+        });
     }
 
     /// Shows the first-run window in place of the main window while setup is not done, and keeps
-    /// `route` for later. `false` when the main window may open. Call on the main thread.
-    pub fn intercept(&self, app: &AppHandle<Wry>, route: &Option<String>) -> bool {
+    /// `route` for later. `false` when the main window may open. Call on the main thread, but on
+    /// Windows never on it: this may build a window.
+    pub fn intercept(&'static self, app: &AppHandle<Wry>, route: &Option<String>) -> bool {
         if self.skipped()
             || (app.get_webview_window(self.options.label).is_none()
                 && (self.options.done)() != Some(false))
@@ -173,13 +177,12 @@ impl FirstRun {
         }
         self.remember(route);
         let handle = app.clone();
-        app.run_on_main_thread(move || {
+        crate::windows::where_windows_are_built(app, move || {
             self.show(&handle);
             if let Some(window) = handle.get_webview_window(self.options.main_label) {
                 self.options.carry_on.destroy(&window);
             }
         })
-        .map_err(|e| e.to_string())
     }
 
     /// Once setup is published as done, swaps the first-run window for the main one.

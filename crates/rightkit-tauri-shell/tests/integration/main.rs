@@ -2,6 +2,7 @@
 
 mod command_list;
 mod preview_policy_parity;
+mod small_parts;
 #[cfg(feature = "update")]
 mod update_busy;
 mod webview_event;

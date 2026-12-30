@@ -64,7 +64,7 @@
     "crates/rightkit-password-vault": 20717,
     "crates/rightkit-qa": 49793,
     "crates/rightkit-send": 22153,
-    "crates/rightkit-tauri-shell": 69671,
+    "crates/rightkit-tauri-shell": 69627,
     "crates/rightkit-video-project": 21290
   }
 }

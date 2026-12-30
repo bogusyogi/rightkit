@@ -1005,6 +1005,27 @@ pub fn readback(w: &WebviewWindow<Wry>) -> Result<WindowReadback, String> {
     })
 }
 
+/// Runs `work`, which may build a window: on Windows in a thread of its own, one at a time, elsewhere
+/// on the main thread. WebView2 comes up only while the event loop runs, so a window built inside a
+/// callback of that loop appears and then answers nothing: not its page, not its close button.
+pub(crate) fn where_windows_are_built(
+    app: &AppHandle<Wry>,
+    work: impl FnOnce() + Send + 'static,
+) -> Result<(), String> {
+    static ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if !cfg!(windows) {
+        return app.run_on_main_thread(work).map_err(|e| e.to_string());
+    }
+    std::thread::Builder::new()
+        .name("open-window".into())
+        .spawn(move || {
+            let _turn = ORDER.lock().unwrap_or_else(|held| held.into_inner());
+            work();
+        })
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 /// Show + unminimize + focus, as the host's visibility policy allows (never-show makes this a
 /// no-op). `None` targets the main window.
 pub fn reveal(app: &AppHandle<Wry>, label: Option<&str>) {

@@ -40,7 +40,7 @@ impl MainWindow {
     /// From any thread.
     pub fn open(&'static self, app: &AppHandle<Wry>, section: Option<String>) {
         let handle = app.clone();
-        self.carry_on.on_main_thread(app, move || {
+        let started = crate::windows::where_windows_are_built(app, move || {
             let route = section.clone();
             let opened = in_order(
                 || self.first_run.intercept(&handle, &section),
@@ -52,12 +52,19 @@ impl MainWindow {
                         |section| self.carry_on.emit(&handle, self.section_event, section),
                     )
                 },
-                || self.reveal(&handle),
+                || {
+                    let shown = handle.clone();
+                    self.carry_on
+                        .on_main_thread(&handle, move || self.reveal(&shown));
+                },
             );
             if let Err(error) = opened {
                 (self.open_failed)(&error);
             }
         });
+        if let Err(error) = started {
+            (self.open_failed)(&error);
+        }
     }
 
     fn reveal(&self, app: &AppHandle<Wry>) {
