@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (361)
+## Rust crates (362)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -108,6 +108,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-chat-mailbox-worker` | private | 0.1.0 | none recorded | private | chat-mailbox-worker | Cloudflare Worker and Durable Object that keep sealed chat messages for one owner's computers and cloud sessions until the receiver has stored them. |
 | `rightkit-child-process` | crates.io | 0.5.23 | 0.5.23 | ok | owned-processes | Ownership-safe child lifecycle, restart, and health primitives for Right Suite apps. |
 | `rightkit-circle-key` | crates.io | 0.1.0 | none recorded | never published | cloud-chat-credential | A key for cloud containers that allows chat and nothing else: an owner device signs a cloud key, the cloud key signs a short credential for each session, and a checker verifies both, their ends and the owner's signed removal list. |
+| `rightkit-circle-list` | crates.io | 0.1.0 | none recorded | never published | circle-device-admission | Reads the owner's signed device roster and answers whether an iroh endpoint is one of the owner's active devices, and until when that may be believed. |
 | `rightkit-clipboard` | crates.io | 0.1.3 | 0.1.3 | ok | clipboard | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.5.1 | 0.5.1 | ok | clipboard-history | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
 | `rightkit-cloudflare-setup` | crates.io | 0.1.2 | 0.1.1 | not yet published | cloudflare-worker-setup | Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node. |

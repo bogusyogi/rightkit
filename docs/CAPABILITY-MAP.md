@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 384 (56 with fingerprints, 328 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 385 (56 with fingerprints, 329 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -94,6 +94,7 @@ Capabilities: 384 (56 with fingerprints, 328 declaration-only). Internal owners 
 | chat-bridge | `rightkit-chat-bridge` | none | declaration-only | 0 | rightkit-chat-bridge: published 0.3.12 (crates.io) |
 | chat-mailbox-client | `rightkit-chat-mailbox` | none | declaration-only | 0 | rightkit-chat-mailbox: none recorded |
 | chat-mailbox-worker | `rightkit-chat-mailbox-worker` | none | declaration-only | 0 | rightkit-chat-mailbox-worker: none recorded |
+| circle-device-admission | `rightkit-circle-list` | none | declaration-only | 0 | rightkit-circle-list: none recorded |
 | clipboard | `rightkit-clipboard` | none | declaration-only | 0 | rightkit-clipboard: published 0.1.3 (crates.io) |
 | clipboard-history | `rightkit-clipboard-history` | none | declaration-only | 0 | rightkit-clipboard-history: published 0.5.1 (crates.io) |
 | cloud-chat-credential | `rightkit-circle-key` | none | declaration-only | 0 | rightkit-circle-key: none recorded |

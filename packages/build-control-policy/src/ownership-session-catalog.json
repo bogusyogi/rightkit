@@ -1439,6 +1439,17 @@
       ]
     },
     {
+      "package": "rightkit-circle-list",
+      "capability": "circle-device-admission",
+      "summary": "Admits an owner's devices, by iroh endpoint id, from the signed device roster: full chain check, pinned head, age limit and device-signed endpoint statements; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-clipboard",
       "capability": "clipboard",
       "summary": "Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks.; declaration-only detection (no precise implementation fingerprint)",
