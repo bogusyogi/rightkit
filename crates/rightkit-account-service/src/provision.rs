@@ -278,6 +278,7 @@ mod tests {
         };
         let request = |app: &'static AppProfile| ProvisionRequest {
             app,
+            cloudflare_account: "0123456789abcdef0123456789abcdef".to_owned(),
             bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash.clone())]),
             vars: worker_vars(app, &"ab".repeat(32), "https://ward.example.com"),
             claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),
