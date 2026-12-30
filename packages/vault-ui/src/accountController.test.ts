@@ -3,44 +3,63 @@ import { test } from "node:test";
 import { createAccountForm } from "./accountController.js";
 import { EngineError } from "./engine.js";
 
-// The engine is what decides; this stands in for its answers only.
-function engine(refuse?: string) {
+const PAGE = "https://ward.example.test/sign-in/app";
+
+/** The engine is what decides; this stands in for its answers only. */
+function engine(refuseAt?: string) {
   const calls: string[] = [];
-  const answer = async (name: string) => {
+  const answer = async <T>(name: string, value: T): Promise<T> => {
     calls.push(name);
-    if (refuse && calls.length === 1) throw new EngineError(refuse, "refused");
-    return { account: "made-up-account" };
+    if (name === refuseAt) throw new EngineError("login_refused", "refused");
+    return value;
   };
-  return { calls, vault: { accountCreate: () => answer("create"), accountSignIn: () => answer("signIn"), unlock: () => answer("unlock") } };
+  return {
+    calls,
+    vault: {
+      accountBrowserBegin: () => answer("begin", { page: PAGE }),
+      accountBrowserFinish: () => answer("finish", { account: "made-up-account" }),
+      unlock: () => answer("unlock", {}),
+    },
+  };
 }
 
-const fill = (form: ReturnType<typeof createAccountForm>) => {
-  form.type("email", "ward-dev@example.com");
-  form.type("accountPassword", "made-up account words");
-  form.type("password", "made-up master words");
-  form.type("confirm", "made-up master words");
-};
-
-test("signing in unlocks what it wrote and drops what was typed", async () => {
+test("the browser is opened after the engine listens, and the vault is unlocked and the password dropped", async () => {
   const { calls, vault } = engine();
   let opened = 0;
-  const form = createAccountForm({ vault, onUnlocked: () => { opened += 1; } });
-  fill(form);
+  const form = createAccountForm({ vault, open: (page) => { calls.push(page); }, onUnlocked: () => { opened += 1; } });
+  form.type("made-up master words");
   await form.signIn();
-  assert.deepEqual(calls, ["signIn", "unlock"]);
+  assert.deepEqual(calls, ["begin", PAGE, "finish", "unlock"]);
   assert.equal(opened, 1);
   assert.equal(form.getState().password, "");
 });
 
-test("a wanted code is asked for and the typed values stay; two differing passwords make no call", async () => {
-  const { calls, vault } = engine("totp_required");
-  const form = createAccountForm({ vault, onUnlocked: () => {} });
-  fill(form);
+test("a refusal keeps what was typed and gives the engine's code", async () => {
+  const { vault } = engine("finish");
+  const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => assert.fail("nothing was unlocked") });
+  form.type("made-up master words");
   await form.signIn();
-  assert.equal(form.getState().codeWanted, true);
-  assert.equal(form.getState().password, "made-up master words");
-  form.type("confirm", "something else");
-  await form.create();
-  assert.equal(form.getState().refusal, "mismatch");
-  assert.deepEqual(calls, ["signIn"]);
+  assert.deepEqual(form.getState(), { password: "made-up master words", step: "form", refusal: "login_refused" });
+});
+
+test("pressing again starts over, and the end of the first says nothing", async () => {
+  let refuseFirst = (_: Error): void => undefined;
+  let waits = 0;
+  const vault = {
+    accountBrowserBegin: async () => ({ page: PAGE }),
+    accountBrowserFinish: () => {
+      waits += 1;
+      return waits === 1 ? new Promise<never>((_, reject) => { refuseFirst = reject; }) : new Promise<never>(() => undefined);
+    },
+    unlock: async () => undefined,
+  };
+  const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => undefined });
+  const first = form.signIn();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  void form.signIn();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(waits, 2);
+  refuseFirst(new EngineError("browser", "ended"));
+  await first;
+  assert.deepEqual(form.getState(), { password: "", step: "browser", refusal: undefined });
 });

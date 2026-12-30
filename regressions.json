@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "rightkit",
-  "version": "3",
-  "frozen": "3 38e4f3494453fd4939d1109c74f8908f62b383b51c1bc252ce90232d78442c94",
+  "version": "4",
+  "frozen": "4 872fd2509a7851621de3ad6b1bf616faca77736459700756e8df1d91dfe8fb94",
   "cases": [
     {
       "id": "R1",
@@ -807,6 +807,39 @@
         ],
         "failure": "a published crate names a version of a crate that is never published",
         "passed": "PASS R26",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R28",
+      "cause": "A new model archive was published under the id of the installed one",
+      "platform": "any",
+      "trigger": "Update an app that has the first Ultra model to rightkit-models 0.7.12",
+      "expected": "The installed model keeps serving and the new one is offered",
+      "observed": "The app found no model and hung on its splash screen",
+      "entry": "crates/rightkit-models/src/suite/catalog.rs",
+      "broken": "e6bee942b5d4c9350b52a3d4b10d01a4b8de4c3c",
+      "fixed": "4fc5a619c51a58a8fd74361873b65a4c68c8d414",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#3767",
+        "bogusyogi/rightkit#3778"
+      ],
+      "check": {
+        "test": "check-case-r28",
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "a published model id names another archive",
+        "passed": "PASS R28",
         "timeout_seconds": 30
       }
     }

@@ -2,7 +2,7 @@
 
 ## 0.4.16
 
-- Catalog: added `rightkit-circle-list`, `rightkit-circle-key` and `rightkit-chat-mailbox`.
+- Catalog: added `rightkit-send-core`.
 
 ## 0.4.15
 

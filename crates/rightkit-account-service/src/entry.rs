@@ -20,6 +20,7 @@ use worker::{
 
 use crate::error::{Error, Result};
 use crate::limit::within;
+use crate::provision::Manifest;
 use crate::store::{sql, Account, AccountStore};
 use crate::{
     cors_headers, AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
@@ -27,7 +28,7 @@ use crate::{
     MAX_BODY_BYTES,
 };
 use rightkit_account_client::AppProfile;
-use rightkit_cloudflare_setup::{WorkerBundle, WorkerModulePart};
+use rightkit_cloudflare_setup::WorkerBundle;
 
 fn storage<E>(_: E) -> Error {
     Error::storage()
@@ -100,10 +101,14 @@ impl D1AccountStore {
     }
 
     async fn select(&self, column: &str, value: &str) -> Result<Vec<Account>> {
+        self.rows(&sql::select_by(column), &[text(value)]).await
+    }
+
+    async fn rows(&self, query: &str, values: &[JsValue]) -> Result<Vec<Account>> {
         let rows: Vec<AccountRow> = self
             .0
-            .prepare(sql::select_by(column))
-            .bind(&[text(value)])
+            .prepare(query)
+            .bind(values)
             .map_err(storage)?
             .all()
             .await
@@ -148,8 +153,9 @@ impl AccountStore for D1AccountStore {
             .next())
     }
 
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
-        self.select("sync_worker_url", url).await
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>> {
+        self.rows(sql::SELECT_WORKER, &[text(url), text(cloudflare_account)])
+            .await
     }
 
     async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
@@ -171,9 +177,17 @@ impl AccountStore for D1AccountStore {
         Ok(written.is_some())
     }
 
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool> {
         let written: Option<serde_json::Value> = self
-            .first(sql::SET_WORKER_URL, &[text(account_id), text(url)])
+            .first(
+                sql::SET_WORKER,
+                &[text(account_id), text(url), text(cloudflare_account)],
+            )
             .await?;
         Ok(written.is_some())
     }
@@ -295,24 +309,8 @@ impl Outbound for FetchOutbound {
     }
 }
 
-/// The vault Worker bundle, in the `BUNDLE` bucket: `manifest.json` and the files it names.
+/// The vault Worker in the `BUNDLE` bucket, which holds the `dist` of `@rightkit/cloudflare-workers`.
 struct R2Bundle(Env);
-
-#[derive(Deserialize)]
-struct Manifest {
-    main_module: String,
-    compatibility_date: String,
-    #[serde(default)]
-    compatibility_flags: Vec<String>,
-    files: Vec<ManifestFile>,
-}
-
-#[derive(Deserialize)]
-struct ManifestFile {
-    path: String,
-    content_type: String,
-    sha256: String,
-}
 
 impl R2Bundle {
     async fn object(&self, key: &str) -> Result<Vec<u8>> {
@@ -331,23 +329,12 @@ impl R2Bundle {
 #[async_trait(?Send)]
 impl BundleSource for R2Bundle {
     async fn load(&self) -> Result<WorkerBundle> {
-        let manifest: Manifest =
-            serde_json::from_slice(&self.object("manifest.json").await?).map_err(storage)?;
-        let mut parts = Vec::with_capacity(manifest.files.len());
-        for file in manifest.files {
-            parts.push(WorkerModulePart {
-                content: self.object(&file.path).await?,
-                name: file.path,
-                content_type: file.content_type,
-                sha256: file.sha256,
-            });
+        let manifest = Manifest::read(&self.object("manifest.json").await?)?;
+        let mut contents = Vec::with_capacity(manifest.files.len());
+        for file in &manifest.files {
+            contents.push(self.object(&Manifest::place(file)).await?);
         }
-        Ok(WorkerBundle {
-            main_module: manifest.main_module,
-            compatibility_date: manifest.compatibility_date,
-            compatibility_flags: manifest.compatibility_flags,
-            parts,
-        })
+        Ok(manifest.bundle(contents))
     }
 }
 
@@ -383,6 +370,12 @@ fn config(env: &Env) -> Result<AccountConfig> {
         cf_client_id: one("CF_CLIENT_ID")?,
         cf_redirect_uris: list(env, "CF_REDIRECT_URIS"),
         web_origin: one("WEB_ORIGIN")?,
+        // Anything but the one word is a mistake that would leave the other routes open.
+        site_sign_in_only: match one("SITE_SIGN_IN_ONLY").ok().as_deref() {
+            None | Some("") => false,
+            Some("yes") => true,
+            Some(_) => return Err(missing()),
+        },
         providers: vec![
             OidcProvider::google(list(env, "GOOGLE_CLIENT_IDS")),
             OidcProvider::apple(list(env, "APPLE_CLIENT_IDS")),

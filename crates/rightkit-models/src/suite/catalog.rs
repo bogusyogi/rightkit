@@ -400,7 +400,7 @@ pub fn parakeet_spec() -> ModelSpec {
 // ---------------------------------------------------------------------------
 
 /// Store id of the Windows Ultra entry (and its archive's top directory).
-pub const PARAKEET_ULTRA_WINDOWS_ID: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261022";
+pub const PARAKEET_ULTRA_WINDOWS_ID: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261230";
 
 /// Store id of the macOS Ultra entry (and its archive's top directory).
 pub const PARAKEET_ULTRA_MACOS_ID: &str = "parakeet-tdt-ultra";
@@ -439,6 +439,7 @@ pub const PARAKEET_ULTRA_NOTICE: &str =
 /// The store ids Ultra supersedes: the Parakeet TDT v3 entries of both platforms. Ultra is not in
 /// [`all_models`], so the store reads this list directly when it prunes after a release.
 pub const PARAKEET_ULTRA_RETIRED_STORE_IDS: &[&str] = &[
+    "parakeet_tdt_ultra_static1500_fp16int4_20261022",
     "parakeet_tdt_v3_static1500_qint8_20260722",
     "parakeet-tdt-v3-coreml-compiled-5f8888117f47",
     "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720",
@@ -452,6 +453,7 @@ pub const SPEECH_OWNER_APP: &str = "heardright";
 /// Every retired Parakeet TDT store id of both platforms: the TDT v3 entries Ultra supersedes
 /// plus the older variants. [`crate::suite::store::retire_speech_models`] removes them all.
 pub const PARAKEET_TDT_RETIRED_STORE_IDS: &[&str] = &[
+    "parakeet_tdt_ultra_static1500_fp16int4_20261022",
     "parakeet_tdt_v3_static1500_qint8_20260722",
     "parakeet-tdt-v3-coreml-compiled-5f8888117f47",
     "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720",
@@ -569,13 +571,13 @@ const PARAKEET_ULTRA_WINDOWS_FILES: &[SpecFile] = &[
     },
 ];
 
-/// Windows Ultra pins: `parakeet_tdt_ultra_static1500_fp16int4_20261022.tar.gz`, sealed by the
+/// Windows Ultra pins: `parakeet_tdt_ultra_static1500_fp16int4_20261230.tar.gz`, sealed by the
 /// archive owner 2026-10-22 (issue #897), top directory
-/// `parakeet_tdt_ultra_static1500_fp16int4_20261022/`. The archive also carries a
+/// `parakeet_tdt_ultra_static1500_fp16int4_20261230/`. The archive also carries a
 /// 1,252-byte `manifest.json` that is deliberately not listed (the store writes its own).
 pub const PARAKEET_ULTRA_WINDOWS_PINS: Option<ParakeetUltraPins> = Some(ParakeetUltraPins {
-    archive_sha256: "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e",
-    archive_size: 317_169_546,
+    archive_sha256: "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12",
+    archive_size: 317_169_600,
     files: PARAKEET_ULTRA_WINDOWS_FILES,
     installed_size_bytes: 363_325_439,
 });

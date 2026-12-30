@@ -40,6 +40,9 @@ struct Worker {
     /// A rotate is applied and then refused.
     refuse_applied: bool,
     rotates: usize,
+    /// Whether the vault's header is taken, and how often it was.
+    takes_header: bool,
+    headers: usize,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -97,6 +100,10 @@ impl Worker {
             return Some(json!({}));
         }
         call.bearer?;
+        if path == "/v2/auth/header" && self.takes_header {
+            self.headers += usize::from(call.post);
+            return Some(json!({}));
+        }
         if path == "/v2/auth/challenge" {
             if self.silent_auth {
                 return None;
@@ -451,6 +458,75 @@ fn only_an_address_this_vault_sealed_opens_a_sync() -> TestRes {
             WebSync::open(&b.core, meta, keys, pin, None, stored).is_err(),
             "{stored}"
         );
+    }
+    Ok(())
+}
+
+/// "ok" says how a pass ended, not that the server has everything: the first pass of a new device ends well with nothing
+/// sent. Only `sent` may tell the person that nothing would be lost.
+#[test]
+fn a_pass_that_ends_well_is_not_yet_everything_sent() -> TestRes {
+    let sent = |report: &Value| report.get("sent") == Some(&json!(true));
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    let report = b.pass(&mut sync, NOW)?;
+    assert_eq!(report.pointer("/status/code"), Some(&json!("ok")));
+    assert!(b.net.0.borrow().ops.is_empty() && !sent(&report));
+    // The items go out, but the header does not: a new recovery code would not work yet.
+    let report = b.pass(&mut sync, NOW + 500.0)?;
+    assert!(!b.net.0.borrow().ops.is_empty() && !sent(&report));
+    assert_eq!(report.get("header_sent"), Some(&json!(false)));
+
+    b.net.0.borrow_mut().takes_header = true;
+    let mut last = Value::Null;
+    for pass in 2..6 {
+        last = b.pass(&mut sync, NOW + 500.0 * f64::from(pass))?;
+        assert!(b.net.0.borrow().headers > 0 || !sent(&last));
+    }
+    assert!(sent(&last), "{last}");
+    assert_eq!(last.get("header_sent"), Some(&json!(true)));
+    Ok(())
+}
+
+/// Passes until the server has everything, which takes a few after a change; the last report.
+fn until_sent(b: &mut Browser, sync: &mut WebSync, from: f64) -> TestRes<Value> {
+    let mut last = Value::Null;
+    for pass in 0..6 {
+        last = b.pass(sync, from + 500.0 * f64::from(pass))?;
+        if last.get("sent") == Some(&json!(true)) {
+            break;
+        }
+    }
+    Ok(last)
+}
+
+#[test]
+fn a_new_folder_a_move_and_the_trash_reach_the_server() -> TestRes {
+    let mut b = browser()?;
+    b.net.0.borrow_mut().takes_header = true;
+    let mut sync = b.open(None)?;
+    assert!(!b.core.in_step);
+    until_sent(&mut b, &mut sync, NOW)?;
+    assert!(b.core.in_step);
+
+    let made = b
+        .core
+        .manage(r#"{"do":"add_folder","name":"Work"}"#, 1002.0)?;
+    let made: Value = serde_json::from_str(&made)?;
+    let folder = field(&made, "folder")?;
+    let steps = [
+        json!({"do": "move", "id": b.item, "folder": folder}),
+        json!({"do": "trash", "id": b.item}),
+        json!({"do": "restore", "id": b.item}),
+        json!({"do": "trash", "id": b.item}),
+        json!({"do": "empty_trash"}),
+    ];
+    for (n, step) in (1_u32..).zip(&steps) {
+        let before = b.net.0.borrow().ops.len();
+        b.core.manage(&step.to_string(), 1002.0 + f64::from(n))?;
+        let report = until_sent(&mut b, &mut sync, NOW + 10_000.0 * f64::from(n))?;
+        assert_eq!(report.get("sent"), Some(&json!(true)), "{step}");
+        assert!(b.net.0.borrow().ops.len() > before, "{step} was pushed");
     }
     Ok(())
 }

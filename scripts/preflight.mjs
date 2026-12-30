@@ -33,6 +33,7 @@ import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./ci/trust-
 import { ungatedPackages, unrunNodeTests } from "./ci/unrun-node-tests.mjs";
 import { regressionProblems } from "./ci/regressions-hold.mjs";
 import { unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
+import { unrunTests } from "./ci/unrun-tests.mjs";
 import { copyProblems } from "./ownership/catalog.mjs";
 
 /** The versions each registry already serves; scripts/refresh-registry-record.mjs brings it up to date. */
@@ -657,6 +658,12 @@ function regressionsHold({ root, files }) {
   return regressionProblems({ root, register: readJson(root, "regressions.json") });
 }
 
+/** G48: no crate has tests behind a feature that no build turns on. Gate checks it too, but only when it builds, after the merge. */
+function featureTestsRun({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  return unrunTests({ root, files, parseToml: loadTomlParse() }).map((problem) => ({ file: ".gate.toml", problem, fix: "name the feature under [workspace.<crate>] features in .gate.toml, in the same change that adds it" }));
+}
+
 export const RULES = Object.freeze([
   { id: "eol-pinned", gap: "G25", run: eolPinned },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
@@ -675,6 +682,7 @@ export const RULES = Object.freeze([
   { id: "node-tests-run", gap: "G42", run: nodeTestsRun },
   { id: "unit-tests-present", gap: "G46", run: unitTestsPresent },
   { id: "regressions-hold", gap: "G47", run: regressionsHold },
+  { id: "feature-tests-run", gap: "G48", run: featureTestsRun },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "qa-platform", gap: "G13", run: qaPlatform },
   { id: "test-harness", gap: "G14", run: testHarness },

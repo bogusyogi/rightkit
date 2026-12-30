@@ -43,16 +43,21 @@ impl<H: ShareHost> Supervisor<H> {
         })
     }
 
-    pub(super) fn queue_route(&'static self, peer: RoutePeer, job: impl FnOnce() + Send + 'static) {
+    pub(super) fn queue_route(
+        &'static self,
+        peer: RoutePeer,
+        request: &str,
+        job: impl FnOnce() + Send + 'static,
+    ) {
         if let Err(refused) = self.route_queue().route(peer, job) {
             match refused {
                 Refused::Full(peer) => {
                     self.refused_line(peer, Mesh::route_queue_refused);
-                    self.notice(self.host.text(Text::SendQueueFull));
+                    self.send_failed(request, self.host.text(Text::SendQueueFull));
                 }
                 Refused::Disconnected(peer) => {
                     self.refused_line(peer, Mesh::route_worker_down);
-                    self.notice(self.host.text(Text::SendWorkerDown));
+                    self.send_failed(request, self.host.text(Text::SendWorkerDown));
                 }
             }
         }
@@ -147,7 +152,8 @@ impl<H: ShareHost> Supervisor<H> {
                 let request = command["requestId"].as_str().unwrap_or("").to_string();
                 match tag {
                     Some(tag) if mesh::is_target(&target) => {
-                        self.queue_route(RoutePeer::Known(target.clone()), move || {
+                        let asked = request.clone();
+                        self.queue_route(RoutePeer::Known(target.clone()), &asked, move || {
                             match self.mesh().send_agent(&target, paths, tag) {
                                 Ok(transfer) => self.record_send_request(&request, &transfer),
                                 Err(error) => {
@@ -158,12 +164,12 @@ impl<H: ShareHost> Supervisor<H> {
                                             json!({ "peer": target, "code": error.code }),
                                         );
                                     }
-                                    self.notice(error.message)
+                                    self.send_failed(&request, error.message)
                                 }
                             }
                         });
                     }
-                    _ => self.notice(self.host.text(Text::ChatFilesPairedOnly)),
+                    _ => self.send_failed(&request, self.host.text(Text::ChatFilesPairedOnly)),
                 }
                 return;
             }
@@ -173,11 +179,12 @@ impl<H: ShareHost> Supervisor<H> {
                 let clipboard = command["clipboard"].as_bool().unwrap_or(false);
                 let target = target.to_string();
                 let request = command["requestId"].as_str().unwrap_or("").to_string();
-                self.queue_route(RoutePeer::Known(target.clone()), move || {
+                let asked = request.clone();
+                self.queue_route(RoutePeer::Known(target.clone()), &asked, move || {
                     let sent = self.mesh_or_lan(&target, paths, text, clipboard);
                     match sent {
                         Ok(transfer) => self.record_send_request(&request, &transfer),
-                        Err(message) => self.notice(message),
+                        Err(message) => self.send_failed(&request, message),
                     }
                 });
                 return;
@@ -209,7 +216,8 @@ impl<H: ShareHost> Supervisor<H> {
         }
         let Some(service) = self.current_service() else {
             if command["command"] == "send" {
-                self.notice(self.host.text(Text::NotRunning));
+                let request = command["requestId"].as_str().unwrap_or("");
+                self.send_failed(request, self.host.text(Text::NotRunning));
             }
             return;
         };
@@ -219,12 +227,10 @@ impl<H: ShareHost> Supervisor<H> {
                 let paths = string_list(&command["paths"]);
                 let text = command["text"].as_str().map(str::to_string);
                 let clipboard = command["clipboard"].as_bool().unwrap_or(false);
+                let request = command["requestId"].as_str().unwrap_or("");
                 match self.send_local(&service, to, paths, text, clipboard) {
-                    Ok(transfer) => self.record_send_request(
-                        command["requestId"].as_str().unwrap_or(""),
-                        &transfer,
-                    ),
-                    Err(message) => self.notice(message),
+                    Ok(transfer) => self.record_send_request(request, &transfer),
+                    Err(message) => self.send_failed(request, message),
                 }
             }
             Some("accept") => {

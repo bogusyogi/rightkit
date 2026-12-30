@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::hub_client::write_plain;
 use crate::mesh_host::HostBase;
-use crate::{TrustState, lock, now_ms};
+use crate::{Standing, TrustState, lock, now_ms};
 
 /// The file names under the state folder, and how long a seen twin counts as present.
 #[derive(Clone, Copy, Debug)]
@@ -241,6 +241,74 @@ impl<H: TrustHost> MeshTrust<H> {
         );
     }
 
+    /// What the owner's records say now about the local-network device with `fingerprint`: the
+    /// answer a host gives for [`crate::supervisor::ShareHost::lan_standing`]. `paired` says
+    /// whether a device is paired now, `None` when the list cannot be read. A device that is
+    /// nobody's twin is left to its local-network record. Refused: the twin of a paired device
+    /// that is denied or no longer paired, the twin of a removed one included.
+    pub fn lan_standing(
+        &self,
+        fingerprint: &str,
+        paired: impl FnOnce(&str) -> Option<bool>,
+    ) -> Standing {
+        let device_id = {
+            let _guard = lock(&self.bindings);
+            let (Ok(bound), Ok(removed)) = (
+                read_held::<HashMap<String, String>>(&self.lan_bindings_file()),
+                read_held::<HashMap<String, String>>(&self.removed_file()),
+            ) else {
+                return Standing::Unknown;
+            };
+            bound
+                .into_iter()
+                .find(|(_, fp)| fp.eq_ignore_ascii_case(fingerprint))
+                .map(|(device, _)| device)
+                .or_else(|| {
+                    removed
+                        .into_iter()
+                        .find(|(fp, _)| fp.eq_ignore_ascii_case(fingerprint))
+                        .map(|(_, device)| device)
+                })
+        };
+        let Some(device_id) = device_id else {
+            return Standing::Clear;
+        };
+        match paired(&device_id) {
+            Some(true) => {}
+            Some(false) => return Standing::Refused,
+            None => return Standing::Unknown,
+        }
+        let _guard = lock(&self.write);
+        match read_held::<HashMap<String, String>>(&self.trust_file()) {
+            Ok(trust) if record_in(&trust, &device_id) == Some(TrustState::Deny) => {
+                Standing::Refused
+            }
+            Ok(_) => Standing::Clear,
+            Err(_) => Standing::Unknown,
+        }
+    }
+
+    /// The fingerprint each removed device was bound to, with the device it was.
+    fn removed_file(&self) -> PathBuf {
+        self.unconfirmed_bindings_file()
+            .with_extension("removed.json")
+    }
+
+    /// The owner decided about `fingerprint` themselves: a removal before it no longer counts.
+    fn end_removed(&self, fingerprint: &str) {
+        let _guard = lock(&self.bindings);
+        let file = self.removed_file();
+        let Ok(mut map) = read_held::<HashMap<String, String>>(&file) else {
+            return;
+        };
+        let before = map.len();
+        map.retain(|fp, _| !fp.eq_ignore_ascii_case(fingerprint));
+        if map.len() != before {
+            let saved = self.save(&file, &map);
+            self.host.wrote("removed_twin", saved.map_err(Into::into));
+        }
+    }
+
     pub fn set_trust(&self, device_id: &str, state: TrustState) -> Result<(), SaveFailure> {
         let _pair = lock(&self.pair);
         self.write_trust(device_id, state)?;
@@ -258,6 +326,7 @@ impl<H: TrustHost> MeshTrust<H> {
 
     pub fn lan_trust_written(&self, fingerprint: &str, state: TrustState) {
         self.end_pause(fingerprint);
+        self.end_removed(fingerprint);
         if let Some(device_id) = self.bound_device_of(fingerprint) {
             let ok = self.pair_side(&device_id, "mesh", || {
                 self.write_trust(&device_id, state).is_ok()
@@ -297,6 +366,7 @@ impl<H: TrustHost> MeshTrust<H> {
 
     pub fn lan_trust_forgotten(&self, fingerprint: &str) -> std::io::Result<()> {
         self.end_pause(fingerprint);
+        self.end_removed(fingerprint);
         let Some(device_id) = self.bound_device_of(fingerprint) else {
             return Ok(());
         };
@@ -540,9 +610,21 @@ impl<H: TrustHost> MeshTrust<H> {
             sent.remove(device_id);
         }
         if let Ok(mut map) = read_held::<HashMap<String, String>>(&self.lan_bindings_file())
-            && map.remove(device_id).is_some()
+            && let Some(fingerprint) = map.remove(device_id)
         {
-            self.save_lan_bindings(&map);
+            // Remembered before the binding goes; a binding that cannot be remembered stays,
+            // and the paired list refuses it.
+            let file = self.removed_file();
+            let remembered = read_held::<HashMap<String, String>>(&file)
+                .map_err(SaveFailure::Write)
+                .and_then(|mut removed| {
+                    removed.insert(fingerprint, device_id.to_string());
+                    self.save(&file, &removed)
+                });
+            match remembered {
+                Ok(()) => self.save_lan_bindings(&map),
+                Err(failure) => self.host.wrote("removed_twin", Err(failure.into())),
+            }
         }
     }
 

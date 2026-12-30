@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.1
+
+- Fixed: a refused Cloudflare set-up or recovery proof said "already has a vault" or "did not answer" for refusals of another kind. Each named refusal has its own sentence now; one that leaves a permission in Cloudflare says to remove it.
+
+## 0.8.0
+
+- Breaking (`ABI_VERSION = 12`): `totp` also returns `period`.
+- `browse` takes `offset` and `limit`, so a vault of any size can be scrolled.
+- `trash` lists the trash and says how long it keeps an item. `manage` moves an item to the trash, restores it, empties the trash, deletes what is due, adds a folder and moves an item to another.
+- `item_forms`: the form of every item type. `itemForm`: that of a stored item, with every value it holds named. `password_strength`: the score Check-up uses, and whether the vault would take it as a master password.
+- Breaking: `importFile` takes the folder the items go to. `browse` also says how many items are in the trash.
+
+## 0.7.0
+
+- Breaking (`ABI_VERSION = 11`): `RecoveryMachine.accountId` names the account the Cloudflare proof is for. A sync report has `sent` (the server has everything that is here) and `header_sent` (a new recovery code works).
+- Prana has one address, `prana.orthiclabs.com` (rightkit-account-client 0.1.2). Ward is unchanged.
+
 ## 0.6.0
 
 - Fixed: leaving Cloudflare without approving no longer ends on a screen with no way on; Connect is offered again.

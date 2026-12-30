@@ -10976,7 +10976,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-client"
-version = "0.1.1"
+version = "0.1.4"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -10988,9 +10988,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-service"
-version = "0.2.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
+ "axum",
  "data-encoding",
  "ed25519-dalek",
  "futures-util",
@@ -11000,6 +11001,7 @@ dependencies = [
  "rightkit-account-client",
  "rightkit-cloudflare-setup",
  "rightkit-db",
+ "rightkit-http",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",
  "rsa",
@@ -12498,7 +12500,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.14"
+version = "0.3.13"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12519,7 +12521,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-adapters"
-version = "0.1.2"
+version = "0.1.1"
 dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
@@ -12545,7 +12547,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-core"
-version = "0.1.2"
+version = "0.1.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12571,50 +12573,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-chat-mailbox"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "hex",
- "hpke",
- "rightkit-circle-key",
- "rightkit-circle-list",
- "rightkit-vault-sync",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "url",
-]
-
-[[package]]
-name = "rightkit-chat-mailbox-worker"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "getrandom 0.4.3",
- "hex",
- "rcgen",
- "rightkit-chat-mailbox",
- "rightkit-circle-key",
- "rightkit-circle-list",
- "rightkit-vault-sync",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tungstenite 0.29.0",
- "wasm-bindgen",
- "worker",
-]
-
-[[package]]
 name = "rightkit-child-process"
 version = "0.5.23"
 dependencies = [
@@ -12623,34 +12581,6 @@ dependencies = [
  "tokio",
  "windows 0.62.2",
  "zeroize",
-]
-
-[[package]]
-name = "rightkit-circle-key"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hex",
- "hpke",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "zeroize",
-]
-
-[[package]]
-name = "rightkit-circle-list"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hex",
- "rightkit-vault-sync",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "worker",
 ]
 
 [[package]]
@@ -12697,65 +12627,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-code-audit-commands"
-version = "0.4.1"
-dependencies = [
- "clap",
- "hex",
- "rightkit-code-audit-engine",
- "rightkit-code-audit-provider-sdk",
- "rightkit-evidence-application",
- "rightkit-evidence-commands",
- "rightkit-evidence-contracts",
- "rightkit-evidence-effects",
- "rightkit-evidence-report",
- "rightkit-policy-rules",
- "rightkit-review",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "rightkit-code-audit-engine"
-version = "0.2.4"
-dependencies = [
- "async-trait",
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hex",
- "hmac",
- "image",
- "regex",
- "rightkit-agent-tools",
- "rightkit-agents",
- "rightkit-browser",
- "rightkit-cache",
- "rightkit-child-process",
- "rightkit-code-audit-provider-sdk",
- "rightkit-code-audit-providers-security",
- "rightkit-code-audit-review-runtime",
- "rightkit-evidence-contracts",
- "rightkit-evidence-effects",
- "rightkit-evidence-report",
- "rightkit-fs",
- "rightkit-ownership",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.2.0+spec-1.1.0",
- "walkdir",
-]
-
-[[package]]
 name = "rightkit-code-audit-provider-sdk"
 version = "0.1.3"
 dependencies = [
@@ -12772,48 +12643,6 @@ dependencies = [
  "sha2 0.11.1",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "rightkit-code-audit-providers-security"
-version = "0.1.0"
-dependencies = [
- "hex",
- "regex",
- "rightkit-evidence-contracts",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "toml 1.2.0+spec-1.1.0",
-]
-
-[[package]]
-name = "rightkit-code-audit-qualification"
-version = "0.2.0"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "rightkit-child-process",
- "rightkit-code-audit-engine",
- "rightkit-evidence-contracts",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "walkdir",
-]
-
-[[package]]
-name = "rightkit-code-audit-review-runtime"
-version = "0.1.0"
-dependencies = [
- "hex",
- "hmac",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -13241,7 +13070,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.17"
+version = "0.9.18"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -13371,7 +13200,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-device-link-core"
-version = "0.2.3"
+version = "0.2.2"
 dependencies = [
  "libc 0.2.191",
  "rightkit-agent-task-contract",
@@ -13395,7 +13224,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.2.2"
+version = "0.2.1"
 dependencies = [
  "iroh",
  "rightkit-agent-task-contract",
@@ -13403,7 +13232,6 @@ dependencies = [
  "rightkit-chat-bridge",
  "rightkit-crypto",
  "rightkit-daemon",
- "rightkit-device-link-core",
  "rightkit-engine-host",
  "rightkit-env",
  "rightkit-fs",
@@ -13530,7 +13358,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cc",
  "half",
@@ -13564,7 +13392,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-models"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "dirs",
  "flate2",
@@ -13707,7 +13535,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",
@@ -13890,42 +13718,6 @@ name = "rightkit-evidence"
 version = "0.1.1"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "rightkit-evidence-application"
-version = "0.4.1"
-dependencies = [
- "async-trait",
- "rightkit-agent-orchestration",
- "rightkit-code-audit-engine",
- "rightkit-code-audit-provider-sdk",
- "rightkit-evidence-contracts",
- "rightkit-evidence-report",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "rightkit-evidence-commands"
-version = "0.4.1"
-dependencies = [
- "clap",
- "hex",
- "rightkit-child-process",
- "rightkit-code-audit-engine",
- "rightkit-evidence-application",
- "rightkit-evidence-contracts",
- "rightkit-evidence-decisions",
- "rightkit-evidence-governance",
- "rightkit-policy-rules",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio-util",
 ]
 
 [[package]]
@@ -14916,7 +14708,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
@@ -14938,7 +14730,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -15192,7 +14984,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -15511,14 +15303,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-relay-worker"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hex",
- "rightkit-circle-list",
- "rightkit-vault-sync",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -15946,18 +15736,33 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc 0.2.191",
- "rcgen",
  "rightkit-app-cli",
  "rightkit-child-process",
- "rightkit-credentials",
  "rightkit-device-link-core",
  "rightkit-fs",
+ "rightkit-mesh",
+ "rightkit-send-core",
  "rightkit-signal",
  "rightkit-sys",
  "rightkit-wait",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "rightkit-send-core"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "rcgen",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-fs",
  "rustls",
  "serde",
  "serde_json",
@@ -16008,13 +15813,11 @@ version = "0.1.1"
 
 [[package]]
 name = "rightkit-signal-worker"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hex",
- "rightkit-circle-list",
- "rightkit-vault-sync",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -16642,7 +16445,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -16659,6 +16462,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-http",
  "rightkit-job-queue",
+ "rightkit-oauth",
  "rightkit-passkeys",
  "rightkit-password-vault",
  "rightkit-power",
@@ -16922,7 +16726,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.6.0"
+version = "0.8.1"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -16937,6 +16741,7 @@ dependencies = [
  "rightkit-cloudflare-setup",
  "rightkit-db",
  "rightkit-password-vault",
+ "rightkit-vault-health",
  "rightkit-vault-import",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",
@@ -19847,18 +19652,6 @@ dependencies = [
  "pin-project-lite",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "tokio-tungstenite"
-version = "0.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
-dependencies = [
- "futures-util",
- "log",
- "tokio",
- "tungstenite 0.29.0",
 ]
 
 [[package]]

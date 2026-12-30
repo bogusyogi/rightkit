@@ -9,7 +9,7 @@ use super::runtime::AsrRuntime;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const UNIFIED_MODEL_SUBDIR: &str = "unified_static15_b128_sym_bits4_timestamp_hybrid";
 #[cfg(not(target_os = "macos"))]
-pub(crate) const TDT_MODEL_SUBDIR: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261022";
+pub(crate) const TDT_MODEL_SUBDIR: &str = "parakeet_tdt_ultra_static1500_fp16int4_20261230";
 #[cfg(target_os = "macos")]
 const COREML_UNIFIED_MODEL_SUBDIR: &str = "parakeet-unified-en-0.6b";
 #[cfg(target_os = "macos")]

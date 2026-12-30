@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- The first Windows Ultra export serves until the new one is downloaded and activated, then it is reclaimed. `WINDOWS_TDT_PREVIOUS_*` names it; the static1500/QInt8 v3 model is `WINDOWS_TDT_V3_STATIC_*`.
+
 ## 0.4.1
 
 - The Windows Ultra pins match `rightkit-models` 0.7.12.

@@ -19,6 +19,8 @@ pub const CLEANUP_CRON: &str = "17 3 * * *";
 pub struct ProvisionRequest {
     /// Whose vault: the Worker, its database, bucket and settings are named for it.
     pub app: &'static AppProfile,
+    /// The id of the Cloudflare account it goes to, which the person owns.
+    pub cloudflare_account: String,
     /// File path to SHA-256 hex of the Worker bundle the client expects to be installed.
     pub bundle_hashes: BTreeMap<String, String>,
     /// Plain-text bindings.
@@ -40,6 +42,93 @@ pub trait Provisioner {
 #[async_trait(?Send)]
 pub trait BundleSource {
     async fn load(&self) -> Result<WorkerBundle>;
+}
+
+/// The vault Worker's name in `@rightkit/cloudflare-workers`, and the folder of its files there.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+const VAULT_WORKER: &str = "vault-sync";
+
+/// `manifest.json` of `@rightkit/cloudflare-workers`: the Workers it holds, by name.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+struct Package {
+    schema: String,
+    workers: BTreeMap<String, Manifest>,
+}
+
+/// One Worker of the package: what it needs and its files.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+pub(crate) struct Manifest {
+    main_module: String,
+    compatibility_date: String,
+    #[serde(default)]
+    compatibility_flags: Vec<String>,
+    pub files: Vec<ManifestFile>,
+}
+
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+pub(crate) struct ManifestFile {
+    pub path: String,
+    content_type: String,
+    sha256: String,
+}
+
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+impl Manifest {
+    pub fn read(json: &[u8]) -> Result<Self> {
+        let mut package: Package = serde_json::from_slice(json).map_err(|_| Error::storage())?;
+        if package.schema != "rightkit-cloudflare-workers/1" {
+            return Err(Error::storage());
+        }
+        package
+            .workers
+            .remove(VAULT_WORKER)
+            .ok_or_else(Error::storage)
+    }
+
+    /// Where the package keeps `file`.
+    pub fn place(file: &ManifestFile) -> String {
+        format!("{VAULT_WORKER}/{}", file.path)
+    }
+
+    /// The bundle, given what each of [`Self::files`] holds, in order. The set-up checks the hashes.
+    pub fn bundle(self, contents: Vec<Vec<u8>>) -> WorkerBundle {
+        WorkerBundle {
+            main_module: self.main_module,
+            compatibility_date: self.compatibility_date,
+            compatibility_flags: self.compatibility_flags,
+            parts: self
+                .files
+                .into_iter()
+                .zip(contents)
+                .map(
+                    |(file, content)| rightkit_cloudflare_setup::WorkerModulePart {
+                        content,
+                        name: file.path,
+                        content_type: file.content_type,
+                        sha256: file.sha256,
+                    },
+                )
+                .collect(),
+        }
+    }
 }
 
 /// `rightkit-cloudflare-setup`, making its calls through the host's [`Outbound`].
@@ -65,7 +154,7 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
     }
     Ok(SetupPlan {
         owner_tag: app.owner_tag.to_owned(),
-        account_id: None,
+        account_id: Some(request.cloudflare_account.clone()),
         allow_paid_plan: false,
         workers: vec![WorkerSpec {
             name: app.worker_name.to_owned(),
@@ -189,6 +278,7 @@ mod tests {
         };
         let request = |app: &'static AppProfile| ProvisionRequest {
             app,
+            cloudflare_account: "0123456789abcdef0123456789abcdef".to_owned(),
             bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash.clone())]),
             vars: worker_vars(app, &"ab".repeat(32), "https://ward.example.com"),
             claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),

@@ -18,10 +18,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(target_os = "macos"))]
-const WINDOWS_TDT_MARKER: &str = "windows-tdt-retired-reclaimed-20261022";
+const WINDOWS_TDT_MARKER: &str = "windows-tdt-retired-reclaimed-20261230";
 /// Reclaim markers of earlier switches; removed once this one completes.
 #[cfg(not(target_os = "macos"))]
-const WINDOWS_TDT_PREVIOUS_RECLAIM_MARKERS: [&str; 2] = [
+const WINDOWS_TDT_PREVIOUS_RECLAIM_MARKERS: [&str; 3] = [
+    "windows-tdt-retired-reclaimed-20261022",
     "windows-tdt-retired-reclaimed-20260722",
     "windows-tdt-legacy-reclaimed-20260720",
 ];
@@ -235,6 +236,8 @@ pub fn reclaim_superseded_windows_tdt() -> Option<u64> {
         for old_marker in [
             crate::model_paths::WINDOWS_TDT_PREVIOUS_ACTIVATED_MARKER,
             crate::model_paths::WINDOWS_TDT_PREVIOUS_ACTIVATING_MARKER,
+            crate::model_paths::WINDOWS_TDT_V3_STATIC_ACTIVATED_MARKER,
+            crate::model_paths::WINDOWS_TDT_V3_STATIC_ACTIVATING_MARKER,
             crate::model_paths::WINDOWS_TDT_OLDER_ACTIVATED_MARKER,
             crate::model_paths::WINDOWS_TDT_OLDER_ACTIVATING_MARKER,
         ] {

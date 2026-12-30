@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-account-service"
-version = "0.2.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
@@ -40,9 +40,16 @@ service = [
 ]
 # The Cloudflare Worker host.
 worker-host = ["service", "dep:worker", "dep:wasm-bindgen", "dep:js-sys", "dep:futures-util"]
+# The native host: one program with SQLite, behind the site's own web server.
+server = ["service", "dep:axum", "dep:tokio", "dep:rightkit-db", "dep:rightkit-http"]
+
+[[bin]]
+name = "rightkit-account-service"
+path = "src/bin/rightkit-account-service.rs"
+required-features = ["server"]
 
 [dependencies]
-rightkit-account-client = { version = "0.1.1", path = "../rightkit-account-client", optional = true }
+rightkit-account-client = { version = "0.1.3", path = "../rightkit-account-client", optional = true }
 data-encoding = { version = "2", optional = true }
 sha2 = { version = "0.11", optional = true }
 # Ticket format (C3) and the one-use-id and throttle SQL.
@@ -65,8 +72,15 @@ wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }
 futures-util = { version = "0.3", optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+# SQLite is part of the program.
+rightkit-db = { version = "0.5.14", path = "../rightkit-db", optional = true, default-features = false, features = ["bundled"] }
+rightkit-http = { version = "0.4.5", path = "../rightkit-http", optional = true, default-features = false }
+
 [dev-dependencies]
-rightkit-account-client = { version = "0.1.1", path = "../rightkit-account-client" }
+rightkit-account-client = { version = "0.1.3", path = "../rightkit-account-client" }
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false }
 getrandom = { version = "0.4", features = ["sys_rng"] }
 url = "2.5"
@@ -74,7 +88,7 @@ rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", defa
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15", "getrandom"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 rightkit-vault-sync-server = { version = "0.3.1", path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
 
 # The test server's SQLite: Windows has none of its own to link.
@@ -91,4 +105,4 @@ indexing_slicing = "deny"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "stateless Cloudflare Workers fetch handler running per request with no background threads, timers, or listeners."
+continuous_reason = "the Worker host is stateless and runs per request; the optional server feature owns one caller-started HTTP listener (TcpListener + axum::serve), one hourly clean-up timer, one blocking thread per request for SQLite and outgoing calls, and #[tokio::main] in its program, all ended by the stop future given to serve()."

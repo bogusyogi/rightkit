@@ -51,7 +51,7 @@ fn sample_pins() -> ParakeetUltraPins {
 fn ids_routes_and_urls_follow_the_live_workers_fixed_routes() {
     assert_eq!(
         PARAKEET_ULTRA_WINDOWS_ID,
-        "parakeet_tdt_ultra_static1500_fp16int4_20261022"
+        "parakeet_tdt_ultra_static1500_fp16int4_20261230"
     );
     assert_eq!(PARAKEET_ULTRA_MACOS_ID, "parakeet-tdt-ultra");
     assert_eq!(
@@ -89,9 +89,9 @@ fn the_windows_pins_are_the_sealed_archive_values_and_cover_the_layout() {
     let pins = PARAKEET_ULTRA_WINDOWS_PINS.expect("the Windows archive is sealed");
     assert_eq!(
         pins.archive_sha256,
-        "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e"
+        "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12"
     );
-    assert_eq!(pins.archive_size, 317_169_546);
+    assert_eq!(pins.archive_size, 317_169_600);
     let expected: [(&str, u64, &str); 7] = [
         (
             "config.json",
@@ -436,7 +436,7 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     assert_eq!(spec.id, PARAKEET_ULTRA_WINDOWS_ID);
     assert_eq!(
         spec.version,
-        "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e"
+        "e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12"
     );
     assert!(spec.can_download() && spec.requires_grant());
     assert_eq!(spec.files.len(), 7);
@@ -453,9 +453,9 @@ fn windows_has_a_live_spec_from_the_sealed_pins() {
     assert_eq!(*url, Some(PARAKEET_ULTRA_WINDOWS_URL));
     assert_eq!(
         *sha256,
-        Some("f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e")
+        Some("e51103ce51b8b63bc2ecebaa14136f04f88cfa7909d3a5529af329acb762fd12")
     );
-    assert_eq!(*size, Some(317_169_546));
+    assert_eq!(*size, Some(317_169_600));
     assert!(*requires_auth);
 }
 
@@ -477,6 +477,7 @@ fn explicit_well_formed_pins_make_the_spec_on_this_platform() {
     assert_eq!(
         spec.retired_store_ids,
         [
+            "parakeet_tdt_ultra_static1500_fp16int4_20261022",
             "parakeet_tdt_v3_static1500_qint8_20260722",
             "parakeet-tdt-v3-coreml-compiled-5f8888117f47",
             "parakeet_tdt_v3_dynamic_b64_fp16storage_20260720"

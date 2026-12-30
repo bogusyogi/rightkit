@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.0
+
+- `/session/app` and `/login/app`: a person signed in at the shop lets a desktop or phone app in. The code is for the app that began, for one use, for a minute.
+- Breaking: only the owner of the Cloudflare account sets a vault up or proves it, and only of the account the vault was set up in. `AccountStore::set_worker` and `by_worker` carry that account's id, `ProvisionRequest` names it, and the `accounts` table has a new column. No database of an earlier version is upgraded: none is in use.
+- `AccountConfig::site_sign_in_only` (`SITE_SIGN_IN_ONLY=yes`) closes the other sign-in routes.
+
+## 0.5.1
+
+- A shop customer id that is not a UUID is refused: a counted one could be another person's in another store.
+
+## 0.5.0
+
+- Breaking: a shop customer's account is named for the app, not for the store's slug, so that the store can be renamed. No service with accounts of the old form is known. `Sessions::store` is gone.
+
+## 0.4.0
+
+- Breaking: `BUNDLE_DIR`, and the Worker host's `BUNDLE` bucket, hold the `dist` of `@rightkit/cloudflare-workers` as published. The hand-made `manifest.json` of one Worker is no longer read.
+
+## 0.3.0
+
+- The `server` feature and the program `rightkit-account-service`: the service on a server of its own, with SQLite, a ticket key made at the first start, and the vault Worker bundle in a folder. The settings have the Worker host's names.
+
 ## 0.2.0
 
 - Breaking: `AccountConfig::app` and `ProvisionRequest::app` name the app served (`WARD` or `PRANA`). Tickets, password checks, the vault claim and the Cloudflare names all come from it, and one app's sessions are refused by another's service. The Worker host requires the `APP_PROFILE` setting. `VAULT_APP` is gone.

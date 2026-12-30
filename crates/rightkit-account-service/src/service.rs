@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use data_encoding::HEXLOWER;
+use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, KeyInit, Mac};
 use rightkit_account_client::AppProfile;
@@ -24,6 +24,8 @@ pub const API_PREFIX: &str = "/api/account/v1";
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 /// A new `workers.dev` route can take a few seconds to answer.
 const CLAIM_ATTEMPTS: usize = 3;
+/// The browser is back in the app in a moment; a code that is not used by then was lost.
+const APP_CODE_LIFETIME_S: u64 = 60;
 /// The scope all sign-in routes are counted in.
 const SIGN_IN: &str = "signin";
 /// Sign-in requests a minute from one network, over all sign-in routes. Many people share an address.
@@ -44,6 +46,8 @@ pub struct AccountConfig {
     pub cf_redirect_uris: Vec<String>,
     /// The web app's origin, the only one a vault Worker lets a browser call it from.
     pub web_origin: String,
+    /// People sign in at the site and nowhere else: the routes for an address and password or a provider are closed.
+    pub site_sign_in_only: bool,
     pub providers: Vec<OidcProvider>,
 }
 
@@ -232,10 +236,57 @@ fn session_origin(app: &AppProfile, account: &Account) -> String {
     format!("{}#{login}", app.account_origin)
 }
 
+/// What a code for an app is bound to: the sign-in as it is now, the address it goes back to and the app that began.
+fn app_sign_in(app: &AppProfile, account: &Account, redirect: &str, challenge: &str) -> String {
+    let session = session_origin(app, account);
+    let bound = digest_hex(&[
+        session.as_bytes(),
+        redirect.as_bytes(),
+        challenge.as_bytes(),
+    ]);
+    format!("{}#app-{bound}", app.account_origin)
+}
+
+/// The phone app's own address, or a port of the person's own computer for a desktop app (RFC 8252).
+fn app_may_return_to(app: &AppProfile, redirect: &str) -> bool {
+    let port = redirect
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.strip_suffix("/signed-in"));
+    redirect == app.app_return
+        || port.is_some_and(|port| {
+            !port.starts_with('0')
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|port| port >= 1024)
+        })
+}
+
+fn url_safe(raw: &str, length: core::ops::RangeInclusive<usize>) -> bool {
+    length.contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn random_id() -> Result<[u8; 16]> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::storage())?;
     Ok(bytes)
+}
+
+fn sign_in_closed() -> Error {
+    Error::new(
+        501,
+        "provider_not_available",
+        "that sign-in is not available",
+    )
+}
+
+fn not_the_owner() -> Error {
+    Error::new(
+        403,
+        "not_the_owner",
+        "sign in to Cloudflare as the owner of the account",
+    )
 }
 
 fn login_refused() -> Error {
@@ -330,7 +381,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 | "/login/bind"
                 | "/login/email"
                 | "/login/oauth"
+                | "/login/app"
                 | "/session"
+                | "/session/app"
                 | "/cf/provision"
                 | "/recover/cf-prove"
         ) {
@@ -345,6 +398,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         }
         if request.method != "POST" {
             return Err(Error::new(405, "method_not_allowed", "use POST"));
+        }
+        if self.config.site_sign_in_only
+            && matches!(path, "/signup/email" | "/login/email" | "/login/oauth")
+        {
+            return Err(sign_in_closed());
         }
         // Requiring JSON keeps a plain cross-site form out. A route that uses the cookie also
         // checks the origin.
@@ -372,7 +430,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             "/login/email" => self.login_email(&body, &from, now).await,
             "/login/bind" => self.bind_login(&body, browser, &from, now).await,
             "/login/oauth" => self.login_oauth(&body, &from, now).await,
+            "/login/app" => self.login_app(&body, &from, now).await,
             "/session" => self.session(browser, &from, now).await,
+            "/session/app" => self.session_for_app(&body, browser, &from, now).await,
             "/cf/provision" => self.provision(&body, &from, now).await,
             _ => self.recover(&body, &from, now).await,
         }
@@ -443,13 +503,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         domain: &str,
         account_id: &str,
         origin: &str,
+        lifetime_s: u64,
         now_ms: i64,
     ) -> Result<(String, u64)> {
         let ticket = Ticket {
             account_id: account_id.to_owned(),
             worker_origin: origin.to_owned(),
             ticket_id: random_id()?,
-            expires_at: seconds(now_ms).saturating_add(TICKET_MAX_LIFETIME_S),
+            expires_at: seconds(now_ms).saturating_add(lifetime_s),
         };
         let signature = SigningKey::from_bytes(&self.config.ticket_seed)
             .sign(&ticket.signed_bytes(domain))
@@ -463,12 +524,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.config.app.access_ticket_domain,
             &account.account_id,
             origin,
+            TICKET_MAX_LIFETIME_S,
             now_ms,
         )?;
         let (level1_session, session_expires_at) = self.ticket(
             self.config.app.level1_session_domain,
             &account.account_id,
             &session_origin(self.config.app, account),
+            TICKET_MAX_LIFETIME_S,
             now_ms,
         )?;
         let mut reply = json!({
@@ -528,8 +591,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
 
     /// Sign in the account of a proven login, creating it on first sight.
     async fn sign_in_as(&self, login_identity: String, now_ms: i64) -> Result<(u16, Value)> {
+        let account = self.account_of(login_identity).await?;
+        self.signed_in(&account, now_ms)
+    }
+
+    /// The account of a proven login, made at its first sign-in.
+    async fn account_of(&self, login_identity: String) -> Result<Account> {
         if let Some(account) = self.store.by_login(&login_identity).await? {
-            return self.signed_in(&account, now_ms);
+            return Ok(account);
         }
         let account = Account {
             account_id: HEXLOWER.encode(&random_id()?),
@@ -539,15 +608,13 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             totp_seed: None,
         };
         if self.store.create(&account).await? {
-            return self.signed_in(&account, now_ms);
+            return Ok(account);
         }
         // Another request created it between the two calls.
-        let account = self
-            .store
+        self.store
             .by_login(&login_identity)
             .await?
-            .ok_or_else(Error::storage)?;
-        self.signed_in(&account, now_ms)
+            .ok_or_else(Error::storage)
     }
 
     /// The login of the shop customer this browser is signed in as. The id is the key, never the
@@ -567,7 +634,8 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .await?
             .ok_or(Error::new(401, "signed_out", "sign in first"))?;
         Ok((
-            format!("sellright:{}:{}", sessions.store(), customer.id),
+            // The app, not the store's slug: a renamed store keeps its people.
+            format!("sellright:{}:{}", self.config.app.id, customer.id),
             customer.email,
         ))
     }
@@ -586,6 +654,62 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             map.insert("email".to_owned(), json!(email));
         }
         Ok((status, reply))
+    }
+
+    /// `POST /session/app`: the person signed in here lets the app that opened this page in. The answer is where to send
+    /// the browser: back to the app, with a code that only the app that began can use, once, within a minute. The page
+    /// asks the person first: anybody can open it with a link.
+    async fn session_for_app(
+        &self,
+        body: &Body,
+        browser: Browser<'_>,
+        from: &Caller,
+        now_ms: i64,
+    ) -> Result<(u16, Value)> {
+        let redirect = text(body, "redirect_uri")?;
+        let challenge = text(body, "code_challenge")?;
+        let state = text(body, "state")?;
+        if !app_may_return_to(self.config.app, redirect)
+            || !url_safe(challenge, 43..=43)
+            || !url_safe(state, 16..=128)
+        {
+            return Err(Error::bad_request());
+        }
+        self.sign_in_ceiling(from, now_ms).await?;
+        let (login_identity, _) = self.shop_identity(browser).await?;
+        let account = self.account_of(login_identity).await?;
+        let (code, _) = self.ticket(
+            self.config.app.app_sign_in_domain,
+            &account.account_id,
+            &app_sign_in(self.config.app, &account, redirect, challenge),
+            APP_CODE_LIFETIME_S,
+            now_ms,
+        )?;
+        Ok((
+            200,
+            json!({"return_to": format!("{redirect}?code={code}&state={state}")}),
+        ))
+    }
+
+    /// `POST /login/app`: the code a sign-in in the browser gave the app, with the secret behind its challenge. The same
+    /// answer as `/login/email`.
+    async fn login_app(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        let verifier = text(body, "code_verifier")?;
+        let redirect = text(body, "redirect_uri")?;
+        if !cloudflare::valid_code_verifier(verifier) {
+            return Err(Error::bad_request());
+        }
+        self.sign_in_ceiling(from, now_ms).await?;
+        let challenge = BASE64URL_NOPAD.encode(&Sha256::digest(verifier.as_bytes()));
+        let account = self
+            .spend_ticket(
+                self.config.app.app_sign_in_domain,
+                text(body, "code")?,
+                now_ms,
+                |account| app_sign_in(self.config.app, account, redirect, &challenge),
+            )
+            .await?;
+        self.signed_in(&account, now_ms)
     }
 
     /// Free a shop login for the vault moving to it: signing in once already made an account for
@@ -686,6 +810,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         ];
         let to_shop = domain == self.config.app.recovery_session_domain
             && !new_login.iter().any(|name| body.contains_key(*name));
+        if self.config.site_sign_in_only && !to_shop {
+            return Err(sign_in_closed());
+        }
         // The new login is checked before the ticket is spent.
         let new = if to_shop {
             Account {
@@ -764,6 +891,24 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
 
     /// The account a ticket of `domain` names, for this service and the current sign-in, spending the ticket.
     async fn ticket_account(&self, domain: &str, raw: &str, now_ms: i64) -> Result<Account> {
+        self.spend_ticket(domain, raw, now_ms, |account| {
+            if domain == self.config.app.level1_session_domain {
+                session_origin(self.config.app, account)
+            } else {
+                self.config.app.account_origin.to_owned()
+            }
+        })
+        .await
+    }
+
+    /// The account a ticket of `domain` names, spending the ticket. `bound_to` says what the ticket must carry for it.
+    async fn spend_ticket(
+        &self,
+        domain: &str,
+        raw: &str,
+        now_ms: i64,
+        bound_to: impl FnOnce(&Account) -> String,
+    ) -> Result<Account> {
         let decoded = Ticket::decode(domain, raw).ok_or_else(ticket_refused)?;
         let key = SigningKey::from_bytes(&self.config.ticket_seed).verifying_key();
         key.verify_strict(
@@ -788,12 +933,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .by_id(&ticket.account_id)
             .await?
             .ok_or_else(ticket_refused)?;
-        let expected = if domain == self.config.app.level1_session_domain {
-            session_origin(self.config.app, &account)
-        } else {
-            self.config.app.account_origin.to_owned()
-        };
-        if ticket.worker_origin != expected {
+        if ticket.worker_origin != bound_to(&account) {
             return Err(ticket_refused());
         }
         Ok(account)
@@ -838,9 +978,25 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         now_ms: i64,
     ) -> Result<String> {
         let claim_secret = cloudflare::random_secret()?;
+        // Decided before anything is written: only an account's owner can prove a vault later, so nobody else sets one
+        // up in it.
+        let owned = cloudflare::owned_accounts(&self.outbound, grant).await?;
+        let mut owned = owned.into_iter();
+        let cloudflare_account = match (owned.next(), owned.next()) {
+            (Some(only), None) => only,
+            (None, _) => return Err(not_the_owner()),
+            _ => {
+                return Err(Error::new(
+                    409,
+                    "choose_cloudflare_account",
+                    "allow one Cloudflare account only",
+                ))
+            }
+        };
         let request = ProvisionRequest {
             bundle_hashes,
             app: self.config.app,
+            cloudflare_account,
             vars: worker_vars(
                 self.config.app,
                 &HEXLOWER.encode(&self.ticket_public_key()),
@@ -874,7 +1030,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.claim(&account.account_id, &url, &claim_secret, &claim, now_ms)
                 .await?;
         }
-        if !self.store.set_worker_url(&account.account_id, &url).await? {
+        if !self
+            .store
+            .set_worker(&account.account_id, &url, &request.cloudflare_account)
+            .await?
+        {
             return Err(Error::new(
                 409,
                 "vault_exists",
@@ -938,6 +1098,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.config.app.access_ticket_domain,
             account_id,
             url,
+            TICKET_MAX_LIFETIME_S,
             now_ms,
         )?;
         let reply = self
@@ -961,14 +1122,17 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         self.sign_in_ceiling(from, now_ms).await?;
         let wanted = optional(body, "account_id")?;
         let grant = self.grant(body).await?;
-        let origins = cloudflare::worker_origins(&self.outbound, &grant).await;
+        let owned = cloudflare::owned_workers(&self.outbound, &grant).await;
         let revoked = cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await;
         revoked?;
-        let origins = origins?;
+        let owned = owned?;
 
         let mut found = Vec::new();
-        for origin in &origins {
-            found.extend(self.store.by_worker_url(origin).await?);
+        for worker in &owned {
+            let at = self
+                .store
+                .by_worker(&worker.origin, &worker.cloudflare_account);
+            found.extend(at.await?);
         }
         if let Some(wanted) = wanted {
             found.retain(|a| a.account_id == wanted);
@@ -1002,6 +1166,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.config.app.recovery_session_domain,
             &account.account_id,
             self.config.app.account_origin,
+            TICKET_MAX_LIFETIME_S,
             now_ms,
         )?;
         let mut reply = json!({
@@ -1017,12 +1182,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 self.config.app.recovery_ticket_domain,
                 &account.account_id,
                 origin,
+                TICKET_MAX_LIFETIME_S,
                 now_ms,
             )?;
             let (access_ticket, _) = self.ticket(
                 self.config.app.access_ticket_domain,
                 &account.account_id,
                 origin,
+                TICKET_MAX_LIFETIME_S,
                 now_ms,
             )?;
             map.insert("sync_worker_url".to_owned(), json!(origin));
@@ -1114,6 +1281,7 @@ mod tests {
                 cf_client_id: "cf".into(),
                 cf_redirect_uris: vec![],
                 web_origin: "https://web.example".into(),
+                site_sign_in_only: false,
                 providers: vec![],
             },
         );

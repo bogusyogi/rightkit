@@ -1,4 +1,7 @@
 # Changelog
+## 0.3.4
+
+- New: `peer_hello_now` asks a peer's hello again instead of answering from the cache.
 
 ## 0.3.3
 

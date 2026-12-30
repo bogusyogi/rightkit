@@ -272,6 +272,7 @@ impl WebSync {
     pub fn pass(&mut self, core: &mut Core, fetch: Fetch<'_>, now_ms: f64) -> Result<String> {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
+        core.in_step = false;
         let server = self.carrier(fetch, now);
         // A change whose outcome was never learned (a lost answer, a closed tab) is settled before anything here uses
         // the root key or publishes the header.
@@ -473,7 +474,14 @@ impl WebSync {
     /// The report of a step that is to be stored before the next one runs.
     fn step(&self, core: &mut Core) -> Result<String> {
         let report = self.report(core)?;
-        with_fields(&report, [("roster", Value::Null), ("more", json!(true))])
+        with_fields(
+            &report,
+            [
+                ("roster", Value::Null),
+                ("more", json!(true)),
+                ("sent", json!(false)),
+            ],
+        )
     }
 
     /// The password is the new one: publish it. A failing pass must not discard the vault that says so.
@@ -523,6 +531,29 @@ impl WebSync {
         }
     }
 
+    /// Has the server the vault's header as it is here, a new recovery code's wrap included?
+    fn header_sent(&self, core: &mut Core) -> Result<bool> {
+        let header = header_of(core)?;
+        Ok(self.header_checked == Some(published_mark(&header, core)))
+    }
+
+    /// Is nothing left here that the server does not have? Only a pass that ended well can say so.
+    fn all_sent(&self) -> bool {
+        let status = self.mirror.status();
+        let none = |name: &str| status.get(name).and_then(Value::as_u64) == Some(0);
+        self.mirror.settled()
+            && status.get("problem").is_none_or(Value::is_null)
+            && [
+                "pending_ops",
+                "deferred_exports",
+                "diverged_exports",
+                "dropped_exports",
+                "rejected_ops",
+            ]
+            .into_iter()
+            .all(none)
+    }
+
     fn report(&self, core: &mut Core) -> Result<String> {
         let state = self
             .mirror
@@ -531,17 +562,25 @@ impl WebSync {
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .ok_or_else(CoreError::internal)?;
         let persisted: PersistedWire = core.persisted()?;
+        let header_sent = self.header_sent(core)?;
         let status = self.mirror.status();
         // Only a pass that ended well, or in a revocation the signed list proves, hands the list out.
         let roster = match status.get("code").and_then(Value::as_str) {
             Some("ok" | "self_revoked") => self.verified_roster()?,
             _ => None,
         };
+        let sent = header_sent && self.all_sent();
+        let taken = ["import_waiting", "import_refused"]
+            .iter()
+            .all(|name| status.get(name).and_then(Value::as_u64) == Some(0));
+        core.in_step = sent && taken;
         let text = json_text(&json!({
             "status": status,
             "roster": roster,
             "state": state,
             "persisted": persisted,
+            "sent": sent,
+            "header_sent": header_sent,
         }))?;
         Ok(text)
     }

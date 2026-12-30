@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -57,6 +57,8 @@ pub enum ResidentStatus {
         seconds: u64,
     },
     NotInstalled,
+    /// Its starts are used up; the next one is at [`ResidentSupervisor::next_try_ms`], or sooner
+    /// when the program file changes.
     Exhausted,
     Unreadable(String),
 }
@@ -144,7 +146,12 @@ struct State {
     child_next: Option<Instant>,
     child_clean: bool,
     child_started_ms: u64,
-    exhausted_until: Option<Instant>,
+    /// When the next try after used-up runs is due, also as Unix milliseconds.
+    exhausted_until: Option<(Instant, u64)>,
+    /// The program file's change time when the quick retries ran out.
+    gave_up_program: Option<SystemTime>,
+    /// Retries already made after the runs were used up.
+    exhausted_rounds: u32,
     adopted: Option<AdoptedIdentity>,
     restarting: bool,
     restart_requested: Option<Instant>,
@@ -159,15 +166,38 @@ struct ClaimHolder {
 pub struct ResidentSupervisor<H: ResidentHost> {
     host: H,
     config: ResidentConfig,
+    revive_every: Duration,
     state: Mutex<State>,
     quitting: AtomicBool,
     supervising: AtomicBool,
+    /// Unix milliseconds of the next start while exhausted, else 0.
+    next_try: AtomicU64,
 }
+
+/// How long after giving up an engine gets one more start.
+pub const REVIVE_EVERY: Duration = Duration::from_secs(24 * 3600);
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
+/// How many times a host retries an engine whose runs are used up before it stops for good.
+pub const EXHAUSTED_RETRIES: u32 = 3;
 
 fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn wait_words(seconds: u64) -> String {
+    match seconds {
+        3600.. => format!("{} h", seconds.div_ceil(3600)),
+        60.. => format!("{} min", seconds.div_ceil(60)),
+        _ => format!("{seconds} s"),
+    }
 }
 
 fn parse(bytes: &[u8], max: usize) -> Option<Value> {
@@ -217,6 +247,7 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
         Self {
             host,
             config,
+            revive_every: REVIVE_EVERY,
             state: Mutex::new(State {
                 status: ResidentStatus::Unset,
                 child: None,
@@ -226,13 +257,22 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
                 child_clean: false,
                 child_started_ms: 0,
                 exhausted_until: None,
+                exhausted_rounds: 0,
+                gave_up_program: None,
                 adopted: None,
                 restarting: false,
                 restart_requested: None,
             }),
             quitting: AtomicBool::new(false),
             supervising: AtomicBool::new(false),
+            next_try: AtomicU64::new(0),
         }
+    }
+
+    /// Replaces [`REVIVE_EVERY`].
+    pub const fn revive_every(mut self, every: Duration) -> Self {
+        self.revive_every = every;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -268,6 +308,28 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
 
     pub fn status(&self) -> ResidentStatus {
         self.lock().status.clone()
+    }
+
+    /// When an exhausted engine gets its next start (Unix milliseconds); `None` in any other
+    /// status. Takes no lock, so [`ResidentHost::status_changed`] may ask.
+    pub fn next_try_ms(&self) -> Option<u64> {
+        Some(self.next_try.load(Ordering::Relaxed)).filter(|at| *at > 0)
+    }
+
+    /// [`ResidentStatus::published`] for this supervisor's status, with the time to the next try.
+    /// Takes the lock [`ResidentHost::status_changed`] is called under: not to be called there.
+    pub fn published(&self, executable: &str, name: &str) -> String {
+        let status = self.status();
+        let words = status.published(executable, name, self.config.max_runs);
+        match self.next_try_ms() {
+            Some(at) if status == ResidentStatus::Exhausted => {
+                format!(
+                    "{words}, next try in {}",
+                    wait_words(at.saturating_sub(unix_ms()) / 1000)
+                )
+            }
+            _ => words,
+        }
     }
 
     /// Whether this host's engine is installed and running, so it is the one that runs the
@@ -342,6 +404,9 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
     }
 
     fn set_status(&self, state: &mut State, status: ResidentStatus) {
+        if status != ResidentStatus::Exhausted {
+            self.next_try.store(0, Ordering::Relaxed);
+        }
         if state.status != status {
             state.status = status;
             self.host.status_changed(&state.status);
@@ -379,6 +444,18 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
             .is_some_and(|at| at >= 0.0 && at as u64 >= since_ms)
     }
 
+    /// An engine that stayed up long enough, started here or taken over, starts the count again.
+    fn settle(&self, state: &mut State, now: Instant) {
+        if state
+            .child_started
+            .is_some_and(|at| now.saturating_duration_since(at) >= self.config.stable)
+        {
+            state.child_runs = 0;
+            state.exhausted_rounds = 0;
+            state.exhausted_until = None;
+        }
+    }
+
     /// One supervision step.
     pub fn tick(&self, now: Instant) {
         let mut state = self.lock();
@@ -391,6 +468,7 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
         }
         if let Some(engine) = state.adopted.as_ref() {
             if alive(engine) && !self.predates_install(engine) {
+                self.settle(state, now);
                 self.heartbeat(state);
                 return;
             }
@@ -407,13 +485,7 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
         if let Some(child) = state.child.as_mut() {
             match child.try_wait() {
                 Ok(None) => {
-                    if state
-                        .child_started
-                        .is_some_and(|at| now - at >= self.config.stable)
-                    {
-                        state.child_runs = 0;
-                        state.exhausted_until = None;
-                    }
+                    self.settle(state, now);
                     self.heartbeat(state);
                     return;
                 }
@@ -460,6 +532,10 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
                                 );
                             }
                         }
+                    } else if exit.code() == Some(crash_latch::EXIT_GAVE_UP) {
+                        // Its own restarts are used up: start no other until asked.
+                        state.child_runs = self.config.max_runs;
+                        state.exhausted_rounds = EXHAUSTED_RETRIES;
                     } else if exit.success() && self.stop_requested_since(state.child_started_ms) {
                         state.child_clean = true;
                     } else {
@@ -484,14 +560,31 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
             return;
         };
         if state.child_runs >= self.config.max_runs {
-            let until = *state
-                .exhausted_until
-                .get_or_insert(now + self.config.exhausted_retry);
-            if now < until {
+            // The quick retries are bounded and each waits twice as long as the one before.
+            // After the last there is one start every `revive_every`, and one at once when
+            // the program file changes (an update).
+            let last = state.exhausted_rounds >= EXHAUSTED_RETRIES;
+            if state.exhausted_until.is_none() {
+                let pause = if last {
+                    state.gave_up_program = modified(&path);
+                    self.revive_every
+                } else {
+                    self.config.exhausted_retry * 2u32.pow(state.exhausted_rounds)
+                };
+                let pause_ms = u64::try_from(pause.as_millis()).unwrap_or(u64::MAX);
+                state.exhausted_until = Some((now + pause, unix_ms().saturating_add(pause_ms)));
+            }
+            let (until, next_try_ms) = state.exhausted_until.unwrap_or((now, 0));
+            let updated = last && modified(&path) != state.gave_up_program;
+            if now < until && !updated {
+                self.next_try.store(next_try_ms, Ordering::Relaxed);
                 self.set_status(state, ResidentStatus::Exhausted);
                 return;
             }
             self.host.event(ResidentEvent::ExhaustedRetry);
+            if !last {
+                state.exhausted_rounds += 1;
+            }
             state.exhausted_until = None;
             state.child_runs = self.config.max_runs.saturating_sub(1);
         }
@@ -663,6 +756,7 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
             state.restarting = true;
             state.restart_requested = Some(Instant::now());
             state.child_runs = 0;
+            state.exhausted_rounds = 0;
             state.exhausted_until = None;
             state.child_clean = false;
             state.child_next = None;
@@ -756,6 +850,9 @@ mod tests {
             say(ResidentStatus::Exhausted),
             "failed: the agent did not stay running after 5 starts"
         );
+        assert_eq!(wait_words(2 * 3600), "2 h");
+        assert_eq!(wait_words(61), "2 min");
+        assert_eq!(wait_words(5), "5 s");
         assert_eq!(
             say(ResidentStatus::Unreadable("  denied \nmore".to_string())),
             "failed: the engine's state could not be read (denied)"
@@ -791,5 +888,177 @@ mod tests {
     fn an_oversize_record_is_refused() {
         assert!(parse(b"{}", 2).is_some());
         assert!(parse(b"{ }", 2).is_none());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod gives_up_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Dying {
+        args: &'static [&'static str],
+        dir: PathBuf,
+        spawns: AtomicUsize,
+        at: Mutex<Vec<Instant>>,
+    }
+
+    impl ResidentHost for &'static Dying {
+        fn engine_path(&self) -> Option<PathBuf> {
+            Some(self.dir.join("engine"))
+        }
+        fn state_dir(&self) -> Option<PathBuf> {
+            Some(self.dir.clone())
+        }
+        fn spawn(&self, engine: &Path) -> Option<OwnedChild> {
+            self.spawns.fetch_add(1, Ordering::SeqCst);
+            self.at.lock().unwrap().push(Instant::now());
+            spawn_engine(engine, self.args, |_, _| {}).ok()
+        }
+        fn adopted(&self, _: u32) {}
+        fn status_changed(&self, _: &ResidentStatus) {}
+        fn paused(&self, _: u64) {}
+        fn event(&self, _: ResidentEvent) {}
+        fn record_read(&self, _: u64) {}
+    }
+
+    fn run_for(supervisor: &ResidentSupervisor<&'static Dying>, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            supervisor.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn supervisor(
+        program: &str,
+        args: &'static [&'static str],
+        revive: Duration,
+    ) -> (
+        tempfile::TempDir,
+        &'static Dying,
+        &'static ResidentSupervisor<&'static Dying>,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        // A real program under its own path, so the leftover sweep sees only it.
+        std::fs::copy(program, temp.path().join("engine")).unwrap();
+        // macOS 27 kills a copy of a system program at once, whatever it would answer. Signed again, it runs.
+        #[cfg(target_os = "macos")]
+        assert!(std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(temp.path().join("engine"))
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+        let host: &'static Dying = Box::leak(Box::new(Dying {
+            args,
+            dir: temp.path().to_path_buf(),
+            spawns: AtomicUsize::new(0),
+            at: Mutex::new(Vec::new()),
+        }));
+        let supervisor: &'static ResidentSupervisor<&'static Dying> = Box::leak(Box::new(
+            ResidentSupervisor::new(
+                host,
+                ResidentConfig {
+                    restart_every: Duration::from_millis(5),
+                    stable: Duration::from_secs(60),
+                    stop_bound: Duration::from_secs(1),
+                    drain: Duration::from_secs(1),
+                    exit_taken: 75,
+                    claim_retry: Duration::from_secs(1),
+                    restart_claim_retry: Duration::from_millis(5),
+                    restart_claim_window: Duration::from_secs(1),
+                    max_runs: 3,
+                    exhausted_retry: Duration::from_millis(100),
+                    fresh: Duration::from_secs(30),
+                    max_record_bytes: 4096,
+                    resident_file: "resident.json",
+                    hub_file: "hub.json",
+                    latch_file: "latch.json",
+                    stop_marker: "stop.json",
+                    restart_thread: "test-restart",
+                },
+            )
+            .revive_every(revive),
+        ));
+        (temp, host, supervisor)
+    }
+
+    #[test]
+    fn a_child_that_keeps_dying_is_given_up_with_growing_pauses_until_retried() {
+        let (_temp, host, supervisor) = supervisor("/bin/sh", &["-c", "exit 1"], REVIVE_EVERY);
+        run_for(supervisor, Duration::from_secs(3));
+        assert_eq!(
+            host.spawns.load(Ordering::SeqCst),
+            6,
+            "3 starts and 3 retries"
+        );
+        assert_eq!(supervisor.status(), ResidentStatus::Exhausted);
+        {
+            let at = host.at.lock().unwrap();
+            let pauses: Vec<Duration> = (3..6).map(|i| at[i] - at[i - 1]).collect();
+            assert!(pauses[0] >= Duration::from_millis(100), "{pauses:?}");
+            assert!(pauses[1] >= Duration::from_millis(200), "{pauses:?}");
+            assert!(pauses[2] >= Duration::from_millis(400), "{pauses:?}");
+        }
+        assert_eq!(
+            supervisor.published("engine", "agent"),
+            "failed: the agent did not stay running after 3 starts, next try in 24 h"
+        );
+        // One retry resets it: a fresh set of starts.
+        supervisor.restart();
+        run_for(supervisor, Duration::from_millis(400));
+        assert!(host.spawns.load(Ordering::SeqCst) > 6);
+    }
+
+    #[test]
+    fn an_engine_taken_over_that_stays_up_starts_the_count_again() {
+        let (_temp, _host, supervisor) = supervisor("/bin/sh", &["-c", "exit 1"], REVIVE_EVERY);
+        let now = Instant::now();
+        {
+            let mut state = supervisor.lock();
+            let own = std::num::NonZeroU32::new(std::process::id()).unwrap();
+            state.adopted = AdoptedIdentity::capture(own).unwrap();
+            state.child_started = Some(now);
+            state.child_runs = 3;
+            state.exhausted_rounds = EXHAUSTED_RETRIES;
+        }
+        supervisor.tick(now + Duration::from_secs(59));
+        assert_eq!(supervisor.lock().child_runs, 3);
+        supervisor.tick(now + Duration::from_secs(60));
+        let state = supervisor.lock();
+        assert_eq!((state.child_runs, state.exhausted_rounds), (0, 0));
+    }
+
+    #[test]
+    fn an_engine_that_gave_up_is_not_started_again() {
+        let (_temp, host, supervisor) = supervisor("/bin/sh", &["-c", "exit 72"], REVIVE_EVERY);
+        run_for(supervisor, Duration::from_secs(1));
+        assert_eq!(host.spawns.load(Ordering::SeqCst), 1);
+        assert_eq!(supervisor.status(), ResidentStatus::Exhausted);
+    }
+
+    #[test]
+    fn after_giving_up_it_gets_one_start_per_period_and_one_at_once_after_an_update() {
+        let (temp, host, supervisor) =
+            supervisor("/bin/sh", &["-c", "exit 72"], Duration::from_millis(600));
+        let spawns = || host.spawns.load(Ordering::SeqCst);
+        run_for(supervisor, Duration::from_millis(200));
+        assert_eq!(spawns(), 1);
+        // One start per period, and no round of quick retries after it fails.
+        run_for(supervisor, Duration::from_millis(700));
+        assert_eq!(spawns(), 2);
+        // The program file changes: one start at once.
+        let file = std::fs::File::options()
+            .append(true)
+            .open(temp.path().join("engine"))
+            .unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+        drop(file);
+        run_for(supervisor, Duration::from_millis(200));
+        assert_eq!(spawns(), 3);
+        assert_eq!(supervisor.status(), ResidentStatus::Exhausted);
     }
 }

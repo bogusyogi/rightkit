@@ -15,24 +15,24 @@
 pub mod batch;
 #[cfg(feature = "transport")]
 #[cfg(all(feature = "bonjour", target_os = "macos"))]
-mod bonjour;
+use rightkit_send_core::bonjour;
 #[cfg(feature = "transport")]
 pub mod commands;
 #[cfg(feature = "transport")]
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
-pub mod discovery;
+pub use rightkit_send_core::discovery;
 #[cfg(feature = "transport")]
 mod error;
 #[cfg(feature = "transport")]
-pub mod handoff;
+pub use rightkit_send_core::handoff;
 #[cfg(feature = "transport")]
 pub mod headless;
 #[cfg(feature = "transport")]
 pub mod host_info;
-pub mod hub;
+pub use rightkit_send_core::hub;
 pub mod hub_client;
 #[cfg(feature = "transport")]
-pub mod identity_store;
+pub use rightkit_send_core::identity_store;
 #[cfg(feature = "transport")]
 pub mod inbound;
 #[cfg(feature = "transport")]
@@ -66,19 +66,23 @@ pub mod mesh_table;
 #[cfg(feature = "transport")]
 pub mod mesh_trust;
 #[cfg(feature = "transport")]
-pub mod net;
+pub use rightkit_send_core::net;
+#[cfg(all(test, feature = "transport"))]
+mod owner_standing_tests;
 #[cfg(feature = "transport")]
 pub mod peer_gate;
 #[cfg(feature = "transport")]
 mod policy;
 #[cfg(feature = "transport")]
-pub mod proto;
+pub use rightkit_send_core::proto;
 #[cfg(feature = "transport")]
 pub mod quota;
 #[cfg(feature = "transport")]
 mod receive;
 #[cfg(feature = "transport")]
 pub mod resend;
+#[cfg(all(test, feature = "mesh"))]
+mod route_choice_tests;
 #[cfg(feature = "transport")]
 pub mod send;
 #[cfg(feature = "mesh")]
@@ -104,7 +108,9 @@ pub use send::{Entry, FailurePhase, Peer, SendFailure, SendItem};
 #[cfg(feature = "transport")]
 use trust::normalize;
 #[cfg(feature = "transport")]
-pub use trust::{Admission, TrustEntry, TrustState, TrustStore, TrustSubject};
+pub use trust::{
+    Admission, Standing, StandingCheck, TrustEntry, TrustState, TrustStore, TrustSubject,
+};
 #[cfg(feature = "transport")]
 use workers::{Stopper, Worker};
 
@@ -132,6 +138,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// `bonjour` feature registers exactly this type (`bonjour.rs`); a host that browses or declares it
 /// elsewhere (iOS `NSBonjourServices`, an NWBrowser) names this constant's value.
 pub const SERVICE_TYPE: &str = "_pulse-send._tcp";
+
+/// The check of a host with no say of its own.
+#[cfg(feature = "transport")]
+fn unchecked() -> StandingCheck {
+    Arc::new(|_| Standing::Clear)
+}
 
 #[cfg(feature = "transport")]
 /// What the host configures. Every string here is the host's own choice: the
@@ -448,6 +460,7 @@ pub(crate) struct Inner {
     pub cfg: Mutex<Config>,
     pub me: DeviceInfo,
     pub tls: Arc<rustls::ServerConfig>,
+    pub standing: StandingCheck,
     pub stop: AtomicBool,
     /// Wakes the threads that wait with a timeout (liveness, accept retry) when the service stops.
     pub park: Stopper,
@@ -747,6 +760,7 @@ impl Service {
             &identity.fingerprint,
             on_event,
             Ipv4Addr::UNSPECIFIED,
+            unchecked(),
         )
     }
 
@@ -764,6 +778,7 @@ impl Service {
             &identity.fingerprint,
             on_event,
             Ipv4Addr::LOCALHOST,
+            unchecked(),
         )
     }
 
@@ -783,6 +798,44 @@ impl Service {
             identity.fingerprint(),
             on_event,
             Ipv4Addr::UNSPECIFIED,
+            unchecked(),
+        )
+    }
+
+    /// [`Service::start_secret`] for a host that keeps its own say on whether a device may send:
+    /// `standing` is asked at every offer, before every file and while a file arrives.
+    pub fn start_secret_checked(
+        config: Config,
+        identity: &ZeroizingIdentity,
+        on_event: Arc<dyn Fn(Event) + Send + Sync>,
+        standing: StandingCheck,
+    ) -> Result<Service, Error> {
+        Service::start_with(
+            config,
+            identity.cert_der(),
+            identity.key_der(),
+            identity.fingerprint(),
+            on_event,
+            Ipv4Addr::UNSPECIFIED,
+            standing,
+        )
+    }
+
+    /// [`Service::start_secret_checked`] on 127.0.0.1 only, like [`Service::start_loopback`].
+    pub fn start_loopback_checked(
+        config: Config,
+        identity: Identity,
+        on_event: Arc<dyn Fn(Event) + Send + Sync>,
+        standing: StandingCheck,
+    ) -> Result<Service, Error> {
+        Service::start_with(
+            config,
+            &identity.cert_der,
+            &identity.key_der,
+            &identity.fingerprint,
+            on_event,
+            Ipv4Addr::LOCALHOST,
+            standing,
         )
     }
 
@@ -793,6 +846,7 @@ impl Service {
         fingerprint: &str,
         on_event: Arc<dyn Fn(Event) + Send + Sync>,
         address: Ipv4Addr,
+        standing: StandingCheck,
     ) -> Result<Service, Error> {
         let tls = net::server_config_der(cert_der, key_der).map_err(|e| Error::Identity {
             detail: e.to_string(),
@@ -849,6 +903,7 @@ impl Service {
             cfg: Mutex::new(config.clone()),
             me,
             tls,
+            standing,
             stop: AtomicBool::new(false),
             park: Stopper::new(),
             devices: Mutex::new(Vec::new()),
@@ -1080,35 +1135,7 @@ impl Service {
 
     /// Decline this device's waiting requests and cancel its receives in flight.
     fn revoke(&self, fingerprint: &str) {
-        let fingerprint = normalize(fingerprint);
-        let fingerprint = fingerprint.as_str();
-        let waiting: Vec<Arc<Pending>> = lock(&self.inner.pending)
-            .values()
-            .filter(|p| p.incoming.fingerprint == fingerprint)
-            .cloned()
-            .collect();
-        for p in waiting {
-            *lock(&p.decision) = Some(false);
-            p.changed.notify_all();
-        }
-        let ended: Vec<String> = {
-            let mut sessions = lock(&self.inner.sessions);
-            let ids: Vec<String> = sessions
-                .iter()
-                .filter(|(_, s)| s.peer_fingerprint == fingerprint)
-                .map(|(id, _)| id.clone())
-                .collect();
-            ids.iter()
-                .filter_map(|id| sessions.remove(id))
-                .map(|session| {
-                    session.cancel.store(true, Ordering::Relaxed);
-                    session.transfer_id
-                })
-                .collect()
-        };
-        for transfer_id in ended {
-            self.inner.end_transfer(&transfer_id, "cancelled", None);
-        }
+        receive::withdraw(&self.inner, fingerprint);
     }
 
     pub fn set_save_dir(&self, directory: PathBuf) {
