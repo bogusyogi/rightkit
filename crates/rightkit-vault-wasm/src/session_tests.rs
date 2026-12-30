@@ -152,6 +152,34 @@ fn the_recovery_code_sets_a_new_password_and_is_replaced() -> TestRes {
 }
 
 #[test]
+fn a_replaced_recovery_code_does_not_come_back_from_another_browser() -> TestRes {
+    let mut here = made()?;
+    let old = here.new_recovery_code()?;
+    let mut there = Core::open(&here.persisted_json()?, secret(PASSWORD))?;
+    let old_wrap = there.recovery_wrap_value().ok_or("no wrap")?;
+
+    let new = here.new_recovery_code()?;
+    let new_wrap = here.recovery_wrap_value().ok_or("no wrap")?;
+    // The other browser takes the new code, and this one refuses the old one.
+    there.adopt_served_wraps(std::slice::from_ref(&new_wrap));
+    here.adopt_served_wraps(&[old_wrap]);
+    for core in [&here, &there] {
+        let stored = core.persisted_json()?;
+        assert!(Core::recover(&stored, new.clone(), secret(OTHER)).is_ok());
+        assert_eq!(
+            code_of(Core::recover(&stored, old.clone(), secret(OTHER))),
+            Some(Code::RecoveryInvalid)
+        );
+    }
+    // Recovering makes a code newer than the one it used.
+    let (recovered, _) = Core::recover(&here.persisted_json()?, new, secret(OTHER))?;
+    let after = recovered.recovery_wrap_value().ok_or("no wrap")?;
+    there.adopt_served_wraps(std::slice::from_ref(&after));
+    assert_eq!(there.recovery_wrap_value(), Some(after));
+    Ok(())
+}
+
+#[test]
 fn a_note_opens_only_for_its_purpose_and_its_vault() -> TestRes {
     let (mut a, b) = (made()?, made()?);
     let sealed = a.seal_note("sheet", b"made up")?;

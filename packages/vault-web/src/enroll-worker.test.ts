@@ -146,14 +146,21 @@ test("a roster this browser cannot check locks and wipes nothing", async () => {
   assert.equal(await revocation.reconcilePass("[]", () => assert.fail("locked")), "unverified");
 });
 
-test("a passkey record is stored only after the second proof opens both", async () => {
+test("a passkey record is stored only when the core's verify returns one", async () => {
   let opens = false;
+  let resets = 0;
+  const record = { version: 1, account: "acct_1", deviceId: "dev_1", credentialId: "cred", prfSalt: "ab".repeat(32), kdfSalt: "cd".repeat(32), envelope: { n: "00", c: "00" }, createdAt: 1 };
   const { call, log, backend } = startWorker({
-    openCoreForPrf: async () => ({ free: () => {} }),
-    sealVaultForPrf: () => ({ n: "00", c: "00" }),
-    sealCanary: () => ({ n: "00", c: "00" }),
-    openCanary: () => true,
-    trialOpenWithPrf: async () => opens,
+    prfEnrollment: async () => ({
+      begin: () => ({ rpName: "Test", userId: "u", userName: "n", challenge: "c", prfSalt: "ab" }),
+      register: () => ({ verifyChallenge: "v" }),
+      verify: () => {
+        if (!opens) throw new EnrollError("unsupported");
+        return record;
+      },
+      remainingMs: () => 60_000,
+      reset: () => { resets++; },
+    }),
   });
   const meta = { format: "f", vaultId: "acct_1", kdf: { memoryKib: 65536, iterations: 3, lanes: 1 }, saltHex: "00", suite: 1, file: "AAAA", deviceId: "dev_1" };
   await backend.write([{ op: "put", store: "meta", key: "vault", value: meta }]);
@@ -168,6 +175,10 @@ test("a passkey record is stored only after the second proof opens both", async 
   opens = true;
   assert.equal((await prove()).ok, true);
   assert.deepEqual(log, ["put:prf"]);
+  // The core is told to drop what it holds after every verify, and on an abort.
+  const before = resets;
+  await call("prf_abort");
+  assert.equal(resets, before + 1);
 });
 
 test("a server's claim of revocation locks, and stays unverified when the roster cannot be read", async () => {

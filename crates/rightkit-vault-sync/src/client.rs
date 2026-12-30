@@ -1305,6 +1305,7 @@ impl SyncClient {
 
     fn pull_ops(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<u64> {
         let me = self.keys.id().clone();
+        let start = self.applied_seq();
         let head_seen = loop {
             let cursor = self.applied_seq();
             let page = match server.ops_since(cursor, self.cfg.page_size, &me) {
@@ -1352,7 +1353,43 @@ impl SyncClient {
             }
         };
         self.rederive();
+        self.check_bodies(start)?;
         Ok(head_seen)
+    }
+
+    /// A put past `start` may arrive without its content only when a signed operation of the log supersedes it.
+    /// Otherwise the pass is refused, which discards the cursor with it, so the row is asked for again.
+    fn check_bodies(&self, start: u64) -> Result<()> {
+        let superseded: BTreeSet<&str> = self
+            .st
+            .ops
+            .iter()
+            .filter(|(id, s)| {
+                // The server empties by its own verdict, which can differ from this client's (a removed device's late
+                // write). So a refused operation counts too, as long as a listed device really signed it.
+                s.server_seq.is_some()
+                    && (!self.st.derived.refused.contains_key(*id)
+                        || s.verified
+                        || self
+                            .roster()
+                            .device(&s.op.device)
+                            .is_some_and(|d| s.op.verify_signature(&d.sign_key).is_ok()))
+            })
+            .flat_map(|(_, s)| s.op.parents.iter().map(String::as_str))
+            .collect();
+        let missing = self.st.ops.values().any(|s| {
+            s.server_seq.is_some_and(|seq| seq > start)
+                && s.op.kind == OpKind::Put
+                && s.op.ciphertext.is_empty()
+                && !superseded.contains(s.op.revision.as_str())
+        });
+        if missing {
+            return Err(Error::Invalid {
+                what: "log",
+                reason: "a current revision arrived without its content",
+            });
+        }
+        Ok(())
     }
 
     fn ingest(&mut self, id: String, op: &SignedOp, seq: u64, report: &mut SyncReport) {

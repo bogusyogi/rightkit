@@ -4,7 +4,7 @@
 //
 // The app's worker entry calls `startVaultWorker` with the wasm bindings it loaded and a store backend (IndexedDB in a
 // browser). Nothing here imports the wasm module or opens a database by path.
-import { accountHttp, driveSignUp, recoverBindEmail, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInOAuth, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignUpMachineHandle, type SignUpReply } from "./signup.js";
+import { accountHttp, driveSignUp, recoverBindEmail, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
 import { CoreError, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
@@ -74,6 +74,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   let machine: SignUpMachineHandle | undefined;
   let signIn: SignInMachineHandle | undefined;
   let recovery: { staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle } | undefined;
+
+  async function signInStatic(): Promise<SignInMachineStatic> {
+    if (wasm.signInStatic === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+    return wasm.signInStatic();
+  }
 
   async function theStore(): Promise<CiphertextStore> {
     store ??= new CiphertextStore(await deps.openBackend());
@@ -397,11 +402,36 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return signInAccount(signIn, email, password, totp, deps.signUp?.http ?? accountHttp);
     },
 
-    async sign_in_oauth({ provider, idToken, nonce }) {
+    async sign_in_provider_begin({ provider, clientId, redirectUri }) {
+      return signInProviderBegin(await signInStatic(), provider, clientId, redirectUri);
+    },
+
+    async sign_in_provider_returned({ callback, tabKey, sealed }) {
       signIn?.free();
       signIn = await wasm.signInMachine();
-      const staticHandle = wasm.signInStatic ? await wasm.signInStatic() : undefined;
-      return signInOAuth(signIn, staticHandle, provider, idToken, nonce, deps.signUp?.http ?? accountHttp);
+      return signInProviderReturned(signIn, await signInStatic(), callback, tabKey, sealed, deps.signUp?.http ?? accountHttp);
+    },
+
+    async recovery_passkey_begin() {
+      const adapter = requireCore();
+      return adapter.recoveryPasskeyBegin((await (await theStore()).readSync()).syncOrigin);
+    },
+
+    async recovery_passkey_finish({ output }) {
+      try {
+        if (!(output instanceof Uint8Array)) throw new CoreError("invalid", "The passkey output is not valid.");
+        const adapter = requireCore();
+        await persist(adapter.recoveryPasskeyFinish(output, nowSeconds()));
+        // Publishes the new wrap now. A pass that fails is tried again by the background sync.
+        await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now)).catch(() => undefined);
+        return { enabled: true };
+      } finally {
+        if (output instanceof Uint8Array) output.fill(0);
+      }
+    },
+
+    async recovery_passkey_status() {
+      return { enabled: requireCore().recoveryPasskeyEnabled() };
     },
 
     async sign_in_bind_email({ email, password, totpSeed }) {
@@ -472,11 +502,15 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return recoverBindEmail(recovery.instance, email, password, totpSeed, deps.signUp?.http ?? accountHttp);
     },
 
-    async recover_complete({ method, secret, newPassword }) {
+    async recover_complete(params) {
       if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const http = deps.signUp?.http ?? accountHttp;
-      await recoverOpenVault(recovery.instance, method, secret, newPassword, http);
+      try {
+        await recoverOpenVault(recovery.instance, params, params.newPassword, http);
+      } finally {
+        if (params.method === "prf") params.output.fill(0);
+      }
       const newRecoveryCode = await keepSignedUp(recovery.instance) ?? "";
       const adapter = requireCore();
       for (let pass = 0; pass < 2; pass += 1) {

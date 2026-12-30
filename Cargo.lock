@@ -16727,6 +16727,7 @@ name = "rightkit-vault-provider-ffi"
 version = "0.3.2"
 dependencies = [
  "getrandom 0.4.3",
+ "rightkit-android",
  "rightkit-password-vault",
  "rightkit-vault-provider",
  "rightkit-vault-sync",

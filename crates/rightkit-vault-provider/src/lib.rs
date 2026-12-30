@@ -36,6 +36,8 @@ pub mod logins;
 pub mod net;
 pub mod ops;
 #[cfg(feature = "sync")]
+pub mod pairing;
+#[cfg(feature = "sync")]
 pub mod phone;
 mod reply;
 pub mod session;

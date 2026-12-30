@@ -66,6 +66,9 @@ export interface VaultCoreHandle {
   browse?(queryJson: string): string;
   openSyncAddress(sealed: string): string;
   changePasswordLocal?(currentPassword: string, newPassword: string): string;
+  recoveryPasskeyBegin?(sealedAddress: string | undefined): string;
+  recoveryPasskeyFinish?(output: Uint8Array, nowSeconds: number): string;
+  recoveryPasskeyStatus?(): boolean;
   heapBytes(): number;
   free(): void;
 }
@@ -186,8 +189,21 @@ export interface VaultCoreAdapter {
   /** The address behind a stored sealed one, to show it. */
   openSyncAddress(sealed: string): string;
   changePasswordLocal(currentPassword: string, newPassword: string): PersistDelta;
+  /** WebAuthn create options for a recovery passkey. The core refuses a vault that does not sync. */
+  recoveryPasskeyBegin(sealedAddress: string | undefined): RecoveryPasskeyOptions;
+  recoveryPasskeyFinish(output: Uint8Array, nowSeconds: number): PersistDelta;
+  recoveryPasskeyEnabled(): boolean;
   heapBytes(): number;
   dispose(): void;
+}
+
+/** What the core asks the page to create a recovery passkey with. */
+export interface RecoveryPasskeyOptions {
+  readonly rpName: string;
+  readonly userId: string;
+  readonly userName: string;
+  readonly challenge: string;
+  readonly prfSalt: string;
 }
 
 export interface BrowseQuery {
@@ -384,6 +400,24 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
       return wholeDelta(parse<unknown>(core.changePasswordLocal(currentPassword, newPassword)));
+    }),
+    recoveryPasskeyBegin: (address) => guard(core, () => {
+      if (typeof core.recoveryPasskeyBegin !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return parse<RecoveryPasskeyOptions>(core.recoveryPasskeyBegin(address));
+    }),
+    recoveryPasskeyFinish: (output, now) => guard(core, () => {
+      if (typeof core.recoveryPasskeyFinish !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return wholeDelta(parse<unknown>(core.recoveryPasskeyFinish(output, now)));
+    }),
+    recoveryPasskeyEnabled: () => guard(core, () => {
+      if (typeof core.recoveryPasskeyStatus !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return core.recoveryPasskeyStatus();
     }),
     heapBytes: () => core.heapBytes(),
     dispose: () => core.free(),

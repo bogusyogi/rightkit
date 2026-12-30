@@ -904,6 +904,8 @@ fn a_lost_login_is_replaced_after_proving_cloudflare_or_from_a_session() -> Outc
     let (status, _) = harness.post("/login/email", &email("a@example.com", "made up one")?);
     assert_eq!(status, 401);
 
+    // A minute later: attempts are limited per address, and a success gives none back.
+    harness.now.set(harness.now.get() + 61_000);
     // From a signed-in session: an access_ticket is refused on /login/bind (Contracts v1.3),
     // while level1_session succeeds.
     let (_, body) = harness.post("/login/email", &email("new@example.com", "made up three")?);

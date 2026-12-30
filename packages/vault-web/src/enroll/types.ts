@@ -14,8 +14,6 @@ export const ENROLL_LIMITS = {
   pollMs: 1500,
   requestTimeoutMs: 15_000,
   codeDigits: 6,
-  /** How long the master password may sit in an unlocked-for-PRF core before it is dropped. */
-  prfWindowMs: 2 * 60_000,
 } as const;
 
 export interface PrfContext {

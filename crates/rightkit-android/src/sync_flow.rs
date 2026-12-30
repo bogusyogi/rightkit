@@ -4,8 +4,10 @@
 //! `rightkit_vault_provider::{signin, phone}` so iOS and Android share one verified Rust implementation.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use rightkit_vault_provider::net::{Http, Https};
+use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin};
 use rightkit_vault_provider::{cloudflare, phone, signin, Failure};
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::SyncServer;
@@ -82,7 +84,119 @@ fn enrolled_json(enrolled: &signin::Enrolled) -> Value {
     out
 }
 
-/// Level 1 + Level 2 sign-in to an existing synced account on Android (R2, P4.5).
+/// Pairing with another device's invitation, behind `nativeAccountSignIn` when the request names an `op`.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum PairingRequest {
+    /// Signs in at level 1 (the account password is the argument) and sends this device's request.
+    JoinBegin {
+        email: String,
+        #[serde(default)]
+        totp: Option<String>,
+        invitation: String,
+    },
+    /// As far as the pairing goes now. `code` is what the person read off the other device.
+    JoinStep {
+        #[serde(default)]
+        code: Option<String>,
+    },
+    JoinClose,
+}
+
+fn drawn(screen: JoinScreen) -> Value {
+    match screen {
+        JoinScreen::WaitingOffer => json!({ "screen": "waiting_offer" }),
+        JoinScreen::ConfirmCode { code, approver } => {
+            json!({ "screen": "confirm_code", "code": code, "approver": approver })
+        }
+        JoinScreen::WaitingBundle => json!({ "screen": "waiting_bundle" }),
+        JoinScreen::Done(enrolled) => {
+            let mut done = enrolled_json(&enrolled);
+            if let Some(map) = done.as_object_mut() {
+                map.insert("screen".to_string(), json!("done"));
+            }
+            done
+        }
+    }
+}
+
+/// The one pairing in progress. It lives as long as the process: a phone that loses it starts again.
+static JOINING: Mutex<Option<PhoneJoin>> = Mutex::new(None);
+
+/// Answers `{screen}`: `waiting_offer`, `confirm_code` (with `code` and `approver`), `waiting_bundle`, `closed`, or
+/// `done` with what [`sign_in`] answers. A refused step is `refused` with `code`, and, while the pairing is still
+/// open, `open_screen` (with `pairing_code` on `confirm_code`).
+fn pair(
+    http: &dyn Http,
+    vault_path: &Path,
+    request: PairingRequest,
+    account_password: &str,
+) -> Result<Value, Failure> {
+    let mut joining = JOINING.lock().unwrap_or_else(PoisonError::into_inner);
+    match request {
+        PairingRequest::JoinBegin {
+            email,
+            totp,
+            invitation,
+        } => {
+            *joining = None;
+            let login = signin::Login {
+                email: &email,
+                account_password,
+                totp: totp.as_deref().filter(|s| !s.is_empty()),
+            };
+            let state = state_path(vault_path);
+            *joining = Some(PhoneJoin::begin(
+                http,
+                &login,
+                &invitation,
+                vault_path,
+                &state,
+            )?);
+            Ok(json!({ "screen": "waiting_offer" }))
+        }
+        PairingRequest::JoinStep { code } => {
+            let join = joining
+                .as_mut()
+                .ok_or_else(|| Failure::new("not_found", "no pairing is open"))?;
+            let stepped = join.step(http, code.as_deref());
+            let open = join.still_open();
+            Ok(match stepped {
+                Ok(screen) => {
+                    if matches!(screen, JoinScreen::Done(_)) {
+                        *joining = None;
+                    }
+                    drawn(screen)
+                }
+                // The same reply as the C path: `open_screen` says the pairing goes on.
+                Err(failure) => {
+                    let mut refused = json!({
+                        "screen": "refused", "code": failure.code, "message": failure.detail,
+                    });
+                    match (open, refused.as_object_mut()) {
+                        (Some(open), Some(map)) => {
+                            let open = drawn(open);
+                            for (from, to) in [("screen", "open_screen"), ("code", "pairing_code")] {
+                                if let Some(field) = open.get(from) {
+                                    map.insert(to.to_string(), field.clone());
+                                }
+                            }
+                        }
+                        _ => *joining = None,
+                    }
+                    refused
+                }
+            })
+        }
+        PairingRequest::JoinClose => {
+            *joining = None;
+            Ok(json!({ "screen": "closed" }))
+        }
+    }
+}
+
+/// Level 1 + Level 2 sign-in to an existing synced account on Android (R2, P4.5), or one step of a pairing
+/// ([`PairingRequest`]), which reads no master password.
 pub fn sign_in(
     vault_path: &Path,
     request_json: &str,
@@ -105,7 +219,14 @@ pub fn sign_in_with(
     account_password: &str,
     master_password: &str,
 ) -> Result<Value, Failure> {
-    let req: SignInRequest = parsed(request_json)?;
+    let request: Value = parsed(request_json)?;
+    if request.get("op").is_some() {
+        let request = serde_json::from_value(request)
+            .map_err(|_| Failure::malformed("pairing request"))?;
+        return pair(http, vault_path, request, account_password);
+    }
+    let req: SignInRequest =
+        serde_json::from_value(request).map_err(|_| Failure::malformed("sync request"))?;
     let account = signin::log_in(
         http,
         &signin::Login {

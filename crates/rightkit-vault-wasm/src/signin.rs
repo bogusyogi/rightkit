@@ -255,7 +255,8 @@ impl SignIn {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|_| CoreError::internal())?;
-        let core = Core::over(vault, device_id, wrap, 0);
+        let mut core = Core::over(vault, device_id, wrap, 0);
+        core.adopt_served_wraps(&state.recovery_wraps);
         let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
         self.joining = Some(Made {
             persisted: core.persisted_json()?,

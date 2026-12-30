@@ -46,6 +46,17 @@ pub enum RecoveryUnlock {
     PasskeyPrf(Zeroizing<Vec<u8>>),
 }
 
+impl RecoveryUnlock {
+    /// The recovery passkey's PRF output as the browser gave it.
+    pub fn passkey(output: Vec<u8>) -> Result<RecoveryUnlock> {
+        let output = Zeroizing::new(output);
+        if output.len() != 32 {
+            return Err(CoreError::invalid("The passkey output is not 32 bytes."));
+        }
+        Ok(RecoveryUnlock::PasskeyPrf(output))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct CfRedirectRecord {
     state: String,
@@ -86,6 +97,10 @@ impl PendingPasswordRotate {
         let body = challenge
             .rotate_body(&pending, target)
             .map_err(|_| CoreError::internal())?;
+        // In the vault before the Worker is told, so a lost answer leaves a change that can still be finished.
+        core.vault_mut()
+            .record_password_change(&pending, challenge.expires_at)
+            .map_err(from_vault)?;
         Ok((
             PendingPasswordRotate { pending },
             WorkerRequest {
@@ -99,6 +114,12 @@ impl PendingPasswordRotate {
     /// Commit the prepared password change locally after `POST /v2/auth/rotate` succeeded.
     pub fn commit(self, core: &mut Core, rotate_status: u16) -> Result<()> {
         if !(200..300).contains(&rotate_status) {
+            // A clear refusal ends the change. Anything else may have been applied and stays to be settled.
+            if matches!(rotate_status, 400 | 401 | 403 | 404 | 409 | 410 | 422) {
+                core.vault_mut()
+                    .drop_password_change()
+                    .map_err(from_vault)?;
+            }
             return Err(worker_refusal(rotate_status));
         }
         core.commit_password_inner(self.pending)
@@ -168,8 +189,9 @@ impl Recovery {
     /// Start same-tab Cloudflare OAuth PKCE for `/recover/cf-prove`.
     pub fn cf_consent(cloudflare_client_id: &str, redirect_uri: &str) -> Result<CfRedirect> {
         let consent = ConsentRequest::new().map_err(|_| CoreError::internal())?;
+        // Recovery only reads: it never asks for the set-up's write scopes.
         let url = consent
-            .authorize_url(cloudflare_client_id, redirect_uri)
+            .recovery_url(cloudflare_client_id, redirect_uri)
             .map_err(|_| CoreError::invalid("This build cannot connect to Cloudflare."))?;
         let record = CfRedirectRecord {
             state: consent.state,
@@ -611,7 +633,9 @@ impl Recovery {
             roster_hash: hex_encode(&entry.hash()),
             generation: 0,
         };
-        let core = Core::over(vault, device_id, Some(wrap_json), 0);
+        let mut core = Core::over(vault, device_id, Some(wrap_json), 0);
+        core.supersede_served_codes(&state.recovery_wraps);
+        core.adopt_served_wraps(&state.recovery_wraps);
         let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
         self.joining = Some(Made {
             persisted: core.persisted_json()?,

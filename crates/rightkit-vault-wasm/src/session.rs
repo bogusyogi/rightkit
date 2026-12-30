@@ -333,6 +333,8 @@ pub struct Core {
     device_id: String,
     /// The stored recovery wrap, kept so a write does not lose it.
     recovery_wrap: Option<String>,
+    /// The recovery passkey's wrap (`session_recovery.rs`).
+    passkey_wrap: Option<String>,
 }
 
 impl Core {
@@ -342,13 +344,16 @@ impl Core {
         recovery_wrap: Option<String>,
         input: u64,
     ) -> Core {
-        Core {
+        let mut core = Core {
             vault,
             poisoned: false,
             input_bytes: input,
             device_id,
             recovery_wrap,
-        }
+            passkey_wrap: None,
+        };
+        core.stamp_unstamped();
+        core
     }
 
     /// The vault of `account`, keys derived from the master password (contract C1). The account id is the level-1
@@ -404,12 +409,14 @@ impl Core {
         let (persisted, mut vault) = read_persisted(persisted_json)?;
         vault.unlock(&password).map_err(from_vault)?;
         drop(password);
-        Ok(Core::over(
+        let mut core = Core::over(
             vault,
             persisted.meta.device_id,
             persisted.meta.recovery_wrap,
             persisted_json.len() as u64,
-        ))
+        );
+        core.passkey_wrap = persisted.meta.passkey_wrap;
+        Ok(core)
     }
 
     /// Open the stored vault with a passkey record: the Account Root Key the authenticator's PRF output unwraps
@@ -440,12 +447,14 @@ impl Core {
                 }
             })?;
         drop(root);
-        Ok(Core::over(
+        let mut core = Core::over(
             vault,
             persisted.meta.device_id,
             persisted.meta.recovery_wrap,
             persisted_json.len() as u64,
-        ))
+        );
+        core.passkey_wrap = persisted.meta.passkey_wrap;
+        Ok(core)
     }
 
     /// A forgotten master password (R9): open with the printed recovery code, set a new password and replace the code.
@@ -480,6 +489,11 @@ impl Core {
             None,
             persisted_json.len() as u64,
         );
+        // The root key is unchanged, so a recovery passkey still opens this vault.
+        core.passkey_wrap = persisted.meta.passkey_wrap;
+        // Held only so that the new code's wrap counts as newer than it.
+        core.recovery_wrap = persisted.meta.recovery_wrap;
+        core.stamp_unstamped();
         let next = core.new_recovery_code()?;
         Ok((core, next))
     }
@@ -526,7 +540,7 @@ impl Core {
             .vault
             .recovery_wrap(RecoveryMethod::Code, secret.as_bytes())
             .map_err(from_vault)?;
-        self.recovery_wrap = Some(to_json(&wrap)?);
+        self.recovery_wrap = Some(self.stamped(&wrap)?);
         Ok(code)
     }
 
@@ -547,7 +561,8 @@ impl Core {
             salt_hex: probe.salt,
             device_id: self.device_id.clone(),
             file: Bytes(bytes),
-            recovery_wrap: self.recovery_wrap.clone(),
+            recovery_wrap: self.recovery_wrap_value().map(|w| w.to_string()),
+            passkey_wrap: self.passkey_wrap_value().map(|w| w.to_string()),
         })
     }
 
@@ -792,11 +807,6 @@ impl Core {
             .open_note(SYNC_ADDRESS_PURPOSE, &sealed)
             .map_err(|_| refused())?;
         PinnedOrigin::parse(core::str::from_utf8(&plain).map_err(|_| refused())?)
-    }
-
-    /// The recovery code's wrap of the root key, as the server keeps it beside the header.
-    pub(crate) fn recovery_wrap_value(&self) -> Option<Value> {
-        serde_json::from_str(self.recovery_wrap.as_deref()?).ok()
     }
 
     pub fn seal_note(&self, purpose: &str, plain: &[u8]) -> Result<Vec<u8>> {
@@ -1122,6 +1132,9 @@ impl core::fmt::Debug for Core {
         f.write_str("Core(..)")
     }
 }
+
+#[path = "session_recovery.rs"]
+mod session_recovery;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

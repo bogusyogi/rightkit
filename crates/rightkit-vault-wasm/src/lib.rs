@@ -33,6 +33,8 @@ mod keys;
 mod lock;
 mod origin;
 mod prf;
+mod prf_enroll;
+mod provider;
 pub mod recovery;
 mod roster;
 mod schedule;
@@ -53,6 +55,8 @@ pub use keys::{CoreKeys, Made};
 pub use lock::{LockEvent, LockPolicy, LockReason, SessionEvent, SessionPhase, DEFAULT_IDLE_MS};
 pub use origin::PinnedOrigin;
 pub use prf::{canary_open, canary_seal, PrfInput};
+pub use prf_enroll::{PrfBegin, PrfEnrollment, PRF_WINDOW_MS};
+pub use provider::{provider_begin, provider_returned, ProviderRedirect};
 pub use recovery::{
     prf_unlock_from_hex, recovery_prf_salt_hex, CfRedirect, PendingPasswordRotate, Recovery,
     RecoveryStep, RecoveryUnlock,

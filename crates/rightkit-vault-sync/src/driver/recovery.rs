@@ -636,7 +636,10 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     // With neither, the unwrap must have been a device unlock. A vault opened with the password changes its password
     // the ordinary way, which asks for the current one.
     if unwrap.is_none()
-        && with_vault(&handle, |v| Ok(v.master_keys().is_some())).map_err(Fail::into_job)?
+        && with_vault(&handle, |v| {
+            Ok(v.master_keys().is_some() || v.password_change_pending())
+        })
+        .map_err(Fail::into_job)?
     {
         return Err(refuse(
             "unwrap_needed",
@@ -662,6 +665,9 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
                 other => refuse("invalid", other.to_string()),
             })?;
     }
+    // An earlier unconfirmed change is settled first, so this one does not overwrite the only record of it.
+    with_vault(&handle, |v| Ok(super::settle_before_change(host, v)))
+        .map_err(Fail::into_job)??;
     let pending = with_vault(&handle, |v| Ok(v.prepare_password_reset(&new_password)?))
         .map_err(Fail::into_job)?;
     let (_, server) = super::connect_server(host, &facts.account)?
@@ -680,8 +686,9 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         .map_err(|_| refused())?
         .ok_or_else(refused)?;
     let keys = super::device_keys(&host.store).map_err(|m| refuse("key_store", m))?;
-    let body = crate::worker_auth::RecoveryChallenge::parse(&challenge)
-        .map_err(super::sync_refusal)?
+    let challenge = crate::worker_auth::RecoveryChallenge::parse(&challenge)
+        .map_err(super::sync_refusal)?;
+    let body = challenge
         .rotate_body(
             &ticket,
             &keys,
@@ -692,8 +699,24 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
             },
         )
         .map_err(super::sync_refusal)?;
-    if !matches!(server.auth_rotate(&body), Ok(true)) {
-        return Err(refused());
+    // Recorded before the Worker is told: an answer that does not arrive leaves the new password able to open it.
+    with_vault(&handle, |v| {
+        Ok(v.record_password_change(&pending, challenge.expires_at)?)
+    })
+    .map_err(Fail::into_job)?;
+    match server.auth_rotate(&body) {
+        Ok(true) => {}
+        Ok(false) | Err(crate::transport::TransportError::Refused { .. }) => {
+            // A record that cannot be removed now is dropped by the next settle.
+            let _kept = with_vault(&handle, |v| Ok(v.drop_password_change()));
+            return Err(refused());
+        }
+        Err(_) => {
+            return Err(refuse(
+                "offline",
+                "the password change is not confirmed: the sync server did not answer. Sync finishes it when it can be reached",
+            ));
+        }
     }
     let mut pending = Some(pending);
     with_vault(&handle, |v| {

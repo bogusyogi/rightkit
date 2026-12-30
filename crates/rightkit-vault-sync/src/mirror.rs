@@ -9,7 +9,7 @@
 //! * A rollback, a fork and the end of this device's membership halt it until the person acts.
 //! * The saved state ([`Mirror::save`]) holds the pins and ciphertext, no key. A damaged state is an error, never a
 //!   fresh start: that would forget every rollback protection.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rightkit_password_vault::{CollectionKeyExport, Error as VaultError, RevisionEnvelope, Vault};
 use serde_json::{json, Value};
@@ -711,10 +711,17 @@ impl Mirror {
             .collect();
         let me = self.client.id().clone();
         let map = self.client.revision_map();
-        let mut plan: Vec<Incoming> = self
-            .client
-            .snapshot()
-            .ops
+        let ops = self.client.snapshot().ops;
+        // Verified puts whose content compaction removed: only their signed parents are left of them.
+        let emptied: BTreeMap<String, Vec<String>> = ops
+            .iter()
+            .map(|stored| &stored.op)
+            .filter(|op| {
+                op.kind == OpKind::Put && op.ciphertext.is_empty() && !refused.contains(&op.op_id)
+            })
+            .map(|op| (op.revision.clone(), op.parents.clone()))
+            .collect();
+        let mut plan: Vec<Incoming> = ops
             .into_iter()
             .filter_map(|stored| {
                 let seq = stored.server_seq?;
@@ -733,12 +740,27 @@ impl Mirror {
                     OpKind::Delete if !self.is_clean_delete(&op) => return None,
                     _ => {}
                 }
-                let parents = op.parents.into_iter().map(|parent| {
+                // A parent that was emptied before this vault got it stands for its own parents, over any number.
+                let mut walk = op.parents;
+                let mut seen = BTreeSet::new();
+                let mut parents = Vec::new();
+                let mut compacted = false;
+                while let Some(parent) = walk.pop() {
+                    if !seen.insert(parent.clone()) {
+                        continue;
+                    }
                     let vault = map.vault_revision(&parent).map(str::to_string);
-                    (parent, vault)
-                });
+                    match emptied.get(&parent) {
+                        Some(before) if vault.is_none() => {
+                            compacted = true;
+                            walk.extend(before.iter().cloned());
+                        }
+                        _ => parents.push((parent, vault)),
+                    }
+                }
                 Some(Incoming {
-                    parents: parents.collect(),
+                    parents,
+                    compacted,
                     seq,
                     sync_revision: op.revision,
                     kind: op.kind,
@@ -938,8 +960,11 @@ pub(crate) struct Incoming {
     pub(crate) item: String,
     pub(crate) epoch: u64,
     pub(crate) ciphertext: Vec<u8>,
-    /// The operation's parents: each sync revision, with its vault revision when already bound.
+    /// The operation's parents: each sync revision, with its vault revision when already bound. An emptied parent
+    /// this vault never got is replaced by its nearest ancestors that were not.
     pub(crate) parents: Vec<(String, Option<String>)>,
+    /// Whether any parent was replaced that way.
+    pub(crate) compacted: bool,
 }
 
 #[derive(Default)]
@@ -1139,6 +1164,21 @@ pub(crate) fn adopt_keys(
     Ok(())
 }
 
+/// The vault revisions known to come before a put across emptied ones. Empty when none were emptied: its
+/// envelope's own parents then say it all.
+fn ancestors(incoming: &Incoming, bound: &[(String, String, u64)]) -> Vec<String> {
+    if !incoming.compacted {
+        return Vec::new();
+    }
+    let parents = incoming.parents.iter();
+    parents
+        .filter_map(|(sync, vault)| {
+            let now = || bound.iter().find(|b| &b.0 == sync).map(|b| b.1.clone());
+            vault.clone().or_else(now)
+        })
+        .collect()
+}
+
 /// Whether `head` is the vault revision of one of the operation's parents, bound before or in this import.
 fn follows(incoming: &Incoming, head: &str, bound: &[(String, String, u64)]) -> bool {
     incoming.parents.iter().any(|(sync, vault)| {
@@ -1177,7 +1217,8 @@ pub(crate) fn apply_incoming(
                     done.refused.push(incoming.sync_revision.clone());
                     continue;
                 }
-                match vault.import_revision(&envelope, now) {
+                let before = ancestors(incoming, &done.bound);
+                match vault.import_revision_after(&envelope, now, &before) {
                     Ok(_) => done.bound.push((
                         incoming.sync_revision.clone(),
                         envelope.revision().to_string(),

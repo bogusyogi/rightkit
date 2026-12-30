@@ -116,6 +116,12 @@ fn header_of(core: &mut Core) -> Result<Header> {
     Header::from_file(&skeleton).ok_or_else(CoreError::internal)
 }
 
+/// What the server was last given: the header and both recovery wraps. A new wrap alone is published too.
+fn published_mark(header: &Header, core: &Core) -> [u8; 32] {
+    let wraps = json!([core.recovery_wrap_value(), core.passkey_wrap_value()]);
+    sha256(format!("{}{wraps}", header.stable_value()).as_bytes())
+}
+
 // ---- sync ---------------------------------------------------------------------------------------------------------
 
 /// This browser's sync. Holds the device's keys while the vault is open; drop it with the `Core`.
@@ -229,16 +235,20 @@ impl WebSync {
             sign_in_device_keys(root.expose(), &account).map_err(|_| CoreError::internal())?;
         let listed = self.mirror.client().roster().is_active(sign_in.id());
         let header = header_of(core)?;
-        let mark = sha256(header.stable_value().to_string().as_bytes());
+        let mark = published_mark(&header, core);
         if listed && self.header_checked == Some(mark) {
             return Ok(());
         }
         let Ok(answer) = server.auth_header_get() else {
             return Ok(());
         };
-        let record = answer
-            .and_then(|body| serde_json::from_slice::<SignInState>(&body).ok())
-            .and_then(|state| serde_json::from_value::<SignedHeader>(state.record).ok());
+        let state = answer.and_then(|body| serde_json::from_slice::<SignInState>(&body).ok());
+        let served = state
+            .as_ref()
+            .map(|s| s.recovery_wraps.clone())
+            .unwrap_or_default();
+        let record =
+            state.and_then(|state| serde_json::from_value::<SignedHeader>(state.record).ok());
         let keys = open_keys(root.expose(), &account, &self.device_id, &self.sealed)?;
         let mut client = SyncClient::restore(
             &account,
@@ -254,22 +264,22 @@ impl WebSync {
         if !found.current {
             return Ok(());
         }
+        core.adopt_served_wraps(&served);
         let Some(publish) = found.publish.or(record) else {
             return Ok(());
         };
         let mut header = header_of(core)?;
         let wrap = core.recovery_wrap_value();
         header.recovery_wrap.clone_from(&wrap);
-        let wraps: Vec<Value> = wrap.into_iter().collect();
+        let wraps: Vec<Value> = wrap.into_iter().chain(core.passkey_wrap_value()).collect();
         let value = serde_json::to_value(&publish).map_err(|_| CoreError::internal())?;
         let body = header_body(&header.to_value(), &wraps, &value);
         if !matches!(server.auth_header_put(&body), Ok(true)) {
             return Ok(());
         }
         published(core.vault_mut(), &publish).map_err(|_| CoreError::internal())?;
-        self.header_checked = Some(sha256(
-            header_of(core)?.stable_value().to_string().as_bytes(),
-        ));
+        let header = header_of(core)?;
+        self.header_checked = Some(published_mark(&header, core));
         // The root key may have changed with an adopted header.
         let root = core.root_key()?;
         let sign_in =
@@ -301,9 +311,10 @@ impl WebSync {
         Ok((report, ok))
     }
 
-    /// Change the master password of a synced vault (C2): proves the old password to the Worker via
-    /// `POST /v2/auth/challenge` + signed `POST /v2/auth/rotate` BEFORE committing locally, then runs
-    /// a sync pass to publish the updated signed header.
+    /// Change the master password of a synced vault (C2): the change is recorded in the vault, the old password is
+    /// proven to the Worker (`/v2/auth/challenge` + signed `/v2/auth/rotate`), the vault commits and a sync pass
+    /// publishes the new header. An unknown outcome is settled by the salt the Worker holds. Once committed the
+    /// report is returned even when the pass fails, with `password_changed` and `sync_owed`.
     pub fn change_password(
         &mut self,
         core: &mut Core,
@@ -324,39 +335,82 @@ impl WebSync {
             .ok_or_else(|| {
                 CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
             })?;
-        let ch_reply = fetch(Call {
-            post: true,
-            path: "/v2/auth/challenge",
-            bearer: Some(token.as_str()),
-            json: Some(b"{}".to_vec()),
-        })
-        .ok_or_else(|| {
-            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-        })?;
-        let ch_body = String::from_utf8(ch_reply.body).map_err(|_| {
-            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-        })?;
-        let pinned = PinnedOrigin::parse(&self.origin)?;
-        let (pending, rotate_req) = crate::recovery::PendingPasswordRotate::prepare(
-            core,
-            &current,
-            &next,
-            &pinned,
-            ch_reply.status,
-            &ch_body,
-        )?;
-        let rot_reply = fetch(Call {
-            post: true,
-            path: "/v2/auth/rotate",
-            bearer: None,
-            json: Some(rotate_req.body.as_bytes().to_vec()),
-        })
-        .ok_or_else(|| {
-            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-        })?;
-        pending.commit(core, rot_reply.status)?;
+        let silent =
+            || CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.");
+        let unconfirmed = || {
+            CoreError::new(
+                Code::Sync,
+                "The password change is not confirmed yet. Both passwords open this vault until it is.",
+            )
+        };
+        let ask = || {
+            let reply = fetch(Call {
+                post: true,
+                path: "/v2/auth/challenge",
+                bearer: Some(token.as_str()),
+                json: Some(b"{}".to_vec()),
+            })?;
+            Some((reply.status, String::from_utf8(reply.body).ok()?))
+        };
+        // Which password the Worker holds, applied to the vault. `None`: it could not be asked.
+        let settle = |core: &mut Core, status: u16, body: &str| {
+            if status != 200 {
+                return None;
+            }
+            let challenge =
+                rightkit_vault_sync::worker_auth::Challenge::parse(body.as_bytes()).ok()?;
+            core.vault_mut()
+                .settle_password_change(&hex_encode(&challenge.salt), challenge.expires_at)
+                .ok()
+        };
+        let (status, body) = ask().ok_or_else(silent)?;
+        let mut done = false;
+        if core.vault_mut().password_change_pending() {
+            match settle(core, status, &body).ok_or_else(silent)? {
+                None => return Err(unconfirmed()),
+                // The same change asked again after its answer was lost has just been finished.
+                Some(changed) => {
+                    done = changed && core.vault_mut().confirm_password(&next).is_ok();
+                }
+            }
+        }
+        if !done {
+            let pinned = PinnedOrigin::parse(&self.origin)?;
+            let (pending, rotate_req) = crate::recovery::PendingPasswordRotate::prepare(
+                core, &current, &next, &pinned, status, &body,
+            )?;
+            let rotated = fetch(Call {
+                post: true,
+                path: "/v2/auth/rotate",
+                bearer: None,
+                json: Some(rotate_req.body.as_bytes().to_vec()),
+            })
+            .map(|reply| reply.status);
+            match rotated {
+                Some(status @ (200..=299 | 400 | 401 | 403 | 404 | 409 | 410 | 422)) => {
+                    pending.commit(core, status)?;
+                }
+                _ => match ask().and_then(|(status, body)| settle(core, status, &body)) {
+                    Some(Some(true)) => {}
+                    Some(Some(false)) => return Err(silent()),
+                    _ => return Err(unconfirmed()),
+                },
+            }
+        }
         self.header_checked = None;
-        self.pass(core, fetch, now_ms)
+        // The password has changed: a failing pass must not discard the vault that says so.
+        let (report, passed) = match self.pass(core, fetch, now_ms) {
+            Ok(report) => (report, true),
+            Err(_) => (self.report(core)?, false),
+        };
+        let mut report: Value =
+            serde_json::from_str(&report).map_err(|_| CoreError::internal())?;
+        if !passed {
+            report["roster"] = Value::Null;
+        }
+        report["password_changed"] = json!(true);
+        report["sync_owed"] = json!(!(passed && self.ok()));
+        json_text(&report)
     }
 
     fn ok(&self) -> bool {

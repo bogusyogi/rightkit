@@ -1,33 +1,33 @@
 // The typed boundary onto the enrollment additions of the vault core (roster, passkey). The app
 // loads the generated package and passes its bindings in, as for `bindVaultWasm`; this file never imports the module by
-// path. The core does every derivation, signature, key wrap and transcript check. This file converts JSON, validates the
-// shape that comes back, zeroes inputs after use and turns a thrown `code: message` into an EnrollError.
+// path. The core does every derivation, signature, key wrap and transcript check, and runs the passkey enrolment. This
+// file converts JSON, validates the shape that comes back and turns a thrown `code: message` into an EnrollError.
 import { encodeForCore } from "../envelope-json.js";
-import { assertKdfSupported, loadedBindings, type VaultCoreHandle, type VaultCoreStatic, type WasmBindings } from "../wasm.js";
+import { loadedBindings, type VaultCoreHandle, type WasmBindings } from "../wasm.js";
 import { type Envelope, isRecord, type PersistedVault } from "../types.js";
 import { EnrollError, enrollCoded } from "./errors.js";
-import { isHexOf, isName, type RosterPin } from "./types.js";
+import { isHexOf, type DeviceRecord, type PrfRecord, type RosterPin } from "./types.js";
+import type { PrfCreateOptions } from "./protocol.js";
 
 // ---------------------------------------------------------------------------------------------------------------
 // The module's surface for enrollment. Names and signatures mirror the core's exports; strings are JSON, bytes are
 // Uint8Array. Key material never crosses out: the core keeps it in wasm linear memory and zeroes it on free().
 // ---------------------------------------------------------------------------------------------------------------
 
-/** A core opened with the master password can seal a passkey record. */
-export interface EnrollCoreHandle extends VaultCoreHandle {
-  sealForPrf(prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string, deviceKeysJson: string | undefined): string;
-}
-
-export interface EnrollCoreStatic extends VaultCoreStatic {
-  open(persistedJson: string, password: string): EnrollCoreHandle;
+/** The generated `PrfEnrollmentMachine` (`prf_enroll.rs`): the steps, their order, their deadline and what is held. */
+export interface PrfEnrollmentHandle {
+  begin(persistedJson: string, password: string, deviceRecordJson: string | undefined, syncDeviceKeysJson: string | undefined, rpName: string, userLabel: string, nowMs: number): string;
+  register(credentialId: string, output: Uint8Array, nowMs: number): string;
+  verify(output: Uint8Array, nowMs: number): string;
+  remainingMs(nowMs: number): number;
+  reset(): void;
+  free(): void;
 }
 
 /** The generated package's namespace after `init()`: the vault surface plus the enrollment surface. */
 export interface EnrollWasmBindings extends WasmBindings {
-  VaultCore: EnrollCoreStatic;
+  PrfEnrollmentMachine: new () => PrfEnrollmentHandle;
   roster_verify(pinJson: string, entriesJson: string, deviceId: string): string;
-  prf_canary_seal(prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string): string;
-  prf_canary_open(prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string, envelopeJson: string): boolean;
   vault_open_with_prf(persistedJson: string, prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string, envelopeJson: string): VaultCoreHandle;
 }
 
@@ -37,17 +37,31 @@ export interface EnrollWasmBindings extends WasmBindings {
 
 export interface RosterVerdict { readonly state: string; readonly rosterSeq: number; readonly rosterHash: string; readonly generation: number }
 
-/** The enrollment operations, bound to one loader. The sync ones need the loader to have run; the worker always awaits one async call first. */
+/** What `begin` reads: the stored records as they are, and the passkey's names. */
+export interface PrfBeginInput {
+  readonly persisted: PersistedVault;
+  readonly password: string;
+  readonly device: DeviceRecord | undefined;
+  readonly syncDeviceKeys: Envelope | undefined;
+  readonly rpName: string;
+  readonly userLabel: string;
+}
+
+/** One passkey-unlock enrolment. The core refuses a step out of order or too late, and drops what it holds. */
+export interface PrfEnrollmentSteps {
+  begin(input: PrfBeginInput, nowMs: number): PrfCreateOptions;
+  register(credentialId: string, output: Uint8Array, nowMs: number): { verifyChallenge: string };
+  /** The record to store. */
+  verify(output: Uint8Array, nowMs: number): PrfRecord;
+  remainingMs(nowMs: number): number;
+  reset(): void;
+}
+
+/** The enrollment operations, bound to one loader. */
 export interface EnrollWasm {
   /** Replay the signed roster against the pin. Needs no key. Never trusts a server's claim: only the signed chain counts. */
   verifyRoster(pin: RosterPin, entriesJson: string, deviceId: string): Promise<RosterVerdict>;
-  sealCanary(output: Uint8Array, contextJson: string, kdfSaltHex: string): Envelope;
-  openCanary(output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): boolean;
-  sealVaultForPrf(core: EnrollCoreHandle, output: Uint8Array, contextJson: string, kdfSaltHex: string, deviceKeys: Envelope | undefined): Envelope;
-  /** Open the stored vault from the PRF envelope and free the core at once. True only if it really opens. */
-  trialOpenWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<boolean>;
-  /** Open the stored vault with the master password, for the one purpose of sealing a passkey record. */
-  openCoreForPrf(persisted: PersistedVault, password: string): Promise<EnrollCoreHandle>;
+  prfEnrollment(): Promise<PrfEnrollmentSteps>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -60,6 +74,13 @@ const isHexText = (v: unknown): v is string => typeof v === "string" && /^[0-9a-
 const isSealed = (v: unknown): v is Envelope => isRecord(v) && hasOnly(v, ["n", "c"]) && isHexText(v["n"]) && isHexText(v["c"]);
 const isVerdict = (v: unknown): v is RosterVerdict =>
   isRecord(v) && (v["state"] === "active" || v["state"] === "revoked" || v["state"] === "absent") && isUint(v["rosterSeq"]) && isHexOf(v["rosterHash"], 32) && isUint(v["generation"]);
+const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
+const isOptions = (v: unknown): v is PrfCreateOptions =>
+  isRecord(v) && ["rpName", "userId", "userName", "challenge", "prfSalt"].every((k) => isText(v[k]));
+const isVerify = (v: unknown): v is { verifyChallenge: string } => isRecord(v) && isText(v["verifyChallenge"]);
+const isPrfRecord = (v: unknown): v is PrfRecord =>
+  isRecord(v) && v["version"] === 1 && ["account", "deviceId", "credentialId", "prfSalt", "kdfSalt"].every((k) => isText(v[k])) &&
+  isSealed(v["envelope"]) && isUint(v["createdAt"]);
 
 function parse<T>(json: string, ok: (v: unknown) => v is T): T {
   let value: unknown;
@@ -68,25 +89,26 @@ function parse<T>(json: string, ok: (v: unknown) => v is T): T {
   return value;
 }
 
-/** Runs `work` with a 32-byte PRF output and zeroes the output on every path. */
-function usingOutput<T>(output: Uint8Array, work: () => T): T {
-  if (output.length !== 32) { output.fill(0); throw new EnrollError("unsupported"); }
-  try { return work(); } catch (e) { return enrollCoded(e); } finally { output.fill(0); }
+function step<T>(ok: (v: unknown) => v is T, work: () => string): T {
+  let json: string;
+  try { json = work(); } catch (error) { return enrollCoded(error); }
+  return parse(json, ok);
+}
+
+function steps(machine: PrfEnrollmentHandle): PrfEnrollmentSteps {
+  return {
+    begin: ({ persisted, password, device, syncDeviceKeys, rpName, userLabel }, nowMs) =>
+      step(isOptions, () => machine.begin(encodeForCore(persisted), password, device && JSON.stringify(device), syncDeviceKeys && JSON.stringify(syncDeviceKeys), rpName, userLabel, nowMs)),
+    register: (credentialId, output, nowMs) => step(isVerify, () => machine.register(credentialId, output, nowMs)),
+    verify: (output, nowMs) => step(isPrfRecord, () => machine.verify(output, nowMs)),
+    remainingMs: (nowMs) => machine.remainingMs(nowMs),
+    reset: () => machine.reset(),
+  };
 }
 
 /** Bind the enrollment operations to a loader. The loader runs once, on first use, and a module with the wrong ABI is refused. */
 export function bindEnrollWasm(load: () => Promise<EnrollWasmBindings>): EnrollWasm {
-  const bindings = loadedBindings(load);
-  let current: EnrollWasmBindings | undefined;
-  const ready = async (): Promise<EnrollWasmBindings> => {
-    const loaded = await bindings();
-    current = loaded;
-    return loaded;
-  };
-  const now = (): EnrollWasmBindings => {
-    if (current === undefined) throw new EnrollError("internal");
-    return current;
-  };
+  const ready = loadedBindings(load);
 
   return {
     async verifyRoster(pin, entriesJson, deviceId) {
@@ -101,38 +123,9 @@ export function bindEnrollWasm(load: () => Promise<EnrollWasmBindings>): EnrollW
       }
     },
 
-    sealCanary: (output, contextJson, kdfSaltHex) =>
-      usingOutput(output, () => parse(now().prf_canary_seal(output, contextJson, kdfSaltHex), isSealed)),
-
-    openCanary: (output, contextJson, kdfSaltHex, envelope) =>
-      usingOutput(output, () => now().prf_canary_open(output, contextJson, kdfSaltHex, JSON.stringify(envelope)) === true),
-
-    sealVaultForPrf: (core, output, contextJson, kdfSaltHex, deviceKeys) =>
-      usingOutput(output, () => parse(core.sealForPrf(output, contextJson, kdfSaltHex, deviceKeys ? JSON.stringify(deviceKeys) : undefined), isSealed)),
-
-    async trialOpenWithPrf(persisted, output, contextJson, kdfSaltHex, envelope) {
-      // A failed load must not leave the caller's copy of the output behind.
-      const w = await ready().catch((e: unknown) => { output.fill(0); throw e; });
-      try {
-        return usingOutput(output, () => {
-          const core = w.vault_open_with_prf(encodeForCore(persisted), output, contextJson, kdfSaltHex, JSON.stringify(envelope));
-          core.free();
-          return true;
-        });
-      } catch (error) {
-        if (error instanceof EnrollError && (error.code === "unlock_failed" || error.code === "stale_prf")) return false;
-        return enrollCoded(error);
-      }
-    },
-
-    async openCoreForPrf(persisted, password) {
+    async prfEnrollment() {
       const w = await ready();
-      try {
-        assertKdfSupported(persisted.meta.kdf, w.kdf_capacity_kib());
-        return w.VaultCore.open(encodeForCore(persisted), password);
-      } catch (error) {
-        return enrollCoded(error);
-      }
+      return steps(new w.PrfEnrollmentMachine());
     },
   };
 }

@@ -439,6 +439,21 @@ final class VaultViewModelsTests: XCTestCase {
     }
 
     @MainActor
+    func testAFailedEnrolmentWithNoStoredKeyStaysUnpaired() async throws {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        try Data([8]).write(to: vaultURL)
+        let keys = MockChooserKeyStore()
+        keys.present = false
+        let library = FullFakeVaultLibrary()
+        library.enrolledKey = Data([1])
+        let controller = VaultSessionLockController(
+            vaultURL: vaultURL, rootKeys: keys, syncHost: nil, enrolLibrary: library)
+        let enrolled = await controller.enrolWithPassphrase(password: "p")
+        XCTAssertFalse(enrolled)
+        XCTAssertEqual(controller.phase, .unpaired)
+    }
+
+    @MainActor
     func testSignOutDuringInFlightSyncHostRefreshWaitsAndLeavesNoVaultCopyOrKeychainKey() async throws {
         let dir = try makeTempDir()
         let vaultURL = dir.appendingPathComponent("vault.rkpv")
