@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- `template::first_unfit` names the first changed value that does not fit its field.
+- `Vault::rename_collection`. The new name is not sent to devices that already hold the collection.
+
 ## 0.4.2
 
 - `Vault::empty_trash` deletes everything in the trash for good, and leaves an item in conflict.

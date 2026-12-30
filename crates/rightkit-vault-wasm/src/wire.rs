@@ -133,6 +133,9 @@ pub struct SummaryWire {
     pub has_code: bool,
     pub revision: String,
     pub updated_at: u64,
+    /// The record type, when the item names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -213,6 +216,9 @@ pub struct DraftWire {
     pub id: Option<String>,
     pub collection: String,
     pub kind: ItemKind,
+    /// The record type of a new item. An item keeps its type, so an edit names none.
+    #[serde(default)]
+    pub template: Option<String>,
     pub title: String,
     #[serde(default)]
     pub username: Option<String>,

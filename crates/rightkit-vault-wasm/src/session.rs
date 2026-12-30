@@ -18,11 +18,12 @@
 use std::io::Write;
 
 use data_encoding::BASE64;
-use rightkit_password_vault::form::kept_out_of_form;
+use rightkit_password_vault::form::{self, kept_out_of_form};
 use rightkit_password_vault::revealable::{has_totp_seed, is_revealable};
+use rightkit_password_vault::template::first_unfit;
 use rightkit_password_vault::{
     generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
-    ItemKind, ItemSummary, KdfParams, PasswordOptions, RecoveryMethod, RecoveryWrap,
+    ItemKind, ItemMeta, ItemSummary, KdfParams, PasswordOptions, RecoveryMethod, RecoveryWrap,
     RevisionEnvelope, RootKey, Vault,
 };
 use rightkit_vault_sync::recovery::{canonicalize, generate_code};
@@ -222,6 +223,7 @@ fn summary_wire(item: ItemSummary, revision: String) -> SummaryWire {
         secret_fields: item.secret_fields,
         revision,
         updated_at: item.updated_at,
+        template: item.meta.template,
     }
 }
 
@@ -339,7 +341,12 @@ pub struct Core {
     pub(crate) in_step: bool,
     /// What was due in the trash has been deleted since the vault was opened.
     pub(crate) purged: bool,
+    /// The field the last `save` refused, if it refused one.
+    refused: Option<String>,
 }
+
+/// The vault record that says a whole first pull has finished here. It is this browser's alone: it never syncs.
+pub(crate) const FIRST_DOWNLOAD: &str = "first-download";
 
 impl Core {
     pub(crate) fn over(
@@ -357,6 +364,7 @@ impl Core {
             passkey_wrap: None,
             in_step: false,
             purged: false,
+            refused: None,
         };
         core.stamp_unstamped();
         core
@@ -1011,6 +1019,7 @@ impl Core {
 
     /// Save an item. Returns `{item, delta}`; `delta` replaces the stored vault.
     pub fn save(&mut self, draft_json: Zeroizing<String>, now_seconds: f64) -> Result<String> {
+        self.refused = None;
         self.ready()?;
         let now = seconds(now_seconds)?;
         if draft_json.len() > MAX_DRAFT_BYTES {
@@ -1025,6 +1034,7 @@ impl Core {
             id,
             collection,
             kind,
+            template,
             title,
             username,
             origins,
@@ -1032,6 +1042,28 @@ impl Core {
             secrets,
             keep_secrets: _,
         } = draft;
+        let held = match &id {
+            Some(id) => Some(self.vault.get(id).map_err(from_vault)?),
+            None => None,
+        };
+        let meta = match template {
+            Some(_) if held.is_some() => {
+                return Err(CoreError::invalid("An item keeps its type."));
+            }
+            Some(template) => {
+                if !form::forms()
+                    .iter()
+                    .any(|f| f.template == template.as_str() && f.kind == kind)
+                {
+                    return Err(CoreError::invalid("There is no such record type."));
+                }
+                Some(ItemMeta {
+                    template: Some(template),
+                    ..ItemMeta::default()
+                })
+            }
+            None => None,
+        };
         let item_draft = ItemDraft {
             id,
             collection,
@@ -1041,9 +1073,16 @@ impl Core {
             origins,
             fields,
             secrets: secrets.into_secret_strings(),
-            meta: None,
+            meta,
             keep_history: true,
         };
+        if let Some(field) = self.unfit(&item_draft, held.as_ref()) {
+            self.refused = Some(field);
+            return Err(CoreError::new(
+                Code::FieldInvalid,
+                "A value does not fit its field.",
+            ));
+        }
         let saved = self.vault.save(item_draft, now);
         let item = self.guard(saved)?;
         let done = self.finish_save(item);
@@ -1055,6 +1094,48 @@ impl Core {
             }
         };
         self.seal(&result)
+    }
+
+    /// The name of the first value of `draft` that does not fit its field. Of a stored item only a value that
+    /// changes is checked, so one that already breaks a rule does not stop another edit.
+    fn unfit(&self, draft: &ItemDraft, held: Option<&ItemSummary>) -> Option<String> {
+        let meta = match held {
+            Some(item) => item.meta.clone(),
+            None => draft.meta.clone().unwrap_or_default(),
+        };
+        first_unfit(
+            draft.kind,
+            &meta,
+            &draft.fields,
+            &draft.secrets,
+            |name, secret| match held {
+                None => true,
+                Some(item) if secret => !self.vault.reveal(&item.id, name).is_ok_and(|old| {
+                    draft
+                        .secrets
+                        .get(name)
+                        .is_some_and(|new| new.expose() == old.expose())
+                }),
+                Some(item) => item.fields.get(name) != draft.fields.get(name),
+            },
+        )
+    }
+
+    /// The name of the field the last `save` refused with `field_invalid`. Never its value.
+    pub fn refused_field(&self) -> Option<&str> {
+        self.refused.as_deref()
+    }
+
+    /// Whether a whole first pull has finished for this vault in this browser.
+    pub fn first_download_done(&self) -> bool {
+        !self.poisoned && matches!(self.vault.local_record(FIRST_DOWNLOAD), Ok(Some(_)))
+    }
+
+    /// Kept with the vault. If it cannot be written the next pass tries again.
+    pub(crate) fn note_first_download(&mut self) {
+        if !self.first_download_done() {
+            let _kept = self.vault.set_local_record(FIRST_DOWNLOAD, Some(b"1"));
+        }
     }
 
     /// Put the stored secrets `keep_secrets` names into the draft of an existing item, read here so that none crosses

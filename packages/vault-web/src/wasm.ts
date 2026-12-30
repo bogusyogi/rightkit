@@ -27,7 +27,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 13;
+export const WASM_ABI_VERSION = 14;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -38,10 +38,14 @@ export const MAX_REVISIONS = 50_000;
 export type CoreErrorCode =
   | "unlock_failed" | "stale_prf" | "unsupported" | "kdf_out_of_range" | "kdf_unsupported" | "format"
   | "locked" | "unknown" | "invalid" | "conflict" | "memory" | "abi" | "internal"
-  | "pair_order" | "sign_in" | "throttled" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy";
+  | "pair_order" | "sign_in" | "throttled" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy"
+  | "field_invalid" | "vault_exists" | "backup_invalid";
 
 /** An error from the vault core or this boundary. The message is a fixed string; it never carries vault content. */
 export class CoreError extends Error {
+  /** The name of the field a `field_invalid` refused. Never its value. */
+  field?: string;
+
   constructor(
     readonly code: CoreErrorCode,
     message: string,
@@ -62,7 +66,11 @@ export interface VaultCoreHandle {
   collections(): string;
   importRevision(bytes: Uint8Array, nowSeconds: number): string;
   exportRevision(itemId: string, revisionId: string): Uint8Array;
-  importFile?(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number): string;
+  importFile?(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number, folders?: string): string;
+  importPreview?(source: string, bytes: Uint8Array, folder: string | undefined, folders: string | undefined): string;
+  checkUp?(nowSeconds: number): string;
+  exportBackup?(password: string, nowSeconds: number): BackupFile;
+  firstDownloadDone?(): boolean;
   browse?(queryJson: string): string;
   trash?(nowSeconds: number): string;
   itemForm?(itemId: string): string;
@@ -82,7 +90,49 @@ export interface VaultCoreHandle {
 export interface VaultCoreStatic {
   create(password: string, kdfJson: string, deviceId: string, nowSeconds: number): { core: VaultCoreHandle; resultJson: string };
   open(persistedJson: string, password: string): VaultCoreHandle;
+  restoreBackup?(bytes: Uint8Array, password: string, deviceId: string, vaultPresent: boolean): { core: VaultCoreHandle; persisted: string; report: string };
 }
+
+/** A backup to save, as the core made it. The desktop opens the same file. */
+export interface BackupFile {
+  readonly bytes: Uint8Array;
+  readonly name: string;
+  readonly attachmentsLeftOut: number;
+}
+
+export interface RestoreReport {
+  readonly account: string;
+  /** When the backup was made, in Unix seconds. */
+  readonly createdAt: number;
+  readonly items: number;
+  readonly inTrash: number;
+  readonly folders: number;
+  readonly attachmentsLeftOut: number;
+}
+
+/** A row by its place in the file, and a fixed reason. No value from the file. */
+export interface ImportRow {
+  readonly row: string;
+  readonly reason: string;
+}
+
+export interface ImportPreview {
+  readonly counts: readonly { readonly kind: ItemKind; readonly count: number }[];
+  readonly already_present: number;
+  readonly other_content: number;
+  readonly unreadable: number;
+  readonly failed: number;
+  readonly duplicates: readonly ImportRow[];
+  readonly refused: readonly ImportRow[];
+}
+
+/** An item that needs attention: of `weak`, `reused` and `old`. */
+export interface CheckUpItem {
+  readonly id: string;
+  readonly issues: readonly ("weak" | "reused" | "old")[];
+}
+
+export type ImportFolders = "keep" | "flatten";
 
 /** The surface of one `VaultSync` instance: this browser's sync with the account's server. */
 export interface VaultSyncHandle {
@@ -201,7 +251,13 @@ export interface VaultCoreAdapter {
   /** `delta` is absent when nothing changed. */
   manage(action: ManageAction, nowSeconds: number): ManageResult & { delta?: PersistDelta };
   /** Import another manager's export. `delta` is written in one transaction. */
-  importFile(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
+  importFile(source: string, bytes: Uint8Array, folder: string | undefined, nowSeconds: number, folders?: ImportFolders): { report: ImportFileReport; delta: PersistDelta };
+  /** What `importFile` would do; nothing is written. */
+  importPreview(source: string, bytes: Uint8Array, folder: string | undefined, folders?: ImportFolders): ImportPreview;
+  checkUp(nowSeconds: number): readonly CheckUpItem[];
+  /** The master password is checked first. */
+  exportBackup(password: string, nowSeconds: number): BackupFile;
+  firstDownloadDone(): boolean;
   /** This vault's sync for this browser: its device keys, roster pin and saved state. `origin` is `https://host`. */
   openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, sealedAddress: string): SyncAdapter;
   /** The sealed address sign-up's first sync goes to, to store before the sync is opened. */
@@ -260,6 +316,8 @@ export type ManageAction =
   /** The worker asks this itself. */
   | { readonly do: "purge_due"; readonly server: boolean }
   | { readonly do: "add_folder"; readonly name: string }
+  /** A device that already holds the folder keeps the name it has. */
+  | { readonly do: "rename_folder"; readonly id: string; readonly name: string }
   | { readonly do: "move"; readonly id: string; readonly folder: string };
 
 export interface ManageResult {
@@ -331,6 +389,8 @@ export interface BrowseRow {
   readonly origin: string | null;
   readonly collection: string;
   readonly updatedAt: number;
+  /** The record type, when the item names one. */
+  readonly template?: string;
 }
 
 export interface BrowsePage {
@@ -356,6 +416,8 @@ export interface ImportFileReport {
 export interface VaultWasm {
   createVault(password: string, kdf: KdfParams, deviceId: string, nowSeconds: number): Promise<{ adapter: VaultCoreAdapter; result: CreateResult }>;
   openVault(persisted: PersistedVault, password: string): Promise<VaultCoreAdapter>;
+  /** A backup as a new vault. The core refuses when `vaultPresent`. */
+  restoreBackup(bytes: Uint8Array, password: string, deviceId: string, vaultPresent: boolean): Promise<{ adapter: VaultCoreAdapter; persisted: PersistedVault; report: RestoreReport }>;
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
   openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
@@ -396,7 +458,10 @@ export function coded(error: unknown): never {
   if (error instanceof BoundaryError) throw new CoreError("internal", "The vault core returned something unreadable.");
   const match = /^([a-z_]+):\s*(.*)$/s.exec(text);
   const code = match?.[1] as CoreErrorCode | undefined;
-  throw new CoreError(code ?? "internal", code ? (match?.[2] ?? "") : "The vault core refused the request.");
+  const refused = new CoreError(code ?? "internal", code ? (match?.[2] ?? "") : "The vault core refused the request.");
+  const field = (error as { field?: unknown } | null)?.field;
+  if (typeof field === "string") refused.field = field;
+  throw refused;
 }
 
 function parse<T>(json: string): T {
@@ -524,11 +589,31 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
       const { items, folder, kept } = raw;
       return { items, folder, kept, ...(raw.delta === null ? {} : { delta: delta(raw) }) };
     }),
-    importFile: (source, bytes, folder, now) => guard(core, () => {
+    importPreview: (source, bytes, folder, folders) => guard(core, () => {
+      if (typeof core.importPreview !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return parse<ImportPreview>(core.importPreview(source, bytes, folder, folders));
+    }),
+    checkUp: (now) => guard(core, () => {
+      if (typeof core.checkUp !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return parse<CheckUpItem[]>(core.checkUp(now));
+    }),
+    exportBackup: (password, now) => guard(core, () => {
+      if (typeof core.exportBackup !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      const { bytes, name, attachmentsLeftOut } = core.exportBackup(password, now);
+      return { bytes, name, attachmentsLeftOut };
+    }),
+    firstDownloadDone: () => guard(core, () => core.firstDownloadDone?.() === true),
+    importFile: (source, bytes, folder, now, folders) => guard(core, () => {
       if (typeof core.importFile !== "function") {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
-      const raw = parse<ImportFileReport>(core.importFile(source, bytes, folder, now));
+      const raw = parse<ImportFileReport>(core.importFile(source, bytes, folder, now, folders));
       const { saved, skipped, failed, rejected } = raw;
       return { report: { saved, skipped, failed, rejected }, delta: delta(raw) };
     }),
@@ -621,6 +706,17 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
         checkSize(persisted);
         assertKdfSupported(persisted.meta.kdf, wasm.kdf_capacity_kib());
         return wrap(wasm.VaultCore.open(encodeForCore(persisted), password), wasm);
+      } catch (error) {
+        return coded(error);
+      }
+    },
+    async restoreBackup(bytes, password, deviceId, vaultPresent) {
+      const wasm = await bindings();
+      try {
+        if (wasm.VaultCore.restoreBackup === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+        const made = wasm.VaultCore.restoreBackup(bytes, password, deviceId, vaultPresent);
+        const persisted = decodePersisted(parse<unknown>(made.persisted));
+        return { adapter: wrap(made.core, wasm), persisted, report: parse<RestoreReport>(made.report) };
       } catch (error) {
         return coded(error);
       }

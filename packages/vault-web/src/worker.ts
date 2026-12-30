@@ -164,6 +164,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       unlocked: core !== undefined,
       ...(account ? { account } : {}),
       ...(syncAddress === undefined ? {} : { syncAddress }),
+      ...(core?.firstDownloadDone() === true ? { firstDownloadDone: true } : {}),
     };
   };
 
@@ -621,10 +622,46 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return reply;
     },
 
-    async import_file({ source, bytes, folder }) {
+    async import_preview({ source, bytes, folder, folders }) {
       const adapter = requireCore();
       try {
-        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds());
+        return adapter.importPreview(source, bytes, folder, folders);
+      } finally {
+        bytes.fill(0);
+      }
+    },
+    async check_up() {
+      return requireCore().checkUp(nowSeconds());
+    },
+    async export_backup({ password }) {
+      bounded(password, LIMITS.passwordChars, "The password");
+      return requireCore().exportBackup(password, nowSeconds());
+    },
+    async restore_backup({ bytes, password }) {
+      if (core) throw new CoreError("invalid", "A vault is already open.");
+      bounded(password, LIMITS.passwordChars, "The password");
+      const db = await theStore();
+      const made = await wasm.restoreBackup(bytes, password, newDeviceId(), (await db.readMeta()) !== undefined);
+      try {
+        await db.apply({
+          meta: made.persisted.meta,
+          putCollections: made.persisted.collections,
+          putRevisions: made.persisted.revisions,
+          deleteRevisionIds: [],
+          enqueue: [],
+          dequeue: [],
+        });
+      } catch (error) {
+        made.adapter.dispose();
+        throw error;
+      }
+      adopt(made.adapter, made.persisted.meta.vaultId);
+      return made.report;
+    },
+    async import_file({ source, bytes, folder, folders }) {
+      const adapter = requireCore();
+      try {
+        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds(), folders);
         await persist(changes);
         rebuildIndex(adapter);
         return report;
@@ -689,7 +726,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     },
   };
 
-  function describe(error: unknown): { code: string; message: string } {
+  function describe(error: unknown): { code: string; message: string; field?: string } {
+    if (error instanceof CoreError && error.field !== undefined) return { code: error.code, message: error.message, field: error.field };
     if (error instanceof CoreError || error instanceof StoreError || error instanceof EnrollStoreError) return { code: error.code, message: error.message };
     // Never forward an arbitrary message: it could carry vault content.
     return { code: "internal", message: "The vault worker could not complete that." };

@@ -299,7 +299,19 @@ impl WebSync {
         self.mirror.pass(core.vault_mut(), &server, true, now);
         self.check_pin()?;
         self.upkeep(core, &server, now)?;
+        if self.pulled() {
+            core.note_first_download();
+        }
         self.report(core)
+    }
+
+    /// Did the last pass end with everything the server holds for this vault taken in?
+    fn pulled(&self) -> bool {
+        let status = self.mirror.status();
+        self.mirror.settled()
+            && self.mirror.client().is_member()
+            && status.get("problem").is_none_or(Value::is_null)
+            && status.get("import_waiting").and_then(Value::as_u64) == Some(0)
     }
 
     /// Keeps what a new browser signs in with on the server (P1.5), as the sync driver does: the vault header and
@@ -601,6 +613,7 @@ impl WebSync {
             "persisted": persisted,
             "sent": sent,
             "header_sent": header_sent,
+            "first_download_done": core.first_download_done(),
         }))?;
         Ok(text)
     }

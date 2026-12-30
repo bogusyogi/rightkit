@@ -41,6 +41,12 @@ pub enum Code {
     RecoveryCodeMissing,
     /// The text given holds two or more different recovery codes.
     RecoveryCodesDiffer,
+    /// A value of an item does not fit its field (`Core::refused_field` names it).
+    FieldInvalid,
+    /// A backup is restored only where there is no vault.
+    VaultExists,
+    /// The file is not a backup of this app, or it was altered.
+    BackupInvalid,
 }
 
 impl Code {
@@ -71,6 +77,9 @@ impl Code {
             Code::Expired => "expired",
             Code::RecoveryCodeMissing => "recovery_code_missing",
             Code::RecoveryCodesDiffer => "recovery_codes_differ",
+            Code::FieldInvalid => "field_invalid",
+            Code::VaultExists => "vault_exists",
+            Code::BackupInvalid => "backup_invalid",
         }
     }
 }

@@ -672,31 +672,107 @@ fn check_kind(kind: FieldKind, value: &str) -> Result<()> {
     }
 }
 
+/// Whether a card's value named `name` can be what it says.
+fn card_fits(name: &str, value: &str) -> bool {
+    match name {
+        "number" => is_card_number(value),
+        "expiry" => is_expiry(value),
+        "cvc" => digits_between(value, 3, 4),
+        "pin" => digits_between(value, 4, 12),
+        _ => true,
+    }
+}
+
 fn card_rules(
     fields: &BTreeMap<String, String>,
     secrets: &BTreeMap<String, crate::SecretString>,
 ) -> Result<()> {
-    if present(secrets.get("number").map(crate::SecretString::expose))
-        .is_some_and(|number| !is_card_number(number))
-    {
-        return Err(refuse(
+    let secret = |name: &str| secrets.get(name).map(crate::SecretString::expose);
+    for (name, value, reason) in [
+        (
+            "number",
+            secret("number"),
             "a card number is 12 to 19 digits and passes the Luhn check",
-        ));
-    }
-    if present(fields.get("expiry").map(String::as_str)).is_some_and(|e| !is_expiry(e)) {
-        return Err(refuse("an expiry is MM/YY or MM/YYYY"));
-    }
-    if present(secrets.get("cvc").map(crate::SecretString::expose))
-        .is_some_and(|cvc| !digits_between(cvc, 3, 4))
-    {
-        return Err(refuse("a card security code is 3 or 4 digits"));
-    }
-    if present(secrets.get("pin").map(crate::SecretString::expose))
-        .is_some_and(|pin| !digits_between(pin, 4, 12))
-    {
-        return Err(refuse("a PIN is 4 to 12 digits"));
+        ),
+        (
+            "expiry",
+            fields.get("expiry").map(String::as_str),
+            "an expiry is MM/YY or MM/YYYY",
+        ),
+        (
+            "cvc",
+            secret("cvc"),
+            "a card security code is 3 or 4 digits",
+        ),
+        ("pin", secret("pin"), "a PIN is 4 to 12 digits"),
+    ] {
+        if present(value).is_some_and(|v| !card_fits(name, v)) {
+            return Err(refuse(reason));
+        }
     }
     Ok(())
+}
+
+/// The name of the first value that does not fit its field, among those `changed` names (it is told whether the value
+/// is a secret). A blank value is absent, and nothing is asked to be present: [`validate`] does that.
+pub fn first_unfit(
+    kind: ItemKind,
+    meta: &ItemMeta,
+    fields: &BTreeMap<String, String>,
+    secrets: &BTreeMap<String, crate::SecretString>,
+    changed: impl Fn(&str, bool) -> bool,
+) -> Option<String> {
+    if let Ok(Some(template)) = active_template(kind, meta) {
+        for spec in template.fields {
+            let value = if spec.secret {
+                secrets.get(spec.name).map(crate::SecretString::expose)
+            } else {
+                fields.get(spec.name).map(String::as_str)
+            };
+            let Some(value) = present(value) else {
+                continue;
+            };
+            let fits = check_kind(spec.kind, value).is_ok()
+                && (template.id != "card" || card_fits(spec.name, value));
+            if !fits && changed(spec.name, spec.secret) {
+                return Some(spec.name.to_string());
+            }
+        }
+    }
+    for name in [crate::totp::SEED_FIELD, crate::totp::FALLBACK_SEED_FIELD] {
+        let seed = present(secrets.get(name).map(crate::SecretString::expose));
+        if seed.is_some_and(|seed| crate::totp::parse(seed).is_err()) && changed(name, true) {
+            return Some(name.to_string());
+        }
+    }
+    for custom in meta.sections.iter().flat_map(|section| &section.fields) {
+        let key = custom.value_key();
+        let value = if custom.sensitive {
+            secrets.get(&key).map(crate::SecretString::expose)
+        } else {
+            fields.get(&key).map(String::as_str)
+        };
+        if present(value).is_some_and(|v| check_kind(custom.kind, v).is_err())
+            && changed(&key, custom.sensitive)
+        {
+            return Some(key);
+        }
+    }
+    for (key, value) in fields {
+        let part = key
+            .strip_prefix(ADDRESS_PREFIX)
+            .and_then(|rest| rest.split_once('.'))
+            .map(|(_, part)| part);
+        if let Some(part) = part.filter(|part| ADDRESS_PARTS.contains(part)) {
+            if present(Some(value)).is_some()
+                && check_part(part, value).is_err()
+                && changed(key, false)
+            {
+                return Some(key.clone());
+            }
+        }
+    }
+    None
 }
 
 /// Address keys must parse, their known parts must fit, and a default must name an address that is there.

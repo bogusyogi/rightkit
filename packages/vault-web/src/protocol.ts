@@ -1,7 +1,7 @@
 // Typed messages between the UI thread and the crypto worker. This is the whole surface the UI has onto the vault:
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
 import type { AccountSession, ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
-import type { BrowsePage, BrowseQuery, ImportFileReport, ItemForm, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
+import type { BackupFile, BrowsePage, BrowseQuery, CheckUpItem, ImportFileReport, ImportFolders, ImportPreview, RestoreReport, ItemForm, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
 
 /** Bounds enforced on both sides. Anything larger is refused before it is parsed. */
@@ -24,6 +24,8 @@ export interface WorkerStatus {
   readonly syncAddress?: string;
   /** True when this browser holds an empty, unsynced local vault with no passkey unlock on this device. */
   readonly canResetEmptyVault?: boolean;
+  /** True with the vault open once a whole first pull has finished for it in this browser; absent otherwise. */
+  readonly firstDownloadDone?: boolean;
 }
 
 export interface CommandMap {
@@ -117,7 +119,12 @@ export interface CommandMap {
   /** One step of sign-up. `checkpoint` is what the last reply asked to keep; it is read only when no setup is under way. */
   signup: { params: { action: SignUpAction; checkpoint?: string }; result: SignUpReply };
   /** Import another manager's export file. `bytes` is zeroed by the worker once read. */
-  import_file: { params: { source: string; bytes: Uint8Array; folder?: string }; result: ImportFileReport };
+  import_file: { params: { source: string; bytes: Uint8Array; folder?: string; folders?: ImportFolders }; result: ImportFileReport };
+  import_preview: { params: { source: string; bytes: Uint8Array; folder?: string; folders?: ImportFolders }; result: ImportPreview };
+  check_up: { params: Record<string, never>; result: readonly CheckUpItem[] };
+  export_backup: { params: { password: string }; result: BackupFile };
+  /** Only where this browser holds no vault. The restored vault is open and syncs with nothing. */
+  restore_backup: { params: { bytes: Uint8Array; password: string }; result: RestoreReport };
   /**
    * One sync pass with the server. Refused while another runs, and after a rollback until the vault is locked and
    * unlocked. Needs the vault unlocked and a browser that is a device of the account. `serverRefused` is true only when
@@ -137,7 +144,7 @@ export interface WorkerRequest<C extends CommandName = CommandName> {
 
 export type WorkerReply =
   | { readonly seq: number; readonly ok: true; readonly result: unknown }
-  | { readonly seq: number; readonly ok: false; readonly code: string; readonly message: string };
+  | { readonly seq: number; readonly ok: false; readonly code: string; readonly message: string; readonly field?: string };
 
 /** Posted once by the worker when it has loaded, so the UI never sends to a worker that failed to start. */
 export interface WorkerReady {
