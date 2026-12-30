@@ -53,7 +53,8 @@ data-encoding = "2"
 ed25519-dalek = "3"
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false }
 rightkit-vault-sync = { version = "0.3.1", path = "../rightkit-vault-sync", default-features = false }
-rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
+# No version: it is never published, and a version here would make crates.io refuse this crate.
+rightkit-vault-sync-server = { path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15", "getrandom"] }
 url = "2.5"
 tokio = { version = "1", features = ["rt"] }

@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "rightkit",
-  "version": "2",
-  "frozen": "2 fb30b224b095c1103ba73af4ebbe82dfac9b451a6715f27847f055c9318ed863",
+  "version": "3",
+  "frozen": "3 38e4f3494453fd4939d1109c74f8908f62b383b51c1bc252ce90232d78442c94",
   "cases": [
     {
       "id": "R1",
@@ -777,6 +777,38 @@
         "bogusyogi/rightkit#3725",
         "bogusyogi/rightkit#3727"
       ]
+    },
+    {
+      "id": "R26",
+      "cause": "A published crate named a version of a crate with publish = false, in its test dependencies",
+      "platform": "any",
+      "trigger": "Publish rightkit-vault-wasm 0.6.0",
+      "expected": "crates.io takes the package",
+      "observed": "no matching package named rightkit-vault-sync-server found, after both hosts had passed",
+      "entry": "crates/rightkit-vault-wasm/Cargo.toml",
+      "broken": "d7941b5535e19e7a6a06a7ebe0553004330ae435",
+      "fixed": "1c71ba1f17511de5d9c3c56ef6d2847178275da6",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960"
+      ],
+      "check": {
+        "test": "check-case-r26",
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "a published crate names a version of a crate that is never published",
+        "passed": "PASS R26",
+        "timeout_seconds": 30
+      }
     }
   ],
   "excluded": [
