@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // The aggregate result can be green while one member is missing or stale.
@@ -49,6 +53,90 @@ func TestEveryNamedBuildMustPass(t *testing.T) {
 				t.Fatalf("proof %q gave %v", bad, err)
 			}
 		})
+	}
+}
+
+// Independent crates may upload concurrently after the single Gate admission.
+// This catches a scheduler that still walks every publish in a serial loop.
+func TestIndependentCratesPublishConcurrently(t *testing.T) {
+	b := newBench(t, crateFiles)
+	arrived := make(chan string, 2)
+	release := make(chan struct{})
+	go func() {
+		defer close(release)
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		var first string
+		for range 2 {
+			select {
+			case dir := <-arrived:
+				if dir == "" || dir == first {
+					t.Errorf("workers shared target %q", dir)
+				}
+				first = dir
+			case <-timer.C:
+				t.Error("independent uploads did not overlap")
+				return
+			}
+		}
+	}()
+	base := b.Run
+	b.Publisher.Run = func(c Command) (string, error) {
+		if c.Name == "cargo" && len(c.Args) > 0 && c.Args[0] == "metadata" {
+			root := filepath.Dir(c.Args[slices.Index(c.Args, "--manifest-path")+1])
+			one := func(name string) string {
+				file, _ := json.Marshal(filepath.Join(root, "crates", name, "Cargo.toml"))
+				return fmt.Sprintf(`{"name":%q,"version":"0.1.0","manifest_path":%s,"dependencies":[]}`, name, file)
+			}
+			return `{"packages":[` + one("rightkit-aa") + "," + one("rightkit-bb") + `]}`, nil
+		}
+		if c.Name == "cargo" && len(c.Args) > 0 && c.Args[0] == "publish" {
+			name := filepath.Base(filepath.Dir(c.Args[slices.Index(c.Args, "--manifest-path")+1]))
+			arrived <- c.Args[slices.Index(c.Args, "--target-dir")+1]
+			<-release
+			b.mu.Lock()
+			b.live[name] = sum(name)
+			b.mu.Unlock()
+			return "", nil
+		}
+		return base(c)
+	}
+	if err := b.Crates([]string{"rightkit-aa", "rightkit-bb"}, false); err != nil {
+		t.Fatal(err)
+	}
+	<-release
+}
+
+func TestFirstPublishFailureStopsUnsubmittedCrates(t *testing.T) {
+	files := maps.Clone(crateFiles)
+	for _, name := range []string{"rightkit-cc", "rightkit-dd"} {
+		files["crates/"+name+"/Cargo.toml"] = "[package]\n"
+	}
+	b := newBench(t, files)
+	var attempts int32
+	base := b.Run
+	b.Publisher.Run = func(c Command) (string, error) {
+		if c.Name == "cargo" && len(c.Args) > 0 && c.Args[0] == "metadata" {
+			root := filepath.Dir(c.Args[slices.Index(c.Args, "--manifest-path")+1])
+			var packages []string
+			for _, name := range []string{"rightkit-aa", "rightkit-bb", "rightkit-cc", "rightkit-dd"} {
+				file, _ := json.Marshal(filepath.Join(root, "crates", name, "Cargo.toml"))
+				packages = append(packages, fmt.Sprintf(`{"name":%q,"version":"0.1.0","manifest_path":%s,"dependencies":[]}`, name, file))
+			}
+			return `{"packages":[` + strings.Join(packages, ",") + `]}`, nil
+		}
+		if c.Name == "cargo" && len(c.Args) > 0 && c.Args[0] == "publish" {
+			atomic.AddInt32(&attempts, 1)
+			return "", errors.New("publish failed")
+		}
+		return base(c)
+	}
+	err := b.Crates([]string{"rightkit-aa", "rightkit-bb", "rightkit-cc", "rightkit-dd"}, false)
+	if err == nil || !strings.Contains(err.Error(), "publish failed") {
+		t.Fatalf("got %v", err)
+	}
+	if got := atomic.LoadInt32(&attempts); got < 1 || got > maxParallelPublishes {
+		t.Fatalf("failure submitted %d crates, want at most initial worker set", got)
 	}
 }
 
