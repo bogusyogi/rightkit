@@ -43,7 +43,7 @@ public struct PasskeyRegistrationHandoff: Equatable, Sendable {
     }
 }
 
-/// UI state for the strictly read-only Apple AutoFill credential provider extension.
+/// UI state for the AutoFill extension's own screens: finding a login, and handing over what needs the app.
 public enum ReadOnlyAutoFillState: Equatable, Sendable {
     case idle
     case verifying
@@ -53,13 +53,12 @@ public enum ReadOnlyAutoFillState: Equatable, Sendable {
 
 /// View model shared by `WardAutoFill-iOS` and `WardAutoFill-macOS`.
 ///
-/// Enforces the read-only invariant (Locked Decision 6): the extension never writes to the App Group
-/// store and always routes passkey registration requests to the host app (`RegistrationOnThisPath`).
+/// This model only reads. The extension itself may write: on iOS the provider saves passwords and passkeys into the App
+/// Group vault (`VaultProviderEnvironmentFactory`), and on macOS the engine does. A host without a way to write hands a
+/// passkey registration to the app through this model.
 @MainActor
 @Observable
 public final class ReadOnlyAutoFillProviderModel {
-    /// Always true: the extension never mutates the App Group vault store.
-    public let isStrictlyReadOnly = true
     public private(set) var state: ReadOnlyAutoFillState = .idle
     public var searchQuery: String = ""
     public let hostAppScheme: String

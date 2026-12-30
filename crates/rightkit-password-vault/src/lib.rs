@@ -72,7 +72,10 @@ mod vault;
 pub use device::{DeviceError, DeviceState, DeviceUnlock};
 pub use error::{Error, Result, RECOVERY_REQUIRED_REASON};
 pub use generator::{entropy_bits, generate_password, PasswordOptions, SitePolicy};
-pub use keys::{worker_auth_transcript, worker_rotate_transcript, KdfParams, MasterKeys, SUITE_V1};
+pub use keys::{
+    worker_auth_transcript, worker_auth_transcript_in, worker_rotate_transcript,
+    worker_rotate_transcript_in, KdfParams, MasterKeys, SUITE_V1,
+};
 pub use strength::{check_master_password, estimate_bits, normalize};
 
 /// Where the engine keeps the sealed lookup index of the vault at `vault_path`. Its key is in the host's

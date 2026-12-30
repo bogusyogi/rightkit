@@ -17,6 +17,16 @@ const SLOT: &str = "00112233445566778899aabbccddeeff";
 const SECRET: &str = "ffeeddccbbaa99887766554433221100";
 const PASSWORD: &str = "made up words for a test vault";
 
+/// Android holds one pairing per process: the tests that use it take turns.
+static ANDROID: Mutex<()> = Mutex::new(());
+
+fn field<'a>(value: &'a Value, name: &str) -> R<&'a str> {
+    value
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("no {name}").into())
+}
+
 struct Approver {
     client: SyncClient,
     session: Option<ApproverSession>,
@@ -173,12 +183,11 @@ impl Http for Cloud {
     }
 }
 
-#[test]
-fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
-    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+/// The relay, the account service and the approving device of `vault`'s account.
+fn approving(vault: &Vault) -> R<Cloud> {
     let account = vault.account().to_string();
     let header = Header::from_file(&vault.skeleton_bytes()?).ok_or("header")?;
-    let cloud = Cloud(Mutex::new(Approver {
+    Ok(Cloud(Mutex::new(Approver {
         client: SyncClient::create(&account, DeviceKeys::generate()?, Config::default())?,
         session: None,
         request: None,
@@ -186,10 +195,103 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
         nonce_approver: [0; 16],
         header: header.to_value(),
         root: Zeroizing::new(*vault.export_root_key()?.expose()),
-        account: account.clone(),
+        account,
         inbox: Vec::new(),
         code: String::new(),
-    }));
+    })))
+}
+
+#[test]
+fn android_joins_to_the_same_vault_and_screens_as_the_c_path() -> R {
+    use rightkit_android::sync_flow::{sign_in_with, state_path};
+
+    let _turn = ANDROID.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let invitation = format!("RPI1~{account}~{SLOT}~{SECRET}");
+    let dir = tempfile::tempdir()?;
+
+    let c_cloud = approving(&vault)?;
+    let c_path = dir.path().join("c.rkpv");
+    let mut join = Join::begin(
+        &c_cloud,
+        serde_json::from_value(json!({
+            "vault_path": c_path,
+            "state_path": state_path(&c_path),
+            "email": "ward-dev@example.com",
+            "account_password": "a made up account password",
+            "invitation": invitation,
+        }))?,
+    )?;
+
+    let a_cloud = approving(&vault)?;
+    let a_path = dir.path().join("android.rkpv");
+    let android = |request: Value| {
+        sign_in_with(
+            &a_cloud,
+            &a_path,
+            &request.to_string(),
+            "a made up account password",
+            "",
+        )
+    };
+    let begun = android(json!({
+        "op": "join_begin", "email": "ward-dev@example.com", "invitation": invitation,
+    }))?;
+    assert_eq!(begun.get("screen"), Some(&json!("waiting_offer")));
+
+    let held = |cloud: &Cloud| cloud.0.lock().map(|a| a.code.clone()).unwrap_or_default();
+    let c_shown = join.step(&c_cloud, None)?;
+    let a_shown = android(json!({ "op": "join_step" }))?;
+    for (shown, cloud) in [(&c_shown, &c_cloud), (&a_shown, &a_cloud)] {
+        assert_eq!(shown.get("screen"), Some(&json!("confirm_code")));
+        assert_eq!(shown.get("code"), Some(&json!(held(cloud))));
+    }
+
+    let c_wrong = join.answer(&c_cloud, Some("not it"));
+    let a_wrong = android(json!({ "op": "join_step", "code": "not it" }))?;
+    for (wrong, cloud) in [(&c_wrong, &c_cloud), (&a_wrong, &a_cloud)] {
+        assert_eq!(wrong.get("screen"), Some(&json!("refused")), "{wrong}");
+        assert_eq!(wrong.get("code"), Some(&json!("verification_required")));
+        assert_eq!(wrong.get("open_screen"), Some(&json!("confirm_code")));
+        assert_eq!(wrong.get("pairing_code"), Some(&json!(held(cloud))));
+    }
+    assert_eq!(a_wrong.get("message"), c_wrong.get("message"));
+
+    let (c_code, a_code) = (held(&c_cloud), held(&a_cloud));
+    for cloud in [&c_cloud, &a_cloud] {
+        cloud
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .confirm()?;
+    }
+    let c_done = join.step(&c_cloud, Some(&c_code))?;
+    let a_done = android(json!({ "op": "join_step", "code": a_code }))?;
+
+    for field in ["screen", "account_id", "worker_origin", "root_key_b64"] {
+        assert!(c_done.get(field).is_some(), "{field}");
+        assert_eq!(a_done.get(field), c_done.get(field), "{field}");
+    }
+    // Each is a device of its own.
+    for field in ["sign_seed_b64", "enc_seed_b64"] {
+        assert!(a_done.get(field).is_some(), "{field}");
+        assert_ne!(a_done.get(field), c_done.get(field), "{field}");
+    }
+    for path in [&c_path, &a_path] {
+        let mut installed = Vault::open(path)?;
+        installed.unlock(PASSWORD)?;
+        assert_eq!(installed.account(), account);
+        assert!(state_path(path).exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let cloud = approving(&vault)?;
     let held = || cloud.0.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("phone.rkpv");
@@ -209,6 +311,7 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
         shown.get("code").and_then(Value::as_str),
         Some(held().code.as_str())
     );
+    assert_eq!(join.step(&cloud, None)?, shown, "the code stays on screen");
     assert!(join.step(&cloud, Some("not it")).is_err());
     assert!(!path.exists());
 
@@ -217,5 +320,195 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
     let finished = join.step(&cloud, Some(&code))?;
     assert_eq!(finished.get("screen"), Some(&json!("done")), "{finished}");
     assert!(path.exists());
+    Ok(())
+}
+
+#[test]
+fn the_third_wrong_code_ends_the_pairing() -> R {
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let cloud = approving(&vault)?;
+    let dir = tempfile::tempdir()?;
+    let mut join = Join::begin(
+        &cloud,
+        serde_json::from_value(json!({
+            "vault_path": dir.path().join("phone.rkpv"),
+            "state_path": dir.path().join("phone.sync"),
+            "email": "ward-dev@example.com",
+            "account_password": "a made up account password",
+            "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
+        }))?,
+    )?;
+    join.step(&cloud, None)?;
+    for open in [true, true, false, false] {
+        let wrong = join.answer(&cloud, Some("not it"));
+        assert_eq!(wrong.get("screen"), Some(&json!("refused")), "{wrong}");
+        assert_eq!(wrong.get("open_screen").is_some(), open, "{wrong}");
+    }
+    Ok(())
+}
+
+/// The same cloud, with calls made on the pairing while a relay read of one of its steps is still out.
+struct Meanwhile<'a> {
+    cloud: &'a Cloud,
+    path: &'a Path,
+    calls: Mutex<Vec<Value>>,
+    answers: Mutex<Vec<Value>>,
+}
+
+impl Http for Meanwhile<'_> {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), Failure> {
+        if method == "GET" {
+            let calls = std::mem::take(&mut *self.calls.lock().unwrap_or_else(|e| e.into_inner()));
+            for call in calls {
+                let answer = rightkit_android::sync_flow::sign_in_with(
+                    &Offline,
+                    self.path,
+                    &call.to_string(),
+                    "",
+                    "",
+                )?;
+                self.answers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(answer);
+            }
+        }
+        self.cloud.send(method, url, bearer, body)
+    }
+}
+
+#[test]
+fn android_close_during_a_step_returns_at_once_and_nothing_is_installed() -> R {
+    use rightkit_android::sync_flow::sign_in_with;
+
+    let _turn = ANDROID.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let cloud = approving(&vault)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("android.rkpv");
+    let http = Meanwhile {
+        cloud: &cloud,
+        path: &path,
+        calls: Mutex::new(Vec::new()),
+        answers: Mutex::new(Vec::new()),
+    };
+    let android = |request: Value| {
+        sign_in_with(
+            &http,
+            &path,
+            &request.to_string(),
+            "a made up account password",
+            "",
+        )
+    };
+    android(json!({
+        "op": "join_begin", "email": "ward-dev@example.com",
+        "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
+    }))?;
+    let shown = android(json!({ "op": "join_step" }))?;
+    let code = field(&shown, "code")?.to_string();
+    cloud
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .confirm()?;
+
+    *http.calls.lock().unwrap_or_else(|e| e.into_inner()) =
+        vec![json!({ "op": "join_step" }), json!({ "op": "join_close" })];
+    let late = android(json!({ "op": "join_step", "code": code }))?;
+
+    let answers = http.answers.lock().unwrap_or_else(|e| e.into_inner());
+    let [second, close] = answers.as_slice() else {
+        return Err("both calls answer while the step is out".into());
+    };
+    assert_eq!(second.get("code"), Some(&json!("busy")), "{second}");
+    assert_eq!(second.get("open_screen"), Some(&json!("confirm_code")));
+    assert_eq!(close.get("screen"), Some(&json!("closed")));
+    assert_eq!(late, json!({ "screen": "closed" }));
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn android_wipe_ends_an_open_pairing() -> R {
+    use rightkit_android::sync_flow::{sign_in_with, wipe};
+
+    let _turn = ANDROID.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let cloud = approving(&vault)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("android.rkpv");
+    let android = |request: Value| {
+        sign_in_with(
+            &cloud,
+            &path,
+            &request.to_string(),
+            "a made up account password",
+            "",
+        )
+    };
+    android(json!({
+        "op": "join_begin", "email": "ward-dev@example.com",
+        "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
+    }))?;
+    wipe(&path).map_err(|f| f.code)?;
+    let after = android(json!({ "op": "join_step" }));
+    assert_eq!(after.err().map(|f| f.code), Some("not_found"));
+    Ok(())
+}
+
+struct Offline;
+
+impl Http for Offline {
+    fn send(
+        &self,
+        _: &str,
+        url: &str,
+        _: Option<&str>,
+        _: Option<&Value>,
+    ) -> Result<(u16, Value), Failure> {
+        assert!(url.is_empty(), "nothing is sent: {url}");
+        Ok((500, Value::Null))
+    }
+}
+
+fn asked(request: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(reply(answer(&Offline, serde_json::from_value(request)?)))
+}
+
+#[test]
+fn the_cloudflare_sign_in_goes_through_the_account_request() -> R {
+    let begun = asked(json!({
+        "op": "cf_begin", "client_id": "made-up-client", "redirect_uri": "ward://cloudflare",
+    }))?;
+    let url = begun.get("url").and_then(Value::as_str).ok_or("url")?;
+    let state = url
+        .split('&')
+        .find_map(|p| p.strip_prefix("state="))
+        .ok_or("state")?;
+    let pending = begun.get("pending").ok_or("pending")?;
+
+    let refused = asked(json!({
+        "op": "cf_finish", "pending": pending,
+        "callback_url": "ward://cloudflare?code=x&state=other",
+    }))?;
+    assert_eq!(refused.get("screen"), Some(&json!("refused")), "{refused}");
+
+    let proved = asked(json!({
+        "op": "cf_finish", "pending": pending,
+        "callback_url": format!("ward://cloudflare?code=x&state={state}"),
+    }))?;
+    assert_eq!(proved.get("screen"), Some(&json!("cf_proved")), "{proved}");
+    assert!(proved.get("proof").and_then(Value::as_str).is_some());
+    assert!(proved.get("code_verifier").is_none());
     Ok(())
 }

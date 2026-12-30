@@ -47,21 +47,24 @@ func (e *statusError) Error() string {
 	return strings.TrimSpace(fmt.Sprintf("%s: HTTP %d %s", e.what, e.status, e.code))
 }
 
-// r2Keys turns the Cloudflare API token into the S3 keys R2 derives from it.
-func r2Keys(client *http.Client, cloudflare, token string) (keys, error) {
-	var last error
+// open gives a bucket, with the S3 keys that R2 derives from the Cloudflare API token.
+func (s *Service) open(bucket string) (*storage, error) {
+	token, last := s.Token("cloudflare")
+	if last != nil {
+		return nil, last
+	}
 	for _, path := range []string{"/user/tokens/verify", "/accounts/" + account + "/tokens/verify"} {
 		var answer struct {
 			Success bool
 			Result  struct{ ID, Status string }
 		}
-		last = getJSON(client, cloudflare+path, token, &answer)
+		last = getJSON(s.Client, s.Cloudflare+path, token, &answer)
 		if last == nil && answer.Success && answer.Result.ID != "" && answer.Result.Status == "active" {
 			sum := sha256.Sum256([]byte(token))
-			return keys{answer.Result.ID, hex.EncodeToString(sum[:])}, nil
+			return &storage{s.Client, s.R2, bucket, keys{answer.Result.ID, hex.EncodeToString(sum[:])}, s.Wait}, nil
 		}
 	}
-	return keys{}, fmt.Errorf("Cloudflare did not accept the API token (%v)", last)
+	return nil, fmt.Errorf("Cloudflare did not accept the API token (%v)", last)
 }
 
 func getJSON(client *http.Client, address, token string, into any) error {
@@ -278,4 +281,23 @@ func (s *storage) putParts(o Object, file io.Reader, condition map[string]string
 	}
 	_, _, err = s.send(http.MethodPost, o.Key, upload, body, condition)
 	return err
+}
+
+// WriteOnce puts a file at a key that holds nothing yet, and gives the signed request that reads the key back.
+func (s *Service) WriteOnce(bucket, file string, o Object, apply bool) (there bool, read *http.Request, err error) {
+	store, err := s.open(bucket)
+	if err != nil {
+		return false, nil, err
+	}
+	tag, err := store.etag(o.Key)
+	if o.file = file; err == nil && tag == "" && apply {
+		err = store.put(o, "")
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if read, err = http.NewRequest(http.MethodGet, s.R2+"/"+bucket+"/"+escapePath(o.Key), nil); err == nil {
+		sign(read, hash(nil), "auto", store.keys, time.Now())
+	}
+	return tag != "", read, err
 }

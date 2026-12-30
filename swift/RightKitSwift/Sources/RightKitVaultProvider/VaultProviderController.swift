@@ -289,7 +289,8 @@ open class VaultProviderController: ASCredentialProviderViewController {
     // MARK: Signals
 
     // The system calls these with no user interface and expects none: they only write the signal down and drop the
-    // identity, and neither needs a key. They are iOS 26 / macOS 26 entry points.
+    // identity, and neither needs a key. A signal that cannot be written down is lost: the system takes no
+    // answer here. They are iOS 26 / macOS 26 entry points.
 
     #if compiler(>=6.2)
     open override func reportUnknownPublicKeyCredential(forRelyingParty relyingParty: String, credentialID: Data) {

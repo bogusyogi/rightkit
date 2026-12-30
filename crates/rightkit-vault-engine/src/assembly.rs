@@ -577,6 +577,10 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
     inner = hook(aliases.clone(), hook(grants.clone(), inner));
     inner = hook(pairing.clone(), inner);
     if let Some(copy) = autofill_copy(config, data) {
+        copy.serve_backup_state({
+            let sync = Arc::clone(&sync);
+            Arc::new(move || sync.is_backed_up())
+        });
         copy.keep_current(engine.notice)?;
         inner = hook(copy, inner);
     }
@@ -872,7 +876,10 @@ mod tests {
         assert!(require_parent_signed(None).is_ok());
         #[cfg(any(target_os = "macos", windows))]
         {
-            let policy = rightkit_daemon::suite_peer_policy();
+            use rightkit_daemon::SigningIdentity::{MacTeamId, WindowsCommonName};
+            // Gate, which starts these tests, is signed by the suite itself: these are signers of nothing.
+            let policy = PeerPolicy::signed_by(MacTeamId("ABC1234567".to_string()))
+                .or_signed_by(WindowsCommonName("Example Signer LLC".to_string()));
             assert!(require_parent_signed(Some(&policy)).is_err());
         }
     }

@@ -12,6 +12,7 @@ import (
 )
 
 const usage = `right-publish crates --commit SHA [--check] [--resume] rightkit-NAME...
+right-publish claim --commit SHA [--check] rightkit-NAME...
 right-publish npm --commit SHA [--check] [--tag TAG] @rightkit/NAME
 ` + registry.SwiftUsage
 
@@ -50,6 +51,8 @@ func run(args []string) error {
 		return publisher.Swift(flags.Args())
 	case args[0] == "crates" && flags.NArg() > 0 && *tag == "":
 		return publisher.Crates(flags.Args(), *resume)
+	case args[0] == "claim" && flags.NArg() > 0 && !*resume && *tag == "" && *without == "":
+		return publisher.Claim(flags.Args())
 	case args[0] == "npm" && flags.NArg() == 1 && !*resume && *without == "":
 		return publisher.Package(flags.Arg(0), *tag)
 	}

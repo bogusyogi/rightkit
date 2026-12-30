@@ -29,7 +29,7 @@ jobs:
   verify:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60 # 0.18.0 built and passed its tests in 28 minutes and was cut off right after
     permissions:
       contents: read
       actions: read

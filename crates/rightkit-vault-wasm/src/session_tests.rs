@@ -151,6 +151,57 @@ fn the_recovery_code_sets_a_new_password_and_is_replaced() -> TestRes {
     Ok(())
 }
 
+/// Another device counted its codes higher before this one made a newer code: the newer one is still the one kept.
+#[test]
+fn a_newer_code_beats_one_another_device_numbered_higher_by_counting() -> TestRes {
+    let mut here = made()?;
+    let root = here.vault.export_root_key()?;
+    let elsewhere = serde_json::to_value(here.vault.recovery_wrap(
+        rightkit_password_vault::RecoveryMethod::Code,
+        b"made up secret of another device",
+    )?)?;
+    let served =
+        rightkit_vault_sync::recovery_wraps::stamp(root.expose(), here.account(), &elsewhere, 7)
+            .ok_or("no wrap")?;
+    let code = here.new_recovery_code()?;
+    here.adopt_served_wraps(std::slice::from_ref(&served));
+    // A recovery's new code too, whatever the server shows: it is numbered by its time.
+    here.supersede_served_codes(&[]);
+    let number = here.recovery_wrap_value().and_then(|w| here.number_of(&w));
+    assert!(number.is_some_and(|n| n > 1_700_000_000));
+    here.adopt_served_wraps(&[served]);
+    assert!(Core::recover(&here.persisted_json()?, code, secret(OTHER)).is_ok());
+    Ok(())
+}
+
+#[test]
+fn a_replaced_recovery_code_does_not_come_back_from_another_browser() -> TestRes {
+    let mut here = made()?;
+    let old = here.new_recovery_code()?;
+    let mut there = Core::open(&here.persisted_json()?, secret(PASSWORD))?;
+    let old_wrap = there.recovery_wrap_value().ok_or("no wrap")?;
+
+    let new = here.new_recovery_code()?;
+    let new_wrap = here.recovery_wrap_value().ok_or("no wrap")?;
+    // The other browser takes the new code, and this one refuses the old one.
+    there.adopt_served_wraps(std::slice::from_ref(&new_wrap));
+    here.adopt_served_wraps(&[old_wrap]);
+    for core in [&here, &there] {
+        let stored = core.persisted_json()?;
+        assert!(Core::recover(&stored, new.clone(), secret(OTHER)).is_ok());
+        assert_eq!(
+            code_of(Core::recover(&stored, old.clone(), secret(OTHER))),
+            Some(Code::RecoveryInvalid)
+        );
+    }
+    // Recovering makes a code newer than the one it used.
+    let (recovered, _) = Core::recover(&here.persisted_json()?, new, secret(OTHER))?;
+    let after = recovered.recovery_wrap_value().ok_or("no wrap")?;
+    there.adopt_served_wraps(std::slice::from_ref(&after));
+    assert_eq!(there.recovery_wrap_value(), Some(after));
+    Ok(())
+}
+
 #[test]
 fn a_note_opens_only_for_its_purpose_and_its_vault() -> TestRes {
     let (mut a, b) = (made()?, made()?);

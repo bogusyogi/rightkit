@@ -568,9 +568,9 @@ pub fn resend_unconfirmed(dir: &Path, claimed_dir: &Path, sent: &Path, now: u64)
 /// Codex's harness throws a hook's output away when it is late or not read, and the write still
 /// succeeds (#855), so `.sent` only proves the output was written. Each body emitted for this
 /// chat stays `pending` (`claimed/<id>.pending`) until the end of its `transcript` shows the
-/// body: for a text with body markers (`envelope::marked_body`), one transcript record holding
-/// every byte between them; for a text without, the message header (`envelope::body_marker`; the
-/// wake line carries the id too, never the header). Then the mark goes and the sender gets `picked-up`. True when the transcript was read, which
+/// body: one transcript record holding every byte between its body markers
+/// (`envelope::marked_body`), never the header or wake line alone. A text without markers is not
+/// judged. Then the mark goes and the sender gets `picked-up`. True when the transcript was read, which
 /// lets `recover_abandoned` judge the bodies still pending; false when nothing waits or it could
 /// not be read. A body already handed over a second time (`.resent`) whose new `.sent` is also
 /// `CLAIM_TIMEOUT_SECS` old is not judged again: it stays pending for `unconfirmed`, and every
@@ -613,59 +613,37 @@ pub fn confirm_bodies(
     ) else {
         return false;
     };
-    let text = String::from_utf8_lossy(&bytes);
     // What each body must show, from the text that was written for it. One whose text cannot be
     // read is not judged: nothing says what would confirm it.
     let mut marked: Vec<(&str, BodyProof)> = Vec::new();
-    let mut plain: Vec<&str> = Vec::new();
     for id in &pending {
         let written = sent
             .iter()
             .find(|(s, _)| s == id)
             .and_then(|(_, at)| std::fs::read(claimed_dir.join(format!("{id}.{at}.sent"))).ok());
-        let Some(written) = written else {
-            continue;
-        };
-        match BodyProof::of(id, &String::from_utf8_lossy(&written)) {
-            Some(proof) => marked.push((id.as_str(), proof)),
-            None => plain.push(id.as_str()),
+        if let Some(proof) =
+            written.and_then(|text| BodyProof::of(id, &String::from_utf8_lossy(&text)))
+        {
+            marked.push((id.as_str(), proof));
         }
     }
-    let mut shown: Vec<&str> = plain
-        .iter()
-        .copied()
-        .filter(|id| text.contains(&super::super::envelope::body_marker(id)))
-        .collect();
+    let mut shown: Vec<&str> = Vec::new();
     if records_hold(&bytes[..], &marked, &mut shown).is_err() {
         return false;
     }
     // A body old enough to be handed over again is looked for in the whole transcript first:
     // the chat may have written more than the tail holds since it took the message.
     if bytes.len() as u64 >= super::super::receipts::TRANSCRIPT_TAIL {
-        let due = |id: &str| {
-            !shown.contains(&id)
-                && sent
-                    .iter()
-                    .any(|(s, at)| s == id && now.saturating_sub(*at) >= CLAIM_TIMEOUT_SECS)
-        };
-        let due_plain: Vec<&str> = plain.iter().copied().filter(|id| due(id)).collect();
-        let due_marked: Vec<(&str, BodyProof)> =
-            marked.iter().filter(|(id, _)| due(id)).cloned().collect();
-        if !due_plain.is_empty() {
-            let markers: Vec<String> = due_plain
-                .iter()
-                .map(|id| super::super::envelope::body_marker(id))
-                .collect();
-            let Ok(found) = markers_in(Path::new(transcript), &markers) else {
-                return false;
-            };
-            shown.extend(
-                due_plain
-                    .into_iter()
-                    .zip(found)
-                    .filter_map(|(id, seen)| seen.then_some(id)),
-            );
-        }
+        let due_marked: Vec<(&str, BodyProof)> = marked
+            .iter()
+            .filter(|(id, _)| {
+                !shown.contains(id)
+                    && sent
+                        .iter()
+                        .any(|(s, at)| s == id && now.saturating_sub(*at) >= CLAIM_TIMEOUT_SECS)
+            })
+            .cloned()
+            .collect();
         if !due_marked.is_empty()
             && std::fs::File::open(transcript)
                 .and_then(|file| {
@@ -726,27 +704,6 @@ pub fn records_hold<'a>(
         }
     }
     Ok(())
-}
-
-/// Which of `markers` the file at `path` holds, read once in pieces of `SCAN_CHUNK`.
-pub fn markers_in(path: &Path, markers: &[String]) -> std::io::Result<Vec<bool>> {
-    let mut file = std::fs::File::open(path)?;
-    let overlap = markers.iter().map(String::len).max().unwrap_or(0);
-    let mut found = vec![false; markers.len()];
-    let mut held: Vec<u8> = Vec::with_capacity(SCAN_CHUNK + overlap);
-    loop {
-        let read = std::io::Read::by_ref(&mut file)
-            .take(SCAN_CHUNK as u64)
-            .read_to_end(&mut held)?;
-        let text = String::from_utf8_lossy(&held);
-        for (marker, seen) in markers.iter().zip(&mut found) {
-            *seen = *seen || text.contains(marker.as_str());
-        }
-        if read == 0 || found.iter().all(|seen| *seen) {
-            return Ok(found);
-        }
-        held.drain(..held.len().saturating_sub(overlap));
-    }
 }
 
 /// The bodies emitted to Codex thread `thread` that are still unconfirmed, oldest first: what
@@ -1259,14 +1216,12 @@ pub fn run(tool: Tool) -> i32 {
             // Emitted: the output was written, so the sender hears `seen` now (not when the
             // file was merely claimed). Codex may still throw the output away, so its body stays
             // `pending` until the transcript shows it (`confirm_bodies`). Only a text that carries
-            // the header marker can be confirmed that way; one that does not is not marked, so it
+            // body markers can be confirmed that way; one that does not is not marked, so it
             // is never judged missing and handed over again.
             if let Some(root) = chat_root() {
                 let store = super::super::store::Store::at_chat_folder(&root);
                 for c in held {
-                    if tool == Tool::Codex
-                        && c.text.contains(&super::super::envelope::body_marker(&c.id))
-                    {
+                    if tool == Tool::Codex && BodyProof::of(&c.id, &c.text).is_some() {
                         let pending = c.path.with_file_name(format!("{}.pending", c.id));
                         let _ = write_private(&pending, b"");
                     }

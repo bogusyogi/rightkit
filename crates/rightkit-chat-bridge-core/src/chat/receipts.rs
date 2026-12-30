@@ -2,7 +2,8 @@
 //! These updates say what happened later, once the receiving side learns it:
 //! * `delivered`: the receiving chat had the message, but only after the sender stopped waiting
 //!   for the send's answer (it was told `unknown`, #437, contract G-C2). Sent by the receiver
-//!   only when its delivery ran past `LATE_AFTER_MS`;
+//!   only when its delivery ran past `LATE_AFTER_MS` or the sender was answered `queued` first;
+//! * `sent`, `held`: that late end when the send was only posted, or is in the chat inbox;
 //! * `seen`: the chat's hook claimed the message and wrote it into its output for the chat's model
 //!   (persisted -> claimed -> emitted; a claim whose output was never written is recovered after
 //!   120 s and handed over again, so delivery is at least once). The harness may still have
@@ -54,7 +55,15 @@ pub const REFUSED: &str = "refused";
 
 pub const EXPIRED: &str = "expired";
 
-pub const STATES: [&str; 6] = [DELIVERED, SEEN, PICKED_UP, RELEASED, REFUSED, EXPIRED];
+/// A slow send ended posted to the chat, not confirmed (the send receipt's `sent`, arriving late).
+pub const SENT: &str = "sent";
+
+/// A slow send ended in the chat's inbox, not shown yet (the send receipt's `held`, arriving late).
+pub const HELD: &str = "held";
+
+pub const STATES: [&str; 8] = [
+    DELIVERED, SENT, HELD, SEEN, PICKED_UP, RELEASED, REFUSED, EXPIRED,
+];
 
 pub const WATCH_DIR: &str = "receipt-watch";
 
@@ -237,22 +246,34 @@ pub fn report(
     }
 }
 
-/// The receiving side finished delivering `env` to chat `session` here and it took `took_ms`:
-/// when that is past `LATE_AFTER_MS` the sender may have been told `unknown` already, so queue a
-/// `delivered` update for it (G-C2). `state` is the send receipt's own word. Only the states in
-/// which the chat has the message count (not refused, unknown or unsupported). The outbox key is
-/// per message and state, so a repeat of the same id replaces the update, never doubles it.
-pub fn late_delivered(
+/// Tell the sender how the delivery of `env` to chat `session` here ended, after it was told
+/// `queued` or may have given up waiting: `delivered` only when the chat or its own queue has it,
+/// else `sent`, `held` or `refused`. A `queued` receipt proves the chat's own queue only with a
+/// watched row of the whole message in Codex's queue (`watch_codex_queue`); every other one (a
+/// hook inbox here, a bare wake line) waits on this computer and is `held`. An `unknown` end says nothing. The outbox key is per message
+/// and state, so a repeat of the same id replaces the update, never doubles it.
+pub fn final_receipt(
     store: &Store,
     session: &str,
     env: &Envelope,
     state: super::ReceiptState,
-    took_ms: u64,
+    detail: &str,
 ) {
     use super::ReceiptState as S;
-    if took_ms < LATE_AFTER_MS || !matches!(state, S::Delivered | S::Queued | S::Held) {
-        return;
-    }
+    let in_own_queue = || {
+        store
+            .read_record::<Watch>(&store.record_path(WATCH_DIR, &env.id))
+            .is_some_and(|watch| !watch.wake_only)
+    };
+    let update = match state {
+        S::Delivered => DELIVERED,
+        S::Queued if in_own_queue() => DELIVERED,
+        S::Queued => HELD,
+        S::Sent => SENT,
+        S::Held => HELD,
+        S::Refused | S::Unsupported => REFUSED,
+        S::Unknown => return,
+    };
     let by = by_for(store, &env.id, session);
     report(
         store,
@@ -260,7 +281,29 @@ pub fn late_delivered(
         &env.from.device,
         &env.from.session,
         &by,
-        DELIVERED,
+        update,
+        detail,
+    );
+}
+
+/// The receiving side finished delivering `env` to chat `session` here and it took `took_ms`:
+/// when that is past `LATE_AFTER_MS` the sender may have been told `unknown` already, so queue the
+/// update for how it ended (G-C2, `final_receipt`). `state` is the send receipt's own word.
+pub fn late_delivered(
+    store: &Store,
+    session: &str,
+    env: &Envelope,
+    state: super::ReceiptState,
+    took_ms: u64,
+) {
+    if took_ms < LATE_AFTER_MS {
+        return;
+    }
+    final_receipt(
+        store,
+        session,
+        env,
+        state,
         &format!(
             "answered after {} s, receipt {}",
             took_ms / 1000,
@@ -295,11 +338,19 @@ pub fn body_confirmed(store: &Store, msg_id: &str) {
     );
 }
 
-/// How much of the end of a chat's transcript `picked_up_in_transcript` reads.
+/// How much of the end of a transcript `codex_hook::confirm_bodies` reads before it looks
+/// further.
 pub const TRANSCRIPT_TAIL: u64 = 4 * 1024 * 1024;
+
+/// How far back the first look of `picked_up_in_transcript` for a message reaches; each later
+/// look reads only what the chat wrote since the last one.
+pub const PICKUP_FIRST_LOOK: u64 = 64 * 1024 * 1024;
 
 /// Marks of messages already reported picked up from a transcript (one per message id).
 pub const PICKUP_DIR: &str = "receipt-pickup";
+
+/// How far the transcript was read without finding a message (one per message id).
+pub const PICKUP_SCAN_DIR: &str = "receipt-pickup-scan";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PickupMark {
@@ -307,13 +358,72 @@ pub struct PickupMark {
     pub ts: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PickupScan {
+    pub transcript: String,
+    pub offset: u64,
+    pub ts: u64,
+}
+
+/// Whether one string of the record `value` holds the whole body of message `id`.
+fn record_holds_body(value: &serde_json::Value, id: &str) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => {
+            super::envelope::BodyProof::of(id, text).is_some_and(|proof| proof.held_by(id, text))
+        }
+        Value::Array(items) => items.iter().any(|item| record_holds_body(item, id)),
+        Value::Object(fields) => fields.values().any(|item| record_holds_body(item, id)),
+        _ => false,
+    }
+}
+
+/// The ids of `wanted` whose whole body a record of `transcript` from byte `from` holds, and
+/// the byte after the last complete record read.
+fn bodies_in(
+    transcript: &std::path::Path,
+    from: u64,
+    wanted: &[String],
+) -> std::io::Result<(Vec<String>, u64)> {
+    use std::io::{BufRead, Seek};
+    let mut file = std::fs::File::open(transcript)?;
+    file.seek(std::io::SeekFrom::Start(from))?;
+    let mut reader = std::io::BufReader::new(file);
+    let (mut shown, mut read_to, mut line) = (Vec::new(), from, Vec::new());
+    loop {
+        line.clear();
+        let got = reader.read_until(b'\n', &mut line)?;
+        // A record still being written is read again on the next look.
+        if got == 0 || line.last() != Some(&b'\n') {
+            return Ok((shown, read_to));
+        }
+        read_to += got as u64;
+        let raw = String::from_utf8_lossy(&line);
+        let named: Vec<&String> = wanted
+            .iter()
+            .filter(|id| !shown.contains(*id) && raw.contains(id.as_str()))
+            .collect();
+        if named.is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_slice::<serde_json::Value>(&line) else {
+            continue;
+        };
+        for id in named {
+            if record_holds_body(&record, id) {
+                shown.push(id.clone());
+            }
+        }
+    }
+}
+
 /// A Claude chat's hook ran for `session` with its transcript at `transcript`. A message pushed
-/// over the chat's messaging socket gets no verdict from Claude when it takes it, so the send
-/// stays `sent`. The chat's own transcript is the proof: its header carries the message id, so a
-/// route saved here for this chat whose id now appears in the end of the transcript was taken
-/// into the conversation, and the sender gets `picked-up` once per message (a mark in
-/// `receipt-pickup` keeps later hook runs from reading again). Best effort and never slow: with
-/// no unmarked route newer than `WINDOW_MS` for this chat the transcript is not opened.
+/// over a Claude socket gets no verdict from Claude (delivery and release notices only), so it
+/// stays `sent`. The chat's own transcript is the proof: a route saved here for this chat whose
+/// whole body (length and SHA-256, `envelope::marked_body`) one record of the transcript holds
+/// was taken into the chat's context, and its sender hears `picked-up`, once. The id alone, as
+/// in a header or a wake line, proves nothing. With no unmarked route newer than `WINDOW_MS`
+/// for this chat the transcript is not opened.
 pub fn picked_up_in_transcript(store: &Store, session: &str, transcript: &str) {
     let now = now_ms();
     let open: Vec<_> = store
@@ -325,15 +435,42 @@ pub fn picked_up_in_transcript(store: &Store, session: &str, transcript: &str) {
     if open.is_empty() {
         return;
     }
-    let Ok(bytes) = rightkit_logs::tail_bytes(std::path::Path::new(transcript), TRANSCRIPT_TAIL)
-    else {
+    let path = std::path::Path::new(transcript);
+    let Ok(length) = std::fs::metadata(path).map(|m| m.len()) else {
         return;
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let from = open
+        .iter()
+        .map(|route| {
+            store
+                .list_records::<PickupScan>(PICKUP_SCAN_DIR)
+                .into_iter()
+                .find(|(file, scan)| {
+                    *file == store.record_path(PICKUP_SCAN_DIR, &route.msg_id)
+                        && scan.transcript == transcript
+                        && scan.offset <= length
+                })
+                .map_or(length.saturating_sub(PICKUP_FIRST_LOOK), |(_, scan)| {
+                    scan.offset
+                })
+        })
+        .min()
+        .unwrap_or(0);
+    let wanted: Vec<String> = open.iter().map(|r| r.msg_id.clone()).collect();
+    let Ok((shown, read_to)) = bodies_in(path, from, &wanted) else {
+        return;
+    };
     for route in open {
-        if !text.contains(route.msg_id.as_str()) {
+        if !shown.contains(&route.msg_id) {
+            let scan = PickupScan {
+                transcript: transcript.to_string(),
+                offset: read_to,
+                ts: now,
+            };
+            let _ = store.save_record(&store.record_path(PICKUP_SCAN_DIR, &route.msg_id), &scan);
             continue;
         }
+        store.remove_record(&store.record_path(PICKUP_SCAN_DIR, &route.msg_id));
         super::trace::resumed(
             store,
             &route.msg_id,
@@ -371,34 +508,44 @@ pub fn hook_refused(store: &Store, msg_id: &str) {
     );
 }
 
+/// What a sender can do about a message the receiving chat holds or dropped.
+pub const HOLD_ADVICE: &str = "Approve it in that chat, or set its crossSessionInbound to accept";
+
 /// A chat's own notice about message `msg_id` (its `peer_message_status` frame, from the reply
-/// hub): `delivered` after a hold means released, `refused`, `denied` and `dropped` refused, and
-/// `expired` expired. Other statuses change nothing.
+/// hub): `delivered` after a hold means released, `held` is reported held, `refused`, `denied`,
+/// `dropped` and `expired` refused, each with the reason and what to do. Other statuses change
+/// nothing.
 pub fn from_chat_status(store: &Store, msg_id: &str, status: &str, reason: &str) {
     let state = match status {
         "delivered" => RELEASED,
-        "refused" | "denied" | "dropped" => REFUSED,
-        "expired" => EXPIRED,
+        "held" | "hold" => HELD,
+        "refused" | "denied" | "dropped" | "expired" => REFUSED,
         _ => return,
     };
     super::trace::resumed(
         store,
         msg_id,
         "claude_pickup_wait",
-        if state == RELEASED {
-            "reported_delivered"
-        } else if state == EXPIRED {
-            "expired"
-        } else {
-            "refused"
+        match status {
+            "delivered" => "reported_delivered",
+            "held" | "hold" => "held",
+            "expired" => "expired",
+            _ => "refused",
         },
     );
-    let detail = if reason.trim().is_empty() {
-        "the chat said so"
-    } else {
-        reason
+    let reason = reason.trim();
+    let detail = match status {
+        "delivered" if reason.is_empty() => "the chat said so".to_string(),
+        "delivered" => reason.to_string(),
+        "held" | "hold" => format!("Held for approval. {HOLD_ADVICE}. {reason}"),
+        "expired" => {
+            format!("Held and expired undelivered. {HOLD_ADVICE}, then send again. {reason}")
+        }
+        other => format!(
+            "The receiving chat reported it {other}; send again only if it should get it. {reason}"
+        ),
     };
-    note_route(store, msg_id, state, detail);
+    note_route(store, msg_id, state, detail.trim());
 }
 
 /// Report through the route saved for `msg_id` (the sender and the chat it went to).
@@ -533,7 +680,7 @@ pub const RECEIPTS_PER_MESSAGE: usize = 16;
 /// `expired` end a message (nothing may follow them, and they may follow any state).
 pub fn state_rank(state: &str) -> u8 {
     match state {
-        DELIVERED => 0,
+        DELIVERED | SENT | HELD => 0,
         SEEN => 1,
         PICKED_UP => 2,
         RELEASED => 3,
@@ -658,6 +805,11 @@ pub fn drop_old_pickup_marks(store: &Store) {
             store.remove_record(&path);
         }
     }
+    for (path, scan) in store.list_records::<PickupScan>(PICKUP_SCAN_DIR) {
+        if now_ms().saturating_sub(scan.ts) > 2 * WINDOW_MS {
+            store.remove_record(&path);
+        }
+    }
 }
 
 /// One receipt update as a line for people and chats, for example
@@ -672,8 +824,10 @@ pub fn describe(update: &Update) -> String {
     let detail = update.detail.as_str();
     match update.state.as_str() {
         DELIVERED => format!(
-            "receipt: {id} delivered to {by} after a slow send that may have been reported unknown ({detail})"
+            "receipt: {id} delivered to {by} after a slow send that may have been reported queued or unknown ({detail})"
         ),
+        SENT => format!("receipt: {id} sent to {by}, not confirmed, after a slow send ({detail})"),
+        HELD => format!("receipt: {id} held in the inbox of {by} after a slow send ({detail})"),
         SEEN => {
             format!("receipt: {id} handed to {by} by its hook, not yet in its transcript (seen)")
         }
@@ -701,3 +855,8 @@ pub fn take_notice(store: &Store, session: &str) -> Option<String> {
     let lines: Vec<String> = updates.iter().map(describe).collect();
     Some(lines.join("\n"))
 }
+
+#[cfg(test)]
+mod notice_tests;
+#[cfg(test)]
+mod pickup_tests;

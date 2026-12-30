@@ -328,6 +328,7 @@ dependencies = [
  "blake2",
  "cpufeatures 0.3.1",
  "password-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -10975,7 +10976,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -10987,7 +10988,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-service"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "data-encoding",
@@ -10998,6 +10999,7 @@ dependencies = [
  "js-sys",
  "rightkit-account-client",
  "rightkit-cloudflare-setup",
+ "rightkit-db",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",
  "rsa",
@@ -12496,7 +12498,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.12"
+version = "0.3.13"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12504,6 +12506,7 @@ dependencies = [
  "rightkit-chat-bridge-adapters",
  "rightkit-chat-bridge-core",
  "rightkit-child-process",
+ "rightkit-db",
  "rightkit-device-link-types",
  "rightkit-file-watch",
  "rightkit-fs",
@@ -12516,7 +12519,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
@@ -12542,7 +12545,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -15115,7 +15118,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -16633,6 +16636,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "hkdf",
+ "rightkit-db",
  "rightkit-http",
  "rightkit-password-vault",
  "rightkit-vault-sync",
@@ -16710,6 +16714,7 @@ dependencies = [
  "getrandom 0.4.3",
  "psl",
  "rightkit-account-client",
+ "rightkit-cloudflare-setup",
  "rightkit-http",
  "rightkit-passkeys",
  "rightkit-password-vault",
@@ -16726,6 +16731,7 @@ name = "rightkit-vault-provider-ffi"
 version = "0.3.2"
 dependencies = [
  "getrandom 0.4.3",
+ "rightkit-android",
  "rightkit-password-vault",
  "rightkit-vault-provider",
  "rightkit-vault-sync",
@@ -16752,13 +16758,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hkdf",
  "hpke",
+ "rightkit-account-client",
  "rightkit-credentials",
  "rightkit-db",
  "rightkit-fs",
@@ -16778,7 +16785,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -16803,13 +16810,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "data-encoding",
  "ed25519-dalek",
  "hmac",
  "p256",
+ "rightkit-account-client",
  "rightkit-vault-sync",
  "rsa",
  "serde",
@@ -16836,7 +16844,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -16849,6 +16857,7 @@ dependencies = [
  "rightkit-account-client",
  "rightkit-account-service",
  "rightkit-cloudflare-setup",
+ "rightkit-db",
  "rightkit-password-vault",
  "rightkit-vault-import",
  "rightkit-vault-sync",

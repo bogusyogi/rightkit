@@ -16,8 +16,10 @@
 //! Everything the Worker sends is untrusted: a key derivation cost below the floor or above the bound is refused
 //! before any work is done, so a hostile Worker cannot ask for a weak derivation or one that exhausts the device.
 
+use rightkit_account_client::{AppProfile, WARD};
 use rightkit_password_vault::{
-    worker_auth_transcript, worker_rotate_transcript, KdfParams, MasterKeys, PendingPassword, Vault,
+    worker_auth_transcript_in, worker_rotate_transcript_in, KdfParams, MasterKeys, PendingPassword,
+    Vault,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -45,6 +47,7 @@ pub struct Challenge {
     pub kdf: KdfParams,
     pub nonce: [u8; 16],
     pub expires_at: u64,
+    app: &'static AppProfile,
 }
 
 /// The short-lived session sealed data needs.
@@ -74,6 +77,12 @@ fn sixteen(value: &str) -> Result<[u8; 16]> {
 }
 
 impl Challenge {
+    /// Sign as this app; Ward where not called.
+    pub fn with_app(mut self, app: &'static AppProfile) -> Self {
+        self.app = app;
+        self
+    }
+
     pub fn parse(body: &[u8]) -> Result<Challenge> {
         #[derive(Deserialize)]
         struct Wire {
@@ -87,6 +96,7 @@ impl Challenge {
             .validate()
             .map_err(|_| bad("key derivation settings out of bounds"))?;
         Ok(Challenge {
+            app: &WARD,
             salt: sixteen(&wire.salt)?,
             kdf: wire.kdf,
             nonce: sixteen(&wire.nonce)?,
@@ -101,7 +111,8 @@ impl Challenge {
     }
 
     fn signature(&self, keys: &MasterKeys, target: WorkerTarget<'_>, action: &str) -> String {
-        hex_encode(&keys.sign_proof(&worker_auth_transcript(
+        hex_encode(&keys.sign_proof(&worker_auth_transcript_in(
+            self.app.proof_domain,
             target.account_id,
             target.origin,
             action,
@@ -131,9 +142,9 @@ impl Challenge {
         })?;
         let (kdf, salt) = pending.kdf();
         let public_key = pending.public_key();
-        let signature = previous.sign_proof(&worker_rotate_transcript(
-            target.account_id,
-            target.origin,
+        let signature = previous.sign_proof(&worker_rotate_transcript_in(
+            self.app.proof_domain,
+            [target.account_id, target.origin],
             &self.nonce,
             self.expires_at,
             &public_key,
@@ -165,15 +176,44 @@ pub fn registration(vault: &Vault) -> Result<Value> {
     }))
 }
 
+/// The one rule for a rotate whose pending change is still in `vault`: the salt a fresh challenge names decides, never
+/// a refusal by itself, which can be the answer to a repeat of a request that was applied. `challenge` is `None` when
+/// the Worker did not answer. `refused`: the request was answered with a refusal, so it cannot arrive later. `now` is
+/// this device's clock in seconds. The answer is [`Vault::settle_password_change`]'s.
+pub fn settle_rotate(
+    vault: &mut Vault,
+    challenge: Option<&[u8]>,
+    refused: bool,
+    now: u64,
+) -> Result<Option<bool>> {
+    let Some(challenge) = challenge.and_then(|body| Challenge::parse(body).ok()) else {
+        return Ok(None);
+    };
+    let now = if refused { u64::MAX } else { now };
+    vault
+        .settle_password_change(&hex_encode(&challenge.salt), now)
+        .map_err(|_| Error::Invalid {
+            what: "password change",
+            reason: "could not be written",
+        })
+}
+
 /// The answer to a recovery ticket alone: the wraps and a nonce, and nothing of the vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryChallenge {
     pub recovery_wraps: Vec<Value>,
     pub nonce: [u8; 16],
     pub expires_at: u64,
+    app: &'static AppProfile,
 }
 
 impl RecoveryChallenge {
+    /// Sign as this app; Ward where not called.
+    pub fn with_app(mut self, app: &'static AppProfile) -> Self {
+        self.app = app;
+        self
+    }
+
     pub fn parse(body: &[u8]) -> Result<RecoveryChallenge> {
         #[derive(Deserialize)]
         struct Wire {
@@ -185,6 +225,7 @@ impl RecoveryChallenge {
         let wire: Wire =
             serde_json::from_slice(body).map_err(|_| bad("not a recovery challenge"))?;
         Ok(RecoveryChallenge {
+            app: &WARD,
             recovery_wraps: wire.recovery_wraps,
             nonce: sixteen(&wire.nonce)?,
             expires_at: wire.expires_at,
@@ -195,7 +236,8 @@ impl RecoveryChallenge {
     /// [`crate::SignInState`] and a second `{nonce, expires_at}` for the rotate. No device id is sent: the server tries
     /// each active roster key except recovery devices. The signature is in the body, never in a URL.
     pub fn recover_body(&self, signer: &DeviceKeys, target: WorkerTarget<'_>) -> Value {
-        let transcript = worker_auth_transcript(
+        let transcript = worker_auth_transcript_in(
+            self.app.proof_domain,
             target.account_id,
             target.origin,
             ACTION_RECOVER,
@@ -219,9 +261,9 @@ impl RecoveryChallenge {
     ) -> Result<Value> {
         let (kdf, salt) = pending.kdf();
         let public_key = pending.public_key();
-        let transcript = worker_rotate_transcript(
-            target.account_id,
-            target.origin,
+        let transcript = worker_rotate_transcript_in(
+            self.app.proof_domain,
+            [target.account_id, target.origin],
             &self.nonce,
             self.expires_at,
             &public_key,
@@ -251,6 +293,7 @@ pub fn parse_session(body: &[u8]) -> Result<Session> {
 mod tests {
     use super::*;
     use ed25519_dalek::{Signature, VerifyingKey};
+    use rightkit_password_vault::{worker_auth_transcript, worker_rotate_transcript};
 
     const PASSWORD: &str = "correct horse battery staple";
     const TARGET: WorkerTarget<'static> = WorkerTarget {
@@ -369,6 +412,7 @@ mod tests {
         let nonce = [0xa0u8; 16];
         let expires_at = 1_800_000_060u64;
         let challenge = RecoveryChallenge {
+            app: &WARD,
             recovery_wraps: Vec::new(),
             nonce,
             expires_at,
