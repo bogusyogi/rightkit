@@ -3678,9 +3678,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.1"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70181ba0286b5fd060a85a2388ed127ca5d83284b55abc1a20106298ca61adcc"
+checksum = "60723db799521642ff808734a6cf6617f803e223c22af7d9f6e96af779469fac"
 dependencies = [
  "blake3",
  "cairo-rs",
