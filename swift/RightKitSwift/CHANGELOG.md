@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## 0.18.1
+
+- Fixed: an app that links `RightKitVaultProvider` could not be built for release with Swift 6.4.4 (Xcode 27.3): the compiler refused its own output for `VaultSessionLockController.init`. Debug builds were fine. No change of behaviour, except that the key store is asked only when a vault copy is there, as before.
+
 ## Unreleased
 - Breaking (`RightKitSystem`): `RightKitResidentFailure.exhausted` carries `nextTry`.
 - Fixed (`RightKitSystem`): `RightKitResidentSupervisor` no longer retries an engine that used up its runs every 120 s for ever (Pulse #570). Three retries with doubled pauses (`RightKitExhaustedRetry`), then one a day and one at once when the program changes; `restart()` resets. An engine supervisor exit of 72 goes straight to the daily try. The published words end "next try in N h". Not compiled.
