@@ -733,3 +733,26 @@ pub(super) fn rfc3339_unix_seconds(value: &str) -> Option<u64> {
     }
     u64::try_from(parsed.unix_seconds()).ok()
 }
+
+impl crate::provider_client::RequestContextHost for DaemonState {
+    fn uses_direct_context(&self) -> bool {
+        DaemonState::uses_direct_context(self)
+    }
+
+    fn context_degraded_reason(&self) -> Option<&str> {
+        DaemonState::context_degraded_reason(self)
+    }
+
+    fn session_workspace(&self, session_id: &str) -> Option<String> {
+        self.get_session(session_id)
+            .map(|live| live.workspace_root.clone())
+    }
+
+    fn session_conduit(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<rightkit_agent_engine_core::Conduit>> {
+        self.get_session(session_id)
+            .map(|live| live.conduit.clone())
+    }
+}

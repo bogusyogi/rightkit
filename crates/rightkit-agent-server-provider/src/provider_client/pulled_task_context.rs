@@ -129,8 +129,8 @@ pub(super) const CONTEXT_PULL_TIMEOUT: std::time::Duration = std::time::Duration
 /// message. Pulse absent or any CLI failure means no context for the request,
 /// never a failed turn.
 #[derive(Clone)]
-pub(crate) struct HostRequestAuthority {
-    pub(super) state: crate::api::DaemonState,
+pub struct HostRequestAuthority {
+    host: Arc<dyn RequestContextHost>,
     pub(super) pulled: Arc<Mutex<BTreeMap<String, PulledTaskContext>>>,
     /// authorization id -> what was serialized into that authorized request; joins H9/H10
     /// evidence to delivered bytes.
@@ -140,7 +140,7 @@ pub(crate) struct HostRequestAuthority {
     pub(super) degraded_recorded: Arc<Mutex<std::collections::BTreeSet<(String, String)>>>,
 }
 
-pub(crate) struct CompactionDecisionProvider {
+pub struct CompactionDecisionProvider {
     pub(super) repository_id: String,
 }
 
@@ -200,7 +200,7 @@ pub(super) fn validate_compaction_federation_decision(
 }
 
 impl CompactionDecisionProvider {
-    pub(crate) fn new(repository_id: impl Into<String>) -> Self {
+    pub fn new(repository_id: impl Into<String>) -> Self {
         Self {
             repository_id: repository_id.into(),
         }
@@ -278,9 +278,9 @@ pub(super) fn context_backend() -> Box<dyn rightkit_memory_client::membrane::Mem
 }
 
 impl HostRequestAuthority {
-    pub(crate) fn new(state: crate::api::DaemonState) -> Self {
+    pub fn new(host: impl RequestContextHost + 'static) -> Self {
         Self {
-            state,
+            host: Arc::new(host),
             pulled: Arc::new(Mutex::new(BTreeMap::new())),
             delivered: Arc::new(Mutex::new(BTreeMap::new())),
             degraded_recorded: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
@@ -288,14 +288,14 @@ impl HostRequestAuthority {
     }
 
     pub(super) fn direct_context(&self) -> bool {
-        self.state.uses_direct_context()
+        self.host.uses_direct_context()
     }
 
     /// A request that goes out unbound because Membrane was unavailable from the start still
     /// leaves one durable `context_degraded` receipt (contract rule 26): `authorize`, which
     /// writes it for a bound session, is never reached on this path.
     pub(super) fn record_unbound_request(&self, identity: &ProviderRequestIdentityV1) {
-        let Some(reason) = self.state.context_degraded_reason().map(str::to_string) else {
+        let Some(reason) = self.host.context_degraded_reason().map(str::to_string) else {
             return;
         };
         let key = (identity.session_id.clone(), identity.request_id.clone());
@@ -306,7 +306,7 @@ impl HostRequestAuthority {
     }
 
     /// Kept for host wiring; the MCP bridge no longer takes part in context.
-    pub(crate) fn set_session_mcp(&self, _mcp: Arc<rightkit_mcp::agent_mcp::McpManager>) {}
+    pub fn set_session_mcp(&self, _mcp: Arc<rightkit_mcp::agent_mcp::McpManager>) {}
 
     /// Make the reason a request carries no Membrane context visible in the
     /// session instead of only logging it.
@@ -388,8 +388,7 @@ impl HostRequestAuthority {
                 "context off for this request: no context injected"
             );
         }
-        if let Some(live) = self.state.get_session(&identity.session_id) {
-            let conduit = live.conduit.clone();
+        if let Some(conduit) = self.host.session_conduit(&identity.session_id) {
             let seq = conduit.next_seq();
             let now = rightkit_agent_engine_protocol::time::now_iso();
             let mut fields = std::collections::HashMap::new();
@@ -438,9 +437,8 @@ impl HostRequestAuthority {
         task: &str,
     ) -> Result<Option<PulledContext>, RequestAuthorityErrorV1> {
         let Some(workspace) = self
-            .state
-            .get_session(&input.identity.session_id)
-            .map(|live| live.workspace_root.clone())
+            .host
+            .session_workspace(&input.identity.session_id)
             .filter(|root| !root.trim().is_empty())
         else {
             self.record_context_off(&input.identity, "session workspace is unavailable");
@@ -979,9 +977,8 @@ impl RequestAuthorityV1 for HostRequestAuthority {
         let task = draft_task_text(&body).unwrap_or_else(|| input.identity.task_id.clone());
         let task_digest = rightkit_fs::digest::sha256_bytes(task.as_bytes());
         let workspace_root = self
-            .state
-            .get_session(&input.identity.session_id)
-            .map(|live| live.workspace_root.clone())
+            .host
+            .session_workspace(&input.identity.session_id)
             .unwrap_or_default();
         let key = rightkit_fs::digest::sha256_bytes(
             format!(
@@ -1233,9 +1230,7 @@ pub struct RouteCompatSettings {
 }
 
 /// The provider client's compat flags for one configured route.
-pub(crate) fn route_compat_of(
-    route: &rightkit_agent_config::ProviderRouteConfig,
-) -> RouteCompatSettings {
+pub fn route_compat_of(route: &rightkit_agent_config::ProviderRouteConfig) -> RouteCompatSettings {
     RouteCompatSettings {
         wire: rightkit_llm::agent_providers::RouteCompat {
             prompt_cache_key_mode: rightkit_llm::agent_providers::CacheKeyMode::parse(
@@ -1333,7 +1328,7 @@ pub(crate) fn apply_plan_model(
 /// Keep `route` on the plan model for as long as the session is in plan mode (see
 /// [`apply_plan_model`]). The first state is applied before this returns, so the first request
 /// already uses it.
-pub(crate) fn follow_plan_model(
+pub fn follow_plan_model(
     route: SharedProviderRoute,
     mut mode_rx: tokio::sync::watch::Receiver<rightkit_agent_policy::PermissionMode>,
     plan_model: String,
@@ -1355,7 +1350,7 @@ pub(crate) fn follow_plan_model(
 
 /// The daemon's own provider route as a checked route, for side calls (titles, the dispatch
 /// classifier, skill synthesis) that have no session route of their own.
-pub(crate) fn projection_route(config: &EngineConfig) -> ProviderRoute {
+pub fn projection_route(config: &EngineConfig) -> ProviderRoute {
     ProviderRoute {
         api_key: config.api_key.clone(),
         model_id: config.model_id.clone(),
@@ -1387,7 +1382,7 @@ pub(super) fn configured_compat_for_base_url(base_url: &str) -> RouteCompatSetti
 
 /// Complete a small, provider-backed projection without exposing provider
 /// construction to API handlers.
-pub(crate) async fn complete_projection(
+pub async fn complete_projection(
     config: &EngineConfig,
     messages: Vec<serde_json::Value>,
 ) -> Result<rightkit_llm::agent_providers::CompletedTurn, Box<ProviderError>> {
@@ -1405,7 +1400,7 @@ pub(crate) async fn complete_projection(
 /// One tool-free completion on `route` through the checked path: the egress check pins the
 /// provider's addresses, native sign-ins resolve, and a route on `api.anthropic.com` speaks the
 /// Messages protocol. For daemon-side calls that have no session route (background review).
-pub(crate) async fn complete_on_route(
+pub async fn complete_on_route(
     route: &ProviderRoute,
     messages: Vec<serde_json::Value>,
 ) -> Result<rightkit_llm::agent_providers::CompletedTurn, Box<ProviderError>> {
@@ -1418,13 +1413,16 @@ pub(crate) async fn complete_on_route(
 /// Project enabled plugin provider contracts into existing provider registries.
 /// Default registration policy preserves the extension's untrusted state: a
 /// manifest cannot acquire core subscription trust merely by being discovered.
-pub(crate) fn register_discovered_provider_extensions(
+pub fn register_discovered_provider_extensions(
     plugin_dir: &Path,
     providers: &mut ExtensionProviderRegistry,
     routes: &mut ModelRegistry,
     metadata: &mut RegistryMeta,
 ) -> Result<usize, String> {
-    let documents = crate::api_plugins::provider_extension_documents(plugin_dir)?;
+    let documents =
+        rightkit_agent_engine_api_integrations::discovery::provider_extension_documents(
+            plugin_dir,
+        )?;
     let count = documents.len();
     for document in documents {
         providers
@@ -1633,7 +1631,7 @@ pub(super) fn small_model_instruction(
 /// session fields as `ProviderRoute::{effort, thinking_budget_tokens,
 /// disable_thinking}`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AnthropicReasoning {
+pub struct AnthropicReasoning {
     pub effort: Option<String>,
     pub thinking_budget_tokens: Option<u32>,
     pub disable_thinking: bool,

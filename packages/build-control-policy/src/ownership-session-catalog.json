@@ -464,6 +464,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-driver",
+      "capability": "agent-server-driver",
+      "summary": "Vendor driver process lifecycle, approval correlation and live CLI recovery.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "One owner tracks active process generations, event taps, recovery epochs and pending control requests. HTTP authority and daemon composition stay above it."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-host",
       "capability": "agent-server-host",
       "summary": "Agent server host identity, startup, licensing, logging and launch integrations.",
@@ -481,6 +491,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "SharedStorage keeps a single writer and its optional read pool together. Both event writers apply the same schema stamp and projection rules."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-provider",
+      "capability": "agent-server-provider",
+      "summary": "Provider requests, inference routing, credential broker and background completions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
       ]
     },
     {

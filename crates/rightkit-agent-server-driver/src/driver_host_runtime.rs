@@ -408,7 +408,7 @@ impl DriverHostRuntime {
     }
 
     /// Tie a permission request to its approval card; the receiver turns `true` on withdrawal.
-    pub(crate) fn bind_approval_call(
+    pub fn bind_approval_call(
         &self,
         binding_id: &str,
         request_id: &str,
@@ -418,11 +418,7 @@ impl DriverHostRuntime {
     }
 
     /// Run a user's approval decision unless the CLI withdrew that card.
-    pub(crate) fn unless_call_withdrawn<T>(
-        &self,
-        call_id: &str,
-        decide: impl FnOnce() -> T,
-    ) -> Option<T> {
+    pub fn unless_call_withdrawn<T>(&self, call_id: &str, decide: impl FnOnce() -> T) -> Option<T> {
         self.approvals.unless_withdrawn(call_id, decide)
     }
 
@@ -648,14 +644,14 @@ fn lock_staged(staged: &StagedTurns) -> std::sync::MutexGuard<'_, StagedContent>
 }
 
 /// One staged turn; dropping it discards the content if no prompt took it.
-pub(crate) struct StagedTurn {
+pub struct StagedTurn {
     staged: StagedTurns,
     binding_id: String,
     number: u64,
 }
 
 impl StagedTurn {
-    pub(crate) fn taken(&self) -> bool {
+    pub fn taken(&self) -> bool {
         lock_staged(&self.staged)
             .get(&self.binding_id)
             .is_none_or(|(number, ..)| *number != self.number)
@@ -675,7 +671,7 @@ impl Drop for StagedTurn {
 }
 
 /// `(binding id, event)` pairs on their way to the chat the binding belongs to.
-pub(crate) type SessionEventTap = mpsc::UnboundedSender<(String, NormalizedEvent)>;
+pub type SessionEventTap = mpsc::UnboundedSender<(String, NormalizedEvent)>;
 
 struct GenericCliSession {
     transport: Arc<dyn CliTransport>,
@@ -702,7 +698,7 @@ impl DaemonCliDriverBridge {
 
     /// Hold the content blocks of the next prompt with this text on a Claude Code binding.
     /// `None` while another turn's blocks are still held.
-    pub(crate) fn stage_content(
+    pub fn stage_content(
         &self,
         binding_id: &str,
         text: &str,
@@ -732,7 +728,7 @@ impl DaemonCliDriverBridge {
         staged.remove(binding_id).map(|(.., content)| content)
     }
 
-    pub(crate) fn session_events(&self) -> &std::sync::OnceLock<SessionEventTap> {
+    pub fn session_events(&self) -> &std::sync::OnceLock<SessionEventTap> {
         &self.session_events
     }
 
@@ -1158,7 +1154,10 @@ fn clone_vendor_session(session: &VendorSessionHandle) -> VendorSessionHandle {
 
 fn generic_failure_event(message: String) -> NormalizedEvent {
     NormalizedEvent {
-        event_key: format!("generic-supervisor-{}", crate::api::now_millis()),
+        event_key: format!(
+            "generic-supervisor-{}",
+            rightkit_agent_server_log::now_millis()
+        ),
         // The generic supervisor has no vendor of its own; only Claude is registered.
         driver: DriverKind::Claude,
         source_offset: 0,

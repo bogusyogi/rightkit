@@ -5,22 +5,19 @@ impl ProviderLlmClient {
     /// Inject canonical host federation at client construction. Provider
     /// adapters receive request-local bindings only in Membrane mode, after
     /// metadata supplies exact session/task/request/generation identity.
-    pub(crate) fn with_host_request_authority(
-        mut self,
-        authority: Arc<HostRequestAuthority>,
-    ) -> Self {
+    pub fn with_host_request_authority(mut self, authority: Arc<HostRequestAuthority>) -> Self {
         self.host_request_authority = Some(authority);
         self
     }
 
     /// Ask chat routes for structured output matching `schema` (`None` changes nothing).
-    pub(crate) fn with_response_schema(mut self, schema: Option<serde_json::Value>) -> Self {
+    pub fn with_response_schema(mut self, schema: Option<serde_json::Value>) -> Self {
         self.response_schema = schema;
         self
     }
 
     /// Apply session effort / thinking settings to Anthropic-protocol requests.
-    pub(crate) fn with_anthropic_reasoning(mut self, reasoning: AnthropicReasoning) -> Self {
+    pub fn with_anthropic_reasoning(mut self, reasoning: AnthropicReasoning) -> Self {
         self.anthropic_reasoning = Some(reasoning);
         self
     }
@@ -35,7 +32,7 @@ impl ProviderLlmClient {
     /// held across the whole complete call or the full lifetime of the
     /// returned stream. No-op for non-Dynamic inners, which already carry
     /// their own `active_requests` plumbing.
-    pub(crate) fn with_route_admission(
+    pub fn with_route_admission(
         mut self,
         gate: Arc<tokio::sync::Mutex<()>>,
         active_requests: Arc<AtomicUsize>,
@@ -1003,7 +1000,7 @@ pub(super) async fn current_inference_route(
 
 /// Catalogue policy for `model_id` with the process-cwd `[model-limits]` applied. Out-of-root
 /// callers (daemon session start) use this; the per-send publish uses a cached copy of the limits.
-pub(crate) fn compaction_policy_for_model(
+pub fn compaction_policy_for_model(
     model_id: &str,
 ) -> rightkit_agent_engine_core::CompactionModelPolicy {
     let limits =
@@ -1014,7 +1011,7 @@ pub(crate) fn compaction_policy_for_model(
 /// Lower a compaction policy to a role's own window (`compact-window-tokens`): a larger value, a zero, or a
 /// model that already has a smaller window leaves the policy as it is, so a child can compact early but never
 /// plan past what its model holds.
-pub(crate) fn lower_policy_to_window(
+pub fn lower_policy_to_window(
     policy: rightkit_agent_engine_core::CompactionModelPolicy,
     window: u64,
 ) -> rightkit_agent_engine_core::CompactionModelPolicy {
@@ -1085,7 +1082,7 @@ pub(super) async fn build_checked_client(
     let mut effective_api_key = route.api_key.clone();
     let mut auth_headers = BTreeMap::new();
     if let Some(provider) = native_auth {
-        let resolved_auth = crate::api_provider_auth::resolve_provider_model_auth(provider)
+        let resolved_auth = crate::provider_auth::resolve_provider_model_auth(provider)
             .await
             .map_err(|message| Box::new(ProviderError::Provider(message)))?;
         if resolved_auth.is_none() && effective_api_key.trim().is_empty() {

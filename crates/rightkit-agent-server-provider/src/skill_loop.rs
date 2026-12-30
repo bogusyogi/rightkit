@@ -4,7 +4,7 @@
 //! `SynthesizeFn` and `VerifyFn` callbacks that call the configured provider,
 //! replacing the deterministic stubs used by `synthesize_blocking`.
 
-use crate::api::EngineConfig;
+use rightkit_agent_daemon::EngineConfig;
 use rightkit_agent_learning::{SkillSynthesisLoop, SynthesisConfig, SynthesizeFn, VerifyFn};
 use std::sync::Arc;
 

@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 392 (56 with fingerprints, 336 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 394 (56 with fingerprints, 338 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -51,8 +51,10 @@ Capabilities: 392 (56 with fingerprints, 336 declaration-only). Internal owners 
 | agent-server-cli | `rightkit-agent-server-cli` | none | declaration-only | 0 | rightkit-agent-server-cli: none recorded |
 | agent-server-config | `rightkit-agent-server-config` | none | declaration-only | 0 | rightkit-agent-server-config: none recorded |
 | agent-server-context | `rightkit-agent-server-context` | none | declaration-only | 0 | rightkit-agent-server-context: none recorded |
+| agent-server-driver | `rightkit-agent-server-driver` | none | declaration-only | 0 | rightkit-agent-server-driver: none recorded |
 | agent-server-host | `rightkit-agent-server-host` | none | declaration-only | 0 | rightkit-agent-server-host: none recorded |
 | agent-server-log | `rightkit-agent-server-log` | none | declaration-only | 0 | rightkit-agent-server-log: none recorded |
+| agent-server-provider | `rightkit-agent-server-provider` | none | declaration-only | 0 | rightkit-agent-server-provider: none recorded |
 | agent-server-supervision | `rightkit-agent-server-supervision` | none | declaration-only | 0 | rightkit-agent-server-supervision: none recorded |
 | agent-server-tui | `rightkit-agent-server-tui` | none | declaration-only | 0 | rightkit-agent-server-tui: published 0.0.1 (crates.io) |
 | agent-sessions | `rightkit-agents` | none | declaration-only | 0 | rightkit-agents: published 0.4.2 (crates.io) |

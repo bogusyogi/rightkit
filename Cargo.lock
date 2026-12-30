@@ -11701,8 +11701,10 @@ dependencies = [
  "rightkit-agent-server-config",
  "rightkit-agent-server-context",
  "rightkit-agent-server-contract",
+ "rightkit-agent-server-driver",
  "rightkit-agent-server-host",
  "rightkit-agent-server-log",
+ "rightkit-agent-server-provider",
  "rightkit-agent-server-supervision",
  "rightkit-agent-server-tui",
  "rightkit-agent-skills",
@@ -11815,6 +11817,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-server-driver"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-log",
+ "rightkit-agents",
+ "rightkit-sandbox",
+ "rightkit-sidecar",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "rightkit-agent-server-host"
 version = "0.7.2"
 dependencies = [
@@ -11866,6 +11887,44 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-provider"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "futures-util",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-api-integrations",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-learning",
+ "rightkit-agent-orchestration",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-config",
+ "rightkit-agent-server-context",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-log",
+ "rightkit-agent-telemetry",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-llm",
+ "rightkit-mcp",
+ "rightkit-memory-client",
+ "rightkit-terminal-ui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

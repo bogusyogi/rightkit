@@ -196,6 +196,7 @@ pub(crate) static SHUTDOWN_SETTLING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub use api_router::build_router;
+pub(crate) use rightkit_agent_server_log::now_millis;
 // The loopback host applies the CORS policy before this router, so the origin list has to leave
 // this private module for the host config to read it.
 pub(crate) use api_router::allowed_origins;
@@ -226,12 +227,12 @@ pub(crate) use api_session_context::{
     discover_instruction_files, dynamic_user_turn_reminder, execute_daemon_command,
     first_told_session_state, forget_session_context, forget_told_session_state,
     get_instructions_handler, goal_state_from_row, instinct_guidance_block,
-    instinct_rules_within_cap, load_stored_artifacts, now_iso, now_millis,
-    persist_artifacts_snapshot, plugin_prompt_context, push_session_artifact,
-    remember_session_context, remote_channel_engine_payload, round_limit, seed_told_session_state,
-    session_context_block, session_context_of, session_posture_block, session_state_note,
-    session_state_text, told_session_state_at, trust_envelope, user_turn_reminder_with_state_at,
-    SessionPromptParts, ToldSessionState, MAX_INSTINCT_BYTES,
+    instinct_rules_within_cap, load_stored_artifacts, now_iso, persist_artifacts_snapshot,
+    plugin_prompt_context, push_session_artifact, remember_session_context,
+    remote_channel_engine_payload, round_limit, seed_told_session_state, session_context_block,
+    session_context_of, session_posture_block, session_state_note, session_state_text,
+    told_session_state_at, trust_envelope, user_turn_reminder_with_state_at, SessionPromptParts,
+    ToldSessionState, MAX_INSTINCT_BYTES,
 };
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,

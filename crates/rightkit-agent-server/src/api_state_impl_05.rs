@@ -699,7 +699,8 @@ impl DaemonState {
         }
         if let Some(selection) = options.inference_selection.clone() {
             let route = match crate::inference_runtime::ensure_inference_selection_qualified(
-                self, &selection,
+                self.storage.as_ref(),
+                &selection,
             )
             .await
             {
@@ -714,7 +715,8 @@ impl DaemonState {
                 }
             };
             if let Err(error) =
-                crate::inference_runtime::resume_binding_matches(self, id, &route).await
+                crate::inference_runtime::resume_binding_matches(self.storage.as_ref(), id, &route)
+                    .await
             {
                 tracing::warn!(session_id = %id, error = ?error, "resume refused: stored inference binding does not match");
                 crate::resume_refusal::note(

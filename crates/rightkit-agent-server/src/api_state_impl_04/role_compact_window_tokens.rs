@@ -333,10 +333,12 @@ impl rightkit_agent_engine_core::CompactionModelRouteResolver for DaemonCompacti
         let mut selection = self.selection.clone();
         selection.model_id = slug.to_string();
 
-        let route =
-            crate::inference_runtime::ensure_inference_selection_qualified(&self.state, &selection)
-                .await
-                .map_err(|error| error.to_string())?;
+        let route = crate::inference_runtime::ensure_inference_selection_qualified(
+            self.state.storage.as_ref(),
+            &selection,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
         let (_updates_tx, updates_rx) = tokio::sync::mpsc::channel(1);
         let request_authority = std::sync::Arc::new(
             crate::provider_client::HostRequestAuthority::new(self.state.clone()),

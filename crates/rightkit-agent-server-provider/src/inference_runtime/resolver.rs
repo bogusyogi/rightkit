@@ -3,8 +3,8 @@ use super::{
     InferenceAuthority, InferenceRouteError, InferenceSelection, ResolvedInferenceRoute,
     SelectionFingerprintInput,
 };
-use crate::api::DaemonState;
 use rightkit_agent_engine_storage::InferenceRouteAttestationRow;
+use rightkit_agent_server_log::SharedStorage;
 
 fn hash(value: &str) -> String {
     rightkit_fs::digest::sha256_bytes(value.as_bytes())
@@ -20,15 +20,14 @@ fn protocol_name(selection: &InferenceSelection) -> &'static str {
 /// Resolve exactly one selection before any request. No legacy provider/model
 /// string is accepted here, so unknown or stale selections fail before HTTP.
 pub async fn ensure_inference_selection_qualified(
-    state: &DaemonState,
+    storage: Option<&SharedStorage>,
     selection: &InferenceSelection,
 ) -> Result<ResolvedInferenceRoute, InferenceRouteError> {
     selection
         .validate()
         .map_err(|_| InferenceRouteError::InvalidSelection)?;
-    let storage = state
-        .storage
-        .clone()
+    let storage = storage
+        .cloned()
         .ok_or(InferenceRouteError::AuthorityUnavailable)?;
     let (
         endpoint,
@@ -162,7 +161,7 @@ pub async fn ensure_inference_selection_qualified(
         configuration_revision,
         credential_revision,
         status: "qualified".into(),
-        verified_at: crate::api::now_iso(),
+        verified_at: rightkit_agent_engine_protocol::now_iso(),
     };
     storage
         .lock()
@@ -184,20 +183,19 @@ pub async fn ensure_inference_selection_qualified(
 /// Persist a root or child binding only after its route has qualified. Resume
 /// compares this fingerprint before rebuilding an engine, refusing drift.
 pub async fn bind_inference_route(
-    state: &DaemonState,
+    storage: Option<&SharedStorage>,
     session_id: &str,
     agent_id: &str,
     parent_agent_id: Option<&str>,
     route: &ResolvedInferenceRoute,
 ) -> Result<(), InferenceRouteError> {
-    let storage = state
-        .storage
-        .clone()
+    let storage = storage
+        .cloned()
         .ok_or(InferenceRouteError::AuthorityUnavailable)?;
     let authority = match route.selection.authority {
         InferenceAuthority::Direct => "direct",
     };
-    let now = crate::api::now_iso();
+    let now = rightkit_agent_engine_protocol::now_iso();
     let row = rightkit_agent_engine_storage::InferenceRuntimeBindingRow {
         id: format!("binding-{}-{}", session_id, agent_id),
         session_id: session_id.into(),
@@ -223,13 +221,12 @@ pub async fn bind_inference_route(
 }
 
 pub async fn resume_binding_matches(
-    state: &DaemonState,
+    storage: Option<&SharedStorage>,
     session_id: &str,
     route: &ResolvedInferenceRoute,
 ) -> Result<(), InferenceRouteError> {
-    let storage = state
-        .storage
-        .clone()
+    let storage = storage
+        .cloned()
         .ok_or(InferenceRouteError::AuthorityUnavailable)?;
     let binding = storage
         .lock()

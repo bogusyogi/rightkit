@@ -979,9 +979,12 @@ pub(super) async fn create_session_checked(
     }
     let resolved_inference_route = match inference_selection.as_ref() {
         Some(selection) => Some(
-            crate::inference_runtime::ensure_inference_selection_qualified(&state, selection)
-                .await
-                .map_err(|_| StatusCode::BAD_REQUEST)?,
+            crate::inference_runtime::ensure_inference_selection_qualified(
+                state.storage.as_ref(),
+                selection,
+            )
+            .await
+            .map_err(|_| StatusCode::BAD_REQUEST)?,
         ),
         None => None,
     };
@@ -1181,9 +1184,15 @@ pub(super) async fn create_session_checked(
         },
     );
     if let Some(route) = &resolved_inference_route {
-        crate::inference_runtime::bind_inference_route(&state, &live.id, &live.id, None, route)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        crate::inference_runtime::bind_inference_route(
+            state.storage.as_ref(),
+            &live.id,
+            &live.id,
+            None,
+            route,
+        )
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     }
     // FM-177: acknowledged session row persistence — return 503 on
     // durable failure instead of warn!+success. Wait for the row to
@@ -1550,18 +1559,18 @@ pub(super) async fn fork_session_once(
         serde_json::from_value::<crate::inference_runtime::InferenceSelection>(value).ok()
     }) {
         let bound =
-            match crate::inference_runtime::ensure_inference_selection_qualified(&state, &selection)
+            match crate::inference_runtime::ensure_inference_selection_qualified(state.storage.as_ref(), &selection)
                 .await
             {
                 // The fork may not move the parent's route: a parent whose stored
                 // binding drifted cannot resume, so neither may its copy.
                 Ok(route) => match crate::inference_runtime::resume_binding_matches(
-                    &state, &parent_id, &route,
+                    state.storage.as_ref(), &parent_id, &route,
                 )
                 .await
                 {
                     Ok(()) => crate::inference_runtime::bind_inference_route(
-                        &state, &id, &id, None, &route,
+                        state.storage.as_ref(), &id, &id, None, &route,
                     )
                     .await
                     .map_err(|error| {
@@ -1981,9 +1990,12 @@ pub(crate) async fn patch_session(
                 }
             }
             Some(
-                crate::inference_runtime::ensure_inference_selection_qualified(&state, selection)
-                    .await
-                    .map_err(|_| StatusCode::BAD_REQUEST)?,
+                crate::inference_runtime::ensure_inference_selection_qualified(
+                    state.storage.as_ref(),
+                    selection,
+                )
+                .await
+                .map_err(|_| StatusCode::BAD_REQUEST)?,
             )
         }
         None => None,
@@ -2085,9 +2097,15 @@ pub(crate) async fn patch_session(
     let inference_selection_updated = resolved_inference_route.is_some();
     let mut inference_selection_applies_to = serde_json::Value::Null;
     if let (Some(selection), Some(route)) = (body.inference_selection, resolved_inference_route) {
-        crate::inference_runtime::bind_inference_route(&state, &id, &id, None, &route)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        crate::inference_runtime::bind_inference_route(
+            state.storage.as_ref(),
+            &id,
+            &id,
+            None,
+            &route,
+        )
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let store = state
             .storage
             .clone()

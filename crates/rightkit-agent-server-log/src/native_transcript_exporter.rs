@@ -85,6 +85,12 @@ pub struct NativeTranscriptExporter {
     session_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
+impl Default for NativeTranscriptExporter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NativeTranscriptExporter {
     /// Locate Pulse's `membrane` binary; absent leaves the exporter inert.
     pub fn new() -> Self {

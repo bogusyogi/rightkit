@@ -6,7 +6,6 @@
 //! loopback transport, canonical event/cursor sourcing, proposal sink handoff,
 //! and advancing a cursor only after that sink succeeds.
 
-use crate::api::EngineConfig;
 use crate::membrane_binding::{
     BackgroundMeasuredUsageV1, BackgroundSemanticReviewBlockReasonV1,
     BackgroundSemanticReviewFailureReasonV1, BackgroundSemanticReviewProvenanceV1,
@@ -14,6 +13,7 @@ use crate::membrane_binding::{
     BackgroundSemanticReviewStatusV1, ForegroundMemoryCursorV1, ForegroundMemoryStateV1,
     LiveProviderAuthorityV1, MemoryCandidateV1, SemanticCurationProposalV1,
 };
+use rightkit_agent_daemon::EngineConfig;
 use rightkit_llm::agent_providers::CompletedTurn;
 use serde::Deserialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

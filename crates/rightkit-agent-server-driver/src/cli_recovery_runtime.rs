@@ -24,7 +24,7 @@ use rightkit_agents::driver_host::cli_runtime::recovery::{
 };
 use rightkit_agents::driver_host::cli_runtime::{ContextEpoch, ContextEpochReason};
 
-use crate::api::SharedStorage;
+use rightkit_agent_server_log::SharedStorage;
 
 /// One typed entry in the per-binding live generation table. The daemon
 /// keeps an `Arc<…>` so the supervisor and the resume guard share the
