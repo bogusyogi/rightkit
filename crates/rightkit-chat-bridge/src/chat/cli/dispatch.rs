@@ -1386,3 +1386,7 @@ mod live_shown_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "dispatch_regressions.rs"]
+mod regressions;
