@@ -26,7 +26,7 @@ pub mod host;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::{Signature, VerifyingKey};
-use rightkit_vault_sync::{DeviceId, DeviceKeys, Roster, RosterEntry};
+use rightkit_vault_sync::{DeviceId, DeviceKeys, KemKey, Roster, RosterEntry};
 use serde::{Deserialize, Serialize};
 
 const STATEMENT_DOMAIN: &str = "rightkit-circle-list/endpoint/1";
@@ -98,6 +98,16 @@ impl EndpointStatement {
                 .is_ok()
         })
     }
+}
+
+/// An active device of the owner, with the keys the list holds for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub id: DeviceId,
+    /// Ed25519: it signs with this.
+    pub sign_key: [u8; 32],
+    /// X-Wing: what is sealed to it is sealed to this.
+    pub enc_key: KemKey,
 }
 
 struct List {
@@ -178,6 +188,27 @@ impl Circle {
             return None;
         }
         Some(roster.device(device)?.sign_key)
+    }
+
+    /// The active devices, in the order of their ids; the recovery and sign-in entries are not devices.
+    /// `None` when no list has been read or the one held is too old.
+    pub fn devices(&self, now: i64) -> Option<Vec<Device>> {
+        let list = self.list.as_ref()?;
+        if now > list.read_at.saturating_add(self.max_age_ms) {
+            return None;
+        }
+        let roster = &list.roster;
+        Some(
+            roster
+                .active()
+                .filter(|record| Self::device_key(roster, &record.id).is_some())
+                .map(|record| Device {
+                    id: record.id.clone(),
+                    sign_key: record.sign_key,
+                    enc_key: record.enc_key.clone(),
+                })
+                .collect(),
+        )
     }
 
     /// Checks that `statement` is `device`'s, signed with `key` and naming an endpoint.

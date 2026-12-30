@@ -167,3 +167,45 @@ fn a_newer_statement_replaces_an_older_one_and_not_the_reverse() {
     circle.bind(&statement(&owner.second, 9, 6)).unwrap();
     assert!(circle.admit(&[9; 32], NOW).is_some());
 }
+
+#[test]
+fn the_devices_are_the_admitted_ones_with_their_keys_while_the_list_is_fresh() {
+    let mut owner = owner();
+    let third = keys();
+    append(&mut owner.list, Action::Enroll, &owner.first, &third);
+    append(&mut owner.list, Action::Revoke, &owner.first, &third);
+    let circle = circle(&owner);
+    let devices = circle.devices(NOW + 1).unwrap();
+    let ids: Vec<_> = devices.iter().map(|d| d.id.clone()).collect();
+    let mut expected = vec![owner.first.id().clone(), owner.second.id().clone()];
+    expected.sort();
+    assert_eq!(ids, expected);
+    let second = devices.iter().find(|d| d.id == *owner.second.id()).unwrap();
+    assert_eq!(second.sign_key, owner.second.sign_public());
+    assert_eq!(second.enc_key, owner.second.enc_public());
+    assert_eq!(circle.devices(NOW + HOUR + 1), None, "an old list");
+    let unread = Circle::new(ACCOUNT, owner.first.id().clone(), HOUR, None);
+    assert_eq!(unread.devices(NOW), None);
+}
+
+#[test]
+fn the_recovery_code_and_sign_in_entries_are_not_among_the_devices() {
+    let mut member =
+        SyncClient::create(ACCOUNT, DeviceKeys::generate().unwrap(), Config::default()).unwrap();
+    member.register_collection("c1", &[5; 32]).unwrap();
+    let recovery = recovery_device_keys(
+        "RPR1-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ",
+        &[9; 32],
+        ACCOUNT,
+    )
+    .unwrap();
+    let sign_in = sign_in_device_keys(&[9; 32], ACCOUNT).unwrap();
+    member.enroll_recovery(&recovery).unwrap();
+    member.enroll_sign_in_device(&sign_in).unwrap();
+    let roster = member.roster();
+    let mut circle = Circle::new(ACCOUNT, roster.root().clone(), HOUR, None);
+    circle.update(roster.entries(), NOW).unwrap();
+    let devices = circle.devices(NOW).unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id, *roster.root());
+}

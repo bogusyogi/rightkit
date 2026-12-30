@@ -21,7 +21,7 @@ use serde::Deserialize;
 use worker::wasm_bindgen::JsValue;
 use worker::{console_log, Env, Result, SqlStorage, SqlStorageValue};
 
-use crate::{Circle, EndpointStatement, Error, Pin};
+use crate::{Circle, Device, EndpointStatement, Error, Pin};
 
 /// A list read longer ago than this is read again before it answers.
 const REFRESH_MS: i64 = 20_000;
@@ -258,6 +258,29 @@ impl Host {
         }
         self.refresh(sql, now, MIN_REFRESH_MS).await?;
         Ok(self.circle.borrow().admit(&id, now).is_some())
+    }
+
+    /// The owner's active devices, for a Worker that admits by something other than an iroh endpoint.
+    /// `None` when the list cannot be vouched for. A `wanted` id that is not among them reads the list
+    /// again, as [`Host::admits`] does for an endpoint.
+    pub async fn devices(
+        &self,
+        sql: &SqlStorage,
+        now: i64,
+        wanted: Option<&str>,
+    ) -> Result<Option<Vec<Device>>> {
+        self.refresh(sql, now, REFRESH_MS).await?;
+        let devices = self.circle.borrow().devices(now);
+        let missing = match (&devices, wanted) {
+            (None, _) => true,
+            (Some(devices), Some(wanted)) => devices.iter().all(|d| d.id.as_str() != wanted),
+            (Some(_), None) => false,
+        };
+        if !missing {
+            return Ok(devices);
+        }
+        self.refresh(sql, now, MIN_REFRESH_MS).await?;
+        Ok(self.circle.borrow().devices(now))
     }
 
     /// Takes a device's statement. `Err` says why it was refused.
