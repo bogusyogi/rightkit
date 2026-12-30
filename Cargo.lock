@@ -13490,7 +13490,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-models"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "dirs",
  "flate2",
@@ -13610,7 +13610,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-text-pipeline"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "chrono",
  "iana-time-zone",
@@ -14864,7 +14864,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "base64 0.23.1",
  "block2",
