@@ -64,6 +64,12 @@ export interface CommandMap {
   recover_cf_consent: { params: Record<string, never>; result: { url: string; tabKey: string; sealed: string } };
   /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
   recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
+  /**
+   * What a recovery, or `forget_vault`, would take from this browser. `held` is null when there is no vault here.
+   * `otherAccount`: it is not the vault of the Cloudflare proof; null before one. `synced`: false means it exists nowhere but here. `unsent`: changes made
+   * here may not have been sent. Say it to the person and pass `replace` only on their yes.
+   */
+  recover_local: { params: Record<string, never>; result: { held: { otherAccount: boolean | null; synced: boolean; unsent: boolean } | null } };
   /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
   change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true; passwordChanged: boolean; syncOwed: boolean } };
   /** The new recovery code of a password reset, until `recovery_code_saved`: it survives a reload. */
@@ -78,7 +84,21 @@ export interface CommandMap {
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */
-  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string }; result: { account: string; newRecoveryCode: string } };
+  /**
+   * The new master password holds in every case.
+   * `stored` false: this browser could not keep the vault; what it held is untouched, there is no new recovery code and
+   * the old one still works. Use another browser, or `forget_vault` here and sign in.
+   * `codeActive` false: the new code works only after the next sync that reaches the server. Say to keep the old one until
+   * `recovery_code_active` says yes.
+   */
+  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string; stored: boolean; codeActive: boolean } };
+  /** Has the server the vault's header as it is here, so that the newest recovery code works? Asked with the vault open. */
+  recovery_code_active: { params: Record<string, never>; result: { active: boolean } };
+  /**
+   * Remove this browser's vault, on the person's yes; `recover_local` says what is lost. The vault must be locked. Another
+   * open tab cannot write it back. The passkey record of the enrolment database is erased by the page, as for a revocation.
+   */
+  forget_vault: { params: Record<string, never>; result: { forgotten: true } };
   /** With the vault open: create options for a recovery passkey. Refused for a vault that does not sync. */
   recovery_passkey_begin: { params: Record<string, never>; result: RecoveryPasskeyOptions };
   /** The new passkey's 32-byte PRF output. The buffer is zeroed on every path. */

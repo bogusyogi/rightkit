@@ -40,6 +40,9 @@ struct Worker {
     /// A rotate is applied and then refused.
     refuse_applied: bool,
     rotates: usize,
+    /// Whether the vault's header is taken, and how often it was.
+    takes_header: bool,
+    headers: usize,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -97,6 +100,10 @@ impl Worker {
             return Some(json!({}));
         }
         call.bearer?;
+        if path == "/v2/auth/header" && self.takes_header {
+            self.headers += usize::from(call.post);
+            return Some(json!({}));
+        }
         if path == "/v2/auth/challenge" {
             if self.silent_auth {
                 return None;
@@ -452,5 +459,31 @@ fn only_an_address_this_vault_sealed_opens_a_sync() -> TestRes {
             "{stored}"
         );
     }
+    Ok(())
+}
+
+/// "ok" says how a pass ended, not that the server has everything: the first pass of a new device ends well with nothing
+/// sent. Only `sent` may tell the person that nothing would be lost.
+#[test]
+fn a_pass_that_ends_well_is_not_yet_everything_sent() -> TestRes {
+    let sent = |report: &Value| report.get("sent") == Some(&json!(true));
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    let report = b.pass(&mut sync, NOW)?;
+    assert_eq!(report.pointer("/status/code"), Some(&json!("ok")));
+    assert!(b.net.0.borrow().ops.is_empty() && !sent(&report));
+    // The items go out, but the header does not: a new recovery code would not work yet.
+    let report = b.pass(&mut sync, NOW + 500.0)?;
+    assert!(!b.net.0.borrow().ops.is_empty() && !sent(&report));
+    assert_eq!(report.get("header_sent"), Some(&json!(false)));
+
+    b.net.0.borrow_mut().takes_header = true;
+    let mut last = Value::Null;
+    for pass in 2..6 {
+        last = b.pass(&mut sync, NOW + 500.0 * f64::from(pass))?;
+        assert!(b.net.0.borrow().headers > 0 || !sent(&last));
+    }
+    assert!(sent(&last), "{last}");
+    assert_eq!(last.get("header_sent"), Some(&json!(true)));
     Ok(())
 }

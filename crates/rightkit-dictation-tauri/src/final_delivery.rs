@@ -6,8 +6,10 @@
 //! - original-bound: the provider saw the start field, so the text goes only to that exact editor.
 //!   The retained start pin is re-validated against the content fingerprint captured at start; a
 //!   replaced editor is accepted only when it is provably the same box (`replacement_editor_may_
-//!   receive`: original gone, same process and window, candidate not secure, same content). Anything
-//!   less recovers to the clipboard and never focuses a stale editor.
+//!   receive`: original gone, same process and window, candidate not secure, same content). The
+//!   original itself may have been edited meanwhile when it still has the focus
+//!   (`edited_box_may_receive`). Anything less recovers to the clipboard and never focuses a stale
+//!   editor.
 //! - unbound: the frozen stop destination receives it; the delivery backend still validates secure
 //!   field, elevation and that the destination is current at paste time.
 //! - recovery: the clipboard, never a paste.
@@ -147,6 +149,19 @@ fn delivery_policy(
     }
 }
 
+/// The box the recording started in may receive the text although its content changed while the user
+/// talked: it still has the focus, so it is where the user is looking. The text then goes to the
+/// stop destination like an unbound dictation, with every check of that path. A box that lost the
+/// focus, could not be read, or is not known to be an ordinary field keeps the clipboard recovery.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn edited_box_may_receive(
+    content_changed: bool,
+    still_focused: bool,
+    secure: Option<bool>,
+) -> bool {
+    content_changed && still_focused && secure == Some(false)
+}
+
 /// Deliver a non-empty final transcript.
 ///
 /// `Err` is a delivery backend failure; the caller records it as a failed dictation.
@@ -226,6 +241,18 @@ pub fn deliver_final(
                     "start_context_replacement_editor",
                     "platform=windows reason=same_window_same_content",
                 );
+            } else if let Some(pin) = start_pin {
+                let observed = content_fingerprint(host, pin);
+                replacement_accepted = edited_box_may_receive(
+                    start_content_fingerprint.is_some()
+                        && observed.is_some()
+                        && observed != start_content_fingerprint,
+                    delivery::validate_stop_target(host, pin),
+                    delivery::windows_uia(host).focused_field_is_password(),
+                );
+                if replacement_accepted {
+                    host.log("start_context_edited_box", "platform=windows");
+                }
             }
         }
         if original_bound && original_proof_valid {
@@ -324,7 +351,17 @@ pub fn deliver_final(
                 );
             }
             replacement_accepted = Some(replaced);
-            !replaced
+            let edited = start_pin.is_some_and(|pin| {
+                edited_box_may_receive(
+                    status == EditorContentStatus::Changed,
+                    ax::stop_focus_pin_is_current(pin),
+                    ax::focused_field_is_secure_for_pin(pin),
+                )
+            });
+            if edited {
+                host.log("start_context_edited_box", "platform=macos");
+            }
+            !replaced && !edited
         };
         // Spacing is judged on the VERIFIED delivery editor's CURRENT caret, read through the exact
         // pin the paste will use. A start-time hint would go stale if the caret moved or another
@@ -502,4 +539,21 @@ pub fn deliver_final_for_host(
 pub fn release_pending_accessibility_observation() {
     #[cfg(target_os = "macos")]
     rightkit_automation::desktop::macos::release_pending_accessibility_observation();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::edited_box_may_receive;
+
+    #[test]
+    fn a_box_edited_while_talking_still_receives_the_text_only_while_it_is_focused() {
+        assert!(edited_box_may_receive(true, true, Some(false)));
+        assert!(
+            !edited_box_may_receive(true, false, Some(false)),
+            "moved away"
+        );
+        assert!(!edited_box_may_receive(false, true, Some(false)), "unread");
+        assert!(!edited_box_may_receive(true, true, Some(true)), "password");
+        assert!(!edited_box_may_receive(true, true, None), "unknown field");
+    }
 }

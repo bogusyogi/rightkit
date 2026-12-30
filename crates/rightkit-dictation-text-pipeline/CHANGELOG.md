@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Dictation polish on hosts with a backup model no longer waits for the first model to time out: the backup is asked after 0.8 to 2.5 seconds, by length, and the first usable answer wins. A 377-word dictation waited 4.6 seconds for a timeout and then a refused answer; that length now waits at most 3.5.
+
 ## 0.3.2
 
 - Hosts can select the platform dictation prompt, timeout & same-provider backup.

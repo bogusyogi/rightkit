@@ -80,19 +80,19 @@ fn no_text_is_shared_between_the_apps() {
 }
 
 #[test]
-fn prana_keeps_the_account_service_and_the_app_on_two_hosts() {
+fn each_app_has_one_address() {
     assert_eq!(
         PRANA.account_base,
         "https://prana.orthiclabs.com/api/account/v1"
     );
     assert_eq!(PRANA.account_origin, "https://prana.orthiclabs.com");
-    assert_eq!(PRANA.app_origin, "https://prana-app.orthiclabs.com");
-    assert_eq!(PRANA.sign_in_address, "https://prana-app.orthiclabs.com");
+    assert_eq!(PRANA.app_origin, "https://prana.orthiclabs.com");
+    assert_eq!(PRANA.sign_in_address, "https://prana.orthiclabs.com");
     assert_eq!(
         PRANA.cloudflare_return,
-        "https://prana-app.orthiclabs.com/start"
+        "https://prana.orthiclabs.com/start"
     );
-    assert_eq!(PRANA.passkey_rp_id, "prana-app.orthiclabs.com");
+    assert_eq!(PRANA.passkey_rp_id, "prana.orthiclabs.com");
     assert_eq!(WARD.account_origin, "https://ward.orthiclabs.com");
     assert_eq!(WARD.app_origin, "https://ward.orthiclabs.com");
 }

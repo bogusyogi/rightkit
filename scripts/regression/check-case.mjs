@@ -2,7 +2,7 @@
 // Deterministic regression verifiers for RightKit's historical bug register (`regressions.json`).
 // JS/Node cases dynamically import and execute the checked-out revision's real modules (no mocks);
 // config, workflow, TypeScript, Rust, and Swift cases verify the exact structural root-cause fix.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -392,6 +392,19 @@ switch (id) {
     const lastFolder = src.lastIndexOf("!addplugindir ");
     if (firstInclude < 0 || lastFolder < 0 || firstInclude < lastFolder) {
       fail("the installer template adds a plugin folder after its first include");
+    }
+    pass();
+  }
+
+  case "R26": {
+    const manifests = readdirSync("crates").map((name) => [name, read(`crates/${name}/Cargo.toml`)]).filter(([, text]) => text);
+    const unpublished = new Set(manifests.filter(([, text]) => /^publish\s*=\s*false/m.test(text)).map(([name]) => name));
+    const versioned = manifests.filter(([name]) => !unpublished.has(name)).flatMap(([name, text]) =>
+      [...text.matchAll(/^(rightkit-[a-z0-9-]+)\s*=\s*\{([^}]*)\}/gm)]
+        .filter(([, needs, how]) => unpublished.has(needs) && /\bversion\s*=/.test(how)).map(([, needs]) => `${name} -> ${needs}`));
+    if (versioned.length > 0) {
+      console.error(versioned.join("\n"));
+      fail("a published crate names a version of a crate that is never published");
     }
     pass();
   }
