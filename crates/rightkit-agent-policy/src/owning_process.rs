@@ -881,7 +881,8 @@ fn holds_no_record(command: &str, word: &str, cwd: &Path, state: &str) -> bool {
     let moves = lower
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')'))
         .any(|part| matches!(part, "cd" | "pushd" | "chdir"));
-    if moves && !folder.starts_with('/') {
+    let absolute = folder.starts_with('/') || (cfg!(windows) && Path::new(folder).is_absolute());
+    if moves && !absolute {
         return false;
     }
     // The folder as written, not lower-cased; every place the word stands must be harmless.
@@ -1153,10 +1154,12 @@ mod tests {
         std::fs::write(daemon.join("daemon.port"), "1").expect("record");
         let cwd = root.join("Project");
         let at = |command: &str| secret_reference_reason(command, Some(&cwd));
+        // As a shell takes it on Windows too, where a backslash is an escape.
+        let written = project.to_string_lossy().replace('\\', "/");
         for command in [
             format!("ls .cargo/* {state}/*"),
-            format!("cat {}/* 2>/dev/null", project.display()),
-            format!("cd /w && cat {}/*", project.display()),
+            format!("cat {written}/* 2>/dev/null"),
+            format!("cd /w && cat {written}/*"),
         ] {
             assert_eq!(at(&command), None, "{command}");
         }

@@ -402,17 +402,11 @@ mod tests {
             !own.all_own(root, &at(&["out"]), false),
             "a folder needs -r"
         );
-        for name in [
-            "mine.txt",
-            "kept.txt",
-            "notes/a.txt",
-            "notes",
-            ".git",
-            ".",
-            "../x",
-        ] {
+        for name in ["mine.txt", "kept.txt", "notes/a.txt", "notes", ".git", "."] {
             assert!(!own.all_own(root, &at(&["dbg.py", name]), true), "{name}");
         }
+        // Not joined to `root`: in the long form that Windows gives it, `..` is resolved at once.
+        assert!(!own.all_own(root, &[dir.path().join("../x")], true));
         assert!(!own.all_own(root, &[PathBuf::from("/etc/hosts")], false));
         std::thread::sleep(Duration::from_millis(40));
         std::fs::write(root.join("later.txt"), "the user's, between calls").unwrap();

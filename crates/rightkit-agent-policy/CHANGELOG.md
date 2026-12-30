@@ -4,6 +4,7 @@
 
 - Deny-glob sets are compiled once per list of patterns and shared, instead of once per session and tool call.
 - A process is recognised by the name it actually runs under as well as by the configured base name, so a copy installed under another name is found.
+- On Windows a project's own state folder can be listed by its full path after a change of folder, as elsewhere.
 - Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.
 
 ## 0.2.6
