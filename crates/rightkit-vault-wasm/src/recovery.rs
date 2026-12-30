@@ -15,6 +15,7 @@ use data_encoding::BASE64URL_NOPAD;
 use rightkit_cloudflare_setup::ConsentRequest;
 use rightkit_password_vault::{PendingPassword, RecoveryMethod, RecoveryWrap, RootKey, Vault};
 use rightkit_vault_sync::header::Header;
+use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::recovery::{canonicalize, generate_code};
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, RecoveryChallenge, WorkerTarget};
 use rightkit_vault_sync::{
@@ -507,6 +508,11 @@ impl Recovery {
         vault
             .unlock_with_root_key(RootKey::from_bytes(root_key.expose()))
             .map_err(from_vault)?;
+        // The record the server holds counts as seen, so the reset header is published over it: a browser that never
+        // saw one would otherwise take it for an older header of its own and leave the old password wrap served.
+        if let Ok(record) = serde_json::from_value::<SignedHeader>(state.record.clone()) {
+            published(&mut vault, &record).map_err(|_| CoreError::internal())?;
+        }
         let pending = vault
             .prepare_password_reset(&new_password)
             .map_err(from_vault)?;
@@ -636,6 +642,8 @@ impl Recovery {
         let mut core = Core::over(vault, device_id, Some(wrap_json), 0);
         core.supersede_served_codes(&state.recovery_wraps);
         core.adopt_served_wraps(&state.recovery_wraps);
+        // Stored with the vault, before any pass publishes its wrap over the old code's.
+        core.keep_unshown_recovery_code(fresh_code)?;
         let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
         self.joining = Some(Made {
             persisted: core.persisted_json()?,

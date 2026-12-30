@@ -1346,6 +1346,36 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(controller.phase, .biometricsInvalidated)
     }
 
+    @MainActor
+    func testAWrongPairingCodeKeepsTheCodeFieldWhileRustSaysThePairingIsOpen() async throws {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        let library = FakePhoneVaultLibrary()
+        library.joinReplies = [
+            #"{"screen":"waiting_offer"}"#,
+            #"{"screen":"confirm_code","code":"123456","approver":"dev_made_up"}"#,
+            #"{"screen":"refused","code":"verification_required","message":"wrong","open_screen":"confirm_code","pairing_code":"123456"}"#,
+            #"{"screen":"refused","code":"caller_refused","message":"pairing was refused"}"#,
+        ]
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
+                                       deviceKeys: InMemoryDeviceKeyStore())
+        let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
+
+        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        XCTAssertEqual(account.pairing?.screen, "waiting_offer")
+        await account.step()
+        await account.step(code: "000000")
+        XCTAssertEqual(account.pairing?.screen, "confirm_code")
+        XCTAssertEqual(account.pairing?.code, "123456")
+        XCTAssertEqual(account.error, "wrong")
+        XCTAssertEqual(library.joinsClosed, 0)
+
+        await account.step(code: "000000")
+        XCTAssertNil(account.pairing)
+        XCTAssertEqual(account.error, "pairing was refused")
+        XCTAssertEqual(library.joinsClosed, 1)
+    }
+
     // MARK: A6 — Phone Recovery Takeover Codes
 
     @MainActor
@@ -1443,9 +1473,13 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
         {"screen":"done","account_id":"acct_phone_rec","worker_origin":"https://w.example.workers.dev","root_key_b64":"\(root)","sign_seed_b64":"\(sign)","enc_seed_b64":"\(enc)","new_recovery_code":"RPR1-NEW-CODE"}
         """.utf8)
     }
-    func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data) { (nil, Data()) }
-    func joinStep(_ join: OpaquePointer, code: String?) throws -> Data { Data() }
-    func joinClose(_ join: OpaquePointer) {}
+    var joinReplies: [String] = []
+    var joinsClosed = 0
+    func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data) {
+        (OpaquePointer(bitPattern: 1), Data(joinReplies.removeFirst().utf8))
+    }
+    func joinStep(_ join: OpaquePointer, code: String?) throws -> Data { Data(joinReplies.removeFirst().utf8) }
+    func joinClose(_ join: OpaquePointer) { joinsClosed += 1 }
     func registerPasskey(path: String, key: Data, requestJSON: String, userVerified: Bool) throws -> Data { Data() }
     func queueSignal(vaultPath: String, signalJSON: String) throws {}
     func applySignals(vaultPath: String, key: Data) throws -> Data { Data(#"{"trashed":0}"#.utf8) }

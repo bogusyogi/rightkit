@@ -24,6 +24,21 @@ impl VaultCore {
             .map_err(thrown)
     }
 
+    /// A password reset's new recovery code that the person has not confirmed seeing.
+    #[wasm_bindgen(js_name = unshownRecoveryCode)]
+    pub fn unshown_recovery_code(&self) -> Result<Option<String>, JsError> {
+        self.inner
+            .unshown_recovery_code()
+            .map(|code| code.map(|code| code.as_str().to_string()))
+            .map_err(thrown)
+    }
+
+    /// The person has seen it. Returns the delta to persist.
+    #[wasm_bindgen(js_name = recoveryCodeShown)]
+    pub fn recovery_code_shown(&mut self) -> Result<String, JsError> {
+        self.inner.recovery_code_shown().map_err(thrown)
+    }
+
     /// Store the wrap for the passkey's PRF output. Returns the delta to persist.
     #[wasm_bindgen(js_name = recoveryPasskeyFinish)]
     pub fn recovery_passkey_finish(

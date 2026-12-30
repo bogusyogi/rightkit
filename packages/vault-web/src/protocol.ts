@@ -63,7 +63,10 @@ export interface CommandMap {
   /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
   recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
   /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
-  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true } };
+  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true; passwordChanged: boolean; syncOwed: boolean } };
+  /** The new recovery code of a password reset, until `recovery_code_saved`: it survives a reload. */
+  recovery_code_pending: { params: Record<string, never>; result: { code: string | null } };
+  recovery_code_saved: { params: Record<string, never>; result: { saved: true } };
   /** Generate a Base32 TOTP seed and otpauth URI in Rust for account authenticator enrolment. */
   totp_enroll_prepare: { params: { email: string; issuer: string }; result: { seed: string; uri: string } };
   /** Verify a 6-digit TOTP code against a Base32 seed in Rust. */

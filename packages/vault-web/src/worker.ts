@@ -208,7 +208,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
 
   /**
    * One sync step: one at a time, and a rollback stops the rest until the vault is locked and unlocked. The step's result
-   * and its sync state are written in one storage write, whole even when a lock lands during it.
+   * and its sync state are written in one storage write, whole even when a lock lands during it. While the core answers
+   * `more`, that write lands first and the step runs again.
    */
   async function syncStep<R extends SyncReport>(
     adapter: VaultCoreAdapter,
@@ -223,12 +224,17 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       let taken = false;
       let report: R;
       try {
-        report = await (await theStore()).syncStep(() => {
-          if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
-          const result = run(opened, makeSyncFetch(opened.origin), nowMs());
-          taken = true;
-          return result;
-        });
+        const db = await theStore();
+        do {
+          report = await db.syncStep(() => {
+            if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+            const result = run(opened, makeSyncFetch(opened.origin), nowMs());
+            taken = true;
+            return result;
+          });
+          // Written: a later step that fails leaves storage no further behind than any failed step does.
+          taken = false;
+        } while (report.more === true);
       } catch (error) {
         const stale = error instanceof StoreError && error.code === "stale";
         if (core === adapter) {
@@ -480,11 +486,20 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       bounded(newPassword, LIMITS.passwordChars, "The new password");
       const hasSync = (await (await theStore()).readSync()).syncOrigin !== undefined;
       if (hasSync) {
-        await syncStep(adapter, (opened, fetch, now) => opened.changePassword(currentPassword, newPassword, fetch, now));
-      } else {
-        await persist(adapter.changePasswordLocal(currentPassword, newPassword));
+        const report = await syncStep(adapter, (opened, fetch, now) => opened.changePassword(currentPassword, newPassword, fetch, now));
+        return { changed: true, passwordChanged: report.passwordChanged === true, syncOwed: report.syncOwed === true };
       }
-      return { changed: true };
+      await persist(adapter.changePasswordLocal(currentPassword, newPassword));
+      return { changed: true, passwordChanged: true, syncOwed: false };
+    },
+
+    async recovery_code_pending() {
+      return { code: requireCore().unshownRecoveryCode() ?? null };
+    },
+
+    async recovery_code_saved() {
+      await persist(requireCore().recoveryCodeShown());
+      return { saved: true };
     },
 
     async totp_enroll_prepare({ email, issuer }) {

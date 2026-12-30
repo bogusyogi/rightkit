@@ -86,21 +86,24 @@ fn enrolled_json(enrolled: &signin::Enrolled) -> Value {
 
 /// Pairing with another device's invitation, behind `nativeAccountSignIn` when the request names an `op`.
 #[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op")]
 enum PairingRequest {
     /// Signs in at level 1 (the account password is the argument) and sends this device's request.
-    JoinBegin {
+    #[serde(rename = "join_begin")]
+    Begin {
         email: String,
         #[serde(default)]
         totp: Option<String>,
         invitation: String,
     },
     /// As far as the pairing goes now. `code` is what the person read off the other device.
-    JoinStep {
+    #[serde(rename = "join_step")]
+    Step {
         #[serde(default)]
         code: Option<String>,
     },
-    JoinClose,
+    #[serde(rename = "join_close")]
+    Close,
 }
 
 fn drawn(screen: JoinScreen) -> Value {
@@ -134,7 +137,7 @@ fn pair(
 ) -> Result<Value, Failure> {
     let mut joining = JOINING.lock().unwrap_or_else(PoisonError::into_inner);
     match request {
-        PairingRequest::JoinBegin {
+        PairingRequest::Begin {
             email,
             totp,
             invitation,
@@ -155,7 +158,7 @@ fn pair(
             )?);
             Ok(json!({ "screen": "waiting_offer" }))
         }
-        PairingRequest::JoinStep { code } => {
+        PairingRequest::Step { code } => {
             let join = joining
                 .as_mut()
                 .ok_or_else(|| Failure::new("not_found", "no pairing is open"))?;
@@ -188,7 +191,7 @@ fn pair(
                 }
             })
         }
-        PairingRequest::JoinClose => {
+        PairingRequest::Close => {
             *joining = None;
             Ok(json!({ "screen": "closed" }))
         }

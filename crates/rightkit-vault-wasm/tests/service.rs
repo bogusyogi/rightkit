@@ -478,6 +478,44 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     let listed = joined.core.browse("{}")?;
     assert!(listed.contains("Made up entry"), "{listed} {report}");
 
+    // A recovery whose tab closes after the Worker took the new key strands nothing: the recovery code still opens the
+    // vault, and the run below resets the password again.
+    {
+        let cf = rightkit_vault_wasm::Recovery::cf_consent("made-up-client", REDIRECT)?;
+        let cf_state = cf
+            .url
+            .split("state=")
+            .nth(1)
+            .and_then(|s| s.split('&').next())
+            .ok_or("no cf state")?;
+        let cf_req = rightkit_vault_wasm::Recovery::cf_returned(
+            &format!("?code=good-code&state={cf_state}"),
+            &cf.tab_key,
+            &cf.sealed,
+            REDIRECT,
+        )?;
+        let (status, body) = send(&cf_req.url, &cf_req.body);
+        let mut closed = rightkit_vault_wasm::Recovery::default();
+        closed.cf_answer(status, &body)?;
+        let mut step = closed.begin_open(
+            rightkit_vault_wasm::RecoveryUnlock::Code(initial_recovery_code.clone()),
+            text("a passphrase typed into a tab that closed 7"),
+        )?;
+        while let rightkit_vault_wasm::RecoveryStep::Request(req) = step {
+            // Asked for only after the rotate was accepted.
+            if req.url.ends_with("/v2/auth/challenge") {
+                break;
+            }
+            let (st, reply_body) = if req.body.is_empty() {
+                get(&req)
+            } else {
+                vault(&req)
+            };
+            assert_eq!(st, 200, "{reply_body}");
+            step = closed.step_open(st, &reply_body)?;
+        }
+    }
+
     // End-to-end R9 Contracts 1.2 + 1.4 recovery WITHOUT rebind first (A1 + A7 + A3):
     // Cloudflare proof alone returns account_id, sync_worker_url, recovery_session, recovery_ticket,
     // and access_ticket (never level1_session), and alone opens zero sealed vault data.
@@ -542,8 +580,50 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
         assert_eq!(st, 200, "{reply_body}");
         step = rec.step_open(st, &reply_body)?;
     }
-    let (_recovered, _addr, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
+    let (mut recovered, _addr, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
     assert!(fresh_code.starts_with("RPR1-"));
+    // The code is in what storage was given, sealed, until the person says it was seen: a reload still shows it.
+    assert!(!recovered.persisted.contains(fresh_code.as_str()));
+    let mut reloaded = rightkit_vault_wasm::Core::open(&recovered.persisted, text(new_master))?;
+    assert_eq!(
+        reloaded.unshown_recovery_code()?.as_deref(),
+        Some(&*fresh_code)
+    );
+    reloaded.recovery_code_shown()?;
+    assert!(reloaded.unshown_recovery_code()?.is_none());
+    // The recovered browser publishes the new password's header over the one the server held.
+    let recovered_meta = serde_json::from_str::<Value>(&recovered.persisted)?
+        .get("meta")
+        .ok_or("no meta")?
+        .to_string();
+    let recovered_address = recovered
+        .core
+        .seal_sync_address(&PinnedOrigin::parse(WORKER_URL)?)?;
+    let mut recovered_sync = WebSync::open(
+        &recovered.core,
+        &recovered_meta,
+        &recovered.device_keys,
+        &recovered.pin,
+        None,
+        &recovered_address,
+    )?;
+    let at = u64::try_from(NOW)? as f64 + 4000.0;
+    let published = std::cell::RefCell::new(None);
+    let watched = |call: Call<'_>| {
+        if call.post && call.path == "/v2/auth/header" {
+            published.replace(
+                call.json
+                    .as_deref()
+                    .and_then(|j| serde_json::from_slice::<Value>(j).ok()),
+            );
+        }
+        fetch(call)
+    };
+    recovered_sync.first_sync(&mut recovered.core, &watched, at)?;
+    let body = published.take().ok_or("no header was published")?;
+    let header = rightkit_vault_sync::header::Header::from_value(&body["header"])
+        .ok_or("not a header")?;
+    rightkit_password_vault::Vault::open_from_bytes(&header.to_file())?.unlock(new_master)?;
 
     // A7: /login/bind uses recovery_session (never recovery_ticket) and still works after Worker recovery
     // because the two tickets are separate single-use domains.

@@ -197,8 +197,8 @@ export function createSyncDevices({ sync, guard, words, pollMs = SYNC_POLL_MS, h
     subscribe: store.subscribe,
     ...visiblePoll(load, pollMs, host),
     load,
-    /** Removes a device. Ask the person first, for the master password too if they will type it. */
-    revoke: async (device: Pick<SyncDevice, "id">, password?: string) => {
+    /** Removes a device. Ask the person first, and for the master password. A refusal's words are the engine's. */
+    revoke: async (device: Pick<SyncDevice, "id">, password: string) => {
       store.set({ notice: "", rotated: undefined });
       await guard(async () => {
         const done = await sync.revoke(device.id, password);

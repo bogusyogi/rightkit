@@ -541,6 +541,10 @@ impl Core {
             .recovery_wrap(RecoveryMethod::Code, secret.as_bytes())
             .map_err(from_vault)?;
         self.recovery_wrap = Some(self.stamped(&wrap)?);
+        // A newer code replaces one still waiting to be seen.
+        self.vault
+            .set_local_record("unshown-recovery-code", None)
+            .map_err(from_vault)?;
         Ok(code)
     }
 

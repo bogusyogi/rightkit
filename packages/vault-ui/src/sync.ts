@@ -204,9 +204,12 @@ export function createSyncClient(call: EngineCall<SyncCommand>) {
       /** The password opens the vault; the engine then writes the vault and signs this device in. */
       finish: (session: string, password: string) => call<JoinFinish>("vault.sync.join_finish", { session, password }),
     },
-    /** With the master password the engine checks it first; a device unlock alone leaves no password keys behind. */
-    revoke: (device: string, password?: string) =>
-      call<{ revoked: string; rotated_collections: number }>("vault.sync.revoke", password ? { device, password } : { device }),
+    /**
+     * The master password is always sent: without its keys the removed device would keep its access, and the engine
+     * answers `password_required` with the words to show.
+     */
+    revoke: (device: string, password: string) =>
+      call<{ revoked: string; rotated_collections: number }>("vault.sync.revoke", { device, password }),
     conflicts: async () => (await call<{ conflicts: VaultConflict[] }>("vault.conflicts")).conflicts,
     /** Keep `revision`'s content; the merge names every head as a parent. Never chosen for the person. */
     resolve: (id: string, revision: string) => call<{ resolved: boolean; item: unknown | null }>("vault.resolve", { id, revision }),

@@ -2200,7 +2200,8 @@ impl Actor {
             return Err(change_unsettled("remove the device once sync has finished it"));
         }
         // Rotating the root key needs the password's keys, which a device unlock does not leave behind.
-        if let Some(password) = params.get("password").and_then(Value::as_str) {
+        let typed = params.get("password").and_then(Value::as_str);
+        if let Some(password) = typed.filter(|p| !p.is_empty()) {
             with_vault(&self.handle, |v| Ok(v.confirm_password(password)?))
                 .map_err(Fail::into_job)?;
         }

@@ -17,6 +17,13 @@ const SLOT: &str = "00112233445566778899aabbccddeeff";
 const SECRET: &str = "ffeeddccbbaa99887766554433221100";
 const PASSWORD: &str = "made up words for a test vault";
 
+fn field<'a>(value: &'a Value, name: &str) -> R<&'a str> {
+    value
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("no {name}").into())
+}
+
 struct Approver {
     client: SyncClient,
     session: Option<ApproverSession>,

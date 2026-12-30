@@ -20,6 +20,10 @@ const ROOT_CHECK: &str = "rootCheck";
 /// Which of two wraps of one method is the newer one: a number that only rises.
 const MADE_AT: &str = "madeAt";
 
+/// The vault's local record of a recovery code made by a password reset and not yet seen by the person. Local records
+/// are sealed under the root key, stay in this browser and are never published.
+pub(crate) const UNSHOWN_CODE: &str = "unshown-recovery-code";
+
 const PASSKEY_RP_NAME: &str = "Ward";
 const PASSKEY_USER_NAME: &str = "Ward recovery";
 
@@ -190,6 +194,31 @@ impl Core {
             .ok_or_else(CoreError::internal)?
             .insert(MADE_AT.to_string(), Value::from(now.max(after)));
         self.passkey_wrap = Some(to_json(&value)?);
+        to_json(&DeltaWire::replacing(self.meta()?))
+    }
+
+    /// Keeps a reset's new recovery code, sealed in the vault, until the person has seen it.
+    pub(crate) fn keep_unshown_recovery_code(&mut self, code: &str) -> Result<()> {
+        self.vault_mut()
+            .set_local_record(UNSHOWN_CODE, Some(code.as_bytes()))
+            .map_err(from_vault)
+    }
+
+    /// The new recovery code of a reset the person has not confirmed seeing: a reload does not lose it.
+    pub fn unshown_recovery_code(&self) -> Result<Option<Zeroizing<String>>> {
+        self.check_open()?;
+        let record = self.vault.local_record(UNSHOWN_CODE).map_err(from_vault)?;
+        Ok(record
+            .and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
+            .map(Zeroizing::new))
+    }
+
+    /// The person has seen it. Returns the `PersistDelta` JSON to write.
+    pub fn recovery_code_shown(&mut self) -> Result<String> {
+        self.check_open()?;
+        self.vault_mut()
+            .set_local_record(UNSHOWN_CODE, None)
+            .map_err(from_vault)?;
         to_json(&DeltaWire::replacing(self.meta()?))
     }
 

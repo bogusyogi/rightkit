@@ -18,10 +18,15 @@ public struct VaultPhoneScreen: Decodable, Equatable, Sendable {
     let rootKey: String?
     let signSeed: String?
     let encSeed: String?
+    /// On `refused`: what the still open pairing goes on drawing.
+    let openScreen: String?
+    let pairingCode: String?
 
     enum CodingKeys: String, CodingKey {
         case screen, approver, message
         case code
+        case openScreen = "open_screen"
+        case pairingCode = "pairing_code"
         case newRecoveryCode = "new_recovery_code"
         case accountID = "account_id"
         case workerOrigin = "worker_origin"
@@ -29,6 +34,12 @@ public struct VaultPhoneScreen: Decodable, Equatable, Sendable {
         case signSeed = "sign_seed_b64"
         case encSeed = "enc_seed_b64"
     }
+}
+
+/// What an open pairing draws: `waiting_offer`, `confirm_code` (with `code`) or `waiting_bundle`.
+public struct VaultPairingStep: Equatable, Sendable {
+    public let screen: String
+    public let code: String?
 }
 
 /// What level 1 asks for.
@@ -76,6 +87,8 @@ public final class VaultPhoneAccount {
     public private(set) var screen: VaultPhoneScreen?
     public private(set) var busy = false
     public private(set) var error: String?
+    /// The pairing in progress, as Rust last named it; nil once it is over.
+    public private(set) var pairing: VaultPairingStep?
 
     @ObservationIgnored private let library: any PhoneVaultLibrary
     @ObservationIgnored private let phone: VaultPhoneSync
@@ -176,6 +189,7 @@ public final class VaultPhoneAccount {
             let begun = try await Task.detached { try library.joinBegin(requestJSON: request) }.value
             join = begun.handle
             try await show(begun.reply)
+            drawPairing()
         } catch {
             self.error = "Could not start pairing."
         }
@@ -191,6 +205,7 @@ public final class VaultPhoneAccount {
             let handle = UncheckedHandle(join)
             let reply = try await Task.detached { try library.joinStep(handle.value, code: code) }.value
             try await show(reply)
+            drawPairing()
         } catch {
             self.error = "Pairing was refused."
         }
@@ -199,8 +214,25 @@ public final class VaultPhoneAccount {
     public func cancel() {
         if let join { library.joinClose(join) }
         join = nil
+        pairing = nil
         screen = nil
         error = nil
+    }
+
+    private func drawPairing() {
+        guard let next = screen else { return }
+        switch next.screen {
+        case "refused":
+            pairing = next.openScreen.map { VaultPairingStep(screen: $0, code: next.pairingCode) }
+        case "done":
+            pairing = nil
+        default:
+            pairing = VaultPairingStep(screen: next.screen, code: next.code)
+        }
+        if pairing == nil, let join {
+            library.joinClose(join)
+            self.join = nil
+        }
     }
 
     private func run(_ request: () throws -> [String: Any]) async {

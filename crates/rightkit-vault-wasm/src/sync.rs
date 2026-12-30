@@ -12,6 +12,7 @@ use rightkit_vault_sync::header::{sha256, Header};
 use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::mirror::Mirror;
 use rightkit_vault_sync::wire::{Answer, Carrier, WireServer};
+use rightkit_vault_sync::worker_auth::Challenge;
 use rightkit_vault_sync::{
     header_body, sign_in, sign_in_device_keys, Config as SyncConfig, DeviceId, DeviceKeys,
     RefusalCode, SignInState, SyncClient, SyncServer, TransportError,
@@ -22,6 +23,7 @@ use zeroize::Zeroizing;
 use crate::crypt::{hex_encode, open_device_keys, seeds_of};
 use crate::error::{Code, CoreError, Result};
 use crate::origin::PinnedOrigin;
+use crate::recovery::PendingPasswordRotate;
 use crate::roster::PinWire;
 use crate::session::Core;
 use crate::wire::{EnvelopeWire, MetaWire, PersistedWire};
@@ -122,6 +124,43 @@ fn published_mark(header: &Header, core: &Core) -> [u8; 32] {
     sha256(format!("{}{wraps}", header.stable_value()).as_bytes())
 }
 
+fn silent() -> CoreError {
+    CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+}
+
+fn unconfirmed() -> CoreError {
+    CoreError::new(
+        Code::Sync,
+        "The password change is not confirmed yet. Both passwords open this vault until it is.",
+    )
+}
+
+/// Which password the Worker holds, from a challenge, applied to the vault. `None`: the answer could not be used.
+/// `Some(None)`: the change is still undecided.
+fn settle(core: &mut Core, status: u16, body: &str) -> Option<Option<bool>> {
+    if status != 200 {
+        return None;
+    }
+    let challenge = Challenge::parse(body.as_bytes()).ok()?;
+    core.vault_mut()
+        .settle_password_change(&hex_encode(&challenge.salt), challenge.expires_at)
+        .ok()
+}
+
+/// A password change between two calls of [`WebSync::change_password`].
+enum Change {
+    /// It is in the returned vault; the Worker has not been told.
+    Rotate {
+        rotate: PendingPasswordRotate,
+        body: Zeroizing<String>,
+        next: Zeroizing<String>,
+    },
+    /// An earlier one turned out to have happened.
+    Settled,
+    /// It was refused and the returned vault no longer holds it.
+    Failed(CoreError),
+}
+
 // ---- sync ---------------------------------------------------------------------------------------------------------
 
 /// This browser's sync. Holds the device's keys while the vault is open; drop it with the `Core`.
@@ -136,6 +175,7 @@ pub struct WebSync {
     device_id: String,
     /// The header last checked against the server's, so it is asked again only when this one changes.
     header_checked: Option<[u8; 32]>,
+    change: Option<Change>,
 }
 
 impl WebSync {
@@ -187,6 +227,7 @@ impl WebSync {
             sealed,
             device_id: meta.device_id,
             header_checked: None,
+            change: None,
         })
     }
 
@@ -216,6 +257,13 @@ impl WebSync {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
         let server = self.carrier(fetch, now);
+        // A change whose outcome was never learned (a lost answer, a closed tab) is settled before anything here uses
+        // the root key or publishes the header.
+        if core.vault_mut().password_change_pending() {
+            if let Some((status, body)) = self.challenge(fetch) {
+                let _still_pending = settle(core, status, &body);
+            }
+        }
         self.mirror.pass(core.vault_mut(), &server, true, now);
         self.check_pin()?;
         self.upkeep(core, &server, now)?;
@@ -311,10 +359,11 @@ impl WebSync {
         Ok((report, ok))
     }
 
-    /// Change the master password of a synced vault (C2): the change is recorded in the vault, the old password is
-    /// proven to the Worker (`/v2/auth/challenge` + signed `/v2/auth/rotate`), the vault commits and a sync pass
-    /// publishes the new header. An unknown outcome is settled by the salt the Worker holds. Once committed the
-    /// report is returned even when the pass fails, with `password_changed` and `sync_owed`.
+    /// Change the master password of a synced vault (C2), one step per call. The caller stores the returned `state` and
+    /// `persisted`, and while `more` is true calls again with the same passwords: so the change is in storage before the
+    /// Worker is told, and again once it is settled. The report of the last step has `password_changed` and `sync_owed`;
+    /// it is returned even when the sync pass after the change fails. An unknown outcome is settled by the salt the
+    /// Worker holds, now or by a later [`WebSync::pass`].
     pub fn change_password(
         &mut self,
         core: &mut Core,
@@ -327,78 +376,93 @@ impl WebSync {
         core.check_open()?;
         // Ensure a valid enrolled device session bearer for POST /v2/auth/challenge.
         let _server = self.carrier(fetch, now);
-        let token = self
-            .token
-            .borrow()
-            .as_ref()
-            .map(|(t, _)| t.clone())
-            .ok_or_else(|| {
-                CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
-            })?;
-        let silent =
-            || CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.");
-        let unconfirmed = || {
-            CoreError::new(
-                Code::Sync,
-                "The password change is not confirmed yet. Both passwords open this vault until it is.",
-            )
-        };
-        let ask = || {
-            let reply = fetch(Call {
-                post: true,
-                path: "/v2/auth/challenge",
-                bearer: Some(token.as_str()),
-                json: Some(b"{}".to_vec()),
-            })?;
-            Some((reply.status, String::from_utf8(reply.body).ok()?))
-        };
-        // Which password the Worker holds, applied to the vault. `None`: it could not be asked.
-        let settle = |core: &mut Core, status: u16, body: &str| {
-            if status != 200 {
-                return None;
+        match self.change.take() {
+            Some(Change::Failed(error)) => return Err(error),
+            Some(Change::Rotate {
+                rotate,
+                body,
+                next: stored,
+            }) if *stored == *next => {
+                return self.rotate_step(core, rotate, &body, fetch, now_ms)
             }
-            let challenge =
-                rightkit_vault_sync::worker_auth::Challenge::parse(body.as_bytes()).ok()?;
-            core.vault_mut()
-                .settle_password_change(&hex_encode(&challenge.salt), challenge.expires_at)
-                .ok()
-        };
-        let (status, body) = ask().ok_or_else(silent)?;
-        let mut done = false;
+            // The same change asked again after its answer was lost has just been finished.
+            Some(Change::Settled) if core.vault_mut().confirm_password(&next).is_ok() => {
+                return self.changed(core, fetch, now_ms)
+            }
+            _ => {}
+        }
+        let (status, body) = self.challenge(fetch).ok_or_else(silent)?;
         if core.vault_mut().password_change_pending() {
             match settle(core, status, &body).ok_or_else(silent)? {
                 None => return Err(unconfirmed()),
-                // The same change asked again after its answer was lost has just been finished.
                 Some(changed) => {
-                    done = changed && core.vault_mut().confirm_password(&next).is_ok();
+                    self.change = changed.then_some(Change::Settled);
+                    return self.step(core);
                 }
             }
         }
-        if !done {
-            let pinned = PinnedOrigin::parse(&self.origin)?;
-            let (pending, rotate_req) = crate::recovery::PendingPasswordRotate::prepare(
-                core, &current, &next, &pinned, status, &body,
-            )?;
-            let rotated = fetch(Call {
-                post: true,
-                path: "/v2/auth/rotate",
-                bearer: None,
-                json: Some(rotate_req.body.as_bytes().to_vec()),
-            })
-            .map(|reply| reply.status);
-            match rotated {
-                Some(status @ (200..=299 | 400 | 401 | 403 | 404 | 409 | 410 | 422)) => {
-                    pending.commit(core, status)?;
+        let pinned = PinnedOrigin::parse(&self.origin)?;
+        let (rotate, request) =
+            PendingPasswordRotate::prepare(core, &current, &next, &pinned, status, &body)?;
+        self.change = Some(Change::Rotate {
+            rotate,
+            body: request.body,
+            next,
+        });
+        self.step(core)
+    }
+
+    /// The second step: the change is stored, so the Worker is told.
+    fn rotate_step(
+        &mut self,
+        core: &mut Core,
+        rotate: PendingPasswordRotate,
+        body: &str,
+        fetch: Fetch<'_>,
+        now_ms: f64,
+    ) -> Result<String> {
+        let answer = fetch(Call {
+            post: true,
+            path: "/v2/auth/rotate",
+            bearer: None,
+            json: Some(body.as_bytes().to_vec()),
+        })
+        .map(|reply| reply.status);
+        match answer {
+            Some(status @ (200..=299 | 400 | 401 | 403 | 404 | 409 | 410 | 422)) => {
+                // A refusal is stored before it is told, so storage does not keep a change that is over.
+                if let Err(error) = rotate.commit(core, status) {
+                    self.change = Some(Change::Failed(error));
+                    return self.step(core);
                 }
-                _ => match ask().and_then(|(status, body)| settle(core, status, &body)) {
-                    Some(Some(true)) => {}
-                    Some(Some(false)) => return Err(silent()),
-                    _ => return Err(unconfirmed()),
-                },
             }
+            _ => match self
+                .challenge(fetch)
+                .and_then(|(status, body)| settle(core, status, &body))
+            {
+                Some(Some(true)) => {}
+                Some(Some(false)) => {
+                    self.change = Some(Change::Failed(silent()));
+                    return self.step(core);
+                }
+                _ => return Err(unconfirmed()),
+            },
         }
+        self.changed(core, fetch, now_ms)
+    }
+
+    /// The report of a step that is to be stored before the next one runs.
+    fn step(&self, core: &mut Core) -> Result<String> {
+        let mut report: Value =
+            serde_json::from_str(&self.report(core)?).map_err(|_| CoreError::internal())?;
+        report["roster"] = Value::Null;
+        report["more"] = json!(true);
+        json_text(&report)
+    }
+
+    /// The password is the new one: publish it. A failing pass must not discard the vault that says so.
+    fn changed(&mut self, core: &mut Core, fetch: Fetch<'_>, now_ms: f64) -> Result<String> {
         self.header_checked = None;
-        // The password has changed: a failing pass must not discard the vault that says so.
         let (report, passed) = match self.pass(core, fetch, now_ms) {
             Ok(report) => (report, true),
             Err(_) => (self.report(core)?, false),
@@ -411,6 +475,18 @@ impl WebSync {
         report["password_changed"] = json!(true);
         report["sync_owed"] = json!(!(passed && self.ok()));
         json_text(&report)
+    }
+
+    /// `POST /v2/auth/challenge` with this browser's session. `None`: no answer.
+    fn challenge(&self, fetch: Fetch<'_>) -> Option<(u16, String)> {
+        let token = self.token.borrow().as_ref().map(|(t, _)| t.clone())?;
+        let reply = fetch(Call {
+            post: true,
+            path: "/v2/auth/challenge",
+            bearer: Some(token.as_str()),
+            json: Some(b"{}".to_vec()),
+        })?;
+        Some((reply.status, String::from_utf8(reply.body).ok()?))
     }
 
     fn ok(&self) -> bool {
