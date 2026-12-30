@@ -12579,6 +12579,17 @@ name = "rightkit-child-process"
 version = "0.5.24"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-child-process-core",
+ "tempfile",
+ "tokio",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-child-process-core"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
  "tempfile",
  "tokio",
  "windows 0.62.2",

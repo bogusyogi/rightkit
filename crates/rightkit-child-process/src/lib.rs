@@ -19,19 +19,38 @@ mod stall;
 pub use rightkit_child_process_core::tokio_support;
 mod usage;
 mod usage_pid;
-#[cfg(windows)]
-pub use rightkit_child_process_core::windows_job;
 pub use bundled_app::{probe_codesign, resolve_app_in_bundle, resolve_bundled_app};
 pub use bundled_helper::{
     is_team_id, login_item_in_bundle, login_item_in_bundle_with, resolve_bundled,
     resolve_bundled_login_item, resolve_bundled_login_item_with, resolve_in_bundle,
     team_requirement, verify_team_signature, BundledHelperError, LoginItemOptions,
 };
-pub use rightkit_child_process_core::{read_bounded, CapturedOutput, OutputCapture};
+pub use git_read::{export_tree, git_program, run_git_read, run_git_read_with_stdin};
+pub use health::{HealthOutcome, HealthPolicy, HealthProbe, HealthTracker};
+pub use journal::{recover as recover_journal, JournalRecovery, WorkerJournal};
+pub use launch::{launch_app, launch_bundle, open_url};
+pub use power::{PowerAssertion, PowerKind};
+pub use quiet::run_or_stderr;
+pub use read_ledger::ReadLedger;
+pub use restart::{
+    ConsecutiveFailures, Generation, RestartMode, RestartOutcome, RestartPermit, RestartPolicy,
+    RestartTracker,
+};
+#[cfg(windows)]
+pub use rightkit_child_process_core::windows_job;
 pub use rightkit_child_process_core::ChildUsage;
+#[cfg(windows)]
+pub use rightkit_child_process_core::JobKeeper;
+#[cfg(any(unix, windows))]
+pub use rightkit_child_process_core::NativeOutputCapture;
+pub use rightkit_child_process_core::ProcessHandle;
+pub use rightkit_child_process_core::StderrTail;
 #[cfg(unix)]
-pub use rightkit_child_process_core::{jobserver_descriptors, SanitizeDescriptors};
-pub use rightkit_child_process_core::{limit_for, output_detached_within, status_detached_within, ArgLimit};
+pub use rightkit_child_process_core::UnixChild;
+pub use rightkit_child_process_core::{
+    command_std, NoWindow, CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW,
+};
+pub use rightkit_child_process_core::{command_terminal, status_inherited_terminal};
 pub use rightkit_child_process_core::{
     find_processes, process_group_exists, suspend_current_process, sweep, sweep_descendants,
     sweep_matching, wait_process_group_empty, AdoptedIdentity, AdoptedSignal, CloseRequest,
@@ -39,15 +58,28 @@ pub use rightkit_child_process_core::{
     StartToken, SweepReport,
 };
 #[cfg(unix)]
-pub use rightkit_child_process_core::{resume_session, signal_session, suspend_session};
-pub use git_read::{export_tree, git_program, run_git_read, run_git_read_with_stdin};
-pub use health::{HealthOutcome, HealthPolicy, HealthProbe, HealthTracker};
-pub use journal::{recover as recover_journal, JournalRecovery, WorkerJournal};
-pub use launch::{launch_app, launch_bundle, open_url};
+pub use rightkit_child_process_core::{jobserver_descriptors, SanitizeDescriptors};
+pub use rightkit_child_process_core::{
+    limit_for, output_detached_within, status_detached_within, ArgLimit,
+};
+pub use rightkit_child_process_core::{owned_count, terminate_all_owned, TerminateAllReport};
 pub use rightkit_child_process_core::{pid_liveness, PidLiveness};
-#[cfg(any(unix, windows))]
-pub use rightkit_child_process_core::NativeOutputCapture;
-pub use rightkit_child_process_core::{command_std, NoWindow, CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
+pub use rightkit_child_process_core::{process_table, ProcessEntry};
+pub use rightkit_child_process_core::{read_bounded, CapturedOutput, OutputCapture};
+#[cfg(unix)]
+pub use rightkit_child_process_core::{resume_session, signal_session, suspend_session};
+pub use rightkit_child_process_core::{
+    run, run_command, run_command_capture, run_command_capture_secret_stdin, run_streaming,
+    run_with_stdin, status_with_timeout, CaptureOptions, LeaderTermination, RunOptions, RunOutput,
+    RunnerFailure, RunnerPhase, StreamOptions, StreamOutput,
+};
+pub use rightkit_child_process_core::{
+    tie_group_to_parent, tie_group_to_parent_after, tie_session_to_parent,
+};
+#[cfg(windows)]
+pub use rightkit_child_process_core::{
+    with_windows_spawn_lock, WindowsChild, WindowsSpawnConfig, WindowsStdio,
+};
 pub use rightkit_child_process_core::{
     AdoptedProcess, BreakawayDenied, JobAssignmentFailure, JobAssignmentMode, OwnedChild,
     OwnedCommand, ProcessPriority, RawHandleOrFd, ReapOutcome, TerminationOptions, TreeTermination,
@@ -55,32 +87,14 @@ pub use rightkit_child_process_core::{
 };
 #[cfg(feature = "tokio")]
 pub use rightkit_child_process_core::{AsyncStderr, AsyncStdin, AsyncStdout, OwnedTokioChild};
-pub use rightkit_child_process_core::{tie_group_to_parent, tie_group_to_parent_after, tie_session_to_parent};
-pub use power::{PowerAssertion, PowerKind};
-pub use rightkit_child_process_core::ProcessHandle;
-pub use rightkit_child_process_core::{process_table, ProcessEntry};
-pub use quiet::run_or_stderr;
-pub use read_ledger::ReadLedger;
-pub use rightkit_child_process_core::{owned_count, terminate_all_owned, TerminateAllReport};
-pub use restart::{
-    ConsecutiveFailures, Generation, RestartMode, RestartOutcome, RestartPermit, RestartPolicy,
-    RestartTracker,
-};
-pub use rightkit_child_process_core::{
-    run, run_command, run_command_capture, run_command_capture_secret_stdin, run_streaming,
-    run_with_stdin, status_with_timeout, CaptureOptions, LeaderTermination, RunOptions, RunOutput,
-    RunnerFailure, RunnerPhase, StreamOptions, StreamOutput,
-};
 #[cfg(windows)]
-pub use rightkit_child_process_core::{with_windows_spawn_lock, WindowsChild, WindowsSpawnConfig, WindowsStdio};
+pub use rightkit_child_process_core::{
+    ExitReason, WindowsJob, WindowsJobBuilder, DEFAULT_ACTIVE_PROCESS_LIMIT,
+};
 pub use stall::{
     Ack, Cooldown, HeartbeatConfig, HeartbeatEvent, HeartbeatWatch, StallConfig, StallEvent,
     StallWatchdog,
 };
-pub use rightkit_child_process_core::StderrTail;
-pub use rightkit_child_process_core::{command_terminal, status_inherited_terminal};
-#[cfg(unix)]
-pub use rightkit_child_process_core::UnixChild;
 pub use usage::{
     observe_idle, observe_idle_with_threads, process_usage, process_usage_with_threads,
     thread_deltas, tree_usage, BudgetLabels, IdleObservation, IdleThreadObservation,
@@ -90,7 +104,3 @@ pub use usage::{
 pub use usage_pid::{
     process_usage_of, process_usage_of_identity, run_soak, PidUsage, SoakEnd, SoakSampler,
 };
-#[cfg(windows)]
-pub use rightkit_child_process_core::{ExitReason, WindowsJob, WindowsJobBuilder, DEFAULT_ACTIVE_PROCESS_LIMIT};
-#[cfg(windows)]
-pub use rightkit_child_process_core::JobKeeper;
