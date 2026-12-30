@@ -52,11 +52,11 @@ Capabilities: 385 (56 with fingerprints, 329 declaration-only). Internal owners 
 | agent-task-journal | `rightkit-agent-task-journal` | none | declaration-only | 0 | rightkit-agent-task-journal: published 0.2.0 (crates.io) |
 | agent-tasks | `rightkit-agent-engine-tasks` | none | declaration-only | 0 | rightkit-agent-engine-tasks: published 0.4.0 (crates.io) |
 | agent-telemetry | `rightkit-agent-telemetry` | none | declaration-only | 0 | rightkit-agent-telemetry: published 0.1.2 (crates.io) |
-| agent-tool-spi | `rightkit-agent-tool-spi` | none | declaration-only | 0 | rightkit-agent-tool-spi: none recorded |
+| agent-tool-spi | `rightkit-agent-tool-spi` | none | declaration-only | 0 | rightkit-agent-tool-spi: published 0.1.0 (crates.io) |
 | agent-tools | `rightkit-agent-tools` | none | declaration-only | 0 | rightkit-agent-tools: published 0.5.3 (crates.io) |
-| agent-tools-fs-exec | `rightkit-agent-tools-fs-exec` | none | declaration-only | 0 | rightkit-agent-tools-fs-exec: none recorded |
+| agent-tools-fs-exec | `rightkit-agent-tools-fs-exec` | none | declaration-only | 0 | rightkit-agent-tools-fs-exec: published 0.1.0 (crates.io) |
 | agent-tools-runtime-ext | `rightkit-agent-tools-runtime-ext` | none | declaration-only | 0 | rightkit-agent-tools-runtime-ext: none recorded |
-| agent-tools-vcs | `rightkit-agent-tools-vcs` | none | declaration-only | 0 | rightkit-agent-tools-vcs: none recorded |
+| agent-tools-vcs | `rightkit-agent-tools-vcs` | none | declaration-only | 0 | rightkit-agent-tools-vcs: published 0.1.0 (crates.io) |
 | agent-tools-web-cloud | `rightkit-agent-tools-web-cloud` | none | declaration-only | 0 | rightkit-agent-tools-web-cloud: none recorded |
 | agent-transcript | `rightkit-agent-transcript` | none | declaration-only | 0 | rightkit-agent-transcript: published 0.2.0 (crates.io) |
 | agent-ui-approvals | `@rightkit/agent-ui-approvals` | none | declaration-only | 0 | @rightkit/agent-ui-approvals: published 0.3.1 (npm) |
@@ -149,7 +149,7 @@ Capabilities: 385 (56 with fingerprints, 329 declaration-only). Internal owners 
 | dictation-inference | `rightkit-dictation-inference` | none | declaration-only | 0 | rightkit-dictation-inference: published 0.3.7 (crates.io) |
 | dictation-models | `rightkit-dictation-models` | none | declaration-only | 0 | rightkit-dictation-models: published 0.4.0 (crates.io) |
 | dictation-pill | `rightkit-dictation-pill` | none | declaration-only | 0 | rightkit-dictation-pill: published 0.4.3 (crates.io) |
-| dictation-runtime | `rightkit-dictation-runtime` | none | declaration-only | 0 | rightkit-dictation-runtime: published 0.4.10 (crates.io) |
+| dictation-runtime | `rightkit-dictation-runtime` | none | declaration-only | 0 | rightkit-dictation-runtime: published 0.4.11 (crates.io) |
 | dictation-shell-runtime | `rightkit-dictation-tauri` | none | declaration-only | 0 | rightkit-dictation-tauri: published 0.7.0 (crates.io) |
 | dictation-telemetry | `rightkit-dictation-telemetry` | none | declaration-only | 0 | rightkit-dictation-telemetry: published 0.3.0 (crates.io) |
 | dictation-text-pipeline | `rightkit-dictation-text-pipeline` | none | declaration-only | 0 | rightkit-dictation-text-pipeline: published 0.3.2 (crates.io) |

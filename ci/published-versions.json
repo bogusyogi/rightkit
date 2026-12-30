@@ -42,7 +42,10 @@
       "rightkit-agent-task-contract": "0.1.6",
       "rightkit-agent-task-journal": "0.2.0",
       "rightkit-agent-telemetry": "0.1.2",
+      "rightkit-agent-tool-spi": "0.1.0",
       "rightkit-agent-tools": "0.5.3",
+      "rightkit-agent-tools-fs-exec": "0.1.0",
+      "rightkit-agent-tools-vcs": "0.1.0",
       "rightkit-agent-transcript": "0.2.0",
       "rightkit-agents": "0.4.1",
       "rightkit-ai-accounts": "0.1.9",
@@ -126,7 +129,7 @@
       "rightkit-dictation-inference": "0.3.7",
       "rightkit-dictation-models": "0.4.0",
       "rightkit-dictation-pill": "0.4.3",
-      "rightkit-dictation-runtime": "0.4.10",
+      "rightkit-dictation-runtime": "0.4.11",
       "rightkit-dictation-tauri": "0.7.0",
       "rightkit-dictation-telemetry": "0.3.0",
       "rightkit-dictation-text-pipeline": "0.3.2",
@@ -2192,5 +2195,5 @@
       "version": "0.15.0"
     }
   },
-  "refreshedAt": "2026-12-30T05:21:40.189Z"
+  "refreshedAt": "2026-12-30T05:48:04.460Z"
 }

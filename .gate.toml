@@ -215,6 +215,10 @@ features = "selfhost,rightkit-db/bundled"
 [workspace.rightkit-circle-list]
 features = "worker"
 
+# Feature `circle` is the identity and trust a computer makes from the signed device list.
+[workspace.rightkit-chat-mailbox]
+features = "circle"
+
 # The Worker itself exists only for Cloudflare's target; the native build is a stub.
 [workspace.rightkit-vault-sync-worker]
 extra_build = [
