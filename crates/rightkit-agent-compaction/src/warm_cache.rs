@@ -44,11 +44,7 @@ pub struct WarmCache {
 impl WarmCache {
     /// `None` when the history is not worth keeping. `used` is the start of the request that last
     /// read or wrote it.
-    pub fn new(
-        used: (Instant, SystemTime),
-        tokens: u64,
-        prices: &ModelPrices,
-    ) -> Option<Self> {
+    pub fn new(used: (Instant, SystemTime), tokens: u64, prices: &ModelPrices) -> Option<Self> {
         let pings_left = pings_worth(prices, tokens);
         (pings_left > 0).then_some(Self {
             used: used.0,

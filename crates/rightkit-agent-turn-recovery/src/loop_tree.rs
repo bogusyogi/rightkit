@@ -83,11 +83,7 @@ impl TreeLoopGuard {
     /// Record the results of one reply against the state they left. What fails alike within one reply
     /// counts once: the model has not seen an answer in between. Returns the shapes of the calls that were
     /// made before on a different tree, and the verdict.
-    pub fn judge(
-        &mut self,
-        results: &[FreshResult],
-        tree: u64,
-    ) -> (Vec<u64>, Option<LoopSignal>) {
+    pub fn judge(&mut self, results: &[FreshResult], tree: u64) -> (Vec<u64>, Option<LoopSignal>) {
         let mut progressed = Vec::new();
         let mut worst: Option<(usize, &str)> = None;
         let mut in_this_reply = HashSet::new();
