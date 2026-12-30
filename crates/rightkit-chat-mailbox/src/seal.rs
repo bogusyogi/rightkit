@@ -8,17 +8,26 @@ use hpke::kem::XWing;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use rightkit_circle_key::encode;
 
+use crate::protocol::Deployment;
+
 const INFO: &[u8] = b"rightkit-chat-mailbox/seal/1";
 
-fn aad(from: &str, to: &str, id: &str) -> Vec<u8> {
+fn aad(deployment: &Deployment, from: &str, to: &str, id: &str) -> Vec<u8> {
     encode(
         "rightkit-chat-mailbox/seal/1",
-        &[from.as_bytes(), to.as_bytes(), id.as_bytes()],
+        &[
+            deployment.host.as_bytes(),
+            deployment.account.as_bytes(),
+            from.as_bytes(),
+            to.as_bytes(),
+            id.as_bytes(),
+        ],
     )
 }
 
 /// The encapsulated key and the ciphertext.
 pub fn seal(
+    deployment: &Deployment,
     receiver: &[u8],
     from: &str,
     to: &str,
@@ -31,7 +40,7 @@ pub fn seal(
         &public,
         INFO,
         text,
-        &aad(from, to, id),
+        &aad(deployment, from, to, id),
     )
     .map_err(|_| "the message could not be sealed")?;
     Ok((encapsulated.to_bytes().to_vec(), sealed))
@@ -39,6 +48,7 @@ pub fn seal(
 
 /// Opens what [`seal`] made for the key pair of `seed`.
 pub fn open(
+    deployment: &Deployment,
     seed: &[u8; 32],
     from: &str,
     to: &str,
@@ -55,7 +65,7 @@ pub fn open(
         &encapsulated,
         INFO,
         sealed,
-        &aad(from, to, id),
+        &aad(deployment, from, to, id),
     )
     .map_err(|_| BAD)
 }

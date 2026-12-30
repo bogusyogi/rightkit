@@ -9,6 +9,7 @@ fn receipt(id: &str, state: State) -> FromMailbox {
         id: id.into(),
         state,
         reason: None,
+        proof: None,
     }
 }
 
@@ -34,13 +35,13 @@ fn a_message_is_held_until_the_receiver_confirms_it() {
     let (a, b, worker) = pair();
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    sender.send(&a.envelope(&b, &id, "hello"));
+    sender.send(&a.envelope(&worker, &b, &id, "hello"));
     assert_eq!(sender.read(), receipt(&id, State::Held));
     assert!(sender.is_quiet(), "no delivery yet");
 
     let mut receiver = worker.connect(&b);
     let envelope = receiver.delivered_envelope();
-    assert_eq!(b.open(&envelope), "hello");
+    assert_eq!(b.open_at(&worker, &envelope), "hello");
     assert!(sender.is_quiet(), "handed over is not delivered");
     receiver.confirm(&envelope);
     assert_eq!(sender.read(), receipt(&id, State::Delivered));
@@ -54,15 +55,15 @@ fn a_connected_receiver_gets_it_at_once_and_an_unconfirmed_one_again() {
     let mut receiver = worker.connect(&b);
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    sender.send(&a.envelope(&b, &id, "now"));
-    assert_eq!(b.open(&receiver.delivered_envelope()), "now");
+    sender.send(&a.envelope(&worker, &b, &id, "now"));
+    assert_eq!(b.open_at(&worker, &receiver.delivered_envelope()), "now");
     drop(receiver);
 
     // Not confirmed, so it comes again, through a mailbox that slept meanwhile.
     worker.sleep();
     let mut receiver = worker.connect(&b);
     let again = receiver.delivered_envelope();
-    assert_eq!(b.open(&again), "now");
+    assert_eq!(b.open_at(&worker, &again), "now");
     receiver.confirm(&again);
     drop(sender);
     let mut receiver_again = worker.connect(&b);
@@ -77,7 +78,7 @@ fn a_sender_that_was_away_learns_of_the_delivery() {
     let (a, b, worker) = pair();
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    sender.send(&a.envelope(&b, &id, "x"));
+    sender.send(&a.envelope(&worker, &b, &id, "x"));
     assert_eq!(sender.read(), receipt(&id, State::Held));
     drop(sender);
     let mut receiver = worker.connect(&b);
@@ -92,16 +93,16 @@ fn a_repeat_is_taken_once_and_other_content_under_the_id_is_refused() {
     let (a, b, worker) = pair();
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    let envelope = a.envelope(&b, &id, "one");
+    let envelope = a.envelope(&worker, &b, &id, "one");
     for _ in 0..3 {
         sender.send(&envelope);
         assert_eq!(sender.read(), receipt(&id, State::Held));
     }
-    sender.send(&a.envelope(&b, &id, "two"));
+    sender.send(&a.envelope(&worker, &b, &id, "two"));
     assert_eq!(refusal(sender.read()), refused(Reason::IdTaken, Some(&id)));
 
     let mut receiver = worker.connect(&b);
-    assert_eq!(b.open(&receiver.delivered_envelope()), "one");
+    assert_eq!(b.open_at(&worker, &receiver.delivered_envelope()), "one");
     assert!(receiver.is_quiet(), "one copy");
 }
 
@@ -116,7 +117,7 @@ fn only_the_circle_connects_and_only_the_receiver_confirms() {
 
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    let envelope = a.envelope(&b, &id, "for b");
+    let envelope = a.envelope(&worker, &b, &id, "for b");
     sender.send(&envelope);
     assert_eq!(sender.read(), receipt(&id, State::Held));
     sender.confirm(&envelope);
@@ -124,12 +125,12 @@ fn only_the_circle_connects_and_only_the_receiver_confirms() {
 
     // A message in another's name, and one altered on the way, are refused.
     let id = new_id().unwrap();
-    sender.send(&b.envelope(&a, &id, "forged"));
+    sender.send(&b.envelope(&worker, &a, &id, "forged"));
     assert_eq!(
         refusal(sender.read()),
         refused(Reason::Malformed, Some(&id))
     );
-    let mut changed = a.envelope(&b, &id, "changed");
+    let mut changed = a.envelope(&worker, &b, &id, "changed");
     changed.sealed.replace_range(0..2, "00");
     changed.sealed.replace_range(2..4, "11");
     sender.send(&changed);
@@ -170,10 +171,10 @@ fn at_a_limit_it_says_so_and_drops_nothing_it_took() {
     let mut sender = worker.connect(&a);
     let ids: Vec<String> = (0..3).map(|_| new_id().unwrap()).collect();
     for id in &ids[..2] {
-        sender.send(&a.envelope(&b, id, "kept"));
+        sender.send(&a.envelope(&worker, &b, id, "kept"));
         assert_eq!(sender.read(), receipt(id, State::Held));
     }
-    sender.send(&a.envelope(&b, &ids[2], "too many"));
+    sender.send(&a.envelope(&worker, &b, &ids[2], "too many"));
     assert_eq!(refusal(sender.read()), refused(Reason::Full, Some(&ids[2])));
     let mut receiver = worker.connect(&b);
     for id in &ids[..2] {
@@ -186,16 +187,16 @@ fn at_a_limit_it_says_so_and_drops_nothing_it_took() {
     for id in &ids[..2] {
         assert_eq!(sender.read(), receipt(id, State::Delivered));
     }
-    sender.send(&a.envelope(&b, &ids[2], "now it fits"));
+    sender.send(&a.envelope(&worker, &b, &ids[2], "now it fits"));
     assert_eq!(sender.read(), receipt(&ids[2], State::Held));
 
     let worker = Worker::start(&list, &[("RATE_PER_MINUTE", "1")]);
     let mut sender = worker.connect(&a);
     let (first, second) = (new_id().unwrap(), new_id().unwrap());
-    let envelope = a.envelope(&b, &first, "1");
+    let envelope = a.envelope(&worker, &b, &first, "1");
     sender.send(&envelope);
     assert_eq!(sender.read(), receipt(&first, State::Held));
-    sender.send(&a.envelope(&b, &second, "2"));
+    sender.send(&a.envelope(&worker, &b, &second, "2"));
     match sender.read() {
         FromMailbox::Refused {
             reason: Reason::TooFast,
@@ -221,7 +222,7 @@ fn a_message_that_waits_too_long_expires() {
     );
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    sender.send(&a.envelope(&b, &id, "late"));
+    sender.send(&a.envelope(&worker, &b, &id, "late"));
     assert_eq!(sender.read(), receipt(&id, State::Held));
     assert_eq!(sender.read(), receipt(&id, State::Expired));
     let mut receiver = worker.connect(&b);
@@ -238,21 +239,24 @@ fn a_cloud_session_chats_both_ways_and_is_cut_when_its_key_is_removed() {
     let mut owner_link = worker.connect(&owner);
 
     let id = new_id().unwrap();
-    cloud_link.send(&session.envelope(&owner, &id, "from the cloud"));
+    cloud_link.send(&session.envelope(&worker, &owner, &id, "from the cloud"));
     assert_eq!(cloud_link.read(), receipt(&id, State::Held));
     let envelope = owner_link.delivered_envelope();
     assert!(envelope.chain.is_some(), "it carries its credential");
-    assert_eq!(owner.open(&envelope), "from the cloud");
+    assert_eq!(owner.open_at(&worker, &envelope), "from the cloud");
     owner_link.confirm(&envelope);
     assert_eq!(cloud_link.read(), receipt(&id, State::Delivered));
 
     let reply = new_id().unwrap();
-    owner_link.send(&owner.envelope(&session, &reply, "back"));
+    owner_link.send(&owner.envelope(&worker, &session, &reply, "back"));
     assert_eq!(owner_link.read(), receipt(&reply, State::Held));
-    assert_eq!(session.open(&cloud_link.delivered_envelope()), "back");
+    assert_eq!(
+        session.open_at(&worker, &cloud_link.delivered_envelope()),
+        "back"
+    );
 
     // Without its credential the session's message is not taken.
-    let mut bare = session.envelope(&owner, &new_id().unwrap(), "bare");
+    let mut bare = session.envelope(&worker, &owner, &new_id().unwrap(), "bare");
     bare.chain = None;
     cloud_link.send(&bare);
     assert_eq!(refusal(cloud_link.read()).0, Reason::Malformed);
@@ -275,7 +279,12 @@ fn a_cloud_session_chats_both_ways_and_is_cut_when_its_key_is_removed() {
     owner_link.say(&FromClient::Removals {
         list: removal(2, vec![cloud.grant_id.clone()], &owner.keys),
     });
-    assert_eq!(owner_link.read(), FromMailbox::Removed {});
+    assert_eq!(
+        owner_link.read(),
+        FromMailbox::Removed {
+            signature: String::new()
+        }
+    );
     assert!(matches!(owner_link.read(), FromMailbox::Removals { .. }));
     assert_eq!(cloud_link.end(), "removed");
     let (_, answer) = worker.sign_in_as(&session, &session.keys);
@@ -288,7 +297,12 @@ fn a_cloud_session_chats_both_ways_and_is_cut_when_its_key_is_removed() {
         owner_link.say(&FromClient::Removals {
             list: removal(seq, vec![], &owner.keys),
         });
-        assert_eq!(owner_link.read(), FromMailbox::Removed {});
+        assert_eq!(
+            owner_link.read(),
+            FromMailbox::Removed {
+                signature: String::new()
+            }
+        );
     }
     worker.sleep();
     let (_, answer) = worker.sign_in_as(&session, &session.keys);
@@ -316,7 +330,7 @@ fn the_sessions_of_one_cloud_key_share_one_allowance() {
         let session = cloud.session(3600);
         let mut link = worker.connect(&session);
         let id = new_id().unwrap();
-        link.send(&session.envelope(&owner, &id, "again"));
+        link.send(&session.envelope(&worker, &owner, &id, "again"));
         let answer = link.read();
         if n < 2 {
             assert_eq!(answer, receipt(&id, State::Held));
@@ -328,7 +342,7 @@ fn the_sessions_of_one_cloud_key_share_one_allowance() {
     let session = Cloud::new(&owner, 3600).session(3600);
     let mut link = worker.connect(&session);
     let id = new_id().unwrap();
-    link.send(&session.envelope(&owner, &id, "mine"));
+    link.send(&session.envelope(&worker, &owner, &id, "mine"));
     assert_eq!(link.read(), receipt(&id, State::Held));
 }
 
@@ -340,7 +354,7 @@ fn a_removed_keys_messages_are_dropped_and_every_computer_gets_the_list() {
     let session = cloud.session(3600);
     let mut cloud_link = worker.connect(&session);
     let id = new_id().unwrap();
-    cloud_link.send(&session.envelope(&other, &id, "left behind"));
+    cloud_link.send(&session.envelope(&worker, &other, &id, "left behind"));
     assert_eq!(cloud_link.read(), receipt(&id, State::Held));
 
     let mut owner_link = worker.connect(&owner);
@@ -351,7 +365,12 @@ fn a_removed_keys_messages_are_dropped_and_every_computer_gets_the_list() {
     }
     .signed(&owner.keys);
     owner_link.say(&FromClient::Removals { list: list.clone() });
-    assert_eq!(owner_link.read(), FromMailbox::Removed {});
+    assert_eq!(
+        owner_link.read(),
+        FromMailbox::Removed {
+            signature: String::new()
+        }
+    );
     assert_eq!(
         owner_link.read(),
         FromMailbox::Removals { list: list.clone() }
@@ -373,7 +392,7 @@ fn only_the_receiver_refuses_a_message_and_the_sender_learns_why() {
     let (a, b, worker) = pair();
     let mut sender = worker.connect(&a);
     let id = new_id().unwrap();
-    let envelope = a.envelope(&b, &id, "x");
+    let envelope = a.envelope(&worker, &b, &id, "x");
     sender.send(&envelope);
     assert_eq!(sender.read(), receipt(&id, State::Held));
     let reject = |reason| FromClient::Reject {
@@ -402,6 +421,7 @@ fn only_the_receiver_refuses_a_message_and_the_sender_learns_why() {
         id: id.clone(),
         state: State::Refused,
         reason: Some(Reason::DoesNotOpen),
+        proof: None,
     };
     assert_eq!(sender.read(), why);
     sender.send(&envelope);
@@ -417,7 +437,7 @@ fn only_a_known_address_can_be_sent_to() {
     let mut sender = worker.connect(&owner);
     let send = |sender: &mut support::Link, to: &Party| {
         let id = new_id().unwrap();
-        sender.send(&owner.envelope(to, &id, "x"));
+        sender.send(&owner.envelope(&worker, to, &id, "x"));
         (id, sender.read())
     };
     let cloud = Cloud::new(&owner, 3600);
@@ -432,7 +452,7 @@ fn only_a_known_address_can_be_sent_to() {
     drop(worker.connect(&here));
     let (first, answer) = send(&mut sender, &here);
     assert_eq!(answer, receipt(&first, State::Held));
-    let envelope = owner.envelope(&here, &new_id().unwrap(), "again");
+    let envelope = owner.envelope(&worker, &here, &new_id().unwrap(), "again");
     sender.send(&envelope);
     assert_eq!(sender.read(), receipt(&envelope.id, State::Held));
     std::thread::sleep(std::time::Duration::from_secs(5));
@@ -466,7 +486,7 @@ fn one_send_reads_a_handful_of_rows_however_many_are_kept() {
         at = now()
     ));
     let id = new_id().unwrap();
-    sender.send(&a.envelope(&b, &id, "one more"));
+    sender.send(&a.envelope(&worker, &b, &id, "one more"));
     assert_eq!(sender.read(), receipt(&id, State::Held));
     // The meter is written after the answer.
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -483,7 +503,7 @@ fn at_most_a_mebibyte_waits_on_the_receiver_and_order_is_kept() {
     let text = "x".repeat(32 * 1024);
     let ids: Vec<String> = (0..30).map(|_| new_id().unwrap()).collect();
     for id in &ids {
-        sender.send(&a.envelope(&b, id, &text));
+        sender.send(&a.envelope(&worker, &b, id, &text));
         assert_eq!(sender.read(), receipt(id, State::Held));
     }
     let mut receiver = worker.connect(&b);
@@ -497,7 +517,7 @@ fn at_most_a_mebibyte_waits_on_the_receiver_and_order_is_kept() {
     assert!(got.len() > 1 && got.len() < ids.len());
     // A new message waits its turn behind what is held.
     let last = new_id().unwrap();
-    sender.send(&a.envelope(&b, &last, "after"));
+    sender.send(&a.envelope(&worker, &b, &last, "after"));
     assert_eq!(sender.read(), receipt(&last, State::Held));
     assert!(receiver.deliveries().is_empty());
     let mut all = Vec::new();

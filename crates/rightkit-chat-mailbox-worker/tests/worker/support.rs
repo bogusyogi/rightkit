@@ -6,7 +6,9 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rightkit_chat_mailbox::protocol::{hello_bytes, Envelope, FromClient, FromMailbox, Who};
+use rightkit_chat_mailbox::protocol::{
+    delivered_bytes, hello_bytes, Deployment, Envelope, FromClient, FromMailbox, Who,
+};
 use rightkit_chat_mailbox::seal;
 use rightkit_circle_key::{new_id, session_id, Chain, CloudGrant, Keys, Sign};
 use serde_json::json;
@@ -55,8 +57,19 @@ impl Party {
         }
     }
 
-    pub fn envelope(&self, to: &Party, id: &str, text: &str) -> Envelope {
+    pub fn envelope(&self, mailbox: &Worker, to: &Party, id: &str, text: &str) -> Envelope {
+        self.envelope_in(&mailbox.deployment(), to, id, text)
+    }
+
+    pub fn envelope_in(
+        &self,
+        deployment: &Deployment,
+        to: &Party,
+        id: &str,
+        text: &str,
+    ) -> Envelope {
         let (encapsulated, sealed) = seal::seal(
+            deployment,
             &to.keys.public().enc,
             &self.address,
             &to.address,
@@ -74,11 +87,13 @@ impl Party {
             signature: String::new(),
             chain: self.chain.clone(),
         }
-        .signed(&self.keys)
+        .signed(&self.keys, deployment)
     }
 
-    pub fn open(&self, envelope: &Envelope) -> String {
+    /// Opens what was sealed for `mailbox`.
+    pub fn open_at(&self, mailbox: &Worker, envelope: &Envelope) -> String {
         let text = seal::open(
+            &mailbox.deployment(),
             self.keys.enc_seed(),
             &envelope.from,
             &envelope.to,
@@ -140,6 +155,8 @@ pub fn circle(devices: &[(&Party, bool)]) -> String {
 }
 
 pub struct Worker {
+    /// The account it was set up with.
+    account: String,
     /// Its input takes the order to sleep, and its end stops the server.
     server: Mutex<(Child, Lines<BufReader<ChildStdout>>)>,
     pub host: String,
@@ -169,8 +186,19 @@ impl Worker {
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let ready = said(&mut lines, "Ready on http://");
         Worker {
+            account: extra
+                .iter()
+                .find(|(name, _)| *name == "CIRCLE_ACCOUNT")
+                .map_or_else(String::new, |(_, value)| (*value).to_string()),
             server: Mutex::new((child, lines)),
             host: ready.trim().trim_end_matches('/').to_owned(),
+        }
+    }
+
+    pub fn deployment(&self) -> Deployment {
+        Deployment {
+            host: self.host.clone(),
+            account: self.account.clone(),
         }
     }
 
@@ -221,7 +249,7 @@ impl Worker {
         serde_json::from_str(&said(&mut server.1, "Rows ")).unwrap()
     }
 
-    fn socket(&self) -> WebSocket<TcpStream> {
+    pub fn socket(&self) -> WebSocket<TcpStream> {
         let request = self.url().into_client_request().unwrap();
         let stream = TcpStream::connect(&self.host).unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
@@ -243,6 +271,8 @@ impl Worker {
     ) -> (Link, FromMailbox) {
         let mut link = Link {
             socket: self.socket(),
+            deployment: self.deployment(),
+            seeds: None,
         };
         let FromMailbox::Challenge { nonce } = link.read() else {
             panic!("a challenge");
@@ -257,13 +287,14 @@ impl Worker {
     }
 
     pub fn connect(&self, party: &Party) -> Link {
-        let (link, answer) = self.sign_in_as(party, &party.keys);
+        let (mut link, answer) = self.sign_in_as(party, &party.keys);
         assert_eq!(
             answer,
             FromMailbox::Welcome {
                 address: party.address.clone()
             }
         );
+        link.seeds = Some(party.seeds);
         link
     }
 }
@@ -279,6 +310,9 @@ fn said(lines: &mut Lines<BufReader<ChildStdout>>, words: &str) -> String {
 
 pub struct Link {
     pub socket: WebSocket<TcpStream>,
+    deployment: Deployment,
+    /// The keys of the party signed in, to confirm with.
+    seeds: Option<([u8; 32], [u8; 32])>,
 }
 
 impl Link {
@@ -295,23 +329,47 @@ impl Link {
     }
 
     pub fn confirm(&mut self, envelope: &Envelope) {
+        let (sign, enc) = self.seeds.expect("signed in");
+        let keys = Keys::from_seeds(&sign, &enc).unwrap();
+        let signed = delivered_bytes(
+            &self.deployment,
+            &envelope.from,
+            &envelope.to,
+            &envelope.id,
+            &envelope.digest(&self.deployment),
+        );
         self.say(&FromClient::Confirm {
             from: envelope.from.clone(),
             id: envelope.id.clone(),
+            signature: hex::encode(keys.sign(&signed)),
         });
     }
 
+    /// The next frame, without the signatures that differ every run.
     pub fn read(&mut self) -> FromMailbox {
         loop {
             if let Message::Text(text) = self.socket.read().expect("a frame") {
-                return serde_json::from_str(&text).unwrap();
+                return match serde_json::from_str(&text).unwrap() {
+                    FromMailbox::Receipt {
+                        id, state, reason, ..
+                    } => FromMailbox::Receipt {
+                        id,
+                        state,
+                        reason,
+                        proof: None,
+                    },
+                    FromMailbox::Removed { .. } => FromMailbox::Removed {
+                        signature: String::new(),
+                    },
+                    other => other,
+                };
             }
         }
     }
 
     pub fn delivered_envelope(&mut self) -> Envelope {
         match self.read() {
-            FromMailbox::Deliver { envelope } => *envelope,
+            FromMailbox::Deliver { envelope, .. } => *envelope,
             other => panic!("a delivery, not {other:?}"),
         }
     }
@@ -336,7 +394,8 @@ impl Link {
         let mut got = Vec::new();
         while let Ok(message) = self.socket.read() {
             if let Message::Text(text) = message {
-                if let FromMailbox::Deliver { envelope } = serde_json::from_str(&text).unwrap() {
+                if let FromMailbox::Deliver { envelope, .. } = serde_json::from_str(&text).unwrap()
+                {
                     got.push(*envelope);
                 }
             }

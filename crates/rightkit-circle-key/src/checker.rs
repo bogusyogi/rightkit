@@ -187,6 +187,7 @@ impl Checker {
             return Err(Refused::NotOwner);
         }
         let parent: CloudGrant = read(&chain.grant.body)?;
+        one_encoding(&chain.grant.body, &parent)?;
         let signer = chain
             .session
             .verified(SESSION_FORMAT)
@@ -195,6 +196,7 @@ impl Checker {
             return Err(Refused::WrongParent);
         }
         let child: SessionGrant = read(&chain.session.body)?;
+        one_encoding(&chain.session.body, &child)?;
         if child.parent != parent.id {
             return Err(Refused::WrongParent);
         }
@@ -233,6 +235,14 @@ impl Checker {
             keys,
             expires_at: child.expires_at,
         })
+    }
+}
+
+/// A signed body is the one way its values are written: room for padding would let a credential grow without end.
+fn one_encoding(body: &str, value: &impl serde::Serialize) -> Result<(), Refused> {
+    match serde_json::to_string(value) {
+        Ok(written) if written == body => Ok(()),
+        _ => Err(Refused::BadDocument),
     }
 }
 
