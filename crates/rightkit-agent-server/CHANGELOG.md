@@ -4,6 +4,7 @@
 
 - The terminal interface moved to the new crate `rightkit-agent-server-tui`; this crate re-exports it under the same paths. Needs `rightkit-agent-server-contract` 0.1.1, which now holds the rewind types.
 - The harness fixes of December 2026: model switching and configuration commands in a running session, a check of permission rules, release of ended sessions, and the provider's own reasoning blocks kept with each stored reply.
+- Fixed: in a workspace that itself lies below a folder called `target` or `node_modules`, every change counted as generated. Only the place inside the workspace counts now.
 
 ## 0.7.0
 
