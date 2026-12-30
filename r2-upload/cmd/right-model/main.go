@@ -8,6 +8,7 @@ import (
 	"os"
 
 	r2upload "github.com/bogusyogi/rightkit/r2-upload"
+	"github.com/bogusyogi/rightkit/r2-upload/model"
 )
 
 func main() {
@@ -23,7 +24,7 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	result, err := r2upload.NewService().UploadModel(*app, flag.Arg(0), *sum, *apply)
+	result, err := model.Upload(r2upload.NewService(), *app, flag.Arg(0), *sum, *apply)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "right-model:", err)
 		os.Exit(1)
