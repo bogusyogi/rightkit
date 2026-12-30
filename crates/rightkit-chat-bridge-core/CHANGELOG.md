@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - `receipts::final_receipt`, `SENT` and `HELD` update states; `late_delivered` also reports `sent`, `held` and `refused`, and no longer calls a held message delivered (bogusyogi/prana#437).
 

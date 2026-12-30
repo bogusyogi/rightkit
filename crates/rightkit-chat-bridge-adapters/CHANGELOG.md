@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - `deliver_received` (a received post goes through the hub's deliver worker) and `control::settle_delivery`; late `sent` and `held` updates are applied like a late `delivered` (bogusyogi/prana#437).
 
