@@ -107,7 +107,7 @@ test("the two halves of the tests are every crate once", () => {
   const crates = ["c", "a", "e", "b", "d"];
   assert.deepEqual(cratesOf("tests-1", crates), ["a", "c", "e"]);
   assert.deepEqual(cratesOf("tests-2", crates), ["b", "d"]);
-  for (const part of ["all", "lint", "docs"]) assert.deepEqual(cratesOf(part, crates), crates);
+  for (const part of ["all", "tests", "checks", "lint", "docs"]) assert.deepEqual(cratesOf(part, crates), crates);
 });
 
 test("a selection is its part, its crates and their features, in any order", () => {
