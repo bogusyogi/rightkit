@@ -65,6 +65,15 @@ func newSwiftBench(t *testing.T) *swiftBench {
 	b.git("config", "core.autocrlf", "false")
 	b.git("remote", "set-url", "origin", address)
 	b.git("config", "url."+b.origin+".insteadOf", address)
+	// Only the bench's own rewrite counts as the address it stands for.
+	real := b.Run
+	b.Run = func(c Command) (string, error) {
+		said, err := real(c)
+		if len(c.Args) > 1 && c.Args[0] == "remote" && c.Args[1] == "get-url" {
+			said = strings.ReplaceAll(said, b.origin, address)
+		}
+		return said, err
+	}
 	b.approve(b.approval())
 	return b
 }
