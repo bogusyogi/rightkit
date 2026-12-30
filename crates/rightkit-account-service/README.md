@@ -17,6 +17,20 @@ All are `POST` with a JSON body. Errors are `{"error":{"code","message"}}`; `429
 
 `/login/bind` **replaces** the account's login and authenticator; the old ones stop working. It is also how a forgotten account password is reset.
 
+### Limits
+
+A network is an IPv4 address or an IPv6 /64. A successful request counts like any other and clears nothing. There is no limit on an account alone.
+
+| Counted | Allowed a minute | Block |
+|---|---|---|
+| one network and one address, on `/login/email` and on `/login/bind` with an email | 5 | 60 s, doubling to an hour |
+| one network, all sign-in routes together (`/login/*`, `/cf/provision`, `/recover/cf-prove`) | 60 | 60 s |
+| one network, `/signup/email` | 20 | 60 s |
+| one IPv6 /48, sign-in routes and sign-up counted apart | 300 | 60 s |
+
+The limits apply in that order, and a request one of them refuses is not counted by those after it. A network already
+blocked is refused before anything is written for the login it names.
+
 ## The verifier
 
 `client::account_pw_verifier(email, password)` is the only implementation. A client depends on the `rightkit-account-client` crate (re-exported here as `client` behind the `client` feature) and calls:

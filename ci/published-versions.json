@@ -6,10 +6,12 @@
       "rightkit-adapt": "0.2.2",
       "rightkit-adapt-taste": "0.1.3",
       "rightkit-agent-alerts": "0.1.1",
-      "rightkit-agent-coding-tools": "0.3.3",
+      "rightkit-agent-coding-tools": "0.4.0",
+      "rightkit-agent-compaction": "0.1.0",
       "rightkit-agent-config": "0.2.1",
       "rightkit-agent-daemon": "0.3.1",
       "rightkit-agent-demo": "0.4.0",
+      "rightkit-agent-driver-host": "0.1.0",
       "rightkit-agent-engine": "0.4.0",
       "rightkit-agent-engine-api-integrations": "0.2.0",
       "rightkit-agent-engine-api-platform": "0.1.3",
@@ -45,9 +47,11 @@
       "rightkit-agent-tool-spi": "0.1.0",
       "rightkit-agent-tools": "0.5.3",
       "rightkit-agent-tools-fs-exec": "0.1.0",
+      "rightkit-agent-tools-runtime-ext": "0.1.0",
       "rightkit-agent-tools-vcs": "0.1.0",
+      "rightkit-agent-tools-web-cloud": "0.1.0",
       "rightkit-agent-transcript": "0.2.0",
-      "rightkit-agents": "0.4.1",
+      "rightkit-agents": "0.4.2",
       "rightkit-ai-accounts": "0.1.9",
       "rightkit-ai-keys": "0.1.2",
       "rightkit-android": "0.3.11",
@@ -86,6 +90,7 @@
       "rightkit-code-audit-commands": "0.4.0",
       "rightkit-code-audit-engine": "0.2.3",
       "rightkit-code-audit-provider-sdk": "0.1.3",
+      "rightkit-code-audit-providers-security": "0.1.0",
       "rightkit-code-audit-qualification": "0.2.0",
       "rightkit-color": "0.1.3",
       "rightkit-compose": "0.2.5",
@@ -206,7 +211,7 @@
       "rightkit-media-pipeline": "0.3.0",
       "rightkit-media-services": "0.3.2",
       "rightkit-memory": "0.5.0",
-      "rightkit-memory-client": "0.4.0",
+      "rightkit-memory-client": "0.5.0",
       "rightkit-memory-core": "0.4.0",
       "rightkit-memory-store": "0.4.1",
       "rightkit-mesh": "0.3.3",
@@ -2195,5 +2200,5 @@
       "version": "0.15.0"
     }
   },
-  "refreshedAt": "2026-12-30T05:48:04.460Z"
+  "refreshedAt": "2026-12-30T06:38:07.346Z"
 }

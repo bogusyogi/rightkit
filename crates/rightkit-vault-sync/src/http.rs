@@ -330,9 +330,20 @@ impl HttpSyncServer {
     }
 }
 
+/// The proof routes spend a one-use nonce or ticket: a repeat of an applied request is refused, and the refusal would
+/// be read as the answer. `/v2/auth/header` replaces a value and may repeat.
+fn one_use(path: &str) -> bool {
+    path.starts_with("/v2/auth/") && path != "/v2/auth/header"
+}
+
 fn request(base: &str, post: bool, path: &str, json: Option<Vec<u8>>) -> Request {
     let url = format!("{base}{path}");
-    let request = if post {
+    let request = if post && one_use(path) {
+        Request::post(url).retry(RetryPolicy {
+            max_attempts: 1,
+            ..RetryPolicy::default()
+        })
+    } else if post {
         Request::post(url)
             .retry(sync_retry_policy())
             .retry_unsafe_statuses(true)
@@ -663,6 +674,26 @@ mod retry_tests {
         assert_eq!(resp.status, 200);
         let _ = handle.join();
         assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    /// Applied, then 503: a repeat would spend nothing and be refused, so there is none.
+    #[test]
+    fn a_one_use_proof_post_is_not_repeated_after_503() {
+        for path in [
+            "/v2/auth/rotate",
+            "/v2/auth/recover",
+            "/v2/auth/prove",
+            "/v2/auth/enroll",
+            "/v2/auth/challenge",
+        ] {
+            let (base, count, handle) = spawn_sequence_server(vec![503]);
+            let client = loopback_client();
+            let req = request(&base, true, path, Some(b"{}".to_vec()));
+            let resp = client.send_any(&req).expect("response");
+            assert_eq!(resp.status, 503);
+            let _ = handle.join();
+            assert_eq!(count.load(Ordering::SeqCst), 1, "{path}");
+        }
     }
 
     #[test]

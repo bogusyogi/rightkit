@@ -53,7 +53,7 @@ zeroize = "1.9"
 sha1 = "0.11"
 sha2 = "0.11"
 hkdf = "0.13"
-argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 # The Worker proof key (contract C2) is derived from the master password beside the vault opening key.
 ed25519-dalek = "3"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }

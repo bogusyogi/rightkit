@@ -33,6 +33,8 @@ pub enum Code {
     SignIn,
     /// Too many attempts; wait.
     Throttled,
+    /// A held step ran out of time or was taken out of order.
+    Expired,
 }
 
 impl Code {
@@ -60,6 +62,7 @@ impl Code {
             Code::Sync => "sync",
             Code::SignIn => "sign_in",
             Code::Throttled => "throttled",
+            Code::Expired => "expired",
         }
     }
 }

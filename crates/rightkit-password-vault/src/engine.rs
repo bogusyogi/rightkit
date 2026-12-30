@@ -475,10 +475,21 @@ pub trait AgentHook: Send + Sync {
     fn agent_at_work(&self) -> bool {
         false
     }
-    /// A master password change is about to be written for `account`. The sync host registers the new Worker proof
-    /// key here; an error stops the change. Called with the vault locked for the caller: it must not call back into it.
-    fn password_changing(&self, account: &str, pending: &crate::PendingPassword) -> JobResult<()> {
-        let _ = (account, pending);
+    /// Before a master password change: finish or give up an earlier one whose outcome is unknown. `true` when that
+    /// made the earlier new password the vault's. Called with the vault locked for the caller, as below.
+    fn password_settling(&self, vault: &mut Vault) -> JobResult<bool> {
+        let _ = vault;
+        Ok(false)
+    }
+    /// A master password change is about to be written. The sync host records it in `vault` and registers the new
+    /// Worker proof key here; an error stops the change. Called with the vault locked for the caller: it must not call
+    /// back into the engine.
+    fn password_changing(
+        &self,
+        vault: &mut Vault,
+        pending: &crate::PendingPassword,
+    ) -> JobResult<()> {
+        let _ = (vault, pending);
         Ok(())
     }
     /// Called once, by `VaultCommands::with_agent`, with the vault this command set serves. Take no lock here.
@@ -1232,16 +1243,26 @@ impl VaultCommands {
             "vault.generate.pin" => records::pin(params),
             "vault.change_password" => {
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                let pending = vault
-                    .prepare_password_change(
-                        text(params, "current_password")?,
-                        text(params, "new_password")?,
-                    )
+                let current = text(params, "current_password")?;
+                let next = text(params, "new_password")?;
+                let settled = match &self.agent {
+                    Some(hook) => hook.password_settling(vault)?,
+                    None => false,
+                };
+                // Still pending means there is no Worker to ask: the password typed as current decides.
+                vault
+                    .resolve_password_change(current)
                     .map_err(vault_error)?;
-                if let Some(hook) = &self.agent {
-                    hook.password_changing(vault.account(), &pending)?;
+                // The same change asked again after its answer was lost has just been finished.
+                if !(settled && vault.confirm_password(next).is_ok()) {
+                    let pending = vault
+                        .prepare_password_change(current, next)
+                        .map_err(vault_error)?;
+                    if let Some(hook) = &self.agent {
+                        hook.password_changing(vault, &pending)?;
+                    }
+                    vault.commit_password(pending).map_err(vault_error)?;
                 }
-                vault.commit_password(pending).map_err(vault_error)?;
                 self.status(slot)
             }
             _ => {

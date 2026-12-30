@@ -173,6 +173,14 @@ impl PasskeyCredential {
         Ok(())
     }
 
+    /// Brings BS up to date before an assertion is signed. It only ever raises the flag: `backed_up` false can mean
+    /// no more than that this copy of the vault cannot see the sync state, and a relying party may treat BS going
+    /// from 1 to 0 as suspicious. A device-bound credential is left alone. Nothing is persisted here; the new value
+    /// is stored with the record the next time the record is written.
+    pub fn refresh_backup_state(&mut self, backed_up: bool) {
+        self.backup_state |= backed_up && self.backup_eligible;
+    }
+
     pub(crate) fn signing_key(&self) -> Result<SigningKey, PasskeyError> {
         SigningKey::from_slice(self.private_key.as_slice()).map_err(|_| PasskeyError::Crypto)
     }
@@ -451,6 +459,28 @@ impl Drop for Wire {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refreshing_backup_state_only_raises_it_and_only_when_eligible(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::ceremony::tests::{client, creation, NoSuffixes, NOW};
+
+        let psl = NoSuffixes;
+        let context = client(&psl, crate::context::UserProof::Presence, NOW);
+        let mut options = creation(Default::default());
+        let mut bound = crate::ceremony::create(&options, &context, &[])?.credential;
+        bound.refresh_backup_state(true);
+        assert!(!bound.backup_state());
+
+        options.backup = crate::ceremony::Backup::Synced { backed_up: false };
+        let mut synced = crate::ceremony::create(&options, &context, &[])?.credential;
+        assert!(!synced.backup_state());
+        synced.refresh_backup_state(true);
+        assert!(synced.backup_state());
+        synced.refresh_backup_state(false);
+        assert!(synced.backup_state());
+        Ok(())
+    }
+
     use super::*;
     use crate::ceremony::create;
     use crate::ceremony::tests::{client, creation, NoSuffixes, NOW};

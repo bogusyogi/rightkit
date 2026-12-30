@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- `nativeAccountSignIn` pairs with an invitation (`join_begin`, `join_step`, `join_close`) and begins and finishes the Cloudflare sign-in (`cf_begin`, `cf_finish`).
+- `recover_bind_email` signs in with the recovered account's own proof.
 Built for both ABIs and unit-tested on Linux (Rust and JVM); not run on a device or emulator.
 
 - **Breaking.** The vault ABI is 3. `nativeEnrol` is gone; new `nativeLauncher`, `nativeLauncherSubmit`, `nativeLauncherOpen` and `nativeLauncherEnrol`. `UnlockController`, `UnlockHost` and the `items` package are gone: the launcher screen's state and search are now Rust (`launcher`), and Kotlin has `LauncherDriver`, `LauncherView` and `LauncherHost`. `VaultLauncherActivity` exposes `driver`, not `controller`.

@@ -65,6 +65,8 @@ export interface SyncStatus {
   dropped_exports?: number;
   import_waiting?: number;
   import_refused?: number;
+  /** Items this device has no content for: the server emptied the last version it could take. Another device may have it. */
+  missing_items?: { collection: string; item: string }[];
   rejected_ops?: number;
   roster_refused?: number;
   wraps_refused?: number;
@@ -204,9 +206,12 @@ export function createSyncClient(call: EngineCall<SyncCommand>) {
       /** The password opens the vault; the engine then writes the vault and signs this device in. */
       finish: (session: string, password: string) => call<JoinFinish>("vault.sync.join_finish", { session, password }),
     },
-    /** With the master password the engine checks it first; a device unlock alone leaves no password keys behind. */
-    revoke: (device: string, password?: string) =>
-      call<{ revoked: string; rotated_collections: number }>("vault.sync.revoke", password ? { device, password } : { device }),
+    /**
+     * The master password is always sent: without its keys the removed device would keep its access, and the engine
+     * answers `password_required` with the words to show.
+     */
+    revoke: (device: string, password: string) =>
+      call<{ revoked: string; rotated_collections: number }>("vault.sync.revoke", { device, password }),
     conflicts: async () => (await call<{ conflicts: VaultConflict[] }>("vault.conflicts")).conflicts,
     /** Keep `revision`'s content; the merge names every head as a parent. Never chosen for the person. */
     resolve: (id: string, revision: string) => call<{ resolved: boolean; item: unknown | null }>("vault.resolve", { id, revision }),
@@ -254,7 +259,7 @@ export const canRevokeDevice = (device: Pick<SyncDevice, "status" | "this_device
   device.status === "active" && !device.this_device;
 
 export type SyncIssueId =
-  | "not_member" | "conflicts" | "delete_conflicts" | "deferred_exports" | "diverged_exports" | "rotation_owed" | "rejected_ops" | "refused";
+  | "not_member" | "conflicts" | "delete_conflicts" | "deferred_exports" | "diverged_exports" | "rotation_owed" | "rejected_ops" | "refused" | "missing_items";
 
 export interface SyncIssue {
   id: SyncIssueId;
@@ -273,6 +278,7 @@ export function syncIssues(status: SyncStatus | undefined): SyncIssue[] {
     ["rotation_owed", status.rotation_owed ?? 0],
     ["rejected_ops", status.rejected_ops ?? 0],
     ["refused", (status.refused_ops ?? 0) + (status.import_refused ?? 0)],
+    ["missing_items", status.missing_items?.length ?? 0],
   ];
   return counted.filter(([, count]) => count).map(([id, count]) => ({ id, count }));
 }
