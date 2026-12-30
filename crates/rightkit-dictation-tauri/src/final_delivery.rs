@@ -153,7 +153,7 @@ fn delivery_policy(
 /// talked: it still has the focus, so it is where the user is looking. The text then goes to the
 /// stop destination like an unbound dictation, with every check of that path. A box that lost the
 /// focus, could not be read, or is not known to be an ordinary field keeps the clipboard recovery.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn edited_box_may_receive(
     content_changed: bool,
     still_focused: bool,
