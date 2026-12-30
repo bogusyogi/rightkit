@@ -654,6 +654,16 @@ async fn redelivered_update_across_restart_reuses_idempotency_key_while_distinct
     );
     first_handle.abort();
 
+    // A server of its own: a request the first poller left open would take the second batch from a shared one, while
+    // Telegram keeps an update until it is acknowledged.
+    let telegram = FakeTelegramState::default();
+    let (restarted_port, restarted_handle) = spawn_router(
+        Router::new()
+            .fallback(any(fake_telegram_handler))
+            .with_state(telegram.clone()),
+    )
+    .await;
+
     // Fresh poller instance after restart receives update 500 redelivered AND a distinct legitimate
     // update 501 with identical text.
     telegram
@@ -686,7 +696,7 @@ async fn redelivered_update_across_restart_reuses_idempotency_key_while_distinct
         "daemon-token".to_string(),
         new_telegram_runtime_status_store(),
         binding_path,
-        format!("http://127.0.0.1:{telegram_port}"),
+        format!("http://127.0.0.1:{restarted_port}"),
         0,
         Duration::from_millis(1),
     ));
@@ -698,6 +708,7 @@ async fn redelivered_update_across_restart_reuses_idempotency_key_while_distinct
         "timed out waiting for replayed and distinct updates"
     );
     second_handle.abort();
+    restarted_handle.abort();
     telegram_handle.abort();
     daemon_handle.abort();
 
