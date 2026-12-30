@@ -16,7 +16,7 @@ import type { PrfCreateOptions } from "./protocol.js";
 
 /** The generated `PrfEnrollmentMachine` (`prf_enroll.rs`): the steps, their order, their deadline and what is held. */
 export interface PrfEnrollmentHandle {
-  begin(persistedJson: string, password: string, deviceRecordJson: string | undefined, syncDeviceKeysJson: string | undefined, rpName: string, userLabel: string, nowMs: number): string;
+  begin(persistedJson: string, password: string, deviceRecordJson: string | undefined, syncDeviceKeysJson: string | undefined, namesJson: string, nowMs: number): string;
   register(credentialId: string, output: Uint8Array, nowMs: number): string;
   verify(output: Uint8Array, nowMs: number): string;
   remainingMs(nowMs: number): number;
@@ -98,7 +98,7 @@ function step<T>(ok: (v: unknown) => v is T, work: () => string): T {
 function steps(machine: PrfEnrollmentHandle): PrfEnrollmentSteps {
   return {
     begin: ({ persisted, password, device, syncDeviceKeys, rpName, userLabel }, nowMs) =>
-      step(isOptions, () => machine.begin(encodeForCore(persisted), password, device && JSON.stringify(device), syncDeviceKeys && JSON.stringify(syncDeviceKeys), rpName, userLabel, nowMs)),
+      step(isOptions, () => machine.begin(encodeForCore(persisted), password, device && JSON.stringify(device), syncDeviceKeys && JSON.stringify(syncDeviceKeys), JSON.stringify({ rpName, userLabel }), nowMs)),
     register: (credentialId, output, nowMs) => step(isVerify, () => machine.register(credentialId, output, nowMs)),
     verify: (output, nowMs) => step(isPrfRecord, () => machine.verify(output, nowMs)),
     remainingMs: (nowMs) => machine.remainingMs(nowMs),

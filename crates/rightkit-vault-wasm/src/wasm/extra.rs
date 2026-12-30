@@ -5,6 +5,7 @@ use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
 
 use super::{request_json, thrown, SignInMachine, VaultCore};
+use crate::error::CoreError;
 use crate::prf_enroll::{PrfBegin, PrfEnrollment};
 
 fn text(value: Zeroizing<String>) -> JsString {
@@ -88,6 +89,13 @@ impl SignInMachine {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PasskeyNames {
+    rp_name: String,
+    user_label: String,
+}
+
 /// The passkey-unlock enrolment. `free()` drops it, and every key it holds.
 #[wasm_bindgen]
 #[derive(Default)]
@@ -102,26 +110,28 @@ impl PrfEnrollmentMachine {
         PrfEnrollmentMachine::default()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// `names_json` is `{ rpName, userLabel }`.
     pub fn begin(
         &mut self,
         persisted_json: &str,
         password: String,
         device_record_json: Option<String>,
         sync_device_keys_json: Option<String>,
-        rp_name: &str,
-        user_label: &str,
+        names_json: &str,
         now_ms: f64,
     ) -> Result<String, JsError> {
+        let password = Zeroizing::new(password);
+        let names: PasskeyNames = serde_json::from_str(names_json)
+            .map_err(|_| thrown(CoreError::invalid("The passkey names are not understood.")))?;
         self.inner
             .begin(
                 PrfBegin {
                     persisted_json,
-                    password: Zeroizing::new(password),
+                    password,
                     device_record_json: device_record_json.as_deref(),
                     sync_device_keys_json: sync_device_keys_json.as_deref(),
-                    rp_name,
-                    user_label,
+                    rp_name: &names.rp_name,
+                    user_label: &names.user_label,
                 },
                 now_ms,
             )
