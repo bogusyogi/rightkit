@@ -99,6 +99,8 @@ public final class VaultPhoneAccount {
     /// Moves on every cancel: an answer asked for under an older one changes nothing on screen and adopts nothing.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var adoptions = 0
+    /// A cancelled pairing's files that could not be removed while another request ran, with `adoptions` at its start.
+    @ObservationIgnored private var leftover: Int?
     @ObservationIgnored private var activeRecoveryCode: String?
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, phone: VaultPhoneSync) {
@@ -234,10 +236,18 @@ public final class VaultPhoneAccount {
     }
 
     /// Rust writes the vault files inside the step that answers `done`. When that answer is for a cancelled pairing they
-    /// are removed, unless something has been adopted since or another request is writing them.
+    /// are removed, unless something has been adopted since. While another request runs that waits for its end; that
+    /// request installs nothing, because Rust never writes over a vault.
     private func discardLate(_ reply: Data, adoptedBefore: Int) {
-        guard (try? JSONDecoder().decode(VaultPhoneScreen.self, from: reply))?.screen == "done",
-              !running, adoptions == adoptedBefore, var request = try? files() else { return }
+        guard (try? JSONDecoder().decode(VaultPhoneScreen.self, from: reply))?.screen == "done" else { return }
+        leftover = adoptedBefore
+        if !running { discardLeftover() }
+    }
+
+    private func discardLeftover() {
+        guard let adoptedBefore = leftover else { return }
+        leftover = nil
+        guard adoptions == adoptedBefore, var request = try? files() else { return }
         request["op"] = "wipe"
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
         // Local file removal only; done here so that no new pairing starts in between.
@@ -261,7 +271,10 @@ public final class VaultPhoneAccount {
         guard !busy else { return }
         running = true
         error = nil
-        defer { running = false }
+        defer {
+            running = false
+            discardLeftover()
+        }
         do {
             var data = try JSONSerialization.data(withJSONObject: try request())
             defer { data.resetBytes(in: 0..<data.count) }

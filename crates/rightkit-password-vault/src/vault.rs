@@ -1605,7 +1605,7 @@ impl Vault {
 
     /// `header` was written on a password this vault has since replaced, and the server may not have the new one yet:
     /// put the new password over `root` in it. The keys returned are the new password's.
-    pub(super) fn rewrap_replaced_password(
+    fn rewrap_replaced_password(
         &self,
         root: &Key,
         header: &mut VaultFile,
@@ -1615,6 +1615,15 @@ impl Vault {
         };
         let mut replaced = replaced.split(|b| *b == b' ');
         if !replaced.any(|salt| salt == header.salt.as_bytes()) {
+            return Ok(None);
+        }
+        // Kept from an older change than the password this vault has now: they must not go under its salt.
+        let current = RootAad {
+            account: &self.file.account,
+            kdf: self.file.kdf,
+            salt: &self.file.salt,
+        };
+        if unwrap_key(keys.opening(), &current, &self.file.root_key).is_err() {
             return Ok(None);
         }
         header.salt = self.file.salt.clone();

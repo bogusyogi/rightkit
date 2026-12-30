@@ -49,6 +49,12 @@ pub fn stamp(root: &[u8; 32], account: &str, wrap: &Value, made_at: u64) -> Opti
     Some(value)
 }
 
+/// The number of a wrap made now: the time in seconds, and above every one of its method this device knows. A count of
+/// its own would let two devices give a newer wrap the lower number.
+pub fn next_number(newest_known: Option<u64>, now: u64) -> u64 {
+    newest_known.map_or(0, |n| n.saturating_add(1)).max(now)
+}
+
 /// `madeAt` of a wrap this root key vouches for.
 pub fn verified(root: &[u8; 32], account: &str, wrap: &Value) -> Option<u64> {
     let parsed: RecoveryWrap = serde_json::from_value(wrap.clone()).ok()?;
@@ -73,8 +79,7 @@ pub fn merge(
     held.into_iter()
         .chain(served.iter().cloned())
         .filter(|wrap| {
-            serde_json::from_value::<RecoveryWrap>(wrap.clone())
-                .is_ok_and(|w| w.method() == method)
+            serde_json::from_value::<RecoveryWrap>(wrap.clone()).is_ok_and(|w| w.method() == method)
         })
         // Two made at once have equal numbers; the text decides, so every device settles on the same one.
         .filter_map(|wrap| Some(((verified(root, account, &wrap)?, wrap.to_string()), wrap)))
@@ -102,7 +107,11 @@ mod tests {
             let wrap = vault.recovery_wrap(RecoveryMethod::Code, secret).ok()?;
             serde_json::to_value(wrap).ok()
         };
-        Some((root, one(b"first made up code")?, one(b"second made up code")?))
+        Some((
+            root,
+            one(b"first made up code")?,
+            one(b"second made up code")?,
+        ))
     }
 
     #[test]
@@ -112,13 +121,7 @@ mod tests {
         let new = stamp(&root, ACCOUNT, &second, 2);
         let pick = |held: &Option<Value>, served: &Option<Value>| {
             let served: Vec<Value> = served.iter().cloned().collect();
-            merge(
-                &root,
-                ACCOUNT,
-                held.as_ref(),
-                RecoveryMethod::Code,
-                &served,
-            )
+            merge(&root, ACCOUNT, held.as_ref(), RecoveryMethod::Code, &served)
         };
         assert_eq!(pick(&old, &new), new);
         assert_eq!(pick(&new, &old), new);
@@ -138,13 +141,7 @@ mod tests {
             .insert(MADE_AT.to_string(), Value::from(u64::MAX));
         let foreign = stamp(&[7; 32], ACCOUNT, &second, 9).unwrap_or_default();
         let served = [forged, second.clone(), foreign];
-        let got = merge(
-            &root,
-            ACCOUNT,
-            mine.as_ref(),
-            RecoveryMethod::Code,
-            &served,
-        );
+        let got = merge(&root, ACCOUNT, mine.as_ref(), RecoveryMethod::Code, &served);
         assert_eq!(got, mine);
         // The same unstamped wrap held by the device is its own.
         let got = merge(&root, ACCOUNT, Some(&second), RecoveryMethod::Code, &[]);

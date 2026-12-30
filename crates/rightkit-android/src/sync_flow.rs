@@ -171,6 +171,20 @@ fn refusal(failure: &Failure, open: Option<&Value>) -> Value {
     refused
 }
 
+/// Clears the mark of a running step that never came back, so that the next one is not refused for ever.
+struct SteppingOut(Option<u64>);
+
+impl Drop for SteppingOut {
+    fn drop(&mut self) {
+        if let Some(generation) = self.0 {
+            let mut state = joining();
+            if state.generation == generation {
+                state.stepping = None;
+            }
+        }
+    }
+}
+
 /// One step at a time; a second one is refused as `busy` while the pairing stays open.
 fn step_pairing(http: &dyn Http, code: Option<&str>) -> Result<Value, Failure> {
     let (generation, mut join) = {
@@ -186,7 +200,9 @@ fn step_pairing(http: &dyn Http, code: Option<&str>) -> Result<Value, Failure> {
         state.stepping = Some(join.still_open().map_or(Value::Null, drawn));
         (state.generation, join)
     };
+    let mut out = SteppingOut(Some(generation));
     let reached = join.reach(http, code);
+    out.0 = None;
     // Held from the check through the install, so that a close or wipe is wholly before or after it.
     let mut state = joining();
     if state.generation != generation {

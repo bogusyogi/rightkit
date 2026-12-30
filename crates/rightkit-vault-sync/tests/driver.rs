@@ -1231,6 +1231,8 @@ fn an_item_left_without_content_by_a_refused_successor_is_reported() -> R {
         });
     }
     server.compact();
+    let kept = first.sync().map_err(|e| format!("first: {e}"))?;
+    assert_eq!(kept["missing_items"], json!([]), "{kept}");
     let third = join(&first, &server)?;
     let status = third.sync()?;
     assert_eq!(

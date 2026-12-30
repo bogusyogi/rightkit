@@ -764,7 +764,10 @@ fn the_sixth_guess_is_refused_for_that_account_and_network_only() {
     let (status, body) = harness.post("/login/email", &wrong);
     assert_eq!((status, code(&body)), (429, "rate_limited"));
     assert_eq!(harness.post("/login/email", &neighbour).0, 200);
-    assert_eq!(harness.post_from("203.0.113.9", "/login/email", &owner).0, 200);
+    assert_eq!(
+        harness.post_from("203.0.113.9", "/login/email", &owner).0,
+        200
+    );
 }
 
 #[test]
@@ -783,6 +786,22 @@ fn a_network_ceiling_is_not_used_up_by_refused_guesses_and_recovers() {
     assert_eq!(harness.post("/login/email", &next).0, 429);
     harness.now.set(NOW + 60_000);
     assert_eq!(harness.post("/login/email", &next).0, 401);
+}
+
+#[test]
+fn a_blocked_network_leaves_nothing_behind_for_the_logins_it_names() {
+    let harness = Harness::new();
+    for i in 0..=60 {
+        harness.post("/login/email", &login_body(&format!("p{i}@example.com")));
+    }
+    // Refused by the network's ceiling: they do not count as tries at this login.
+    harness.now.set(NOW + 30_000);
+    let owner = login_body("owner@example.com");
+    for _ in 0..6 {
+        assert_eq!(harness.post("/login/email", &owner).0, 429);
+    }
+    harness.now.set(NOW + 60_000);
+    assert_eq!(harness.post("/login/email", &owner).0, 401);
 }
 
 #[test]

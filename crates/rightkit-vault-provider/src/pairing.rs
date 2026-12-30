@@ -1155,10 +1155,7 @@ mod tests {
             &vault,
             &vault.with_extension("sync"),
         )?;
-        assert!(matches!(
-            join.step(&Quiet, None)?,
-            JoinScreen::WaitingOffer
-        ));
+        assert!(matches!(join.step(&Quiet, None)?, JoinScreen::WaitingOffer));
         join.deadline = Instant::now();
         let failed = join.step(&Quiet, None).err().map(|f| f.code);
         assert_eq!(failed, Some("expired"));

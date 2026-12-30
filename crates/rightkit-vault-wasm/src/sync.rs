@@ -398,9 +398,7 @@ impl WebSync {
                 rotate,
                 body,
                 next: stored,
-            }) if *stored == *next => {
-                return self.rotate_step(core, *rotate, &body, fetch, now_ms)
-            }
+            }) if *stored == *next => return self.rotate_step(core, *rotate, &body, fetch, now_ms),
             // The same change asked again after its answer was lost has just been finished.
             Some(Change::Settled) if core.vault_mut().confirm_password(&next).is_ok() => {
                 return self.changed(core, fetch, now_ms)

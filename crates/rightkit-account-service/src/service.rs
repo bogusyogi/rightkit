@@ -25,6 +25,8 @@ pub const API_PREFIX: &str = "/api/account/v1";
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 /// A new `workers.dev` route can take a few seconds to answer.
 const CLAIM_ATTEMPTS: usize = 3;
+/// The scope all sign-in routes are counted in.
+const SIGN_IN: &str = "signin";
 /// Sign-in requests a minute from one network, over all sign-in routes. Many people share an address.
 const SIGN_IN_PER_NETWORK: i64 = 60;
 /// Accounts a minute one network may ask to create.
@@ -123,6 +125,15 @@ fn site(ip: &str) -> Option<String> {
 struct Caller {
     network: String,
     site: Option<String>,
+}
+
+fn network_key(scope: &str, from: &Caller) -> String {
+    format!("{scope}|net|{}", digest_hex(&[from.network.as_bytes()]))
+}
+
+fn site_key(scope: &str, from: &Caller) -> Option<String> {
+    let site = from.site.as_ref()?;
+    Some(format!("{scope}|site|{}", digest_hex(&[site.as_bytes()])))
 }
 
 /// Refuse the request while `until` is ahead of `now_ms`.
@@ -307,6 +318,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         identity: &str,
         now_ms: i64,
     ) -> Result<()> {
+        // A caller at a shared ceiling is refused before a row is kept for the login it names.
+        let shared = [Some(network_key(SIGN_IN, from)), site_key(SIGN_IN, from)];
+        for key in shared.into_iter().flatten() {
+            unblocked(self.store.blocked_until(&key).await?, now_ms)?;
+        }
         let digest = digest_hex(&[from.network.as_bytes(), identity.as_bytes()]);
         let key = format!("{route}|{digest}");
         unblocked(self.store.count_attempt(&key, now_ms).await?, now_ms)
@@ -322,11 +338,10 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         per_network: i64,
         now_ms: i64,
     ) -> Result<()> {
-        let key = format!("{scope}|net|{}", digest_hex(&[from.network.as_bytes()]));
+        let key = network_key(scope, from);
         let until = self.store.count_window(&key, per_network, now_ms).await?;
         unblocked(until, now_ms)?;
-        if let Some(site) = &from.site {
-            let key = format!("{scope}|site|{}", digest_hex(&[site.as_bytes()]));
+        if let Some(key) = site_key(scope, from) {
             let until = self.store.count_window(&key, PER_SITE, now_ms).await?;
             unblocked(until, now_ms)?;
         }
@@ -334,7 +349,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     }
 
     async fn sign_in_ceiling(&self, from: &Caller, now_ms: i64) -> Result<()> {
-        self.ceiling("signin", from, SIGN_IN_PER_NETWORK, now_ms)
+        self.ceiling(SIGN_IN, from, SIGN_IN_PER_NETWORK, now_ms)
             .await
     }
 

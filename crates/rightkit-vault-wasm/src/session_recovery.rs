@@ -23,6 +23,20 @@ pub(crate) const UNSHOWN_CODE: &str = "unshown-recovery-code";
 const PASSKEY_RP_NAME: &str = "Ward";
 const PASSKEY_USER_NAME: &str = "Ward recovery";
 
+/// The clock in seconds; zero when it cannot be read.
+#[cfg(target_arch = "wasm32")]
+fn wall_seconds() -> u64 {
+    seconds(js_sys::Date::now() / 1000.0).unwrap_or(0)
+}
+
+/// The clock in seconds; zero when it cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+fn wall_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 fn digest(label: &[u8], value: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(label);
@@ -66,10 +80,10 @@ impl Core {
 
     /// The code's `wrap` as storage keeps it: stamped, and newer than the one held.
     pub(super) fn stamped(&self, wrap: &RecoveryWrap) -> Result<String> {
-        let next = self
+        let held = self
             .recovery_wrap_value()
-            .and_then(|held| self.number_of(&held))
-            .map_or(1, |n| n.saturating_add(1));
+            .and_then(|held| self.number_of(&held));
+        let next = recovery_wraps::next_number(held, wall_seconds());
         let value = serde_json::to_value(wrap).map_err(|_| CoreError::internal())?;
         to_json(&self.numbered(&value, next)?)
     }
@@ -158,12 +172,12 @@ impl Core {
             .recovery_wrap(RecoveryMethod::PasskeyPrf, &output)
             .map_err(from_vault)?;
         drop(output);
-        let after = self
+        let held = self
             .passkey_wrap_value()
-            .and_then(|held| self.number_of(&held))
-            .map_or(0, |n| n.saturating_add(1));
+            .and_then(|held| self.number_of(&held));
+        let next = recovery_wraps::next_number(held, now);
         let value = serde_json::to_value(wrap).map_err(|_| CoreError::internal())?;
-        self.passkey_wrap = Some(to_json(&self.numbered(&value, now.max(after))?)?);
+        self.passkey_wrap = Some(to_json(&self.numbered(&value, next)?)?);
         to_json(&DeltaWire::replacing(self.meta()?))
     }
 

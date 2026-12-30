@@ -521,11 +521,12 @@ pub fn recover(
     let next = state
         .recovery_wraps
         .iter()
-        .filter_map(|served| {
-            recovery_wraps::verified(root.expose(), &account.account_id, served)
-        })
-        .max()
-        .map_or(1, |newest| newest.saturating_add(1));
+        .filter_map(|served| recovery_wraps::verified(root.expose(), &account.account_id, served))
+        .max();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let next = recovery_wraps::next_number(next, now);
     let fresh_wrap_val = serde_json::to_value(&fresh_wrap)
         .ok()
         .and_then(|wrap| recovery_wraps::stamp(root.expose(), &account.account_id, &wrap, next))

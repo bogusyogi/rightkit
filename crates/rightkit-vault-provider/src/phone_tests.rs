@@ -994,12 +994,12 @@ fn a_forgotten_password_is_replaced_with_the_proof_ticket_and_the_code() -> R {
     let server_wraps = held(&cloud.recovery_wraps).clone();
     assert_eq!(server_wraps.len(), 1);
     let root: [u8; 32] = enrolled.root_key.as_slice().try_into()?;
-    assert_eq!(
+    assert!(
         server_wraps
             .first()
-            .and_then(|w| rightkit_vault_sync::recovery_wraps::verified(&root, &desktop.account, w)),
-        Some(1),
-        "sealed, so other devices keep it"
+            .and_then(|w| rightkit_vault_sync::recovery_wraps::verified(&root, &desktop.account, w))
+            .is_some_and(|number| number > 1_700_000_000),
+        "sealed and numbered by its time, so other devices keep it"
     );
     let new_wrap: rightkit_password_vault::RecoveryWrap =
         serde_json::from_value(server_wraps.first().cloned().ok_or("no wrap")?)?;

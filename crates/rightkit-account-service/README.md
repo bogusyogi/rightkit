@@ -28,7 +28,8 @@ A network is an IPv4 address or an IPv6 /64. A successful request counts like an
 | one network, `/signup/email` | 20 | 60 s |
 | one IPv6 /48, sign-in routes and sign-up counted apart | 300 | 60 s |
 
-The limits apply in that order, and a request one of them refuses is not counted by those after it.
+The limits apply in that order, and a request one of them refuses is not counted by those after it. A network already
+blocked is refused before anything is written for the login it names.
 
 ## The verifier
 

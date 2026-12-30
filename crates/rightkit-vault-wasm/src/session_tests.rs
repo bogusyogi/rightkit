@@ -151,6 +151,24 @@ fn the_recovery_code_sets_a_new_password_and_is_replaced() -> TestRes {
     Ok(())
 }
 
+/// Another device counted its codes higher before this one made a newer code: the newer one is still the one kept.
+#[test]
+fn a_newer_code_beats_one_another_device_numbered_higher_by_counting() -> TestRes {
+    let mut here = made()?;
+    let root = here.vault.export_root_key()?;
+    let elsewhere = serde_json::to_value(here.vault.recovery_wrap(
+        rightkit_password_vault::RecoveryMethod::Code,
+        b"made up secret of another device",
+    )?)?;
+    let served =
+        rightkit_vault_sync::recovery_wraps::stamp(root.expose(), here.account(), &elsewhere, 7)
+            .ok_or("no wrap")?;
+    let code = here.new_recovery_code()?;
+    here.adopt_served_wraps(&[served]);
+    assert!(Core::recover(&here.persisted_json()?, code, secret(OTHER)).is_ok());
+    Ok(())
+}
+
 #[test]
 fn a_replaced_recovery_code_does_not_come_back_from_another_browser() -> TestRes {
     let mut here = made()?;

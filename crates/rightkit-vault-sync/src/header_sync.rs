@@ -460,7 +460,9 @@ mod tests {
             .prepare_password_change(PASSWORD, NEW)
             .map_err(vault_err)?;
         let salt = change.kdf().1.to_string();
-        first.record_password_change(&change, 0).map_err(vault_err)?;
+        first
+            .record_password_change(&change, 0)
+            .map_err(vault_err)?;
         // The other, still on the old password, rotates the root and publishes it.
         copy.rotate_root().map_err(vault_err)?;
         let two = b
@@ -470,9 +472,7 @@ mod tests {
         published(&mut copy, &two)?;
         assert!(!a.sync_header(&mut first, Some(&two))?.adopted);
 
-        first
-            .settle_password_change(&salt, 0)
-            .map_err(vault_err)?;
+        first.settle_password_change(&salt, 0).map_err(vault_err)?;
         let found = a.sync_header(&mut first, Some(&two))?;
         let three = found.publish.ok_or(Error::BadKey)?;
         assert!(found.adopted && three.version == 3);

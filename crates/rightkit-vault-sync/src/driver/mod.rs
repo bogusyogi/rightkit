@@ -65,8 +65,8 @@ mod recovery;
 mod relay;
 mod travel;
 
-use crate::worker_auth::settle_rotate;
 use crate::header::{hex_array, hex_decode, hex_encode, nonce16, random_array, sha256, Header};
+use crate::worker_auth::settle_rotate;
 use crate::{recovery_device_keys, seal_bundle, BundleContents, EnrollTranscript};
 use relay::{Credential, Invitation, Relay, RelayError, Role};
 

@@ -40,6 +40,8 @@ pub trait AccountStore {
     /// until (past or `0`: not blocked). The request over the limit blocks for a minute; the block
     /// does not double.
     async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64>;
+    /// The time a ceiling's `key` is blocked until, without counting anything. `0`: no row.
+    async fn blocked_until(&self, key: &str) -> Result<i64>;
 }
 
 /// SQL for SQL-backed hosts. The one-use and throttle statements are the sync server's.
@@ -68,6 +70,8 @@ pub mod sql {
              WHEN ?2 - window_start < 60000 AND failures >= ?3 THEN ?2 + 60000
              ELSE blocked_until END
          RETURNING blocked_until";
+
+    pub const BLOCKED_UNTIL: &str = "SELECT blocked_until FROM v2_proof_throttle WHERE key = ?1";
 
     pub const INSERT_ACCOUNT: &str = "INSERT INTO accounts
            (account_id, login_identity, sync_worker_url, password_check, totp_seed)
@@ -184,6 +188,11 @@ impl AccountStore for MemoryAccountStore {
 
     async fn count_attempt(&self, key: &str, now_ms: i64) -> Result<i64> {
         Ok(self.auth.count_proof_attempt(key, now_ms).await?)
+    }
+
+    async fn blocked_until(&self, key: &str) -> Result<i64> {
+        let windows = self.windows.lock().map_err(|_| Error::storage())?;
+        Ok(windows.get(key).map_or(0, |row| row.blocked_until))
     }
 
     async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {

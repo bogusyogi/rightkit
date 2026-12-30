@@ -1395,6 +1395,38 @@ final class VaultViewModelsTests: XCTestCase {
     }
 
     @MainActor
+    func testFilesOfACancelledPairingGoOnceTheRequestThatRanMeanwhileEnds() async throws {
+        let library = FakePhoneVaultLibrary()
+        let key = Data(repeating: 0x33, count: 32).base64EncodedString()
+        library.joinReplies = [
+            #"{"screen":"waiting_offer"}"#,
+            #"{"screen":"done","account_id":"acct_late","worker_origin":"https://w.example.workers.dev","root_key_b64":"\#(key)","sign_seed_b64":"\#(key)","enc_seed_b64":"\#(key)"}"#,
+        ]
+        library.accountReplies = [#"{"screen":"refused","code":"vault_exists","message":"made up"}"#, #"{"screen":"wiped"}"#]
+        let (account, _) = try makePhoneAccount(library)
+        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        let stepGate = DispatchSemaphore(value: 0)
+        library.holdNextStep = stepGate
+        let step = Task { await account.step() }
+        await eventually { library.held }
+        account.cancel()
+
+        let signInGate = DispatchSemaphore(value: 0)
+        library.holdNextAccount = signInGate
+        let signIn = Task { await account.signIn(VaultAccountLogin(email: "pat@example.com"), masterPassword: "made up words") }
+        await eventually { library.accountHeld }
+        stepGate.signal()
+        await step.value
+        XCTAssertEqual(library.accountRequests.count, 1, "nothing is removed while the sign-in runs")
+        signInGate.signal()
+        await signIn.value
+        let request = try XCTUnwrap(library.accountRequests.last)
+        let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: request) as? [String: Any])
+        XCTAssertEqual(sent["op"] as? String, "wipe")
+        XCTAssertEqual(library.accountRequests.count, 2)
+    }
+
+    @MainActor
     func testCancelDuringAStepClosesTheHandleOnceAfterTheStepAndALateDoneAdoptsNothing() async throws {
         let library = FakePhoneVaultLibrary()
         let key = Data(repeating: 0x33, count: 32).base64EncodedString()
@@ -1566,6 +1598,11 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
 
     func phoneAccount(requestJSON: Data) throws -> Data {
         accountRequests.append(requestJSON)
+        if let gate = holdNextAccount {
+            holdNextAccount = nil
+            accountHeld = true
+            gate.wait()
+        }
         if !accountReplies.isEmpty { return Data(accountReplies.removeFirst().utf8) }
         let root = Data(repeating: 0x33, count: 32).base64EncodedString()
         let sign = Data(repeating: 0x44, count: 32).base64EncodedString()
@@ -1581,6 +1618,8 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     /// Set to keep the next call inside the library until signalled; `held` says it got there.
     var holdNextBegin: DispatchSemaphore?
     var holdNextStep: DispatchSemaphore?
+    var holdNextAccount: DispatchSemaphore?
+    var accountHeld = false
     var held = false
     func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data) {
         handles += 1

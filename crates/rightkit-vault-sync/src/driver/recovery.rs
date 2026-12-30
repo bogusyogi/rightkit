@@ -492,7 +492,7 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
         Ok(v.recovery_wrap(RecoveryMethod::Code, canonical.as_bytes())?)
     })
     .map_err(Fail::into_job)?;
-    let wrap = stamped_wrap(host, &handle, &facts.account, &wrap, 1)?;
+    let wrap = stamped_wrap(host, &handle, &facts.account, &wrap)?;
     let mut registration = facts.header.clone();
     registration.recovery_wrap = Some(wrap.clone());
     let meta = registration.to_value();
@@ -596,27 +596,25 @@ pub(super) fn published_wraps(
     code.into_iter().chain(passkey).collect()
 }
 
-/// `wrap` as this device holds and publishes it: stamped with the vault's root key, numbered at least `at_least` and
-/// above the one of its method held here.
+/// `wrap` as this device holds and publishes it: stamped with the vault's root key and numbered as the newest.
 fn stamped_wrap(
     host: &SyncHost,
     handle: &VaultHandle,
     account: &str,
     wrap: &RecoveryWrap,
-    at_least: u64,
 ) -> JobResult<Value> {
     let failed = || refuse("error", "the recovery wrap could not be encoded");
-    let root =
-        with_vault(handle, |v| Ok(v.export_root_key()?)).map_err(Fail::into_job)?;
-    let held = load_state(host, account).ok().and_then(|s| match wrap.method() {
-        RecoveryMethod::Code => s.code_wrap,
-        RecoveryMethod::PasskeyPrf => s.passkey_wrap,
-    });
-    let next = held
-        .and_then(|w| recovery_wraps::verified(root.expose(), account, &w))
-        .map_or(1, |n| n.saturating_add(1));
+    let root = with_vault(handle, |v| Ok(v.export_root_key()?)).map_err(Fail::into_job)?;
+    let held = load_state(host, account)
+        .ok()
+        .and_then(|s| match wrap.method() {
+            RecoveryMethod::Code => s.code_wrap,
+            RecoveryMethod::PasskeyPrf => s.passkey_wrap,
+        });
+    let next = held.and_then(|w| recovery_wraps::verified(root.expose(), account, &w));
+    let next = recovery_wraps::next_number(next, now_secs());
     let value = serde_json::to_value(wrap).map_err(|_| failed())?;
-    recovery_wraps::stamp(root.expose(), account, &value, next.max(at_least)).ok_or_else(failed)
+    recovery_wraps::stamp(root.expose(), account, &value, next).ok_or_else(failed)
 }
 
 fn hex_secret(text: &str) -> JobResult<Zeroizing<Vec<u8>>> {
@@ -638,7 +636,7 @@ fn passkey(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         Ok(v.recovery_wrap(RecoveryMethod::PasskeyPrf, &prf)?)
     })
     .map_err(Fail::into_job)?;
-    let wrap = stamped_wrap(host, &handle, &facts.account, &wrap, now_secs())?;
+    let wrap = stamped_wrap(host, &handle, &facts.account, &wrap)?;
     update(host, &facts.account, |s| s.passkey_wrap = Some(wrap))?;
     host.changed();
     Ok(json!({ "passkey_set": true }))

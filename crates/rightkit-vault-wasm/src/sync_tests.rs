@@ -204,9 +204,8 @@ impl Net {
         if call.path == "/v2/auth/rotate" && self.0.borrow().lose_rotate {
             return None;
         }
-        let answer = answer.filter(|_| {
-            call.path != "/v2/auth/rotate" || !self.0.borrow().refuse_applied
-        });
+        let answer =
+            answer.filter(|_| call.path != "/v2/auth/rotate" || !self.0.borrow().refuse_applied);
         Some(Reply {
             status: if answer.is_some() { 200 } else { 401 },
             body: answer.map_or_else(Vec::new, |v| v.to_string().into_bytes()),

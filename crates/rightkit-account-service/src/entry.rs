@@ -181,6 +181,11 @@ impl AccountStore for D1AccountStore {
             .ok_or_else(Error::storage)
     }
 
+    async fn blocked_until(&self, key: &str) -> Result<i64> {
+        let row: Option<Blocked> = self.first(sql::BLOCKED_UNTIL, &[text(key)]).await?;
+        Ok(row.map_or(0, |r| r.blocked_until as i64))
+    }
+
     async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {
         let row: Option<Blocked> = self
             .first(
