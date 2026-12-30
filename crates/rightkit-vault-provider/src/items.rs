@@ -188,6 +188,8 @@ struct Draft {
     id: Option<String>,
     collection: Option<String>,
     kind: ItemKind,
+    /// The record type of a new item (`form::forms`); without one, its kind's own. An item keeps its type.
+    template: Option<String>,
     title: String,
     username: Option<String>,
     #[serde(default)]
@@ -539,6 +541,8 @@ struct SecretField<'a> {
 #[derive(Serialize)]
 struct ItemReply<'a> {
     id: &'a str,
+    /// The record type, for the words; empty for a type this build does not know.
+    template: &'a str,
     title: &'a str,
     kind: ItemKind,
     username: Option<&'a str>,
@@ -589,6 +593,7 @@ fn item(vault: &Vault, layout: &Layout, id: &str) -> Answer {
     }
     secret_json(&ItemReply {
         id: &item.id,
+        template: &form.template,
         title: &item.title,
         kind: item.kind,
         username: item.username.as_deref(),
@@ -627,6 +632,7 @@ fn save(vault: &mut Vault, layout: &Layout, draft: Draft, now: u64) -> Answer {
         id,
         collection,
         kind,
+        template,
         title,
         mut username,
         mut origins,
@@ -642,6 +648,24 @@ fn save(vault: &mut Vault, layout: &Layout, draft: Draft, now: u64) -> Answer {
         .collect();
     let old = match &id {
         Some(id) => Some(visible(vault, id)?),
+        None => None,
+    };
+    let meta = match template {
+        Some(_) if old.is_some() => {
+            return Err(Failure::malformed("an item keeps its type"));
+        }
+        Some(template) => {
+            if !form::forms()
+                .iter()
+                .any(|f| f.template == template && f.kind == kind)
+            {
+                return Err(Failure::malformed("no such record type"));
+            }
+            Some(ItemMeta {
+                template: Some(template),
+                ..ItemMeta::default()
+            })
+        }
         None => None,
     };
     match &old {
@@ -709,7 +733,7 @@ fn save(vault: &mut Vault, layout: &Layout, draft: Draft, now: u64) -> Answer {
         origins,
         fields,
         secrets,
-        meta: None,
+        meta,
         keep_history: true,
     };
     check_draft(&draft)?;
@@ -1220,6 +1244,31 @@ mod tests {
         let done = f.text(&request("import"))?;
         assert!(done.contains("\"saved\":1") && !done.contains(&made_up("csv")));
         assert_eq!(*at(&f.ask(request("import"))?, "/skipped"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_is_made_as_the_type_it_names_and_keeps_it() -> TestResult {
+        let f = Fixture::new()?;
+        let made = f.ask(json!({"op": "save", "draft": {"kind": "record", "template": "wifi",
+            "title": "Home", "fields": {"network": "made up"}, "secrets": {"password": made_up("wifi")}}}))?;
+        let id = at(&made, "/id").clone();
+        let item = f.ask(json!({"op": "item", "id": id}))?;
+        assert_eq!(*at(&item, "/template"), "wifi");
+        let retyped = json!({"op": "save", "draft": {"id": id, "kind": "record", "template": "passport", "title": "Home"}});
+        assert_eq!(f.code(retyped), Some("malformed"));
+        for (kind, template) in [("login", "wifi"), ("record", "no_such_type")] {
+            let wrong =
+                json!({"op": "save", "draft": {"kind": kind, "template": template, "title": "x"}});
+            assert_eq!(f.code(wrong), Some("malformed"), "{template}");
+        }
+        f.ask(
+            json!({"op": "save", "draft": {"id": id, "kind": "record", "title": "Away",
+            "fields": {"network": "made up"}}}),
+        )?;
+        let item = f.ask(json!({"op": "item", "id": id}))?;
+        assert_eq!(*at(&item, "/template"), "wifi");
+        assert_eq!(*at(&item, "/title"), "Away");
         Ok(())
     }
 

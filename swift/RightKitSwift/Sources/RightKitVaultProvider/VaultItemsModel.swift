@@ -48,6 +48,8 @@ public struct VaultItemDetail: Decodable, Sendable, Equatable, Identifiable {
         public let revealable: Bool
     }
     public let id: String
+    /// The record type (`VaultItemForm.template`); empty for one this version does not know.
+    public let template: String
     public let title: String
     public let kind: String
     public let username: String?
@@ -58,7 +60,7 @@ public struct VaultItemDetail: Decodable, Sendable, Equatable, Identifiable {
     public let fields: [Field]
     public let secrets: [Secret]
     enum CodingKeys: String, CodingKey {
-        case id, title, kind, username, origins, folder, editable, fields, secrets
+        case id, template, title, kind, username, origins, folder, editable, fields, secrets
         case updatedAt = "updated_at"
     }
 }
@@ -91,17 +93,20 @@ public struct VaultItemDraft: Encodable, Sendable {
     public var id: String?
     public var collection: String?
     public var kind: String
+    /// The record type of a new item; an item keeps its type.
+    public var template: String?
     public var title: String
     public var username: String?
     public var origins: [String]
     public var fields: [String: String]
     public var secrets: [String: String]
 
-    public init(id: String? = nil, collection: String? = nil, kind: String, title: String, username: String? = nil,
-                origins: [String] = [], fields: [String: String] = [:], secrets: [String: String] = [:]) {
+    public init(id: String? = nil, collection: String? = nil, kind: String, template: String? = nil,
+                title: String, username: String? = nil, origins: [String] = [], fields: [String: String] = [:], secrets: [String: String] = [:]) {
         self.id = id
         self.collection = collection
         self.kind = kind
+        self.template = template
         self.title = title
         self.username = username
         self.origins = origins

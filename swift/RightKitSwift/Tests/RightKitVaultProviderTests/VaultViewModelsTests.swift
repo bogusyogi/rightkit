@@ -747,7 +747,7 @@ final class VaultViewModelsTests: XCTestCase {
         _ = await session.unlockWithBiometry(reason: "Unlock")
         let model = VaultItemsModel(library: library, vaultURL: vaultURL, session: session)
 
-        library.itemsAnswer = #"{"id":"item_1","title":"Example","kind":"note","username":null,"origins":[],"folder":"col_1","updated_at":1,"editable":true,"fields":[],"secrets":[{"name":"note","label":null,"revealable":true}]}"#
+        library.itemsAnswer = #"{"id":"item_1","template":"note","title":"Example","kind":"note","username":null,"origins":[],"folder":"col_1","updated_at":1,"editable":true,"fields":[],"secrets":[{"name":"note","label":null,"revealable":true}]}"#
         try await model.open("item_1")
         library.itemsAnswer = #"{"value":"synthetic-note"}"#
         try await model.reveal("note")
