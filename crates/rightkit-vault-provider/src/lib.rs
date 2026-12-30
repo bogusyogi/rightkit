@@ -15,6 +15,7 @@
 //!   [`ops::generate`], [`ops::create_passkey`], and the card and address fills [`ops::fill_items`], [`ops::card_fill`],
 //!   [`ops::address_fill`]. A reply that holds a secret ([`ops::generate`], [`ops::reveal_login`], [`ops::card_fill`],
 //!   [`Session::password_fill_json`]) is a zeroing byte buffer; [`ops::envelope_secret`] wraps it for a host.
+//! * **The host's vault screens**: [`items::call`] (browse, read, save, trash, import, strength and check-up).
 //!
 //! Every refusal is a [`Failure`] with a stable code, a fixed detail and a [`Status`]. No error carries a value.
 //! The host's boundary (a JNI call, a C ABI function, a Swift wrapper) is not in this crate. [`ops::envelope`] is a plain
@@ -29,6 +30,7 @@ pub mod caller;
 pub mod cloudflare;
 mod error;
 mod filelock;
+pub mod items;
 mod layout;
 pub mod lock;
 pub mod logins;

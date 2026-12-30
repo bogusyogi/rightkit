@@ -19,7 +19,8 @@
 //!   thread that opens the file by path (`rkvp_vault_open`, `rkvp_save_login`, `rkvp_passkey_create`) waits for that
 //!   close. The same thread answers `Status::Locked` at once: close the handle first.
 //! * The root key is copied inside each call and zeroed there. The caller zeroes its own copy.
-//! * Every length is bounded (1 MiB) before a slice is made from it.
+//! * Every length is bounded (1 MiB, and `items::MAX_REQUEST_BYTES` for the request of `rkvp_vault_items`) before a slice
+//!   is made from it.
 
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -27,7 +28,7 @@ use std::path::Path;
 
 /// The type `export_layout_abi!`'s layout function returns.
 pub use rightkit_vault_provider::Layout;
-use rightkit_vault_provider::{ops, password_fill_at, Failure, Session, Status};
+use rightkit_vault_provider::{caller, items, ops, password_fill_at, Failure, Session, Status};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -39,7 +40,7 @@ mod sync_ffi;
 pub use sync_ffi::*;
 
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 8;
+pub const ABI_VERSION: i32 = 9;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 
@@ -101,6 +102,16 @@ pub(crate) fn run<F: FnOnce() -> Result<(), Failure>>(body: F) -> i32 {
 ///
 /// `pointer` is null or points to a NUL-terminated string that stays valid and unchanged for `'a`.
 unsafe fn text<'a>(pointer: *const c_char) -> Result<&'a str, Failure> {
+    // SAFETY: this function's contract is `text_up_to`'s, passed through unchanged.
+    unsafe { text_up_to(pointer, MAX_INPUT_BYTES) }
+}
+
+/// [`text`] with its own length limit.
+///
+/// # Safety
+///
+/// As for [`text`].
+unsafe fn text_up_to<'a>(pointer: *const c_char, max: usize) -> Result<&'a str, Failure> {
     if pointer.is_null() {
         return Err(Failure::malformed("argument"));
     }
@@ -109,7 +120,7 @@ unsafe fn text<'a>(pointer: *const c_char) -> Result<&'a str, Failure> {
     let text = c_text
         .to_str()
         .map_err(|_| Failure::malformed("text is not UTF-8"))?;
-    if text.len() > MAX_INPUT_BYTES {
+    if text.len() > max {
         return Err(Failure::malformed("text is too long"));
     }
     Ok(text)
@@ -614,6 +625,42 @@ pub unsafe extern "C" fn save_login<L: HostLayout>(
     })
 }
 
+/// The body of `rkvp_vault_items`, with the host's layout. Runs one request of `rightkit_vault_provider::items` on the
+/// vault at `path` and writes its JSON answer to `out`. The answer of `reveal` holds a secret; `rkvp_buffer_free` zeroes
+/// it. A request that writes holds the write lock. Answers `Status::Locked` when this thread holds an open handle.
+///
+/// # Safety
+///
+/// `path` and `request_json` are NUL-terminated UTF-8 strings valid for the call; `root_key` points to `root_key_len`
+/// readable bytes valid for the call; `out` points to writable memory for one `RkvpBuffer`.
+pub unsafe extern "C" fn vault_items<L: HostLayout>(
+    path: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    request_json: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises NUL-terminated strings valid for the call.
+        let path = unsafe { text(path) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes at `root_key` valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        // SAFETY: as above, for the strings. An import's request is longer than other text.
+        let request = unsafe { text_up_to(request_json, items::MAX_REQUEST_BYTES) }?;
+        let json = items::call(
+            Path::new(path),
+            &L::layout(),
+            key,
+            request,
+            caller::now_unix(),
+        )?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json) }
+    })
+}
+
 /// The body of `rkvp_passkey_create`, with the host's layout. Creates and stores a passkey in the vault at `path` and writes `{"response_json"}` to `out`: the registration response
 /// for the system. `user_verified` must be 1: the caller's word that the person was verified for this very request.
 /// Any other value creates nothing. Answers `Status::Locked` when this thread holds an open handle on the vault.
@@ -797,6 +844,30 @@ macro_rules! export_layout_abi {
                     title,
                     username,
                     password,
+                    out,
+                )
+            }
+        }
+
+        /// `rkvp_vault_items` of the header.
+        ///
+        /// # Safety
+        /// The pointers meet the contract of `rightkit_vault_provider_ffi::vault_items`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_vault_items(
+            path: *const ::std::ffi::c_char,
+            root_key: *const u8,
+            root_key_len: usize,
+            request_json: *const ::std::ffi::c_char,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: vault_items's exact pointer contracts are passed through.
+            unsafe {
+                $crate::vault_items::<RkvpHostLayout>(
+                    path,
+                    root_key,
+                    root_key_len,
+                    request_json,
                     out,
                 )
             }

@@ -137,6 +137,8 @@ public protocol VaultCopyItemLibrary: VaultCopyLibrary {
     func cardFill(_ vault: Vault, recordID: String) throws -> Data
     func addressFill(_ vault: Vault, recordID: String, addressID: String) throws -> Data
     func generatePassword(optionsJSON: String) throws -> Data
+    /// One request of `rkvp_vault_items` over every item. The answer of `reveal` holds a secret.
+    func vaultItems(path: String, key: Data, requestJSON: Data) throws -> Data
 }
 
 // At file scope: Swift refuses a type declared inside a generic context.

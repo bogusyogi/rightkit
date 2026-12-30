@@ -1,5 +1,10 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Breaking (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): vault provider ABI 9 (`rightkit-vault-provider-ffi` 0.5.0). `VaultCopyItemLibrary` requires `vaultItems(path:key:requestJSON:)`. New `VaultItemsModel`: every item kind, edit, trash, restore, delete, import, password strength and check-up.
+- `VaultProviderController.presentNoMatch(sites:oneTimeCodesOnly:onClose:)`: the host can say that the vault has nothing for this place. The default ends the request at once, as before.
+
 ## 0.20.0 - 2026-12-30
 
 - Breaking (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): vault provider ABI 8 (`rightkit-vault-provider-ffi` 0.4.0). A phone signs in at the site: `beginSiteSignIn`, `finishSiteSignIn`, then `openVault(_:masterPassword:)` or `pair(_:invitation:)` with the `VaultSignedIn`. `VaultAccountLogin`, `signUp`, `signIn` and `recoverBindEmail` are gone.
