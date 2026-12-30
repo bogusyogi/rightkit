@@ -84,8 +84,18 @@ export interface CommandMap {
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */
-  /** `stored` false: the new password and code hold, but this browser could not keep the vault. Show the code, then sign in. */
-  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string; stored: boolean } };
+  /**
+   * The new master password holds in every case.
+   * `stored` false: this browser could not keep the vault; what it held is untouched, there is no new recovery code and
+   * the old one still works. Use another browser, or `forget_vault` here and sign in.
+   * `codeActive` false: the new code works only after the next sync that reaches the server. Say to keep the old one until
+   * `recovery_code_active` says yes.
+   */
+  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string; stored: boolean; codeActive: boolean } };
+  /** Has the server the vault's header as it is here, so that the newest recovery code works? Asked with the vault open. */
+  recovery_code_active: { params: Record<string, never>; result: { active: boolean } };
+  /** Remove this browser's vault, on the person's yes: `recover_local` or the status says what is lost. The vault must be locked. */
+  forget_vault: { params: Record<string, never>; result: { forgotten: true } };
   /** With the vault open: create options for a recovery passkey. Refused for a vault that does not sync. */
   recovery_passkey_begin: { params: Record<string, never>; result: RecoveryPasskeyOptions };
   /** The new passkey's 32-byte PRF output. The buffer is zeroed on every path. */

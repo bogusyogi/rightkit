@@ -71,7 +71,7 @@ test("on the person's yes the recovered vault takes the place of the held one an
   const done = await call("recover_complete", { ...RESET, replace: true });
   assert.equal(done.ok, true, JSON.stringify(done));
   // The fake core cannot sync, so the first pass fails; the answer still arrives.
-  assert.deepEqual(done.ok && done.result, { account: "vault_1", newRecoveryCode: "RPR1-NEW", stored: true });
+  assert.deepEqual(done.ok && done.result, { account: "vault_1", newRecoveryCode: "RPR1-NEW", stored: true, codeActive: false });
   assert.equal(await backend.get("sync", "syncState"), undefined, "nothing of the old vault stays");
   assert.equal(await backend.get("sync", "syncOrigin"), "YWRkcmVzcw");
   assert.deepEqual(sent, ["https://w.example/rotate"]);
@@ -93,7 +93,7 @@ test("a vault of someone else is named as such", async () => {
   assert.equal(local.ok && (local.result as { held: { otherAccount: boolean } }).held.otherAccount, true);
 });
 
-test("when the browser cannot keep the vault the old one stays whole and the new code is still shown", async () => {
+test("when the browser cannot keep the vault the old one stays whole and no code is shown that never works", async () => {
   const backend = new MemoryBackend();
   const { call, file } = await harness("vault_1", backend);
   await call("recover_cf_consent", {});
@@ -101,23 +101,25 @@ test("when the browser cannot keep the vault the old one stays whole and the new
   backend.write = async () => { throw new Error("disk full"); };
   const done = await call("recover_complete", { ...RESET, replace: true });
   backend.write = write;
-  assert.deepEqual(done.ok && done.result, { account: "vault_1", newRecoveryCode: "RPR1-NEW", stored: false });
+  assert.deepEqual(done.ok && done.result, { account: "vault_1", newRecoveryCode: "", stored: false, codeActive: false });
   assert.equal(await file(), "T0xE");
+  assert.equal((await call("forget_vault", {})).ok, true);
+  assert.equal(await file(), undefined);
 });
 
 test("a change counts as unsent until a sync that sent everything", async () => {
   const backend = new MemoryBackend();
   const store = new CiphertextStore(backend);
   const delta = (file: string) => ({ meta: meta("vault_1", file), putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] });
-  const step = (status: object) => store.syncStep(() => ({ persisted: { meta: meta("vault_1", "TkVX"), collections: [], revisions: [] }, state: "c3RhdGU", status: status as Record<string, unknown> }));
+  const step = (status: object) => store.syncStep(() => ({ persisted: { meta: meta("vault_1", "TkVX"), collections: [], revisions: [] }, state: "c3RhdGU", ...status }));
   const unsent = async () => (await store.held())?.unsent;
   await store.apply(delta("T0xE"));
   assert.equal(await unsent(), true);
-  await step({ code: "offline" });
+  await step({});
   assert.equal(await unsent(), true);
-  await step({ code: "ok", problem: "one item was refused" });
+  await step({ sent: false });
   assert.equal(await unsent(), true);
-  await step({ code: "ok", problem: null });
+  await step({ sent: true });
   assert.equal(await unsent(), false);
   await store.apply(delta("T0xF"));
   assert.equal(await unsent(), true);

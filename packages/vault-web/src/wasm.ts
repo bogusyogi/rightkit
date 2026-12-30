@@ -125,6 +125,10 @@ export interface SyncReport {
   readonly roster: string | null;
   readonly state: string;
   readonly persisted: Omit<PersistedVault, "queue">;
+  /** The server has everything that is here. */
+  readonly sent: boolean;
+  /** The server has the vault's header as it is here: a new recovery code works from then on. */
+  readonly headerSent: boolean;
   /** The core has more to do: store this answer, then run the same step again. */
   readonly more?: boolean;
   readonly passwordChanged?: boolean;
@@ -349,6 +353,8 @@ function syncReport(raw: unknown): SyncReport {
     roster,
     state,
     persisted: decodePersisted(raw["persisted"]),
+    sent: raw["sent"] === true,
+    headerSent: raw["header_sent"] === true,
     ...flag("more", "more"),
     ...flag("password_changed", "passwordChanged"),
     ...flag("sync_owed", "syncOwed"),

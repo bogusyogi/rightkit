@@ -2,7 +2,7 @@
 
 ## 0.7.0
 
-- Breaking (`ABI_VERSION = 11`): `RecoveryMachine.accountId` names the account the Cloudflare proof is for.
+- Breaking (`ABI_VERSION = 11`): `RecoveryMachine.accountId` names the account the Cloudflare proof is for. A sync report has `sent` (the server has everything that is here) and `header_sent` (a new recovery code works).
 - Prana has one address, `prana.orthiclabs.com` (rightkit-account-client 0.1.2). Ward is unchanged.
 
 ## 0.6.0

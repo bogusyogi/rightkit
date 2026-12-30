@@ -168,7 +168,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   };
 
   /** Install an opened core as the session, or drop it if the index cannot be built. */
+  /** What the last sync step of the open vault said. */
+  let headerSent = false;
+
   function adopt(adapter: VaultCoreAdapter, vaultId: string): void {
+    headerSent = false;
     try {
       rebuildIndex(adapter);
     } catch (error) {
@@ -243,7 +247,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
         }
         throw error;
       }
-      if (core === adapter) rebuildIndex(adapter);
+      if (core === adapter) {
+        headerSent = report.headerSent;
+        rebuildIndex(adapter);
+      }
       return report;
     } finally {
       passing = false;
@@ -251,10 +258,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   }
 
   /** The vault sign-up, sign-in, or recovery made is stored in one write and kept open. */
-  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">, replace = false, onMade = (_code: string): void => undefined): Promise<string | undefined> {
+  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">, replace = false, onMade = (): void => undefined): Promise<string | undefined> {
     const made = await wasm.takeSignedUp(running);
     if (made === undefined) return undefined;
-    onMade(made.newRecoveryCode ?? "");
+    onMade();
     try {
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const db = await theStore();
@@ -272,11 +279,13 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
    * A joined vault's items come by sync. A pass that fails, or cannot run at all, is tried again by the background sync:
    * the vault is open and stored, and the caller still has its answer to give.
    */
-  async function firstPasses(adapter: VaultCoreAdapter): Promise<void> {
+  async function firstPasses(adapter: VaultCoreAdapter): Promise<SyncReport | undefined> {
+    let last: SyncReport | undefined;
     for (let pass = 0; pass < 2; pass += 1) {
-      const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now)).catch(() => undefined);
-      if (report?.status["code"] !== "ok") return;
+      last = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now)).catch(() => undefined);
+      if (last?.status["code"] !== "ok") break;
     }
+    return last;
   }
 
   /** Refused before anything reaches a server: what the server accepts could not be stored here afterwards. */
@@ -550,6 +559,17 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return { held: { otherAccount: held.vaultId !== account, synced: held.synced, unsent: held.unsent } };
     },
 
+    async recovery_code_active() {
+      requireCore();
+      return { active: headerSent };
+    },
+
+    async forget_vault() {
+      if (core) throw new CoreError("invalid", "Lock the vault first.");
+      await (await theStore()).wipe();
+      return { forgotten: true };
+    },
+
     async recover_complete(params) {
       if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
       if (core) throw new CoreError("invalid", "A vault is already open.");
@@ -560,20 +580,21 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       } finally {
         if (params.method === "prf") params.output.fill(0);
       }
-      // From here the server holds the new password and code: whatever happens in this browser, the person gets the code.
-      let newRecoveryCode = "";
-      let stored = true;
+      // The server holds the new password. The new code works only once the vault's header has been sent from here; until
+      // then the old one does. A browser that cannot keep the vault never sends it, so its code is not shown.
       const recovered = recovery.instance.accountId();
+      let answer = { account: recovered, newRecoveryCode: "", stored: false, codeActive: false };
+      let made = false;
       try {
-        await keepSignedUp(recovery.instance, params.replace === true, (code) => { newRecoveryCode = code; });
-        await firstPasses(requireCore());
+        const newRecoveryCode = await keepSignedUp(recovery.instance, params.replace === true, () => { made = true; }) ?? "";
+        const last = await firstPasses(requireCore());
+        answer = { account: recovered, newRecoveryCode, stored: true, codeActive: last?.headerSent === true };
       } catch (error) {
-        if (newRecoveryCode === "") throw error;
-        stored = false;
+        if (!made) throw error;
       }
       recovery.instance.free();
       recovery = undefined;
-      return { account: recovered, newRecoveryCode, stored };
+      return answer;
     },
 
     async signup({ action, checkpoint }) {

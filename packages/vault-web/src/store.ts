@@ -68,8 +68,8 @@ export interface SyncRecords {
 export interface SyncResult {
   readonly persisted: Omit<PersistedVault, "queue">;
   readonly state: string;
-  /** The core's status of the step. `ok` without a `problem` means that everything here was sent. */
-  readonly status?: Readonly<Record<string, unknown>>;
+  /** The core's word that the server has everything that is here. */
+  readonly sent?: boolean;
 }
 
 /** One change inside a write. `put` without a key is for stores keyed by a field of the record. */
@@ -318,7 +318,7 @@ export class CiphertextStore {
       for (const c of vault.collections) ops.push({ op: "put", store: "collections", value: c });
       for (const r of vault.revisions) ops.push({ op: "put", store: "revisions", value: r });
       ops.push({ op: "put", store: "sync", key: SYNC_KEYS.state, value: state });
-      if (result.status?.["code"] === "ok" && (result.status["problem"] ?? null) === null) ops.push({ op: "put", store: "sync", key: SYNC_KEYS.unsent, value: "0" });
+      if (result.sent === true) ops.push({ op: "put", store: "sync", key: SYNC_KEYS.unsent, value: "0" });
       this.seen = { vaultId: vault.meta.vaultId, generation: await this.writeNext(ops) };
       return result;
     });
