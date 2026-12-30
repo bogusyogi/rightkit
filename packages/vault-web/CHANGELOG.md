@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- Breaking (`WASM_ABI_VERSION = 13`): needs `rightkit-vault-wasm` 0.9.0. No change of its own.
+
 ## 0.10.0
 
 - Breaking (`WASM_ABI_VERSION = 12`): needs `rightkit-vault-wasm` 0.8.0. `totp` also answers `period`.

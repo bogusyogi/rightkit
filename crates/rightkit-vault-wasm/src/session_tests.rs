@@ -252,3 +252,27 @@ fn sign_up_makes_a_vault_the_worker_can_be_claimed_with() -> TestRes {
     assert_eq!(recovered.account(), ACCOUNT);
     Ok(())
 }
+
+#[test]
+fn a_local_copy_is_recovered_from_a_pasted_sheet_and_the_text_is_not_echoed() -> TestRes {
+    let mut core = made()?;
+    let code = core.new_recovery_code()?;
+    let stored = core.persisted_json()?;
+    let another = rightkit_vault_sync::recovery::generate_code()?;
+    let none = zeroize::Zeroizing::new("a sheet with no code".to_string());
+    assert_eq!(
+        code_of(Core::recover(&stored, none, secret(OTHER))),
+        Some(Code::RecoveryCodeMissing)
+    );
+    let two = zeroize::Zeroizing::new(format!("{}\n{}", *code, *another));
+    let refused = Core::recover(&stored, two, secret(OTHER)).err();
+    assert!(refused.is_some_and(|e| {
+        e.code() == Code::RecoveryCodesDiffer && !e.to_string().contains("RPR1")
+    }));
+    let sheet = zeroize::Zeroizing::new(format!(
+        "Recovery sheet\nRecovery code\n{}\nThis code is only for a forgotten master password.",
+        code.to_lowercase()
+    ));
+    assert!(Core::recover(&stored, sheet, secret(OTHER)).is_ok());
+    Ok(())
+}

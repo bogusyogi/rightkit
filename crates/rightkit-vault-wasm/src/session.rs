@@ -38,7 +38,7 @@ use crate::crypt::{
     aead_open, aead_seal, hex_encode, hkdf32, open_device_keys, seal_device_keys, seeds_of,
     NONCE_LEN,
 };
-use crate::error::{from_vault, Code, CoreError, Result};
+use crate::error::{from_vault, pasted_code, Code, CoreError, Result};
 use crate::origin::PinnedOrigin;
 use crate::prf::{self, Bound, PrfInput, VaultSeal};
 use crate::roster::PinWire;
@@ -480,7 +480,7 @@ impl Core {
                 "That recovery code does not open this vault.",
             )
         };
-        let secret = canonicalize(&code).map_err(|_| refused())?;
+        let secret = pasted_code(&code)?;
         drop(code);
         vault
             .unlock_with_recovery(secret.as_bytes(), &wrap)

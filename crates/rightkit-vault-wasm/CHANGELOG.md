@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- Breaking (`ABI_VERSION = 13`): the additions below. Nothing was renamed or taken away, and every sentence is as it was.
+- The sign-up view has `errorCode` beside `error`, and `progress`: the steps known to be running or done.
+- `SignInMachine.failure()`: why the master password step failed.
+- `RecoveryMachine.passkeyEnrolled`: whether the server lists a recovery passkey.
+- A pass report has `problem_code`: `storage_withdrawn`, `storage_unavailable`, `device_removed` or `device_refused`.
+- Recovery takes a whole pasted recovery sheet. A long text with no code is `recovery_code_missing` and one with different codes `recovery_codes_differ`.
+
 ## 0.8.2
 
 - Fixed: the recovery sheet names the sign-in page as it is, `/login`, and the company as Orthic Labs.

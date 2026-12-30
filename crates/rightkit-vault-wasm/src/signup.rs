@@ -9,7 +9,7 @@
 #![deny(unsafe_code)]
 
 use data_encoding::BASE64URL_NOPAD;
-use rightkit_cloudflare_setup::ConsentRequest;
+use rightkit_cloudflare_setup::{ConnectError, ConsentRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -137,6 +137,19 @@ pub struct View<'a> {
     pub error: Option<&'static str>,
     /// The new vault is open in this tab, so the lock rules apply (P0.4).
     pub keys_held: bool,
+    /// The stable code of `error`; `other` where it has no code of its own.
+    pub error_code: Option<&'static str>,
+    /// What is known to be running or done while storage is set up. Cloudflare set-up is one request, so its steps are
+    /// only ever reported done, together.
+    pub progress: Vec<Progress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    /// `storage`, `service`, `cleanup` or `upload`.
+    pub step: &'static str,
+    /// `running` or `done`.
+    pub state: &'static str,
 }
 
 pub struct SignUp {
@@ -149,6 +162,9 @@ pub struct SignUp {
     /// Held only while `/signup/email` is in flight.
     master: Option<Zeroizing<String>>,
     error: Option<&'static str>,
+    error_code: Option<&'static str>,
+    /// The first sync of this tab's sign-up sent everything.
+    uploaded: bool,
 }
 
 impl SignUp {
@@ -173,6 +189,8 @@ impl SignUp {
             session_account: None,
             master: None,
             error: None,
+            error_code: None,
+            uploaded: false,
         }
     }
 
@@ -216,12 +234,32 @@ impl SignUp {
             local_only: self.cp.local_only,
             error: self.error,
             keys_held: self.cp.stage == Stage::RecoverySheet,
+            error_code: self.error_code,
+            progress: self.progress(),
         }
+    }
+
+    fn progress(&self) -> Vec<Progress> {
+        let upload = match self.cp.stage {
+            Stage::FirstSync => "running",
+            Stage::Done if self.uploaded => "done",
+            _ => return Vec::new(),
+        };
+        [
+            ("storage", "done"),
+            ("service", "done"),
+            ("cleanup", "done"),
+            ("upload", upload),
+        ]
+        .into_iter()
+        .map(|(step, state)| Progress { step, state })
+        .collect()
     }
 
     fn at(&mut self, stages: &[Stage]) -> Result<()> {
         if stages.contains(&self.cp.stage) {
             self.error = None;
+            self.error_code = None;
             Ok(())
         } else {
             Err(CoreError::invalid("That step is not the current one."))
@@ -232,6 +270,7 @@ impl SignUp {
     fn refuse(&mut self, stage: Stage, error: CoreError) -> Effect {
         self.cp.stage = stage;
         self.error = Some(error.message());
+        self.error_code = Some(error.reason().unwrap_or("other"));
         Effect::None
     }
 
@@ -504,7 +543,8 @@ impl SignUp {
             }
             Ok(_) => Ok(self.refuse(
                 Stage::SignInAgain,
-                CoreError::invalid("That sign-in belongs to another account."),
+                CoreError::invalid("That sign-in belongs to another account.")
+                    .because("other_account"),
             )),
             Err(error) => {
                 self.account_password = None;
@@ -530,6 +570,7 @@ impl SignUp {
         let mut sealed = nonce.to_vec();
         sealed.extend_from_slice(&body);
         self.cp.local_only = false;
+        self.uploaded = false;
         self.cp.stage = Stage::Provisioning;
         self.account_password = None;
         Ok(Effect::Redirect {
@@ -548,25 +589,38 @@ impl SignUp {
         now_seconds: u64,
     ) -> Result<Effect> {
         self.at(&[Stage::Provisioning, Stage::Connect])?;
-        let failed = |s: &mut SignUp, message: &'static str| {
-            s.refuse(Stage::ProvisionFailed, CoreError::invalid(message));
+        let failed = |s: &mut SignUp, reason: &'static str, message: &'static str| {
+            let error = CoreError::invalid(message).because(reason);
+            s.refuse(Stage::ProvisionFailed, error);
             Ok(Effect::ForgetRedirect)
         };
         let Some(record) = open_redirect(tab_key, sealed) else {
-            return failed(self, "This tab lost its place. Connect Cloudflare again.");
+            return failed(
+                self,
+                "lost_place",
+                "This tab lost its place. Connect Cloudflare again.",
+            );
         };
         let consent = ConsentRequest {
             state: record.state,
             code_verifier: record.code_verifier,
         };
-        let Ok(code) = consent.code_from_return(query) else {
-            return failed(
-                self,
-                "Cloudflare did not grant access. Connect again to retry.",
-            );
+        let code = match consent.code_from_return(query) {
+            Ok(code) => code,
+            Err(refusal) => {
+                return failed(
+                    self,
+                    consent_reason(refusal, query),
+                    "Cloudflare did not grant access. Connect again to retry.",
+                )
+            }
         };
         if record.expires_at <= now_seconds {
-            return failed(self, "Too long passed at Cloudflare. Connect again.");
+            return failed(
+                self,
+                "too_slow",
+                "Too long passed at Cloudflare. Connect again.",
+            );
         }
         let request = account::provision(&Provision {
             level1_session: &record.level1_session,
@@ -653,7 +707,25 @@ impl SignUp {
         self.at(&[Stage::FirstSync])?;
         self.cp.sheet = None;
         self.cp.stage = Stage::Done;
+        self.uploaded = true;
         Ok(Effect::None)
+    }
+}
+
+/// Why Cloudflare's answer carried no code this tab may use. Only the person saying no is `consent_denied`; an answer
+/// that names no request is one that was left, and one for another request is one this tab cannot place.
+fn consent_reason(refusal: ConnectError, query: &str) -> &'static str {
+    let has = |wanted: &str| {
+        query
+            .trim_start_matches('?')
+            .split('&')
+            .any(|pair| pair.starts_with(wanted))
+    };
+    match refusal {
+        ConnectError::Refused if has("error=access_denied") => "consent_denied",
+        ConnectError::Refused => "consent_cancelled",
+        _ if !has("state=") => "consent_cancelled",
+        _ => "lost_place",
     }
 }
 

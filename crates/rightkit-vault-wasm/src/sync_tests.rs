@@ -336,6 +336,38 @@ fn a_refused_sign_in_carries_no_roster() -> TestRes {
     let report = b.pass(&mut sync, NOW)?;
     assert_ne!(report.pointer("/status/code"), Some(&json!("ok")));
     assert_eq!(report.get("roster"), Some(&Value::Null), "{report}");
+    assert_eq!(
+        report.get("problem_code"),
+        Some(&json!("device_refused")),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_server_that_is_silent_or_gone_has_its_own_code() -> TestRes {
+    for (status, code) in [
+        (None, "storage_unavailable"),
+        (Some(503), "storage_unavailable"),
+        (Some(404), "storage_withdrawn"),
+    ] {
+        let mut b = browser()?;
+        let mut sync = b.open(None)?;
+        let fetch = |_: Call<'_>| {
+            status.map(|status| Reply {
+                status,
+                body: Vec::new(),
+                retry_after_seconds: None,
+            })
+        };
+        let report: Value = serde_json::from_str(&sync.pass(&mut b.core, &fetch, NOW)?)?;
+        assert_eq!(report.get("problem_code"), Some(&json!(code)), "{report}");
+    }
+    assert_eq!(
+        super::problem_code(Some("self_revoked"), 0),
+        Some("device_removed")
+    );
+    assert_eq!(super::problem_code(Some("ok"), 0), None);
     Ok(())
 }
 

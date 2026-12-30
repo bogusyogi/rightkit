@@ -149,7 +149,8 @@ fn client_refusal(error: ClientError) -> CoreError {
         ClientError::AccountExists => CoreError::new(
             Code::Conflict,
             "There is already an account for this email.",
-        ),
+        )
+        .because("account_taken"),
         ClientError::Refused => CoreError::new(Code::SignIn, "That sign-in was not accepted."),
         ClientError::TotpRequired => {
             CoreError::new(Code::SignIn, "Enter the code from your authenticator app.")
@@ -313,8 +314,8 @@ fn refusal_code(body: &str) -> Option<String> {
 }
 
 /// The sentence for a refusal the service names. One that asks the person to do something says what.
-fn named_refusal(code: &str) -> Option<CoreError> {
-    let (code, message) = match code {
+fn named_refusal(named: &str) -> Option<CoreError> {
+    let (code, message) = match named {
         "ticket_refused" => (
             Code::SignIn,
             "That took too long. Sign in and connect again.",
@@ -375,7 +376,26 @@ fn named_refusal(code: &str) -> Option<CoreError> {
         ),
         _ => return None,
     };
-    Some(CoreError::new(code, message))
+    let error = CoreError::new(code, message);
+    Some(match reason_of(named) {
+        Some(reason) => error.because(reason),
+        None => error,
+    })
+}
+
+/// `View::error_code` of a refusal the service names.
+fn reason_of(named: &str) -> Option<&'static str> {
+    Some(match named {
+        "ticket_refused" => "too_slow",
+        "vault_taken" => "other_account",
+        "not_the_owner" | "not_proven" => "none_eligible",
+        "choose_cloudflare_account" | "choose_account" => "several_eligible",
+        "bundle_mismatch" | "bad_request" => "page_outdated",
+        "revoke_failed" => "permission_kept",
+        "upstream_error" => "cloudflare_unexpected",
+        "storage_error" | "config_error" => "service_fault",
+        _ => return None,
+    })
 }
 
 fn refusal(status: u16, body: &str) -> CoreError {

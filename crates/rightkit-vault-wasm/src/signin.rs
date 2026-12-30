@@ -57,6 +57,18 @@ pub struct SignIn {
     /// The vault opened from the server's header, kept until this browser is on the device list.
     joining: Option<Made>,
     enrolled: bool,
+    /// Why the last step of the master password failed ([`SignIn::failure`]).
+    failure: Option<&'static str>,
+}
+
+/// The code of a Worker's answer that stopped a step of the master password; `on_401` is what `401` means there.
+fn failure_of(status: u16, on_401: &'static str) -> &'static str {
+    match status {
+        401 => on_401,
+        429 => "too_many_attempts",
+        0 | 500..=599 => "server_unreachable",
+        _ => "server_refused",
+    }
 }
 
 fn not_proven() -> CoreError {
@@ -181,11 +193,17 @@ impl SignIn {
         body: &str,
         master: &str,
     ) -> Result<WorkerRequest> {
+        self.failure = None;
         if status != 200 {
+            // The ticket is what was refused: nothing made from the password has been sent yet.
+            self.failure = Some(failure_of(status, "sign_in_ended"));
             return Err(worker_refusal(status));
         }
         let challenge = Challenge::parse(body.as_bytes())
-            .map_err(|_| no_answer())?
+            .map_err(|_| {
+                self.failure = Some("server_refused");
+                no_answer()
+            })?
             .with_app(app());
         crate::session::check_capacity(&challenge.kdf, 0)?;
         let (signed_in, origin) = self.account()?;
@@ -209,13 +227,18 @@ impl SignIn {
 
     /// The Worker took the proof: it returned a read-only session.
     pub fn prove_answer(&mut self, status: u16, body: &str) -> Result<()> {
+        self.failure = None;
         if self.proof.take().is_none() {
             return Err(CoreError::invalid("There is no proof under way."));
         }
         if status != 200 {
+            self.failure = Some(failure_of(status, "wrong_master_password"));
             return Err(worker_refusal(status));
         }
-        let session = parse_session(body.as_bytes()).map_err(|_| no_answer())?;
+        let session = parse_session(body.as_bytes()).map_err(|_| {
+            self.failure = Some("server_refused");
+            no_answer()
+        })?;
         self.session = Some(Zeroizing::new(session.session));
         self.proven = true;
         Ok(())
@@ -240,7 +263,9 @@ impl SignIn {
         body: &str,
         master: &str,
     ) -> Result<WorkerRequest> {
+        self.failure = None;
         if status != 200 {
+            self.failure = Some(failure_of(status, "sign_in_ended"));
             return Err(worker_refusal(status));
         }
         let session = self.session.clone().ok_or_else(not_proven)?;
@@ -261,7 +286,12 @@ impl SignIn {
             .map_err(|_| CoreError::format("The vault header is not readable."))?;
         crate::session::check_capacity(&kdf, 0)?;
         let mut vault = Vault::open_from_bytes(&header.to_file()).map_err(from_vault)?;
-        vault.unlock(master).map_err(from_vault)?;
+        if let Err(error) = vault.unlock(master).map_err(from_vault) {
+            if error.code() == Code::UnlockFailed {
+                self.failure = Some("wrong_master_password");
+            }
+            return Err(error);
+        }
 
         let mut seeds = Zeroizing::new([0u8; 64]);
         getrandom::fill(seeds.as_mut_slice()).map_err(|_| CoreError::internal())?;
@@ -301,6 +331,10 @@ impl SignIn {
     }
 
     pub fn enroll_answer(&mut self, status: u16) -> Result<()> {
+        self.failure = None;
+        if !(200..300).contains(&status) {
+            self.failure = Some(failure_of(status, "sign_in_ended"));
+        }
         if self.joining.is_none() || !(200..300).contains(&status) {
             self.joining = None;
             return Err(worker_refusal(status));
@@ -325,6 +359,12 @@ impl SignIn {
 
     pub fn proven(&self) -> bool {
         self.proven
+    }
+
+    /// After a step of the master password failed: `wrong_master_password`, `sign_in_ended`, `server_refused`,
+    /// `server_unreachable` or `too_many_attempts`. Pass status 0 to the step when the request got no answer.
+    pub fn failure(&self) -> Option<&'static str> {
+        self.failure
     }
 }
 
@@ -410,6 +450,39 @@ mod tests {
         assert_eq!(out.sync_address.as_deref(), Some(ORIGIN));
         let first = s.challenge_request()?;
         assert_eq!(first.url, format!("{ORIGIN}/v2/auth/challenge"));
+        Ok(())
+    }
+
+    #[test]
+    fn each_way_the_master_password_step_fails_has_its_own_code() -> Result<()> {
+        let vault =
+            Vault::create_in_memory_for_account(ACCOUNT, MASTER, "Personal", KdfParams::minimum())
+                .map_err(crate::error::from_vault)?;
+        let registered = registration(&vault).map_err(|_| no_answer())?;
+        let login = json!({"account_id": ACCOUNT, "sync_worker_url": ORIGIN,
+            "access_ticket": "ticket-made-up", "ticket_expires_at": 9});
+        let challenge = json!({"salt": registered.get("salt"), "kdf": registered.get("kdf"),
+            "nonce": "a0".repeat(16), "expires_at": 1_800_000_060u64});
+        let mut s = SignIn::default();
+        s.account_answer(200, &login.to_string())?;
+        for (status, code) in [
+            (0, "server_unreachable"),
+            (503, "server_unreachable"),
+            (401, "sign_in_ended"),
+            (403, "server_refused"),
+            (429, "too_many_attempts"),
+        ] {
+            assert!(s.challenge_answer(status, "", MASTER).is_err());
+            assert_eq!(s.failure(), Some(code), "{status}");
+        }
+        s.challenge_answer(200, &challenge.to_string(), "another password entirely")?;
+        assert_eq!(s.failure(), None);
+        assert!(s.prove_answer(401, "").is_err());
+        assert_eq!(s.failure(), Some("wrong_master_password"));
+        s.challenge_answer(200, &challenge.to_string(), MASTER)?;
+        s.prove_answer(200, r#"{"session":"s","expires_at":9}"#)?;
+        assert!(s.header_answer(401, "", MASTER).is_err());
+        assert_eq!(s.failure(), Some("sign_in_ended"));
         Ok(())
     }
 

@@ -31,7 +31,7 @@ use crate::crypt::{
     aead_open, aead_seal, hex_decode, hex_encode, random_array, seal_device_keys, seeds_of,
     NONCE_LEN,
 };
-use crate::error::{from_vault, Code, CoreError, Result};
+use crate::error::{from_vault, pasted_code, Code, CoreError, Result};
 use crate::keys::Made;
 use crate::origin::PinnedOrigin;
 use crate::roster::PinWire;
@@ -267,6 +267,19 @@ impl Recovery {
         Ok(())
     }
 
+    /// Does the vault's server list a recovery passkey? Reads the answer to `header_challenge_request`, which can then
+    /// be given to `header_challenge_answer` as usual. A hint for the screen: only opening the vault proves the wrap.
+    pub fn passkey_listed(status: u16, body: &str) -> Result<bool> {
+        if status != 200 {
+            return Err(worker_refusal(status));
+        }
+        let challenge = RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        Ok(challenge.recovery_wraps.iter().any(|raw| {
+            serde_json::from_value::<RecoveryWrap>(raw.clone())
+                .is_ok_and(|wrap| wrap.method() == RecoveryMethod::PasskeyPrf)
+        }))
+    }
+
     /// Record an existing level-1 sign-in answer (when the person already signed in before recovery).
     pub fn account_answer(&mut self, status: u16, body: &str) -> Result<Option<String>> {
         let signed = account::read_login(status, body)?;
@@ -441,9 +454,7 @@ impl Recovery {
             .with_app(app());
         let (wanted_method, secret_bytes): (RecoveryMethod, Zeroizing<Vec<u8>>) = match unlock {
             RecoveryUnlock::Code(code) => {
-                let canon = canonicalize(&code).map_err(|_| {
-                    CoreError::new(Code::RecoveryInvalid, "That recovery code is not valid.")
-                })?;
+                let canon = pasted_code(&code)?;
                 (
                     RecoveryMethod::Code,
                     Zeroizing::new(canon.as_bytes().to_vec()),
@@ -746,4 +757,21 @@ fn open_cf_redirect(tab_key: &str, sealed: &str) -> Option<CfRedirectRecord> {
     let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
     let plain = aead_open(key, app().cloudflare_recovery_aad.as_bytes(), nonce, body)?;
     serde_json::from_slice(&plain).ok()
+}
+
+#[cfg(test)]
+mod passkey_listed_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_that_is_not_one_is_refused() {
+        assert_eq!(
+            Recovery::passkey_listed(401, "").map_err(|e| e.code()),
+            Err(Code::SignIn)
+        );
+        assert_eq!(
+            Recovery::passkey_listed(200, "{}").map_err(|e| e.code()),
+            Err(Code::Sync)
+        );
+    }
 }
