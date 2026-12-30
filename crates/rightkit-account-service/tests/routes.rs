@@ -1607,10 +1607,14 @@ fn an_app_signs_in_through_the_browser_to_the_same_account() -> Outcome {
 
     let (_, body) = let_in(&harness, &begin(1), "sr_cust=tok1");
     let request = begin(1).finish(&string(&body, "return_to")?)?;
-    let (status, answer) = service.post(&request)?;
+    let (status, answer) = client::Transport::post(&service, &request)?;
     let signed = client::read_sign_in(status, &answer)?;
     assert_eq!(signed.account_id, string(&web, "account_id")?);
-    assert_eq!(service.post(&request)?.0, 401, "a code works once");
+    assert_eq!(
+        client::Transport::post(&service, &request)?.0,
+        401,
+        "a code works once"
+    );
     Ok(())
 }
 
