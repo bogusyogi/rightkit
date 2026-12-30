@@ -69,9 +69,11 @@ test("background: a capture is kept only after the lockdown check, and only from
 });
 
 test("background: the fill message names the document, never a frame id beside it (Chromium refuses both)", () => {
-  const write = between(background, "async fn write(", "async fn deliver_plan(");
-  assert.match(write, /"documentId": target\.document_id/);
-  assert.equal(write.includes("frameId"), false);
+  const send = between(background, "async fn send_page(", "async fn write(");
+  assert.match(send, /"documentId": target\.document_id/);
+  assert.equal(send.includes("frameId"), false);
+  // Every fill goes through it: no other send to a tab carries a fill.
+  assert.match(between(background, "async fn write(", "async fn deliver_plan("), /self\.send_page\(tab, target, &message\)/);
 });
 
 test("loader: the TypeScript background names no host method, and injects one packaged file into one document", () => {

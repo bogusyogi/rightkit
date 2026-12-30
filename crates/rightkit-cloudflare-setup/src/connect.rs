@@ -23,6 +23,13 @@ pub const CONNECT_SCOPES: [&str; 8] = [
     "workers-r2.write",
 ];
 
+/// What proving the account for recovery (R9) asks for: enough to list the person's Workers, and no write.
+pub const RECOVERY_SCOPES: [&str; 3] = [
+    "account-settings.read",
+    "memberships.read",
+    "workers-scripts.read",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectError {
     Config,
@@ -70,6 +77,22 @@ pub fn code_challenge(code_verifier: &str) -> String {
     BASE64URL_NOPAD.encode(&Sha256::digest(code_verifier.as_bytes()))
 }
 
+/// `scheme://host` of an installed app, such as `ward://cloudflare`; never a web or script scheme.
+fn is_app_redirect(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let plain = |t: &str| {
+        !t.is_empty()
+            && t.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+    };
+    plain(scheme)
+        && plain(rest)
+        && scheme.starts_with(|c: char| c.is_ascii_lowercase())
+        && !matches!(scheme, "http" | "https" | "file" | "data" | "javascript")
+}
+
 fn percent_encode(text: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for b in text.bytes() {
@@ -109,16 +132,40 @@ impl ConsentRequest {
         })
     }
 
-    /// The address to send this tab to.
+    /// The address to send this tab to for setup.
     pub fn authorize_url(
         &self,
         client_id: &str,
         redirect_uri: &str,
     ) -> Result<String, ConnectError> {
-        if client_id.trim().is_empty() || !redirect_uri.starts_with("https://") {
+        if !redirect_uri.starts_with("https://") {
             return Err(ConnectError::Config);
         }
-        let scope = CONNECT_SCOPES.join(" ");
+        self.url(client_id, redirect_uri, &CONNECT_SCOPES)
+    }
+
+    /// The address that proves the account for recovery, read-only. A phone app comes back to its own scheme.
+    pub fn recovery_url(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+    ) -> Result<String, ConnectError> {
+        if !redirect_uri.starts_with("https://") && !is_app_redirect(redirect_uri) {
+            return Err(ConnectError::Config);
+        }
+        self.url(client_id, redirect_uri, &RECOVERY_SCOPES)
+    }
+
+    fn url(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+        scopes: &[&str],
+    ) -> Result<String, ConnectError> {
+        if client_id.trim().is_empty() {
+            return Err(ConnectError::Config);
+        }
+        let scope = scopes.join(" ");
         let challenge = code_challenge(&self.code_verifier);
         let mut url = String::from(AUTHORIZE_URL);
         let pairs = [
@@ -202,6 +249,34 @@ mod tests {
         assert!(url.contains("scope=account-settings.read%20memberships.read%20"));
         assert!(!url.contains("offline_access"));
         assert!(url.ends_with("&code_challenge_method=S256"));
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_asks_for_no_write_and_takes_an_app_redirect() -> Result<(), ConnectError> {
+        for redirect in ["https://ward.orthiclabs.com/start", "ward://cloudflare"] {
+            let url = request().recovery_url("cid", redirect)?;
+            assert!(!url.contains("write"), "{url}");
+            assert!(url.contains(
+                "&scope=account-settings.read%20memberships.read%20workers-scripts.read&"
+            ));
+        }
+        for redirect in [
+            "http://ward.orthiclabs.com",
+            "javascript://x",
+            "ward://a b",
+            "ward",
+            "://x",
+        ] {
+            assert_eq!(
+                request().recovery_url("cid", redirect),
+                Err(ConnectError::Config)
+            );
+        }
+        assert_eq!(
+            request().authorize_url("cid", "ward://cloudflare"),
+            Err(ConnectError::Config)
+        );
         Ok(())
     }
 

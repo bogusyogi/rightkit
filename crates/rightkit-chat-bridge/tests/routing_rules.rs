@@ -190,6 +190,7 @@ fn linked(title: &str, liveness: &str) -> RemoteChats {
                 wake: String::new(),
                 account: String::new(),
                 capability: None,
+                former: Vec::new(),
             }],
         }),
         cached: None,

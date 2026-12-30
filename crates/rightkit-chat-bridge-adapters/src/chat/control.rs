@@ -20,6 +20,7 @@
 //! hub cannot find the chat (`chat::receive_posted`). `peers`,
 //! `send` to other computers, `status` and `inbox` need no hub.
 
+use super::ReceiptState;
 use super::envelope::now_ms;
 use super::store::Store;
 pub use rightkit_chat_bridge_core::chat::control::*;
@@ -38,14 +39,46 @@ pub fn settle_unkept(store: &Store, request: &Request) {
     if !settle(store, &request.id) {
         let value = json!({"op": request.op, "args": request.args});
         if !keep_dropped(store, &value) {
-            // `reply` removes the claim, so nothing tries this one again.
-            super::sendlog::event(
-                rightkit_logs::Level::Warn,
-                "chat.request.dropped_unkept",
-                json!({}),
-            );
+            warn_unkept();
         }
     }
+}
+
+// `reply` removes the claim, so nothing tries a request kept nowhere again.
+fn warn_unkept() {
+    super::sendlog::event(
+        rightkit_logs::Level::Warn,
+        "chat.request.dropped_unkept",
+        json!({}),
+    );
+}
+
+/// Hub side: a `deliver` request is done, with the receipt state `status` and `kept` when the
+/// message reached the chat or its inbox. `None` while its caller still waits: the reply tells it.
+/// Else the caller was told `queued`, and this is the state the message ended in, for the sender's
+/// update: a message kept nowhere goes to the chat's inbox (`settle_unkept`'s promise) and is
+/// `held`; with Chat off it is `refused`.
+pub fn settle_delivery(
+    store: &Store,
+    request: &Request,
+    status: &str,
+    kept: bool,
+) -> Option<ReceiptState> {
+    if settle(store, &request.id) {
+        return None;
+    }
+    let status = ReceiptState::parse(status).unwrap_or(ReceiptState::Unknown);
+    if kept {
+        return Some(status);
+    }
+    if !store.chat_enabled() {
+        return Some(ReceiptState::Refused);
+    }
+    if keep_dropped(store, &json!({"op": request.op, "args": request.args})) {
+        return Some(ReceiptState::Held);
+    }
+    warn_unkept();
+    Some(status)
 }
 
 /// Hub side: claim every waiting request by renaming it into `claimed/` (the claim

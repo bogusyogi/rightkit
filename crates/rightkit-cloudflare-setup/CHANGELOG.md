@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- `RECOVERY_SCOPES` and `ConsentRequest::recovery_url`: recovery asks for read access only, and may return to an app's own scheme.
 - `connect`: the same-tab consent request (PKCE S256, contract scopes, no `offline_access`); builds for wasm32.
 - `apply_over`: the same set-up for a host that can only call out asynchronously (a Cloudflare Worker). The
   orchestrator, spec and errors now build for wasm32; the blocking constructors, sign-in and token storage stay native.

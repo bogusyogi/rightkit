@@ -6,6 +6,7 @@ use rightkit_vault_import::commit::{commit, CommitOptions, FolderMode};
 use rightkit_vault_import::{import, Limits, SourceFormat};
 use serde::Serialize;
 
+use crate::app::app;
 use crate::error::{CoreError, Result};
 use crate::session::{seconds, Core};
 use crate::wire::DeltaWire;
@@ -33,7 +34,7 @@ impl Core {
             return Err(CoreError::invalid("The export file is too large."));
         }
         let format = SourceFormat::from_alias(source)
-            .ok_or_else(|| CoreError::invalid("Ward cannot read that kind of export."))?;
+            .ok_or_else(|| CoreError::invalid(app().import_unreadable))?;
         let batch = import(format, bytes, &Limits::default())
             .map_err(|_| CoreError::invalid("That file is not the export the chosen app makes."))?;
         let rejected = batch.report.rejected.len();

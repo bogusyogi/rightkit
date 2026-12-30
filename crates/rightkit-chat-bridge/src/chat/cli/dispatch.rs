@@ -36,6 +36,22 @@ pub(super) fn take_as_chat(args: Vec<String>) -> Result<(Vec<String>, Option<Str
     Ok((head, chat))
 }
 
+/// What the `peers` column says of a live chat: whether it is working now and what a message
+/// does to it (`roster::reach_word`). `live` says only that its process runs (#625). A chat
+/// whose listing gives no word (an older linked computer) says so rather than claim either.
+fn live_shown(state: &str, word: &str) -> String {
+    let does = match word {
+        "wake" => "wakes when idle".to_string(),
+        "queue" => "read at its next turn".to_string(),
+        "hold" => "held for its user's approval".to_string(),
+        _ => match word.strip_prefix("none:") {
+            Some(why) => format!("not reachable: {why}"),
+            None => "wake unknown (its computer does not say)".to_string(),
+        },
+    };
+    format!("live, {state}, {does}")
+}
+
 pub fn run(args: Vec<String>, machine: bool, cli_host: &'static dyn CliHost) -> Result<(), String> {
     let _ = HOST.set(cli_host);
     // Register the app host on every command, including sends before the first hook.
@@ -726,10 +742,6 @@ pub(super) fn peers(local: bool, machine: bool) -> Result<(), String> {
     };
     // `unknown` is never printed bare (#621): the column says why @product@ cannot tell, in words
     // that name only what the code looked at.
-    // `live` says only that the chat's process is running (#625). The column adds whether it is
-    // working now ("busy", else "idle"; the age column gives how long since its last activity) and
-    // what a message does to it: "wake" starts a turn, "queue" waits for its next prompt. A chat
-    // with no wake word says "wake unknown" rather than claim either.
     let liveness_shown = |peer: &chat::Peer, live: String| -> String {
         if live == "live" {
             let state = if peer.status == "busy" {
@@ -737,11 +749,7 @@ pub(super) fn peers(local: bool, machine: bool) -> Result<(), String> {
             } else {
                 "idle"
             };
-            return match peer.wake.as_str() {
-                "wake" => format!("live, {state}, a message wakes it"),
-                "queue" => format!("live, {state}, a message waits"),
-                _ => format!("live, {state}, wake unknown"),
-            };
+            return live_shown(state, &peer.wake);
         }
         if live != "unknown" {
             return live;
@@ -1358,4 +1366,23 @@ pub(super) fn finish_files(
 /// A session id cut to its first eight characters, for an error that must tell two chats apart.
 pub(super) fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
+}
+
+#[cfg(test)]
+mod live_shown_tests {
+    #[test]
+    fn a_live_row_says_what_a_message_does() {
+        let shown = |word| super::live_shown("idle", word);
+        assert_eq!(shown("wake"), "live, idle, wakes when idle");
+        assert_eq!(shown("queue"), "live, idle, read at its next turn");
+        assert_eq!(shown("hold"), "live, idle, held for its user's approval");
+        assert_eq!(
+            shown("none:no socket"),
+            "live, idle, not reachable: no socket"
+        );
+        assert_eq!(
+            shown(""),
+            "live, idle, wake unknown (its computer does not say)"
+        );
+    }
 }

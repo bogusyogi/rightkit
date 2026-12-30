@@ -53,6 +53,8 @@ pub mod ops;
 pub mod pairing;
 pub mod recovery;
 pub mod recovery_device;
+#[cfg(feature = "worker-auth")]
+pub mod recovery_wraps;
 pub mod roster;
 pub mod session;
 pub mod state;

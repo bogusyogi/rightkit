@@ -4,9 +4,11 @@
 //! `rightkit_vault_provider::{signin, phone}` so iOS and Android share one verified Rust implementation.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rightkit_vault_provider::net::{Http, Https};
-use rightkit_vault_provider::{phone, signin, Failure};
+use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin, Reached};
+use rightkit_vault_provider::{cloudflare, phone, signin, Failure};
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::SyncServer;
 use serde::Deserialize;
@@ -29,20 +31,24 @@ struct SignInRequest {
     totp: Option<String>,
 }
 
+/// The steps behind `nativeAccountRecover`.
 #[derive(Deserialize)]
-struct Proof {
-    oauth_code: String,
-    code_verifier: String,
-    redirect_uri: String,
-}
-
-#[derive(Deserialize)]
-struct RecoverRequest {
-    #[serde(default)]
-    email: Option<String>,
-    #[serde(default)]
-    totp: Option<String>,
-    proof: Proof,
+#[serde(tag = "op", rename_all = "snake_case")]
+enum RecoveryRequest {
+    /// Starts the Cloudflare sign-in: `{url, pending}`.
+    CfBegin {
+        client_id: String,
+        redirect_uri: String,
+    },
+    /// The address the browser came back to, and `pending`: `{proof}`.
+    CfFinish {
+        callback_url: String,
+        pending: String,
+    },
+    /// A forgotten master password: the proof and the recovery code, no Ward login (Contracts v1.4).
+    Recover { proof: String },
+    /// A forgotten Ward login: the proof and the new one. Its password is the `account_password` argument.
+    RecoverBindEmail { proof: String, email: String },
 }
 
 #[derive(Deserialize)]
@@ -78,7 +84,192 @@ fn enrolled_json(enrolled: &signin::Enrolled) -> Value {
     out
 }
 
-/// Level 1 + Level 2 sign-in to an existing synced account on Android (R2, P4.5).
+/// Pairing with another device's invitation, behind `nativeAccountSignIn` when the request names an `op`.
+#[derive(Deserialize)]
+#[serde(tag = "op")]
+enum PairingRequest {
+    /// Signs in at level 1 (the account password is the argument) and sends this device's request.
+    #[serde(rename = "join_begin")]
+    Begin {
+        email: String,
+        #[serde(default)]
+        totp: Option<String>,
+        invitation: String,
+    },
+    /// As far as the pairing goes now. `code` is what the person read off the other device.
+    #[serde(rename = "join_step")]
+    Step {
+        #[serde(default)]
+        code: Option<String>,
+    },
+    #[serde(rename = "join_close")]
+    Close,
+}
+
+fn drawn(screen: JoinScreen) -> Value {
+    match screen {
+        JoinScreen::WaitingOffer => json!({ "screen": "waiting_offer" }),
+        JoinScreen::ConfirmCode { code, approver } => {
+            json!({ "screen": "confirm_code", "code": code, "approver": approver })
+        }
+        JoinScreen::WaitingBundle => json!({ "screen": "waiting_bundle" }),
+        JoinScreen::Done(enrolled) => {
+            let mut done = enrolled_json(&enrolled);
+            if let Some(map) = done.as_object_mut() {
+                map.insert("screen".to_string(), json!("done"));
+            }
+            done
+        }
+    }
+}
+
+/// The one pairing in progress. It lives as long as the process: a phone that loses it starts again.
+struct Joining {
+    /// Moves on every begin, close and wipe: a call that started under an older one keeps and installs nothing.
+    generation: u64,
+    join: Option<PhoneJoin>,
+    /// While a step has the pairing out: the screen that stays drawn.
+    stepping: Option<Value>,
+}
+
+impl Joining {
+    fn end(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.join = None;
+        self.stepping = None;
+        self.generation
+    }
+}
+
+/// Never held over a request.
+static JOINING: Mutex<Joining> = Mutex::new(Joining {
+    generation: 0,
+    join: None,
+    stepping: None,
+});
+
+fn joining() -> MutexGuard<'static, Joining> {
+    JOINING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn closed() -> Value {
+    json!({ "screen": "closed" })
+}
+
+/// The same reply as the C path: `open_screen` says the pairing goes on.
+fn refusal(failure: &Failure, open: Option<&Value>) -> Value {
+    let mut refused = json!({
+        "screen": "refused", "code": failure.code, "message": failure.detail,
+    });
+    if let (Some(open), Some(map)) = (open, refused.as_object_mut()) {
+        for (from, to) in [("screen", "open_screen"), ("code", "pairing_code")] {
+            if let Some(field) = open.get(from) {
+                map.insert(to.to_string(), field.clone());
+            }
+        }
+    }
+    refused
+}
+
+/// Clears the mark of a running step that never came back, so that the next one is not refused for ever.
+struct SteppingOut(Option<u64>);
+
+impl Drop for SteppingOut {
+    fn drop(&mut self) {
+        if let Some(generation) = self.0 {
+            let mut state = joining();
+            if state.generation == generation {
+                state.stepping = None;
+            }
+        }
+    }
+}
+
+/// One step at a time; a second one is refused as `busy` while the pairing stays open.
+fn step_pairing(http: &dyn Http, code: Option<&str>) -> Result<Value, Failure> {
+    let (generation, mut join) = {
+        let mut state = joining();
+        if let Some(open) = &state.stepping {
+            let busy = Failure::new("busy", "a pairing step is already running");
+            return Ok(refusal(&busy, Some(open)));
+        }
+        let join = state
+            .join
+            .take()
+            .ok_or_else(|| Failure::new("not_found", "no pairing is open"))?;
+        state.stepping = Some(join.still_open().map_or(Value::Null, drawn));
+        (state.generation, join)
+    };
+    let mut out = SteppingOut(Some(generation));
+    let reached = join.reach(http, code);
+    out.0 = None;
+    // Held from the check through the install, so that a close or wipe is wholly before or after it.
+    let mut state = joining();
+    if state.generation != generation {
+        return Ok(closed());
+    }
+    state.stepping = None;
+    let stepped = reached.and_then(|reached| match reached {
+        Reached::Screen(screen) => Ok(screen),
+        Reached::Bundle(bundle) => join.complete(&bundle),
+    });
+    Ok(match stepped {
+        Ok(screen) => {
+            if !matches!(screen, JoinScreen::Done(_)) {
+                state.join = Some(join);
+            }
+            drawn(screen)
+        }
+        Err(failure) => {
+            let open = join.still_open().map(drawn);
+            if open.is_some() {
+                state.join = Some(join);
+            }
+            refusal(&failure, open.as_ref())
+        }
+    })
+}
+
+/// Answers `{screen}`: `waiting_offer`, `confirm_code` (with `code` and `approver`), `waiting_bundle`, `closed`, or
+/// `done` with what [`sign_in`] answers. A refused step is `refused` with `code`, and, while the pairing is still
+/// open, `open_screen` (with `pairing_code` on `confirm_code`). A call the pairing was ended under answers `closed`.
+fn pair(
+    http: &dyn Http,
+    vault_path: &Path,
+    request: PairingRequest,
+    account_password: &str,
+) -> Result<Value, Failure> {
+    match request {
+        PairingRequest::Begin {
+            email,
+            totp,
+            invitation,
+        } => {
+            let generation = joining().end();
+            let login = signin::Login {
+                email: &email,
+                account_password,
+                totp: totp.as_deref().filter(|s| !s.is_empty()),
+            };
+            let state = state_path(vault_path);
+            let begun = PhoneJoin::begin(http, &login, &invitation, vault_path, &state);
+            let mut current = joining();
+            if current.generation != generation {
+                return Ok(closed());
+            }
+            current.join = Some(begun?);
+            Ok(json!({ "screen": "waiting_offer" }))
+        }
+        PairingRequest::Step { code } => step_pairing(http, code.as_deref()),
+        PairingRequest::Close => {
+            joining().end();
+            Ok(closed())
+        }
+    }
+}
+
+/// Level 1 + Level 2 sign-in to an existing synced account on Android (R2, P4.5), or one step of a pairing
+/// ([`PairingRequest`]), which reads no master password.
 pub fn sign_in(
     vault_path: &Path,
     request_json: &str,
@@ -101,7 +292,14 @@ pub fn sign_in_with(
     account_password: &str,
     master_password: &str,
 ) -> Result<Value, Failure> {
-    let req: SignInRequest = parsed(request_json)?;
+    let request: Value = parsed(request_json)?;
+    if request.get("op").is_some() {
+        let request =
+            serde_json::from_value(request).map_err(|_| Failure::malformed("pairing request"))?;
+        return pair(http, vault_path, request, account_password);
+    }
+    let req: SignInRequest =
+        serde_json::from_value(request).map_err(|_| Failure::malformed("sync request"))?;
     let account = signin::log_in(
         http,
         &signin::Login {
@@ -120,8 +318,8 @@ pub fn sign_in_with(
     Ok(enrolled_json(&enrolled))
 }
 
-/// Contracts 1.2 + R9 recovery on Android: Cloudflare proof + recovery code -> password reset,
-/// code rotation, device enrolment, and updated header publication.
+/// Recovery on Android (Contracts 1.2 + R9): one step of [`RecoveryRequest`]. `account_password` is read by
+/// `recover_bind_email` only, `recovery_code` and `new_password` by `recover` only.
 pub fn recover(
     vault_path: &Path,
     request_json: &str,
@@ -139,6 +337,16 @@ pub fn recover(
     )
 }
 
+fn proved(http: &dyn Http, proof: &str) -> Result<signin::CloudflareProof, Failure> {
+    let proof = cloudflare::open_proof(proof)?;
+    signin::cloudflare_proof(
+        http,
+        &proof.oauth_code,
+        &proof.code_verifier,
+        &proof.redirect_uri,
+    )
+}
+
 pub fn recover_with(
     http: &dyn Http,
     vault_path: &Path,
@@ -147,46 +355,51 @@ pub fn recover_with(
     recovery_code: &str,
     new_password: &str,
 ) -> Result<Value, Failure> {
-    let req: RecoverRequest = parsed(request_json)?;
-    let cf = signin::cloudflare_proof(
-        http,
-        &req.proof.oauth_code,
-        &req.proof.code_verifier,
-        &req.proof.redirect_uri,
-    )?;
-    let ticket = cf
-        .recovery_ticket
-        .ok_or_else(|| Failure::new("not_found", "this account has no vault yet"))?;
-    let email = req
-        .email
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let account = match email {
-        Some(email) if !account_password.is_empty() => signin::log_in(
-            http,
-            &signin::Login {
-                email,
+    match parsed(request_json)? {
+        RecoveryRequest::CfBegin {
+            client_id,
+            redirect_uri,
+        } => {
+            let begun = cloudflare::begin(&client_id, &redirect_uri)?;
+            Ok(json!({ "url": begun.url, "pending": begun.pending.as_str() }))
+        }
+        RecoveryRequest::CfFinish {
+            callback_url,
+            pending,
+        } => {
+            let proof = cloudflare::finish(&callback_url, &pending)?;
+            Ok(json!({ "proof": proof.as_str() }))
+        }
+        RecoveryRequest::RecoverBindEmail { proof, email } => {
+            let cf = proved(http, &proof)?;
+            let bound = signin::bind_email_with_recovery(
+                http,
+                &cf.recovery_session,
+                &email,
                 account_password,
-                totp: req.totp.as_deref().filter(|s| !s.is_empty()),
-            },
-            Some(new_password),
-        )?,
-        _ => signin::Account {
-            account_id: cf.account_id,
-            worker_origin: cf.worker_origin,
-            ticket: cf
-                .access_ticket
-                .ok_or_else(|| Failure::new("not_found", "this account has no vault yet"))?,
-        },
-    };
-    let state = state_path(vault_path);
-    let files = signin::Files {
-        vault: vault_path,
-        state: &state,
-    };
-    let enrolled = signin::recover(http, &account, &ticket, recovery_code, new_password, &files)?;
-    Ok(enrolled_json(&enrolled))
+                None,
+            )?;
+            Ok(json!({ "account_id": bound.account_id }))
+        }
+        RecoveryRequest::Recover { proof } => {
+            let cf = proved(http, &proof)?;
+            let no_vault = || Failure::new("not_found", "this account has no vault yet");
+            let ticket = cf.recovery_ticket.ok_or_else(no_vault)?;
+            let account = signin::Account {
+                account_id: cf.account_id,
+                worker_origin: cf.worker_origin,
+                ticket: cf.access_ticket.ok_or_else(no_vault)?,
+            };
+            let state = state_path(vault_path);
+            let files = signin::Files {
+                vault: vault_path,
+                state: &state,
+            };
+            let enrolled =
+                signin::recover(http, &account, &ticket, recovery_code, new_password, &files)?;
+            Ok(enrolled_json(&enrolled))
+        }
+    }
 }
 
 /// Run one Mirror sync pass on Android against the user's sync Worker.
@@ -230,15 +443,106 @@ fn sync_pass_with(
     )
 }
 
-/// Remove the vault and sync state files on sign-out.
+/// Remove the vault and sync state files on sign-out, and end an open pairing with its secrets. A step still out
+/// drops them when it returns.
 pub fn wipe(vault_path: &Path) -> Result<Value, Failure> {
+    let mut pairing = joining();
+    pairing.end();
     phone::wipe(vault_path, &state_path(vault_path))?;
     Ok(json!({ "wiped": true }))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, PoisonError};
+
     use super::*;
+
+    /// The account service, recording what reached it.
+    #[derive(Default)]
+    struct Service(Mutex<Vec<(String, String)>>);
+
+    impl Http for Service {
+        fn send(
+            &self,
+            _: &str,
+            url: &str,
+            _: Option<&str>,
+            body: Option<&Value>,
+        ) -> Result<(u16, Value), Failure> {
+            let body = body.map(Value::to_string).unwrap_or_default();
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((url.to_string(), body));
+            Ok((
+                200,
+                if url.ends_with("/recover/cf-prove") {
+                    json!({
+                        "account_id": "acct_made_up",
+                        "recovery_session": "made-up-recovery-session",
+                        "session_expires_at": 1,
+                    })
+                } else {
+                    json!({
+                        "account_id": "acct_made_up",
+                        "access_ticket": "made-up-ticket",
+                        "ticket_expires_at": 1,
+                        "level1_session": "made-up-session",
+                        "session_expires_at": 1,
+                    })
+                },
+            ))
+        }
+    }
+
+    fn step(service: &Service, request: Value, password: &str) -> Result<Value, &'static str> {
+        let vault = std::env::temp_dir().join("rk-android-recovery-unused.rkpv");
+        recover_with(service, &vault, &request.to_string(), password, "", "").map_err(|f| f.code)
+    }
+
+    #[test]
+    fn a_forgotten_ward_login_is_replaced_with_the_proof_alone(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let service = Service::default();
+        let begun = step(
+            &service,
+            json!({"op": "cf_begin", "client_id": "made-up-client", "redirect_uri": "ward://cloudflare"}),
+            "",
+        )?;
+        let state = begun["url"]
+            .as_str()
+            .and_then(|url| url.split('&').find_map(|p| p.strip_prefix("state=")))
+            .ok_or("state")?;
+        let proved = step(
+            &service,
+            json!({
+                "op": "cf_finish",
+                "pending": begun["pending"],
+                "callback_url": format!("ward://cloudflare?code=made-up-code&state={state}"),
+            }),
+            "",
+        )?;
+        let password = ["a", "made", "up", "account", "password"].join(" ");
+        let bound = step(
+            &service,
+            json!({"op": "recover_bind_email", "proof": proved["proof"], "email": "pat@example.com"}),
+            &password,
+        )?;
+        assert_eq!(bound["account_id"], "acct_made_up");
+        let sent = service.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let urls: Vec<&str> = sent.iter().map(|(url, _)| url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://ward.orthiclabs.com/api/account/v1/recover/cf-prove",
+                "https://ward.orthiclabs.com/api/account/v1/login/bind",
+            ]
+        );
+        let (_, bind) = sent.last().ok_or("no bind")?;
+        assert!(bind.contains("made-up-recovery-session") && !bind.contains(&password));
+        Ok(())
+    }
 
     #[test]
     fn state_path_sits_beside_vault_and_wipe_is_idempotent(

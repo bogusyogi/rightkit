@@ -15,6 +15,7 @@ use data_encoding::BASE64URL_NOPAD;
 use rightkit_cloudflare_setup::ConsentRequest;
 use rightkit_password_vault::{PendingPassword, RecoveryMethod, RecoveryWrap, RootKey, Vault};
 use rightkit_vault_sync::header::Header;
+use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::recovery::{canonicalize, generate_code};
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, RecoveryChallenge, WorkerTarget};
 use rightkit_vault_sync::{
@@ -25,6 +26,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::account::{self, AccountRequest, SignedIn};
+use crate::app::app;
 use crate::crypt::{
     aead_open, aead_seal, hex_decode, hex_encode, random_array, seal_device_keys, seeds_of,
     NONCE_LEN,
@@ -36,14 +38,23 @@ use crate::roster::PinWire;
 use crate::session::Core;
 use crate::signin::WorkerRequest;
 
-const CF_RECOVER_AAD: &[u8] = b"ward/cloudflare-recovery-redirect/1";
-
 /// How the user proves possession of a held recovery secret (R9).
 pub enum RecoveryUnlock {
     /// Printed `RPR1-` recovery code.
     Code(Zeroizing<String>),
     /// 32-byte WebAuthn PRF output (hex-encoded or raw bytes).
     PasskeyPrf(Zeroizing<Vec<u8>>),
+}
+
+impl RecoveryUnlock {
+    /// The recovery passkey's PRF output as the browser gave it.
+    pub fn passkey(output: Vec<u8>) -> Result<RecoveryUnlock> {
+        let output = Zeroizing::new(output);
+        if output.len() != 32 {
+            return Err(CoreError::invalid("The passkey output is not 32 bytes."));
+        }
+        Ok(RecoveryUnlock::PasskeyPrf(output))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -73,11 +84,14 @@ impl PendingPasswordRotate {
         origin: &PinnedOrigin,
         challenge_status: u16,
         challenge_body: &str,
+        now: u64,
     ) -> Result<(Self, WorkerRequest)> {
         if challenge_status != 200 {
             return Err(worker_refusal(challenge_status));
         }
-        let challenge = Challenge::parse(challenge_body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = Challenge::parse(challenge_body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         let pending = core.prepare_password_change_inner(current_password, new_password)?;
         let target = WorkerTarget {
             account_id: core.account(),
@@ -86,6 +100,10 @@ impl PendingPasswordRotate {
         let body = challenge
             .rotate_body(&pending, target)
             .map_err(|_| CoreError::internal())?;
+        // In the vault before the Worker is told, so a lost answer leaves a change that can still be finished.
+        core.vault_mut()
+            .record_password_change(&pending, now)
+            .map_err(from_vault)?;
         Ok((
             PendingPasswordRotate { pending },
             WorkerRequest {
@@ -98,6 +116,7 @@ impl PendingPasswordRotate {
 
     /// Commit the prepared password change locally after `POST /v2/auth/rotate` succeeded.
     pub fn commit(self, core: &mut Core, rotate_status: u16) -> Result<()> {
+        // Another answer ends nothing by itself: the pending change is settled by the salt the Worker names.
         if !(200..300).contains(&rotate_status) {
             return Err(worker_refusal(rotate_status));
         }
@@ -168,8 +187,9 @@ impl Recovery {
     /// Start same-tab Cloudflare OAuth PKCE for `/recover/cf-prove`.
     pub fn cf_consent(cloudflare_client_id: &str, redirect_uri: &str) -> Result<CfRedirect> {
         let consent = ConsentRequest::new().map_err(|_| CoreError::internal())?;
+        // Recovery only reads: it never asks for the set-up's write scopes.
         let url = consent
-            .authorize_url(cloudflare_client_id, redirect_uri)
+            .recovery_url(cloudflare_client_id, redirect_uri)
             .map_err(|_| CoreError::invalid("This build cannot connect to Cloudflare."))?;
         let record = CfRedirectRecord {
             state: consent.state,
@@ -177,7 +197,7 @@ impl Recovery {
         };
         let plain = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| CoreError::internal())?);
         let key = Zeroizing::new(random_array::<32>()?);
-        let (nonce, body) = aead_seal(&key, CF_RECOVER_AAD, &plain)?;
+        let (nonce, body) = aead_seal(&key, app().cloudflare_recovery_aad.as_bytes(), &plain)?;
         let mut sealed = nonce.to_vec();
         sealed.extend_from_slice(&body);
         Ok(CfRedirect {
@@ -231,6 +251,7 @@ impl Recovery {
                 ticket_expires_at: proved.ticket_expires_at,
                 level1_session: existing_session.0,
                 session_expires_at: existing_session.1,
+                email: None,
             });
         } else if self.signed_in.is_none() {
             self.signed_in = Some(SignedIn {
@@ -240,6 +261,7 @@ impl Recovery {
                 ticket_expires_at: 0,
                 level1_session: Zeroizing::new(String::new()),
                 session_expires_at: 0,
+                email: None,
             });
         }
         Ok(())
@@ -266,6 +288,23 @@ impl Recovery {
             .as_deref()
             .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
         account::bind_email_with_recovery(session, email, account_password, totp_seed)
+    }
+
+    /// Give the vault to the person signed in at the account site, by the Cloudflare proof. Answered to
+    /// `bind_session_answer`.
+    pub fn bind_session_request(&self) -> Result<AccountRequest> {
+        let session = self
+            .recovery_session
+            .as_deref()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
+        account::bind_session_with_recovery(session)
+    }
+
+    pub fn bind_session_answer(&mut self, status: u16, body: &str) -> Result<Option<String>> {
+        let signed = account::read_session_bind(status, body)?;
+        let address = signed.sync_worker.as_ref().map(|o| o.as_str().to_string());
+        self.signed_in = Some(signed);
+        Ok(address)
     }
 
     /// Consume the answer to `POST /login/bind`.
@@ -389,7 +428,9 @@ impl Recovery {
         let origin = origin.to_string();
         let account_id = signed.account_id.clone();
 
-        let challenge = RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = RecoveryChallenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         let (wanted_method, secret_bytes): (RecoveryMethod, Zeroizing<Vec<u8>>) = match unlock {
             RecoveryUnlock::Code(code) => {
                 let canon = canonicalize(&code).map_err(|_| {
@@ -471,8 +512,9 @@ impl Recovery {
         let origin = origin.to_string();
         let account_id = signed.account_id.clone();
 
-        let rotate_challenge =
-            RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let rotate_challenge = RecoveryChallenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         let state: SignInState = serde_json::from_str(body).map_err(|_| no_answer())?;
         let header = Header::from_value(&state.header)
             .filter(|h| h.check(&account_id))
@@ -485,6 +527,11 @@ impl Recovery {
         vault
             .unlock_with_root_key(RootKey::from_bytes(root_key.expose()))
             .map_err(from_vault)?;
+        // The record the server holds counts as seen, so the reset header is published over it: a browser that never
+        // saw one would otherwise take it for an older header of its own and leave the old password wrap served.
+        if let Ok(record) = serde_json::from_value::<SignedHeader>(state.record.clone()) {
+            published(&mut vault, &record).map_err(|_| CoreError::internal())?;
+        }
         let pending = vault
             .prepare_password_reset(&new_password)
             .map_err(from_vault)?;
@@ -544,7 +591,9 @@ impl Recovery {
             .new_password
             .as_deref()
             .ok_or_else(|| CoreError::invalid("There is no password reset under way."))?;
-        let challenge = Challenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = Challenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         crate::session::check_capacity(&challenge.kdf, 0)?;
         let (signed, origin) = self.account_and_origin()?;
         let keys = challenge
@@ -611,7 +660,11 @@ impl Recovery {
             roster_hash: hex_encode(&entry.hash()),
             generation: 0,
         };
-        let core = Core::over(vault, device_id, Some(wrap_json), 0);
+        let mut core = Core::over(vault, device_id, Some(wrap_json), 0);
+        core.supersede_served_codes(&state.recovery_wraps);
+        core.adopt_served_wraps(&state.recovery_wraps);
+        // Stored with the vault, before any pass publishes its wrap over the old code's.
+        core.keep_unshown_recovery_code(fresh_code)?;
         let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
         self.joining = Some(Made {
             persisted: core.persisted_json()?,
@@ -659,7 +712,7 @@ impl Recovery {
 /// Deterministic 32-byte WebAuthn PRF evaluation salt for an account's recovery passkey (hex).
 pub fn recovery_prf_salt_hex(account_id: &str) -> String {
     let mut h = Sha256::new();
-    h.update(b"ward/recovery-passkey-prf-salt/v1\0");
+    h.update(app().passkey_prf_salt_domain.as_bytes());
     let len = u32::try_from(account_id.len()).unwrap_or(u32::MAX);
     h.update(len.to_be_bytes());
     h.update(account_id.as_bytes());
@@ -683,6 +736,6 @@ fn open_cf_redirect(tab_key: &str, sealed: &str) -> Option<CfRedirectRecord> {
     }
     let (nonce, body) = sealed.split_at(NONCE_LEN);
     let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
-    let plain = aead_open(key, CF_RECOVER_AAD, nonce, body)?;
+    let plain = aead_open(key, app().cloudflare_recovery_aad.as_bytes(), nonce, body)?;
     serde_json::from_slice(&plain).ok()
 }

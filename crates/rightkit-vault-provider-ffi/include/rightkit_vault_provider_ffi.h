@@ -245,7 +245,9 @@ int32_t rkvp_login_entries(const RkvpVault *vault, const char *request_json, Rkv
 // {"kind":"renamed",rp_id,user_handle,name}.
 int32_t rkvp_signal_queue(const char *vault_path, const char *signal_json);
 
-// Getting in (request_json.op: "sign_up", "sign_in", "recover", "wipe"). out: {screen, ...}; a refusal is the screen
+// Getting in (request_json.op: "sign_up", "sign_in", "cf_begin", "cf_finish", "recover", "recover_bind_email", "wipe").
+// cf_begin {client_id, redirect_uri} answers {url, pending}; cf_finish {callback_url, pending} answers {proof}, which the
+// two recovery ops take. pending and proof are secrets: never shown or logged. out: {screen, ...}; a refusal is the screen
 // "refused" with code and message. Blocks: never on the main thread.
 int32_t rkvp_phone_account(const char *request_json, RkvpBuffer *out);
 
