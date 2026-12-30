@@ -172,7 +172,8 @@ pub fn resolve_in_workspace(path_str: &str, workspace_root: &Path) -> Result<Pat
 /// Where a file tool may go: the workspace, and as far as the session's own shell goes. In
 /// `Bypass` nothing holds the shell to the workspace. In `AutoSafe` it writes to the temporary
 /// directory, so what it left there may be read. The deny globs apply on top.
-pub(crate) fn resolve_for(
+#[doc(hidden)]
+pub fn resolve_for(
     path_str: &str,
     ctx: &crate::ToolContext,
     access: PathAccess,

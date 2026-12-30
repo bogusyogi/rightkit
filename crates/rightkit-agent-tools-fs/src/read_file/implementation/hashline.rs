@@ -19,7 +19,7 @@ pub(crate) fn format_read_line(seq: usize, content: &str) -> String {
     }
 }
 
-pub(crate) use rightkit_agent_tool_spi::path_access::{read_advice, version_tag};
+pub(crate) use rightkit_agent_tool_spi::path_access::version_tag;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashlineLineMatch {
     pub line_number: usize,

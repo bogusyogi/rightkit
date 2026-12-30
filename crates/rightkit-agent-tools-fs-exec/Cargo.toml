@@ -51,3 +51,6 @@ libc = "0.2"
 [target."cfg(windows)".dependencies]
 winapi = { version = "0.3", features = ["consoleapi", "handleapi", "processthreadsapi", "synchapi", "minwindef", "winbase", "winnt", "namedpipeapi", "wincontypes", "ntdef"] }
 windows = { workspace = true }
+
+[dev-dependencies]
+rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi", features = ["test-support"] }
