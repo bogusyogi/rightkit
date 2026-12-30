@@ -2787,6 +2787,15 @@ name = "rightkit-child-process"
 version = "0.5.24"
 dependencies = [
  "libc",
+ "rightkit-child-process-core",
+ "windows",
+]
+
+[[package]]
+name = "rightkit-child-process-core"
+version = "0.1.0"
+dependencies = [
+ "libc",
  "windows",
  "zeroize",
 ]

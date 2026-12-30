@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (358)
+## Rust crates (359)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -105,6 +105,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-chat-bridge-adapters` | crates.io | 0.1.0 | 0.1.0 | ok |  | The middle layer of rightkit-chat-bridge: routing and sends, the hub, the skill and hook installer, transcript reads and calls. Apps depend on rightkit-chat-bridge. |
 | `rightkit-chat-bridge-core` | crates.io | 0.1.0 | 0.1.0 | ok |  | The lower half of rightkit-chat-bridge: brand, envelopes, the chat store, links, receipts, the roster and native delivery into a chat. Apps depend on rightkit-chat-bridge. |
 | `rightkit-child-process` | crates.io | 0.5.24 | 0.5.23 | not yet published | owned-processes | Ownership-safe child lifecycle, restart, and health primitives for Right Suite apps. |
+| `rightkit-child-process-core` | crates.io | 0.1.0 | none recorded | never published |  | Process-ownership core of rightkit-child-process: spawn, identity, containment, cancellation, wait, capture, reaping and the process table |
 | `rightkit-clipboard` | crates.io | 0.1.3 | 0.1.3 | ok | clipboard | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.5.1 | 0.5.1 | ok | clipboard-history | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
 | `rightkit-cloudflare-setup` | crates.io | 0.1.2 | 0.1.1 | not yet published | cloudflare-worker-setup | Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node. |
