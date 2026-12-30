@@ -13,14 +13,31 @@ at once when the receiver is connected. It sees ids, sizes and times. It never s
 | --- | --- |
 | `GET /mailbox` | The WebSocket of `rightkit_chat_mailbox::protocol` |
 | `GET /ping` | A probe |
+| `GET /health` | Which list admits computers: `circle`, `fixed`, `none` or `broken` |
 
 ## Who gets in
 
 A party proves its key by signing a fresh challenge that names the mailbox's host.
 
-- A computer must be in `CIRCLE`, a JSON list of `{"id", "sign_key", "owner"}`. This stands in for the circle list:
-  `circle::Circle` is the trait it implements. With none set, the Worker refuses everybody.
-- A cloud session presents its `rightkit-circle-key` credential, signed up to an owner computer's key.
+- **A computer** is an active device of the owner's signed device list (`rightkit-circle-list`), not the recovery or
+  sign-in entry. It signs with its roster **signing** key and its address is its **device id**: both are 32 lower-case
+  hex characters, so the id is the address, unchanged. Every active device is an owner: it may sign cloud grants and
+  removal lists.
+- **A cloud session** presents its `rightkit-circle-key` credential, granted by a computer's key.
+
+### The signed list
+
+Set `CIRCLE_ROOT`, `CIRCLE_ACCOUNT`, `CIRCLE_APP` and bind the sync Worker's D1 as `CIRCLE_DB`, as for the relay
+(`CIRCLE_MAX_AGE_SECONDS`, 900 unless set). A circle that is set and incomplete answers 503. The list is read again
+when it is older than 20 seconds, and once a minute while anyone is connected.
+
+A device taken off the list is as a removed key, within the same time as at the relay: its connection is closed, what
+it left here is dropped (`refused`, `removed`), and so is what the sessions of its cloud grants left, which are closed
+too. A message still addressed *to* it stays until it expires. A list that cannot be read, or is too old, admits
+nobody and drops nothing.
+
+Without `CIRCLE_ROOT`, the computers are the ones in `CIRCLE`, a JSON list of `{"id", "sign_key", "owner"}`, for tests
+and a deployment without a list. With neither, the Worker refuses everybody.
 
 An owner's removal list (`Removals` on the socket) adds its ids to what is removed; nothing takes one off (an id is
 forgotten 90 days after the last list that named it). Removing closes the connections, drops the messages the removed

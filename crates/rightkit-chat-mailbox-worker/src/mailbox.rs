@@ -1,24 +1,28 @@
 //! The mailbox itself: one Durable Object that holds the messages and every connection.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
 use rightkit_chat_mailbox::protocol::{
     is_id, Envelope, FromClient, FromMailbox, Reason, State as MessageState, Who, MAX_FRAME_BYTES,
 };
 use rightkit_circle_key::{Checker, Signed};
+use rightkit_circle_list::host::{Host, Setup};
 use serde::{Deserialize, Serialize};
 use worker::{
     durable_object, Date, DurableObject, Env, Error, Request, Response, ResponseBuilder, Result,
     SqlStorageValue, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
 };
 
-use crate::circle::{chain_digest, Circle, FixedList, Member};
+use crate::circle::{chain_digest, Circle, FixedList, Listed, Member};
 use crate::limits::Limits;
 
 const MAX_SOCKETS: usize = 256;
 const MAX_WAITING: usize = 32;
 const SIGN_IN_SECS: u64 = 10;
+/// How often a circle list is looked at again while anyone is connected, as at the relay.
+const CHECK_SECS: u64 = 60;
 const POLICY: u16 = 1008;
 /// The most a receiver is sent before it has confirmed some.
 const WINDOW_BYTES: i64 = 1024 * 1024;
@@ -63,6 +67,12 @@ struct Row {
     digest: String,
     state: String,
     why: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Session {
+    address: String,
+    granted_by: String,
 }
 
 #[derive(Deserialize)]
@@ -118,7 +128,12 @@ struct Text {
 #[durable_object]
 pub struct Mailbox {
     state: State,
-    circle: Option<FixedList>,
+    /// Who the computers are: the `CIRCLE` setting, or the signed list as last read.
+    circle: RefCell<Rc<dyn Circle>>,
+    /// The signed list, when one is set.
+    list: Option<Host>,
+    /// The devices of the list as last read, to see a change.
+    listed: RefCell<Listed>,
     limits: Limits,
     checker: RefCell<Checker>,
     /// Rows read since a frame came in. Written to the `meter` table when the `METER` setting is on.
@@ -170,11 +185,24 @@ fn state_of(text: &str) -> MessageState {
 impl DurableObject for Mailbox {
     fn new(state: State, env: Env) -> Self {
         let var = |name: &str| env.var(name).ok().map(|v| v.to_string());
-        let circle = var("CIRCLE").and_then(|text| FixedList::parse(&text));
-        let owners = circle.as_ref().map(|c| c.owners()).unwrap_or_default();
+        let list = Setup::from_env(&env)
+            .expect("the circle's settings were checked before the object was asked")
+            .map(|setup| {
+                Host::new(setup, env.clone(), &state.storage().sql())
+                    .expect("the circle's storage opens")
+            });
+        // With a list, nobody is a computer until it has been read.
+        let fixed = var("CIRCLE").and_then(|text| FixedList::parse(&text));
+        let circle: Rc<dyn Circle> = match fixed.filter(|_| list.is_none()) {
+            Some(fixed) => Rc::new(fixed),
+            None => Rc::new(Listed::default()),
+        };
+        let owners = circle.owners();
         let mailbox = Mailbox {
             state,
-            circle,
+            circle: RefCell::new(circle),
+            list,
+            listed: RefCell::default(),
             limits: Limits::from_settings(var),
             checker: RefCell::new(Checker::new(owners)),
             reads: Cell::new(0),
@@ -185,6 +213,7 @@ impl DurableObject for Mailbox {
     }
 
     async fn fetch(&self, request: Request) -> Result<Response> {
+        self.read_list(None).await?;
         let sockets = self.state.get_websockets();
         let waiting = sockets
             .iter()
@@ -220,6 +249,7 @@ impl DurableObject for Mailbox {
     }
 
     async fn alarm(&self) -> Result<Response> {
+        self.read_list(None).await?;
         let now = now();
         self.expire(now)?;
         for socket in self.state.get_websockets() {
@@ -247,12 +277,32 @@ impl DurableObject for Mailbox {
         };
         let Some(member) = seat.member.clone() else {
             if let FromClient::Hello { who, signature } = message {
-                self.sign_in(&socket, seat, &who, &signature)?;
+                let Some(nonce) = seat.nonce.clone() else {
+                    close(&socket, "sign in first");
+                    return Ok(());
+                };
+                // One try, taken before the list may be read: another frame finds no nonce.
+                let seat = Seat {
+                    nonce: None,
+                    ..seat
+                };
+                socket.serialize_attachment(&seat)?;
+                let wanted = match &who {
+                    Who::Device(address) => Some(address.as_str()),
+                    Who::Cloud(_) => None,
+                };
+                self.read_list(wanted).await?;
+                self.sign_in(&socket, seat, &who, &nonce, &signature)?;
                 return self.schedule().await;
             }
             close(&socket, "sign in first");
             return Ok(());
         };
+        let wanted = match &message {
+            FromClient::Send { envelope } => Some(envelope.to.as_str()),
+            _ => None,
+        };
+        self.read_list(wanted).await?;
         if self.close_if_refused(&socket, now()) {
             return Ok(());
         }
@@ -305,6 +355,91 @@ impl Mailbox {
         rows
     }
 
+    fn circle(&self) -> Rc<dyn Circle> {
+        self.circle.borrow().clone()
+    }
+
+    /// Reads the circle list, when one is set, and acts on a change. A list that cannot be vouched for admits
+    /// nobody and drops nothing.
+    async fn read_list(&self, wanted: Option<&str>) -> Result<()> {
+        let Some(host) = &self.list else {
+            return Ok(());
+        };
+        let sql = self.state.storage().sql();
+        let now_ms = Date::now().as_millis() as i64;
+        let devices = host.devices(&sql, now_ms, wanted).await?;
+        let read = Listed::new(devices.as_deref().unwrap_or_default());
+        if *self.listed.borrow() == read {
+            return Ok(());
+        }
+        let circle: Rc<dyn Circle> = Rc::new(Listed::new(devices.as_deref().unwrap_or_default()));
+        self.checker.borrow_mut().set_owners(circle.owners());
+        *self.circle.borrow_mut() = circle;
+        *self.listed.borrow_mut() = read;
+        if devices.is_some() {
+            self.load_removal_lists()?;
+            self.drop_departed()?;
+        }
+        let now = now();
+        for socket in self.state.get_websockets() {
+            self.close_if_refused(&socket, now);
+        }
+        Ok(())
+    }
+
+    /// The signed removal lists kept, checked against the owners as they are now.
+    fn load_removal_lists(&self) -> Result<()> {
+        let lists: Vec<Text> = self.rows("SELECT value FROM removal_lists ORDER BY n", vec![])?;
+        let mut checker = self.checker.borrow_mut();
+        for row in lists {
+            if let Ok(list) = serde_json::from_str::<Signed>(&row.value) {
+                let _ = checker.apply_removals(&list);
+            }
+        }
+        Ok(())
+    }
+
+    /// A computer no longer on the list is as a removed key, and so are the sessions of the grants it signed:
+    /// what they left here is dropped.
+    fn drop_departed(&self) -> Result<()> {
+        let circle = self.circle();
+        let owners: Vec<String> = circle.owners().iter().map(hex::encode).collect();
+        let computers: Vec<Text> = self.rows("SELECT address AS value FROM computers", vec![])?;
+        let sessions: Vec<Session> =
+            self.rows("SELECT address, granted_by FROM sessions", vec![])?;
+        for row in computers {
+            if !circle.is_computer(&row.value) {
+                self.drop_left_by(&row.value)?;
+                self.run(
+                    "DELETE FROM computers WHERE address = ?",
+                    vec![row.value.into()],
+                )?;
+            }
+        }
+        for session in sessions {
+            if !owners.contains(&session.granted_by) {
+                self.drop_left_by(&session.address)?;
+                self.run(
+                    "DELETE FROM sessions WHERE address = ?",
+                    vec![session.address.into()],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops what waits that `id`, an address or a cloud grant, sent.
+    fn drop_left_by(&self, id: &str) -> Result<()> {
+        let left: Vec<Waiting> = self.rows(
+            &format!("{WAITING} (sender = ?1 OR quota = ?1)"),
+            vec![id.into()],
+        )?;
+        for message in left {
+            self.finish(message, MessageState::Refused, Some(Reason::Removed))?;
+        }
+        Ok(())
+    }
+
     fn restore(&self) -> Result<()> {
         if self.meter {
             self.run(
@@ -322,11 +457,16 @@ impl Mailbox {
             "CREATE TABLE IF NOT EXISTS rate (quota TEXT PRIMARY KEY, minute INTEGER NOT NULL, n INTEGER NOT NULL)",
             vec![],
         )?;
+        self.run(
+            "CREATE TABLE IF NOT EXISTS computers (address TEXT PRIMARY KEY)",
+            vec![],
+        )?;
         for statement in SCHEMA {
             self.run(statement, vec![])?;
         }
         self.run(
-            "CREATE TABLE IF NOT EXISTS sessions (address TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS sessions (address TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, \
+             granted_by TEXT NOT NULL)",
             vec![],
         )?;
         self.run(
@@ -338,21 +478,15 @@ impl Mailbox {
             vec![],
         )?;
         let removed: Vec<Gone> = self.rows("SELECT id, until AS value FROM removed", vec![])?;
-        let lists: Vec<Text> = self.rows("SELECT value FROM removal_lists ORDER BY n", vec![])?;
-        let mut checker = self.checker.borrow_mut();
         // The ids count even when the computer that signed for them has left the circle.
-        checker.restore(
+        self.checker.borrow_mut().restore(
             &removed
                 .into_iter()
                 .map(|g| (g.id, g.value as u64))
                 .collect(),
         );
-        for row in lists {
-            if let Ok(list) = serde_json::from_str::<Signed>(&row.value) {
-                let _ = checker.apply_removals(&list);
-            }
-        }
-        Ok(())
+        // With a signed list these are checked again once it has been read.
+        self.load_removal_lists()
     }
 
     /// Keeps the union and the signed lists that prove it.
@@ -374,42 +508,51 @@ impl Mailbox {
         Ok(())
     }
 
-    fn sign_in(&self, socket: &WebSocket, seat: Seat, who: &Who, signature: &str) -> Result<()> {
-        let admitted = match (&self.circle, &seat.nonce) {
-            (Some(circle), Some(nonce)) => circle.admit(
-                who,
-                &seat.host,
-                nonce,
-                signature,
-                &self.checker.borrow(),
-                now(),
-            ),
-            _ => Err(Reason::NotAdmitted),
-        };
+    fn sign_in(
+        &self,
+        socket: &WebSocket,
+        seat: Seat,
+        who: &Who,
+        nonce: &str,
+        signature: &str,
+    ) -> Result<()> {
+        let admitted = self.circle().admit(
+            who,
+            &seat.host,
+            nonce,
+            signature,
+            &self.checker.borrow(),
+            now(),
+        );
         let member = match admitted {
             Ok(member) => member,
             Err(reason) => {
-                socket.serialize_attachment(Seat {
-                    nonce: None,
-                    ..seat
-                })?;
                 refuse(socket, reason, None, None);
                 close(socket, "refused");
                 return Ok(());
             }
         };
+        if !member.cloud {
+            self.run(
+                "INSERT OR IGNORE INTO computers (address) VALUES (?)",
+                vec![member.address.as_str().into()],
+            )?;
+        }
         if let Some(end) = member.expires_at.filter(|_| member.cloud) {
             self.run(
-                "INSERT INTO sessions (address, expires_at) VALUES (?1, ?2) \
-                 ON CONFLICT(address) DO UPDATE SET expires_at = MAX(expires_at, ?2)",
-                vec![member.address.as_str().into(), (end as i64).into()],
+                "INSERT INTO sessions (address, expires_at, granted_by) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(address) DO UPDATE SET expires_at = MAX(expires_at, ?2), granted_by = ?3",
+                vec![
+                    member.address.as_str().into(),
+                    (end as i64).into(),
+                    member.granted_by.as_deref().unwrap_or_default().into(),
+                ],
             )?;
         }
         for other in self.connected(&member.address) {
             close(&other, "replaced by a newer connection");
         }
         socket.serialize_attachment(Seat {
-            nonce: None,
             member: Some(member.clone()),
             ..seat
         })?;
@@ -435,13 +578,7 @@ impl Mailbox {
     fn drop_removed(&self) -> Result<()> {
         let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
         for id in ids {
-            let left: Vec<Waiting> = self.rows(
-                &format!("{WAITING} (sender = ?1 OR quota = ?1)"),
-                vec![id.into()],
-            )?;
-            for message in left {
-                self.finish(message, MessageState::Refused, Some(Reason::Removed))?;
-            }
+            self.drop_left_by(&id)?;
         }
         Ok(())
     }
@@ -660,7 +797,7 @@ impl Mailbox {
         if self.checker.borrow().is_removed(address) {
             return Ok(false);
         }
-        if self.circle.as_ref().is_some_and(|c| c.is_computer(address)) {
+        if self.circle().is_computer(address) {
             return Ok(true);
         }
         let rows: Vec<One> = self.rows(
@@ -824,7 +961,19 @@ impl Mailbox {
                 let checker = self.checker.borrow();
                 let removed = checker.is_removed(&member.address)
                     || member.grant.is_some_and(|grant| checker.is_removed(&grant));
-                if removed {
+                // With a signed list, leaving it is removal. The fixed setting cannot change while connected.
+                let left = self.list.is_some()
+                    && match &member.granted_by {
+                        Some(key) => !self
+                            .circle()
+                            .owners()
+                            .iter()
+                            .any(|owner| hex::encode(owner) == *key),
+                        None => !self.circle().is_computer(&member.address),
+                    };
+                if left && *self.listed.borrow() == Listed::default() {
+                    "the circle list cannot be read"
+                } else if removed || left {
                     "removed"
                 } else if member.expires_at.is_some_and(|end| now >= end) {
                     "credential ended"
@@ -852,11 +1001,11 @@ impl Mailbox {
             "DELETE FROM sessions WHERE expires_at <= ?",
             vec![(now as i64).into()],
         )?;
-        let circle = self.circle.as_ref();
+        let circle = self.circle();
         let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
         self.checker
             .borrow_mut()
-            .forget(now, |id| circle.is_some_and(|c| c.is_computer(id)));
+            .forget(now, |id| circle.is_computer(id));
         for id in ids {
             if !self.checker.borrow().is_removed(&id) {
                 self.run("DELETE FROM removed WHERE id = ?", vec![id.into()])?;
@@ -884,6 +1033,9 @@ impl Mailbox {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+        }
+        if self.list.is_some() && !self.state.get_websockets().is_empty() {
+            next = Some(next.map_or(now + CHECK_SECS, |at| at.min(now + CHECK_SECS)));
         }
         let storage = self.state.storage();
         match next {

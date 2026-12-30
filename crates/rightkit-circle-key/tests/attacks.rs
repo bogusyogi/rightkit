@@ -291,3 +291,19 @@ fn a_list_that_a_later_one_covers_is_not_kept() {
     assert_eq!(checker.removals().count(), 2);
     assert!(!checker.apply_removals(&w.removals(1, &["a"])).unwrap());
 }
+
+#[test]
+fn a_grant_stops_counting_when_its_owner_device_leaves_and_removals_stay() {
+    let w = world();
+    let (_, chain) = w.chain();
+    let (gone, other) = w.chain();
+    let mut checker = w.checker();
+    checker
+        .apply_removals(&w.removals(1, &[&session_id(gone.public())]))
+        .unwrap();
+    checker.set_owners(vec![]);
+    assert_eq!(checker.check(&chain, NOW), Err(Refused::NotOwner));
+    checker.set_owners(vec![w.owner.sign_public()]);
+    assert!(checker.check(&chain, NOW).is_ok());
+    assert_eq!(checker.check(&other, NOW), Err(Refused::Removed));
+}

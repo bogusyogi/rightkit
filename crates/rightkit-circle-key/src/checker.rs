@@ -92,6 +92,11 @@ impl Checker {
         }
     }
 
+    /// The owner devices are now these. What is removed stays removed.
+    pub fn set_owners(&mut self, owners: Vec<[u8; 32]>) {
+        self.owners = owners;
+    }
+
     /// The signed lists that together name what is removed, to pass on to other computers. A list is dropped when
     /// a later one of the same signer names all its ids.
     pub fn removals(&self) -> impl Iterator<Item = &Signed> {

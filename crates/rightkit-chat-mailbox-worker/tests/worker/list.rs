@@ -1,0 +1,284 @@
+//! The Worker admitting by the owner's signed device list.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rightkit_chat_mailbox::circle::{identity, trust};
+use rightkit_chat_mailbox::client::{Client, Config, Inbox, Outcome, Proxy, Received};
+use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, Reason, State, Who};
+use rightkit_circle_key::{new_id, Removals};
+use rightkit_circle_list::Circle;
+use rightkit_vault_sync::{
+    recovery_device_seeds, Action, Config as VaultConfig, DeviceKeys, RosterEntry, SyncClient,
+};
+use tokio::sync::mpsc;
+use tungstenite::Message;
+
+#[path = "../../../rightkit-circle-list/tests/support/roster.rs"]
+mod roster;
+use roster::{append, owner, ACCOUNT};
+
+use crate::support::{Cloud, Link, Party, Worker, WAIT};
+
+const APP: &str = "app_test";
+/// Past the once-a-minute check, as at the relay.
+const CHECK_WAIT: Duration = Duration::from_secs(100);
+
+/// A computer of the list, with the seeds its keys come from.
+struct Computer {
+    seeds: ([u8; 32], [u8; 32]),
+    device: DeviceKeys,
+    party: Party,
+}
+
+fn computer() -> Computer {
+    let mut party = Party::device();
+    let device = DeviceKeys::from_seeds(&party.seeds.0, &party.seeds.1).unwrap();
+    party.address = device.id().to_string();
+    Computer {
+        seeds: party.seeds,
+        device,
+        party,
+    }
+}
+
+fn first_list(first: &Computer, others: &[&Computer]) -> Vec<RosterEntry> {
+    let mut entries = vec![RosterEntry::bootstrap(ACCOUNT, &first.device)];
+    for other in others {
+        append(&mut entries, Action::Enroll, &first.device, &other.device);
+    }
+    entries
+}
+
+fn start(root: &DeviceKeys, entries: &[RosterEntry], extra: &[(&str, &str)]) -> Worker {
+    let mut vars = vec![
+        ("CIRCLE_ROOT", root.id().as_str()),
+        ("CIRCLE_ACCOUNT", ACCOUNT),
+        ("CIRCLE_APP", APP),
+    ];
+    vars.extend_from_slice(extra);
+    let worker = Worker::start("", &vars);
+    worker.list(entries);
+    worker
+}
+
+fn receipt(id: &str, state: State) -> FromMailbox {
+    FromMailbox::Receipt {
+        id: id.into(),
+        state,
+        reason: None,
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+struct Keep(mpsc::UnboundedSender<Received>);
+
+impl Inbox for Keep {
+    fn store(&mut self, message: &Received) -> bool {
+        let _ = self.0.send(message.clone());
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn computers_of_the_list_chat_with_the_keys_the_list_holds() {
+    let (first, second) = (computer(), computer());
+    let entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[]);
+    let health = worker.get("/health").1;
+    assert!(health.contains(r#""admission":"circle""#), "{health}");
+
+    let mut list = Circle::new(ACCOUNT, first.device.id().clone(), 900_000, None);
+    list.update(&entries, now_ms()).unwrap();
+    let start_client = |who: &Computer| {
+        let (stored, received) = mpsc::unbounded_channel();
+        let trusted = trust(&list, now_ms(), Default::default()).unwrap();
+        let id = identity(&who.seeds.0, &who.seeds.1).unwrap();
+        let mut config = Config::new(format!("http://{}", worker.host), id, trusted.clone());
+        config.proxy = Proxy::None;
+        (
+            Client::start(config, Keep(stored)).unwrap(),
+            trusted,
+            received,
+        )
+    };
+    let (sender, trusted, _) = start_client(&first);
+    let (_receiver, _, mut received) = start_client(&second);
+    let to = trusted
+        .computers
+        .iter()
+        .find(|c| c.address == second.party.address)
+        .unwrap();
+    let envelope = sender.seal(to, b"by the list").unwrap();
+    let mut outcome = sender.send(envelope);
+    tokio::time::timeout(WAIT, outcome.wait_for(|o| *o == Outcome::Delivered))
+        .await
+        .expect("delivered")
+        .unwrap();
+    assert_eq!(received.recv().await.unwrap().text, b"by the list");
+}
+
+#[test]
+fn only_an_active_device_of_the_list_is_a_computer() {
+    let (first, second) = (computer(), computer());
+    // The devices of somebody else's list.
+    let other = owner();
+    assert_eq!(other.list.len(), 2);
+    let strangers = [other.first, other.second];
+    // The recovery code is in the list too and is not a device.
+    let mut member = SyncClient::create(
+        ACCOUNT,
+        DeviceKeys::from_seeds(&first.seeds.0, &first.seeds.1).unwrap(),
+        VaultConfig::default(),
+    )
+    .unwrap();
+    member.register_collection("c1", &[5; 32]).unwrap();
+    let (sign, enc) = recovery_device_seeds(
+        "RPR1-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ",
+        &[9; 32],
+        ACCOUNT,
+    )
+    .unwrap();
+    let recovery = DeviceKeys::from_seeds(&sign, &enc).unwrap();
+    member.enroll_recovery(&recovery).unwrap();
+    let mut entries = member.roster().entries().to_vec();
+    append(&mut entries, Action::Enroll, &first.device, &second.device);
+    let worker = start(&first.device, &entries, &[]);
+
+    drop(worker.connect(&second.party));
+    for stranger in strangers {
+        let address = stranger.id().to_string();
+        let (_, answer) = worker.sign_in_with(&address, Who::Device(address.clone()), |bytes| {
+            stranger.sign(bytes)
+        });
+        assert!(matches!(
+            answer,
+            FromMailbox::Refused {
+                reason: Reason::NotAdmitted,
+                ..
+            }
+        ));
+    }
+    let address = recovery.id().to_string();
+    let (_, answer) = worker.sign_in_with(&address, Who::Device(address.clone()), |bytes| {
+        recovery.sign(bytes)
+    });
+    assert!(matches!(
+        answer,
+        FromMailbox::Refused {
+            reason: Reason::NotAdmitted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_device_taken_off_the_list_is_cut_and_what_it_left_is_dropped() {
+    let (first, second, third) = (computer(), computer(), computer());
+    let mut entries = first_list(&first, &[&second, &third]);
+    let worker = start(&first.device, &entries, &[]);
+    // The device to go leaves a message, and grants a cloud key whose session leaves another.
+    let cloud = Cloud::new(&second.party, 3600);
+    let session = cloud.session(3600);
+    let mut cloud_link = worker.connect(&session);
+    let mut leaving = worker.connect(&second.party);
+    let ids = [new_id().unwrap(), new_id().unwrap()];
+    leaving.send(&second.party.envelope(&third.party, &ids[0], "mine"));
+    assert_eq!(leaving.read(), receipt(&ids[0], State::Held));
+    cloud_link.send(&session.envelope(&third.party, &ids[1], "my cloud's"));
+    assert_eq!(cloud_link.read(), receipt(&ids[1], State::Held));
+
+    append(&mut entries, Action::Revoke, &first.device, &second.device);
+    worker.list(&entries);
+    for link in [&mut leaving, &mut cloud_link] {
+        link.socket
+            .get_ref()
+            .set_read_timeout(Some(CHECK_WAIT))
+            .unwrap();
+    }
+    assert_eq!(leaving.end(), "removed");
+    assert_eq!(cloud_link.end(), "removed");
+
+    let mut receiver = worker.connect(&third.party);
+    assert!(receiver.is_quiet(), "nothing of it arrives");
+    assert_eq!(
+        worker.sql("SELECT state, why FROM messages"),
+        serde_json::json!([
+            {"state": "refused", "why": "removed"},
+            {"state": "refused", "why": "removed"}
+        ])
+    );
+    let (_, answer) = worker.sign_in_as(&second.party, &second.party.keys);
+    assert!(matches!(answer, FromMailbox::Refused { .. }));
+    let (_, answer) = worker.sign_in_as(&cloud.session(3600), &session.keys);
+    assert!(matches!(answer, FromMailbox::Refused { .. }));
+    // Nothing is taken for it, and its removal lists count for nothing.
+    let mut owner: Link = worker.connect(&first.party);
+    let id = new_id().unwrap();
+    owner.send(&first.party.envelope(&second.party, &id, "gone"));
+    assert!(matches!(
+        owner.read(),
+        FromMailbox::Refused {
+            reason: Reason::UnknownReceiver,
+            ..
+        }
+    ));
+    owner.say(&FromClient::Removals {
+        list: Removals {
+            seq: 1,
+            issued_at: 1,
+            removed: vec![],
+        }
+        .signed(&second.party.keys),
+    });
+    assert!(matches!(
+        owner.read(),
+        FromMailbox::Refused {
+            reason: Reason::NotAdmitted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_list_that_cannot_be_read_admits_nobody_and_drops_nothing() {
+    let (first, second) = (computer(), computer());
+    let entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[("CIRCLE_MAX_AGE_SECONDS", "3")]);
+    let mut sender = worker.connect(&second.party);
+    let id = new_id().unwrap();
+    sender.send(&second.party.envelope(&first.party, &id, "kept"));
+    assert_eq!(sender.read(), receipt(&id, State::Held));
+    // The list is gone, and what was read is soon too old. Asking keeps the mailbox awake, so that it is the
+    // same memory that had read the list.
+    worker.list(&[]);
+    let reason = loop {
+        sender.say(&FromClient::Status { id: id.clone() });
+        match sender.socket.read().expect("an answer or a close") {
+            Message::Close(frame) => break frame.unwrap().reason.to_string(),
+            _ => std::thread::sleep(Duration::from_secs(1)),
+        }
+    };
+    assert_eq!(reason, "the circle list cannot be read");
+    let (_, answer) = worker.sign_in_as(&first.party, &first.party.keys);
+    assert!(matches!(
+        answer,
+        FromMailbox::Refused {
+            reason: Reason::NotAdmitted,
+            ..
+        }
+    ));
+    assert_eq!(
+        worker.sql("SELECT state FROM messages"),
+        serde_json::json!([{"state": "held"}])
+    );
+    worker.list(&entries);
+    std::thread::sleep(Duration::from_secs(25));
+    let mut receiver = worker.connect(&first.party);
+    assert_eq!(receiver.delivered_envelope().id, id);
+}

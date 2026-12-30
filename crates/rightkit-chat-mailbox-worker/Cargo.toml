@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 hex = "0.4"
 rightkit-chat-mailbox = { version = "0.1.0", path = "../rightkit-chat-mailbox", default-features = false }
+rightkit-circle-list = { version = "0.1.0", path = "../rightkit-circle-list", features = ["worker"] }
 rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,9 +31,11 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 getrandom = "0.4"
 
 [dev-dependencies]
-rightkit-chat-mailbox = { version = "0.1.0", path = "../rightkit-chat-mailbox" }
+rightkit-chat-mailbox = { version = "0.1.0", path = "../rightkit-chat-mailbox", features = ["circle"] }
 rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key" }
 rcgen = "0.14"
+rightkit-circle-list = { version = "0.1.0", path = "../rightkit-circle-list" }
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 hex = "0.4"

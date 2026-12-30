@@ -2,6 +2,7 @@
 
 use rightkit_chat_mailbox::protocol::{hello_bytes, is_id, Reason, Who};
 use rightkit_circle_key::{verify_signature, Checker, Refused};
+use rightkit_circle_list::Device;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -17,6 +18,8 @@ pub struct Member {
     pub expires_at: Option<u64>,
     /// The cloud grant a session came from, which a removal can name.
     pub grant: Option<String>,
+    /// The hex key of the computer that signed that grant.
+    pub granted_by: Option<String>,
     /// A session's whole credential, which its messages must carry.
     pub chain_digest: Option<String>,
 }
@@ -25,64 +28,14 @@ pub trait Circle {
     /// The Ed25519 keys of the computers that may remove keys and sign cloud grants.
     fn owners(&self) -> Vec<[u8; 32]>;
 
-    /// Whether `address` is a computer of the circle.
-    fn is_computer(&self, address: &str) -> bool;
+    /// The key the computer at `address` signs with; `None` when it is not a computer of the circle.
+    fn computer_key(&self, address: &str) -> Option<[u8; 32]>;
+
+    fn is_computer(&self, address: &str) -> bool {
+        self.computer_key(address).is_some()
+    }
 
     /// Admits `who`, who proves its key by signing the mailbox's `host` and `nonce`.
-    fn admit(
-        &self,
-        who: &Who,
-        host: &str,
-        nonce: &str,
-        signature: &str,
-        checker: &Checker,
-        now: u64,
-    ) -> Result<Member, Reason>;
-}
-
-#[derive(Deserialize)]
-struct Computer {
-    id: String,
-    sign_key: String,
-    #[serde(default)]
-    owner: bool,
-}
-
-/// The computers named in the `CIRCLE` setting, and the cloud sessions their owners' keys admit.
-pub struct FixedList(Vec<Computer>);
-
-impl FixedList {
-    /// `None` when there is not one usable computer, so the mailbox refuses everybody.
-    pub fn parse(text: &str) -> Option<FixedList> {
-        let list: Vec<Computer> = serde_json::from_str(text).ok()?;
-        let good = |c: &Computer| is_id(&c.id) && key(&c.sign_key).is_some();
-        (!list.is_empty() && list.iter().all(good)).then_some(FixedList(list))
-    }
-}
-
-fn key(text: &str) -> Option<[u8; 32]> {
-    hex::decode(text).ok()?.try_into().ok()
-}
-
-fn proves(sign_key: &[u8; 32], host: &str, nonce: &str, address: &str, signature: &str) -> bool {
-    hex::decode(signature).is_ok_and(|signature| {
-        verify_signature(sign_key, &hello_bytes(host, nonce, address), &signature)
-    })
-}
-
-impl Circle for FixedList {
-    fn is_computer(&self, address: &str) -> bool {
-        self.0.iter().any(|c| c.id == address)
-    }
-
-    fn owners(&self) -> Vec<[u8; 32]> {
-        self.0
-            .iter()
-            .filter(|c| c.owner)
-            .filter_map(|c| key(&c.sign_key))
-            .collect()
-    }
-
     fn admit(
         &self,
         who: &Who,
@@ -94,21 +47,20 @@ impl Circle for FixedList {
     ) -> Result<Member, Reason> {
         match who {
             Who::Device(address) => {
-                let computer = self.0.iter().find(|c| &c.id == address);
-                let computer = computer.ok_or(Reason::NotAdmitted)?;
+                let public = self.computer_key(address).ok_or(Reason::NotAdmitted)?;
                 if checker.is_removed(address) {
                     return Err(Reason::Removed);
                 }
-                let public = key(&computer.sign_key).ok_or(Reason::NotAdmitted)?;
                 if !proves(&public, host, nonce, address, signature) {
                     return Err(Reason::NotAdmitted);
                 }
                 Ok(Member {
                     address: address.clone(),
-                    sign_key: computer.sign_key.clone(),
+                    sign_key: hex::encode(public),
                     cloud: false,
                     expires_at: None,
                     grant: None,
+                    granted_by: None,
                     chain_digest: None,
                 })
             }
@@ -127,10 +79,85 @@ impl Circle for FixedList {
                     cloud: true,
                     expires_at: Some(session.expires_at),
                     grant: Some(session.parent),
+                    // The checker has verified that this key signed the grant.
+                    granted_by: Some(chain.grant.signer.clone()),
                     chain_digest: Some(chain_digest(chain)),
                 })
             }
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct Computer {
+    id: String,
+    sign_key: String,
+    #[serde(default)]
+    owner: bool,
+}
+
+/// The computers named in the `CIRCLE` setting: for tests and a deployment without a circle list.
+pub struct FixedList(Vec<Computer>);
+
+impl FixedList {
+    /// `None` when there is not one usable computer, so the mailbox refuses everybody.
+    pub fn parse(text: &str) -> Option<FixedList> {
+        let list: Vec<Computer> = serde_json::from_str(text).ok()?;
+        let good = |c: &Computer| is_id(&c.id) && key(&c.sign_key).is_some();
+        (!list.is_empty() && list.iter().all(good)).then_some(FixedList(list))
+    }
+}
+
+/// The active devices of the owner's signed list, as last read. Every one is a computer and an owner; a device's
+/// id in the list is its address here.
+#[derive(Default, PartialEq, Eq)]
+pub struct Listed(Vec<(String, [u8; 32])>);
+
+impl Listed {
+    pub fn new(devices: &[Device]) -> Listed {
+        Listed(
+            devices
+                .iter()
+                .map(|d| (d.id.to_string(), d.sign_key))
+                .collect(),
+        )
+    }
+}
+
+impl Circle for Listed {
+    fn owners(&self) -> Vec<[u8; 32]> {
+        self.0.iter().map(|(_, key)| *key).collect()
+    }
+
+    fn computer_key(&self, address: &str) -> Option<[u8; 32]> {
+        self.0.iter().find(|(id, _)| id == address).map(|(_, k)| *k)
+    }
+}
+
+fn key(text: &str) -> Option<[u8; 32]> {
+    hex::decode(text).ok()?.try_into().ok()
+}
+
+fn proves(sign_key: &[u8; 32], host: &str, nonce: &str, address: &str, signature: &str) -> bool {
+    hex::decode(signature).is_ok_and(|signature| {
+        verify_signature(sign_key, &hello_bytes(host, nonce, address), &signature)
+    })
+}
+
+impl Circle for FixedList {
+    fn owners(&self) -> Vec<[u8; 32]> {
+        self.0
+            .iter()
+            .filter(|c| c.owner)
+            .filter_map(|c| key(&c.sign_key))
+            .collect()
+    }
+
+    fn computer_key(&self, address: &str) -> Option<[u8; 32]> {
+        self.0
+            .iter()
+            .find(|c| c.id == address)
+            .and_then(|c| key(&c.sign_key))
     }
 }
 

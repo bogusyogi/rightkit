@@ -141,7 +141,13 @@ fn only_the_circle_connects_and_only_the_receiver_confirms() {
 
 #[test]
 fn without_a_circle_nobody_is_answered() {
+    let computer = Party::device();
+    let fixed = Worker::start(&circle(&[(&computer, true)]), &[]);
+    let health = fixed.get("/health").1;
+    assert!(health.contains(r#""admission":"fixed""#), "{health}");
     let worker = Worker::start("", &[]);
+    let health = worker.get("/health").1;
+    assert!(health.contains(r#""admission":"none""#), "{health}");
     let answer = std::net::TcpStream::connect(&worker.host).and_then(|mut stream| {
         use std::io::{Read, Write};
         write!(

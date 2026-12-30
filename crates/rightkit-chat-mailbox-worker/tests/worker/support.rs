@@ -174,6 +174,34 @@ impl Worker {
         }
     }
 
+    /// Puts `entries` where the Worker reads the circle list.
+    pub fn list(&self, entries: &[rightkit_vault_sync::RosterEntry]) {
+        let mut server = self.server.lock().unwrap();
+        let orders = server.0.stdin.as_mut().unwrap();
+        writeln!(orders, "list {}", serde_json::to_string(entries).unwrap()).unwrap();
+        said(&mut server.1, "Listed");
+    }
+
+    /// The status and text of a plain request.
+    pub fn get(&self, path: &str) -> (u16, String) {
+        use std::io::Read;
+        let mut stream = TcpStream::connect(&self.host).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        let host = &self.host;
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        let status = answer
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok());
+        (status.unwrap_or(0), answer)
+    }
+
     pub fn url(&self) -> String {
         format!("ws://{}/mailbox", self.host)
     }
@@ -202,15 +230,26 @@ impl Worker {
 
     /// The answer to the sign-in of `party`, which signs with `signer`'s key.
     pub fn sign_in_as(&self, party: &Party, signer: &Keys) -> (Link, FromMailbox) {
+        self.sign_in_with(&party.address, party.who(), |bytes| {
+            signer.sign(bytes).to_vec()
+        })
+    }
+
+    pub fn sign_in_with(
+        &self,
+        address: &str,
+        who: Who,
+        sign: impl Fn(&[u8]) -> Vec<u8>,
+    ) -> (Link, FromMailbox) {
         let mut link = Link {
             socket: self.socket(),
         };
         let FromMailbox::Challenge { nonce } = link.read() else {
             panic!("a challenge");
         };
-        let signature = signer.sign(&hello_bytes(&self.host, &nonce, &party.address));
+        let signature = sign(&hello_bytes(&self.host, &nonce, address));
         link.say(&FromClient::Hello {
-            who: party.who(),
+            who,
             signature: hex::encode(signature),
         });
         let answer = link.read();

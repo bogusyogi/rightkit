@@ -13,6 +13,8 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 
 [features]
 default = ["client"]
+# `circle`: identity and trust from the signed device list.
+circle = ["client", "dep:rightkit-circle-list", "dep:rightkit-vault-sync"]
 # The client. Without it the crate is the shared types and their signatures, which is what the Worker needs.
 client = [
   "rightkit-circle-key/keys",
@@ -29,6 +31,8 @@ client = [
 [dependencies]
 hex = "0.4"
 rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key", default-features = false }
+rightkit-circle-list = { version = "0.1.0", path = "../rightkit-circle-list", optional = true }
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.10", default-features = false }
@@ -45,6 +49,8 @@ url = { version = "2.5", optional = true }
 
 [dev-dependencies]
 hex = "0.4"
+# The list's own test roster signs real entries.
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 
 [package.metadata.rightkit]
 continuous = true
@@ -53,3 +59,7 @@ continuous_reason = "feature `client`: while a `Client` is running it holds one 
 [[test]]
 name = "seal"
 required-features = ["client"]
+
+[[test]]
+name = "circle"
+required-features = ["circle"]

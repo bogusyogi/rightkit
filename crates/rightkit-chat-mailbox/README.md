@@ -29,6 +29,14 @@ let envelope = client.seal(&peer, b"text")?;
 let outcome = client.send(envelope); // Pending, Held, Delivered
 ```
 
+## The signed device list (feature `circle`)
+
+`circle::identity(sign_seed, enc_seed)` is this computer, from the seeds of its roster keys, and
+`circle::trust(list, now_ms, removed)` is who it takes messages from and can seal to, from a
+`rightkit_circle_list::Circle` the app has updated. Seal to a `Trust::computers` entry, so to the key the list holds;
+a mailbox is never asked for a key. Give the client a new `Trust` with `set_trust` when the list changes, and read the
+list before connecting: a message from a device the computer's list does not have yet is refused for good.
+
 ## What the app keeps over a restart
 
 - **Unsent envelopes:** keep each sealed envelope until its outcome is final and send that same one again, because a
