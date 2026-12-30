@@ -6,7 +6,7 @@ public enum VaultCopyStatus {
         switch code {
         case 2: return .needsApp(.notEnrolled)                 // RKVP_NOT_FOUND: no vault file
         case 3: return .needsApp(.vaultKeyMismatch)            // RKVP_UNLOCK_FAILED
-        case 5: return .refused("the vault data cannot be read") // RKVP_VAULT_FORMAT: not a wrong password
+        case 5: return .needsApp(.vaultUnreadable)             // RKVP_VAULT_FORMAT: not a wrong password
         case 6, 9: return .recordNotFound                      // RKVP_NO_RECORD, RKVP_NO_CREDENTIAL
         case 7: return .refused("the saved origins do not include this service")
         case 8: return .refused("the user name differs from the identity's")

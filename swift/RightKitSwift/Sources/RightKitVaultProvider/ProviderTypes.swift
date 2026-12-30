@@ -15,6 +15,8 @@ public enum NeedsAppReason: String, Equatable, Sendable {
     case tooManyWrongPasswords
     /// The root key no longer opens the vault copy (the vault was re-keyed or the file replaced).
     case vaultKeyMismatch
+    /// The vault copy on this device cannot be read: damaged, or written by a newer version. No password helps; open the app.
+    case vaultUnreadable
     /// The biometric set changed (`.biometryCurrentSet` invalidated the stored key) or the key item is gone.
     case biometricsChanged
     /// The engine is not running or is locked, and no vault copy is enrolled as a fallback.

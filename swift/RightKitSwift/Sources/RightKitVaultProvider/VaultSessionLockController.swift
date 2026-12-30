@@ -160,9 +160,11 @@ public final class VaultSessionLockController {
     /// asks for the master password. Throws when a key could not be removed.
     public func turnOffDeviceUnlock() async throws {
         offCount &+= 1
+        // The person turned it off: no password and no vault that comes in may store a key again. Before the wait for its
+        // turn, since both read the phase at their start; and after it, for a face change seen meanwhile.
+        if phase == .biometricsInvalidated { phase = .locked }
         try await inOrder {
             defer { self.storedKeyChanges += 1 }
-            // The person turned it off: the password must not store a key again.
             if self.phase == .biometricsInvalidated { self.phase = .locked }
             try self.rootKeys.discardKeys(for: self.vaultURL)
         }

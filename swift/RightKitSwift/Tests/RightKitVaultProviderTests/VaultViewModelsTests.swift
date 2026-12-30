@@ -1345,7 +1345,7 @@ final class VaultViewModelsTests: XCTestCase {
             }
             XCTFail("expected replayed log page failure")
         } catch let error as ProviderError {
-            XCTAssertEqual(error, .refused("the vault data cannot be read"))
+            XCTAssertEqual(error, .needsApp(.vaultUnreadable))
         }
         XCTAssertFalse(transport.requests.contains(where: { $0.method == "POST" && $0.path == "/v2/sync/checkpoints" }))
         XCTAssertEqual(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON, #"{"applied":1}"#)
@@ -2571,6 +2571,14 @@ final class DeviceUnlockTests: XCTestCase {
         await expectWiped(sheet.used)
     }
 
+    func testAVaultThatCannotBeReadSendsThePersonToTheAppAtOnce() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        requests.run(copyBackend(try vault()), stale: nil) { _ in throw VaultCopyStatus.providerError(5) }
+        await eventually { sheet.failures == [.needsApp(.vaultUnreadable)] }
+        XCTAssertEqual(sheet.asks, [], "no password is asked for")
+    }
+
     /// Runs a request that waits at a gate, ends it there, and lets it go on.
     private func endedWhileWorking(_ finish: @escaping @MainActor (Sheet) throws -> ProviderRequests.Completion?) async throws -> Sheet {
         let sheet = Sheet()
@@ -2965,6 +2973,22 @@ final class DeviceUnlockTests: XCTestCase {
         keys.present = false
         try await session.adoptEnrolledVault(sealedVault: otherAccount, rootKey: key)
         XCTAssertEqual(keys.storeCount, 0)
+    }
+
+    func testAVaultThatComesInBeforeTheTurnOffRanStoresNothing() async throws {
+        let url = try vault()
+        let session = await afterAFaceChange(url)
+        let sealed = try Data(contentsOf: url)
+        // The turn-off waits for its turn behind a lock; the vault comes in before it ran.
+        let locking = Task { await session.lock() }
+        let turningOff = Task { try await session.turnOffDeviceUnlock() }
+        let adopting = Task { try await session.adoptEnrolledVault(sealedVault: sealed, rootKey: self.key) }
+        await locking.value
+        try await turningOff.value
+        try await adopting.value
+        XCTAssertTrue(session.isUnlocked)
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(session.deviceUnlockIsOn)
     }
 
     func testTurningOffAfterAFaceChangeHoldsWhenThePasswordIsTyped() async throws {
