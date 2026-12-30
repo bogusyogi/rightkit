@@ -49,6 +49,20 @@ func (p page) Do(method string, params map[string]any) (json.RawMessage, error) 
 	return json.RawMessage(p.reply), nil
 }
 
+func TestFocusIsWhatThePageSaysOfItsElement(t *testing.T) {
+	for focused, reply := range map[bool]string{
+		true:  `{"count":1,"matches":[{"text":"","state":{"focused":true}}]}`,
+		false: `{"count":1,"matches":[{"text":"","state":{"focused":false}}]}`,
+	} {
+		if got, err := IsFocused(page{reply: reply}, "#field"); err != nil || got != focused {
+			t.Fatalf("focused %t was read as %t: %v", focused, got, err)
+		}
+	}
+	if got, err := IsFocused(page{reply: `{"count":0,"matches":[]}`}, "#none"); err != nil || got {
+		t.Fatalf("an element that is not there has focus: %v", err)
+	}
+}
+
 func TestARefusedSecretIsNotRepeated(t *testing.T) {
 	err := typeKeys(page{refuse: true}, "not-to-be-printed")
 	if err == nil || strings.Contains(err.Error(), "not-to-be-printed") {
