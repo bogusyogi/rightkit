@@ -1081,6 +1081,11 @@ impl RecoveryMachine {
     }
 
     /// Deterministic 32-byte WebAuthn PRF evaluation salt (hex) for this proven account's recovery passkey.
+    #[wasm_bindgen(js_name = accountId)]
+    pub fn account_id(&self) -> Result<String, JsError> {
+        self.inner.account_id().map(str::to_string).map_err(thrown)
+    }
+
     #[wasm_bindgen(js_name = prfSaltHex)]
     pub fn prf_salt_hex(&self) -> Result<String, JsError> {
         self.inner.prf_salt_hex().map_err(thrown)

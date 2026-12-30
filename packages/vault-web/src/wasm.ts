@@ -27,7 +27,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 10;
+export const WASM_ABI_VERSION = 11;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -125,6 +125,10 @@ export interface SyncReport {
   readonly roster: string | null;
   readonly state: string;
   readonly persisted: Omit<PersistedVault, "queue">;
+  /** The server has everything that is here. */
+  readonly sent: boolean;
+  /** The server has the vault's header as it is here: a new recovery code works from then on. */
+  readonly headerSent: boolean;
   /** The core has more to do: store this answer, then run the same step again. */
   readonly more?: boolean;
   readonly passwordChanged?: boolean;
@@ -349,6 +353,8 @@ function syncReport(raw: unknown): SyncReport {
     roster,
     state,
     persisted: decodePersisted(raw["persisted"]),
+    sent: raw["sent"] === true,
+    headerSent: raw["header_sent"] === true,
     ...flag("more", "more"),
     ...flag("password_changed", "passwordChanged"),
     ...flag("sync_owed", "syncOwed"),
