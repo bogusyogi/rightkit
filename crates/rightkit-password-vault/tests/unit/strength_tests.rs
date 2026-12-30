@@ -1,4 +1,4 @@
-use rightkit_password_vault::{check_master_password, estimate_bits, normalize, Error};
+use rightkit_password_vault::{check_master_password, normalize};
 
 #[test]
 fn weak_passwords_are_refused() {

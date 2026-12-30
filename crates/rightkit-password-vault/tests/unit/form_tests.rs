@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use rightkit_password_vault::form::*;
 use rightkit_password_vault::template::templates;
-use rightkit_password_vault::{FieldKind, ItemKind, ItemMeta, Section};
+use rightkit_password_vault::{CustomField, FieldKind, ItemKind, ItemMeta, Result, Section};
 
 fn named(form: &Form, name: &str) -> Option<FormField> {
     form.fields.iter().find(|f| f.name == name).cloned()

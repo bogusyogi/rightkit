@@ -32,8 +32,8 @@ export interface EnrollWorkerDeps {
   readonly copy: EnrollCopy;
 }
 
-type PrfState = {
-  stage: "idle" | "begun" | "registered";
+type PrfEnrollmentSlot = {
+  stage: string;
   core?: EnrollCoreHandle;
   persisted?: PersistedVault;
   account?: string;
@@ -55,7 +55,7 @@ const randomBytes = (n: number): Uint8Array => crypto.getRandomValues(new Uint8A
 export function startEnrollWorker(deps: EnrollWorkerDeps): void {
   const { scope, wasm, copy } = deps;
   // Session state. All of it is memory only and dies with the worker.
-  const prf: PrfState = { stage: "idle", deadline: 0 };
+  const prf: PrfEnrollmentSlot = { stage: "idle", deadline: 0 };
 
   // The vault package's store, opened once per worker and reused by every command. A failed open is not kept, so the next
   // call retries.
@@ -162,7 +162,7 @@ export function startEnrollWorker(deps: EnrollWorkerDeps): void {
   // Passkey (WebAuthn PRF) remembered browser
   // -------------------------------------------------------------------------------------------------------------
 
-  function prfAlive(stage: PrfState["stage"]): void {
+  function prfAlive(stage: string): void {
     if (prf.stage !== stage || !prf.core || Date.now() > prf.deadline) {
       resetPrf();
       throw new EnrollError("expired");

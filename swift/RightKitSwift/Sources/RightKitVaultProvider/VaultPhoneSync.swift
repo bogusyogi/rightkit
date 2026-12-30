@@ -5,6 +5,21 @@ import Observation
 // The phone's vault: installed once from what pairing or recovery produced, then synced. Every rule is in Rust
 // (`rightkit-vault-provider`, module `phone`); this holds the account's address, hands the keys across and reports.
 
+public struct VaultPendingRecoveryCodes: Codable, Equatable, Sendable {
+    public let oldCode: String
+    public let newCode: String
+
+    public init(oldCode: String, newCode: String) {
+        self.oldCode = oldCode
+        self.newCode = newCode
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case oldCode = "old_code"
+        case newCode = "new_code"
+    }
+}
+
 public enum VaultPhoneSyncState: Equatable, Sendable {
     case never
     case syncing
@@ -27,6 +42,7 @@ public final class VaultPhoneSync {
     @ObservationIgnored private let deviceKeys: any VaultDeviceKeyPersistence
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var running = false
+    @ObservationIgnored private var pendingRecovery: VaultPendingRecoveryCodes?
 
     private static let accountKey = "rightkit.vault.phone.account"
     private static let originKey = "rightkit.vault.phone.origin"
@@ -45,11 +61,15 @@ public final class VaultPhoneSync {
     private var stateURL: URL? { vaultURL?.appendingPathExtension("sync") }
 
     /// Keeps what getting in produced: the device's seeds, the account's address and the root key. The vault files
-    /// are already written.
-    public func adopt(account: String, origin: String, signSeed: Data, encSeed: Data, rootKey: Data) async throws {
+    /// are already written. When `pendingRecovery` is set, stores the codes in Keychain-backed device state until
+    /// `sync()` completes recovery key takeover (`recovered: true`).
+    public func adopt(account: String, origin: String, signSeed: Data, encSeed: Data, rootKey: Data,
+                      pendingRecovery: VaultPendingRecoveryCodes? = nil) async throws {
+        let pendingJSON = try pendingRecovery.map { try Self.encodePending($0) } ?? ""
         try deviceKeys.saveDeviceState(VaultPersistedDeviceState(
             account: account, deviceID: "", rootDevice: "", signSeed: signSeed, encSeed: encSeed,
-            syncSnapshotJSON: ""))
+            syncSnapshotJSON: pendingJSON))
+        self.pendingRecovery = pendingRecovery
         excludeFromBackup()
         defaults.set(account, forKey: Self.accountKey)
         defaults.set(origin, forKey: Self.originKey)
@@ -68,7 +88,8 @@ public final class VaultPhoneSync {
             guard let device = try deviceKeys.loadDeviceState(account: account) else {
                 throw ProviderError.needsApp(.notEnrolled)
             }
-            let fields: [String: Any] = [
+            let recovery = pendingRecovery ?? Self.decodePending(device.syncSnapshotJSON)
+            var fields: [String: Any] = [
                 "vault_path": vaultURL.path,
                 "state_path": stateURL.path,
                 "account": account,
@@ -77,6 +98,12 @@ public final class VaultPhoneSync {
                 "sign_seed_b64": device.signSeed.base64EncodedString(),
                 "enc_seed_b64": device.encSeed.base64EncodedString(),
             ]
+            if let recovery {
+                fields["recovery"] = [
+                    "old_code": recovery.oldCode,
+                    "new_code": recovery.newCode,
+                ]
+            }
             var request = try Self.json(fields)
             defer { request.resetBytes(in: 0..<request.count) }
             let sent = request
@@ -97,6 +124,10 @@ public final class VaultPhoneSync {
             if status.revoked {
                 try await forget(account: account, revoked: true)
                 return
+            }
+            if status.recovered == true {
+                pendingRecovery = nil
+                try? deviceKeys.updateSyncSnapshot(account: account, snapshotJSON: "")
             }
             rootRotationOwed = status.rootRotationOwed ?? false
             // Another device rotated the root key: the old one no longer opens this vault.
@@ -129,7 +160,25 @@ public final class VaultPhoneSync {
         }
         defaults.removeObject(forKey: Self.accountKey)
         defaults.removeObject(forKey: Self.originKey)
+        pendingRecovery = nil
         state = .never
+    }
+
+    private struct PendingWrapper: Codable {
+        let pendingRecovery: VaultPendingRecoveryCodes
+        enum CodingKeys: String, CodingKey {
+            case pendingRecovery = "pending_recovery"
+        }
+    }
+
+    private static func encodePending(_ codes: VaultPendingRecoveryCodes) throws -> String {
+        let data = try JSONEncoder().encode(PendingWrapper(pendingRecovery: codes))
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func decodePending(_ raw: String) -> VaultPendingRecoveryCodes? {
+        guard !raw.isEmpty, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PendingWrapper.self, from: data).pendingRecovery
     }
 
     /// The vault and the sync state stay on this device. A write replaces the file and with it this mark, so it is set
@@ -148,11 +197,12 @@ public final class VaultPhoneSync {
         let message: String
         let problem: String?
         let revoked: Bool
+        let recovered: Bool?
         let rootRotationOwed: Bool?
         let rootKey: String?
 
         enum CodingKeys: String, CodingKey {
-            case code, message, problem, revoked
+            case code, message, problem, revoked, recovered
             case rootRotationOwed = "root_rotation_owed"
             case rootKey = "root_key_b64"
         }

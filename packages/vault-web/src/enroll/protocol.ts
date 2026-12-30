@@ -3,7 +3,6 @@
 //
 // What crosses here, in the clear, from the person: the master password (once, to `prf_begin`) and a PRF output (to
 // `prf_register`, `prf_verify`) which the worker zeroes. What comes back never includes a key.
-import type { RosterState } from "./types.js";
 
 export interface EnrollStatus {
   /** A revocation marker is present. The UI shows the revoked screen and never the unlock form. */
@@ -29,7 +28,7 @@ export interface EnrollCommandMap {
 
   // Roster, lock and revoke. `entriesJson` is the signed roster the sync layer fetched; the worker trusts nothing in it
   // that the pinned chain does not verify.
-  reconcile_roster: { params: { entriesJson: string }; result: { state: RosterState | "not_enrolled"; rosterSeq?: number } };
+  reconcile_roster: { params: { entriesJson: string }; result: { state: string; rosterSeq?: number } };
   /** After a revocation: finish any interrupted erase, then drop the marker so the browser can be set up again. */
   ack_revoked: { params: Record<string, never>; result: EnrollStatus };
 

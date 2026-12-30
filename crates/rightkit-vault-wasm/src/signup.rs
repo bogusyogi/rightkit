@@ -320,7 +320,8 @@ impl SignUp {
         Ok(Effect::None)
     }
 
-    /// The recovery code for the sheet. Only until the person says it is saved, and only with the vault open.
+    /// The recovery code for the sheet. Kept sealed until setup completes (`first_sync_done`, `later`, or `leave`),
+    /// so it survives a failed Cloudflare setup and page reload (P1.4), and readable only with the vault open.
     pub fn recovery_code(&self, keys: &dyn KeyCeremony) -> Result<Zeroizing<String>> {
         let sealed = self
             .cp
@@ -335,7 +336,6 @@ impl SignUp {
 
     pub fn sheet_saved(&mut self) -> Result<Effect> {
         self.at(&[Stage::RecoverySheet])?;
-        self.cp.sheet = None;
         self.cp.stage = Stage::Connect;
         Ok(Effect::None)
     }
@@ -343,6 +343,7 @@ impl SignUp {
     /// "Do this later", or going on without sync after a failed setup.
     pub fn later(&mut self) -> Result<Effect> {
         self.at(&[Stage::Connect, Stage::SignInAgain, Stage::ProvisionFailed])?;
+        self.cp.sheet = None;
         self.cp.local_only = true;
         self.cp.stage = Stage::Done;
         self.account_password = None;
@@ -528,6 +529,7 @@ impl SignUp {
 
     /// The person left the last screen: sign-up is not taken up again by itself.
     pub fn leave(&mut self) -> Result<Effect> {
+        self.cp.sheet = None;
         self.cp.left = true;
         Ok(Effect::None)
     }
@@ -545,6 +547,7 @@ impl SignUp {
 
     pub fn first_sync_done(&mut self) -> Result<Effect> {
         self.at(&[Stage::FirstSync])?;
+        self.cp.sheet = None;
         self.cp.stage = Stage::Done;
         Ok(Effect::None)
     }

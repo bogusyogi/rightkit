@@ -58,8 +58,14 @@ export interface CommandMap {
   sign_in_prove: { params: { password: string }; result: { account: string } };
   /** R9 recovery: build the Cloudflare OAuth consent URL and sealed redirect state. */
   recover_cf_consent: { params: Record<string, never>; result: { url: string; tabKey: string; sealed: string } };
-  /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery ticket. */
-  recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true } };
+  /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
+  recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
+  /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
+  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true } };
+  /** Generate a Base32 TOTP seed and otpauth URI in Rust for account authenticator enrolment. */
+  totp_enroll_prepare: { params: { email: string; issuer: string }; result: { seed: string; uri: string } };
+  /** Verify a 6-digit TOTP code against a Base32 seed in Rust. */
+  totp_enroll_verify: { params: { seed: string; code: string }; result: { valid: boolean } };
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */

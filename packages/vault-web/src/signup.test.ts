@@ -2,7 +2,7 @@
 // tested in Rust (`signup_tests.rs`); the machine here stands in for it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { driveSignUp, type SignUpMachineHandle } from "./signup.js";
+import { driveSignUp, recoverOpenVault, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
 
 test("a request is carried to its answer method and a redirect is passed back", async () => {
   const view = { stage: "provisioning" };
@@ -16,4 +16,34 @@ test("a request is carried to its answer method and a redirect is passed back", 
   assert.deepEqual(called, [["http", "https://a.example/login"], ["signInAnswer", 200, "ok"]]);
   assert.deepEqual(out.redirect, { url: "https://cf.example", tabKey: "k", sealed: "s" });
   assert.equal(out.forgetRedirect, false);
+});
+
+test("recoverOpenVault only pumps Rust-driven beginOpen/stepOpen requests without TS step sequencing", async () => {
+  const log: unknown[][] = [];
+  let steps = 0;
+  const machine = {
+    beginOpenWithCode: (code: string, pw: string) => {
+      log.push(["begin", code, pw]);
+      return JSON.stringify({ done: false, request: { url: "https://w.example/v2/auth/header", bearer: "rt", body: "" } });
+    },
+    stepOpen: (status: number, body: string) => {
+      log.push(["step", status, body]);
+      steps += 1;
+      if (steps === 1) {
+        return JSON.stringify({ done: false, request: { url: "https://w.example/v2/auth/recover", bearer: "rt", body: "{}" } });
+      }
+      return JSON.stringify({ done: true });
+    },
+  } as unknown as RecoveryMachineHandle;
+  await recoverOpenVault(machine, "code", "RPR1-TEST", "new-master-pass", async (url, body, bearer) => {
+    log.push(["http", url, body, bearer]);
+    return { status: 200, body: `ans-${steps}` };
+  });
+  assert.deepEqual(log, [
+    ["begin", "RPR1-TEST", "new-master-pass"],
+    ["http", "https://w.example/v2/auth/header", "", "rt"],
+    ["step", 200, "ans-0"],
+    ["http", "https://w.example/v2/auth/recover", "{}", "rt"],
+    ["step", 200, "ans-1"],
+  ]);
 });

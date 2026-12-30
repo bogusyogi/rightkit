@@ -19,15 +19,15 @@ impl TestDispatch for VaultCommands {
 }
 
 mod adversarial_tests {
-    use super::{refuse, TestDispatch};
-    use rightkit_job_queue::{CommandSet, JobError, JobResult};
+    use super::TestDispatch;
+    use rightkit_job_queue::JobResult;
     use rightkit_password_vault::engine::*;
     use rightkit_password_vault::*;
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::Ordering;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
     use zeroize::Zeroizing;
 
@@ -714,15 +714,10 @@ mod adversarial_tests {
 mod contract_tests {
     use super::adversarial_tests::setup_commands;
     use super::{refuse, TestDispatch};
-    use rightkit_job_queue::{CommandSet, JobError, JobResult};
-    use rightkit_password_vault::engine::*;
-    use rightkit_password_vault::*;
-    use serde_json::{json, Value};
-    use std::collections::BTreeMap;
+    use rightkit_job_queue::{JobError, JobResult};
+    use rightkit_password_vault::engine::VaultCommands;
+    use serde_json::{json, Map, Value};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::Ordering;
-    use std::time::{SystemTime, UNIX_EPOCH};
-    use zeroize::Zeroizing;
 
     /// An RFC 4226 test seed. It is a published test vector, not a real secret.
     const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";

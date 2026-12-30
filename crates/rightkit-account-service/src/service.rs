@@ -7,7 +7,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, KeyInit, Mac};
 use rightkit_vault_sync_server::{
     Ticket, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN, LEVEL1_SESSION_DOMAIN,
-    RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
+    RECOVERY_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -429,16 +429,21 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     }
 
     /// `POST /login/bind`: replace how an account signs in, on a current level-1 session
-    /// (`level1_session`, Contracts v1.3) or the Cloudflare proof (`recovery_ticket`). Vault-Worker
-    /// `access_ticket`s are refused so a compromised sync Worker can never hijack level-1 login.
+    /// (`level1_session`, Contracts v1.3) or a Cloudflare recovery session (`recovery_session`,
+    /// Contracts v1.4), both bound to [`ACCOUNT_SERVICE_ORIGIN`]. Worker-scoped tickets
+    /// (`access_ticket`, `recovery_ticket`) are refused.
     async fn bind_login(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
         self.throttle(&format!("bind|{address}"), now_ms).await?;
         let (domain, expected_origin, raw) = match (
             optional(body, "level1_session")?,
-            optional(body, "recovery_ticket")?,
+            optional(body, "recovery_session")?,
         ) {
             (Some(ticket), None) => (LEVEL1_SESSION_DOMAIN, Some(ACCOUNT_SERVICE_ORIGIN), ticket),
-            (None, Some(ticket)) => (RECOVERY_TICKET_DOMAIN, None, ticket),
+            (None, Some(ticket)) => (
+                RECOVERY_SESSION_DOMAIN,
+                Some(ACCOUNT_SERVICE_ORIGIN),
+                ticket,
+            ),
             _ => return Err(Error::bad_request()),
         };
         // The new login is checked before the ticket is spent.
@@ -720,10 +725,39 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 ))
             }
         };
-        let origin = account.sync_worker_url.as_deref().unwrap_or("");
-        let (recovery_ticket, _) =
-            self.ticket(RECOVERY_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
-        Ok((200, json!({"recovery_ticket": recovery_ticket})))
+        self.recovery_reply(account, now_ms)
+    }
+
+    /// Contracts v1.4 `/recover/cf-prove` response: always issues `recovery_session` bound to
+    /// [`ACCOUNT_SERVICE_ORIGIN`] (for `/login/bind` only); when the account has a provisioned
+    /// sync Worker, also issues Worker-bound `recovery_ticket`, `access_ticket`, and `sync_worker_url`.
+    /// Never issues `level1_session`.
+    fn recovery_reply(&self, account: &Account, now_ms: i64) -> Result<(u16, Value)> {
+        let (recovery_session, session_expires_at) = self.ticket(
+            RECOVERY_SESSION_DOMAIN,
+            &account.account_id,
+            ACCOUNT_SERVICE_ORIGIN,
+            now_ms,
+        )?;
+        let mut reply = json!({
+            "account_id": account.account_id,
+            "recovery_session": recovery_session,
+            "session_expires_at": session_expires_at,
+        });
+        if let (Some(origin), Some(map)) = (
+            account.sync_worker_url.as_deref().filter(|u| !u.is_empty()),
+            reply.as_object_mut(),
+        ) {
+            let (recovery_ticket, ticket_expires_at) =
+                self.ticket(RECOVERY_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
+            let (access_ticket, _) =
+                self.ticket(ACCESS_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
+            map.insert("sync_worker_url".to_owned(), json!(origin));
+            map.insert("recovery_ticket".to_owned(), json!(recovery_ticket));
+            map.insert("access_ticket".to_owned(), json!(access_ticket));
+            map.insert("ticket_expires_at".to_owned(), json!(ticket_expires_at));
+        }
+        Ok((200, reply))
     }
 }
 
@@ -767,4 +801,74 @@ fn email_account(body: &Body, account_id: String) -> Result<Account> {
         password_check: Some(new_password_check(&verifier)?),
         totp_seed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provision::ProvisionRequest;
+    use crate::store::MemoryAccountStore;
+    use crate::HttpReply;
+
+    struct NoOutbound;
+
+    #[async_trait::async_trait(?Send)]
+    impl Outbound for NoOutbound {
+        async fn send(&self, _: HttpCall) -> Result<HttpReply> {
+            Err(Error::upstream())
+        }
+    }
+
+    struct NoProvisioner;
+
+    #[async_trait::async_trait(?Send)]
+    impl Provisioner for NoProvisioner {
+        async fn provision(&self, _: &str, _: &ProvisionRequest) -> Result<String> {
+            Err(Error::upstream())
+        }
+    }
+
+    #[test]
+    fn recovery_reply_for_account_without_worker_issues_recovery_session_only() {
+        let svc = AccountService::new(
+            MemoryAccountStore::default(),
+            NoOutbound,
+            NoProvisioner,
+            AccountConfig {
+                ticket_seed: [7; 32],
+                cf_client_id: "cf".into(),
+                cf_redirect_uris: vec![],
+                web_origin: "https://web.example".into(),
+                providers: vec![],
+            },
+        );
+        let account = Account {
+            account_id: "acct_no_worker".into(),
+            login_identity: "email:a@example.com".into(),
+            sync_worker_url: None,
+            password_check: None,
+            totp_seed: None,
+        };
+        let (status, body) = svc
+            .recovery_reply(&account, 1_700_000_000_000)
+            .unwrap_or_else(|e| (e.status, json!({})));
+        assert_eq!(status, 200);
+        assert_eq!(
+            body.get("account_id").and_then(Value::as_str),
+            Some("acct_no_worker")
+        );
+        let session = body
+            .get("recovery_session")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let decoded = Ticket::decode(RECOVERY_SESSION_DOMAIN, session);
+        assert_eq!(
+            decoded.as_ref().map(|d| d.ticket.worker_origin.as_str()),
+            Some(ACCOUNT_SERVICE_ORIGIN)
+        );
+        assert!(body.get("recovery_ticket").is_none());
+        assert!(body.get("access_ticket").is_none());
+        assert!(body.get("sync_worker_url").is_none());
+        assert!(body.get("level1_session").is_none());
+    }
 }

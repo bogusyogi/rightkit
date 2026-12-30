@@ -579,6 +579,15 @@ impl SyncHost {
         PathBuf::from(os)
     }
 
+    /// True when sync is configured and this vault has an established sync state file.
+    pub fn is_backed_up(&self) -> bool {
+        self.settings
+            .lock()
+            .map(|guard| guard.host.is_some())
+            .unwrap_or(false)
+            && self.snapshot_path.is_file()
+    }
+
     fn begin_install_intent(&self, kind: &str, account: &str) -> JobResult<()> {
         if let Some(dir) = self.vault_path.parent() {
             rightkit_fs::ensure_private_dir(dir).map_err(|e| refuse("state", e.to_string()))?;

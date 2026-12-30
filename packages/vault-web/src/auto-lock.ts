@@ -6,9 +6,13 @@
 /** Default idle auto-lock timeout for browser vaults (5 minutes). The rule itself is the wasm package's. */
 export const DEFAULT_AUTO_LOCK_MS = 5 * 60_000;
 
-/** The wasm package's `LockGuard`: it is told what happened and answers with a reason when the keys must go. */
+/** The wasm package's `LockGuard`: owns both lock timing and session phase transitions in Rust. */
 export interface LockGuardLike {
   event(event: string, nowMs: number): string | null | undefined;
+  phase(): string;
+  isUnlocked(): boolean;
+  lockSeq(): number;
+  sessionEvent(event: string): string;
 }
 
 export interface AutoLockOptions {

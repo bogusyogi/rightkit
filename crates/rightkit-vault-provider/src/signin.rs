@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use rightkit_account_client::{self as client, ClientError, Request, Transport, ACCOUNT_BASE};
+use rightkit_account_client::{self as client, ClientError, Request, Transport};
 
 use rightkit_password_vault::{RecoveryMethod, RecoveryWrap, Vault, AGENT_COLLECTION};
 use rightkit_vault_sync::header::Header;
@@ -75,10 +75,6 @@ fn answered() -> Failure {
     Failure::new("vault_format", "the server's answer is not understood")
 }
 
-fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, Failure> {
-    value.get(name).and_then(Value::as_str).ok_or_else(answered)
-}
-
 /// The account service client's transport over this crate's HTTPS seam.
 struct Post<'a>(&'a dyn Http);
 
@@ -132,26 +128,65 @@ pub fn log_in(
     })
 }
 
-/// The recovery ticket a Cloudflare account proof earns (`/recover/cf-prove`).
+/// What a Cloudflare recovery proof (`/recover/cf-prove`, Contracts v1.4) returns.
+pub struct CloudflareProof {
+    pub account_id: String,
+    /// Account-service-only recovery session for `/login/bind`, never sent to a sync Worker.
+    pub recovery_session: Zeroizing<String>,
+    /// Sync Worker origin, when one is provisioned.
+    pub worker_origin: Option<String>,
+    /// Worker-scoped recovery ticket for `/v2/auth/{header,recover,rotate}`, never sent to `/login/bind`.
+    pub recovery_ticket: Option<Zeroizing<String>>,
+    /// Worker-scoped access ticket for post-rotation `/v2/auth/challenge`.
+    pub access_ticket: Option<Zeroizing<String>>,
+}
+
+/// Prove Cloudflare ownership (`/recover/cf-prove`, Contracts v1.4).
 pub fn cloudflare_proof(
     http: &dyn Http,
     oauth_code: &str,
     code_verifier: &str,
     redirect_uri: &str,
-) -> Result<Zeroizing<String>, Failure> {
-    let body = json!({
-        "oauth_code": oauth_code,
-        "code_verifier": code_verifier,
-        "redirect_uri": redirect_uri,
-    });
-    let reply = call(
-        http,
-        "POST",
-        &format!("{ACCOUNT_BASE}/recover/cf-prove"),
-        None,
-        Some(&body),
-    )?;
-    Ok(Zeroizing::new(text(&reply, "recovery_ticket")?.to_string()))
+) -> Result<CloudflareProof, Failure> {
+    let req = client::cf_prove_request(oauth_code, code_verifier, redirect_uri)
+        .map_err(account_refused)?;
+    let (status, body) = Post(http)
+        .post(&req)
+        .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
+    let proved = client::read_cf_prove(status, &body).map_err(account_refused)?;
+    Ok(CloudflareProof {
+        account_id: proved.account_id,
+        recovery_session: Zeroizing::new(proved.recovery_session),
+        worker_origin: proved.sync_worker_url,
+        recovery_ticket: proved.recovery_ticket.map(Zeroizing::new),
+        access_ticket: proved.access_ticket.map(Zeroizing::new),
+    })
+}
+
+/// Replace an account's email login or authenticator using `recovery_session` (Contracts v1.4).
+pub fn bind_email_with_recovery(
+    http: &dyn Http,
+    recovery_session: &str,
+    email: &str,
+    account_password: &str,
+    totp_seed: Option<&str>,
+) -> Result<Account, Failure> {
+    let req = client::bind_email_with_recovery_request(
+        recovery_session,
+        email,
+        account_password,
+        totp_seed,
+    )
+    .map_err(account_refused)?;
+    let (status, body) = Post(http)
+        .post(&req)
+        .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
+    let signed = client::read_sign_in(status, &body).map_err(account_refused)?;
+    Ok(Account {
+        account_id: signed.account_id,
+        worker_origin: signed.sync_worker_url,
+        ticket: Zeroizing::new(signed.access_ticket),
+    })
 }
 
 /// Where this phone's files go.

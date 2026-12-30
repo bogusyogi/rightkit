@@ -210,22 +210,30 @@ impl Bg {
         })
     }
 
-    async fn write(&self, tab: &JsValue, target: &FillTarget, message: Value) -> Res<()> {
+    async fn send_page(&self, tab: &JsValue, target: &FillTarget, message: &Value) -> Res<Value> {
         let options = js(&json!({ "documentId": target.document_id }));
         // The message names the document and never a frame id beside it (Chromium refuses both).
         let reply = call_async(
             &get(&self.core.api, "tabs"),
             "sendMessage",
-            &[tab, &js(&message), &options],
+            &[tab, &js(message), &options],
         )
         .await?;
-        if reply.is_object() && get(&reply, "ok").as_bool() == Some(true) {
+        Ok(value(&reply))
+    }
+
+    async fn write(&self, tab: &JsValue, target: &FillTarget, message: Value) -> Res<()> {
+        let reply = self.send_page(tab, target, &message).await?;
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
             return Ok(());
         }
-        if let Some(reason) = page::judge_write_refusal(&value(&reply), &message) {
+        if let Some(reason) = page::judge_write_refusal(&reply, &message) {
             return Err(Fail::Refused(reason.into()));
         }
-        let reason = get(&reply, "reason").as_string();
+        let reason = reply
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         Err(Fail::Refused(
             reason.unwrap_or_else(|| "fill_failed".into()),
         ))
@@ -913,18 +921,64 @@ impl Spec<Described> for LoginFill<'_> {
         ))
     }
     async fn deliver(&self, target: &FillTarget, (login, raw, secret): Self::Step) -> Res<()> {
-        let mut keys = vec![login.password_key.as_str()];
-        keys.extend(login.username_key.as_deref());
         let username = match secret.get("username") {
             Some(Value::String(s)) => s.clone(),
             None | Some(Value::Null) => String::new(),
             Some(other) => other.to_string(),
         };
-        let message = json!({ "type": types::FILL_PAGE, "origin": target.origin, "formId": login.form_id,
-            "passwordKey": login.password_key, "usernameKey": login.username_key, "username": username,
-            "password": wire::text_of(secret.get("password")),
-            "expect": page::expectations_for_origin(&raw, &login.form_id, &keys, &target.origin) });
-        self.bg.write(self.tab, target, message).await
+        let password = wire::text_of(secret.get("password"));
+        let mut steps = Vec::new();
+        let mut keys = Vec::new();
+        if let Some(user_key) = login
+            .username_key
+            .as_deref()
+            .filter(|_| !username.is_empty())
+        {
+            keys.push(user_key);
+            steps.push(json!({ "fieldKey": user_key, "value": username }));
+        }
+        keys.push(login.password_key.as_str());
+        steps.push(json!({ "fieldKey": login.password_key, "value": password }));
+        let message = json!({
+            "type": types::FILL_PAGE,
+            "origin": target.origin,
+            "formId": login.form_id,
+            "passwordKey": login.password_key,
+            "usernameKey": login.username_key,
+            "username": username,
+            "password": password,
+            "steps": steps,
+            "expect": page::expectations_for_origin(&raw, &login.form_id, &keys, &target.origin),
+        });
+        let reply = self.bg.send_page(self.tab, target, &message).await?;
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+            return Ok(());
+        }
+        // When only the optional username field changed, Rust decides to retry with the password step alone.
+        if page::login_password_only_fallback(&reply, &message) {
+            let pw_only = json!({
+                "type": types::FILL_PAGE,
+                "origin": target.origin,
+                "formId": login.form_id,
+                "passwordKey": login.password_key,
+                "usernameKey": Value::Null,
+                "username": "",
+                "password": password,
+                "steps": [{ "fieldKey": login.password_key, "value": password }],
+                "expect": page::expectations_for_origin(&raw, &login.form_id, &[login.password_key.as_str()], &target.origin),
+            });
+            return self.bg.write(self.tab, target, pw_only).await;
+        }
+        if let Some(reason) = page::judge_write_refusal(&reply, &message) {
+            return Err(Fail::Refused(reason.into()));
+        }
+        let reason = reply
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Err(Fail::Refused(
+            reason.unwrap_or_else(|| "fill_failed".into()),
+        ))
     }
 }
 

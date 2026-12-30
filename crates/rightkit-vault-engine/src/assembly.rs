@@ -589,6 +589,10 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
 
     let broker = start_broker(engine, config, data, inner)?;
     passkeys.serve_unlock(broker.command_set());
+    passkeys.serve_backup_state({
+        let sync = Arc::clone(&sync);
+        Arc::new(move || sync.is_backed_up())
+    });
     let watching = Arc::clone(&browser);
     pairing.serve_popup(PopupVault {
         commands: broker.command_set(),

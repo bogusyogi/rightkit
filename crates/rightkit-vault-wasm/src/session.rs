@@ -506,6 +506,17 @@ impl Core {
         self.vault.commit_password(pending).map_err(from_vault)
     }
 
+    /// Change the master password of a local-only (unsynced) vault and return the `DeltaWire` to persist.
+    pub fn change_password_local(
+        &mut self,
+        current: Zeroizing<String>,
+        next: Zeroizing<String>,
+    ) -> Result<String> {
+        let pending = self.prepare_password_change_inner(&current, &next)?;
+        self.commit_password_inner(pending)?;
+        to_json(&DeltaWire::replacing(self.meta()?))
+    }
+
     /// A fresh recovery code and its wrap, which replaces any earlier one in the next write.
     pub fn new_recovery_code(&mut self) -> Result<Zeroizing<String>> {
         self.ready()?;

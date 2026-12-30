@@ -420,7 +420,7 @@ pub fn list_passkeys(
         rp_id: request.rp_id.clone(),
         allow_credentials: request.allow.clone(),
         user_verification: pk::UserVerification::Required,
-        extensions: pk::RequestExtensions::default(),
+        extensions: request.extensions.clone(),
     };
     let context = caller::context(&established, pk::UserProof::None);
     // The core validates the caller against an empty store first: a bad caller never makes the file be read.
@@ -446,6 +446,13 @@ pub fn list_passkeys(
         })
         .collect();
     Ok(json!({ "candidates": candidates }))
+}
+
+/// True when a sync state file sits beside `vault_path`, meaning this device's vault is synced.
+fn vault_is_synced(vault_path: &Path) -> bool {
+    let mut state = vault_path.as_os_str().to_os_string();
+    state.push(".sync");
+    Path::new(&state).is_file()
 }
 
 /// Creates and stores a passkey: `{response_json}` is the `RegistrationResponseJSON` for the platform's create response.
@@ -476,9 +483,10 @@ pub fn create_passkey(
         algorithms: request.algorithms.clone(),
         exclude_credentials: request.exclude.clone(),
         user_verification: pk::UserVerification::Required,
-        // Vault passkeys sync across the owner's devices (BE=1, BS=1, counter 0; P4.6).
-        backup: pk::Backup::Synced { backed_up: true },
-        extensions: pk::CreationExtensions::default(),
+        backup: pk::Backup::Synced {
+            backed_up: vault_is_synced(vault_path),
+        },
+        extensions: request.extensions.clone(),
     };
     let context = caller::context(&established, pk::UserProof::Verification);
     // Validate the caller before the file is read, with the same check as a listing; `create` does it again before it
@@ -612,11 +620,20 @@ pub fn get_assertion(
         rp_id: request.rp_id.clone(),
         allow_credentials: request.allow.clone(),
         user_verification: pk::UserVerification::Required,
-        extensions: pk::RequestExtensions::default(),
+        extensions: request.extensions.clone(),
     };
     let context = caller::context(&established, pk::UserProof::Verification);
     pk::candidates(&options, &context, &[])?;
 
+    let needs_write_lock = matches!(
+        request.extensions.large_blob,
+        Some(pk::LargeBlobRequest::Write(_))
+    );
+    let _write = if needs_write_lock {
+        Some(filelock::hold(vault_path)?)
+    } else {
+        None
+    };
     let mut session = Session::open(vault_path, layout, root_key)?;
     let mut stored = store::load_passkeys(&session.vault, layout)?;
     let entry = stored
@@ -625,9 +642,14 @@ pub fn get_assertion(
         .ok_or(Failure::new("no_credential", "no_credential"))?;
     let counter_before = entry.credential.sign_count();
     let assertion = pk::get(&options, &context, &mut entry.credential)?;
-    // A device-bound credential's counter moved: store it before the signature is released, or a replay of the counter
-    // would look like a cloned authenticator. Synced credentials report 0 and never get here.
-    if entry.credential.sign_count() != counter_before {
+    let large_blob_written = assertion
+        .client_extension_results
+        .large_blob
+        .as_ref()
+        .and_then(|b| b.written)
+        == Some(true);
+    // Persist when a device-bound credential's counter moved or largeBlob.write mutated the credential record.
+    if entry.credential.sign_count() != counter_before || large_blob_written {
         store::store_update(
             &mut session.vault,
             layout,
@@ -823,6 +845,94 @@ mod tests {
         assert!(at(&registration, "/response")
             .get("clientDataJSON")
             .is_none());
+        // A4: unsynced vault (no <vault>.sync) sets BE=1 (0x08), BS=0 (0x10 == 0).
+        let auth_data = Base64UrlUnpadded::decode_vec(
+            at(&registration, "/response/authenticatorData")
+                .as_str()
+                .ok_or("no auth data")?,
+        )?;
+        assert_eq!(auth_data.get(32).copied().map(|f| f & 0x18), Some(0x08));
+
+        // A4 + A8: synced vault sets BS=1 (0x18), and PRF/largeBlob extensions round-trip cleanly.
+        let mut sync_file = path.as_os_str().to_os_string();
+        sync_file.push(".sync");
+        std::fs::write(&sync_file, b"synced")?;
+        let ext_create = json!({
+            "challenge": CHALLENGE,
+            "rp": { "id": "synced.example", "name": "Synced" },
+            "user": { "id": "BAUG", "name": "synced@example.com", "displayName": "Synced" },
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+            "extensions": { "credProps": true, "prf": {}, "largeBlob": { "support": "required" } },
+        })
+        .to_string();
+        let synced_caller = browser_caller("https://synced.example");
+        let ext_made = create_passkey(&path, &layout, &key, &synced_caller, &ext_create, true)?;
+        let ext_reg: Value = serde_json::from_str(
+            at(&ext_made, "/response_json")
+                .as_str()
+                .ok_or("no ext response")?,
+        )?;
+        let synced_auth = Base64UrlUnpadded::decode_vec(
+            at(&ext_reg, "/response/authenticatorData")
+                .as_str()
+                .ok_or("no synced auth")?,
+        )?;
+        assert_eq!(synced_auth.get(32).copied().map(|f| f & 0x18), Some(0x18));
+        assert_eq!(
+            *at(&ext_reg, "/clientExtensionResults"),
+            json!({ "credProps": { "rk": true }, "prf": { "enabled": true }, "largeBlob": { "supported": true } })
+        );
+        let ext_id = at(&ext_reg, "/id").as_str().ok_or("no ext id")?;
+        let write_req = get_request(
+            "synced.example",
+            r#","extensions":{"largeBlob":{"write":"bWFkZS11cA"}}"#,
+        );
+        let write_out = get_assertion(
+            &path,
+            &layout,
+            &key,
+            &synced_caller,
+            &write_req,
+            ext_id,
+            true,
+        )?;
+        let write_val: Value = serde_json::from_str(
+            at(&write_out, "/response_json")
+                .as_str()
+                .ok_or("no write response")?,
+        )?;
+        assert_eq!(
+            *at(&write_val, "/clientExtensionResults"),
+            json!({ "largeBlob": { "written": true } })
+        );
+        let read_req = get_request(
+            "synced.example",
+            r#","extensions":{"prf":{"eval":{"first":"c2FsdA"}},"largeBlob":{"read":true}}"#,
+        );
+        let read_out = get_assertion(
+            &path,
+            &layout,
+            &key,
+            &synced_caller,
+            &read_req,
+            ext_id,
+            true,
+        )?;
+        let read_val: Value = serde_json::from_str(
+            at(&read_out, "/response_json")
+                .as_str()
+                .ok_or("no read response")?,
+        )?;
+        assert_eq!(
+            at(&read_val, "/clientExtensionResults/largeBlob/blob"),
+            &json!("bWFkZS11cA")
+        );
+        assert_eq!(
+            at(&read_val, "/clientExtensionResults/prf/results/first")
+                .as_str()
+                .map(str::len),
+            Some(43)
+        );
 
         let listed = list_passkeys(
             &path,

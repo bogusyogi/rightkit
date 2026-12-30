@@ -68,6 +68,7 @@ pub struct PasskeyHost {
     vault: Slot,
     changed: Changed,
     window: OnceLock<Arc<dyn CommandSet>>,
+    backed_up: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl PasskeyHost {
@@ -77,6 +78,7 @@ impl PasskeyHost {
             vault: Slot::default(),
             changed,
             window: OnceLock::new(),
+            backed_up: OnceLock::new(),
         })
     }
 
@@ -84,6 +86,15 @@ impl PasskeyHost {
     pub fn serve_unlock(&self, window: Arc<dyn CommandSet>) {
         // Set once, when the engine is put together.
         self.window.get_or_init(|| window);
+    }
+
+    /// Reports whether the vault is currently synced/backed up, so new passkeys set the WebAuthn BS flag accurately.
+    pub fn serve_backup_state(&self, is_backed_up: Arc<dyn Fn() -> bool + Send + Sync>) {
+        self.backed_up.get_or_init(|| is_backed_up);
+    }
+
+    fn is_backed_up(&self) -> bool {
+        self.backed_up.get().is_some_and(|check| check())
     }
 
     fn unlock(&self) -> JobResult<Value> {
@@ -118,14 +129,21 @@ impl PasskeyHost {
             return Ok(json!({ "unlocked": unlocked }));
         }
         let now = now_secs();
+        let backed_up = self.is_backed_up();
         let answer = access.with(|vault| match method {
             LIST => list(vault, params),
             ALL => all(vault, params),
-            CREATE => create(vault, params, now),
+            CREATE => create(vault, params, now, backed_up),
             GET => get(vault, params, now),
             _ => Err(refuse("unknown_method", "unknown method")),
         })?;
-        if method == CREATE {
+        if method == CREATE
+            || (method == GET
+                && answer
+                    .pointer("/client_extension_results/largeBlob/written")
+                    .and_then(Value::as_bool)
+                    == Some(true))
+        {
             (self.changed)();
         }
         Ok(answer)
@@ -453,8 +471,8 @@ pub(crate) fn all(vault: &Vault, params: &Value) -> JobResult<Value> {
     Ok(json!({ "passkeys": passkeys }))
 }
 
-/// `vault.passkey.create`: `{credential_id, authenticator_data}`, after the credential is stored.
-fn create(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
+/// `vault.passkey.create`: `{credential_id, authenticator_data, client_extension_results}`, after the credential is stored.
+fn create(vault: &mut Vault, params: &Value, now: u64, backed_up: bool) -> JobResult<Value> {
     require_verification(params)?;
     let rp = rp_id(params)?;
     let hash = hash32(params, "client_data_hash")?;
@@ -478,6 +496,8 @@ fn create(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
         .and_then(|list| list.iter().map(Value::as_i64).collect::<Option<Vec<i64>>>())
         .ok_or_else(|| invalid("`algorithms` must be a non-empty list of integers"))?;
     let exclude = byte_list(params, "exclude")?;
+    let extensions =
+        pk::CreationExtensions::from_json(params.get("extensions")).map_err(passkey_error)?;
 
     let existing: Vec<pk::PasskeyCredential> =
         load(vault)?.into_iter().map(|s| s.credential).collect();
@@ -489,8 +509,8 @@ fn create(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
         algorithms,
         exclude_credentials: exclude,
         user_verification: pk::UserVerification::Required,
-        backup: pk::Backup::Synced { backed_up: true },
-        extensions: pk::CreationExtensions::default(),
+        backup: pk::Backup::Synced { backed_up },
+        extensions,
     };
     let ctx = context(rp, hash, pk::UserProof::Verification);
     let creation = pk::create(&options, &ctx, &existing).map_err(passkey_error)?;
@@ -498,17 +518,20 @@ fn create(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
     Ok(json!({
         "credential_id": Base64UrlUnpadded::encode_string(&creation.attestation.credential_id),
         "authenticator_data": Base64UrlUnpadded::encode_string(&creation.attestation.authenticator_data),
+        "client_extension_results": creation.attestation.client_extension_results.to_json(),
     }))
 }
 
-/// `vault.passkey.get`: `{credential_id, authenticator_data, signature, user_handle}`. The core checks the caller, the RP
-/// ID against the credential's own and the allow list again, whatever the provider's chooser did.
+/// `vault.passkey.get`: `{credential_id, authenticator_data, signature, user_handle, client_extension_results}`.
+/// The core checks the caller, the RP ID against the credential's own and the allow list again, whatever the provider's chooser did.
 fn get(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
     require_verification(params)?;
     let rp = rp_id(params)?;
     let hash = hash32(params, "client_data_hash")?;
     let allow = byte_list(params, "allow")?;
     let chosen = bytes(params, "credential_id")?;
+    let extensions =
+        pk::RequestExtensions::from_json(params.get("extensions")).map_err(passkey_error)?;
 
     let mut stored = load(vault)?;
     let entry = stored
@@ -520,13 +543,18 @@ fn get(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
         rp_id: Some(rp.to_string()),
         allow_credentials: allow,
         user_verification: pk::UserVerification::Required,
-        ..pk::RequestOptions::default()
+        extensions,
     };
     let ctx = context(rp, hash, pk::UserProof::Verification);
     let assertion = pk::get(&options, &ctx, &mut entry.credential).map_err(passkey_error)?;
-    // A device-bound credential's counter moved: it is stored before the signature is released, or a replay of the
-    // counter would look like a cloned authenticator. Synced credentials report 0 and never get here.
-    if entry.credential.sign_count() != counter_before {
+    let large_blob_written = assertion
+        .client_extension_results
+        .large_blob
+        .as_ref()
+        .and_then(|b| b.written)
+        == Some(true);
+    // Persist when a device-bound counter moved or a largeBlob write updated the credential record.
+    if entry.credential.sign_count() != counter_before || large_blob_written {
         store_update(vault, &entry.item, &entry.credential, now)?;
     }
     Ok(json!({
@@ -537,6 +565,7 @@ fn get(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
             .user_handle
             .as_deref()
             .map(Base64UrlUnpadded::encode_string),
+        "client_extension_results": assertion.client_extension_results.to_json(),
     }))
 }
 
@@ -637,10 +666,80 @@ mod tests {
             &json!({ "rp_id": "example.com", "user_proof": "verification",
                 "client_data_hash": Base64UrlUnpadded::encode_string(&[7u8; 32]),
                 "user": { "id": "AQID", "name": "u@example.com", "display_name": "U" },
-                "algorithms": [-7] }),
+                "algorithms": [-7],
+                "extensions": { "credProps": true, "prf": {}, "largeBlob": { "support": "required" } } }),
             1,
+            false,
         );
         assert!(made.is_ok(), "{:?}", made.err().map(|e| e.message));
+        let made_val = made.unwrap_or_default();
+        // A4: unsynced vault sets BE=1 (0x08) and BS=0 (0x10 == 0).
+        let auth_data = made_val["authenticator_data"]
+            .as_str()
+            .and_then(|s| Base64UrlUnpadded::decode_vec(s).ok())
+            .unwrap_or_default();
+        assert_eq!(auth_data.get(32).copied().map(|f| f & 0x18), Some(0x08));
+        // A8: creation extension results are forwarded.
+        assert_eq!(
+            made_val["client_extension_results"],
+            json!({ "credProps": { "rk": true }, "prf": { "enabled": true }, "largeBlob": { "supported": true } })
+        );
+        let cred_id = made_val["credential_id"].as_str().unwrap_or_default();
+        let written = get(
+            &mut vault,
+            &json!({
+                "rp_id": "example.com",
+                "user_proof": "verification",
+                "client_data_hash": Base64UrlUnpadded::encode_string(&[8u8; 32]),
+                "credential_id": cred_id,
+                "extensions": { "largeBlob": { "write": "bWFkZS11cA" } },
+            }),
+            2,
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            written["client_extension_results"],
+            json!({ "largeBlob": { "written": true } })
+        );
+        let read_back = get(
+            &mut vault,
+            &json!({
+                "rp_id": "example.com",
+                "user_proof": "verification",
+                "client_data_hash": Base64UrlUnpadded::encode_string(&[9u8; 32]),
+                "credential_id": cred_id,
+                "extensions": { "prf": { "eval": { "first": "c2FsdA" } }, "largeBlob": { "read": true } },
+            }),
+            3,
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            read_back.pointer("/client_extension_results/largeBlob/blob"),
+            Some(&json!("bWFkZS11cA"))
+        );
+        assert_eq!(
+            read_back
+                .pointer("/client_extension_results/prf/results/first")
+                .and_then(Value::as_str)
+                .map(str::len),
+            Some(43)
+        );
+        // A4: synced vault sets BE=1 and BS=1 (0x18).
+        let synced = create(
+            &mut vault,
+            &json!({ "rp_id": "synced.example", "user_proof": "verification",
+                "client_data_hash": Base64UrlUnpadded::encode_string(&[6u8; 32]),
+                "user": { "id": "BAUG", "name": "s@example.com", "display_name": "S" },
+                "algorithms": [-7] }),
+            4,
+            true,
+        )
+        .unwrap_or_default();
+        let synced_auth = synced["authenticator_data"]
+            .as_str()
+            .and_then(|s| Base64UrlUnpadded::decode_vec(s).ok())
+            .unwrap_or_default();
+        assert_eq!(synced_auth.get(32).copied().map(|f| f & 0x18), Some(0x18));
         let listed = all(&vault, &json!({})).unwrap_or_default();
         assert_eq!(listed["passkeys"][0]["rp_id"], "example.com");
         assert_eq!(listed["passkeys"][0]["user_name"], "u@example.com");

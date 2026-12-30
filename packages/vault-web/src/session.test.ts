@@ -2,9 +2,40 @@
 // back after an unlock. Offline, with a synthetic client and a synthetic auto-lock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AutoLockOptions } from "./auto-lock.js";
+import type { AutoLockOptions, LockGuardLike } from "./auto-lock.js";
 import { VaultCallError, type VaultClient } from "./client.js";
 import { createVaultSession } from "./session.js";
+
+function testGuard(): LockGuardLike {
+  let phase = "loading";
+  let opening = 0;
+  let seq = 0;
+  const isUnlocked = () => phase === "unlocked" || opening > 0;
+  return {
+    event: () => undefined,
+    phase: () => phase,
+    isUnlocked,
+    lockSeq: () => seq,
+    sessionEvent(ev) {
+      if (ev === "unsupported" && phase === "loading") phase = "unsupported";
+      else if (ev === "status_locked" && phase === "loading") phase = "locked";
+      else if (ev === "status_unenrolled" && phase === "loading") phase = "unenrolled";
+      else if (ev === "begin_opening") opening += 1;
+      else if (ev === "cancel_opening") {
+        opening = Math.max(0, opening - 1);
+        if (!isUnlocked()) seq += 1;
+      } else if (ev === "opened") {
+        opening = 0;
+        phase = "unlocked";
+      } else if (ev === "lock" && isUnlocked()) {
+        opening = 0;
+        seq += 1;
+        phase = "locked";
+      }
+      return phase;
+    },
+  };
+}
 
 function rig(answers: Record<string, unknown> = {}) {
   const log: string[] = [];
@@ -23,7 +54,7 @@ function rig(answers: Record<string, unknown> = {}) {
   let auto: AutoLockOptions | undefined;
   const session = createVaultSession({
     client,
-    guard: { event: () => undefined },
+    guard: testGuard(),
     channel: "test",
     idleReason: "idle",
     beforeLock: () => { log.push("expose-end"); },
@@ -96,7 +127,7 @@ test("every lock runs onLock after the worker is gone, and a locked page does no
   const log: string[] = [];
   const session = createVaultSession({
     client: { call: async () => ({}), lock: () => { log.push("terminate"); } } as unknown as Pick<VaultClient, "call" | "lock">,
-    guard: { event: () => undefined },
+    guard: testGuard(),
     channel: "test",
     idleReason: "idle",
     onLock: () => { log.push("onLock"); },

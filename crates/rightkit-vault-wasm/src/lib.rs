@@ -41,7 +41,7 @@ mod sheet;
 mod signin;
 mod signup;
 mod sync;
-mod totp;
+pub mod totp;
 mod wire;
 
 #[cfg(target_arch = "wasm32")]
@@ -50,11 +50,12 @@ mod wasm;
 pub use error::{Code, CoreError, Result};
 pub use import::MAX_IMPORT_BYTES;
 pub use keys::{CoreKeys, Made};
-pub use lock::{LockEvent, LockPolicy, LockReason, DEFAULT_IDLE_MS};
+pub use lock::{LockEvent, LockPolicy, LockReason, SessionEvent, SessionPhase, DEFAULT_IDLE_MS};
 pub use origin::PinnedOrigin;
 pub use prf::{canary_open, canary_seal, PrfInput};
 pub use recovery::{
-    prf_unlock_from_hex, CfRedirect, PendingPasswordRotate, Recovery, RecoveryUnlock,
+    prf_unlock_from_hex, recovery_prf_salt_hex, CfRedirect, PendingPasswordRotate, Recovery,
+    RecoveryStep, RecoveryUnlock,
 };
 pub use roster::roster_verify;
 pub use schedule::{PassEnd, SyncSchedule, CHANGE_DELAY_MS, POLL_MS};

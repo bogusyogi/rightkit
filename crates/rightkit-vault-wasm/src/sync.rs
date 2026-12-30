@@ -301,6 +301,64 @@ impl WebSync {
         Ok((report, ok))
     }
 
+    /// Change the master password of a synced vault (C2): proves the old password to the Worker via
+    /// `POST /v2/auth/challenge` + signed `POST /v2/auth/rotate` BEFORE committing locally, then runs
+    /// a sync pass to publish the updated signed header.
+    pub fn change_password(
+        &mut self,
+        core: &mut Core,
+        current: Zeroizing<String>,
+        next: Zeroizing<String>,
+        fetch: Fetch<'_>,
+        now_ms: f64,
+    ) -> Result<String> {
+        let now = crate::session::seconds(now_ms)?;
+        core.check_open()?;
+        // Ensure a valid enrolled device session bearer for POST /v2/auth/challenge.
+        let _server = self.carrier(fetch, now);
+        let token = self
+            .token
+            .borrow()
+            .as_ref()
+            .map(|(t, _)| t.clone())
+            .ok_or_else(|| {
+                CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+            })?;
+        let ch_reply = fetch(Call {
+            post: true,
+            path: "/v2/auth/challenge",
+            bearer: Some(token.as_str()),
+            json: Some(b"{}".to_vec()),
+        })
+        .ok_or_else(|| {
+            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+        })?;
+        let ch_body = String::from_utf8(ch_reply.body).map_err(|_| {
+            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+        })?;
+        let pinned = PinnedOrigin::parse(&self.origin)?;
+        let (pending, rotate_req) = crate::recovery::PendingPasswordRotate::prepare(
+            core,
+            &current,
+            &next,
+            &pinned,
+            ch_reply.status,
+            &ch_body,
+        )?;
+        let rot_reply = fetch(Call {
+            post: true,
+            path: "/v2/auth/rotate",
+            bearer: None,
+            json: Some(rotate_req.body.as_bytes().to_vec()),
+        })
+        .ok_or_else(|| {
+            CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+        })?;
+        pending.commit(core, rot_reply.status)?;
+        self.header_checked = None;
+        self.pass(core, fetch, now_ms)
+    }
+
     fn ok(&self) -> bool {
         self.mirror.status().get("code").and_then(|c| c.as_str()) == Some("ok")
     }

@@ -1,5 +1,5 @@
 use rightkit_password_vault::totp::*;
-use rightkit_password_vault::{Error, Result};
+use rightkit_password_vault::Result;
 const MAX_SEED_BYTES: usize = 1024;
 
 /// RFC 6238 Appendix B: time, then the 8-digit SHA1, SHA256 and SHA512 codes.

@@ -392,6 +392,11 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     };
     let (report, sent) = sync.first_sync(&mut made.core, &fetch, u64::try_from(NOW)? as f64)?;
     assert!(sent, "{report}");
+    // A5 (P1.4): recovery code stays retrievable until first_sync_done() marks setup complete.
+    assert!(signup
+        .recovery_code(&CoreKeys::new(Some(&made.core)))
+        .is_ok());
+    signup.first_sync_done()?;
 
     let mut signin = SignIn::default();
     let r = SignIn::account_request(email, account_pw, "")?;
@@ -473,8 +478,9 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     let listed = joined.core.browse("{}")?;
     assert!(listed.contains("Made up entry"), "{listed} {report}");
 
-    // End-to-end R9 Contracts 1.2 recovery: Cloudflare proof -> header challenge -> open code wrap ->
-    // POST /v2/auth/recover -> signed POST /v2/auth/rotate -> rotated RPR1- code -> prove & enrol.
+    // End-to-end R9 Contracts 1.2 + 1.4 recovery WITHOUT rebind first (A1 + A7 + A3):
+    // Cloudflare proof alone returns account_id, sync_worker_url, recovery_session, recovery_ticket,
+    // and access_ticket (never level1_session), and alone opens zero sealed vault data.
     assert!(signup
         .recovery_code(&CoreKeys::new(Some(&made.core)))
         .is_err());
@@ -494,58 +500,57 @@ fn sign_up_provision_and_a_new_browsers_proof_are_accepted() -> Outcome {
     )?;
     let (status, body) = send(&cf_req.url, &cf_req.body);
     assert_eq!(status, 200, "{body}");
+    let cf_json: serde_json::Value = serde_json::from_str(&body)?;
+    assert!(cf_json.get("level1_session").is_none());
+    assert!(cf_json.get("recovery_session").is_some());
+    assert!(cf_json.get("recovery_ticket").is_some());
+    assert!(cf_json.get("access_ticket").is_some());
+    assert_eq!(
+        cf_json.get("sync_worker_url").and_then(|v| v.as_str()),
+        Some(WORKER_URL)
+    );
 
+    // A1: fresh Recovery starts directly from cf_answer WITHOUT calling bind_email or account_answer.
     let mut rec = rightkit_vault_wasm::Recovery::default();
     rec.cf_answer(status, &body)?;
-    // Rebind login to a new account password using recovery_ticket (R9 path 1).
+
+    // Prove /recover/cf-prove output alone opens zero sealed vault data: GET /v2/auth/header with
+    // recovery_ticket returns only recovery_wraps + nonce + expires_at (no header/roster/wraps/record).
+    let probe_header = rec.header_challenge_request()?;
+    let (probe_status, probe_body) = get(&probe_header);
+    assert_eq!(probe_status, 200, "{probe_body}");
+    let probe_json: serde_json::Value = serde_json::from_str(&probe_body)?;
+    assert!(probe_json.get("header").is_none());
+    assert!(probe_json.get("roster").is_none());
+    assert!(probe_json.get("wraps").is_none());
+    assert!(probe_json.get("record").is_none());
+    assert!(probe_json.get("recovery_wraps").is_some());
+
+    // A3 + A1: Rust-driven begin_open / step_open completes password recovery without any L1 rebind.
+    let new_master = "freshly recovered master passphrase 99";
+    let mut step = rec.begin_open(
+        rightkit_vault_wasm::RecoveryUnlock::Code(initial_recovery_code),
+        text(new_master),
+    )?;
+    while let rightkit_vault_wasm::RecoveryStep::Request(req) = step {
+        let (st, reply_body) = if req.body.is_empty() {
+            get(&req)
+        } else {
+            vault(&req)
+        };
+        assert_eq!(st, 200, "{reply_body}");
+        step = rec.step_open(st, &reply_body)?;
+    }
+    let (_recovered, _addr, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
+    assert!(fresh_code.starts_with("RPR1-"));
+
+    // A7: /login/bind uses recovery_session (never recovery_ticket) and still works after Worker recovery
+    // because the two tickets are separate single-use domains.
     let bind_req = rec.bind_email_request(email, "new made up account pw", None)?;
+    assert!(bind_req.body.contains("\"recovery_session\""));
+    assert!(!bind_req.body.contains("\"recovery_ticket\""));
     let (status, body) = send(&bind_req.url, &bind_req.body);
     assert_eq!(status, 200, "{body}");
     assert_eq!(rec.bind_answer(status, &body)?.as_deref(), Some(WORKER_URL));
-
-    // Obtain a fresh recovery_ticket for password recovery (since /login/bind spent the first one).
-    let cf2 = rightkit_vault_wasm::Recovery::cf_consent("made-up-client", REDIRECT)?;
-    let cf2_state = cf2
-        .url
-        .split("state=")
-        .nth(1)
-        .and_then(|s| s.split('&').next())
-        .ok_or("no cf2 state")?;
-    let cf2_req = rightkit_vault_wasm::Recovery::cf_returned(
-        &format!("?code=good-code&state={cf2_state}"),
-        &cf2.tab_key,
-        &cf2.sealed,
-        REDIRECT,
-    )?;
-    let (status, body) = send(&cf2_req.url, &cf2_req.body);
-    assert_eq!(status, 200, "{body}");
-    rec.cf_answer(status, &body)?;
-
-    // R9 path 2: Contracts 1.2 master-password recovery using the recovery code.
-    let (status, body) = get(&rec.header_challenge_request()?);
-    assert_eq!(status, 200, "{body}");
-    let recover_req = rec.header_challenge_answer(
-        status,
-        &body,
-        rightkit_vault_wasm::RecoveryUnlock::Code(initial_recovery_code),
-    )?;
-    let (status, body) = vault(&recover_req);
-    assert_eq!(status, 200, "{body}");
-    let new_master = "freshly recovered master passphrase 99";
-    let rotate_req = rec.recover_answer(status, &body, text(new_master))?;
-    let (status, body) = vault(&rotate_req);
-    assert_eq!(status, 200, "{body}");
-    let ch_req = rec.rotate_answer(status)?;
-    let (status, body) = vault(&ch_req);
-    assert_eq!(status, 200, "{body}");
-    let prove_req = rec.enroll_challenge_answer(status, &body)?;
-    let (status, body) = vault(&prove_req);
-    assert_eq!(status, 200, "{body}");
-    let enroll_req = rec.enroll_prove_answer(status, &body)?;
-    let (status, body) = vault(&enroll_req);
-    assert_eq!(status, 200, "{body}");
-    rec.enroll_answer(status)?;
-    let (_recovered, _addr, fresh_code) = rec.take_vault()?.ok_or("no recovered vault")?;
-    assert!(fresh_code.starts_with("RPR1-"));
     Ok(())
 }

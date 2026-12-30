@@ -62,6 +62,7 @@ public final class VaultPhoneAccount {
     @ObservationIgnored private let phone: VaultPhoneSync
     @ObservationIgnored private let vaultURL: URL?
     @ObservationIgnored private var join: OpaquePointer?
+    @ObservationIgnored private var activeRecoveryCode: String?
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, phone: VaultPhoneSync) {
         self.library = library
@@ -86,15 +87,40 @@ public final class VaultPhoneAccount {
     }
 
     /// A forgotten master password, after the Cloudflare account was proven in the system's web sheet.
-    public func recover(_ login: VaultAccountLogin, oauthCode: String, codeVerifier: String, redirectURI: String,
+    /// `login` is optional under Contracts v1.4: Cloudflare proof alone supplies account + sync worker coordinates.
+    public func recover(_ login: VaultAccountLogin? = nil, oauthCode: String, codeVerifier: String, redirectURI: String,
                         recoveryCode: String, newPassword: String) async {
+        activeRecoveryCode = recoveryCode
+        defer { activeRecoveryCode = nil }
         await run {
-            try self.files().merging(login.fields) { a, _ in a }.merging([
+            var payload = try self.files()
+            if let login {
+                payload.merge(login.fields) { a, _ in a }
+            }
+            payload.merge([
                 "op": "recover",
                 "proof": ["oauth_code": oauthCode, "code_verifier": codeVerifier, "redirect_uri": redirectURI],
                 "recovery_code": recoveryCode,
                 "new_password": newPassword,
             ]) { a, _ in a }
+            return payload
+        }
+    }
+
+    /// Replace a forgotten level-1 email/password login or authenticator using the Cloudflare `recovery_session`.
+    public func recoverBindEmail(oauthCode: String, codeVerifier: String, redirectURI: String,
+                                 email: String, accountPassword: String, totpSeed: String? = nil) async {
+        await run {
+            var payload: [String: Any] = [
+                "op": "recover_bind_email",
+                "proof": ["oauth_code": oauthCode, "code_verifier": codeVerifier, "redirect_uri": redirectURI],
+                "email": email,
+                "account_password": accountPassword,
+            ]
+            if let totpSeed, !totpSeed.isEmpty {
+                payload["totp_seed"] = totpSeed
+            }
+            return payload
         }
     }
 
@@ -165,7 +191,14 @@ public final class VaultPhoneAccount {
               let enc = next.encSeed.flatMap({ Data(base64Encoded: $0) }) else {
             throw ProviderError.failed("incomplete answer")
         }
-        try await phone.adopt(account: account, origin: origin, signSeed: sign, encSeed: enc, rootKey: root)
+        let pendingRecovery: VaultPendingRecoveryCodes? =
+            if let oldCode = activeRecoveryCode, let newCode = next.newRecoveryCode, !oldCode.isEmpty, !newCode.isEmpty {
+                VaultPendingRecoveryCodes(oldCode: oldCode, newCode: newCode)
+            } else {
+                nil
+            }
+        try await phone.adopt(account: account, origin: origin, signSeed: sign, encSeed: enc, rootKey: root,
+                              pendingRecovery: pendingRecovery)
         if let join { library.joinClose(join) }
         join = nil
     }

@@ -155,6 +155,13 @@ test("page agent: a login fill is refused for another origin, a stale key, a rea
   assert.equal(p.user.value, "");
   assert.equal(p.password.value, "");
   p.form.actionValue = "https://site.example/in";
+  // A mutated username field causes the page agent to write nothing and return snapshot (Rust decides fallback).
+  p.user.readOnly = true;
+  const partialRefusal = p.send(fillOf(keys));
+  assert.equal(partialRefusal?.ok, false);
+  assert.equal(p.user.value, "");
+  assert.equal(p.password.value, "");
+  p.user.readOnly = false;
   assert.equal(p.send(fillOf(keys))?.ok, true);
   assert.equal(p.user.value, "sam");
   assert.equal(p.password.value, "synthetic-pass");

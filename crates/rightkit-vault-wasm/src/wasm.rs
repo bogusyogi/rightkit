@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 
 use crate::error::CoreError;
 use crate::keys::{CoreKeys, Made};
-use crate::lock::{LockEvent, LockPolicy, LockReason};
+use crate::lock::{LockEvent, LockPolicy, LockReason, SessionEvent};
 use crate::origin::PinnedOrigin;
 use crate::prf::{self, PrfInput};
 use crate::roster;
@@ -51,6 +51,24 @@ pub fn kdf_capacity_kib() -> u32 {
 pub fn generate_password(options_json: &str) -> Result<JsString, JsError> {
     let password = session::generate_password(options_json).map_err(thrown)?;
     Ok(JsString::from(password.as_str()))
+}
+
+/// Generate a fresh Base32 TOTP seed and `otpauth://` URI for account authenticator enrolment.
+#[wasm_bindgen]
+pub fn totp_enroll_prepare(email: &str, issuer: &str) -> Result<JsString, JsError> {
+    let (seed, uri) = crate::totp::generate_enrollment(email, issuer).map_err(thrown)?;
+    let out = Zeroizing::new(
+        serde_json::json!({ "seed": seed.as_str(), "uri": uri.as_str() }).to_string(),
+    );
+    Ok(JsString::from(out.as_str()))
+}
+
+/// Verify a 6-digit confirmation code against a Base32 TOTP seed.
+#[wasm_bindgen]
+pub fn totp_enroll_verify(seed: String, code: &str, now_seconds: f64) -> Result<bool, JsError> {
+    let seed = Zeroizing::new(seed);
+    let now = session::seconds(now_seconds).map_err(thrown)?;
+    Ok(crate::totp::verify_code(&seed, code, now))
 }
 
 fn object(fields: &[(&str, JsValue)]) -> Result<Object, JsError> {
@@ -224,6 +242,21 @@ impl VaultCore {
     #[wasm_bindgen(js_name = accountId)]
     pub fn account_id(&self) -> String {
         self.inner.account().to_string()
+    }
+
+    /// Change the master password of a local-only (unsynced) vault; returns the `PersistDelta` JSON.
+    #[wasm_bindgen(js_name = changePasswordLocal)]
+    pub fn change_password_local(
+        &mut self,
+        current_password: String,
+        new_password: String,
+    ) -> Result<String, JsError> {
+        self.inner
+            .change_password_local(
+                Zeroizing::new(current_password),
+                Zeroizing::new(new_password),
+            )
+            .map_err(thrown)
     }
 
     /// Prepare the vault's root signing key, signed root `RosterEntry`, sealed device keys, and pin
@@ -402,6 +435,29 @@ impl VaultSync {
             .map_err(thrown)
     }
 
+    /// Change the master password of a synced vault (C2 rotate on the Worker before local commit),
+    /// then run a sync pass and return the pass report JSON.
+    #[wasm_bindgen(js_name = changePassword)]
+    pub fn change_password(
+        &mut self,
+        core: &mut VaultCore,
+        current_password: String,
+        new_password: String,
+        fetch: &Function,
+        now_ms: f64,
+    ) -> Result<String, JsError> {
+        let origin = PinnedOrigin::parse(self.inner.origin()).map_err(thrown)?;
+        self.inner
+            .change_password(
+                &mut core.inner,
+                Zeroizing::new(current_password),
+                Zeroizing::new(new_password),
+                &|call| call_js(fetch, &origin, call),
+                now_ms,
+            )
+            .map_err(thrown)
+    }
+
     /// Prove that this vault's stored device is enrolled on `origin` via `/v2/device/challenge`
     /// and `/v2/device/session` Ed25519 sign-in.
     #[wasm_bindgen(js_name = verifyOwnership)]
@@ -460,6 +516,39 @@ impl LockGuard {
             }
             .to_string()
         }))
+    }
+
+    /// Current session phase (`loading`, `unenrolled`, `locked`, `unlocked`, or `unsupported`).
+    pub fn phase(&self) -> String {
+        self.inner.phase().as_str().to_string()
+    }
+
+    /// True while unlocked or while an opening operation is in flight.
+    #[wasm_bindgen(js_name = isUnlocked)]
+    pub fn is_unlocked(&self) -> bool {
+        self.inner.is_unlocked()
+    }
+
+    /// Monotonic lock count used to detect a lock racing with an in-flight unlock.
+    #[wasm_bindgen(js_name = lockSeq)]
+    pub fn lock_seq(&self) -> u32 {
+        self.inner.lock_seq()
+    }
+
+    /// Advance the session phase state machine in Rust and return the new phase label.
+    #[wasm_bindgen(js_name = sessionEvent)]
+    pub fn session_event(&mut self, event: &str) -> Result<String, JsError> {
+        let ev = match event {
+            "unsupported" => SessionEvent::Unsupported,
+            "status_locked" => SessionEvent::StatusLocked,
+            "status_unenrolled" => SessionEvent::StatusUnenrolled,
+            "begin_opening" => SessionEvent::BeginOpening,
+            "cancel_opening" => SessionEvent::CancelOpening,
+            "opened" => SessionEvent::Opened,
+            "lock" => SessionEvent::Lock,
+            _ => return Err(thrown(CoreError::invalid("Unknown session event."))),
+        };
+        Ok(self.inner.session_event(ev).as_str().to_string())
     }
 }
 
@@ -768,6 +857,26 @@ fn request_json(url: &str, bearer: Option<&str>, body: &str) -> Result<JsString,
     Ok(JsString::from(out.as_str()))
 }
 
+fn recovery_step_json(step: crate::recovery::RecoveryStep) -> Result<JsString, JsError> {
+    let out = match step {
+        crate::recovery::RecoveryStep::Request(r) => Zeroizing::new(
+            serde_json::json!({
+                "done": false,
+                "request": {
+                    "url": r.url,
+                    "bearer": r.bearer.as_ref().map(|b| b.as_str()),
+                    "body": r.body.as_str(),
+                },
+            })
+            .to_string(),
+        ),
+        crate::recovery::RecoveryStep::Done => {
+            Zeroizing::new(serde_json::json!({ "done": true }).to_string())
+        }
+    };
+    Ok(JsString::from(out.as_str()))
+}
+
 #[wasm_bindgen]
 impl SignInMachine {
     #[wasm_bindgen(constructor)]
@@ -936,6 +1045,12 @@ impl RecoveryMachine {
         self.inner.cf_answer(status, body).map_err(thrown)
     }
 
+    /// Deterministic 32-byte WebAuthn PRF evaluation salt (hex) for this proven account's recovery passkey.
+    #[wasm_bindgen(js_name = prfSaltHex)]
+    pub fn prf_salt_hex(&self) -> Result<String, JsError> {
+        self.inner.prf_salt_hex().map_err(thrown)
+    }
+
     #[wasm_bindgen(js_name = accountAnswer)]
     pub fn account_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
         let address = self.inner.account_answer(status, body).map_err(thrown)?;
@@ -963,6 +1078,45 @@ impl RecoveryMachine {
         let address = self.inner.bind_answer(status, body).map_err(thrown)?;
         let out = serde_json::json!({ "syncAddress": address });
         Ok(JsString::from(out.to_string().as_str()))
+    }
+
+    /// Begin the Rust-driven Contracts 1.2 + 1.4 recovery sequence using a printed `RPR1-` recovery code.
+    /// Returns `{ done: false, request: { url, bearer, body } }` or `{ done: true }`.
+    #[wasm_bindgen(js_name = beginOpenWithCode)]
+    pub fn begin_open_with_code(
+        &mut self,
+        recovery_code: String,
+        new_password: String,
+    ) -> Result<JsString, JsError> {
+        let unlock = crate::recovery::RecoveryUnlock::Code(Zeroizing::new(recovery_code));
+        let step = self
+            .inner
+            .begin_open(unlock, Zeroizing::new(new_password))
+            .map_err(thrown)?;
+        recovery_step_json(step)
+    }
+
+    /// Begin the Rust-driven Contracts 1.2 + 1.4 recovery sequence using a hex-encoded WebAuthn PRF output.
+    #[wasm_bindgen(js_name = beginOpenWithPrf)]
+    pub fn begin_open_with_prf(
+        &mut self,
+        prf_hex: String,
+        new_password: String,
+    ) -> Result<JsString, JsError> {
+        let prf_hex = Zeroizing::new(prf_hex);
+        let unlock = crate::recovery::prf_unlock_from_hex(&prf_hex).map_err(thrown)?;
+        let step = self
+            .inner
+            .begin_open(unlock, Zeroizing::new(new_password))
+            .map_err(thrown)?;
+        recovery_step_json(step)
+    }
+
+    /// Advance the Rust-driven recovery open sequence by one HTTP response.
+    #[wasm_bindgen(js_name = stepOpen)]
+    pub fn step_open(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let step = self.inner.step_open(status, body).map_err(thrown)?;
+        recovery_step_json(step)
     }
 
     #[wasm_bindgen(js_name = headerChallengeRequest)]

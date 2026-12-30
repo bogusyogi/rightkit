@@ -480,6 +480,22 @@ pub fn judge_write_refusal(reply: &Value, message: &Value) -> Option<&'static st
     None
 }
 
+/// True when a login fill failed solely because the optional `usernameKey` changed while placement, form,
+/// and `passwordKey` all remained valid: Rust then instructs the content script to write the password alone.
+pub fn login_password_only_fallback(reply: &Value, message: &Value) -> bool {
+    if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    if message.get("type").and_then(Value::as_str) != Some(super::routing::types::FILL_PAGE) {
+        return false;
+    }
+    let has_username = message
+        .get("usernameKey")
+        .and_then(Value::as_str)
+        .is_some_and(|k| !k.is_empty());
+    has_username && judge_write_refusal(reply, message).is_none()
+}
+
 /// Keeps only submitted values belonging to input types that can carry a user name or password (`text`, `email`, `tel`,
 /// `password`). Hidden and other input values sent by the mechanical content script are discarded here.
 pub fn filter_capture_values(fields: &[&Value], values: &Map<String, Value>) -> Map<String, Value> {

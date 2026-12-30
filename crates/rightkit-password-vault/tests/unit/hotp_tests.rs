@@ -1,8 +1,6 @@
 use rightkit_password_vault::hotp::*;
-use rightkit_password_vault::totp::Algorithm;
-use rightkit_password_vault::{
-    Error, ItemDraft, ItemKind, ItemPatch, KdfParams, Result, SecretString, Vault,
-};
+use rightkit_password_vault::totp;
+use rightkit_password_vault::{Error, ItemDraft, ItemKind, KdfParams, Result, SecretString, Vault};
 use std::collections::BTreeMap;
 
 /// The RFC 4226 Appendix D seed, "12345678901234567890", in base32.

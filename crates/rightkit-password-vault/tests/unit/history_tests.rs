@@ -1,6 +1,8 @@
 use rightkit_password_vault::*;
 use std::collections::BTreeMap;
 
+const MAX_SYNCED_BODY_BYTES: usize = 250 * 1024;
+
 fn vault() -> Result<(Vault, String)> {
     let vault = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
     let collection = vault.collections()?.remove(0).id;

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use rightkit_password_vault::{
-    entropy_bits, generate_password, Error, PasswordOptions, Result, SitePolicy,
+    entropy_bits, generate_password, PasswordOptions, Result, SitePolicy,
 };
 const SYMBOLS: &[u8] = b"!#$%&*+-=?@^_";
 

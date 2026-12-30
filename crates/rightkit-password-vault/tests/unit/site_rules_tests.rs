@@ -1,6 +1,4 @@
-use rightkit_password_vault::{
-    generate_password, options_for_rules, Error, PasswordOptions, Result, RULES_FIELD,
-};
+use rightkit_password_vault::{generate_password, options_for_rules, PasswordOptions, Result};
 
 #[test]
 fn a_sites_rules_shape_the_password() -> Result<()> {

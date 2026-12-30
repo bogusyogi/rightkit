@@ -2,9 +2,7 @@
 // (`signup.rs`); this file passes actions in, carries the requests it asks for and hands the answers back.
 
 export interface SignUpView {
-  readonly stage:
-    | "account" | "master_password" | "creating_account" | "recovery_sheet" | "connect"
-    | "sign_in_again" | "provisioning" | "provision_failed" | "first_sync" | "done";
+  readonly stage: string;
   readonly step: 1 | 2 | 3;
   readonly email: string;
   readonly syncAddress: string | null;
@@ -147,20 +145,16 @@ export interface SignInMachineStatic {
   oauthRequest?(provider: string, idToken: string, nonce: string | undefined): string;
 }
 
-/** The generated `RecoveryMachine` (`recovery.rs`, Contracts 1.2 + R9). */
+/** The generated `RecoveryMachine` (`recovery.rs`, Contracts 1.2 + 1.4 + R9). */
 export interface RecoveryMachineHandle {
   cfAnswer(status: number, body: string): void;
+  prfSaltHex?(): string;
   accountAnswer(status: number, body: string): string;
   bindEmailRequest(email: string, password: string, totpSeed: string | undefined): string;
   bindAnswer(status: number, body: string): string;
-  headerChallengeRequest(): string;
-  headerChallengeAnswerWithCode(status: number, body: string, recoveryCode: string): string;
-  headerChallengeAnswerWithPrf(status: number, body: string, prfHex: string): string;
-  recoverAnswer(status: number, body: string, newPassword: string): string;
-  rotateAnswer(status: number): string;
-  enrollChallengeAnswer(status: number, body: string): string;
-  enrollProveAnswer(status: number, body: string): string;
-  enrollAnswer(status: number): void;
+  beginOpenWithCode(recoveryCode: string, newPassword: string): string;
+  beginOpenWithPrf(prfHex: string, newPassword: string): string;
+  stepOpen(status: number, body: string): string;
   takeVault(): { core: unknown; persisted: string; deviceKeys: string; pin: string; address: string; newRecoveryCode: string } | undefined;
   free(): void;
 }
@@ -236,7 +230,7 @@ export async function recoverBindEmail(
   return JSON.parse(machine.bindAnswer(answer.status, answer.body)) as { syncAddress: string | null };
 }
 
-/** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, and enroll this browser. */
+/** R9 + Contracts 1.2/1.4 recovery: Rust drives every Worker step; TypeScript only sends the request it is handed. */
 export async function recoverOpenVault(
   machine: RecoveryMachineHandle,
   method: "code" | "prf",
@@ -244,20 +238,18 @@ export async function recoverOpenVault(
   newPassword: string,
   http: AccountHttp,
 ): Promise<void> {
-  const headerChallenge = await post(machine.headerChallengeRequest(), http);
-  const recoverReq = method === "prf"
-    ? machine.headerChallengeAnswerWithPrf(headerChallenge.status, headerChallenge.body, secret)
-    : machine.headerChallengeAnswerWithCode(headerChallenge.status, headerChallenge.body, secret);
-  const recovered = await post(recoverReq, http);
-  const rotateReq = machine.recoverAnswer(recovered.status, recovered.body, newPassword);
-  const rotated = await post(rotateReq, http);
-  const enrollChallengeReq = machine.rotateAnswer(rotated.status);
-  const enrollChallenge = await post(enrollChallengeReq, http);
-  const enrollProveReq = machine.enrollChallengeAnswer(enrollChallenge.status, enrollChallenge.body);
-  const enrollProved = await post(enrollProveReq, http);
-  const enrollReq = machine.enrollProveAnswer(enrollProved.status, enrollProved.body);
-  const enrolled = await post(enrollReq, http);
-  machine.enrollAnswer(enrolled.status);
+  interface Step {
+    readonly done: boolean;
+    readonly request?: { readonly url: string; readonly bearer: string | null; readonly body: string };
+  }
+  const initial = method === "prf"
+    ? machine.beginOpenWithPrf(secret, newPassword)
+    : machine.beginOpenWithCode(secret, newPassword);
+  let step = JSON.parse(initial) as Step;
+  while (!step.done && step.request !== undefined) {
+    const answer = await http(step.request.url, step.request.body, step.request.bearer ?? undefined);
+    step = JSON.parse(machine.stepOpen(answer.status, answer.body)) as Step;
+  }
 }
 
 /** Level 2: proves the master password to the vault's server. */

@@ -67,10 +67,18 @@ enum Request {
         vault_path: String,
         state_path: String,
         #[serde(flatten)]
-        login: Credentials,
+        login: Option<Credentials>,
         proof: Proof,
         recovery_code: String,
         new_password: String,
+    },
+    /// Replace a forgotten level-1 email/password login using the Cloudflare `recovery_session` (Contracts v1.4).
+    RecoverBindEmail {
+        proof: Proof,
+        email: String,
+        account_password: String,
+        #[serde(default)]
+        totp_seed: Option<String>,
     },
     /// Removes this device's vault files (sign-out).
     Wipe {
@@ -129,13 +137,25 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
         } => {
             let new_password = Zeroizing::new(new_password);
             let code = Zeroizing::new(recovery_code);
-            let account = login.log_in(http, Some(&new_password))?;
-            let ticket = signin::cloudflare_proof(
+            let cf = signin::cloudflare_proof(
                 http,
                 &proof.oauth_code,
                 &proof.code_verifier,
                 &proof.redirect_uri,
             )?;
+            let ticket = cf
+                .recovery_ticket
+                .ok_or_else(|| Failure::new("not_found", "this account has no vault yet"))?;
+            let account = match login {
+                Some(login) => login.log_in(http, Some(&new_password))?,
+                None => signin::Account {
+                    account_id: cf.account_id,
+                    worker_origin: cf.worker_origin,
+                    ticket: cf.access_ticket.ok_or_else(|| {
+                        Failure::new("not_found", "this account has no vault yet")
+                    })?,
+                },
+            };
             let files = signin::Files {
                 vault: Path::new(&vault_path),
                 state: Path::new(&state_path),
@@ -148,6 +168,32 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
                 &new_password,
                 &files,
             )?))
+        }
+        Request::RecoverBindEmail {
+            proof,
+            email,
+            account_password,
+            totp_seed,
+        } => {
+            let account_password = Zeroizing::new(account_password);
+            let cf = signin::cloudflare_proof(
+                http,
+                &proof.oauth_code,
+                &proof.code_verifier,
+                &proof.redirect_uri,
+            )?;
+            let bound = signin::bind_email_with_recovery(
+                http,
+                &cf.recovery_session,
+                &email,
+                &account_password,
+                totp_seed.as_deref(),
+            )?;
+            Ok(json!({
+                "screen": "bound",
+                "account_id": bound.account_id,
+                "worker_origin": bound.worker_origin,
+            }))
         }
         Request::Wipe {
             vault_path,

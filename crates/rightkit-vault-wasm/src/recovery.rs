@@ -1,15 +1,14 @@
-//! End-to-end R9 recovery state machine for the web vault (Contracts 1.2, 1.3, P1.10).
+//! End-to-end R9 recovery state machine for the web vault (Contracts 1.2, 1.3, 1.4, P1.10).
 //!
 //! Supports both R9 recovery paths with zero I/O:
 //! 1. **Forgotten level-1 login or lost authenticator:** same-tab Cloudflare OAuth PKCE (`cf_consent` ->
-//!    `cf_returned` -> `cf_answer`) yields `recovery_ticket`, then `bind_email_request` (`POST /login/bind`)
-//!    rebinds the login and returns a fresh `SignedIn`.
-//! 2. **Forgotten master password (Contracts 1.2):** `header_challenge_request` (`GET /v2/auth/header` behind
-//!    `recovery_ticket`) returns `{recovery_wraps, nonce, expires_at}`; opening a `Code` or `PasskeyPrf` wrap
-//!    recovers the root key and `sign_in_device_keys`; `POST /v2/auth/recover` proves possession and returns the
-//!    full `SignInState` + second nonce; `POST /v2/auth/rotate` replaces `worker_auth_pk` with a signature over
-//!    the rotate transcript; a fresh `RPR1-` recovery code is generated and wrapped, and this browser proves the
-//!    new password and enrols itself.
+//!    `cf_returned` -> `cf_answer`) yields `recovery_session` (bound to `https://ward.orthiclabs.com`),
+//!    then `bind_email_request` (`POST /login/bind`) rebinds the login and returns a fresh `SignedIn`.
+//! 2. **Forgotten master password (Contracts 1.2 + 1.4):** `cf_answer` also carries `account_id`,
+//!    `sync_worker_url`, Worker-bound `recovery_ticket`, and `access_ticket`, so recovery runs directly
+//!    without requiring a level-1 rebind first. `begin_open` + `step_open` drives every Worker HTTP step
+//!    from Rust (`GET /v2/auth/header` -> `POST /v2/auth/recover` -> `POST /v2/auth/rotate` ->
+//!    `POST /v2/auth/challenge` -> `POST /v2/auth/prove` -> `POST /v2/auth/enroll`).
 #![deny(unsafe_code)]
 
 use data_encoding::BASE64URL_NOPAD;
@@ -22,6 +21,7 @@ use rightkit_vault_sync::{
     enroll_body, sign_in_browser, sign_in_device_keys, DeviceKeys, SignInState,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::account::{self, AccountRequest, SignedIn};
@@ -124,10 +124,35 @@ fn worker_refusal(status: u16) -> CoreError {
     }
 }
 
+/// Next step produced by [`Recovery::begin_open`] / [`Recovery::step_open`].
+pub enum RecoveryStep {
+    Request(WorkerRequest),
+    Done,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum OpenStage {
+    #[default]
+    Idle,
+    HeaderChallenge,
+    Recover,
+    Rotate,
+    EnrollChallenge,
+    EnrollProve,
+    Enroll,
+    Done,
+}
+
 #[derive(Default)]
 pub struct Recovery {
     signed_in: Option<SignedIn>,
+    /// Contracts v1.4: account-service-only session token for `/login/bind`, never sent to a Worker.
+    recovery_session: Option<Zeroizing<String>>,
+    /// Contracts v1.4: Worker-scoped recovery ticket for `/v2/auth/{header,recover,rotate}`, never sent to `/login/bind`.
     recovery_ticket: Option<Zeroizing<String>>,
+    open_stage: OpenStage,
+    pending_unlock: Option<RecoveryUnlock>,
+    pending_new_password: Option<Zeroizing<String>>,
     root_key: Option<RootKey>,
     state: Option<SignInState>,
     vault: Option<Vault>,
@@ -182,9 +207,41 @@ impl Recovery {
         account::cf_prove(&code, &consent.code_verifier, redirect_uri)
     }
 
-    /// Store the `recovery_ticket` from `POST /recover/cf-prove`.
+    /// Store the Contracts v1.4 answer from `POST /recover/cf-prove`: `recovery_session` for `/login/bind`,
+    /// plus `account_id`, `sync_worker`, `recovery_ticket`, and `access_ticket` when a Worker is provisioned
+    /// so password recovery runs directly without requiring a level-1 rebind first.
     pub fn cf_answer(&mut self, status: u16, body: &str) -> Result<()> {
-        self.recovery_ticket = Some(account::read_cf_prove(status, body)?);
+        let proved = account::read_cf_prove(status, body)?;
+        self.recovery_session = Some(proved.recovery_session);
+        self.recovery_ticket = proved.recovery_ticket;
+        if let Some(worker) = proved.sync_worker {
+            let ticket = proved
+                .access_ticket
+                .unwrap_or_else(|| Zeroizing::new(String::new()));
+            let existing_session = self
+                .signed_in
+                .as_ref()
+                .filter(|s| s.account_id == proved.account_id)
+                .map(|s| (s.level1_session.clone(), s.session_expires_at))
+                .unwrap_or_else(|| (Zeroizing::new(String::new()), 0));
+            self.signed_in = Some(SignedIn {
+                account_id: proved.account_id,
+                sync_worker: Some(worker),
+                ticket,
+                ticket_expires_at: proved.ticket_expires_at,
+                level1_session: existing_session.0,
+                session_expires_at: existing_session.1,
+            });
+        } else if self.signed_in.is_none() {
+            self.signed_in = Some(SignedIn {
+                account_id: proved.account_id,
+                sync_worker: None,
+                ticket: Zeroizing::new(String::new()),
+                ticket_expires_at: 0,
+                level1_session: Zeroizing::new(String::new()),
+                session_expires_at: 0,
+            });
+        }
         Ok(())
     }
 
@@ -196,23 +253,95 @@ impl Recovery {
         Ok(addr)
     }
 
-    /// R9 path 1: replace a forgotten level-1 login or lost authenticator using the `recovery_ticket`.
+    /// R9 path 1: replace a forgotten level-1 login or lost authenticator using `recovery_session`
+    /// (Contracts v1.4; never sends `recovery_ticket` to `/login/bind`).
     pub fn bind_email_request(
         &self,
         email: &str,
         account_password: &str,
         totp_seed: Option<&str>,
     ) -> Result<AccountRequest> {
-        let ticket = self
-            .recovery_ticket
+        let session = self
+            .recovery_session
             .as_deref()
             .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
-        account::bind_email_with_recovery(ticket, email, account_password, totp_seed)
+        account::bind_email_with_recovery(session, email, account_password, totp_seed)
     }
 
     /// Consume the answer to `POST /login/bind`.
     pub fn bind_answer(&mut self, status: u16, body: &str) -> Result<Option<String>> {
         self.account_answer(status, body)
+    }
+
+    /// Deterministic 32-byte WebAuthn PRF evaluation salt (hex) for this proven account's recovery passkey.
+    pub fn prf_salt_hex(&self) -> Result<String> {
+        let signed = self
+            .signed_in
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
+        Ok(recovery_prf_salt_hex(&signed.account_id))
+    }
+
+    /// Begin the Contracts 1.2 + 1.4 recovery open sequence driven entirely by Rust.
+    /// The caller sends each returned [`WorkerRequest`] and hands `(status, body)` back to [`Self::step_open`]
+    /// until [`RecoveryStep::Done`].
+    pub fn begin_open(
+        &mut self,
+        unlock: RecoveryUnlock,
+        new_password: Zeroizing<String>,
+    ) -> Result<RecoveryStep> {
+        let req = self.header_challenge_request()?;
+        self.pending_unlock = Some(unlock);
+        self.pending_new_password = Some(new_password);
+        self.open_stage = OpenStage::HeaderChallenge;
+        Ok(RecoveryStep::Request(req))
+    }
+
+    /// Advance the recovery open sequence by one HTTP answer.
+    pub fn step_open(&mut self, status: u16, body: &str) -> Result<RecoveryStep> {
+        match self.open_stage {
+            OpenStage::HeaderChallenge => {
+                let unlock = self
+                    .pending_unlock
+                    .take()
+                    .ok_or_else(|| CoreError::invalid("Recovery has not been started."))?;
+                let req = self.header_challenge_answer(status, body, unlock)?;
+                self.open_stage = OpenStage::Recover;
+                Ok(RecoveryStep::Request(req))
+            }
+            OpenStage::Recover => {
+                let new_password = self
+                    .pending_new_password
+                    .take()
+                    .ok_or_else(|| CoreError::invalid("Recovery has not been started."))?;
+                let req = self.recover_answer(status, body, new_password)?;
+                self.open_stage = OpenStage::Rotate;
+                Ok(RecoveryStep::Request(req))
+            }
+            OpenStage::Rotate => {
+                let req = self.rotate_answer(status)?;
+                self.open_stage = OpenStage::EnrollChallenge;
+                Ok(RecoveryStep::Request(req))
+            }
+            OpenStage::EnrollChallenge => {
+                let req = self.enroll_challenge_answer(status, body)?;
+                self.open_stage = OpenStage::EnrollProve;
+                Ok(RecoveryStep::Request(req))
+            }
+            OpenStage::EnrollProve => {
+                let req = self.enroll_prove_answer(status, body)?;
+                self.open_stage = OpenStage::Enroll;
+                Ok(RecoveryStep::Request(req))
+            }
+            OpenStage::Enroll => {
+                self.enroll_answer(status)?;
+                self.open_stage = OpenStage::Done;
+                Ok(RecoveryStep::Done)
+            }
+            OpenStage::Idle | OpenStage::Done => {
+                Err(CoreError::invalid("There is no recovery step in flight."))
+            }
+        }
     }
 
     fn account_and_origin(&self) -> Result<(&SignedIn, &str)> {
@@ -527,6 +656,16 @@ impl Recovery {
     }
 }
 
+/// Deterministic 32-byte WebAuthn PRF evaluation salt for an account's recovery passkey (hex).
+pub fn recovery_prf_salt_hex(account_id: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"ward/recovery-passkey-prf-salt/v1\0");
+    let len = u32::try_from(account_id.len()).unwrap_or(u32::MAX);
+    h.update(len.to_be_bytes());
+    h.update(account_id.as_bytes());
+    let digest: [u8; 32] = h.finalize().into();
+    hex_encode(&digest)
+}
 /// Parse hex-encoded WebAuthn PRF output into [`RecoveryUnlock::PasskeyPrf`].
 pub fn prf_unlock_from_hex(hex_text: &str) -> Result<RecoveryUnlock> {
     let bytes = hex_decode(hex_text.trim())

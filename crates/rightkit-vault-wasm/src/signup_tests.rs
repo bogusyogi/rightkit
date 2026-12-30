@@ -168,13 +168,16 @@ fn the_sheet_survives_a_reload_and_holds_no_secret_in_the_clear() -> Result<()> 
 fn connect_leaves_in_this_tab_and_comes_back_to_provision() -> Result<()> {
     let (mut s, keys) = at_sheet()?;
     let (state, tab_key, sealed) = away(&mut s)?;
-    assert!(s.recovery_code(&keys).is_err(), "dropped once saved");
+    // A5 (P1.4): the recovery sheet survives sheet_saved() through Connect / Provisioning / reload
+    // until setup finishes (first_sync_done / later / leave).
+    assert_eq!(*s.recovery_code(&keys)?, "RPR1-MADE-UP");
     let stored = s.checkpoint()?.ok_or_else(CoreError::internal)?;
     assert!(!stored.contains("session-made-up"));
     assert!(!sealed.contains("session-made-up"));
 
-    // The page reloads: a fresh machine from what was stored.
+    // The page reloads: a fresh machine from what was stored still holds the sealed recovery sheet.
     let mut s = SignUp::resume(config(), &stored)?;
+    assert_eq!(*s.recovery_code(&keys)?, "RPR1-MADE-UP");
     let query = format!("?code=cf-code&state={state}");
     let Effect::Provision(request) = s.returned(&query, &tab_key, &sealed, 200)? else {
         return Err(CoreError::internal());
@@ -196,15 +199,23 @@ fn connect_leaves_in_this_tab_and_comes_back_to_provision() -> Result<()> {
     );
     s.first_sync_done()?;
     assert_eq!(s.view().stage, Stage::Done);
+    assert!(
+        s.recovery_code(&keys).is_err(),
+        "dropped once setup completes"
+    );
     Ok(())
 }
 
 #[test]
 fn a_bad_return_or_a_failed_setup_can_be_retried_or_skipped() -> Result<()> {
-    let (mut s, _keys) = at_sheet()?;
+    let (mut s, keys) = at_sheet()?;
     let (_, tab_key, sealed) = away(&mut s)?;
     s.returned("?code=x&state=forged", &tab_key, &sealed, 200)?;
     assert_eq!(s.view().stage, Stage::ProvisionFailed);
+    // A5 (P1.4): after a failed Cloudflare setup and reload, the recovery sheet is still recoverable.
+    let stored = s.checkpoint()?.ok_or_else(CoreError::internal)?;
+    let reloaded = SignUp::resume(config(), &stored)?;
+    assert_eq!(*reloaded.recovery_code(&keys)?, "RPR1-MADE-UP");
 
     // The password was dropped on departure, so a retry asks for it again: a spent ticket is never resent.
     assert!(matches!(s.connect()?, Effect::None));
@@ -219,6 +230,10 @@ fn a_bad_return_or_a_failed_setup_can_be_retried_or_skipped() -> Result<()> {
     s.returned("?error=access_denied", "junk", "junk", 2000)?;
     s.later()?;
     assert_eq!((s.view().stage, s.view().local_only), (Stage::Done, true));
+    assert!(
+        s.recovery_code(&keys).is_err(),
+        "dropped when skipping setup"
+    );
     Ok(())
 }
 

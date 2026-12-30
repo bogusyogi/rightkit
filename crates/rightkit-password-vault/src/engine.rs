@@ -1655,7 +1655,7 @@ impl CommandSet for VaultCommands {
 }
 
 #[cfg(test)]
-mod extension_channel_tests {
+mod adversarial_tests {
     use super::*;
     use std::sync::Mutex;
 
@@ -1674,7 +1674,7 @@ mod extension_channel_tests {
         }
     }
 
-    fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
+    pub(super) fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -1710,7 +1710,7 @@ mod extension_channel_tests {
         (path, cmds, col_id)
     }
 
-    fn remove_temp_vault(path: &Path) {
+    pub(super) fn remove_temp_vault(path: &Path) {
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }

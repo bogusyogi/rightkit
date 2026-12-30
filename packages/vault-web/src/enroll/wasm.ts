@@ -35,7 +35,7 @@ export interface EnrollWasmBindings extends WasmBindings {
 // The typed results the enrollment worker uses.
 // ---------------------------------------------------------------------------------------------------------------
 
-export interface RosterVerdict { readonly state: "active" | "revoked" | "absent"; readonly rosterSeq: number; readonly rosterHash: string; readonly generation: number }
+export interface RosterVerdict { readonly state: string; readonly rosterSeq: number; readonly rosterHash: string; readonly generation: number }
 
 /** The enrollment operations, bound to one loader. The sync ones need the loader to have run; the worker always awaits one async call first. */
 export interface EnrollWasm {

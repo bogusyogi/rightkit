@@ -38,7 +38,8 @@ struct Proof {
 
 #[derive(Deserialize)]
 struct RecoverRequest {
-    email: String,
+    #[serde(default)]
+    email: Option<String>,
     #[serde(default)]
     totp: Option<String>,
     proof: Proof,
@@ -147,21 +148,38 @@ pub fn recover_with(
     new_password: &str,
 ) -> Result<Value, Failure> {
     let req: RecoverRequest = parsed(request_json)?;
-    let account = signin::log_in(
-        http,
-        &signin::Login {
-            email: &req.email,
-            account_password,
-            totp: req.totp.as_deref().filter(|s| !s.is_empty()),
-        },
-        Some(new_password),
-    )?;
-    let ticket = signin::cloudflare_proof(
+    let cf = signin::cloudflare_proof(
         http,
         &req.proof.oauth_code,
         &req.proof.code_verifier,
         &req.proof.redirect_uri,
     )?;
+    let ticket = cf
+        .recovery_ticket
+        .ok_or_else(|| Failure::new("not_found", "this account has no vault yet"))?;
+    let email = req
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let account = match email {
+        Some(email) if !account_password.is_empty() => signin::log_in(
+            http,
+            &signin::Login {
+                email,
+                account_password,
+                totp: req.totp.as_deref().filter(|s| !s.is_empty()),
+            },
+            Some(new_password),
+        )?,
+        _ => signin::Account {
+            account_id: cf.account_id,
+            worker_origin: cf.worker_origin,
+            ticket: cf
+                .access_ticket
+                .ok_or_else(|| Failure::new("not_found", "this account has no vault yet"))?,
+        },
+    };
     let state = state_path(vault_path);
     let files = signin::Files {
         vault: vault_path,

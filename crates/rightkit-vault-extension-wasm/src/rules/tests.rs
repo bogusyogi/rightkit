@@ -418,3 +418,57 @@ fn submit_capture_filters_non_capturable_input_types_in_rust() {
         Some(("sam".into(), "x1".into()))
     );
 }
+
+#[test]
+fn login_fallback_to_password_only_is_decided_in_rust() {
+    let u = raw_field("u", "text", "username");
+    let p = raw_field("p", "password", "current-password");
+    let raw = raw_page(
+        vec![u.clone(), p.clone()],
+        json!(["https://site.example/in"]),
+    );
+    let expect = page::expectations_for_origin(&raw, "form0", &["u", "p"], "https://site.example");
+    let msg = json!({
+        "type": "vault:fill",
+        "origin": "https://site.example",
+        "formId": "form0",
+        "usernameKey": "u",
+        "passwordKey": "p",
+        "expect": expect,
+    });
+    let mut ro_u = u["facts"].clone();
+    ro_u["readOnly"] = true.into();
+    let only_user_changed = json!({
+        "ok": false,
+        "snapshot": {
+            "place": { "locked": false, "topFrame": true, "origin": "https://site.example", "visibility": "visible" },
+            "formKnown": true,
+            "formConnected": true,
+            "formSnapshot": json!(["https://site.example/in"]).to_string(),
+            "describedForm": json!(["https://site.example/in"]).to_string(),
+            "fields": {
+                "u": { "formId": "form0", "facts": ro_u },
+                "p": { "formId": "form0", "facts": p["facts"] },
+            },
+        }
+    });
+    assert!(page::login_password_only_fallback(&only_user_changed, &msg));
+
+    let mut ro_p = p["facts"].clone();
+    ro_p["readOnly"] = true.into();
+    let password_changed = json!({
+        "ok": false,
+        "snapshot": {
+            "place": { "locked": false, "topFrame": true, "origin": "https://site.example", "visibility": "visible" },
+            "formKnown": true,
+            "formConnected": true,
+            "formSnapshot": json!(["https://site.example/in"]).to_string(),
+            "describedForm": json!(["https://site.example/in"]).to_string(),
+            "fields": {
+                "u": { "formId": "form0", "facts": u["facts"] },
+                "p": { "formId": "form0", "facts": ro_p },
+            },
+        }
+    });
+    assert!(!page::login_password_only_fallback(&password_changed, &msg));
+}

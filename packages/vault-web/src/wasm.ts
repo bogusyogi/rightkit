@@ -65,6 +65,7 @@ export interface VaultCoreHandle {
   importFile?(source: string, bytes: Uint8Array, nowSeconds: number): string;
   browse?(queryJson: string): string;
   openSyncAddress(sealed: string): string;
+  changePasswordLocal?(currentPassword: string, newPassword: string): string;
   heapBytes(): number;
   free(): void;
 }
@@ -78,6 +79,7 @@ export interface VaultCoreStatic {
 /** The surface of one `VaultSync` instance: this browser's sync with the account's server. */
 export interface VaultSyncHandle {
   pass(core: VaultCoreHandle, fetch: SyncFetch, nowMs: number): string;
+  changePassword?(core: VaultCoreHandle, currentPassword: string, newPassword: string, fetch: SyncFetch, nowMs: number): string;
   /** The pinned `https://host` this sync may call. */
   origin(): string;
   free(): void;
@@ -106,6 +108,8 @@ export interface WasmBindings {
   RecoveryMachine?: RecoveryMachineStatic;
   recovery_sheet?: RecoverySheetBindings["recovery_sheet"];
   recovery_sheet_pdf?: RecoverySheetBindings["recovery_sheet_pdf"];
+  totp_enroll_prepare?(email: string, issuer: string): string;
+  totp_enroll_verify?(seed: string, code: string, nowSeconds: number): boolean;
   vault_open_with_prf(persistedJson: string, prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string, envelopeJson: string): VaultCoreHandle;
 }
 
@@ -124,6 +128,7 @@ export interface SyncAdapter {
   pass(fetch: SyncFetch, nowMs: number): SyncReport;
   /** Sign-up's first sync. The core runs its passes and marks `machine` done when everything was sent. */
   firstSync(machine: SignUpMachineHandle, fetch: SyncFetch, nowMs: number): SyncReport;
+  changePassword(currentPassword: string, newPassword: string, fetch: SyncFetch, nowMs: number): SyncReport;
   dispose(): void;
 }
 
@@ -180,6 +185,7 @@ export interface VaultCoreAdapter {
   syncAddress(machine: SignUpMachineHandle): string;
   /** The address behind a stored sealed one, to show it. */
   openSyncAddress(sealed: string): string;
+  changePasswordLocal(currentPassword: string, newPassword: string): PersistDelta;
   heapBytes(): number;
   dispose(): void;
 }
@@ -228,6 +234,8 @@ export interface VaultWasm {
   signInMachine(): Promise<SignInMachineHandle>;
   signInStatic?(): Promise<SignInMachineStatic>;
   recoveryMachine?(): Promise<{ staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle }>;
+  totpEnrollPrepare?(email: string, issuer: string): Promise<{ seed: string; uri: string }>;
+  totpEnrollVerify?(seed: string, code: string, nowSeconds: number): Promise<boolean>;
   /** The vault `machine` just made or joined, once, or undefined. `address` is set for a joined one. */
   takeSignedUp(machine: Pick<SignUpMachineHandle, "takeVault">): Promise<SignedUpVault | undefined>;
 }
@@ -316,6 +324,12 @@ function wrapSync(handle: VaultSyncHandle, core: VaultCoreHandle): SyncAdapter {
     origin: handle.origin(),
     pass: (fetch, nowMs) => guard(core, () => syncReport(parse<unknown>(handle.pass(core, fetch, nowMs)))),
     firstSync: (machine, fetch, nowMs) => guard(core, () => syncReport(parse<unknown>(machine.firstSync(core, handle, fetch, nowMs)))),
+    changePassword: (currentPassword, newPassword, fetch, nowMs) => guard(core, () => {
+      if (typeof handle.changePassword !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return syncReport(parse<unknown>(handle.changePassword(core, currentPassword, newPassword, fetch, nowMs)));
+    }),
     dispose: () => handle.free(),
   };
 }
@@ -365,6 +379,12 @@ function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
       wrapSync(sync.open(core, JSON.stringify(meta), JSON.stringify(deviceKeys), JSON.stringify(pin), state, address), core)),
     syncAddress: (machine) => guard(core, () => machine.syncAddress(core)),
     openSyncAddress: (sealed) => guard(core, () => core.openSyncAddress(sealed)),
+    changePasswordLocal: (currentPassword, newPassword) => guard(core, () => {
+      if (typeof core.changePasswordLocal !== "function") {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      return wholeDelta(parse<unknown>(core.changePasswordLocal(currentPassword, newPassword)));
+    }),
     heapBytes: () => core.heapBytes(),
     dispose: () => core.free(),
   };
@@ -461,6 +481,26 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
       const { RecoveryMachine } = await bindings();
       if (RecoveryMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
       return { staticHandle: RecoveryMachine, instance: new RecoveryMachine() };
+    },
+    async totpEnrollPrepare(email, issuer) {
+      const { totp_enroll_prepare } = await bindings();
+      if (totp_enroll_prepare === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      try {
+        const parsed = parse<unknown>(totp_enroll_prepare(email, issuer));
+        if (!isRecord(parsed) || typeof parsed["seed"] !== "string" || typeof parsed["uri"] !== "string") throw unreadable();
+        return { seed: parsed["seed"], uri: parsed["uri"] };
+      } catch (error) {
+        return coded(error);
+      }
+    },
+    async totpEnrollVerify(seed, code, nowSeconds) {
+      const { totp_enroll_verify } = await bindings();
+      if (totp_enroll_verify === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      try {
+        return totp_enroll_verify(seed, code, nowSeconds);
+      } catch (error) {
+        return coded(error);
+      }
     },
     async takeSignedUp(machine) {
       const wasm = await bindings();

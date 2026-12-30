@@ -440,7 +440,31 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       if (wasm.recoveryMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
       recovery ??= await wasm.recoveryMachine();
       await recoverCfReturned(recovery.staticHandle, recovery.instance, query, tabKey, sealed, config.redirectUri, config.http ?? accountHttp);
-      return { ok: true };
+      const prfSaltHex = recovery.instance.prfSaltHex?.() ?? "";
+      return { ok: true, prfSaltHex };
+    },
+
+    async change_password({ currentPassword, newPassword }) {
+      const adapter = requireCore();
+      bounded(currentPassword, LIMITS.passwordChars, "The current password");
+      bounded(newPassword, LIMITS.passwordChars, "The new password");
+      const hasSync = (await (await theStore()).readSync()).syncOrigin !== undefined;
+      if (hasSync) {
+        await syncStep(adapter, (opened, fetch, now) => opened.changePassword(currentPassword, newPassword, fetch, now));
+      } else {
+        await persist(adapter.changePasswordLocal(currentPassword, newPassword));
+      }
+      return { changed: true };
+    },
+
+    async totp_enroll_prepare({ email, issuer }) {
+      if (wasm.totpEnrollPrepare === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return wasm.totpEnrollPrepare(email, issuer);
+    },
+
+    async totp_enroll_verify({ seed, code }) {
+      if (wasm.totpEnrollVerify === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return { valid: await wasm.totpEnrollVerify(seed, code, nowSeconds()) };
     },
 
     async recover_bind_email({ email, password, totpSeed }) {

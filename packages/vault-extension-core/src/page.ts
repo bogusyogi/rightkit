@@ -273,33 +273,12 @@ export function startPageAgent(options: PageAgentOptions): void {
     return typeof wanted === "string" && factsStamp(factsOf(el)) === wanted;
   }
 
-  function fill(message: Record<string, unknown>): Answer {
-    const { formId, passwordKey, usernameKey, username, password, expect } = message as {
-      formId: string; passwordKey: string; usernameKey: string | null; username: string; password: string; expect: Expect;
-    };
-    const place = placeOf();
-    const form = formById.get(formId) ?? null;
-    const currentForm = formStamp(form);
-    const placeOk = typeof expect?.place === "string" && placeStamp(place) === expect.place;
-    const formOk = formById.has(formId) && currentForm === describedStamps[formId] && currentForm === expect?.formStamp;
-    const field = fieldByKey.get(passwordKey);
-    const fieldOk = fieldStampMatches(field, passwordKey, formId, expect);
-    if (!placeOk || !fieldOk || !formOk || !field) {
-      const keys = usernameKey === null ? [passwordKey] : [passwordKey, usernameKey];
-      return { ok: false, snapshot: writeSnapshot(place, formId, keys) };
-    }
-    // A name field whose stamp still matches is filled alongside the password; otherwise only the password is written.
-    const userField = usernameKey === null ? undefined : fieldByKey.get(usernameKey);
-    if (userField && username && usernameKey !== null && fieldStampMatches(userField, usernameKey, formId, expect)) {
-      setValue(userField, username);
-    }
-    setValue(field, password);
-    return { ok: true };
-  }
-
-  // Applies every step only when every stamp matches what the core judged; nothing is half filled.
-  function write(message: Record<string, unknown>): Answer {
-    const { formId, steps, expect } = message as { formId: string; steps: { fieldKey: string; value: string }[]; expect: Expect };
+  // Applies every step only when every opaque stamp Rust built still matches the live DOM; never decides partial fills.
+  function applySteps(
+    formId: string,
+    steps: readonly { fieldKey: string; value: string }[],
+    expect: Expect | undefined,
+  ): Answer {
     const place = placeOf();
     const keys = steps.map((step) => step.fieldKey);
     const form = formById.get(formId) ?? null;
@@ -319,6 +298,32 @@ export function startPageAgent(options: PageAgentOptions): void {
     if (!placeOk || !formOk || !fieldsOk) return { ok: false, snapshot: writeSnapshot(place, formId, keys) };
     for (const [el, value] of planned) setValue(el, value);
     return { ok: true };
+  }
+
+  function fill(message: Record<string, unknown>): Answer {
+    const { formId, passwordKey, usernameKey, username, password, steps, expect } = message as {
+      formId: string;
+      passwordKey: string;
+      usernameKey: string | null;
+      username: string;
+      password: string;
+      steps?: { fieldKey: string; value: string }[];
+      expect: Expect;
+    };
+    const plannedSteps =
+      steps ??
+      (usernameKey !== null && username
+        ? [
+            { fieldKey: usernameKey, value: username },
+            { fieldKey: passwordKey, value: password },
+          ]
+        : [{ fieldKey: passwordKey, value: password }]);
+    return applySteps(formId, plannedSteps, expect);
+  }
+
+  function write(message: Record<string, unknown>): Answer {
+    const { formId, steps, expect } = message as { formId: string; steps: { fieldKey: string; value: string }[]; expect: Expect };
+    return applySteps(formId, steps, expect);
   }
 
   runtime.onMessage.addListener((raw, sender, sendResponse) => {

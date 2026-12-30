@@ -121,12 +121,12 @@ pub fn bind_email_with_session(
 }
 
 pub fn bind_email_with_recovery(
-    recovery_ticket: &str,
+    recovery_session: &str,
     email: &str,
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<AccountRequest> {
-    client::bind_email_with_recovery_request(recovery_ticket, email, account_password, totp_seed)
+    client::bind_email_with_recovery_request(recovery_session, email, account_password, totp_seed)
         .map(sent)
         .map_err(client_refusal)
 }
@@ -281,14 +281,40 @@ pub fn read_provision(status: u16, body: &str) -> Result<PinnedOrigin> {
     PinnedOrigin::parse(&answer::<Answer>(status, body)?.sync_worker_url)
 }
 
-pub fn read_cf_prove(status: u16, body: &str) -> Result<Zeroizing<String>> {
-    #[derive(Deserialize)]
-    struct Answer {
-        recovery_ticket: String,
-    }
-    Ok(Zeroizing::new(
-        answer::<Answer>(status, body)?.recovery_ticket,
-    ))
+/// What `POST /recover/cf-prove` returns (Contracts v1.4): `recovery_session` for `/login/bind`
+/// only, and when a Worker is provisioned, `sync_worker`, `recovery_ticket`, and `access_ticket`.
+#[derive(Debug, Clone)]
+pub struct CfProved {
+    pub account_id: String,
+    pub recovery_session: Zeroizing<String>,
+    pub session_expires_at: u64,
+    pub sync_worker: Option<PinnedOrigin>,
+    pub recovery_ticket: Option<Zeroizing<String>>,
+    pub access_ticket: Option<Zeroizing<String>>,
+    pub ticket_expires_at: u64,
+}
+
+pub fn read_cf_prove(status: u16, body: &str) -> Result<CfProved> {
+    let a = client::read_cf_prove(status, body.as_bytes()).map_err(client_refusal)?;
+    Ok(CfProved {
+        account_id: id_ok(&a.account_id)?,
+        recovery_session: Zeroizing::new(a.recovery_session),
+        session_expires_at: a.session_expires_at,
+        sync_worker: a
+            .sync_worker_url
+            .filter(|u| !u.is_empty())
+            .map(|u| PinnedOrigin::parse(&u))
+            .transpose()?,
+        recovery_ticket: a
+            .recovery_ticket
+            .filter(|t| !t.is_empty())
+            .map(Zeroizing::new),
+        access_ticket: a
+            .access_ticket
+            .filter(|t| !t.is_empty())
+            .map(Zeroizing::new),
+        ticket_expires_at: a.ticket_expires_at,
+    })
 }
 
 #[cfg(test)]

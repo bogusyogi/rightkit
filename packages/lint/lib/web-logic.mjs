@@ -13,8 +13,10 @@ export const RULES = {
   fetch: /(?<![\w$.])fetch\s*\(|\b(?:window|self|globalThis)\s*(?:\?\.|\.)\s*fetch\b|\bXMLHttpRequest\b/,
   indexedDB: /\bindexedDB\b/,
   localStorage: /\b(?:local|session)Storage\b/,
-  // A named set of phases, stages, steps, states or statuses written out in TypeScript is a state machine's alphabet.
-  "state-machine": /\btype\s+\w*(?:Phase|Stage|Step|State|Status)\s*=\s*\|?\s*["']|\b(?:const\s+)?enum\s+\w*(?:Phase|Stage|Step|State|Status)\b/,
+  // A named set of phases, stages, steps, states or statuses written out in TypeScript (named union, enum,
+  // indexed-access alias dodge, or inline string-literal union on a phase/stage/step/state/status field) is a state machine's alphabet.
+  "state-machine":
+    /\btype\s+\w*(?:Phase|Stage|Step|State|Status)\s*=\s*(?:\|?\s*["']|\w+(?:<[^>\n]+>)?\s*\[\s*["'])|\b(?:const\s+)?enum\s+\w*(?:Phase|Stage|Step|State|Status)\b|(?:^|[\s{;,])(?:readonly\s+)?(?:phase|stage|step|state|status)\??\s*:\s*\|?\s*["'][^"'\n]*["']\s*\|/,
 };
 
 const SOURCE = /\.(?:ts|tsx|js|jsx|mjs)$/;

@@ -25,8 +25,8 @@ use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
 use rightkit_vault_sync::{DeviceKeys, RosterEntry};
 use rightkit_vault_sync_server::{
     proof_transcript, rotate_transcript, HttpRequest, HttpResponse, KdfCost, ServiceConfig,
-    SqliteSyncStore, SyncService, Ticket, ACCESS_TICKET_DOMAIN, ACTION_RECOVER,
-    LEVEL1_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN,
+    SqliteSyncStore, SyncService, Ticket, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN,
+    ACTION_RECOVER, LEVEL1_SESSION_DOMAIN, RECOVERY_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN,
 };
 use rsa::pkcs1v15::SigningKey as RsaSigningKey;
 use rsa::signature::SignatureEncoding;
@@ -536,13 +536,37 @@ fn proving_the_cloudflare_account_yields_a_recovery_ticket() -> Outcome {
 
     let (status, body) = harness.post("/recover/cf-prove", &prove);
     assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "account_id")?, account_id);
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    assert!(body.get("level1_session").is_none());
+    let recovery_session = string(&body, "recovery_session")?;
+    let decoded_session = Ticket::decode(RECOVERY_SESSION_DOMAIN, &recovery_session)
+        .ok_or("not a recovery session")?;
+    assert_eq!(decoded_session.ticket.account_id, account_id);
+    assert_eq!(decoded_session.ticket.worker_origin, ACCOUNT_SERVICE_ORIGIN);
     let recovery = string(&body, "recovery_ticket")?;
     let decoded =
         Ticket::decode(RECOVERY_TICKET_DOMAIN, &recovery).ok_or("not a recovery ticket")?;
     assert_eq!(decoded.ticket.account_id, account_id);
     assert_eq!(decoded.ticket.worker_origin, WORKER_URL);
+    let access = string(&body, "access_ticket")?;
+    let decoded_access =
+        Ticket::decode(ACCESS_TICKET_DOMAIN, &access).ok_or("not an access ticket")?;
+    assert_eq!(decoded_access.ticket.account_id, account_id);
+    assert_eq!(decoded_access.ticket.worker_origin, WORKER_URL);
     assert!(Ticket::decode(ACCESS_TICKET_DOMAIN, &recovery).is_none());
+    assert!(Ticket::decode(RECOVERY_SESSION_DOMAIN, &recovery).is_none());
+    assert!(Ticket::decode(RECOVERY_TICKET_DOMAIN, &recovery_session).is_none());
     assert_eq!(harness.world.revoked.borrow().len(), 3);
+
+    // Contracts v1.4: recovery_session is refused by the Worker.
+    let session_at_worker = harness.vault(
+        "GET",
+        "/v2/auth/header",
+        &format!("Bearer {recovery_session}"),
+        None,
+    );
+    assert_eq!(session_at_worker.status, 401);
 
     // Contracts 1.2: a recovery ticket alone replaces no proof key.
     let new_pk = SigningKey::from_bytes(&[10; 32]).verifying_key().to_bytes();
@@ -813,7 +837,7 @@ fn a_lost_login_is_replaced_after_proving_cloudflare_or_from_a_session() -> Outc
     let prove =
         json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
     let (_, body) = harness.post("/recover/cf-prove", &prove);
-    let recovery = string(&body, "recovery_ticket")?;
+    let recovery_session = string(&body, "recovery_session")?;
     let bind = |ticket_name: &str, ticket: &str, mut login: Value| {
         set(&mut login, ticket_name, json!(ticket));
         harness.post("/login/bind", &login)
@@ -821,31 +845,31 @@ fn a_lost_login_is_replaced_after_proving_cloudflare_or_from_a_session() -> Outc
 
     // Another account's address cannot be taken.
     let (status, body) = bind(
-        "recovery_ticket",
-        &recovery,
+        "recovery_session",
+        &recovery_session,
         email("other@example.com", "x made up")?,
     );
     assert_eq!((status, code(&body)), (409, "account_exists"), "{body}");
-    // The ticket was spent by that attempt.
+    // The recovery_session was spent by that attempt.
     let (_, body) = bind(
-        "recovery_ticket",
-        &recovery,
+        "recovery_session",
+        &recovery_session,
         email("new@example.com", "made up three")?,
     );
     assert_eq!(code(&body), "ticket_refused");
 
     let (_, body) = harness.post("/recover/cf-prove", &prove);
-    let recovery = string(&body, "recovery_ticket")?;
-    // A recovery ticket is not a level1_session.
+    let recovery_session = string(&body, "recovery_session")?;
+    // A recovery_session is not a level1_session.
     let (_, body) = bind(
         "level1_session",
-        &recovery,
+        &recovery_session,
         email("new@example.com", "made up three")?,
     );
     assert_eq!(code(&body), "ticket_refused");
     let (status, body) = bind(
-        "recovery_ticket",
-        &recovery,
+        "recovery_session",
+        &recovery_session,
         email("new@example.com", "made up three")?,
     );
     assert_eq!(status, 200, "{body}");
@@ -880,6 +904,53 @@ fn a_lost_login_is_replaced_after_proving_cloudflare_or_from_a_session() -> Outc
     // Without a ticket nothing is bound.
     let (status, _) = harness.post("/login/bind", &email("evil@example.com", "made up four")?);
     assert_eq!(status, 400);
+    Ok(())
+}
+
+#[test]
+fn worker_recovery_ticket_is_refused_on_login_bind() -> Outcome {
+    let harness = Harness::new();
+    let email = |address: &str, password: &str| -> core::result::Result<Value, String> {
+        let verifier = account_pw_verifier(address, password).ok_or("verifier")?;
+        Ok(json!({"email": address, "account_pw_verifier": verifier}))
+    };
+    let (_, body) = harness.post("/signup/email", &email("a@example.com", "made up one")?);
+    let account_id = string(&body, "account_id")?;
+    let (_, body) = harness.post("/login/email", &email("a@example.com", "made up one")?);
+    let session = string(&body, "level1_session")?;
+    let (status, _) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200);
+    let (_, body) = harness.post(
+        "/recover/cf-prove",
+        &json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT}),
+    );
+    let recovery_ticket = string(&body, "recovery_ticket")?;
+    let bind = |ticket_name: &str, ticket: &str, mut login: Value| {
+        set(&mut login, ticket_name, json!(ticket));
+        harness.post("/login/bind", &login)
+    };
+    let (status, _) = bind(
+        "recovery_ticket",
+        &recovery_ticket,
+        email("new@example.com", "made up three")?,
+    );
+    assert_eq!(status, 400, "recovery_ticket field is not accepted");
+    let (status, body) = bind(
+        "recovery_session",
+        &recovery_ticket,
+        email("new@example.com", "made up three")?,
+    );
+    assert_eq!(
+        (status, code(&body)),
+        (401, "ticket_refused"),
+        "Worker-scoped recovery_ticket must never work as recovery_session on /login/bind"
+    );
+    let (status, body) = bind(
+        "level1_session",
+        &recovery_ticket,
+        email("new@example.com", "made up three")?,
+    );
+    assert_eq!((status, code(&body)), (401, "ticket_refused"));
     Ok(())
 }
 

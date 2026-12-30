@@ -52,3 +52,26 @@ test("an allowance covers only its own use, and a spare one is reported", (t) =>
   assert.deepEqual(findings.map((f) => f.rule), ["fetch"]);
   assert.deepEqual(unused, [{ file: "web/src/store.ts", rule: "indexedDB" }]);
 });
+
+test("inline phase/state unions and indexed-access state aliases are caught", (t) => {
+  const { findings } = repo(t, {
+    "session.ts": [
+      'export interface SessionState {',
+      '  readonly phase: "loading" | "locked" | "unlocked";',
+      '}',
+      'export type SessionPhase = SessionState["phase"];',
+      'export type RosterState = RosterVerdict["state"];',
+      'type PrfMachine = { stage: "idle" | "begun" };',
+      'export interface CleanView { readonly phase: string; readonly state: string; }',
+    ].join("\n") + "\n",
+  });
+  assert.deepEqual(
+    findings.map((f) => [f.rule, f.line]),
+    [
+      ["state-machine", 2],
+      ["state-machine", 4],
+      ["state-machine", 5],
+      ["state-machine", 6],
+    ],
+  );
+});

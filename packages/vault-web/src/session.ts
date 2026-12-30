@@ -1,5 +1,5 @@
-// The session of a browser vault: which of the five phases the page is in and what a lock does, in which order. The app owns the screens, the idle time, the channel name
-// and every sentence.
+// The session of a browser vault: phase transitions, lock-sequence tracking, and lock policy live in Rust
+// (`LockGuard` in `rightkit-vault-wasm/src/lock.rs`); this file wires the UI store and worker termination to it.
 
 import { startAutoLock, type AutoLock, type LockGuardLike } from "./auto-lock.js";
 import { VaultCallError, isLockedError, type VaultClient } from "./client.js";
@@ -8,17 +8,15 @@ import { createStore, type Observable } from "./observable.js";
 import type { CommandMap, CommandName } from "./protocol.js";
 
 export interface SessionState {
-  readonly phase: "loading" | "unenrolled" | "locked" | "unlocked" | "unsupported";
+  readonly phase: string;
   readonly account: string | undefined;
   /** Why the vault locked, as the caller of `lock` worded it. */
   readonly notice: string;
 }
 
-export type SessionPhase = SessionState["phase"];
-
 export interface VaultSessionOptions {
   readonly client: Pick<VaultClient, "call" | "lock">;
-  /** `new LockGuard()` from the app's wasm package: when this tab locks is its rule. */
+  /** `new LockGuard()` from the app's wasm package: owns lock rules and session phase transitions in Rust. */
   readonly guard: LockGuardLike;
   readonly checkEveryMs?: number;
   readonly channel: string;
@@ -57,21 +55,15 @@ const browserSupportsVault = (): boolean =>
   typeof Worker !== "undefined" && typeof WebAssembly !== "undefined" && typeof globalThis.crypto?.getRandomValues === "function";
 
 export function createVaultSession(options: VaultSessionOptions): VaultSession {
-  const { client, enroll } = options;
-  const store = createStore<SessionState>({ phase: "loading", account: undefined, notice: "" });
+  const { client, enroll, guard } = options;
+  const store = createStore<SessionState>({ phase: guard.phase(), account: undefined, notice: "" });
   let auto: AutoLock | undefined;
-  // An `unlock` or `enroll` call sent and not yet answered by `opened`, a refusal or a lock: the worker may already hold keys.
-  let opening: object | undefined;
-  // Counts the locks, so an unlock can tell that one ran while it waited.
-  let locks = 0;
 
-  // An unlock or enroll under way counts too: the lock rules apply from the moment keys exist.
-  const isUnlocked = (): boolean => store.getState().phase === "unlocked" || opening !== undefined;
+  const isUnlocked = (): boolean => guard.isUnlocked();
 
   const lockLocal = (reason = ""): void => {
-    if (!isUnlocked()) return;
-    opening = undefined;
-    locks += 1;
+    if (!guard.isUnlocked()) return;
+    const phase = guard.sessionEvent("lock");
     // Order matters: end the reveal and clipboard exposure, then terminate the worker (which discards keys and index).
     try {
       void options.beforeLock?.();
@@ -89,7 +81,7 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
     } catch {
       // The page still has to show the locked phase.
     }
-    store.set({ phase: "locked", account: undefined, notice: reason });
+    store.set({ phase, account: undefined, notice: reason });
   };
 
   const call = async <C extends CommandName>(
@@ -99,26 +91,25 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
   ): Promise<CommandMap[C]["result"]> => {
     // A background sync is not the person: counting it would hold an idle vault open for ever.
     if (command !== "sync.pass") auto?.touch();
-    const attempt = command === "unlock" || command === "unlock_prf" || command === "enroll" ? {} : undefined;
-    if (attempt) {
-      opening = attempt;
+    const opening = command === "unlock" || command === "unlock_prf" || command === "enroll";
+    const seqBefore = guard.lockSeq();
+    if (opening) {
+      guard.sessionEvent("begin_opening");
       auto?.keysHeld();
     }
     try {
       const result = await (secret && secret.length > 0 ? client.call(command, params, secret) : client.call(command, params));
       // Sign-up says when it has opened a new vault: the lock rules apply from here.
       if (command === "signup" && (result as CommandMap["signup"]["result"]).view.keysHeld) {
-        opening ??= {};
+        if (!guard.isUnlocked()) guard.sessionEvent("begin_opening");
         auto?.keysHeld();
       }
       return result;
     } catch (error) {
-      if (attempt && opening === attempt) {
-        opening = undefined;
-        // A refusal can come after the worker took the keys (a storage fault), or end an overlapping unlock's wait. With no
-        // open or held vault to keep, the worker goes, so no unlocked worker is left outside the automatic locks.
-        if (!isUnlocked()) {
-          locks += 1;
+      if (opening && guard.lockSeq() === seqBefore) {
+        guard.sessionEvent("cancel_opening");
+        // With no open or held vault to keep, the worker goes so no unlocked worker is left outside the automatic locks.
+        if (!guard.isUnlocked()) {
           client.lock();
         }
       }
@@ -129,11 +120,11 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
   };
 
   const opened = (account: string | undefined): void => {
-    opening = undefined;
+    const phase = guard.sessionEvent("opened");
     // Ask the browser not to evict the ciphertext (audit S18). A refusal changes nothing the vault can act on.
     void globalThis.navigator?.storage?.persist?.().catch(() => false);
     auto?.keysHeld();
-    store.set({ phase: "unlocked", account, notice: "" });
+    store.set({ phase, account, notice: "" });
   };
 
   return {
@@ -146,36 +137,37 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
       else lockLocal(reason);
     },
     async unlock(password) {
-      const before = locks;
+      const before = guard.lockSeq();
       const status = await call("unlock", { password });
-      if (locks !== before) throw new VaultCallError("locked", "The vault locked.");
+      if (guard.lockSeq() !== before) throw new VaultCallError("locked", "The vault locked.");
       opened(status.account);
     },
     async unlockPrf(output) {
-      const before = locks;
+      const before = guard.lockSeq();
       let status: { readonly account?: string };
       try {
         status = await call("unlock_prf", { output }, [output]);
       } finally {
         if (output.byteLength > 0) output.fill(0);
       }
-      if (locks !== before) throw new VaultCallError("locked", "The vault locked.");
+      if (guard.lockSeq() !== before) throw new VaultCallError("locked", "The vault locked.");
       opened(status.account);
     },
     start() {
-      const first = (phase: SessionPhase): void => {
-        if (store.getState().phase === "loading") store.set({ phase });
+      const apply = (event: string): void => {
+        const phase = guard.sessionEvent(event);
+        if (store.getState().phase !== phase) store.set({ phase });
       };
-      if (!(options.supported ?? browserSupportsVault)()) first("unsupported");
+      if (!(options.supported ?? browserSupportsVault)()) apply("unsupported");
       else {
         client.call("status", {}).then(
-          (s) => first(s.hasVault ? "locked" : "unenrolled"),
-          () => first("unsupported"),
+          (s) => apply(s.hasVault ? "status_locked" : "status_unenrolled"),
+          () => apply("unsupported"),
         );
       }
       // Locks: idle, resume, page hide, back-forward restore, and the other tabs.
       const started = (options.autoLock ?? startAutoLock)({
-        guard: options.guard,
+        guard,
         ...(options.checkEveryMs === undefined ? {} : { checkEveryMs: options.checkEveryMs }),
         channel: options.channel,
         isUnlocked,

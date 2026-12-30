@@ -20,8 +20,8 @@ use rightkit_vault_sync::{
     RosterEntry, SyncClient,
 };
 use rightkit_vault_sync_server::{
-    serve_selfhost, SelfHostConfig, Ticket, ACCESS_TICKET_DOMAIN, LEVEL1_SESSION_DOMAIN,
-    RECOVERY_TICKET_DOMAIN,
+    serve_selfhost, SelfHostConfig, Ticket, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN,
+    LEVEL1_SESSION_DOMAIN, RECOVERY_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN,
 };
 use serde_json::{json, Value};
 
@@ -144,12 +144,20 @@ fn run_attacks(url: &str, real_key: &SigningKey) -> Outcome {
         200
     );
 
-    // Attack 1: forged signing key, wrong domain (access / level1_session), wrong origin, expired.
+    // Attack 1: forged signing key, wrong domain (access / level1_session / recovery_session), wrong origin, expired.
     let attacker_key = SigningKey::from_bytes(&[99; 32]);
     let bad_tickets = [
         mint_ticket(&attacker_key, RECOVERY_TICKET_DOMAIN, ORIGIN, 1, 600)?,
         mint_ticket(real_key, ACCESS_TICKET_DOMAIN, ORIGIN, 2, 600)?,
         mint_ticket(real_key, LEVEL1_SESSION_DOMAIN, ORIGIN, 3, 600)?,
+        mint_ticket(
+            real_key,
+            RECOVERY_SESSION_DOMAIN,
+            ACCOUNT_SERVICE_ORIGIN,
+            6,
+            600,
+        )?,
+        mint_ticket(real_key, RECOVERY_SESSION_DOMAIN, ORIGIN, 7, 600)?,
         mint_ticket(
             real_key,
             RECOVERY_TICKET_DOMAIN,
@@ -159,6 +167,9 @@ fn run_attacks(url: &str, real_key: &SigningKey) -> Outcome {
         )?,
         mint_ticket(real_key, RECOVERY_TICKET_DOMAIN, ORIGIN, 5, -120)?,
     ];
+    let probe_pending = vault.prepare_password_reset("probe invalid ticket 123456")?;
+    let (probe_kdf, probe_salt) = probe_pending.kdf();
+    let probe_pk = HEXLOWER.encode(&probe_pending.public_key());
     for bad in &bad_tickets {
         assert_eq!(get(url, "/v2/auth/header", bad)?.status, 401);
         assert_eq!(
@@ -167,6 +178,23 @@ fn run_attacks(url: &str, real_key: &SigningKey) -> Outcome {
                 "/v2/auth/recover",
                 Some(bad),
                 &json!({"nonce": "00".repeat(16), "signature": "00".repeat(64)}),
+            )?
+            .status,
+            401
+        );
+        assert_eq!(
+            post(
+                url,
+                "/v2/auth/rotate",
+                None,
+                &json!({
+                    "recovery_ticket": bad,
+                    "public_key": probe_pk,
+                    "salt": probe_salt,
+                    "kdf": probe_kdf,
+                    "nonce": "00".repeat(16),
+                    "signature": "00".repeat(64),
+                }),
             )?
             .status,
             401

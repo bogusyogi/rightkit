@@ -9,11 +9,11 @@ All are `POST` with a JSON body. Errors are `{"error":{"code","message"}}`; `429
 | Route | Body | Returns |
 |---|---|---|
 | `/signup/email` | `{email, account_pw_verifier, totp_seed?}` | `{account_id}` |
-| `/login/email` | `{email, account_pw_verifier, totp_code?}` | `{account_id, sync_worker_url?, access_ticket, ticket_expires_at}` |
+| `/login/email` | `{email, account_pw_verifier, totp_code?}` | `{account_id, sync_worker_url?, access_ticket, ticket_expires_at, level1_session, session_expires_at}` |
 | `/login/oauth` | `{provider: "google"\|"apple", id_token, nonce?}` | as `/login/email` |
-| `/login/bind` | `{access_ticket}` or `{recovery_ticket}`, with `{email, account_pw_verifier, totp_seed?}` or `{provider, id_token, nonce?}` | as `/login/email` |
-| `/cf/provision` | `{access_ticket, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
-| `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{recovery_ticket}` |
+| `/login/bind` | `{level1_session}` or `{recovery_session}`, with `{email, account_pw_verifier, totp_seed?}` or `{provider, id_token, nonce?}` | as `/login/email` |
+| `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
+| `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?}` |
 
 `/login/bind` **replaces** the account's login and authenticator; the old ones stop working. It is also how a forgotten account password is reset.
 

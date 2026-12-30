@@ -14,10 +14,13 @@ pub const ACCESS_TICKET_DOMAIN: &str = "WARD-ACCESS-TICKET-V1";
 /// Contract C3 names only the access ticket. A recovery ticket (C4) uses the same layout under its own
 /// domain so one can never be presented as the other.
 pub const RECOVERY_TICKET_DOMAIN: &str = "WARD-RECOVERY-TICKET-V1";
+/// Contracts v1.4: a recovery session token bound to [`ACCOUNT_SERVICE_ORIGIN`], accepted only at
+/// `/login/bind`, never sent to or accepted by a user's sync Worker.
+pub const RECOVERY_SESSION_DOMAIN: &str = "WARD-RECOVERY-SESSION-V1";
 /// Contracts v1.3: a level-1 account session token accepted only at the account service
 /// (`/cf/provision`, `/login/bind`), never sent to or accepted by a user's sync Worker.
 pub const LEVEL1_SESSION_DOMAIN: &str = "WARD-LEVEL1-SESSION-V1";
-/// Origin bound into [`LEVEL1_SESSION_DOMAIN`] tickets.
+/// Origin bound into [`LEVEL1_SESSION_DOMAIN`] and [`RECOVERY_SESSION_DOMAIN`] tickets.
 pub const ACCOUNT_SERVICE_ORIGIN: &str = "https://ward.orthiclabs.com";
 pub const PROOF_DOMAIN: &str = "WARD-WORKER-AUTH-V1";
 pub const ACTION_PROVE: &str = "prove";

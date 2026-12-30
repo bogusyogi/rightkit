@@ -32,12 +32,49 @@ pub enum LockEvent {
     LockPressed,
 }
 
-/// The lock state of one tab.
+/// The session phase of one browser tab, owned by Rust rather than TypeScript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionPhase {
+    Loading,
+    Unenrolled,
+    Locked,
+    Unlocked,
+    Unsupported,
+}
+
+impl SessionPhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SessionPhase::Loading => "loading",
+            SessionPhase::Unenrolled => "unenrolled",
+            SessionPhase::Locked => "locked",
+            SessionPhase::Unlocked => "unlocked",
+            SessionPhase::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// Session lifecycle events reported by the UI shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEvent {
+    Unsupported,
+    StatusLocked,
+    StatusUnenrolled,
+    BeginOpening,
+    CancelOpening,
+    Opened,
+    Lock,
+}
+
+/// The lock and session state of one tab.
 #[derive(Debug, Clone, Copy)]
 pub struct LockPolicy {
     idle_ms: u64,
     keys_held: bool,
     last_activity_ms: u64,
+    phase: SessionPhase,
+    opening: u32,
+    lock_seq: u32,
 }
 
 impl Default for LockPolicy {
@@ -52,11 +89,72 @@ impl LockPolicy {
             idle_ms,
             keys_held: false,
             last_activity_ms: 0,
+            phase: SessionPhase::Loading,
+            opening: 0,
+            lock_seq: 0,
         }
     }
 
     pub fn keys_held(&self) -> bool {
         self.keys_held
+    }
+
+    pub fn phase(&self) -> SessionPhase {
+        self.phase
+    }
+
+    /// True while unlocked or while an unlock/enroll/signup call that may hold keys is in flight.
+    pub fn is_unlocked(&self) -> bool {
+        self.phase == SessionPhase::Unlocked || self.opening > 0
+    }
+
+    /// Monotonic count of local locks, so an in-flight unlock knows if a lock raced with it.
+    pub fn lock_seq(&self) -> u32 {
+        self.lock_seq
+    }
+
+    /// Apply one session lifecycle transition and return the resulting phase.
+    pub fn session_event(&mut self, event: SessionEvent) -> SessionPhase {
+        match event {
+            SessionEvent::Unsupported => {
+                if self.phase == SessionPhase::Loading {
+                    self.phase = SessionPhase::Unsupported;
+                }
+            }
+            SessionEvent::StatusLocked => {
+                if self.phase == SessionPhase::Loading {
+                    self.phase = SessionPhase::Locked;
+                }
+            }
+            SessionEvent::StatusUnenrolled => {
+                if self.phase == SessionPhase::Loading {
+                    self.phase = SessionPhase::Unenrolled;
+                }
+            }
+            SessionEvent::BeginOpening => {
+                self.opening = self.opening.saturating_add(1);
+            }
+            SessionEvent::CancelOpening => {
+                self.opening = self.opening.saturating_sub(1);
+                if !self.is_unlocked() {
+                    self.lock_seq = self.lock_seq.wrapping_add(1);
+                    self.keys_held = false;
+                }
+            }
+            SessionEvent::Opened => {
+                self.opening = 0;
+                self.phase = SessionPhase::Unlocked;
+            }
+            SessionEvent::Lock => {
+                if self.is_unlocked() {
+                    self.opening = 0;
+                    self.keys_held = false;
+                    self.lock_seq = self.lock_seq.wrapping_add(1);
+                    self.phase = SessionPhase::Locked;
+                }
+            }
+        }
+        self.phase
     }
 
     /// The reason to lock now, or `None`. After a reason is returned no keys are held until the next `KeysHeld`.
@@ -133,5 +231,43 @@ mod tests {
     fn nothing_locks_without_keys() {
         let mut p = LockPolicy::new(1);
         assert_eq!(p.event(LockEvent::PageHidden, 99), None);
+    }
+
+    #[test]
+    fn session_phase_transitions_and_lock_sequence_live_in_rust() {
+        let mut p = LockPolicy::default();
+        assert_eq!(p.phase(), SessionPhase::Loading);
+        assert!(!p.is_unlocked());
+        assert_eq!(p.lock_seq(), 0);
+
+        // First status sets phase once; later status replies do not overwrite it.
+        assert_eq!(
+            p.session_event(SessionEvent::StatusLocked),
+            SessionPhase::Locked
+        );
+        assert_eq!(
+            p.session_event(SessionEvent::StatusUnenrolled),
+            SessionPhase::Locked
+        );
+
+        // Locking while already locked is a no-op.
+        p.session_event(SessionEvent::Lock);
+        assert_eq!(p.lock_seq(), 0);
+
+        // An in-flight opening counts as unlocked so a racing lock terminates it and bumps lock_seq.
+        p.session_event(SessionEvent::BeginOpening);
+        assert!(p.is_unlocked());
+        p.session_event(SessionEvent::Lock);
+        assert_eq!(p.phase(), SessionPhase::Locked);
+        assert!(!p.is_unlocked());
+        assert_eq!(p.lock_seq(), 1);
+
+        // Opening and then locking moves Unlocked -> Locked and bumps lock_seq.
+        p.session_event(SessionEvent::Opened);
+        assert_eq!(p.phase(), SessionPhase::Unlocked);
+        assert!(p.is_unlocked());
+        p.session_event(SessionEvent::Lock);
+        assert_eq!(p.phase(), SessionPhase::Locked);
+        assert_eq!(p.lock_seq(), 2);
     }
 }

@@ -28,7 +28,7 @@ export * from "./ui-adapters.js";
 // Enrollment: pairing a browser as a new device, recovery sign-in, the roster pin, the passkey (PRF) record. Named
 // exports, because the enrollment modules share some names with the vault's (`LIMITS`).
 export { ENROLL_ERROR_CODES, EnrollError, isEnrollErrorCode, type EnrollCopy, type EnrollErrorCode, describeEnrollError } from "./enroll/errors.js";
-export { ENROLL_LIMITS, type PrfRecord, type RosterState } from "./enroll/types.js";
+export { ENROLL_LIMITS, type PrfRecord } from "./enroll/types.js";
 export type { EnrollCommandMap, EnrollCommandName, EnrollReply, EnrollReady, EnrollRequest, EnrollStatus, PrfCreateOptions } from "./enroll/protocol.js";
 export { bindEnrollWasm, type EnrollCoreHandle, type EnrollCoreStatic, type EnrollWasm, type EnrollWasmBindings, type RosterVerdict } from "./enroll/wasm.js";
 export { type EnrollDatabase } from "./enroll/store.js";

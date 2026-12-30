@@ -13,7 +13,13 @@ test("events reach the guard and only its answer locks", () => {
   Object.assign(globalThis, { window, document, BroadcastChannel: undefined });
   try {
     const auto = startAutoLock({
-      guard: { event: (event) => { seen.push(event); return event === "page_hidden" ? "page_hidden" : event === "tick" ? "idle" : undefined; } },
+      guard: {
+        event: (event) => { seen.push(event); return event === "page_hidden" ? "page_hidden" : event === "tick" ? "idle" : undefined; },
+        phase: () => "unlocked",
+        isUnlocked: () => true,
+        lockSeq: () => 0,
+        sessionEvent: () => "locked",
+      },
       channel: "test",
       idleReason: "idle",
       isUnlocked: () => true,

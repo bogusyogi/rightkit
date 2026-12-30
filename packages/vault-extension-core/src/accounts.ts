@@ -27,7 +27,7 @@ export interface FlowKey {
 }
 
 export interface FlowState {
-  stage: "username" | "password";
+  stage: string;
   username: string;
 }
 

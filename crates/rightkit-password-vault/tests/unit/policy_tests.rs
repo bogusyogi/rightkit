@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rightkit_password_vault::policy::*;
 
 const RESOURCE: &str = "res-github-readonly";

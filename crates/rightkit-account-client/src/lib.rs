@@ -134,6 +134,34 @@ impl std::fmt::Debug for SignedIn {
     }
 }
 
+/// What a Cloudflare recovery proof (`/recover/cf-prove`, Contracts v1.4) gives.
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+pub struct CfProved {
+    pub account_id: String,
+    /// Recovery session token bound to `https://ward.orthiclabs.com`, accepted only at `/login/bind`.
+    /// Never sent to a user's sync Worker.
+    pub recovery_session: String,
+    #[serde(default)]
+    pub session_expires_at: u64,
+    /// Present when the account already has a provisioned sync Worker.
+    #[serde(default)]
+    pub sync_worker_url: Option<String>,
+    /// Worker-bound recovery ticket, accepted only at that Worker's `/v2/auth/{header,recover,rotate}`.
+    #[serde(default)]
+    pub recovery_ticket: Option<String>,
+    /// Worker-bound access ticket for post-rotation `/v2/auth/challenge`.
+    #[serde(default)]
+    pub access_ticket: Option<String>,
+    #[serde(default)]
+    pub ticket_expires_at: u64,
+}
+
+impl std::fmt::Debug for CfProved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CfProved({})", self.account_id)
+    }
+}
+
 fn request(
     path: &str,
     email: &str,
@@ -286,20 +314,58 @@ pub fn bind_email_with_session_request(
     )
 }
 
-/// Replace an account's email login or authenticator using a Cloudflare `recovery_ticket` (R9, C4 v1.1).
+/// Replace an account's email login or authenticator using a Cloudflare `recovery_session` (R9, Contracts v1.4).
 pub fn bind_email_with_recovery_request(
-    recovery_ticket: &str,
+    recovery_session: &str,
     email: &str,
     account_password: &str,
     totp_seed: Option<&str>,
 ) -> Result<Request, ClientError> {
     bind_email_request(
-        "recovery_ticket",
-        recovery_ticket,
+        "recovery_session",
+        recovery_session,
         email,
         account_password,
         totp_seed,
     )
+}
+
+/// Build `POST /recover/cf-prove`.
+pub fn cf_prove_request(
+    oauth_code: &str,
+    code_verifier: &str,
+    redirect_uri: &str,
+) -> Result<Request, ClientError> {
+    let (oauth_code, code_verifier, redirect_uri) =
+        (oauth_code.trim(), code_verifier.trim(), redirect_uri.trim());
+    if oauth_code.is_empty() || code_verifier.is_empty() || redirect_uri.is_empty() {
+        return Err(ClientError::InvalidInput);
+    }
+    Ok(Request {
+        url: format!("{ACCOUNT_BASE}/recover/cf-prove"),
+        body: json!({
+            "oauth_code": oauth_code,
+            "code_verifier": code_verifier,
+            "redirect_uri": redirect_uri,
+        })
+        .to_string(),
+    })
+}
+
+/// Parse the response of `POST /recover/cf-prove` (Contracts v1.4).
+pub fn read_cf_prove(status: u16, body: &[u8]) -> Result<CfProved, ClientError> {
+    let proved: CfProved = answer(status, body)?;
+    if proved.account_id.is_empty() || proved.recovery_session.is_empty() {
+        return Err(ClientError::Service);
+    }
+    if proved
+        .sync_worker_url
+        .as_deref()
+        .is_some_and(|url| !url.starts_with("https://"))
+    {
+        return Err(ClientError::Service);
+    }
+    Ok(proved)
 }
 
 pub fn read_sign_in(status: u16, body: &[u8]) -> Result<SignedIn, ClientError> {

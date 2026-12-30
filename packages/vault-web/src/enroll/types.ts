@@ -2,7 +2,6 @@
 // does cryptography: every transcript, signature, key wrap and PRF derivation is made and checked by the Rust core in
 // WebAssembly. This file only bounds what crosses the relay and names what is stored.
 import type { Envelope, SyncPin } from "../types.js";
-import type { RosterVerdict } from "./wasm.js";
 
 export const ENROLL_LIMITS = {
   /** A relay mailbox message body, after JSON, in characters. The sealed bundle is the largest. */
@@ -94,5 +93,3 @@ export interface PrfRecord {
 
 /** Written before anything is wiped, and kept. A browser with this marker never offers to unlock that vault. */
 export interface RevokedMarker { readonly at: number; readonly rosterSeq: number; readonly rosterHash: string; readonly account: string; readonly deviceId: string }
-
-export type RosterState = RosterVerdict["state"];
