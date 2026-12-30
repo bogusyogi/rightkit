@@ -857,7 +857,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
           return reply;
         }, now));
       await purgeDue(requireCore());
-      return { status: report.status, serverRefused, roster: report.roster };
+      return { status: report.status, serverRefused, roster: report.roster, problem: report.problem_code ?? null };
     },
   };
 

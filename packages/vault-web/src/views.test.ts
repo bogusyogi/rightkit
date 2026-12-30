@@ -129,7 +129,7 @@ test("the revoked gate follows status and revocation, and reloads only after the
 
 test("a sync pass reports its outcome, or the worded error it threw", async () => {
   const revocation = { reconcilePass: async () => "unchecked" as const, serverSaysRevoked: async () => "unverified" as const };
-  const done = createSyncPass({ pass: async () => ({ status: { code: "ok", root_rotation_owed: true }, serverRefused: false, roster: null }), revocation, lock: () => assert.fail(), describe: () => "said" });
+  const done = createSyncPass({ pass: async () => ({ status: { code: "ok", root_rotation_owed: true }, serverRefused: false, roster: null, problem: null }), revocation, lock: () => assert.fail(), describe: () => "said" });
   await done.run();
   assert.deepEqual(done.getState(), { busy: false, outcome: "done", rotationOwed: true, error: "" });
   await done.run();

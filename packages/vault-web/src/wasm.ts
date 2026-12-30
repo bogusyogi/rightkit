@@ -184,10 +184,14 @@ export interface WasmBindings {
 }
 
 /** One sync step's answer: the status to show, the sync state and the whole vault, for one storage write. */
+export type SyncProblem = "storage_withdrawn" | "storage_unavailable" | "device_removed" | "device_refused";
+
 export interface SyncReport {
   readonly status: SyncStatus;
   /** The signed roster this pass verified, as `reconcile_roster`'s `entriesJson`. Null when the pass verified none. */
   readonly roster: string | null;
+  /** Why syncing stopped, where the person can do something about it. */
+  readonly problem_code?: SyncProblem | null;
   readonly state: string;
   readonly persisted: Omit<PersistedVault, "queue">;
   /** The server has everything that is here. */
@@ -542,6 +546,7 @@ function syncReport(raw: unknown): SyncReport {
     persisted: decodePersisted(raw["persisted"]),
     sent: raw["sent"] === true,
     headerSent: raw["header_sent"] === true,
+    problem_code: (raw["problem_code"] ?? null) as SyncProblem | null,
     ...flag("more", "more"),
     ...flag("password_changed", "passwordChanged"),
     ...flag("sync_owed", "syncOwed"),

@@ -4,6 +4,7 @@
 
 - Fixed: a refusal of the sign-in, sign-up and recovery steps came out as `internal`. The core's code is passed on now, among them `recovery_code_missing` and `recovery_codes_differ`.
 - `sign_in_prove` fails with why the master password step failed: `wrong_master_password`, `sign_in_ended`, `too_many_attempts`, `server_unreachable` or `server_refused`.
+- `sync.pass` answers `problem`: `storage_withdrawn`, `storage_unavailable`, `device_removed`, `device_refused` or null. The worker dropped it.
 - `SignUpView` has `errorCode` and `progress`, which the core already sent.
 
 ## 0.13.0
