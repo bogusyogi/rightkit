@@ -1462,6 +1462,14 @@
       "sha256": "bf1c2560843702f9a15bddd625490a54fbbfaab61fd5e6a2c1ba4797d3e0228a",
       "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 0.18.0..a622fc892b: PASS, nothing blocking. It holds what would have been 0.19.0, which was never tagged. Open, not blocking: when the program file is gone as the engine gives up, its return is noticed only at the daily try (inferred, not run); no test drives the supervisor itself; the Swift sign-in test does not show a second try succeeding (the Rust test does); the C header has no history line for ABI 8. The reviewer compiled nothing: publish-swift.yml builds and tests the commit. The Rust side of the sign-in had its own review on pull request 3793.",
       "reviewRef": "agent-review:oracle-rks-0.20.0-a622fc892b-PASS-2026-12-30"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.21.0",
+      "sha256": "57cb03cfc977a8621a44bb8fe779e36b0c8fe2c5a9b8519dbdeb4ba073fa5503",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of 0.20.0..ad462ce155: PASS, nothing blocking. After it only VERSION, the README pin, the changelog date and the removal of a stray inner Package.resolved. Open, not blocking: VaultItemsModel calls the library on the main actor, so a slow vault copy can stop the screen for a moment (inferred); no test locks or overlaps loads; the clipboard is not part of this change and was not judged. The reviewer compiled nothing: right-publish swift publish builds and tests the commit. The Rust side had its own review on pull request 3807.",
+      "reviewRef": "agent-review:oracle-rks-0.21.0-ad462ce155-PASS-2026-12-30"
     }
   ]
 }
