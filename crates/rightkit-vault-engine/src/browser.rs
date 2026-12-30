@@ -22,11 +22,12 @@ use rightkit_password_vault::engine::{
 };
 use serde_json::{json, Value};
 
+use crate::pairing::{BrowserPairing, AUTHORIZE, PAIR};
 use crate::{lock, SiblingService};
 
 /// `{}` -> `{locked, agent_sessions, epoch}`
 pub const LOCKDOWN: &str = rightkit_password_vault::names::BROWSER_LOCKDOWN;
-pub const METHODS: &[&str] = &[LOCKDOWN];
+pub const METHODS: &[&str] = &[LOCKDOWN, AUTHORIZE, PAIR];
 
 /// How long one `vault.agent.browser_login` call keeps the lockdown on.
 pub const LEASE: Duration = Duration::from_secs(15 * 60);
@@ -138,11 +139,27 @@ impl BrowserGuard {
         })
     }
 
-    /// Serves [`LOCKDOWN`] to the app's own browser host. Shut the service down when the engine ends.
-    pub fn start(self: &Arc<Self>, suite: &Suite, who: &SiblingService) -> Result<Service, String> {
+    /// Serves [`METHODS`] to the app's own browser host: the lockdown question, and `pairing`'s two checks. Shut the
+    /// service down when the engine ends.
+    pub fn start(
+        self: &Arc<Self>,
+        suite: &Suite,
+        who: &SiblingService,
+        pairing: Arc<BrowserPairing>,
+    ) -> Result<Service, String> {
         let guard = Arc::clone(self);
-        let dispatch = Arc::new(move |_: &str, _: &Value| Ok(guard.lockdown(Instant::now())));
+        let dispatch = Arc::new(move |method: &str, params: &Value| match method {
+            PAIR => pairing.pair(params, Instant::now()),
+            AUTHORIZE => pairing.authorize(params, Instant::now()),
+            _ => Ok(guard.lockdown(Instant::now())),
+        });
         who.start(suite, "browser", METHODS, dispatch)
+    }
+
+    /// Whether any agent session is known now.
+    #[cfg(feature = "assembly")]
+    pub(crate) fn busy(&self) -> bool {
+        lock(&self.sessions).snapshot(Instant::now()).0 > 0
     }
 
     fn lockdown(&self, now: Instant) -> Value {

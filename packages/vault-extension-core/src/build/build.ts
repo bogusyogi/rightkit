@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 export const CORE_PACKAGE = "@rightkit/vault-extension-core";
 export const VENDOR_DIR = "vendor/rightkit-vault-extension-core";
 // What page.js exports for a content script, which reaches them through `pageRules`.
-export const PAGE_RULE_NAMES = ["originOf", "submitTargetOf", "visibleToPerson", "capturedPassword", "startPageAgent", "pageNotice", "extensionApi"] as const;
+export const PAGE_RULE_NAMES = ["startPageAgent", "pageNotice", "extensionApi"] as const;
+// The core compiled to WebAssembly and its JavaScript glue, vendored beside the scripts.
+export const CORE_WASM = ["pkg/core.js", "pkg/core_bg.wasm"] as const;
 
 // The page rules as one classic-script const. page.js is an ES module of plain declarations: no import anywhere, and every
 // export a function or a const, whose export keyword is stripped here.
@@ -38,6 +40,8 @@ export function assertClassicScript(text: string, file: string): void {
 }
 
 export interface BuildExtensionOptions {
+  // The content script is also injected on demand, so it is wrapped even when the manifest names it.
+  alsoInjected?: boolean;
   // The extension's folder. The compiled scripts are already in its `dist/`.
   root: string;
   // Files copied into `dist/` under their own names, relative to `root`, the manifest among them.
@@ -71,6 +75,11 @@ export function buildExtension(options: BuildExtensionOptions): void {
   const coreFiles = readdirSync(coreDist).filter((file) => file.endsWith(".js") && !file.endsWith(".test.js"));
   if (!coreFiles.includes("index.js")) throw new Error(`${CORE_PACKAGE} has no built index.js in ${coreDist}`);
   for (const file of coreFiles) copyFileSync(join(coreDist, file), join(vendor, file));
+  mkdirSync(join(vendor, "pkg"), { recursive: true });
+  for (const file of CORE_WASM) {
+    if (!existsSync(join(coreDist, file))) throw new Error(`${CORE_PACKAGE} has no built ${file} in ${coreDist}`);
+    copyFileSync(join(coreDist, file), join(vendor, file));
+  }
 
   // The package name becomes the vendored entry point.
   const bareImport = new RegExp(`(["'])${CORE_PACKAGE.replace(/[/@]/g, (c) => `\\${c}`)}\\1`, "g");
@@ -90,6 +99,7 @@ export function buildExtension(options: BuildExtensionOptions): void {
     manifest.action.default_popup,
     ...options.files,
     `${VENDOR_DIR}/index.js`,
+    ...CORE_WASM.map((file) => `${VENDOR_DIR}/${file}`),
   ];
   const missing = referenced.filter((file) => !existsSync(join(dist, file)));
   if (missing.length > 0) throw new Error(`dist is missing: ${missing.join(", ")}`);
@@ -101,7 +111,8 @@ export function buildExtension(options: BuildExtensionOptions): void {
   const compiled = readFileSync(contentPath, "utf8");
   if (compiled.includes("const pageRules")) throw new Error(`${options.contentScript} already holds pageRules`);
   const bundled = pageRulesSource(readFileSync(pagePath, "utf8")) + compiled;
-  if (manifest.content_scripts === undefined) {
+  // A script that is also injected on demand has to keep its lexical scope to itself, static or not.
+  if (manifest.content_scripts === undefined || options.alsoInjected) {
     // Keep the entire classic bundle lexical scope local for repeat on-demand execution in this document.
     writeFileSync(contentPath, `(() => {\n${bundled}\n})();\n`);
     assertClassicScript(readFileSync(contentPath, "utf8"), options.contentScript);
@@ -119,6 +130,8 @@ export interface DistExpectation {
   popupPage: string;
   // When declared, this file is injected only on calling its bundled gesture controller.
   gestureContentScript?: string;
+  // With the gesture script, the one static script: it reports submitted logins, on https pages, in the top frame.
+  captureContentScript?: string;
 }
 
 // The built extension: the manifest names what the app expects, those files are there, and nothing is inline, remote or
@@ -132,7 +145,12 @@ export function checkExtensionDist(dist: string, expected: DistExpectation): voi
     throw new Error("a file the manifest names is missing");
   }
   if (expected.gestureContentScript !== undefined) {
-    if (manifest.content_scripts !== undefined) throw new Error("gesture manifest must not auto-inject");
+    const scripts = manifest.content_scripts;
+    if (expected.captureContentScript === undefined) {
+      if (scripts !== undefined) throw new Error("gesture manifest must not auto-inject");
+    } else if (scripts?.length !== 1 || scripts[0]?.js.join() !== expected.captureContentScript) {
+      throw new Error("the manifest must inject only the capture script");
+    }
     assertClassicScript(readFileSync(join(dist, expected.gestureContentScript), "utf8"), expected.gestureContentScript);
   }
   const page = readFileSync(join(dist, expected.popupPage), "utf8");

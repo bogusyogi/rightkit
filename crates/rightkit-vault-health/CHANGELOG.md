@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- `check_up` lays a `HealthReport` out as the check-up screen: ordered sections of item ids (breached, reused, weak, passkey available, two-factor available, duplicate, old) and a `BreachState`, so no surface decides what a `null` means.
+- `check_email`, `EmailBreachChecker` and, with `pwned-http`, `pwned::PwnedAccounts`: the opt-in e-mail breach watch by k-anonymity range search, with the owner's own Have I Been Pwned key. Only a 6-character SHA-1 prefix of the address is sent.
+- `BreachError` gains `InvalidAddress` and `InvalidKey`.
+
 ## 0.2.0
 
 - `Summary` gains `lookups_failed: u32`. `breached` is `null` when no lookup answered, so an unchecked vault is never reported as safe; a lookup that fails leaves its item `null`.

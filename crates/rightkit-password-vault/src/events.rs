@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn events_are_listed_newest_first_and_expire_after_a_year() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         record(&mut vault, event(1_000, EventKind::Unlocked), 1_000)?;
         let exported = Event {
             kind: EventKind::Exported,
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_log_keeps_at_most_a_thousand_events() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         for n in 1..=(MAX_EVENTS as u64 + 5) {
             record(&mut vault, event(n, EventKind::Exported), n)?;
         }
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn events_while_locked_wait_and_flush_once_unlocked() -> Result<()> {
-        let (mut vault, kit) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let pending = Pending::new();
         vault.lock();
         for n in 0..(MAX_PENDING as u64 + 5) {
@@ -256,7 +256,7 @@ mod tests {
             Err(Error::Locked)
         ));
         assert_eq!(pending.dropped(), 5);
-        vault.unlock(PASSWORD, &kit.secret_key)?;
+        vault.unlock(PASSWORD)?;
         assert_eq!(pending.flush(&mut vault, 200)?, MAX_PENDING);
         assert_eq!(pending.flush(&mut vault, 200)?, 0);
         let listed = list(&vault, 200)?;
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_failed_flush_keeps_the_events_queued() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let pending = Pending::new();
         pending.record(event(5, EventKind::Imported));
         vault.set_local_record(LOCAL_LOG, Some(&b"not a log"[..]))?;
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_log_of_another_version_is_refused() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let newer = br#"{"version":2,"events":[]}"#;
         vault.set_local_record(LOCAL_LOG, Some(&newer[..]))?;
         assert!(matches!(list(&vault, 1), Err(Error::Format(_))));

@@ -15,7 +15,7 @@ Import another password manager's export into the RightPass vault, with a report
 | Bitwarden CSV | Supported | Logins and notes. Custom fields are kept as secrets, since a CSV does not say which were hidden. |
 | KeePass 2.x XML | Supported | File > Export > KeePass XML (2.x). Attachments, history and auto-type are listed as unmapped. |
 | KeePass KDBX | Unsupported | No KDBX reader is linked: a `.kdbx` is an encrypted database and reading it needs a maintained KDBX 4 crate whose API and licence were not verifiable offline when this was written. Export XML from KeePass or KeePassXC instead. `import` answers `Error::Unsupported` with that instruction. |
-| FIDO Credential Exchange (JSON) | Partial | Version 1.x: basic-auth, totp, note, credit-card, passkey, ssh-key, api-key, custom-fields. The specification is a draft; other credential types are listed as unmapped. |
+| FIDO Credential Exchange (JSON) | Partial | Version 1.x: basic-auth, totp, note, credit-card, passkey, ssh-key, api-key, custom-fields; other credential types are listed as unmapped. A passkey becomes a passkey item the vault signs with (ES256 only). SSH keys cross as PKCS#8 (Ed25519, ECDSA P-256/384/521, RSA) and are kept as OpenSSH text. |
 
 ## Use
 

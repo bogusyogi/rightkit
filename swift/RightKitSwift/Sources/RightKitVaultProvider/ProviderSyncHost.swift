@@ -66,6 +66,16 @@ public final class ProviderSyncHost: @unchecked Sendable {
         try await refresh(sealedVault: sealedVault, rootKey: rootKey)
     }
 
+    /// The vault file on this device changed or was opened where it lies: replace the identities without writing it. The
+    /// file has other writers (the extension, sync), and writing back bytes read earlier would undo theirs.
+    @discardableResult
+    public func vaultChanged(rootKey: Data) async -> IdentitySyncOutcome {
+        let generation = coordinator.generation
+        let ticket = generation.current
+        generation.ifCurrent(ticket) { keyBox.set(rootKey) }
+        return await coordinator.handle(.synced)
+    }
+
     /// The vault locked. The session's key is forgotten; the identities are cleared only under `onEveryLock`. The vault copy
     /// and the Keychain item stay: they are what lets the next fill work cold.
     @discardableResult

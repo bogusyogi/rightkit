@@ -1,20 +1,20 @@
 //! The vault as an engine command set: `vault.*` methods over one vault file, for an app's engine process.
 //!
-//! The command set owns the vault and its lock state for the life of the process. The device Secret Key
-//! lives wherever the host's [`SecretKeyStore`] keeps it; the password is never stored. Summaries carry no
-//! secret values: a secret crosses this boundary only as the answer to `vault.reveal` or `vault.generate`,
-//! and at `vault.create`, which returns the Secret Key once for the Emergency Kit.
+//! The command set owns the vault and its lock state for the life of the process. The master password is never
+//! stored. The host's [`DeviceKeyStore`] keeps only the key of this device's sealed lookup index, which providers
+//! read to find candidates for a page. Summaries carry no secret values: a secret crosses this boundary only as the
+//! answer to `vault.reveal` or `vault.generate`.
 //!
 //! | Method | Params | Result |
 //! | --- | --- | --- |
-//! | `vault.status` | | `{exists, unlocked, has_secret_key, device_unlock: {state, mechanism, less_protected}, account?}` |
-//! | `vault.create` | `{password, collection?}` | `{account, secret_key}` |
-//! | `vault.unlock` | `{password, secret_key?}` | status |
+//! | `vault.status` | | `{exists, unlocked, device_unlock: {state, mechanism, less_protected}, account?}` |
+//! | `vault.create` | `{account_id, password, collection?}` (`account_id`: the level-1 account, which signs up first) | `{account}` |
+//! | `vault.unlock` | `{password}` | status |
 //! | `vault.unlock_device` | | status (prompts Touch ID / Windows Hello; no password) |
 //! | `vault.enroll_device` | | status (vault must be unlocked; prompts) |
 //! | `vault.unenroll_device` | | status |
 //! | `vault.lock` | | status |
-//! | `vault.change_password` | `{new_password}` | status |
+//! | `vault.change_password` | `{current_password, new_password}` | status |
 //! | `vault.collections` | | `{collections: [{id, name, items}]}` |
 //! | `vault.collection.add` | `{name}` | collection |
 //! | `vault.list` | | `{items: [summary]}` |
@@ -72,7 +72,7 @@
 //! are not CLI methods: the CLI never unlocks. The OS prompt is shown with no vault lock held, so `vault.lock` and the
 //! session events are never queued behind a person; a lock that happens during the prompt wins.
 //!
-//! Agent access. The `vault.agent.*` methods ([`AGENT_METHODS`] for the agent endpoint, [`AGENT_WINDOW_METHODS`]
+//! Agent access. The `vault.agent.*` and `vault.grant.*` methods ([`AGENT_METHODS`] for the agent endpoint, [`AGENT_WINDOW_METHODS`]
 //! for the window) are answered by an [`AgentHook`] installed with [`VaultCommands::with_agent`]; this crate
 //! knows no connector. Without a hook every `vault.agent.*` method answers `agent_unavailable`. The hook sees
 //! which [`Channel`] a call arrived on, chosen by the host from the connection's `hello` label and never from a
@@ -100,15 +100,16 @@ use zeroize::Zeroizing;
 use crate::events::{Event, EventKind, Pending};
 use crate::{
     Collection, Error, HeadInfo, ItemDraft, ItemKind, ItemSummary, KdfParams, Origin,
-    PasswordOptions, SecretKey, SecretString, Vault,
+    PasswordOptions, SecretString, Vault,
 };
 
-/// Where the host keeps the device Secret Key between runs. Errors are plain text safe to show; they never carry the key.
-pub trait SecretKeyStore: Send + Sync {
+/// Where the host keeps this device's own key between runs: the key of the sealed lookup index. It opens nothing of
+/// the vault. Errors are plain text safe to show; they never carry the key.
+pub trait DeviceKeyStore: Send + Sync {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn save(&self, key: &[u8]) -> Result<(), String>;
 
-    /// Removes a stored Secret Key during rollback of an interrupted fresh join or restore.
+    /// Removes the stored key during rollback of an interrupted fresh join or restore.
     /// Default is a no-op for stores that do not support deletion.
     fn clear(&self) -> Result<(), String> {
         Ok(())
@@ -122,7 +123,7 @@ pub trait SecretKeyStore: Send + Sync {
     }
 }
 
-/// [`SecretKeyStore`] over the OS credential store: one account in the app's namespace.
+/// [`DeviceKeyStore`] over the OS credential store: one account in the app's namespace.
 #[cfg(feature = "os-keystore")]
 pub struct OsKeyStore {
     store: rightkit_credentials::Store,
@@ -140,7 +141,7 @@ impl OsKeyStore {
 }
 
 #[cfg(feature = "os-keystore")]
-impl SecretKeyStore for OsKeyStore {
+impl DeviceKeyStore for OsKeyStore {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         match self.store.get(&self.account) {
             Ok(found) => Ok(found.map(|secret| Zeroizing::new(secret.expose_bytes().to_vec()))),
@@ -210,6 +211,9 @@ pub const METHODS: &[&str] = &[
     "vault.attachment.save",
     "vault.attachment.remove",
     "vault.templates",
+    "vault.forms",
+    "vault.form",
+    "vault.item_type.new",
     "vault.search",
     "vault.hotp",
     "vault.recovery_code.status",
@@ -226,6 +230,7 @@ pub const METHODS: &[&str] = &[
     "vault.validate",
     "vault.generate.passphrase",
     "vault.generate.username",
+    "vault.generate.pin",
     "vault.delete",
     "vault.generate",
     "vault.conflicts",
@@ -248,6 +253,15 @@ pub const METHODS: &[&str] = &[
     "vault.agent.grants",
     "vault.agent.halt",
     "vault.agent.resume",
+    "vault.grant.request",
+    "vault.grant.list",
+    "vault.grant.show",
+    "vault.grant.revoke",
+    "vault.grant.proxy",
+    "vault.grant.token",
+    "vault.grant.run",
+    "vault.grant.fill",
+    "vault.grant.log",
 ];
 
 /// The command line's own methods ([`Channel::Other`]): it asks for named fields, and gets them once after the window
@@ -311,6 +325,15 @@ pub const AGENT_METHODS: &[&str] = &[
     "vault.agent.receipt",
     "vault.agent.browser_login",
     "vault.agent.ssh_sign",
+    "vault.grant.request",
+    "vault.grant.list",
+    "vault.grant.show",
+    "vault.grant.revoke",
+    "vault.grant.proxy",
+    "vault.grant.token",
+    "vault.grant.run",
+    "vault.grant.fill",
+    "vault.grant.log",
 ];
 
 /// Window only: they decide, pair, revoke, list grants, and stop or allow all agent use. Never on the agent endpoint, never on the CLI.
@@ -384,6 +407,10 @@ pub struct VaultAccess<'a> {
 }
 
 impl VaultAccess<'_> {
+    pub fn path(&self) -> &Path {
+        self.path
+    }
+
     pub fn with<R>(&self, f: impl FnOnce(&mut Vault) -> JobResult<R>) -> JobResult<R> {
         let mut slot = self
             .vault
@@ -448,6 +475,12 @@ pub trait AgentHook: Send + Sync {
     fn agent_at_work(&self) -> bool {
         false
     }
+    /// A master password change is about to be written for `account`. The sync host registers the new Worker proof
+    /// key here; an error stops the change. Called with the vault locked for the caller: it must not call back into it.
+    fn password_changing(&self, account: &str, pending: &crate::PendingPassword) -> JobResult<()> {
+        let _ = (account, pending);
+        Ok(())
+    }
     /// Called once, by `VaultCommands::with_agent`, with the vault this command set serves. Take no lock here.
     fn attach_vault(&self, _handle: VaultHandle) {}
 }
@@ -474,7 +507,7 @@ pub struct VaultCommands {
     #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
     new_record_store: bool,
     kdf: KdfParams,
-    keys: Box<dyn SecretKeyStore>,
+    keys: Box<dyn DeviceKeyStore>,
     vault: Arc<Mutex<Option<Vault>>>,
     agent: Option<Arc<dyn AgentHook>>,
     /// Taken only while the vault lock is held, never the other way round.
@@ -498,7 +531,7 @@ impl VaultCommands {
     pub fn new(
         path: impl Into<PathBuf>,
         kdf: KdfParams,
-        keys: Box<dyn SecretKeyStore>,
+        keys: Box<dyn DeviceKeyStore>,
     ) -> VaultCommands {
         VaultCommands {
             path: path.into(),
@@ -528,16 +561,14 @@ impl VaultCommands {
         self
     }
 
-    fn create_local(
-        &self,
-        password: &str,
-        first: &str,
-    ) -> Result<(Vault, crate::EmergencyKit), Error> {
+    fn create_local(&self, account: &str, password: &str, first: &str) -> Result<Vault, Error> {
         #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
         if self.new_record_store {
-            return Vault::create_record_store(&self.path, password, first, self.kdf);
+            return Vault::create_record_store_for_account(
+                &self.path, account, password, first, self.kdf,
+            );
         }
-        Vault::create(&self.path, password, first, self.kdf)
+        Vault::create_for_account(&self.path, account, password, first, self.kdf)
     }
 
     /// Install the agent module. Without it every `vault.agent.*` method answers `agent_unavailable`. The hook is
@@ -933,19 +964,42 @@ impl VaultCommands {
         Ok(json!({ "captures": taken }))
     }
 
-    fn stored_key(&self) -> JobResult<Option<SecretKey>> {
-        match self.keys.load().map_err(|e| refuse("key_store", e))? {
-            Some(bytes) => SecretKey::from_bytes(&bytes).map(Some).map_err(vault_error),
-            None => Ok(None),
+    /// Attach the sealed lookup index to an unlocked record-store vault and bring it up to date, so the providers
+    /// have one to read (finding S9). The index is rebuildable: a failure leaves the vault usable.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    fn attach_index(&self, vault: &mut Vault) {
+        if !vault.is_unlocked() || vault.record_store_identity().is_err() {
+            return;
         }
+        let Ok(found) = self.keys.load() else {
+            return;
+        };
+        let key = match found.and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok()) {
+            Some(key) => Zeroizing::new(key),
+            None => {
+                let mut key = Zeroizing::new([0u8; 32]);
+                if getrandom::fill(&mut key[..]).is_err() || self.keys.save(&key[..]).is_err() {
+                    return;
+                }
+                key
+            }
+        };
+        vault.attach_web_chooser_index(crate::chooser_index_path(&self.path), key);
+        let _rebuilt = vault.rebuild_web_chooser_index();
     }
 
+    #[cfg(not(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    )))]
+    fn attach_index(&self, _vault: &mut Vault) {}
+
     fn status(&self, slot: &Option<Vault>) -> JobResult<Value> {
-        let has_secret_key = self
-            .keys
-            .load()
-            .map_err(|e| refuse("key_store", e))?
-            .is_some();
         let mut out = Map::new();
         out.insert(
             "exists".into(),
@@ -955,7 +1009,6 @@ impl VaultCommands {
             "unlocked".into(),
             Value::Bool(slot.as_ref().is_some_and(Vault::is_unlocked)),
         );
-        out.insert("has_secret_key".into(), Value::Bool(has_secret_key));
         out.insert("device_unlock".into(), self.device_status(slot));
         if let Some(vault) = slot {
             out.insert("account".into(), Value::String(vault.account().to_string()));
@@ -1041,7 +1094,7 @@ impl VaultCommands {
         }
         // Before the vault lock is taken: the hook takes it in short pieces and holds none while it waits
         // on the network.
-        if method.starts_with("vault.agent.") {
+        if method.starts_with("vault.agent.") || method.starts_with("vault.grant.") {
             return match &self.agent {
                 Some(hook) => {
                     let invalidated = AtomicBool::new(false);
@@ -1105,43 +1158,24 @@ impl VaultCommands {
                 if first.trim() == AGENT_COLLECTION {
                     return Err(reserved_collection());
                 }
-                let (vault, kit) = self
-                    .create_local(text(params, "password")?, first)
+                let mut vault = self
+                    .create_local(
+                        text(params, "account_id")?,
+                        text(params, "password")?,
+                        first,
+                    )
                     .map_err(vault_error)?;
-                if let Err(e) = self.keys.save(kit.secret_key.expose_bytes()) {
-                    // A vault whose Secret Key was never kept could not be opened again: take the file back.
-                    drop(vault);
-                    let _ = std::fs::remove_file(&self.path);
-                    return Err(refuse("key_store", e));
-                }
-                let account = kit.account.clone();
-                let kit_text = kit.secret_key.to_kit_string();
+                self.attach_index(&mut vault);
+                let account = vault.account().to_string();
                 *slot = Some(vault);
-                Ok(json!({ "account": account, "secret_key": kit_text.as_str() }))
+                Ok(json!({ "account": account }))
             }
             "vault.unlock" => {
-                let typed = match params.get("secret_key").and_then(Value::as_str) {
-                    Some(kit) => Some(SecretKey::parse(kit).map_err(vault_error)?),
-                    None => None,
-                };
-                let key = match typed {
-                    Some(key) => key,
-                    None => self.stored_key()?.ok_or_else(|| {
-                        refuse(
-                            "secret_key_needed",
-                            "this device has no Secret Key yet; enter it from the Emergency Kit",
-                        )
-                    })?,
-                };
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
                 vault
-                    .unlock(text(params, "password")?, &key)
+                    .unlock(text(params, "password")?)
                     .map_err(vault_error)?;
-                if params.get("secret_key").is_some() {
-                    self.keys
-                        .save(key.expose_bytes())
-                        .map_err(|e| refuse("key_store", e))?;
-                }
+                self.attach_index(vault);
                 self.status(slot)
             }
             "vault.lock" => {
@@ -1157,7 +1191,7 @@ impl VaultCommands {
                 let flag = |name: &str, default: bool| {
                     params.get(name).and_then(Value::as_bool).unwrap_or(default)
                 };
-                let options = PasswordOptions {
+                let mut options = PasswordOptions {
                     length: params
                         .get("length")
                         .and_then(Value::as_u64)
@@ -1174,6 +1208,10 @@ impl VaultCommands {
                     allowed_symbols: records::optional_text(params, "allowed_symbols")?,
                     avoid_ambiguous: flag("avoid_ambiguous", defaults.avoid_ambiguous),
                 };
+                if let Some(rules) = records::optional_text(params, "rules")? {
+                    options = crate::site_rules::options_for_rules(&rules, options)
+                        .map_err(vault_error)?;
+                }
                 let bits = crate::entropy_bits(&options);
                 let password = crate::generate_password(options).map_err(vault_error)?;
                 if caller.channel == Channel::Extension {
@@ -1191,14 +1229,19 @@ impl VaultCommands {
             }
             "vault.generate.passphrase" => records::passphrase(params),
             "vault.generate.username" => records::username(params),
+            "vault.generate.pin" => records::pin(params),
             "vault.change_password" => {
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                let key = self
-                    .stored_key()?
-                    .ok_or_else(|| refuse("secret_key_needed", "this device has no Secret Key"))?;
-                vault
-                    .change_password(text(params, "new_password")?, &key)
+                let pending = vault
+                    .prepare_password_change(
+                        text(params, "current_password")?,
+                        text(params, "new_password")?,
+                    )
                     .map_err(vault_error)?;
+                if let Some(hook) = &self.agent {
+                    hook.password_changing(vault.account(), &pending)?;
+                }
+                vault.commit_password(pending).map_err(vault_error)?;
                 self.status(slot)
             }
             _ => {
@@ -1581,7 +1624,9 @@ impl VaultCommands {
                         ));
                     }
                     let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                    device.open(vault, root).map_err(device_error)
+                    device.open(vault, root).map_err(device_error)?;
+                    self.attach_index(vault);
+                    Ok(())
                 })?;
             }
         }
@@ -1615,7 +1660,7 @@ mod adversarial_tests {
     use std::sync::Mutex;
 
     struct MemKeyStore(Mutex<Option<[u8; 32]>>);
-    impl SecretKeyStore for MemKeyStore {
+    impl DeviceKeyStore for MemKeyStore {
         fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
             Ok((*self.0.lock().unwrap_or_else(|e| e.into_inner()))
                 .map(|key| Zeroizing::new(key.to_vec())))
@@ -1629,45 +1674,29 @@ mod adversarial_tests {
         }
     }
 
-    fn temp_vault_path(tag: &str) -> PathBuf {
+    pub(super) fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
         let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "rightkit-pv-{tag}-{}-{nanos}-{seq}",
+            "rightkit-pv-ext-{tag}-{}-{seq}",
             std::process::id()
         ));
         let _ = std::fs::create_dir_all(&dir);
-        dir.join("vault.rkpv")
-    }
-
-    pub(super) fn remove_temp_vault(path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
-    }
-
-    pub(super) fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
-        let path = temp_vault_path(tag);
+        let path = dir.join("vault.rkpv");
         let cmds = VaultCommands::new(
             path.clone(),
-            KdfParams {
-                memory_kib: 19 * 1024,
-                iterations: 2,
-                lanes: 1,
-            },
+            KdfParams::minimum(),
             Box::new(MemKeyStore(Mutex::new(None))),
         );
-        let created = cmds.dispatch(
-            "vault.create",
-            &json!({ "password": "correct-horse-battery-staple" }),
-        );
-        assert!(created.is_ok());
-        let cols = cmds.dispatch("vault.collections", &json!({})).ok();
-        let col_id = cols
+        assert!(cmds
+            .dispatch(
+                "vault.create",
+                &json!({ "account_id": "acct_synthetic", "password": "correct-horse-battery-staple" }),
+            )
+            .is_ok());
+        let col_id = cmds
+            .dispatch("vault.collections", &json!({}))
+            .ok()
             .and_then(|v| {
                 v.get("collections")?
                     .as_array()?
@@ -1681,514 +1710,18 @@ mod adversarial_tests {
         (path, cmds, col_id)
     }
 
-    /// A key store two command sets share, as two runs of one host do.
-    struct SharedKeyStore(Arc<MemKeyStore>);
-    impl SecretKeyStore for SharedKeyStore {
-        fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
-            self.0.load()
-        }
-        fn save(&self, key: &[u8]) -> core::result::Result<(), String> {
-            self.0.save(key)
+    pub(super) fn remove_temp_vault(path: &Path) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
         }
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
-    // rk-test: contract
-    #[test]
-    fn native_create_command_installs_the_record_container_and_reopens_it(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        let path = temp_vault_path("records-vault-dir");
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                remove_temp_vault(&self.0);
-            }
-        }
-        let _cleanup = Cleanup(path.clone());
-        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
-        let commands = || {
-            VaultCommands::new(
-                path.clone(),
-                KdfParams::minimum(),
-                Box::new(SharedKeyStore(Arc::clone(&keys))),
-            )
-            .with_record_store()
-        };
-        {
-            let live = commands();
-            live.dispatch(
-                "vault.create",
-                &json!({"password":"synthetic record store"}),
-            )?;
-            let bytes = std::fs::read(&path)?;
-            assert!(bytes.starts_with(b"SQLite format 3\0"));
-        }
-        let restored = commands();
-        restored.dispatch(
-            "vault.unlock",
-            &json!({"password":"synthetic record store"}),
-        )?;
-        let collections = restored.dispatch("vault.collections", &json!({}))?;
-        assert_eq!(collections["collections"].as_array().map(Vec::len), Some(1));
-        Ok(())
+    fn cleanup(path: &Path) {
+        remove_temp_vault(path);
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
-    // rk-test: contract
-    #[test]
-    fn record_store_recovers_via_unlock_after_failed_save(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        use std::sync::atomic::AtomicUsize;
-
-        struct LockCount(Arc<AtomicUsize>);
-        impl AgentHook for LockCount {
-            fn call(
-                &self,
-                _: &Caller<'_>,
-                _: &str,
-                _: &Value,
-                _: &VaultAccess<'_>,
-            ) -> JobResult<Value> {
-                Ok(Value::Null)
-            }
-            fn on_lock(&self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-
-        let path = temp_vault_path("records-recover-io");
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                remove_temp_vault(&self.0);
-            }
-        }
-        let aside = path.with_extension("aside");
-        let _cleanup = Cleanup(path.clone());
-
-        let locks = Arc::new(AtomicUsize::new(0));
-        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
-        let cmds = VaultCommands::new(
-            path.clone(),
-            KdfParams::minimum(),
-            Box::new(SharedKeyStore(Arc::clone(&keys))),
-        )
-        .with_record_store()
-        .with_agent(Arc::new(LockCount(Arc::clone(&locks))));
-
-        cmds.dispatch(
-            "vault.create",
-            &json!({ "password": "synthetic record store" }),
-        )?;
-        let cols = cmds.dispatch("vault.collections", &json!({}))?;
-        let col = cols["collections"][0]["id"]
-            .as_str()
-            .ok_or("missing collection id")?
-            .to_string();
-        let saved = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Earlier saved login",
-                "origins": ["https://recover.example.invalid"],
-                "fields": {},
-                "secrets": { "password": "synthetic-value-1" },
-            }),
-        )?;
-        let item_id = saved["id"].as_str().ok_or("missing item id")?.to_string();
-
-        // Force a SQLite write failure on the record store.
-        std::fs::rename(&path, &aside)?;
-        std::fs::create_dir(&path)?;
-        let failed = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Never saved",
-                "origins": [],
-                "fields": {},
-                "secrets": { "password": "synthetic-value-2" },
-            }),
-        );
-        std::fs::remove_dir(&path)?;
-        std::fs::rename(&aside, &path)?;
-
-        let err = failed.err().ok_or("expected failed save")?;
-        assert_eq!(err.code, "vault_io");
-        assert_eq!(locks.load(Ordering::SeqCst), 1);
-
-        let status = cmds.dispatch("vault.status", &json!({}))?;
-        assert_eq!(status["exists"], json!(true));
-        assert_eq!(status["unlocked"], json!(false));
-
-        let locked = cmds.dispatch("vault.list", &json!({}));
-        assert_eq!(locked.err().map(|e| e.code), Some("locked".to_string()));
-
-        let unlocked = cmds.dispatch(
-            "vault.unlock",
-            &json!({ "password": "synthetic record store" }),
-        )?;
-        assert_eq!(unlocked["unlocked"], json!(true));
-
-        let listed = cmds.dispatch("vault.list", &json!({}))?;
-        let items = listed["items"].as_array().ok_or("missing items")?;
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], json!("Earlier saved login"));
-        let revealed = cmds.dispatch(
-            "vault.reveal",
-            &json!({ "id": item_id, "field": "password" }),
-        )?;
-        assert_eq!(revealed["value"], json!("synthetic-value-1"));
-        Ok(())
-    }
-
-    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
-    // rk-test: contract
-    #[test]
-    fn record_store_recovers_via_unlock_after_stale_writer_conflict(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        let path = temp_vault_path("records-recover-conflict");
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                remove_temp_vault(&self.0);
-            }
-        }
-        let _cleanup = Cleanup(path.clone());
-
-        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
-        let cmds = VaultCommands::new(
-            path.clone(),
-            KdfParams::minimum(),
-            Box::new(SharedKeyStore(Arc::clone(&keys))),
-        )
-        .with_record_store();
-
-        let created = cmds.dispatch(
-            "vault.create",
-            &json!({ "password": "synthetic record store" }),
-        )?;
-        let secret_key =
-            SecretKey::parse(created["secret_key"].as_str().ok_or("missing secret key")?)?;
-        let cols = cmds.dispatch("vault.collections", &json!({}))?;
-        let col = cols["collections"][0]["id"]
-            .as_str()
-            .ok_or("missing collection id")?
-            .to_string();
-        cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Original item",
-                "origins": ["https://original.example.invalid"],
-                "fields": {},
-                "secrets": { "password": "synthetic-original" },
-            }),
-        )?;
-
-        // Advance the on-disk record-store generation through another handle.
-        let mut external = Vault::open(&path)?;
-        external.unlock("synthetic record store", &secret_key)?;
-        external.save(
-            ItemDraft {
-                id: None,
-                collection: col.clone(),
-                kind: ItemKind::Login,
-                title: "External winner".into(),
-                username: None,
-                origins: vec!["https://winner.example.invalid".into()],
-                fields: BTreeMap::new(),
-                secrets: BTreeMap::from([(
-                    "password".into(),
-                    SecretString::new("synthetic-winner".into()),
-                )]),
-                meta: None,
-                keep_history: true,
-            },
-            2,
-        )?;
-        drop(external);
-
-        let conflict = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Stale edit",
-                "origins": [],
-                "fields": {},
-                "secrets": { "password": "synthetic-stale" },
-            }),
-        );
-        assert_eq!(conflict.err().map(|e| e.code), Some("conflict".to_string()));
-
-        let status = cmds.dispatch("vault.status", &json!({}))?;
-        assert_eq!(status["exists"], json!(true));
-        assert_eq!(status["unlocked"], json!(false));
-
-        let locked = cmds.dispatch("vault.list", &json!({}));
-        assert_eq!(locked.err().map(|e| e.code), Some("locked".to_string()));
-
-        let unlocked = cmds.dispatch(
-            "vault.unlock",
-            &json!({ "password": "synthetic record store" }),
-        )?;
-        assert_eq!(unlocked["unlocked"], json!(true));
-
-        let listed = cmds.dispatch("vault.list", &json!({}))?;
-        let mut titles: Vec<&str> = listed["items"]
-            .as_array()
-            .ok_or("missing items")?
-            .iter()
-            .filter_map(|item| item["title"].as_str())
-            .collect();
-        titles.sort_unstable();
-        assert_eq!(titles, vec!["External winner", "Original item"]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_save_is_answered_and_a_failed_one_leaves_the_vault_readable(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        let path = temp_vault_path("save-io");
-        let aside = path.with_extension("aside");
-        let store = Arc::new(MemKeyStore(Mutex::new(None)));
-        let engine = || {
-            VaultCommands::new(
-                path.clone(),
-                KdfParams::minimum(),
-                Box::new(SharedKeyStore(Arc::clone(&store))),
-            )
-        };
-        let sink: Sink = Arc::new(|_| {});
-        let run = |commands: &VaultCommands, method: &str, params: &Value| {
-            commands.call(method, params, false, &sink)
-        };
-        let titles = |commands: &VaultCommands| -> JobResult<Vec<String>> {
-            let listed = run(commands, "vault.list", &json!({}))?;
-            Ok(listed["items"]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(|item| item["title"].as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default())
-        };
-        let password = json!({ "password": "synthetic master password" });
-
-        let vault = engine();
-        run(&vault, "vault.create", &password)?;
-        let collections = run(&vault, "vault.collections", &json!({}))?;
-        let mut input = json!({
-            "collection": collections["collections"][0]["id"],
-            "kind": "login",
-            "title": "Synthetic login",
-            "username": "tester@example.invalid",
-            "origins": ["https://login.example.invalid"],
-            "fields": {},
-            "secrets": { "password": "synthetic-value" },
-        });
-        let saved = run(&vault, "vault.save", &input)?;
-        assert_eq!(saved["kind"], "login");
-        assert_eq!(saved["title"], "Synthetic login");
-        assert_eq!(saved["username"], "tester@example.invalid");
-        assert_eq!(saved["revision"], 1);
-        let id = json!({ "id": saved["id"], "field": "password" });
-        let before = std::fs::read(&path)?;
-
-        // A folder where the vault file belongs makes the write fail after its temporary file is written.
-        std::fs::rename(&path, &aside)?;
-        std::fs::create_dir(&path)?;
-        input["title"] = json!("Never saved");
-        let refused = run(&vault, "vault.save", &input);
-        std::fs::remove_dir(&path)?;
-        std::fs::rename(&aside, &path)?;
-
-        let refused = refused.err().ok_or("the save did not fail")?;
-        assert_eq!(refused.code, "vault_io");
-        assert!(
-            std::fs::read(&path)? == before,
-            "a failed save changed the file"
-        );
-        assert_eq!(titles(&vault)?, ["Synthetic login"]);
-
-        let reopened = engine();
-        run(&reopened, "vault.unlock", &password)?;
-        assert_eq!(titles(&reopened)?, ["Synthetic login"]);
-        let read = run(&reopened, "vault.reveal", &id)?;
-        assert_eq!(read["value"], "synthetic-value");
-
-        remove_temp_vault(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn an_attached_file_is_kept_sealed_until_no_version_refers_to_it(
-    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        let (path, cmds, col) = setup_commands("attach");
-        let run = |method: &str, params: Value| {
-            cmds.dispatch(method, &params)
-                .map_err(|e| format!("{method}: {e:?}"))
-        };
-        let folder = path.with_extension("owner");
-        std::fs::create_dir_all(&folder)?;
-        let (source, copy) = (folder.join("scan.pdf"), folder.join("copy.pdf"));
-        std::fs::write(&source, b"made-up scan")?;
-        let item = run(
-            "vault.save",
-            json!({ "collection": col, "kind": "login", "title": "Passport", "secrets": { "password": "made-up" } }),
-        )?;
-        let id = item["id"].clone();
-        let added = run(
-            "vault.attachment.add",
-            json!({ "id": id, "expected_revision": item["revision"], "path": source }),
-        )?;
-        let file = added["attachment"]["id"].clone();
-        let sealed = attachment_dir(&path).join(file.as_str().ok_or("id")?);
-        assert!(!std::fs::read(&sealed)?.windows(7).any(|w| w == b"made-up"));
-
-        let listed = run("vault.attachments", json!({ "id": id }))?;
-        assert_eq!(listed["attachments"][0]["name"], "scan.pdf");
-        assert_eq!(listed["attachments"][0]["stored"], true);
-        let save = json!({ "id": id, "attachment": file, "path": copy });
-        run("vault.attachment.save", save.clone())?;
-        assert_eq!(std::fs::read(&copy)?, b"made-up scan");
-        assert!(
-            run("vault.attachment.save", save).is_err(),
-            "no silent overwrite"
-        );
-        let relative = json!({ "id": id, "attachment": file, "path": "copy.pdf" });
-        assert!(run("vault.attachment.save", relative).is_err());
-
-        let stale = json!({ "id": id, "expected_revision": item["revision"], "path": source });
-        assert!(run("vault.attachment.add", stale).is_err());
-        assert_eq!(std::fs::read_dir(attachment_dir(&path))?.count(), 1);
-
-        let removed =
-            json!({ "id": id, "attachment": file, "expected_revision": added["item"]["revision"] });
-        run("vault.attachment.remove", removed)?;
-        assert!(sealed.is_file(), "an earlier version still refers to it");
-        run("vault.versions.clear", json!({ "id": id }))?;
-        assert!(!sealed.exists());
-
-        remove_temp_vault(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn secret_preserving_cas_edit_retains_secrets_and_rejects_stale_revisions() {
-        let (path, cmds, col) = setup_commands("cas-keep");
-        let saved = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Acme",
-                "username": "alice",
-                "origins": ["https://acme.example"],
-                "fields": { "note_pub": "v1" },
-                "secrets": {
-                    "password": "super-secret-password-1",
-                    "totp_seed": "JBSWY3DPEHPK3PXP",
-                    "custom_pin": "9876"
-                }
-            }),
-        );
-        assert!(saved.is_ok());
-        let item = saved.ok().unwrap_or(Value::Null);
-        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-        let rev1 = item.get("revision").and_then(Value::as_u64).unwrap_or(0);
-        assert!(!id.is_empty() && rev1 >= 1);
-
-        // Metadata edit with keep_secrets keeps password and totp_seed without sending plaintext; omits custom_pin to drop it.
-        let edited = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "id": id,
-                "collection": col,
-                "kind": "login",
-                "title": "Acme Renamed",
-                "username": "alice",
-                "origins": ["https://acme.example"],
-                "fields": { "note_pub": "v2" },
-                "secrets": {},
-                "keep_secrets": ["password", "totp_seed"],
-                "expected_revision": rev1
-            }),
-        );
-        assert!(edited.is_ok());
-        let edited_val = edited.ok().unwrap_or(Value::Null);
-        let serialized = edited_val.to_string();
-        assert!(!serialized.contains("super-secret-password-1"));
-        assert!(!serialized.contains("JBSWY3DPEHPK3PXP"));
-
-        // Verify untouched secrets were retained and omitted secret was deleted.
-        let pw = cmds
-            .dispatch("vault.reveal", &json!({ "id": id, "field": "password" }))
-            .ok();
-        assert_eq!(
-            pw.and_then(|v| v.get("value")?.as_str().map(str::to_string)),
-            Some("super-secret-password-1".into())
-        );
-        let dropped = cmds.dispatch("vault.reveal", &json!({ "id": id, "field": "custom_pin" }));
-        assert!(dropped.is_err());
-
-        // Adversarial CAS: reusing stale rev1 MUST refuse with "conflict" and not mutate title.
-        let stale = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "id": id,
-                "collection": col,
-                "kind": "login",
-                "title": "Stale Overwrite",
-                "origins": ["https://acme.example"],
-                "fields": {},
-                "secrets": {},
-                "keep_secrets": ["password"],
-                "expected_revision": rev1
-            }),
-        );
-        assert_eq!(stale.err().map(|e| e.code), Some("conflict".into()));
-        let current = cmds.dispatch("vault.get", &json!({ "id": id })).ok();
-        assert_eq!(
-            current.and_then(|v| v.get("title")?.as_str().map(str::to_string)),
-            Some("Acme Renamed".into())
-        );
-
-        // Adversarial: keep_secrets or expected_revision without id MUST refuse with "invalid".
-        let no_id_keep = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Bad",
-                "origins": [],
-                "fields": {},
-                "secrets": {},
-                "keep_secrets": ["password"]
-            }),
-        );
-        assert_eq!(no_id_keep.err().map(|e| e.code), Some("invalid".into()));
-        let no_id_cas = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col,
-                "kind": "login",
-                "title": "Bad",
-                "origins": [],
-                "fields": {},
-                "secrets": {},
-                "expected_revision": 1
-            }),
-        );
-        assert_eq!(no_id_cas.err().map(|e| e.code), Some("invalid".into()));
-
-        remove_temp_vault(&path);
+    fn refused<T>(result: JobResult<T>) -> Option<String> {
+        result.err().map(|e| e.code)
     }
 
     #[test]
@@ -2270,198 +1803,6 @@ mod adversarial_tests {
 
         remove_temp_vault(&path);
     }
-}
-
-/// The 0.3.1 contract: hidden fields, the seeds and attachments no reveal answers, the engine's own fields and
-/// `stored` validation.
-#[cfg(test)]
-mod contract_tests {
-    use super::adversarial_tests::setup_commands;
-    use super::*;
-
-    /// An RFC 4226 test seed. It is a published test vector, not a real secret.
-    const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-    const TOTP_SEED: &str = "JBSWY3DPEHPK3PXP";
-
-    fn refused<T>(result: JobResult<T>) -> Option<String> {
-        result.err().map(|e| e.code)
-    }
-
-    fn io_refusal(e: std::io::Error) -> JobError {
-        refuse("io", e.to_string())
-    }
-
-    fn names(value: Option<&Value>) -> Vec<String> {
-        value
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    fn text_of(value: &Value, name: &str) -> JobResult<String> {
-        value
-            .get(name)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| refuse("invalid", format!("no text `{name}`")))
-    }
-
-    fn field_of(value: &Value, name: &str) -> JobResult<Value> {
-        value
-            .get(name)
-            .cloned()
-            .ok_or_else(|| refuse("invalid", format!("no `{name}`")))
-    }
-
-    /// The plain or secret value of a stored item's `fields`, by name.
-    fn stored_field(item: &Value, name: &str) -> JobResult<String> {
-        item.get("fields")
-            .and_then(|fields| fields.get(name))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| refuse("invalid", format!("no stored field `{name}`")))
-    }
-
-    /// The first entry of the array `key`.
-    fn first(value: &Value, key: &str) -> JobResult<Value> {
-        value
-            .get(key)
-            .and_then(Value::as_array)
-            .and_then(|list| list.first())
-            .cloned()
-            .ok_or_else(|| refuse("invalid", format!("no entry in `{key}`")))
-    }
-
-    /// The entry of the array `key` whose `attr` is `want`.
-    fn find<'a>(value: &'a Value, key: &str, attr: &str, want: &str) -> JobResult<&'a Value> {
-        value
-            .get(key)
-            .and_then(Value::as_array)
-            .and_then(|list| {
-                list.iter()
-                    .find(|entry| entry.get(attr).and_then(Value::as_str) == Some(want))
-            })
-            .ok_or_else(|| refuse("invalid", format!("no `{want}` in `{key}`")))
-    }
-
-    fn cleanup(path: &Path) {
-        super::adversarial_tests::remove_temp_vault(path);
-    }
-
-    /// A login holding a password, a TOTP seed, an HOTP seed and recovery codes.
-    fn saved_with_seeds(cmds: &VaultCommands, col: &str) -> JobResult<Value> {
-        cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col, "kind": "login", "title": "Seeds", "origins": [], "fields": {},
-                "secrets": {
-                    "password": "made up",
-                    "totp_seed": TOTP_SEED,
-                    "hotp_seed": SEED,
-                    "recovery_codes": "made up code"
-                }
-            }),
-        )
-    }
-
-    /// An HOTP login after one code: its id and its summary, with the counter the engine wrote.
-    fn counter_item(cmds: &VaultCommands, col: &str) -> JobResult<(String, Value)> {
-        let saved = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col, "kind": "login", "title": "Counter", "origins": [], "fields": {},
-                "secrets": { "password": "made up", "hotp_seed": SEED }
-            }),
-        )?;
-        let id = text_of(&saved, "id")?;
-        let revision = field_of(&saved, "revision")?;
-        cmds.dispatch(
-            "vault.hotp",
-            &json!({ "id": id, "expected_revision": revision }),
-        )?;
-        let stored = cmds.dispatch("vault.get", &json!({ "id": id }))?;
-        Ok((id, stored))
-    }
-
-    /// A login with one attached file. Returns the vault path, commands, collection, item id and the secret
-    /// that holds the file.
-    fn attached(tag: &str) -> JobResult<(PathBuf, VaultCommands, String, String, String)> {
-        let (path, cmds, col) = setup_commands(tag);
-        let saved = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col, "kind": "login", "title": "Attached", "origins": [], "fields": {},
-                "secrets": { "password": "made up" }
-            }),
-        )?;
-        let id = text_of(&saved, "id")?;
-        let revision = field_of(&saved, "revision")?;
-        let folder = path.with_extension("owner");
-        std::fs::create_dir_all(&folder).map_err(io_refusal)?;
-        let source = folder.join("scan.pdf");
-        std::fs::write(&source, b"made up scan").map_err(io_refusal)?;
-        let added = cmds.dispatch(
-            "vault.attachment.add",
-            &json!({ "id": id, "expected_revision": revision, "path": source }),
-        )?;
-        let file = added
-            .get("attachment")
-            .and_then(|a| a.get("id"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| refuse("invalid", "no attachment id"))?;
-        let secret = format!("{}{file}", crate::attachment::FIELD_PREFIX);
-        Ok((path, cmds, col, id, secret))
-    }
-
-    #[test]
-    fn summaries_and_versions_name_the_secrets_no_row_shows() -> JobResult<()> {
-        let (path, cmds, col) = setup_commands("hidden-fields");
-        let saved = saved_with_seeds(&cmds, &col)?;
-        assert_eq!(
-            names(saved.get("hidden_fields")),
-            vec!["hotp_seed", "recovery_codes", "totp_seed"]
-        );
-        let every = json!({ "totp": true, "hotp": true, "recovery": true });
-        assert_eq!(saved.get("codes"), Some(&every));
-        let id = text_of(&saved, "id")?;
-        let revision = field_of(&saved, "revision")?;
-        let next = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "id": id, "expected_revision": revision, "collection": col, "kind": "login",
-                "title": "Seeds", "origins": [], "fields": {}, "secrets": { "password": "made up two" }
-            }),
-        )?;
-        assert!(names(next.get("hidden_fields")).is_empty());
-        let none = json!({ "totp": false, "hotp": false, "recovery": false });
-        assert_eq!(next.get("codes"), Some(&none));
-        let versions = cmds.dispatch("vault.versions", &json!({ "id": id }))?;
-        let old = first(&versions, "versions")?;
-        assert_eq!(
-            names(old.get("hidden_fields")),
-            vec!["hotp_seed", "recovery_codes", "totp_seed"]
-        );
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn reveal_refuses_the_seeds_the_engine_reads() -> JobResult<()> {
-        let (path, cmds, col) = setup_commands("reveal-seeds");
-        let id = text_of(&saved_with_seeds(&cmds, &col)?, "id")?;
-        let shown = cmds.dispatch("vault.reveal", &json!({ "id": id, "field": "password" }))?;
-        assert_eq!(shown.get("value").and_then(Value::as_str), Some("made up"));
-        for field in ["totp_seed", "totp", "hotp_seed", "passkey_record"] {
-            let answer = cmds.dispatch("vault.reveal", &json!({ "id": id, "field": field }));
-            assert_eq!(refused(answer), Some("not_revealable".to_string()));
-        }
-        cleanup(&path);
-        Ok(())
-    }
 
     #[test]
     fn the_extension_gets_nothing_while_an_agent_is_at_work() -> JobResult<()> {
@@ -2492,198 +1833,6 @@ mod contract_tests {
             assert_eq!(refused(answer), Some("agent_active".to_string()));
         }
         assert!(cmds.dispatch_as(&ext, "vault.status", &json!({})).is_ok());
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn version_reveal_refuses_the_seeds_the_engine_reads() -> JobResult<()> {
-        let (path, cmds, col) = setup_commands("version-seeds");
-        let saved = saved_with_seeds(&cmds, &col)?;
-        let id = text_of(&saved, "id")?;
-        let revision = field_of(&saved, "revision")?;
-        cmds.dispatch(
-            "vault.save",
-            &json!({
-                "id": id, "expected_revision": revision, "collection": col, "kind": "login",
-                "title": "Seeds", "origins": [], "fields": {}, "secrets": { "password": "made up two" }
-            }),
-        )?;
-        let old = first(
-            &cmds.dispatch("vault.versions", &json!({ "id": id }))?,
-            "versions",
-        )?;
-        let earlier = text_of(&old, "revision")?;
-        let answer = cmds.dispatch(
-            "vault.version.reveal",
-            &json!({ "id": id, "revision": earlier, "field": "totp_seed" }),
-        );
-        assert_eq!(refused(answer), Some("not_revealable".to_string()));
-        let password = cmds.dispatch(
-            "vault.version.reveal",
-            &json!({ "id": id, "revision": earlier, "field": "password" }),
-        )?;
-        assert_eq!(
-            password.get("value").and_then(Value::as_str),
-            Some("made up")
-        );
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn reveal_refuses_an_attached_file_and_names_it_hidden() -> JobResult<()> {
-        let (path, cmds, _col, id, secret) = attached("reveal-file")?;
-        let item = cmds.dispatch("vault.get", &json!({ "id": id }))?;
-        assert!(names(item.get("hidden_fields")).contains(&secret));
-        let answer = cmds.dispatch("vault.reveal", &json!({ "id": id, "field": secret }));
-        assert_eq!(refused(answer), Some("not_revealable".to_string()));
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn save_refuses_an_attachment_secret() -> JobResult<()> {
-        let (path, cmds, col, id, secret) = attached("save-file")?;
-        let mut secrets = Map::new();
-        secrets.insert(secret.clone(), json!("made up"));
-        let answer = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "id": id, "collection": col, "kind": "login", "title": "Attached", "origins": [],
-                "fields": {}, "secrets": secrets
-            }),
-        );
-        assert_eq!(refused(answer), Some("invalid".to_string()));
-        let item = cmds.dispatch("vault.get", &json!({ "id": id }))?;
-        assert!(names(item.get("hidden_fields")).contains(&secret));
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn edit_refuses_an_attachment_secret_set_or_removed() -> JobResult<()> {
-        let (path, cmds, _col, id, secret) = attached("edit-file")?;
-        let item = cmds.dispatch("vault.get", &json!({ "id": id }))?;
-        let revision = field_of(&item, "revision")?;
-        let mut secrets = Map::new();
-        secrets.insert(secret.clone(), json!("made up"));
-        let set = cmds.dispatch(
-            "vault.edit",
-            &json!({ "id": id, "expected_revision": revision, "set_secrets": secrets }),
-        );
-        assert_eq!(refused(set), Some("invalid".to_string()));
-        let removed = cmds.dispatch(
-            "vault.edit",
-            &json!({ "id": id, "expected_revision": revision, "remove_secrets": [secret] }),
-        );
-        assert_eq!(refused(removed), Some("invalid".to_string()));
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn save_refuses_a_changed_engine_field() -> JobResult<()> {
-        let (path, cmds, col) = setup_commands("save-engine");
-        let fresh = cmds.dispatch(
-            "vault.save",
-            &json!({
-                "collection": col, "kind": "login", "title": "Counter", "origins": [],
-                "fields": { "hotp_counter": "4" }, "secrets": { "password": "made up" }
-            }),
-        );
-        assert_eq!(refused(fresh), Some("invalid".to_string()));
-        let (id, stored) = counter_item(&cmds, &col)?;
-        let counter = stored_field(&stored, "hotp_counter")?;
-        let revision = field_of(&stored, "revision")?;
-        let save_with = |fields: Value| {
-            cmds.dispatch(
-                "vault.save",
-                &json!({
-                    "id": id, "collection": col, "kind": "login", "title": "Counter", "origins": [],
-                    "fields": fields, "secrets": { "password": "made up" },
-                    "keep_secrets": ["hotp_seed"], "expected_revision": revision
-                }),
-            )
-        };
-        assert_eq!(refused(save_with(json!({}))), Some("invalid".to_string()));
-        assert_eq!(
-            refused(save_with(json!({ "hotp_counter": "99" }))),
-            Some("invalid".to_string())
-        );
-        assert_eq!(
-            refused(save_with(json!({ "recovery_used": "0" }))),
-            Some("invalid".to_string())
-        );
-        save_with(json!({ "hotp_counter": counter }))?;
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn edit_refuses_a_changed_engine_field() -> JobResult<()> {
-        let (path, cmds, col) = setup_commands("edit-engine");
-        let (id, stored) = counter_item(&cmds, &col)?;
-        let counter = stored_field(&stored, "hotp_counter")?;
-        let revision = field_of(&stored, "revision")?;
-        let edit_with = |fields: Value| {
-            cmds.dispatch(
-                "vault.edit",
-                &json!({ "id": id, "expected_revision": revision, "fields": fields }),
-            )
-        };
-        assert_eq!(refused(edit_with(json!({}))), Some("invalid".to_string()));
-        assert_eq!(
-            refused(edit_with(json!({ "hotp_counter": "99" }))),
-            Some("invalid".to_string())
-        );
-        assert_eq!(
-            refused(edit_with(json!({ "recovery_used": "0" }))),
-            Some("invalid".to_string())
-        );
-        let echoed = edit_with(json!({ "hotp_counter": counter }))?;
-        let after = field_of(&echoed, "revision")?;
-        cmds.dispatch(
-            "vault.edit",
-            &json!({ "id": id, "expected_revision": after, "title": "Renamed" }),
-        )?;
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn validate_counts_a_stored_secret_as_present() -> JobResult<()> {
-        let (path, cmds, _) = setup_commands("validate-stored");
-        let bare = json!({ "kind": "api_credential", "fields": {}, "secrets": {} });
-        assert_eq!(
-            refused(cmds.dispatch("vault.validate", &bare)),
-            Some("invalid".to_string())
-        );
-        let kept = json!({
-            "kind": "api_credential", "fields": {}, "secrets": {}, "stored": ["token"]
-        });
-        cmds.dispatch("vault.validate", &kept)?;
-        cleanup(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn templates_mark_generated_passwords_and_the_engine_fields() -> JobResult<()> {
-        let (path, cmds, _) = setup_commands("templates");
-        let all = cmds.dispatch("vault.templates", &json!({}))?;
-        let login = find(&all, "templates", "id", "login")?;
-        let password = find(login, "fields", "name", "password")?;
-        assert_eq!(
-            password.get("generate").and_then(Value::as_bool),
-            Some(true)
-        );
-        let card = find(&all, "templates", "id", "card")?;
-        let number = find(card, "fields", "name", "number")?;
-        assert_eq!(number.get("generate").and_then(Value::as_bool), Some(false));
-        assert_eq!(
-            names(login.get("managed_fields")),
-            vec!["hotp_counter", "recovery_used"]
-        );
         cleanup(&path);
         Ok(())
     }

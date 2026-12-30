@@ -228,4 +228,18 @@ public struct FallbackBackend: CredentialBackend {
         try await attempt({ try await primary.passwordCandidates(forServiceURLs: serviceURLs) },
                           { try await fallback.passwordCandidates(forServiceURLs: serviceURLs) })
     }
+
+    public func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry] {
+        try await attempt({ try await primary.loginEntries(forServiceURLs: serviceURLs, codesOnly: codesOnly) },
+                          { try await fallback.loginEntries(forServiceURLs: serviceURLs, codesOnly: codesOnly) })
+    }
+
+    public func oneTimeCode(recordID: String, serviceURL: String) async throws -> String {
+        try await attempt({ try await primary.oneTimeCode(recordID: recordID, serviceURL: serviceURL) },
+                          { try await fallback.oneTimeCode(recordID: recordID, serviceURL: serviceURL) })
+    }
+
+    public func savePassword(_ request: PasswordSaveRequest) async throws -> String {
+        try await attempt({ try await primary.savePassword(request) }, { try await fallback.savePassword(request) })
+    }
 }

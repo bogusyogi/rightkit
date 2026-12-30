@@ -22,11 +22,11 @@ fn sqlite_slice3_erase_preserves_owner_lock_and_prune_housekeeping_parity(
     let blobs = FsBlobStore::open(&blobs_dir)?;
 
     let mut apps = BTreeSet::new();
-    apps.insert("ward".to_owned());
+    apps.insert("rightpass".to_owned());
     let mut cfg = ServiceConfig::new(SECRET, apps);
     cfg.single_owner = true;
     cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
-    cfg.recovery_app = Some("ward".to_owned());
+    cfg.recovery_app = Some("rightpass".to_owned());
     let svc = SyncService::with_verifier_and_blobs(store, cfg, DalekVerifier, blobs);
 
     let d1 = DeviceKeys::generate()?;
@@ -40,7 +40,7 @@ fn sqlite_slice3_erase_preserves_owner_lock_and_prune_housekeeping_parity(
         authorization: Some(format!("Claim {CLAIM_SECRET}")),
         client_ip: Some("203.0.113.40".to_owned()),
         body: serde_json::to_vec(&serde_json::json!({
-            "app": "ward",
+            "app": "rightpass",
             "entry": root,
         }))?,
         now_ms: NOW_MS,
@@ -238,7 +238,7 @@ fn sqlite_slice3_erase_preserves_owner_lock_and_prune_housekeeping_parity(
         authorization: Some(format!("Claim {CLAIM_SECRET}")),
         client_ip: Some("203.0.113.44".to_owned()),
         body: serde_json::to_vec(&serde_json::json!({
-            "app": "ward",
+            "app": "rightpass",
             "entry": root2,
         }))?,
         now_ms: NOW_MS + 2_500,
@@ -342,6 +342,7 @@ fn sqlite_slice3_atomic_guards_half_done_erase_and_concurrent_fs_blob_conflicts(
     let rec_key = DeviceKeys::generate()?;
     let root = RosterEntry::bootstrap("alice", &d1);
     let mut enr_d2 = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 2,
         prev_hash: root.hash(),
@@ -839,22 +840,22 @@ fn sqlite_opens_and_reads_existing_ts_migrations_0001_to_0005_database(
         }
         raw_conn.execute(
             "INSERT INTO v2_deployment_owner (singleton, app, account_id, root_device, claimed_at)
-             VALUES (1, 'ward', 'alice', ?1, ?2)",
+             VALUES (1, 'rightpass', 'alice', ?1, ?2)",
             params![d1.id().as_str(), NOW_MS - 500],
         )?;
         raw_conn.execute(
             "INSERT INTO v2_roster (app, account_id, seq, hash, prev_hash, action, device, signer, log_seq, entry, created_at)
-             VALUES ('ward', 'alice', 1, ?1, ?2, 'Enroll', ?3, ?3, 0, ?4, ?5)",
+             VALUES ('rightpass', 'alice', 1, ?1, ?2, 'Enroll', ?3, ?3, 0, ?4, ?5)",
             params![root_hash_hex, zero_hex, d1.id().as_str(), root_json, NOW_MS - 500],
         )?;
         raw_conn.execute(
             "INSERT INTO v2_devices (app, account_id, device, sign_key, enrolled_seq, ck_counter, ck_seq, ck_body, ck_at)
-             VALUES ('ward', 'alice', ?1, ?2, 1, 1, 1, ?3, ?4)",
+             VALUES ('rightpass', 'alice', ?1, ?2, 1, 1, 1, ?3, ?4)",
             params![d1.id().as_str(), sign_key_hex, cp1_json, NOW_MS - 200],
         )?;
         raw_conn.execute(
             "INSERT INTO v2_log (app, account_id, seq, op_id, link, prev_link, device, size_bytes, bytes_cum, op, ciphertext, created_at)
-             VALUES ('ward', 'alice', 1, ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
+             VALUES ('rightpass', 'alice', 1, ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
             params![
                 op1.op_id,
                 link1_hex,
@@ -868,7 +869,7 @@ fn sqlite_opens_and_reads_existing_ts_migrations_0001_to_0005_database(
         )?;
         raw_conn.execute(
             "INSERT INTO v2_pair_slots (slot, app, account_id, secret_hash, created_at, expires_at, next_n, has_request)
-             VALUES (?1, 'ward', 'alice', ?2, ?3, ?4, 2, 1)",
+             VALUES (?1, 'rightpass', 'alice', ?2, ?3, ?4, 2, 1)",
             params![slot, secret_hash_hex, NOW_MS - 100, NOW_MS + 300_000],
         )?;
         raw_conn.execute(
@@ -878,23 +879,23 @@ fn sqlite_opens_and_reads_existing_ts_migrations_0001_to_0005_database(
         )?;
         raw_conn.execute(
             "INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, statements, webauthn, updated_at)
-             VALUES ('ward', 'alice', ?1, 2, 'active', '{\"kdf\":\"argon2id\"}', '[]', '[]', ?2)",
+             VALUES ('rightpass', 'alice', ?1, 2, 'active', '{\"kdf\":\"argon2id\"}', '[]', '[]', ?2)",
             params![encode_hash_hex(&rec_key.sign_public()), NOW_MS - 100],
         )?;
         raw_conn.execute(
             "INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at)
-             VALUES (?1, 'session', 'ward', 'alice', '', 2, ?2, ?3)",
+             VALUES (?1, 'session', 'rightpass', 'alice', '', 2, ?2, ?3)",
             params![rec_token_hash_hex, NOW_MS - 50, NOW_MS + 600_000],
         )?;
         raw_conn.execute(
             "INSERT INTO erased_accounts (app, account_id, erased_at)
-             VALUES ('ward', 'former-user', ?1)",
+             VALUES ('rightpass', 'former-user', ?1)",
             params![NOW_MS - 1_000],
         )?;
         let rate_window = (NOW_MS / 60_000) * 60_000;
         raw_conn.execute(
             "INSERT INTO rate_limits (app, account_id, window_start, count)
-             VALUES ('ward', 'alice', ?1, 5)",
+             VALUES ('rightpass', 'alice', ?1, 5)",
             params![rate_window],
         )?;
         raw_conn.execute(
@@ -906,25 +907,25 @@ fn sqlite_opens_and_reads_existing_ts_migrations_0001_to_0005_database(
 
     // 2. Open the TS-migrated DB with Rust `SqliteSyncStore::open` (zero errors, zero data loss).
     let store = SqliteSyncStore::open(&db_path)?;
-    let alice_scope = Scope::for_authenticated_principal("ward", "alice")?;
-    let former_scope = Scope::for_authenticated_principal("ward", "former-user")?;
+    let alice_scope = Scope::for_authenticated_principal("rightpass", "alice")?;
+    let former_scope = Scope::for_authenticated_principal("rightpass", "former-user")?;
 
     let mut apps = BTreeSet::new();
-    apps.insert("ward".to_owned());
+    apps.insert("rightpass".to_owned());
     let mut cfg = ServiceConfig::new(SECRET, apps);
     cfg.single_owner = true;
-    cfg.recovery_app = Some("ward".to_owned());
+    cfg.recovery_app = Some("rightpass".to_owned());
     cfg.enrolment_claim_secret = Some(CLAIM_SECRET.to_owned());
     let svc = SyncService::new(store, cfg);
     let auth = format!(
         "Bearer {}",
-        mint_device_token(SECRET, "ward", "alice", d1.id(), NOW_S)?
+        mint_device_token(SECRET, "rightpass", "alice", d1.id(), NOW_S)?
     );
 
     // Verify v2_deployment_owner is honored and claim is locked.
     assert_eq!(
         block_on(svc.store().load_deployment_owner())?,
-        Some(("ward".to_owned(), "alice".to_owned()))
+        Some(("rightpass".to_owned(), "alice".to_owned()))
     );
     let d_other = DeviceKeys::generate()?;
     let claim_resp = block_on(svc.handle_request(HttpRequest {
@@ -933,7 +934,7 @@ fn sqlite_opens_and_reads_existing_ts_migrations_0001_to_0005_database(
         authorization: Some(format!("Claim {CLAIM_SECRET}")),
         client_ip: Some("198.51.100.10".to_owned()),
         body: serde_json::to_vec(&serde_json::json!({
-            "app": "ward",
+            "app": "rightpass",
             "entry": RosterEntry::bootstrap("mallory", &d_other),
         }))?,
         now_ms: NOW_MS,

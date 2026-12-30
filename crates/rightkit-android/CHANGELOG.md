@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+Built for both ABIs and unit-tested on Linux (Rust and JVM); not run on a device or emulator.
+
+- **Breaking.** The vault ABI is 3. `nativeEnrol` is gone; new `nativeLauncher`, `nativeLauncherSubmit`, `nativeLauncherOpen` and `nativeLauncherEnrol`. `UnlockController`, `UnlockHost` and the `items` package are gone: the launcher screen's state and search are now Rust (`launcher`), and Kotlin has `LauncherDriver`, `LauncherView` and `LauncherHost`. `VaultLauncherActivity` exposes `driver`, not `controller`.
+- New `phone` and `account` (with `vault-jni`): signs up or in through `rightkit-account-client`'s client, creates the vault under the account id (file format 3) with an `RPR1-` recovery code, keeps the code sealed under the root key until the person confirms it, and opens it with the master password.
+- `DeviceUnlockConfig.allowDeviceCredential`: the screen lock PIN, pattern or password unlocks too. On Android 9 and 10 the key is then time-bound (10 s). An app that turns it on changes its key alias.
+- `VaultLauncherActivity.openProviderSettings` and `openAutofillSettings`.
+- Fixed: a minified release build failed on JNA's `java.awt` references.
+
 ## 0.3.11
 
 - Fixed, **not compiled or tested**: `mesh.ChatThread` keeps text typed while a message is being sent.

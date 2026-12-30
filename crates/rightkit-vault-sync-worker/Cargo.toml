@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-sync-worker"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
@@ -21,10 +21,10 @@ default = []
 crypto-selftest = []
 
 [dependencies]
-rightkit-vault-sync-server = { version = "0.2.0", path = "../rightkit-vault-sync-server", default-features = false }
+rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync-server", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rightkit-vault-sync = { version = "0.2.0", path = "../rightkit-vault-sync", default-features = false }
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 worker = { version = "0.10.0", features = ["d1"] }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 async-trait = "0.1"

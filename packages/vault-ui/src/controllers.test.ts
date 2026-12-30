@@ -152,19 +152,13 @@ test("a new recovery code is held until written down, and the status is read aga
   assert.deepEqual([c.get().notice, c.get().issued, c.get().busy, reads], ["offline", undefined, false, 2]);
 });
 
-test("the kit is read without its Secret Key, which is fetched only to be shown", async () => {
-  const asked: boolean[] = [];
-  const recovery = { kit: async (reveal: boolean) => { asked.push(reveal); return reveal ? { secret_key: "test-key" } : { account: "a" }; } };
+test("the kit is read once per view and holds no secret", async () => {
+  let asked = 0;
+  const recovery = { kit: async () => { asked += 1; return { account: "a", generation: 1, root_device: true }; } };
   const c = createEmergencyKit(options<EmergencyKitOptions>({ recovery, guard }));
   c.start();
   await settle();
-  assert.deepEqual(asked, [false]);
-  const shown: string[] = [];
-  let hidden = 0;
-  const show = async (load: () => Promise<string>) => { shown.push(await load()); };
-  await c.toggle(false, show, () => { hidden += 1; });
-  await c.toggle(true, show, () => { hidden += 1; });
-  assert.deepEqual([asked, shown, hidden], [[false, true], ["test-key"], 1]);
+  assert.deepEqual([asked, c.get().kit?.account], [1, "a"]);
 });
 
 test("a backup export says why it was refused", async () => {
@@ -181,12 +175,12 @@ test("a restore drops the typed secrets however it ends and reports moved sync s
   let answer = async (): Promise<unknown> => refuse("unlock_failed")();
   const recovery = { restoreBackup: () => answer() };
   const c = createRestore(options<RestoreOptions>({ recovery, pickPath: async () => "/in", words: recoveryWords, onRestored: () => { restored += 1; } }));
-  const type = () => { c.setPassword("test"); c.setSecretKey("key"); };
+  const type = () => { c.setPassword("test"); };
   await c.browse();
   type();
   assert.equal(c.ready(), true);
   await c.run();
-  assert.deepEqual([c.get().password, c.get().secretKey, c.get().notice, c.get().path, restored], ["", "", "unlock_failed", "/in", 0]);
+  assert.deepEqual([c.get().password, c.get().notice, c.get().path, restored], ["", "unlock_failed", "/in", 0]);
   answer = async () => ({ old_sync_state: "moved" });
   type();
   await c.run();
@@ -220,10 +214,9 @@ test("backup settings are checked before they are sent, and missing files are a 
   assert.deepEqual(c.get().notice, { tone: "warn", text: "ran 2 missing 1" });
   c.setDrillPath("/f");
   c.setDrillPassword("test");
-  c.setDrillSecretKey("key");
   assert.equal(c.drillReady(), true);
   await c.drill();
-  assert.deepEqual([c.get().drillPassword, c.get().drillSecretKey, c.get().drillNotice], ["", "", { tone: "bad", text: "unlock_failed" }]);
+  assert.deepEqual([c.get().drillPassword, c.get().drillNotice], ["", { tone: "bad", text: "unlock_failed" }]);
 });
 
 test("travel sends only chosen collections still here and says what stays away", async () => {
@@ -263,17 +256,21 @@ test("a password change sends nothing on a mismatch and always drops what was ty
   const sent: string[] = [];
   let changed = 0;
   const c = createPasswordChange(options<PasswordChangeOptions>({
-    vault: { changePassword: async (p: string) => { sent.push(p); } }, guard,
+    vault: { changePassword: async (current: string, next: string) => { sent.push([current, next].join(" > ")); } }, guard,
     words: { failed: "failed", mismatch: "mismatch", changed: "changed" }, onChanged: () => { changed += 1; },
   }));
+  c.setCurrent("old");
   c.setPassword("a");
   c.setConfirmation("b");
   await c.submit();
   assert.deepEqual([sent, c.get().password, c.get().confirmation, c.get().notice?.text], [[], "", "", "mismatch"]);
+  assert.equal(c.get().current, "");
   c.setPassword("a");
   c.setConfirmation("a");
+  assert.equal(c.ready(), false, "the current password is needed");
+  c.setCurrent("old");
   await c.submit();
-  assert.deepEqual([sent, c.get().password, c.get().notice?.text, changed, c.get().busy], [["a"], "", "changed", 1, false]);
+  assert.deepEqual([sent, c.get().password, c.get().notice?.text, changed, c.get().busy], [["old > a"], "", "changed", 1, false]);
 });
 
 test("account defaults are read once all three answer and saved with empty meaning none", async () => {
@@ -362,6 +359,24 @@ test("a decision carries the plan shown now, and nothing is approved without bot
     { request_id: "r", plan_hash: "h1", decision: "deny" },
   ]);
   assert.equal(decided, 2);
+
+  // Tier-2 token cap (15 min) and allowOutput default-off behavior.
+  assert.equal(c.get().allowOutput, false);
+  const tokenReq = options<ApprovalRequest>({ request_id: "r2", plan_hash: "h3", operation: "connector_call", checked: { tier: 2, use: "token" } });
+  c.chooseDuration(3600);
+  assert.equal(c.ready(tokenReq), false);
+  await c.approve(tokenReq);
+  assert.equal(sent.length, 2);
+  c.chooseDuration(900);
+  assert.equal(c.ready(tokenReq), true);
+  c.setAllowOutput(true);
+  await c.approve(tokenReq);
+  assert.deepEqual(sent[2], { request_id: "r2", plan_hash: "h3", decision: "approve", duration_seconds: 900, uses: 10 });
+  const runReq = options<ApprovalRequest>({ request_id: "r3", plan_hash: "h4", operation: "connector_call", checked: { tier: 1, use: "run" } });
+  await c.approve(runReq);
+  assert.deepEqual(sent[3], { request_id: "r3", plan_hash: "h4", decision: "approve", duration_seconds: 900, uses: 10, allow_output: true });
+  c.choose(false);
+  assert.equal(c.get().allowOutput, false);
 });
 
 test("the revocation list is shown after a revoke, hidden on toggle and copied only while shown", async () => {

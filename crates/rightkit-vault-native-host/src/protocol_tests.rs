@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::Host;
 use crate::identity::{Browser, Caller};
-use crate::upstream::{Upstream, UpstreamError};
+use crate::upstream::{Gate, Upstream, UpstreamError, AUTHORIZE};
 
 /// Records every call. Its answers carry fields the host must not pass on.
 #[derive(Default)]
@@ -34,15 +34,42 @@ impl Upstream for &Engine {
     }
 }
 
-fn ask(engine: &Engine, method: &str, params: Value) -> Value {
+/// Stands for the engine's pairing check, which has its own tests where it lives: `signature` "good" passes.
+struct Check;
+
+impl Gate for Check {
+    fn ask_gate(&self, method: &str, params: Value) -> Result<Value, UpstreamError> {
+        if method != AUTHORIZE {
+            return Ok(json!({ "state": "pending", "code": "000000", "key": "no" }));
+        }
+        if params["signature"] != "good" {
+            return Err(UpstreamError::Unpaired);
+        }
+        Ok(json!({ "token": "t", "expires_in": 15, "other": "no", "result": { "items": [] } }))
+    }
+}
+
+fn send(engine: &Engine, method: &str, params: Value, gate: bool) -> Value {
     let caller = Caller {
         browser: Browser::Chromium,
         extension_id: "synthetic".to_string(),
     };
     let request = json!({ "v": 1, "id": "1", "method": method, "params": params });
-    let reply =
-        Host::new("com.example.vault", engine, caller).handle(request.to_string().as_bytes());
+    let mut host = Host::new("com.example.vault", engine, caller);
+    if gate {
+        host = host.with_gate(Box::new(Check));
+    }
+    let reply = host.handle(request.to_string().as_bytes());
     serde_json::from_slice(&reply).unwrap_or_default()
+}
+
+fn signed(method: &str, params: Value, signature: &str) -> Value {
+    let body = json!({ "method": method, "params": params, "counter": 1 }).to_string();
+    json!({ "key": "k", "body": body, "signature": signature })
+}
+
+fn ask(engine: &Engine, method: &str, params: Value) -> Value {
+    send(engine, "signed", signed(method, params, "good"), true)
 }
 
 fn page(extra: Value) -> Value {
@@ -135,5 +162,50 @@ fn bad_pages_and_mixed_requests_never_reach_the_engine() {
     );
     let extra = json!({ "length": 20, "exclude": "abc" });
     assert_eq!(error(&ask(&engine, "generate", extra)), Some("bad_request"));
+    assert!(engine.0.borrow().is_empty());
+}
+
+#[test]
+fn nothing_unsigned_and_nothing_the_engine_will_not_vouch_for_reaches_the_vault() {
+    let engine = Engine::default();
+    let fill = page(json!({ "item_id": "a" }));
+    for method in [
+        "status", "matches", "fill", "generate", "capture", "lockdown", "gesture",
+    ] {
+        let reply = send(&engine, method, fill.clone(), true);
+        assert_eq!(error(&reply), Some("signature_required"), "{method}");
+    }
+    let forged = signed("fill", fill.clone(), "bad");
+    assert_eq!(
+        error(&send(&engine, "signed", forged, true)),
+        Some("unpaired")
+    );
+    // A host that cannot ask passes nothing on, however the request is signed.
+    let good = signed("fill", fill, "good");
+    assert_eq!(
+        error(&send(&engine, "signed", good, false)),
+        Some("engine_unavailable")
+    );
+    assert!(engine.0.borrow().is_empty());
+}
+
+#[test]
+fn a_click_token_and_a_pairing_answer_carry_nothing_else() {
+    let engine = Engine::default();
+    let token = ask(&engine, "gesture", page(json!({ "item_id": "a" })));
+    assert_eq!(result(&token), json!({ "token": "t", "expires_in": 15 }));
+    let pair = send(&engine, "pair", json!({ "key": "k" }), true);
+    assert_eq!(
+        result(&pair),
+        json!({ "state": "pending", "code": "000000" })
+    );
+    assert!(engine.0.borrow().is_empty());
+}
+
+#[test]
+fn a_popup_request_gets_the_engines_answer_and_the_host_calls_nothing_else() {
+    let engine = Engine::default();
+    let reply = ask(&engine, "popup.search", json!({ "text": "a" }));
+    assert_eq!(result(&reply), json!({ "items": [] }));
     assert!(engine.0.borrow().is_empty());
 }

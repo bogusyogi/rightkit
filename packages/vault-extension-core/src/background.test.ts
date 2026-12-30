@@ -47,9 +47,11 @@ function gestureOptions(): BackgroundOptions {
   return { ...options, gesturePageScript: "content.js" };
 }
 
+// One input as the page agent reports it: facts, judged by the core.
 function field(key: string, type: string, autocomplete: string) {
   const box = { x: 10, y: 10, width: 100, height: 20 };
-  return { key, type, autocomplete, name: key, id: key, visible: true, enabled: true, box, inOpenShadowRoot: false };
+  const facts = { type, disabled: false, readOnly: false, ariaHidden: false, display: "block", visibility: "visible", opacity: "1", hit: "self" };
+  return { key, formId: "form0", autocomplete, name: key, id: key, box, facts };
 }
 
 const VIEWPORT = { width: 800, height: 600 };
@@ -57,20 +59,13 @@ const FIELDS = [field("user", "text", "username"), field("pass", "password", "cu
 const CARD_FIELDS = [field("num", "text", "cc-number"), field("exp", "text", "cc-exp")];
 const ADDRESS_FIELDS = [field("line", "text", "address-line1"), field("zip", "text", "postal-code")];
 function reportOf(fields: ReturnType<typeof field>[]) {
-  return {
-    viewport: VIEWPORT,
-    forms: [{ formId: "form0", formAction: `${ORIGIN}/in`, fields }],
-    documentOrder: fields.map((one) => one.key),
-  };
+  return { viewport: VIEWPORT, forms: { form0: JSON.stringify([`${ORIGIN}/in`]) }, fields };
 }
 const CAPTURE = {
   type: PAGE_MESSAGES.captured,
-  password: "synthetic-pass",
-  passwordKey: "pass",
   viewport: VIEWPORT,
   fields: FIELDS,
-  documentOrder: ["user", "pass"],
-  values: { user: "sam", other: "dropped" },
+  values: { user: "sam", pass: "synthetic-pass", other: "dropped" },
 };
 
 interface Request {
@@ -79,7 +74,12 @@ interface Request {
 }
 
 // A browser and a native host the test drives. `sessions` is what the host's lockdown answer counts.
-function fake(options: BackgroundOptions = OPTIONS, alarms: number[] = []) {
+function fake(
+  options: BackgroundOptions = OPTIONS,
+  alarms: number[] = [],
+  // A host that pairs: it sees each request as the app does, the signed ones opened.
+  paired?: (method: string, params: Record<string, unknown>) => Record<string, unknown> | undefined,
+) {
   const requests: Request[] = [];
   const toPage: Array<{ message: Record<string, unknown>; options: unknown }> = [];
   const badges: Array<{ tabId?: number; text: string }> = [];
@@ -108,8 +108,13 @@ function fake(options: BackgroundOptions = OPTIONS, alarms: number[] = []) {
       connectNative: () => ({
         postMessage: (raw) => {
           const sent = raw as { v: number; id: string; method: string; params: Record<string, unknown> };
-          requests.push({ method: sent.method, params: sent.params });
-          queueMicrotask(() => onHost({ v: 1, id: sent.id, ok: true, result: answers[sent.method]?.() }));
+          const signed = sent.method === "signed";
+          const { method, params } = signed
+            ? (JSON.parse(sent.params.body as string) as Request)
+            : sent;
+          requests.push({ method, params });
+          const answer = paired?.(method, params) ?? answers[method]?.();
+          queueMicrotask(() => onHost({ v: 1, id: sent.id, ok: true, result: answer }));
         },
         onMessage: { addListener: (listener) => void (onHost = listener) },
         onDisconnect: { addListener: (listener) => void (events.disconnect = listener) },
@@ -365,4 +370,159 @@ test("gesture mode: missing grant, different document and nonmatching injection 
   assert.equal((await f.send({ ...fill, documentId: "doc1" })).code, "navigated");
   assert.equal(f.asked("fill").length, 0);
   assert.equal(f.toPage.filter((sent) => sent.message.type === PAGE_MESSAGES.fill).length, 0);
+});
+
+test("background: with a pairing key an unapproved browser is shown its code, and a fill spends a click token", async () => {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({
+      key: "public",
+      body: JSON.stringify({ method, params }),
+      signature: "s",
+    }),
+  };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  let paired = false;
+  const f = fake({ ...gestureOptions(), signer }, [], (method, params) => {
+    asked.push({ method, params });
+    if (method === "pair") return { state: paired ? "paired" : "pending", code: "123456" };
+    if (method === "gesture") return { token: "once", expires_in: 15 };
+    return undefined;
+  });
+  const before = await f.send({ type: "popup:state", tabId: TAB });
+  assert.deepEqual(before.result, { lock: "unpaired", code: "123456" });
+  assert.deepEqual(asked.map((one) => one.method), ["pair"]);
+
+  paired = true;
+  asked.length = 0;
+  assert.equal((await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1", documentId: "doc1" })).ok, true);
+  const fills = asked.filter((one) => one.method === "gesture" || one.method === "fill");
+  assert.deepEqual(fills.map((one) => one.method), ["gesture", "fill"]);
+  assert.equal(fills[1]?.params.token, "once");
+});
+
+test("background: a popup vault request is relayed, a secret one after its click, and only those listed", async () => {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const f = fake({ ...gestureOptions(), signer }, [], (method, params) => {
+    asked.push({ method, params });
+    return method === "gesture" ? { token: "once" } : { items: [] };
+  });
+  await f.send({ type: "popup:vault", method: "popup.search", params: { text: "a" } });
+  await f.send({ type: "popup:vault", method: "popup.reveal", params: { id: "i1", field: "password" } });
+  assert.deepEqual(asked, [
+    { method: "popup.search", params: { text: "a" } },
+    { method: "gesture", params: { origin: "popup", item_id: "i1" } },
+    { method: "popup.reveal", params: { id: "i1", field: "password", token: "once" } },
+  ]);
+  for (const [message, sender] of [
+    [{ type: "popup:vault", method: "vault.list" }, POPUP],
+    [{ type: "popup:vault", method: "popup.search" }, CONTENT],
+  ] as const) {
+    assert.equal((await f.send(message, sender)).ok, false);
+  }
+  assert.equal(asked.length, 3);
+});
+
+test("background: a sign-in is held only when the app offers to keep it, and kept after a click", async () => {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  let kind = "none";
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const f = fake({ ...gestureOptions(), signer, offers: { badge: "S" } }, [], (method, params) => {
+    asked.push({ method, params });
+    if (method === "popup.offer") return { kind, title: "One" };
+    if (method === "pair") return { state: "paired" };
+    if (method === "gesture") return { token: "once" };
+    return method === "popup.keep" ? { kind: "update" } : undefined;
+  });
+  const pendingNow = async () => (await f.send({ type: "popup:state", tabId: TAB })).result?.pending;
+  assert.equal((await f.send(CAPTURE, CONTENT)).ok, true);
+  assert.equal(await pendingNow(), null);
+  kind = "update";
+  await f.send(CAPTURE, CONTENT);
+  assert.deepEqual(await pendingNow(), { username: "sam", updateId: "offer", updateTitle: "One", never: true });
+  asked.length = 0;
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB }), { ok: true, result: {} });
+  const keep = asked.find((one) => one.method === "popup.keep");
+  assert.deepEqual(keep?.params, { origin: ORIGIN, username: "sam", password: "synthetic-pass", token: "once" });
+  assert.equal(await pendingNow(), null);
+});
+
+test("background: on a page that asks only for a one-time code, the fill writes the code into that field", async () => {
+  const f = fake(OPTIONS, [], (method) => (method === "totp" ? { code: "123456" } : undefined));
+  f.state.fields = [field("otp", "text", "one-time-code")];
+  assert.deepEqual(await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1" }), { ok: true, result: {} });
+  const write = f.toPage.find((sent) => sent.message.type === PAGE_MESSAGES.write);
+  assert.deepEqual(write?.message.steps, [{ fieldKey: "otp", value: "123456" }]);
+  assert.equal(f.asked("fill").length, 0);
+});
+
+test("background: a held sign-in goes when an agent appears or its time is up, and no page is left locked", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  const f = fake({ ...gestureOptions(), signer, offers: { badge: "S" } }, [], (method) => {
+    if (method === "popup.offer") return { kind: "new", title: "" };
+    return method === "pair" ? { state: "paired" } : undefined;
+  });
+  const pendingNow = async () => (await f.send({ type: "popup:state", tabId: TAB })).result?.pending;
+  await f.send(CAPTURE, CONTENT);
+  assert.notEqual(await pendingNow(), null);
+  f.state.sessions = 1;
+  await f.send({ type: "popup:state", tabId: TAB });
+  assert.deepEqual((await f.send({ type: PAGE_MESSAGES.lockState }, CONTENT)).result, { state: "open" });
+  f.state.sessions = 0;
+  assert.equal(await pendingNow(), null, "the agent session dropped it");
+
+  await f.send(CAPTURE, CONTENT);
+  f.badges.length = 0;
+  t.mock.method(performance, "now", () => Number.MAX_SAFE_INTEGER);
+  t.mock.timers.tick(PENDING_TTL_MS);
+  assert.deepEqual(f.badges.at(-1), { tabId: TAB, text: "" });
+});
+
+test("background: a page fill's click token and fill name the document the browser reported, a popup token none", async () => {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const f = fake({ ...gestureOptions(), signer }, [], (method, params) => {
+    asked.push({ method, params });
+    return method === "gesture" ? { token: "once" } : undefined;
+  });
+  assert.equal((await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1", documentId: "doc1" })).ok, true);
+  const sent = (method: string) => asked.find((one) => one.method === method)?.params;
+  assert.deepEqual(sent("gesture"), { origin: ORIGIN, item_id: "i1", document_id: "doc1", frame_id: 0 });
+  assert.deepEqual(sent("fill"), { origin: ORIGIN, top_origin: ORIGIN, frame_id: 0, item_id: "i1", document_id: "doc1", token: "once" });
+});
+
+test("background: a new login and a copy are relayed after their click, a new one bound to \"new\"", async () => {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const f = fake({ ...gestureOptions(), signer }, [], (method, params) => {
+    asked.push({ method, params });
+    return method === "gesture" ? { token: "once" } : {};
+  });
+  await f.send({ type: "popup:vault", method: "popup.create", params: { title: "T", username: "sam" } });
+  await f.send({ type: "popup:vault", method: "popup.copy", params: { id: "i1", field: "password" } });
+  await f.send({ type: "popup:vault", method: "popup.recent", params: {} });
+  assert.deepEqual(asked, [
+    { method: "gesture", params: { origin: "popup", item_id: "new" } },
+    { method: "popup.create", params: { title: "T", username: "sam", token: "once" } },
+    { method: "gesture", params: { origin: "popup", item_id: "i1" } },
+    { method: "popup.copy", params: { id: "i1", field: "password", token: "once" } },
+    { method: "popup.recent", params: {} },
+  ]);
 });

@@ -11,6 +11,11 @@
 //! last-chunk mark are in the nonce, so a chunk that was changed, moved, repeated or dropped, and a file that was cut short
 //! or added to, does not open.
 //!
+//! What the associated data does not need to hold: the key is made for one attachment, so a chunk of another never
+//! opens under it whatever the data says, and position and end are already in the nonce. The item, the vault and the
+//! sizes are bound by where the key is: inside the item's sealed body. (The open review question on chunk binding,
+//! S20, is answered so.)
+//!
 //! The key, the name and the sizes are in the [`Attachment`]. It belongs in a secret field of the item
 //! ([`Attachment::field`]), so it is sealed, synced, kept in history and deleted with the item. The sealed bytes tell their
 //! holder only their length, and they are of no use without it.

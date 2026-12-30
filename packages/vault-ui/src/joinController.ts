@@ -5,7 +5,7 @@
  */
 import { EngineError } from "./engine.js";
 import type { PairingWords } from "./pairingController.js";
-import { classifyPairingError, joinNext, joinPolls, parseBundle, parseMessage, wireText, type JoinEvent, type JoinStep } from "./pairing.js";
+import { classifyPairingError, joinNext, joinPolls, parseBundle, parseMessage, wireText, type JoinEvent } from "./pairing.js";
 import { createStore, pageHost, useController, type PollHost } from "./requestQueue.js";
 import type { SyncClient } from "./sync.js";
 import { useRef } from "react";
@@ -23,7 +23,7 @@ export interface JoinOptions {
 }
 
 export interface JoinState {
-  step: JoinStep;
+  step: "start" | "request" | "offer" | "code" | "draft" | "signature" | "bundle" | "password";
   session: string;
   relayed: boolean;
   invitation: string;
@@ -35,20 +35,19 @@ export interface JoinState {
   out: string;
   code: string;
   password: string;
-  secretKey: string;
   busy: boolean;
   notice: string;
   copied: boolean;
 }
 
 /** The fields a person types; each has its setter. */
-export type JoinField = "invitation" | "account" | "host" | "token" | "input" | "typed" | "password" | "secretKey";
+export type JoinField = "invitation" | "account" | "host" | "token" | "input" | "typed" | "password";
 
 /** Without an invitation the person has to name the account. */
 export const joinNeedsAccount = (invitation: string): boolean => invitation.trim() === "";
 
 /** What starting over drops. The invitation, account and server stay typed. */
-const START = { step: "start", session: "", relayed: false, input: "", typed: "", out: "", code: "", password: "", secretKey: "", token: "", notice: "", copied: false } as const;
+const START = { step: "start", session: "", relayed: false, input: "", typed: "", out: "", code: "", password: "", token: "", notice: "", copied: false } as const;
 
 export function createJoinController({ sync, words, copyText, onJoined, pollMs = JOIN_POLL_MS, host = pageHost }: JoinOptions) {
   const store = createStore<JoinState>({ ...START, invitation: "", account: "", host: "", busy: false });
@@ -143,11 +142,11 @@ export function createJoinController({ sync, words, copyText, onJoined, pollMs =
     reset,
     /** Whether the fields this step requires are filled. A step that requires none is always ready. */
     ready: (): boolean => {
-      const { step, invitation, account, input, typed, password, secretKey } = store.get();
+      const { step, invitation, account, input, typed, password } = store.get();
       if (step === "start") return !joinNeedsAccount(invitation) || account.trim() !== "";
       if (step === "request" || step === "draft" || step === "bundle") return input.trim() !== "";
       if (step === "code") return typed.trim() !== "";
-      if (step === "password") return password.length > 0 && secretKey.trim() !== "";
+      if (step === "password") return password.length > 0;
       return true;
     },
     type: (field: JoinField, value: string) => set({ [field]: value }),
@@ -203,9 +202,9 @@ export function createJoinController({ sync, words, copyText, onJoined, pollMs =
       });
     },
     open: () => run(async () => {
-      const { session, password, secretKey } = store.get();
-      // The password and Secret Key leave state on success and on refusal alike.
-      const r = await sync.join.finish(session, password, secretKey.trim()).finally(() => set({ password: "", secretKey: "" }));
+      const { session, password } = store.get();
+      // The password leaves state on success and on refusal alike.
+      const r = await sync.join.finish(session, password).finally(() => set({ password: "" }));
       // The engine has written the vault even if the person has since started over.
       if (r.joined) onJoined();
     }),

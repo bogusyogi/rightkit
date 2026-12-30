@@ -1,7 +1,7 @@
 //! Key distribution: collection keys wrapped to each active device's X25519 key, and the rotation a revocation
 //! demands.
 //!
-//! A [`KeyWrap`] is a sealed box (ephemeral X25519 to the recipient's roster key, HKDF-SHA256, XChaCha20-Poly1305)
+//! A [`KeyWrap`] is an HPKE sealed box to the recipient's roster X-Wing key (`hybrid.rs`, suite 0x0002)
 //! **signed by the issuing device**. The signature is what matters: the recipient's encryption key is public, so
 //! without it the server could wrap a key it chose, the device would adopt it, and every later write would be
 //! encrypted to the server. A wrap is accepted only from a device that is active in the recipient's roster now.
@@ -20,23 +20,20 @@ use std::collections::BTreeMap;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::codec::{
-    ct_eq, hex_32, hex_encode, hex_vec, random_array, sha256, valid_name, Enc, Hash,
-};
+use crate::codec::{ct_eq, hex_encode, hex_vec, random_array, sha256, valid_name, Enc};
 use crate::error::{Error, Result};
-use crate::identity::{agree_ephemeral, ephemeral, verify, DeviceId, DeviceKeys};
+use crate::hybrid::{self, SUITE_HYBRID};
+use crate::identity::{verify, DeviceId, DeviceKeys};
 use crate::roster::Roster;
 
-const WRAP_DOMAIN: &str = "rightkit-vault-sync/wrap/1";
-const SIGN_DOMAIN: &str = "rightkit-vault-sync/wrap-sig/1";
+const WRAP_DOMAIN: &str = "rightkit-vault-sync/wrap/2";
+const SIGN_DOMAIN: &str = "rightkit-vault-sync/wrap-sig/2";
 const KEY_ID_DOMAIN: &str = "rightkit-vault-sync/key-id/1";
 const META_DOMAIN: &str = "rightkit-vault-sync/collection-meta/1";
-const WRAP_INFO: &[u8] = b"rightkit-vault-sync/wrap/1 key";
+const WRAP_INFO: &[u8] = b"rightkit-vault-sync/wrap/2";
 const MAX_COLLECTION_NAME_BYTES: usize = 256;
 
 /// Encrypted collection metadata (e.g. collection name) sealed under the collection key itself
@@ -51,6 +48,7 @@ pub struct CollectionMetaEnvelope {
 
 fn meta_aad(account: &str, collection: &str, epoch: u64) -> Vec<u8> {
     let mut e = Enc::new(META_DOMAIN);
+    e.u64(u64::from(SUITE_HYBRID));
     e.str(account);
     e.str(collection);
     e.u64(epoch);
@@ -129,6 +127,8 @@ pub fn key_id(key: &[u8; 32]) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyWrap {
+    /// [`SUITE_HYBRID`]; any other value is refused.
+    pub suite: u16,
     pub account: String,
     pub collection: String,
     pub epoch: u64,
@@ -137,10 +137,9 @@ pub struct KeyWrap {
     pub issuer: DeviceId,
     /// The issuer's roster head when it wrapped.
     pub roster_seq: u64,
-    #[serde(with = "hex_32")]
-    pub eph_key: [u8; 32],
+    /// The HPKE encapsulated key.
     #[serde(with = "hex_vec")]
-    pub nonce: Vec<u8>,
+    pub encapsulated: Vec<u8>,
     #[serde(with = "hex_vec")]
     pub sealed: Vec<u8>,
     /// Optional encrypted collection name sealed under the collection key (RP-C83).
@@ -153,6 +152,7 @@ pub struct KeyWrap {
 impl KeyWrap {
     fn transcript(&self) -> Vec<u8> {
         let mut e = Enc::new(WRAP_DOMAIN);
+        e.u64(u64::from(self.suite));
         e.str(&self.account);
         e.str(&self.collection);
         e.u64(self.epoch);
@@ -160,28 +160,19 @@ impl KeyWrap {
         e.str(self.recipient.as_str());
         e.str(self.issuer.as_str());
         e.u64(self.roster_seq);
-        e.bytes(&self.eph_key);
         e.finish()
     }
 
     fn signed_bytes(&self) -> Vec<u8> {
         let mut e = Enc::new(SIGN_DOMAIN);
         e.bytes(&self.transcript());
-        e.bytes(&self.nonce);
+        e.bytes(&self.encapsulated);
         e.bytes(&self.sealed);
         if let Some(meta) = &self.meta {
             e.bytes(&meta.nonce);
             e.bytes(&meta.sealed);
         }
         e.finish()
-    }
-
-    fn wrap_key(salt: &Hash, shared: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
-        let mut out = Zeroizing::new([0u8; 32]);
-        Hkdf::<Sha256>::new(Some(&salt[..]), shared)
-            .expand(WRAP_INFO, &mut out[..])
-            .map_err(|_| Error::BadKey)?;
-        Ok(out)
     }
 
     /// Wrap `key` for `recipient`, signed by `issuer`. Both must be active in `roster`.
@@ -237,9 +228,8 @@ impl KeyWrap {
             .device(recipient)
             .filter(|d| d.revoked.is_none())
             .ok_or(Error::UnknownDevice)?;
-        let (secret, eph_key) = ephemeral()?;
-        let shared = agree_ephemeral(&secret, &record.enc_key)?;
         let mut wrap = KeyWrap {
+            suite: SUITE_HYBRID,
             account: roster.account().to_string(),
             collection: collection.to_string(),
             epoch,
@@ -247,26 +237,15 @@ impl KeyWrap {
             recipient: recipient.clone(),
             issuer: issuer.id().clone(),
             roster_seq: roster.head_seq(),
-            eph_key,
-            nonce: Vec::new(),
+            encapsulated: Vec::new(),
             sealed: Vec::new(),
             meta,
             signature: Vec::new(),
         };
-        let salt = sha256(&wrap.transcript());
-        let wrap_key = KeyWrap::wrap_key(&salt, shared.as_bytes())?;
-        let nonce = random_array::<24>()?;
-        let cipher = XChaCha20Poly1305::new_from_slice(&wrap_key[..]).map_err(|_| Error::BadKey)?;
-        wrap.sealed = cipher
-            .encrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: &key[..],
-                    aad: &salt,
-                },
-            )
-            .map_err(|_| Error::BadKey)?;
-        wrap.nonce = nonce.to_vec();
+        let (encapsulated, sealed) =
+            hybrid::seal(&record.enc_key, WRAP_INFO, &sha256(&wrap.transcript()), key)?;
+        wrap.encapsulated = encapsulated;
+        wrap.sealed = sealed;
         wrap.signature = issuer.sign(&wrap.signed_bytes());
         Ok(wrap)
     }
@@ -281,6 +260,9 @@ impl KeyWrap {
 
     /// Verify the wrap against `roster` and open it with `me`. The issuer must be active in `roster` now.
     pub fn open(&self, me: &DeviceKeys, roster: &Roster) -> Result<Zeroizing<[u8; 32]>> {
+        if self.suite != SUITE_HYBRID {
+            return Err(Error::WrapInvalid("unknown suite"));
+        }
         if self.account != roster.account() {
             return Err(Error::WrapInvalid("another account"));
         }
@@ -298,26 +280,14 @@ impl KeyWrap {
         }
         verify(&issuer.sign_key, &self.signed_bytes(), &self.signature)
             .map_err(|_| Error::WrapInvalid("signature"))?;
-        let nonce: [u8; 24] = self
-            .nonce
-            .as_slice()
-            .try_into()
-            .map_err(|_| Error::WrapInvalid("nonce"))?;
-        let shared = me.agree(&self.eph_key)?;
-        let salt = sha256(&self.transcript());
-        let wrap_key = KeyWrap::wrap_key(&salt, shared.as_bytes())?;
-        let cipher = XChaCha20Poly1305::new_from_slice(&wrap_key[..]).map_err(|_| Error::BadKey)?;
-        let plain = Zeroizing::new(
-            cipher
-                .decrypt(
-                    &XNonce::from(nonce),
-                    Payload {
-                        msg: &self.sealed,
-                        aad: &salt,
-                    },
-                )
-                .map_err(|_| Error::WrapInvalid("does not open"))?,
-        );
+        let plain = me
+            .open_sealed(
+                &self.encapsulated,
+                WRAP_INFO,
+                &sha256(&self.transcript()),
+                &self.sealed,
+            )
+            .map_err(|_| Error::WrapInvalid("does not open"))?;
         let mut key = Zeroizing::new([0u8; 32]);
         if plain.len() != 32 {
             return Err(Error::WrapInvalid("key length"));
@@ -614,6 +584,7 @@ mod metadata_tests {
         let mut roster = Roster::new("acct_meta", root.id().clone());
         roster.apply(&e1).ok()?;
         let mut e2 = RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             account: "acct_meta".to_string(),
             seq: 2,
             prev_hash: roster.head_hash(),

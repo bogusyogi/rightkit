@@ -6,17 +6,19 @@
 //! a principal beyond the launch declaration, no method that reads a credential, and no method that
 //! approves.
 //!
-//! On connect it checks that the program it started offers exactly the pinned tools, so a wrong or
-//! tampered server binary is refused before a call is made. Log the task ID, the operation and the
+//! On connect it checks that the program it started offers exactly the pinned tools, each with its
+//! pinned definition, so a server of another version, or one whose tool definitions changed, is refused before a call
+//! is made. It does not prove the binary: one that serves the true definitions passes. Log the task ID, the operation and the
 //! receipt ID from a [`ToolOutcome`]; do not feed `result` into memory or a graph layer.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use rightkit_mcp::{ClientOptions, McpClient, McpError, ServerSource, ServerSpec, TrustStore};
 use serde_json::{json, Map, Value};
 
 use crate::error::VaultMcpError;
-use crate::schema::TOOL_NAMES;
+use crate::schema::{definition_hash, pinned_hash, TOOL_NAMES};
 use crate::types::{SessionDeclaration, ToolOutcome, TOKEN_ENV};
 
 /// `auth_request`: ask the owner for a grant to use one service for one operation.
@@ -42,24 +44,10 @@ pub struct ServiceCall {
     pub idempotency_key: Option<String>,
 }
 
-/// `browser_login`: ask the trusted browser broker to sign in.
-#[derive(Debug, Clone)]
-pub struct BrowserLogin {
-    pub service: String,
-    pub session: String,
-    pub task_id: String,
-    pub reason: String,
-}
-
-/// `ssh_sign`: ask the signer to sign one prepared SSH challenge.
-#[derive(Debug, Clone)]
-pub struct SshSign {
-    pub key: String,
-    pub request_id: String,
-    pub task_id: String,
-}
-
 /// A connection to a vault MCP server this process started.
+/// Longer than the engine lets a pinned command run.
+const RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(330);
+
 pub struct AgentClient {
     client: McpClient,
 }
@@ -82,14 +70,43 @@ impl AgentClient {
         declaration: &SessionDeclaration,
         options: ClientOptions,
     ) -> Result<Self, VaultMcpError> {
+        Self::start(server_name, command, declaration, None, options)
+    }
+
+    /// As [`launch_with`](Self::launch_with), the server signing each request with the agent key in `key`.
+    pub fn launch_signing(
+        server_name: &str,
+        command: &str,
+        declaration: &SessionDeclaration,
+        key: &Path,
+        options: ClientOptions,
+    ) -> Result<Self, VaultMcpError> {
+        Self::start(server_name, command, declaration, Some(key), options)
+    }
+
+    fn start(
+        server_name: &str,
+        command: &str,
+        declaration: &SessionDeclaration,
+        key: Option<&Path>,
+        options: ClientOptions,
+    ) -> Result<Self, VaultMcpError> {
         declaration.check()?;
         let mut env = BTreeMap::new();
         if let Some(token) = declaration.token() {
             env.insert(TOKEN_ENV.to_string(), token.to_string());
         }
+        let mut args = declaration.to_args();
+        if let Some(key) = key {
+            let key = key.to_str().ok_or(VaultMcpError::Declaration)?;
+            args.extend(["--key".to_string(), key.to_string()]);
+        }
+        // `grant_run` waits for a command that may run five minutes: a shorter wait would end the server under it.
+        let mut options = options;
+        options.request_timeout = options.request_timeout.max(RUN_WAIT);
         let spec = ServerSpec::Stdio {
             command: command.to_string(),
-            args: declaration.to_args(),
+            args,
             env,
             cwd: None,
         };
@@ -104,7 +121,11 @@ impl AgentClient {
         .map_err(|_| VaultMcpError::Server)?;
         let tools = client.list_tools().map_err(|_| VaultMcpError::Server)?;
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-        if names.as_slice() != TOOL_NAMES {
+        let pinned = tools.iter().all(|tool| {
+            serde_json::to_value(tool)
+                .is_ok_and(|v| pinned_hash(&tool.name) == Some(definition_hash(&v).as_str()))
+        });
+        if names.as_slice() != TOOL_NAMES || !pinned {
             return Err(VaultMcpError::Protocol);
         }
         Ok(AgentClient { client })
@@ -169,18 +190,6 @@ impl AgentClient {
         self.call("service_call", Value::Object(args))
     }
 
-    pub fn browser_login(&self, login: &BrowserLogin) -> Result<ToolOutcome, VaultMcpError> {
-        self.call(
-            "browser_login",
-            json!({
-                "service": login.service,
-                "session": login.session,
-                "task_id": login.task_id,
-                "reason": login.reason,
-            }),
-        )
-    }
-
     pub fn cancel_request(&self, request_id: &str) -> Result<ToolOutcome, VaultMcpError> {
         self.call("cancel_request", json!({ "request_id": request_id }))
     }
@@ -189,14 +198,35 @@ impl AgentClient {
         self.call("receipt_get", json!({ "receipt_id": receipt_id }))
     }
 
-    pub fn ssh_sign(&self, sign: &SshSign) -> Result<ToolOutcome, VaultMcpError> {
+    /// `grant_request`: the tool's own arguments, as its input schema names them.
+    pub fn grant_request(&self, args: Value) -> Result<ToolOutcome, VaultMcpError> {
+        self.call("grant_request", args)
+    }
+
+    pub fn grant_list(&self) -> Result<ToolOutcome, VaultMcpError> {
+        self.call("grant_list", json!({}))
+    }
+
+    pub fn grant_show(&self, grant_id: &str) -> Result<ToolOutcome, VaultMcpError> {
+        self.call("grant_show", json!({ "grant_id": grant_id }))
+    }
+
+    pub fn grant_proxy(&self, grant_id: &str) -> Result<ToolOutcome, VaultMcpError> {
+        self.call("grant_proxy", json!({ "grant_id": grant_id }))
+    }
+
+    pub fn grant_token(&self, grant_id: &str) -> Result<ToolOutcome, VaultMcpError> {
+        self.call("grant_token", json!({ "grant_id": grant_id }))
+    }
+
+    pub fn grant_run(&self, grant_id: &str) -> Result<ToolOutcome, VaultMcpError> {
+        self.call("grant_run", json!({ "grant_id": grant_id }))
+    }
+
+    pub fn grant_fill(&self, grant_id: &str, target: &str) -> Result<ToolOutcome, VaultMcpError> {
         self.call(
-            "ssh_sign",
-            json!({
-                "key": sign.key,
-                "request_id": sign.request_id,
-                "task_id": sign.task_id,
-            }),
+            "grant_fill",
+            json!({ "grant_id": grant_id, "target": target }),
         )
     }
 }

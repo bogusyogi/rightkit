@@ -16,10 +16,12 @@
 
 use core::ffi::c_void;
 use std::os::windows::io::IntoRawHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
-use windows::core::{s, w, GUID, HRESULT, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HMODULE};
+use windows::core::{s, w, BOOL, GUID, HRESULT, PCSTR, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Console::{
     AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
     STD_OUTPUT_HANDLE,
@@ -30,10 +32,15 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
+    EnumThreadWindows, GetClassNameW, MessageBoxW, PostMessageW, IDNO, IDYES, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNOCANCEL,
+    WM_CLOSE,
 };
 
+use crate::plugin::ceremony::Choice;
+use crate::plugin::engine::SyncedCredential;
 use crate::plugin::host::{
     bounded_len, diagnose_missing_exports, ApiError, BuildFloorDiagnostic, WindowsBuild,
 };
@@ -100,6 +107,23 @@ struct UserVerificationRequest {
     display_hint: PCWSTR,
 }
 
+/// `WEBAUTHN_PLUGIN_CREDENTIAL_DETAILS` (webauthnplugin.h).
+#[repr(C)]
+struct CredentialDetails {
+    cb_credential_id: u32,
+    pb_credential_id: *const u8,
+    rp_id: PCWSTR,
+    rp_name: PCWSTR,
+    cb_user_id: u32,
+    pb_user_id: *const u8,
+    user_name: PCWSTR,
+    user_display_name: PCWSTR,
+}
+
+/// `WebAuthNPluginAuthenticatorAddCredentials`: `(REFCLSID, DWORD, PCWEBAUTHN_PLUGIN_CREDENTIAL_DETAILS)`.
+type AddCredentialsFn =
+    unsafe extern "system" fn(*const GUID, u32, *const CredentialDetails) -> HRESULT;
+
 type AddFn = unsafe extern "system" fn(
     *const AddAuthenticatorOptions,
     *mut *mut AddAuthenticatorResponse,
@@ -126,6 +150,8 @@ struct RawExports {
     free_verification: Option<FreeBytesFn>,
     state: Option<StateFn>,
     remove: Option<RemoveFn>,
+    add_credentials: Option<AddCredentialsFn>,
+    remove_all_credentials: Option<RemoveFn>,
 }
 
 /// The resolved entry points. Every allocating export is stored only as a pair with its matching `free_*` export; a
@@ -139,6 +165,7 @@ pub struct Api {
     perform_verification: Option<(VerifyFn, FreeBytesFn)>,
     state: Option<StateFn>,
     remove: Option<RemoveFn>,
+    credentials: Option<(AddCredentialsFn, RemoveFn)>,
 }
 
 /// The address of the export `name` of `module`, as the function pointer type `F`.
@@ -176,6 +203,11 @@ fn load() -> Api {
             free_verification: resolve(module, s!("WebAuthNPluginFreeUserVerificationResponse")),
             state: resolve(module, s!("WebAuthNPluginGetAuthenticatorState")),
             remove: resolve(module, s!("WebAuthNPluginRemoveAuthenticator")),
+            add_credentials: resolve(module, s!("WebAuthNPluginAuthenticatorAddCredentials")),
+            remove_all_credentials: resolve(
+                module,
+                s!("WebAuthNPluginAuthenticatorRemoveAllCredentials"),
+            ),
         }
     };
     Api::from_raw(raw)
@@ -217,6 +249,8 @@ impl Api {
             perform_verification: raw.perform_verification.zip(raw.free_verification),
             state: raw.state,
             remove: raw.remove,
+            // Not required to serve ceremonies, so not part of `is_complete`.
+            credentials: raw.add_credentials.zip(raw.remove_all_credentials),
         }
     }
 
@@ -368,6 +402,56 @@ impl Api {
         }
     }
 
+    /// Replaces the system's list of this plugin's passkeys with `list`: what Windows shows in its own account
+    /// chooser. Names only, never a key.
+    pub fn replace_credentials(
+        &self,
+        clsid: &GUID,
+        list: &[SyncedCredential],
+    ) -> Result<(), ApiError> {
+        let (add, remove_all) = self.credentials.ok_or(ApiError::Missing)?;
+        // The wide strings live here until the call returns; the structs point into them.
+        let texts: Vec<[Vec<u16>; 3]> = list
+            .iter()
+            .map(|c| {
+                [
+                    wide(&c.rp_id),
+                    wide(&c.user_name),
+                    wide(&c.user_display_name),
+                ]
+            })
+            .collect();
+        let mut details = Vec::with_capacity(list.len());
+        for (c, [rp_id, user_name, display_name]) in list.iter().zip(&texts) {
+            details.push(CredentialDetails {
+                cb_credential_id: u32::try_from(c.credential_id.len())
+                    .map_err(|_| ApiError::BadResult)?,
+                pb_credential_id: c.credential_id.as_ptr(),
+                rp_id: PCWSTR(rp_id.as_ptr()),
+                rp_name: PCWSTR(rp_id.as_ptr()),
+                cb_user_id: u32::try_from(c.user_handle.len()).map_err(|_| ApiError::BadResult)?,
+                pb_user_id: c.user_handle.as_ptr(),
+                user_name: PCWSTR(user_name.as_ptr()),
+                user_display_name: PCWSTR(display_name.as_ptr()),
+            });
+        }
+        let count = u32::try_from(details.len()).map_err(|_| ApiError::BadResult)?;
+        // SAFETY: a live GUID reference.
+        let hr = unsafe { remove_all(clsid) };
+        if let Some(error) = failed(hr) {
+            return Err(error);
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        // SAFETY: `count` structs whose pointers reach into `list` and `texts`, all alive for the call.
+        let hr = unsafe { add(clsid, count, details.as_ptr()) };
+        match failed(hr) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     /// Removes the registration (`WebAuthNPluginRemoveAuthenticator`).
     pub fn remove_authenticator(&self, clsid: &GUID) -> Result<(), ApiError> {
         let remove = self.remove.ok_or(ApiError::Missing)?;
@@ -378,6 +462,85 @@ impl Api {
             None => Ok(()),
         }
     }
+}
+
+/// Asks which account signs in, one account per box: Yes takes it, No shows the next, Cancel stops. The text is the
+/// relying party, the account and the position only, and the buttons are Windows' own, so no wording is the app's.
+/// `cancelled` is polled while a box is up: once true the box is closed and the answer is `Cancelled`.
+pub fn choose_account(
+    window: isize,
+    rp_id: &str,
+    accounts: &[String],
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Choice {
+    // SAFETY: plain Win32 query with no pointers.
+    let thread = unsafe { GetCurrentThreadId() };
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                if cancelled() {
+                    close_dialogs(thread);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let choice = ask_each(window, rp_id, accounts, cancelled);
+        done.store(true, Ordering::SeqCst);
+        choice
+    })
+}
+
+/// Closes the message boxes `thread` shows. A box with a Cancel button answers a close as Cancel.
+fn close_dialogs(thread: u32) {
+    unsafe extern "system" fn close(window: HWND, _: LPARAM) -> BOOL {
+        let mut class = [0u16; 16];
+        // SAFETY: `window` is the handle the enumeration passed and `class` is a live buffer of the length given.
+        let len = unsafe { GetClassNameW(window, &mut class) };
+        let len = usize::try_from(len).unwrap_or(0);
+        // `#32770` is the dialog class; the thread's other windows (input method helpers) are left alone.
+        if class
+            .get(..len)
+            .is_some_and(|name| name.iter().copied().eq("#32770".encode_utf16()))
+        {
+            // SAFETY: posting a message to a window handle; a handle that has gone is refused harmlessly.
+            let _posted = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+        BOOL(1)
+    }
+    // SAFETY: the callback has the signature the call wants and reads no `lparam`.
+    let _all = unsafe { EnumThreadWindows(thread, Some(close), LPARAM(0)) };
+}
+
+fn ask_each(
+    window: isize,
+    rp_id: &str,
+    accounts: &[String],
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Choice {
+    let title = wide(rp_id);
+    for (index, account) in accounts.iter().enumerate() {
+        if cancelled() {
+            break;
+        }
+        let text = wide(&format!("{account}\n\n{}/{}", index + 1, accounts.len()));
+        // SAFETY: both strings are NUL-terminated and outlive the call; a window handle of 0 means no owner.
+        let answer = unsafe {
+            MessageBoxW(
+                Some(HWND(window as *mut c_void)),
+                PCWSTR(text.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                MB_YESNOCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+            )
+        };
+        if answer == IDYES && !cancelled() {
+            return Choice::Picked(index);
+        }
+        if answer != IDNO {
+            break;
+        }
+    }
+    Choice::Cancelled
 }
 
 /// A message box with no owner window, for the registration commands: the binary is a GUI-subsystem program so that the
@@ -556,6 +719,8 @@ mod tests {
             free_verification: Some(noop_free_bytes),
             state: Some(noop_state),
             remove: Some(noop_remove),
+            add_credentials: None,
+            remove_all_credentials: None,
         }
     }
 

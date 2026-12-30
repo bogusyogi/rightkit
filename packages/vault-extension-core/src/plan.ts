@@ -1,17 +1,14 @@
-// Shared rules for a fill plan: the binding a plan is made for, the checks that must pass before any plan is made, and the
-// check that the binding has not changed before the plan is used. Pure. A plan never contains a submit: it lists field
-// writes only, and the app performs them one by one after `bindingUnchanged` says the place is still the same.
-
-import { type FillTarget, proposeOrigin } from "./frames.js";
-import { type FieldDescriptor, type Viewport, fillTargets, mixedRoots } from "./forms.js";
+// The binding a fill plan is made for and the checks before any plan, decided by the core. A plan never contains a submit.
+import type { FillTarget } from "./frames.js";
+import type { FieldDescriptor, Viewport } from "./forms.js";
+import { core } from "./loader.js";
 import { Secret } from "./secret.js";
 
-// The place a plan is made for. The reader fills these from the browser's report; the core compares them, never trusts them.
 export interface FormBinding {
   tabId: number;
   frameId: number;
   documentId: string;
-  // The frame's own origin, exactly as proposeOrigin returns it (scheme, host and port).
+  // The frame's own origin, exactly as proposeOrigin returns it.
   origin: string;
   // The reader's stable handle for the form within the document.
   formId: string;
@@ -21,8 +18,7 @@ export interface FormBinding {
 
 export interface FillInput {
   binding: FormBinding;
-  // The frame the owner's fill is allowed in, as returned by checkFillFrame. The binding must name exactly this frame
-  // and document; a plan made for any other place is refused.
+  // The frame the owner's fill is allowed in, as returned by checkFillFrame.
   target: FillTarget;
   fields: readonly FieldDescriptor[];
   viewport: Viewport;
@@ -54,65 +50,33 @@ export type PlanVerdict = { ok: true; plan: FillPlan } | { ok: false; reason: st
 
 export type GuardVerdict = { ok: true; targets: FieldDescriptor[] } | { ok: false; reason: string };
 
-const MAX_ID_CHARS = 256;
-
-// Why the binding may not be used at all, or null. The origin must be the canonical proposal of itself, and a form
-// that submits anywhere must submit to the same origin over https. A submit target is never followed or used.
 export function checkBinding(binding: FormBinding): string | null {
-  if (!Number.isSafeInteger(binding.tabId) || !Number.isSafeInteger(binding.frameId)) return "bad_binding";
-  if (binding.documentId === "" || binding.formId === "" || binding.formId.length > MAX_ID_CHARS) return "bad_binding";
-  const origin = proposeOrigin(binding.origin);
-  if (!origin.ok || origin.origin !== binding.origin) return "bad_origin";
-  if (binding.formAction === null) return null;
-  const action = proposeOrigin(binding.formAction);
-  if (!action.ok) return action.reason === "insecure_page" ? "submit_not_https" : "submit_refused";
-  if (action.origin !== binding.origin) return "submit_cross_origin";
-  return null;
+  return core.check_binding(binding) ?? null;
 }
 
-// True only when the binding names the very tab, frame, document and origin that checkFillFrame verified. The binding
-// is the caller's claim; the target is the core's own check, and the claim must match it exactly.
 export function bindingMatchesTarget(binding: FormBinding, target: FillTarget): boolean {
-  return (
-    binding.tabId === target.tabId &&
-    binding.frameId === target.frameId &&
-    binding.documentId === target.documentId &&
-    binding.origin === target.origin
-  );
+  return core.binding_matches_target(binding, target);
 }
 
-// The common gate for every plan: a usable binding, a binding that matches the verified target, fill targets that exist,
-// and fields that do not mix a shadow root with the light DOM.
 export function guardForm(input: FillInput): GuardVerdict {
-  const bad = checkBinding(input.binding);
-  if (bad !== null) return { ok: false, reason: bad };
-  if (!bindingMatchesTarget(input.binding, input.target)) return { ok: false, reason: "binding_not_verified" };
-  const targets = fillTargets(input.fields, input.viewport);
-  if (targets.length === 0) return { ok: false, reason: "no_fields" };
-  if (mixedRoots(targets)) return { ok: false, reason: "mixed_roots" };
-  return { ok: true, targets };
+  const verdict = core.guard_form(input) as { ok: true; positions: number[] } | { ok: false; reason: string };
+  return verdict.ok ? { ok: true, targets: verdict.positions.map((at) => input.fields[at] as FieldDescriptor) } : verdict;
 }
 
-// Every binding member is compared. Any difference means the place changed between planning and writing.
 export function bindingUnchanged(before: FormBinding, after: FormBinding): boolean {
-  return (
-    before.tabId === after.tabId &&
-    before.frameId === after.frameId &&
-    before.documentId === after.documentId &&
-    before.origin === after.origin &&
-    before.formId === after.formId &&
-    before.formAction === after.formAction
-  );
+  return core.binding_unchanged(before, after);
 }
 
-// Plain text a person typed or chose: no control characters, and at most `max` characters by code point.
 export function plainText(value: string, max: number): boolean {
-  if (Array.from(value).length > max) return false;
-  for (const ch of value) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false;
-  }
-  return true;
+  return core.plain_text(value, max);
 }
 
-export const MAX_SELECTION_ID_CHARS = MAX_ID_CHARS;
+export const MAX_SELECTION_ID_CHARS = 256;
+
+// A plan as the core made it, its values boxed.
+export function boxed(input: FillInput, made: unknown): PlanVerdict {
+  const verdict = made as { ok: true; plan: Omit<FillPlan, "steps"> & { steps: (Omit<PlanStep, "value"> & { value: string })[] } } | { ok: false; reason: string };
+  if (!verdict.ok) return verdict;
+  const steps = verdict.plan.steps.map((step) => ({ ...step, value: new Secret(step.value) }));
+  return { ok: true, plan: { ...verdict.plan, binding: input.binding, steps } };
+}

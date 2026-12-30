@@ -25,8 +25,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::oidc::OidcSpec;
 use crate::signed::Signed;
-use crate::text::{hex_array, is_display_name, is_ident};
+use crate::text::{hex_array, hex_decode, is_display_name, is_ident};
 use rightkit_vault_sync::DeviceKeys;
+use rightkit_vault_sync::KemKey;
 
 /// The `format` of a signed credential.
 pub const CREDENTIAL_FORMAT: &str = "rightpass-workload-credential/1";
@@ -43,7 +44,10 @@ pub const CLOCK_SKEW_SECS: u64 = 300;
 pub const MAX_PRINCIPALS: usize = 8;
 pub const MAX_ALIASES: usize = 16;
 pub const MAX_GRANTS: usize = 16;
-pub const MAX_SHARES: usize = 32;
+pub const MAX_SHARES: usize = 256;
+/// The most server programs one machine serves, and the most keys one of them may be given.
+pub const MAX_PROGRAMS: usize = 32;
+pub const MAX_KEYS: usize = 128;
 /// The agent module's own cap on one grant's budget.
 pub const MAX_USES: u32 = 1000;
 
@@ -83,6 +87,28 @@ pub struct PrincipalSpec {
     pub oidc: Option<OidcSpec>,
 }
 
+/// One key a server program may read: the name the program asks for, and the share that holds the value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeySpec {
+    pub name: String,
+    pub share: String,
+}
+
+/// A server program that receives its own keys in memory (not an agent: it is given the values). It reads the keys named
+/// here and no others, and only as the operating system user named here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgramSpec {
+    pub name: String,
+    /// The system user the program runs as: a user name or a numeric id.
+    pub user: String,
+    /// The systemd unit that may be handed these keys through `LoadCredential=`, such as `shop.service`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    pub keys: Vec<KeySpec>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShareSpec {
@@ -109,6 +135,9 @@ pub struct Body {
     /// How long the broker may rely on a cached revocation list when its online source does not answer.
     pub offline_grace_secs: u64,
     pub principals: Vec<PrincipalSpec>,
+    /// Server programs. A broker from before this field refuses the whole credential.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<ProgramSpec>,
     pub shares: Vec<ShareSpec>,
 }
 
@@ -119,6 +148,27 @@ fn absolute_path(path: &str) -> bool {
     path.len() <= 520
         && !path.chars().any(char::is_control)
         && (path.starts_with('/') || path.starts_with("\\\\") || drive)
+}
+
+/// A Unix user name or numeric id, safe to pass to `id` as an argument.
+fn system_user(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 64
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// A systemd service unit name.
+fn unit_name(unit: &str) -> bool {
+    unit.len() <= 255
+        && unit.strip_suffix(".service").is_some_and(|stem| {
+            !stem.is_empty()
+                && stem.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.' | '\\' | '@')
+                })
+        })
 }
 
 fn device_id(text: &str) -> bool {
@@ -143,7 +193,8 @@ impl Body {
             return Err("a device id is not valid");
         }
         if hex_array::<32>(&self.workload_sign_key).is_none()
-            || hex_array::<32>(&self.workload_enc_key).is_none()
+            || hex_decode(&self.workload_enc_key)
+                .is_none_or(|bytes| KemKey::from_bytes(&bytes).is_err())
         {
             return Err("a workload key is not valid");
         }
@@ -154,8 +205,13 @@ impl Body {
         if self.offline_grace_secs > MAX_GRACE_SECS {
             return Err("the offline grace is too long");
         }
-        if self.principals.is_empty() || self.principals.len() > MAX_PRINCIPALS {
+        if (self.principals.is_empty() && self.programs.is_empty())
+            || self.principals.len() > MAX_PRINCIPALS
+        {
             return Err("the number of agents is not allowed");
+        }
+        if self.programs.len() > MAX_PROGRAMS {
+            return Err("too many programs");
         }
         if self.shares.len() > MAX_SHARES {
             return Err("too many shared credentials");
@@ -179,6 +235,40 @@ impl Body {
                 return Err("two agents have one name");
             }
             self.check_principal(principal)?;
+        }
+        self.check_programs()
+    }
+
+    fn check_programs(&self) -> Result<(), &'static str> {
+        for (index, program) in self.programs.iter().enumerate() {
+            let later = self.programs.iter().skip(index + 1);
+            for other in later {
+                if other.name == program.name {
+                    return Err("two programs have one name");
+                }
+                if program.unit.is_some() && other.unit == program.unit {
+                    return Err("two programs have one unit");
+                }
+            }
+            if !is_ident(&program.name, 64) {
+                return Err("a program name is not valid");
+            }
+            if !system_user(&program.user) {
+                return Err("a program user is not valid");
+            }
+            if program.unit.as_deref().is_some_and(|u| !unit_name(u)) {
+                return Err("a program unit is not valid");
+            }
+            if program.keys.is_empty() || program.keys.len() > MAX_KEYS {
+                return Err("the number of keys of a program is not allowed");
+            }
+            for (at, key) in program.keys.iter().enumerate() {
+                let unique = program.keys.iter().skip(at + 1).all(|k| k.name != key.name);
+                let known = self.shares.iter().any(|s| s.id == key.share);
+                if !is_ident(&key.name, 128) || !unique || !known {
+                    return Err("a program key is not valid");
+                }
+            }
         }
         Ok(())
     }
@@ -271,7 +361,7 @@ pub(crate) mod tests {
             label: "Build machine 01".to_string(),
             workload: workload.id().as_str().to_string(),
             workload_sign_key: hex_encode(&workload.sign_public()),
-            workload_enc_key: hex_encode(&workload.enc_public()),
+            workload_enc_key: hex_encode(workload.enc_public().as_bytes()),
             issuer: issuer.id().as_str().to_string(),
             issued_at: 1_000,
             expires_at: 1_000 + 86_400,
@@ -294,6 +384,7 @@ pub(crate) mod tests {
                 }],
                 oidc: None,
             }],
+            programs: Vec::new(),
             shares: vec![ShareSpec {
                 id: "sh_one".to_string(),
                 sealed_sha256: "cd".repeat(32),
@@ -329,6 +420,39 @@ pub(crate) mod tests {
         let mut windows = sample(&owner);
         windows.principals[0].executable = "C:\\Tools\\rp-mcp.exe".to_string();
         assert!(windows.check().is_ok());
+    }
+
+    #[test]
+    fn a_program_credential_needs_no_agent_and_is_held_to_its_shape() {
+        let owner = DeviceKeys::generate().unwrap();
+        let mut body = sample(&owner);
+        body.principals.clear();
+        assert!(body.check().is_err(), "neither an agent nor a program");
+        let program = ProgramSpec {
+            name: "shop".to_string(),
+            user: "shop".to_string(),
+            unit: Some("shop.service".to_string()),
+            keys: vec![KeySpec {
+                name: "stripe_key".to_string(),
+                share: "sh_one".to_string(),
+            }],
+        };
+        body.programs = vec![program.clone()];
+        assert_eq!(body.check(), Ok(()));
+        for spoil in [
+            (|p: &mut ProgramSpec| p.user = "-u".to_string()) as fn(&mut ProgramSpec),
+            |p| p.unit = Some("shop.socket".to_string()),
+            |p| p.unit = Some("a/b.service".to_string()),
+            |p| p.keys[0].share = "sh_missing".to_string(),
+            |p| p.keys[0].name = "a b".to_string(),
+            |p| p.keys.clear(),
+        ] {
+            let mut bad = body.clone();
+            spoil(&mut bad.programs[0]);
+            assert!(bad.check().is_err(), "{:?}", bad.programs[0]);
+        }
+        body.programs.push(program);
+        assert!(body.check().is_err(), "one name twice");
     }
 
     #[test]

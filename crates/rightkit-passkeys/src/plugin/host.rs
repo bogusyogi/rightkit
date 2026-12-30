@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::ceremony::{
-    CancelToken, Operation, Prompt, Prompter, RequestVerifier, Verdict, NTE_USER_CANCELLED,
+    CancelToken, Choice, Operation, Prompt, Prompter, RequestVerifier, Verdict, NTE_USER_CANCELLED,
 };
 use super::verify::request_digest;
 
@@ -173,6 +173,17 @@ pub trait VerificationApi: Send + Sync {
     ) -> Result<Vec<u8>, ApiError>;
     /// `true` only if `signature` is a valid signature of `digest` under `key`.
     fn check(&self, key: &[u8], digest: &[u8; 32], signature: &[u8]) -> bool;
+    /// The platform's account chooser; see [`Prompter::choose`].
+    /// The box must close when `cancel` is set: the OS has stopped waiting for the answer.
+    fn choose(
+        &self,
+        _window: isize,
+        _rp_id: &str,
+        _accounts: &[String],
+        _cancel: &CancelToken,
+    ) -> Choice {
+        Choice::Unavailable
+    }
 }
 
 /// The person is verified only if the OS prompt for this transaction returned a result that verifies over this very
@@ -180,6 +191,23 @@ pub trait VerificationApi: Send + Sync {
 pub struct VerifiedPrompter<A>(pub A);
 
 impl<A: VerificationApi> Prompter for VerifiedPrompter<A> {
+    fn choose(
+        &self,
+        op: &Operation,
+        rp_id: &str,
+        accounts: &[String],
+        cancel: &CancelToken,
+    ) -> Choice {
+        if cancel.is_cancelled() {
+            return Choice::Cancelled;
+        }
+        let choice = self.0.choose(op.window, rp_id, accounts, cancel);
+        if cancel.is_cancelled() {
+            return Choice::Cancelled;
+        }
+        choice
+    }
+
     fn verify_user(&self, op: &Operation, prompt: &Prompt, cancel: &CancelToken) -> Verdict {
         if cancel.is_cancelled() {
             return Verdict::Cancelled;

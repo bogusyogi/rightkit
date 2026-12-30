@@ -37,7 +37,28 @@ public protocol IndexedChooserLibrary: VaultCopyLibrary {
 /// A `VaultCopyLibrary` that can unwrap the 32-byte Account Root Key once at host-app enrolment (`rkvp_vault_enrol`).
 /// Never called from an AutoFill extension.
 public protocol VaultCopyEnrolLibrary: VaultCopyLibrary {
-    func enrol(path: String, password: String, secretKey: String) throws -> Data
+    func enrol(path: String, password: String) throws -> Data
+}
+
+/// What the phone's own vault needs beyond fills: one-time codes, website signals, and the calls that install and sync
+/// it (crate `rightkit-vault-provider`, modules `phone` and `signals`). Request JSON field names follow the Rust side.
+public protocol PhoneVaultLibrary: VaultCopyLibrary {
+    func oneTimeCode(_ vault: Vault, recordID: String, serviceURL: String) throws -> Data
+    /// `{entries: [...]}` for `requestJSON` `{services, codes_only}`.
+    func loginEntries(_ vault: Vault, requestJSON: String) throws -> Data
+    /// One step of getting in; `{screen, ...}`. Blocks: never on the main thread.
+    func phoneAccount(requestJSON: Data) throws -> Data
+    func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data)
+    func joinStep(_ join: OpaquePointer, code: String?) throws -> Data
+    func joinClose(_ join: OpaquePointer)
+    /// `{credential_id, attestation_object}` for the system's own registration request.
+    func registerPasskey(path: String, key: Data, requestJSON: String, userVerified: Bool) throws -> Data
+    func queueSignal(vaultPath: String, signalJSON: String) throws
+    func applySignals(vaultPath: String, key: Data) throws -> Data
+    func unlockHeader(requestJSON: Data) throws -> Data
+    func installPhoneVault(requestJSON: Data, key: Data) throws
+    /// Blocks for the requests: never call it on the main thread.
+    func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data
 }
 
 public extension VaultCopyLibrary {

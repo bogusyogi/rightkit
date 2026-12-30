@@ -1,5 +1,6 @@
 package com.orthiclabs.rightkit.android.unlock
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -25,7 +26,7 @@ public enum class UnlockFailure {
     /** This device has not enrolled device unlock. */
     NOT_ENROLLED,
 
-    /** The enrolled biometrics changed or the key is gone: the blob was retired; a password and Secret Key are the way back. */
+    /** The enrolled biometrics changed or the key is gone: the blob was retired; the master password is the way back. */
     INVALIDATED,
 
     /** The person dismissed the prompt. */
@@ -39,15 +40,40 @@ public enum class UnlockFailure {
 }
 
 /**
+ * How the key is bound to the person. [perUse]: every use of the key needs its own authentication, carried by the prompt's
+ * cipher. Without it the key opens for a few seconds after an authentication, which is the only way Android 9 and 10 accept
+ * the screen lock for a Keystore key. [deviceCredential]: the screen lock PIN, pattern or password works beside a biometric.
+ */
+internal data class UnlockPolicy(val perUse: Boolean, val deviceCredential: Boolean)
+
+internal fun unlockPolicy(sdk: Int, allowDeviceCredential: Boolean): UnlockPolicy =
+    UnlockPolicy(
+        perUse = !allowDeviceCredential || sdk >= Build.VERSION_CODES.R,
+        deviceCredential = allowDeviceCredential,
+    )
+
+/** The authenticators the prompt offers under [policy]. */
+internal fun promptAuthenticators(policy: UnlockPolicy): Int =
+    when {
+        !policy.deviceCredential -> BiometricManager.Authenticators.BIOMETRIC_STRONG
+        policy.perUse ->
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        // BIOMETRIC_STRONG with DEVICE_CREDENTIAL is not supported before Android 11.
+        else -> BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    }
+
+/**
  * The app's names for one device unlock. [keyAlias] names the Keystore key, [directory] and [blobName] the sealed blob under
  * the app's private files directory, and [aad] is the associated data the blob is sealed with. Changing any of them makes an
- * existing enrolment unreadable, so an app fixes them once.
+ * existing enrolment unreadable, so an app fixes them once. [allowDeviceCredential] lets the screen lock PIN, pattern or
+ * password unlock too; it changes how the key is made, so an app that changes it must also change [keyAlias].
  */
 public class DeviceUnlockConfig(
     public val keyAlias: String,
     public val directory: String,
     public val blobName: String,
     public val aad: ByteArray,
+    public val allowDeviceCredential: Boolean = false,
 )
 
 /**
@@ -58,8 +84,11 @@ public interface UnlockDevice<A : Any> {
     /** Whether a sealed blob and its key both exist. */
     public fun isEnrolled(): Boolean
 
-    /** Whether a strong biometric is enrolled and usable right now. */
+    /** Whether the person can be verified right now. */
     public fun canAuthenticate(): Boolean
+
+    /** True when the prompt may be a screen of its own that stops the activity behind it. */
+    public val promptCoversScreen: Boolean get() = false
 
     /**
      * Prompts for the person and gives [onKey] the 32-byte root key. The callback owns the array and must wipe it. Exactly one of
@@ -93,12 +122,14 @@ public interface UnlockDevice<A : Any> {
  * a `BiometricPrompt` with a `CryptoObject`.
  *
  * Key policy (each line is a documented `KeyGenParameterSpec` setting):
- *  - `setUserAuthenticationRequired(true)` with a validity duration of 0 (API 30+ `setUserAuthenticationParameters(0,
- *    AUTH_BIOMETRIC_STRONG)`) or -1 (API 28 and 29): **authentication for every use**, strong biometric only. There is no device
- *    credential fallback: a device PIN with a `CryptoObject` is not supported below API 30. The fallback is the app's password
- *    path.
- *  - `setInvalidatedByBiometricEnrollment(true)`: a new fingerprint or face enrolment makes the key unusable
- *    (`KeyPermanentlyInvalidatedException`), which retires the blob.
+ *  - `setUserAuthenticationRequired(true)`. With a biometric only, or from Android 11, **every use needs its own
+ *    authentication** (`setUserAuthenticationParameters(0, ...)`, or a validity of -1 before Android 11).
+ *  - [DeviceUnlockConfig.allowDeviceCredential] adds the screen lock PIN, pattern or password. On Android 9 and 10 that is
+ *    only possible with a time-bound key: it opens for [CREDENTIAL_WINDOW_SECONDS] after any authentication, including the
+ *    phone's own unlock. The app still prompts before every use.
+ *  - `setInvalidatedByBiometricEnrollment(true)`: with a biometric only, a new fingerprint or face makes the key unusable
+ *    (`KeyPermanentlyInvalidatedException`), which retires the blob. A key the screen lock can open survives it; removing
+ *    the screen lock retires it.
  *  - `setIsStrongBoxBacked(true)` first, falling back to the TEE-backed Keystore when the device has no StrongBox.
  *
  * Not claimed: that the key protects against a fully compromised OS, or that a device whose only biometric is "weak" face
@@ -116,9 +147,17 @@ public class DeviceUnlockKey(
 
     override fun isEnrolled(): Boolean = file.exists() && existingKey() != null
 
+    private val policy: UnlockPolicy = unlockPolicy(Build.VERSION.SDK_INT, config.allowDeviceCredential)
+
+    override val promptCoversScreen: Boolean get() = !policy.perUse
+
     override fun canAuthenticate(): Boolean =
-        BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+        if (policy.perUse) {
+            BiometricManager.from(context).canAuthenticate(promptAuthenticators(policy)) ==
+                BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+        }
 
     override fun unlock(
         activity: FragmentActivity,
@@ -134,29 +173,12 @@ public class DeviceUnlockKey(
             onFailure(UnlockFailure.NOT_ENROLLED)
             return
         }
-        val cipher = try {
-            Cipher.getInstance(TRANSFORMATION).also {
-                it.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(DeviceUnlockBlob.TAG_BITS, blob.iv))
-            }
-        } catch (e: KeyPermanentlyInvalidatedException) {
-            retire()
-            onFailure(UnlockFailure.INVALIDATED)
-            return
-        } catch (e: GeneralSecurityException) {
-            onFailure(UnlockFailure.FAILED)
-            return
-        }
-        prompt(activity, title, subtitle, negative, cipher, onFailure) { authorised ->
-            try {
-                authorised.updateAAD(config.aad)
-                onKey(authorised.doFinal(blob.sealed))
-            } catch (e: KeyPermanentlyInvalidatedException) {
-                // A biometric change can surface here, after the prompt, not only in init(): retire the blob the same way.
-                retire()
-                onFailure(UnlockFailure.INVALIDATED)
-            } catch (e: GeneralSecurityException) {
-                onFailure(UnlockFailure.FAILED)
-            }
+        authorise(
+            activity, title, subtitle, negative, onFailure,
+            open = { it.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(DeviceUnlockBlob.TAG_BITS, blob.iv)) },
+        ) { cipher ->
+            cipher.updateAAD(config.aad)
+            onKey(cipher.doFinal(blob.sealed))
         }
     }
 
@@ -176,26 +198,67 @@ public class DeviceUnlockKey(
             onFailure(UnlockFailure.UNAVAILABLE)
             return
         }
-        val cipher = try {
-            val key = generateKey()
-            // generateKey() has already removed the old key, so the old blob can no longer open. Drop it now, whatever the
-            // outcome of this prompt, so the state says "not enrolled" instead of an unusable enrolment.
-            AtomicFile(file).delete()
-            Cipher.getInstance(TRANSFORMATION).also { it.init(Cipher.ENCRYPT_MODE, key) }
+        val key = try {
+            generateKey()
         } catch (e: GeneralSecurityException) {
             onFailure(UnlockFailure.FAILED)
             return
         }
-        prompt(activity, title, null, negative, cipher, onFailure) { authorised ->
+        // generateKey() has already removed the old key, so the old blob can no longer open. Drop it now, whatever the
+        // outcome of this prompt, so the state says "not enrolled" instead of an unusable enrolment.
+        AtomicFile(file).delete()
+        authorise(
+            activity, title, null, negative, onFailure,
+            open = { it.init(Cipher.ENCRYPT_MODE, key) },
+        ) { cipher ->
+            cipher.updateAAD(config.aad)
+            val sealed = cipher.doFinal(rootKey)
+            writeBlob(cipher.iv, sealed)
+            onDone()
+        }
+    }
+
+    /**
+     * Prompts for the person and runs [use] with a cipher that [open] initialised. A per-use key is initialised before the
+     * prompt, which then authorises that very cipher; a time-bound key only after it. A key that can no longer open
+     * anything is retired wherever that shows.
+     */
+    private fun authorise(
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String?,
+        negative: String,
+        onFailure: (UnlockFailure) -> Unit,
+        open: (Cipher) -> Unit,
+        use: (Cipher) -> Unit,
+    ) {
+        fun guarded(step: () -> Unit) {
             try {
-                authorised.updateAAD(config.aad)
-                val sealed = authorised.doFinal(rootKey)
-                writeBlob(authorised.iv, sealed)
-                onDone()
+                step()
+            } catch (e: KeyPermanentlyInvalidatedException) {
+                retire()
+                onFailure(UnlockFailure.INVALIDATED)
             } catch (e: GeneralSecurityException) {
                 onFailure(UnlockFailure.FAILED)
             } catch (e: IOException) {
                 onFailure(UnlockFailure.FAILED)
+            }
+        }
+        guarded {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            if (policy.perUse) {
+                open(cipher)
+                prompt(activity, title, subtitle, negative, BiometricPrompt.CryptoObject(cipher), onFailure) { result ->
+                    val authorised = result.cryptoObject?.cipher
+                    if (authorised == null) onFailure(UnlockFailure.FAILED) else guarded { use(authorised) }
+                }
+            } else {
+                prompt(activity, title, subtitle, negative, null, onFailure) {
+                    guarded {
+                        open(cipher)
+                        use(cipher)
+                    }
+                }
             }
         }
     }
@@ -205,14 +268,13 @@ public class DeviceUnlockKey(
         title: String,
         subtitle: String?,
         negative: String,
-        cipher: Cipher,
+        crypto: BiometricPrompt.CryptoObject?,
         onFailure: (UnlockFailure) -> Unit,
-        onAuthorised: (Cipher) -> Unit,
+        onSuccess: (BiometricPrompt.AuthenticationResult) -> Unit,
     ) {
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                val authorised = result.cryptoObject?.cipher
-                if (authorised == null) onFailure(UnlockFailure.FAILED) else onAuthorised(authorised)
+                onSuccess(result)
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -223,13 +285,16 @@ public class DeviceUnlockKey(
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .apply { if (subtitle != null) setSubtitle(subtitle) }
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText(negative)
+            .setAllowedAuthenticators(promptAuthenticators(policy))
+            // The system draws its own way out when the screen lock is offered, and refuses a second one.
+            .apply { if (!policy.deviceCredential) setNegativeButtonText(negative) }
             .build()
         try {
-            BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
-                .authenticate(info, BiometricPrompt.CryptoObject(cipher))
+            val shown = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
+            if (crypto == null) shown.authenticate(info) else shown.authenticate(info, crypto)
         } catch (e: IllegalStateException) {
+            onFailure(UnlockFailure.UNAVAILABLE)
+        } catch (e: IllegalArgumentException) {
             onFailure(UnlockFailure.UNAVAILABLE)
         }
     }
@@ -263,12 +328,17 @@ public class DeviceUnlockKey(
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Timeout 0: every use needs a fresh authentication, strong biometric only.
-            spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            // Timeout 0: every use needs a fresh authentication.
+            val types = if (policy.deviceCredential) {
+                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+            } else {
+                KeyProperties.AUTH_BIOMETRIC_STRONG
+            }
+            spec.setUserAuthenticationParameters(0, types)
         } else {
-            // API 28 and 29: -1 means every use needs a fingerprint (or strong biometric) authentication.
+            // API 28 and 29: -1 means every use needs a fingerprint; a window is what lets the screen lock in.
             @Suppress("DEPRECATION")
-            spec.setUserAuthenticationValidityDurationSeconds(-1)
+            spec.setUserAuthenticationValidityDurationSeconds(if (policy.perUse) -1 else CREDENTIAL_WINDOW_SECONDS)
         }
         if (strongBox) spec.setIsStrongBoxBacked(true)
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
@@ -314,6 +384,7 @@ public class DeviceUnlockKey(
     public companion object {
         /** The length of the root key this class seals. */
         public const val ROOT_KEY_BYTES: Int = 32
+        private const val CREDENTIAL_WINDOW_SECONDS = 10
         private const val PROVIDER = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
@@ -341,6 +412,7 @@ internal fun failureForPromptError(errorCode: Int): UnlockFailure =
         BiometricPrompt.ERROR_HW_NOT_PRESENT,
         BiometricPrompt.ERROR_HW_UNAVAILABLE,
         BiometricPrompt.ERROR_NO_BIOMETRICS,
+        BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL,
         BiometricPrompt.ERROR_LOCKOUT,
         BiometricPrompt.ERROR_LOCKOUT_PERMANENT,
         -> UnlockFailure.UNAVAILABLE

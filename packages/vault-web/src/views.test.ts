@@ -6,7 +6,6 @@ import { VaultCallError, describeVaultError } from "./client.js";
 import { buildItemDraft } from "./draft.js";
 import { EnrollClient } from "./enroll/client.js";
 import { EnrollError, describeEnrollError, type EnrollCopy, type EnrollErrorCode, ENROLL_ERROR_CODES } from "./enroll/errors.js";
-import { createPairing } from "./enroll/pairing.js";
 import { createPrfPanel } from "./enroll/prf-panel.js";
 import { createRevokedGate } from "./enroll/revoked-gate.js";
 import { createItemEditor } from "./item-form.js";
@@ -14,7 +13,6 @@ import { createItemPane } from "./item-pane.js";
 import type { VaultSession } from "./session.js";
 import { createSyncPass } from "./sync-pass.js";
 import type { ItemSummary } from "./types.js";
-import { unlockViewSources } from "./ui-adapters.js";
 
 const settle = () => new Promise((r) => setImmediate(r));
 const item: ItemSummary = {
@@ -85,54 +83,7 @@ test("the pane deletes only what was asked about, and moves its version after a 
   assert.deepEqual([failing.getState().mode.kind, failing.getState().error], ["delete", ""]);
 });
 
-const status = (step: string, error?: string) => ({ revoked: false, prf: { present: false }, pair: { step, ...(error ? { error } : {}) } });
-
-function pairingRig(answers: Record<string, unknown>) {
-  const log: string[] = [];
-  const client = {
-    call: async (command: string) => {
-      log.push(command);
-      return answers[command];
-    },
-    stop: () => { log.push("stop"); },
-  } as unknown as Pick<EnrollClient, "call" | "stop">;
-  const session = { call: calls({ unlock: { account: "a" } }).call, opened: () => { log.push("opened"); } };
-  return { pairing: createPairing({ client, session, describe: String }), log };
-}
-
-test("pairing gates each screen on complete input and drops it once the step succeeds", async () => {
-  const { pairing, log } = pairingRig({ pair_start: status("compare"), pair_confirm: status("ready"), pair_finish: status("joined"), status: status("ready") });
-  assert.deepEqual([pairing.getState().screen, pairing.getState().ready], ["start", false]);
-  pairing.set("invitation", "  ");
-  await pairing.submit();
-  assert.equal(log.length, 0);
-  pairing.set("invitation", "invite");
-  await pairing.submit();
-  assert.deepEqual([pairing.getState().screen, pairing.getState().fields.invitation], ["compare", ""]);
-  pairing.set("code", "12345");
-  assert.equal(pairing.getState().ready, false);
-  pairing.set("code", "123 456");
-  await pairing.submit();
-  assert.deepEqual([pairing.getState().screen, pairing.getState().fields.code], ["ready", ""]);
-  pairing.set("password", "pw");
-  assert.equal(pairing.getState().ready, false);
-  pairing.set("secretKey", "key");
-  await pairing.submit();
-  assert.deepEqual([pairing.getState().fields.password, pairing.getState().fields.secretKey], ["", ""]);
-  assert.deepEqual(log.slice(-2), ["opened", "stop"]);
-});
-
-test("a failed step with no pairing error shows the start form, and leaving drops the fields and the worker", async () => {
-  for (const [error, screen] of [[undefined, "start"], ["pair_burned", "failed"]] as const) {
-    const { pairing, log } = pairingRig({ pair_start: status("failed", error) });
-    pairing.set("invitation", "invite");
-    await pairing.submit();
-    assert.equal(pairing.getState().screen, screen);
-    pairing.set("password", "pw");
-    pairing.leave();
-    assert.deepEqual([pairing.getState().fields.password, log.at(-1)], ["", "stop"]);
-  }
-});
+const status = (_step: string) => ({ revoked: false, prf: { present: false } });
 
 test("the passkey panel offers nothing unless wired, drops the secrets on acceptance and words an unsupported browser", async () => {
   const log: string[] = [];
@@ -149,9 +100,7 @@ test("the passkey panel offers nothing unless wired, drops the secrets on accept
   unsupported.set("password", "pw");
   await unsupported.enable();
   assert.equal(log.length, 0);
-  unsupported.set("secretKey", "key");
-  await unsupported.enable();
-  assert.deepEqual([unsupported.getState().error, unsupported.getState().fields, unsupported.getState().busy], ["cannot", { password: "", secretKey: "" }, false]);
+  assert.deepEqual([unsupported.getState().error, unsupported.getState().fields, unsupported.getState().busy], ["cannot", { password: "" }, false]);
   unsupported.watch()();
   await settle();
   assert.deepEqual(log, ["status", "prf_abort"]);
@@ -180,12 +129,14 @@ test("the revoked gate follows status and revocation, and reloads only after the
 
 test("a sync pass reports its outcome, or the worded error it threw", async () => {
   const revocation = { reconcilePass: async () => "unchecked" as const, serverSaysRevoked: async () => "unverified" as const };
-  const done = createSyncPass({ pass: async () => ({ status: { code: "ok" }, serverRefused: false, roster: null }), revocation, lock: () => assert.fail(), describe: () => "said" });
+  const done = createSyncPass({ pass: async () => ({ status: { code: "ok", root_rotation_owed: true }, serverRefused: false, roster: null }), revocation, lock: () => assert.fail(), describe: () => "said" });
   await done.run();
-  assert.deepEqual(done.getState(), { busy: false, outcome: "done", error: "" });
+  assert.deepEqual(done.getState(), { busy: false, outcome: "done", rotationOwed: true, error: "" });
+  await done.run();
+  assert.equal(done.getState().rotationOwed, true);
   const threw = createSyncPass({ pass: async () => { throw new Error("no"); }, revocation, lock: () => assert.fail(), describe: () => "said" });
   await threw.run();
-  assert.deepEqual(threw.getState(), { busy: false, outcome: undefined, error: "said" });
+  assert.deepEqual(threw.getState(), { busy: false, outcome: undefined, rotationOwed: false, error: "said" });
 });
 
 test("vault and enroll errors are worded from the app's copy", () => {
@@ -218,25 +169,6 @@ test("the enroll client stops when its page is hidden", () => {
   void client.call("status", {}).catch(() => undefined);
   hide?.();
   assert.equal(terminated, 1);
-});
-
-test("the unlock sources keep a refusal's code under the app's sentence, and open a new vault on acknowledgement only", async () => {
-  const log: string[] = [];
-  const session = {
-    call: calls({ enroll: { account: "a", kit: "k" } }).call,
-    unlock: async () => { throw new VaultCallError("secret_key_needed", "raw"); },
-    opened: (account: string | undefined) => { log.push(`opened:${account}`); },
-  };
-  const sources = unlockViewSources(session, { creating: false, describe: () => "Said" });
-  assert.equal(sources.needKey, true);
-  assert.equal(sources.keepTypedOnFailure, true);
-  await assert.rejects(sources.vault.unlock("pw"), { message: "Said", code: "secret_key_needed" });
-  sources.onUnlocked();
-  assert.deepEqual(log, []);
-  assert.deepEqual(await sources.vault.create("pw"), { account: "a", secret_key: "k" });
-  sources.onUnlocked();
-  sources.onUnlocked();
-  assert.deepEqual(log, ["opened:a"]);
 });
 
 test("a sync pass given the session's call sends its sync command", async () => {

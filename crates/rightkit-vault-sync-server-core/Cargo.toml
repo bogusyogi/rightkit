@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-sync-server-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
@@ -13,7 +13,7 @@ categories = ["cryptography", "authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
-rightkit-vault-sync = { version = "0.2.0", path = "../rightkit-vault-sync", default-features = false }
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
 async-trait = "0.1"
 data-encoding = "2"
 ed25519-dalek = "3"
@@ -30,7 +30,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem",
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-rightkit-vault-sync = { version = "0.2.0", path = "../rightkit-vault-sync", default-features = false, features = ["sync-store"] }
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, features = ["sync-store"] }
 
 [lints.clippy]
 unwrap_used = "deny"

@@ -1,0 +1,80 @@
+{
+  "about": "Ward format 3 key derivation and Worker proof (contracts C1, C2). Synthetic values only.",
+  "cases": [
+    {
+      "account": "acct_00000000000000000000000000000001",
+      "argon2id_hex": "853b272a44db1421c02962669a55eb0994f3cab385ed1c4c79253eee19bab49e",
+      "hkdf_prk_hex": "7746fd22844d4ade012612b33f05eda231cf389cff32e97414f8778f826fc8b3",
+      "kdf": {
+        "iterations": 3,
+        "lanes": 4,
+        "memory_kib": 65536
+      },
+      "name": "ascii",
+      "password": "correct horse battery staple",
+      "password_nfc_utf8_hex": "636f727265637420686f727365206261747465727920737461706c65",
+      "salt_hex": "000102030405060708090a0b0c0d0e0f",
+      "vault_opening_key_hex": "3b9a3b21084339499777ac4e4203c639d7ebefb7e761c2712250d53f1d44e11c",
+      "worker_auth": {
+        "account_id": "acct_00000000000000000000000000000001",
+        "action": "prove",
+        "expires_at": 1800000060,
+        "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "signature_hex": "e732217c236cc1e51f6b269ac52d3ff0f3e208972ebda25a159f02f0db518b78564fa72e011fc1115521aedf769e039feb5d8007010ac21b932e0635f8029808",
+        "transcript_hex": "00000013574152442d574f524b45522d415554482d563100000025616363745f30303030303030303030303030303030303030303030303030303030303030310000001e68747470733a2f2f776172642d73796e632e6578616d706c652e746573740000000570726f766500000010a0a1a2a3a4a5a6a7a8a9aaabacadaeaf000000006b49d23c",
+        "worker_origin": "https://ward-sync.example.test"
+      },
+      "worker_auth_public_key_hex": "f287b301ca67ba394aeafa61517ef1a4d475f70e6dd178c070660aab5334f06c",
+      "worker_auth_seed_hex": "13fcba95ef79ec3ec08c4d656bf87a7724340a13dc7890abc28eb1e96a9a8525",
+      "worker_rotate": {
+        "new_kdf": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_kib": 65536
+        },
+        "new_public_key_hex": "2666edb40914d55f25732c87702e341ae5bb972a26face8a9ba12346519496a0",
+        "new_salt_hex": "101112131415161718191a1b1c1d1e1f",
+        "signature_hex": "dc598a9c8f585f13e037f60078ac2aac844c22ae222c3e909e0c2853363e0657a16f0fd9095fb990c31c095ac7deb398386757194fe93a8148d454f88962ae07",
+        "transcript_hex": "00000013574152442d574f524b45522d415554482d563100000025616363745f30303030303030303030303030303030303030303030303030303030303030310000001e68747470733a2f2f776172642d73796e632e6578616d706c652e7465737400000006726f7461746500000010a0a1a2a3a4a5a6a7a8a9aaabacadaeaf000000006b49d23c000000202666edb40914d55f25732c87702e341ae5bb972a26face8a9ba12346519496a000000010101112131415161718191a1b1c1d1e1f000100000000000300000004"
+      }
+    },
+    {
+      "account": "acct_00000000000000000000000000000002",
+      "argon2id_hex": "184abccd0ab91545850176bbc8d82fd86de52acd7efd5190b3ffba074185b2da",
+      "hkdf_prk_hex": "6e2db0989410d615e8f3f11eed438b79024bbe9e7abd94ef2117cd2fd79e23c0",
+      "kdf": {
+        "iterations": 3,
+        "lanes": 4,
+        "memory_kib": 65536
+      },
+      "name": "needs-nfc",
+      "password": "été anchor pudding violet",
+      "password_nfc_utf8_hex": "c3a974c3a920616e63686f722070756464696e672076696f6c6574",
+      "salt_hex": "000102030405060708090a0b0c0d0e0f",
+      "vault_opening_key_hex": "03e7df5951138683f50cc8cb8b3c1706609e4b94c05f4952ab7e36421de14dfe",
+      "worker_auth": {
+        "account_id": "acct_00000000000000000000000000000002",
+        "action": "prove",
+        "expires_at": 1800000060,
+        "nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "signature_hex": "593cf0a182038de0bef97ace9787fcb2e4983f5d3969df9b832b18cba0788cb48e0bdd54265acb92c8cbc68521929488275ffb0b813fdbbaca6bf6f817f95504",
+        "transcript_hex": "00000013574152442d574f524b45522d415554482d563100000025616363745f30303030303030303030303030303030303030303030303030303030303030320000001e68747470733a2f2f776172642d73796e632e6578616d706c652e746573740000000570726f766500000010a0a1a2a3a4a5a6a7a8a9aaabacadaeaf000000006b49d23c",
+        "worker_origin": "https://ward-sync.example.test"
+      },
+      "worker_auth_public_key_hex": "04ac87fb6dac0da1398378ed4c0fd4a8f73f1b84591adef5b7967c3cba8f86d3",
+      "worker_auth_seed_hex": "417c72b41df99d543e7cd293b5c6cbe3b792188d6dea6f3f0b49d06e2557923a",
+      "worker_rotate": {
+        "new_kdf": {
+          "iterations": 3,
+          "lanes": 4,
+          "memory_kib": 65536
+        },
+        "new_public_key_hex": "5a5a2bff14a39d14617fff7b56a8ff7e41c7879315ea3b474c58dc44e33032c2",
+        "new_salt_hex": "101112131415161718191a1b1c1d1e1f",
+        "signature_hex": "dc6353b0b5bd9ee9e83f754fdfd234930bc30164989545efd12ac7b6317c81119703328e6735f394824e6189d155eaf7abed6fcbf69a7b5b63c7fde41f3baa00",
+        "transcript_hex": "00000013574152442d574f524b45522d415554482d563100000025616363745f30303030303030303030303030303030303030303030303030303030303030320000001e68747470733a2f2f776172642d73796e632e6578616d706c652e7465737400000006726f7461746500000010a0a1a2a3a4a5a6a7a8a9aaabacadaeaf000000006b49d23c000000205a5a2bff14a39d14617fff7b56a8ff7e41c7879315ea3b474c58dc44e33032c200000010101112131415161718191a1b1c1d1e1f000100000000000300000004"
+      }
+    }
+  ],
+  "suite": 1
+}

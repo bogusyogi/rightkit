@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type VisibilityFacts, capturedPassword, originOf, submitTargetOf, visibleToPerson } from "./page.js";
+import {
+  type VisibilityFacts,
+  capturedPassword,
+  classifyHit,
+  formUnchanged,
+  originOf,
+  placeRefusal,
+  sameFacts,
+  submitTargetOf,
+  visibleToPerson,
+} from "./pageJudge.js";
 
 const SHOWN: VisibilityFacts = {
   inputType: "password",
@@ -116,4 +126,32 @@ test("capture: none, two different, or three values are not a capture", () => {
   assert.equal(capturedPassword(["one", "two"]), null);
   assert.equal(capturedPassword(["same", "same", "same"]), null);
   assert.equal(capturedPassword(["same", "same", "other"]), null);
+});
+
+test("page judge: hit classification, placement refusal, fact equality and form snapshots live in Rust", () => {
+  assert.equal(classifyHit({ present: false, same: false, inside: false, label: false }), "none");
+  assert.equal(classifyHit({ present: true, same: true, inside: true, label: false }), "self");
+  assert.equal(classifyHit({ present: true, same: false, inside: true, label: false }), "inside");
+  assert.equal(classifyHit({ present: true, same: false, inside: false, label: true }), "label");
+  assert.equal(classifyHit({ present: true, same: false, inside: false, label: false }), "other");
+
+  const okPlace = { locked: false, topFrame: true, origin: "https://site.example", visibility: "visible" };
+  assert.equal(placeRefusal(okPlace, "https://site.example"), null);
+  assert.equal(placeRefusal({ ...okPlace, locked: true }, "https://site.example"), "locked");
+  assert.equal(placeRefusal({ ...okPlace, topFrame: false }, "https://site.example"), "not_top_frame");
+  assert.equal(placeRefusal(okPlace, "https://other.example"), "navigated");
+  assert.equal(placeRefusal({ ...okPlace, visibility: "hidden" }, "https://site.example"), "not_visible");
+
+  const base = {
+    type: "password", disabled: false, readOnly: false, ariaHidden: false,
+    display: "block", visibility: "visible", opacity: "1",
+    hit: { present: true, same: true, inside: false, label: false },
+  };
+  assert.equal(sameFacts(base, base), true);
+  assert.equal(sameFacts({ ...base, readOnly: true }, base), false);
+
+  assert.equal(formUnchanged(null, null, null, null), true);
+  assert.equal(formUnchanged(true, "a", "a", "a"), true);
+  assert.equal(formUnchanged(false, "a", "a", "a"), false);
+  assert.equal(formUnchanged(true, "b", "a", "a"), false);
 });

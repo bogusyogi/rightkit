@@ -1,7 +1,7 @@
 // IndexedDB for what enrollment keeps beside the vault: this browser's sealed device keys and roster pin, the passkey record
 // and the revocation marker. It is a database of its own, separate from the ciphertext store, and the app names it. Every
 // record is shape-checked on the way in and out against an allowlist, so a plaintext field is refused. Nothing here is a
-// key, a password, a Secret Key, a recovery code or a PRF output.
+// key, a password, a recovery code or a PRF output.
 import type { CiphertextStore } from "../store.js";
 import type { Envelope } from "../types.js";
 import { type DeviceRecord, type PrfRecord, type RevokedMarker, type RosterPin, isHexOf, isName } from "./types.js";

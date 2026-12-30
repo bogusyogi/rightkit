@@ -9,7 +9,11 @@
 //! only what is missing.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 
+use rightkit_password_vault::attachment::{Attachment, MAX_ATTACHMENTS};
+use rightkit_password_vault::names::{PASSKEY_CREDENTIAL_ID_FIELD, PASSKEY_RP_ID_FIELD};
 use rightkit_password_vault::{
     Collection, FieldKind, ItemDraft, ItemKind, ItemMeta, ItemSummary, Origin, Vault,
     AGENT_COLLECTION,
@@ -56,6 +60,8 @@ pub struct CommitOptions {
     pub duplicates: DuplicateMode,
     /// A tag added to every saved item.
     pub tag: Option<String>,
+    /// Where sealed attachment files are written when imported items carry attachments (e.g. 1PUX).
+    pub attachments_dir: Option<PathBuf>,
 }
 
 /// What [`commit`] would do. Counts and collection names only.
@@ -212,6 +218,21 @@ fn same_secrets(vault: &Vault, entry: &Entry<'_>, item: &ImportedItem) -> Result
 }
 
 fn verdict(vault: &Vault, index: &Index<'_>, item: &ImportedItem) -> Result<Verdict> {
+    // A passkey is the one its relying party knows by credential id. One site and account can hold several, and the
+    // stored record changes with use, so neither the account nor the secrets tell them apart.
+    if item.kind == ItemKind::Passkey {
+        if let (Some(rp), Some(id)) = (
+            item.fields.get(PASSKEY_RP_ID_FIELD),
+            item.fields.get(PASSKEY_CREDENTIAL_ID_FIELD),
+        ) {
+            let held = index.entries.iter().any(|entry| {
+                entry.kind == ItemKind::Passkey
+                    && entry.fields.get(PASSKEY_RP_ID_FIELD) == Some(rp)
+                    && entry.fields.get(PASSKEY_CREDENTIAL_ID_FIELD) == Some(id)
+            });
+            return Ok(if held { Verdict::Present } else { Verdict::New });
+        }
+    }
     let key = (item.kind, fold(item.username.as_deref().unwrap_or("")));
     let mut other = false;
     for &at in index.by_account.get(&key).into_iter().flatten() {
@@ -623,9 +644,15 @@ fn save_one(
         username,
         origins,
         fields,
-        secrets,
+        mut secrets,
+        attachments,
         ..
     } = item;
+    if let Some(dir) = &options.attachments_dir {
+        if !attachments.is_empty() {
+            seal_imported_attachments(dir, &attachments, &mut secrets)?;
+        }
+    }
     let draft = ItemDraft {
         id: None,
         collection,
@@ -639,6 +666,33 @@ fn save_one(
         keep_history: true,
     };
     Ok(vault.save(draft, now)?)
+}
+
+fn seal_imported_attachments(
+    dir: &Path,
+    attachments: &[crate::model::ImportedAttachment],
+    secrets: &mut BTreeMap<String, rightkit_password_vault::SecretString>,
+) -> Result<()> {
+    if attachments.len() > MAX_ATTACHMENTS {
+        return Err(Error::Invalid {
+            what: "attachments",
+            reason: "item has more attachments than the vault allows",
+        });
+    }
+    std::fs::create_dir_all(dir).map_err(|e| Error::Io(e.kind().to_string()))?;
+    for att in attachments {
+        let mut sealed = Vec::new();
+        let meta = Attachment::seal(&att.name, Cursor::new(att.bytes.as_slice()), &mut sealed)?;
+        let path = dir.join(meta.id());
+        std::fs::write(&path, &sealed).map_err(|e| Error::Io(e.kind().to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        secrets.insert(meta.field(), meta.to_secret()?);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -667,7 +721,7 @@ mod tests {
     }
 
     fn vault() -> Result<(Vault, String)> {
-        let (vault, _kit) = Vault::create_in_memory(
+        let vault = Vault::create_in_memory(
             "correct horse battery staple",
             "Personal",
             KdfParams::minimum(),

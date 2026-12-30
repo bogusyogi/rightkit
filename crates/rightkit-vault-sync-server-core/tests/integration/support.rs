@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use data_encoding::HEXLOWER;
 use rightkit_vault_sync::{
     Action, DeviceId, DeviceKeys, Hash, OpDraft, OpKind, PairingProof, RosterEntry,
-    SignedCheckpoint, SignedOp, ZERO_HASH,
+    SignedCheckpoint, SignedOp, SUITE_HYBRID, ZERO_HASH,
 };
 use rightkit_vault_sync_server_core::auth::mint_test_jwt;
 use rightkit_vault_sync_server_core::service::*;
@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 pub(crate) const DAY_MS: i64 = 86_400_000;
-pub(crate) const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
 pub(crate) const DUMMY_VERIFY_KEY: [u8; 32] = [
     0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
     0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
@@ -133,6 +132,7 @@ pub(crate) fn make_enroll_entry(
     subject: &DeviceKeys,
 ) -> RosterEntry {
     let mut entry = RosterEntry {
+        suite: SUITE_HYBRID,
         account: account.to_owned(),
         seq,
         prev_hash,
@@ -163,6 +163,7 @@ pub(crate) fn make_revoke_entry(
     subject: &DeviceKeys,
 ) -> RosterEntry {
     let mut entry = RosterEntry {
+        suite: SUITE_HYBRID,
         account: account.to_owned(),
         seq,
         prev_hash,
@@ -236,7 +237,124 @@ pub(crate) fn make_signed_checkpoint(
     cp
 }
 
+/// Test wrapper stores pass the newer traits straight to the memory store they wrap.
+macro_rules! delegate_auth_and_compaction {
+    ($store:ty, $field:tt) => {
+        #[async_trait::async_trait(?Send)]
+        impl rightkit_vault_sync_server_core::worker_auth::AuthStore for $store {
+            async fn load_worker_auth(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+            ) -> rightkit_vault_sync_server_core::Result<
+                Option<rightkit_vault_sync_server_core::worker_auth::WorkerAuthRecord>,
+            > {
+                self.$field.load_worker_auth(scope).await
+            }
+            async fn put_worker_auth(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+                record: &rightkit_vault_sync_server_core::worker_auth::WorkerAuthRecord,
+                expected: Option<&[u8; 32]>,
+                now_ms: i64,
+            ) -> rightkit_vault_sync_server_core::Result<bool> {
+                self.$field
+                    .put_worker_auth(scope, record, expected, now_ms)
+                    .await
+            }
+            async fn insert_once(
+                &self,
+                id: &str,
+                expires_at_ms: i64,
+            ) -> rightkit_vault_sync_server_core::Result<bool> {
+                self.$field.insert_once(id, expires_at_ms).await
+            }
+            async fn take_once(
+                &self,
+                id: &str,
+                now_ms: i64,
+            ) -> rightkit_vault_sync_server_core::Result<Option<i64>> {
+                self.$field.take_once(id, now_ms).await
+            }
+            async fn count_proof_attempt(
+                &self,
+                key: &str,
+                now_ms: i64,
+            ) -> rightkit_vault_sync_server_core::Result<i64> {
+                self.$field.count_proof_attempt(key, now_ms).await
+            }
+            async fn clear_proof_attempts(
+                &self,
+                key: &str,
+            ) -> rightkit_vault_sync_server_core::Result<()> {
+                self.$field.clear_proof_attempts(key).await
+            }
+            async fn load_vault_header(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+            ) -> rightkit_vault_sync_server_core::Result<Option<String>> {
+                self.$field.load_vault_header(scope).await
+            }
+            async fn put_vault_header(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+                header: &str,
+                now_ms: i64,
+            ) -> rightkit_vault_sync_server_core::Result<()> {
+                self.$field.put_vault_header(scope, header, now_ms).await
+            }
+        }
+
+        #[async_trait::async_trait(?Send)]
+        impl rightkit_vault_sync_server_core::compaction::CompactionStore for $store {
+            async fn record_log_reader(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+                device: &rightkit_vault_sync::DeviceId,
+            ) -> rightkit_vault_sync_server_core::Result<()> {
+                self.$field.record_log_reader(scope, device).await
+            }
+            async fn load_log_readers(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+            ) -> rightkit_vault_sync_server_core::Result<
+                std::collections::BTreeSet<rightkit_vault_sync::DeviceId>,
+            > {
+                self.$field.load_log_readers(scope).await
+            }
+            async fn load_log_meta(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+                after: u64,
+                through: u64,
+                limit: usize,
+            ) -> rightkit_vault_sync_server_core::Result<
+                Vec<rightkit_vault_sync_server_core::compaction::LogMeta>,
+            > {
+                self.$field
+                    .load_log_meta(scope, after, through, limit)
+                    .await
+            }
+            async fn compact_log_rows(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+                seqs: &[u64],
+            ) -> rightkit_vault_sync_server_core::Result<()> {
+                self.$field.compact_log_rows(scope, seqs).await
+            }
+            async fn load_freed_bytes(
+                &self,
+                scope: &rightkit_vault_sync_server_core::Scope,
+            ) -> rightkit_vault_sync_server_core::Result<u64> {
+                self.$field.load_freed_bytes(scope).await
+            }
+        }
+    };
+}
+pub(crate) use delegate_auth_and_compaction;
+
 pub(crate) struct StaleCheckpointStore(pub(crate) MemorySyncStore);
+
+delegate_auth_and_compaction!(StaleCheckpointStore, 0);
 
 #[async_trait(?Send)]
 impl SyncStore for StaleCheckpointStore {
@@ -633,6 +751,8 @@ impl SyncStore for StaleCheckpointStore {
 }
 
 pub(crate) struct SharedMemoryStore(pub(crate) std::sync::Arc<MemorySyncStore>);
+
+delegate_auth_and_compaction!(SharedMemoryStore, 0);
 
 #[async_trait(?Send)]
 impl SyncStore for SharedMemoryStore {

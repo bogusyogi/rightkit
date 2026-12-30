@@ -147,4 +147,21 @@ public struct VerifiedBackend: CredentialBackend {
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
         try await inner.passwordCandidates(forServiceURLs: serviceURLs)
     }
+
+    public func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry] {
+        try await inner.loginEntries(forServiceURLs: serviceURLs, codesOnly: codesOnly)
+    }
+
+    public func oneTimeCode(recordID: String, serviceURL: String) async throws -> String {
+        let code = try await inner.oneTimeCode(recordID: recordID, serviceURL: serviceURL)
+        guard !code.isEmpty else { throw ProviderError.refused("empty code") }
+        return code
+    }
+
+    public func savePassword(_ request: PasswordSaveRequest) async throws -> String {
+        guard !request.password.isEmpty, !request.serviceURL.isEmpty else {
+            throw ProviderError.refused("nothing to save")
+        }
+        return try await inner.savePassword(request)
+    }
 }

@@ -339,9 +339,8 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             .consume_recovery_challenge(&scope, "challenge", challenge, lookup, now_ms)
             .await?;
         let exp = taken.as_ref().map_or(0, |t| t.expires_at);
-        let msg = format!(
-            "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\n{account}\n{lookup}\n{challenge}\n{origin}\n{exp}"
-        );
+        let msg =
+            format!("rightpass-recovery/1\n{account}\n{lookup}\n{challenge}\n{origin}\n{exp}");
         // Always run a full Ed25519 verification (against a canonical dummy key/signature when
         // the challenge or account is absent) so timing does not leak account state.
         let (verify_key, verify_sig) = match taken.as_ref() {
@@ -350,7 +349,11 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         };
         let ok = self
             .verifier
-            .verify_strict(verify_key, msg.as_bytes(), verify_sig)
+            .verify_strict(
+                verify_key,
+                &rightkit_vault_sync::recovery_proof_bytes(&msg),
+                verify_sig,
+            )
             .await?;
         let Some(t) = taken else {
             return Err(self.fail_recovery(&scope, now_ms).await?);

@@ -20,7 +20,6 @@ import {
   type AgentDraftAction,
   type ConnectorInfo,
   type EnrollEvent,
-  type EnrollStep,
   type WorkloadClient,
 } from "./workloads.js";
 
@@ -33,7 +32,7 @@ export interface EnrollOptions {
 }
 
 export interface EnrollState {
-  step: EnrollStep;
+  step: "list" | "request" | "offer" | "reveal" | "scope" | "package";
   session: string;
   label: string;
   input: string;

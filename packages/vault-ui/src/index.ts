@@ -29,6 +29,8 @@ export * from "./latest.js";
 export * from "./session.js";
 export * from "./totp.js";
 export * from "./unlock.js";
+export * from "./accountController.js";
+export * from "./grantsController.js";
 export * from "./generator.js";
 export * from "./requestQueue.js";
 export * from "./pairingController.js";

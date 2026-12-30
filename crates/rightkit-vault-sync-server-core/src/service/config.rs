@@ -39,6 +39,8 @@ pub struct ServiceConfig {
     /// Enables zero-secret single-owner claiming where `POST /v2/owner/claim` verifies that the signed
     /// root roster entry's `sign_key` matches this public key instead of requiring a shared claim secret.
     pub owner_root_sign_key: Option<[u8; 32]>,
+    /// The account service's Ed25519 key; access and recovery tickets are checked against it.
+    pub ticket_public_key: Option<[u8; 32]>,
 }
 
 impl ServiceConfig {
@@ -60,6 +62,7 @@ impl ServiceConfig {
             recovery_app: None,
             enrolment_claim_secret: None,
             owner_root_sign_key: None,
+            ticket_public_key: None,
         }
     }
 
@@ -161,6 +164,24 @@ impl ServiceConfig {
             recovery_app,
             enrolment_claim_secret,
             owner_root_sign_key,
+            ticket_public_key: match get("ACCESS_TICKET_PUBLIC_KEY")
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+            {
+                None => None,
+                Some(raw) => Some(
+                    decode_hash_hex(&raw)
+                        .ok()
+                        .filter(check_strict_ed25519_pubkey)
+                        .ok_or_else(|| {
+                            ServerError::refused(
+                                503,
+                                "config_error",
+                                "ACCESS_TICKET_PUBLIC_KEY is not an Ed25519 public key in hex",
+                            )
+                        })?,
+                ),
+            },
         })
     }
 

@@ -187,7 +187,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                             "device is already in the roster; a revoked device returns only with new keys",
                         ));
                     }
-                    if snap.key_reused || entry.sign_key == entry.enc_key {
+                    if snap.key_reused {
                         return Err(ServerError::refused(
                             422,
                             "key_reuse",

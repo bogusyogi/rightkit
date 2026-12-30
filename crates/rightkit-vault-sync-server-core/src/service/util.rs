@@ -207,6 +207,13 @@ pub(super) fn parse_roster_entry_value(raw: &serde_json::Value) -> Result<(Roste
     }
     let entry: RosterEntry = serde_json::from_value(raw.clone())
         .map_err(|_| ServerError::refused(400, "bad_entry", "invalid roster entry"))?;
+    if entry.suite != SUITE_HYBRID {
+        return Err(ServerError::refused(
+            422,
+            "unknown_suite",
+            "this server does not know the device key suite",
+        ));
+    }
     if entry.seq == 0
         || entry.seq > MAX_SEQUENCE
         || entry.log_seq > MAX_SEQUENCE

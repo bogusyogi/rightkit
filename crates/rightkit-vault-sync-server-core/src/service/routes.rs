@@ -60,7 +60,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 ));
             }
             let scope = principal.scope()?;
-            self.admit_principal_with_mode(&principal, &scope, 1, now_ms, true)
+            self.admit_principal_with_mode(&principal, &scope, 1, now_ms, true, false)
                 .await?;
             return Ok(AdmittedRoute::EraseAccount { scope });
         }
@@ -93,7 +93,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             }
             let principal = self.authenticate_header(authorization, now_ms)?;
             let scope = principal.scope()?;
-            self.admit_principal(&principal, &scope, 1, now_ms).await?;
+            self.admit_for(method, &principal, &scope, now_ms).await?;
 
             let decode_zone = |raw: &str| -> Result<String> {
                 let decoded = percent_decode_path_segment(raw)
@@ -131,10 +131,16 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             };
         }
 
+        if let Some(rest) = trimmed.strip_prefix("/v2/auth/") {
+            return self
+                .admit_auth_route(method, rest, authorization, client_ip, now_ms)
+                .await;
+        }
+
         if trimmed == "/v2/files" || trimmed.starts_with("/v2/files/") {
             let principal = self.authenticate_header(authorization, now_ms)?;
             let scope = principal.scope()?;
-            self.admit_principal(&principal, &scope, 1, now_ms).await?;
+            self.admit_for(method, &principal, &scope, now_ms).await?;
 
             if trimmed == "/v2/files" {
                 if method != "GET" {
@@ -271,6 +277,22 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
 
         if trimmed.starts_with("/v2/recovery/") {
             let recovery_app = self.recovery_app()?;
+            // A vault with an account service (Ward) recovers only through `/v2/auth` (contracts
+            // 1.2), so the code-only routes are not served there. Registration stays.
+            let is_ward = self.config.allowed_apps.contains("ward")
+                || self.config.recovery_app.as_deref() == Some("ward");
+            if trimmed != "/v2/recovery/register" {
+                if self.config.ticket_public_key.is_some() {
+                    return Err(ServerError::refused(404, "not_found", "unknown route"));
+                }
+                if self.config.single_owner && is_ward {
+                    return Err(ServerError::refused(
+                        503,
+                        "auth_not_configured",
+                        "ACCESS_TICKET_PUBLIC_KEY is not configured on this deployment",
+                    ));
+                }
+            }
             return match trimmed {
                 "/v2/recovery/register" => {
                     if method != "POST" {
@@ -417,7 +439,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 }
                 let principal = self.authenticate_header(authorization, now_ms)?;
                 let scope = principal.scope()?;
-                self.admit_principal(&principal, &scope, 1, now_ms).await?;
+                self.admit_for(method, &principal, &scope, now_ms).await?;
                 if method == "GET" {
                     Ok(AdmittedRoute::ListRoster { scope })
                 } else {
@@ -438,7 +460,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 }
                 let principal = self.authenticate_header(authorization, now_ms)?;
                 let scope = principal.scope()?;
-                self.admit_principal(&principal, &scope, 1, now_ms).await?;
+                self.admit_for(method, &principal, &scope, now_ms).await?;
                 if method == "GET" {
                     Ok(AdmittedRoute::ListCheckpoints { scope })
                 } else {
@@ -466,8 +488,11 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 }
                 let principal = self.authenticate_header(authorization, now_ms)?;
                 let scope = principal.scope()?;
-                self.admit_principal(&principal, &scope, 1, now_ms).await?;
-                Ok(AdmittedRoute::PullLog { scope })
+                self.admit_for(method, &principal, &scope, now_ms).await?;
+                Ok(AdmittedRoute::PullLog {
+                    scope,
+                    device: principal.device,
+                })
             }
             _ => Err(ServerError::refused(404, "not_found", "unknown route")),
         }
@@ -506,6 +531,41 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             }
             AdmittedRoute::DeviceSession => {
                 let res = self.device_session_body(origin, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::AuthChallenge { caller } => {
+                let res = self.auth_challenge(origin, &caller, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::AuthProve { address } => {
+                let res = self.auth_prove(origin, &address, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::AuthRotate { caller, address } => {
+                let res = self
+                    .auth_rotate(origin, &caller, &address, body, now_ms)
+                    .await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::AuthHeader { reader } => {
+                let res = self.auth_header(origin, &reader, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::AuthRecover { ticket } => {
+                let res = self.auth_recover(origin, &ticket, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::PutAuthHeader { scope } => {
+                let res = self.put_auth_header(&scope, body, now_ms).await?;
+                Ok(HttpResponse::json(200, &res, &[]))
+            }
+            AdmittedRoute::AuthEnroll {
+                scope,
+                erase_cutoff_ms,
+            } => {
+                let res = self
+                    .auth_enroll(&scope, erase_cutoff_ms, body, now_ms)
+                    .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
             AdmittedRoute::ListRoster { scope } => {
@@ -724,12 +784,33 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     .await?;
                 Ok(HttpResponse::json(200, &write, &[]))
             }
-            AdmittedRoute::PullLog { scope } => {
+            AdmittedRoute::PullLog {
+                scope,
+                device: caller_device,
+            } => {
                 let params = parse_query(query)?;
                 let after = parse_after(params.get("after").map(String::as_str))?;
                 let limit = parse_limit(params.get("limit").map(String::as_str))?;
                 let device = parse_device(params.get("device").map(String::as_str))?;
+                let accepts_compacted = params.get("compacted").is_some_and(|v| v == "1");
+                if accepts_compacted {
+                    if let Some(caller_device) = caller_device.as_ref() {
+                        self.store.record_log_reader(&scope, caller_device).await?;
+                    }
+                }
                 let page = self.pull_log(&scope, after, limit, device.as_ref()).await?;
+                if !accepts_compacted
+                    && page
+                        .ops
+                        .iter()
+                        .any(|o| o.op.kind == OpKind::Put && o.op.ciphertext.is_empty())
+                {
+                    return Err(ServerError::refused(
+                        409,
+                        "client_too_old",
+                        "this log has been compacted; update the app",
+                    ));
+                }
                 Ok(HttpResponse::json(200, &page, &[]))
             }
         }

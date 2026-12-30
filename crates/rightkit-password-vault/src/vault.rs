@@ -1,37 +1,32 @@
-//! The vault: one encrypted file, locked until the password and the Secret Key open it.
+//! The vault: one encrypted file, locked until the master password opens it.
 //!
 //! On disk everything about an item is sealed: its kind, title, user name, origins and secrets. The file
 //! shows only ids, revision graph (revision ids, parents, key epochs, counters), timestamps and which collection an
 //! item is in. Nothing decrypted is written anywhere; `lock` drops every key.
 //!
-//! # Revisions, heads, tombstones (file format `rightkit-password-vault/2`)
+//! # Revisions, heads, tombstones (file format `rightkit-password-vault/3`)
 //!
 //! An item is a graph of revisions. Each revision has a random 128-bit id (`rev_` and 32 hex digits), the ids of its
-//! parents, the collection key epoch it is sealed under, and its own item key. Its two envelopes (item key wrapped
-//! by the epoch key, body sealed by the item key) are bound by `keys::RevAad`: vault id (the account id), collection
-//! id, item id, revision id and epoch. A **head** is a revision no other revision names as a parent; it is derived,
-//! never stored, so it cannot disagree with the graph. One head is the normal case. More than one is a conflict
-//! (an edit made on two devices, or an edit against a delete): the item stays readable through its newest live
-//! head, both heads are kept, [`Vault::conflicts`] lists them and only [`Vault::resolve`] merges them.
+//! parents, the collection key epoch it is sealed under, and its own item key. Its envelopes are bound by
+//! `keys::RevAad`: vault, collection, item, revision id, epoch, parents, updated time, tombstone flag and purge time.
+//! A **head** is a revision no other revision names as a parent; it is derived, never stored, so it cannot disagree
+//! with the graph. One head is the normal case. More than one is a conflict (an edit made on two devices, or an edit
+//! against a delete): the item stays readable through its newest live head, both heads are kept,
+//! [`Vault::conflicts`] lists them and only [`Vault::resolve`] merges them.
 //!
 //! Only heads keep sealed content. When a revision gains a child its key and body are dropped, leaving a stub (id,
-//! parents, epoch, counter, time) so the graph still knows it. A bounded number of earlier versions is kept inside the
-//! head's own sealed body instead (`history.rs`), until [`Vault::clear_history`]. A host that syncs must therefore export a revision right after writing it
-//! ([`Vault::export_revision`]).
+//! parents, epoch, counter, time). A bounded number of earlier versions is kept inside the head's own sealed body
+//! instead (`history.rs`), until [`Vault::clear_history`]. A host that syncs must therefore export a revision right
+//! after writing it ([`Vault::export_revision`]).
 //!
-//! `delete` writes a tombstone revision (no content) that remembers when it may be purged. A tombstoned item reads
-//! as absent (`Error::Unknown("item")`), is not listed or counted, and cannot be saved over. [`Vault::purge_tombstones`]
-//! drops items whose every head is a tombstone past its retention time.
+//! `delete` writes a tombstone revision (no content, a sealed mark) that carries when it may be purged. A tombstoned
+//! item reads as absent (`Error::Unknown("item")`), is not listed or counted, and cannot be saved over.
+//! [`Vault::purge_tombstones`] drops items whose every head is a tombstone past its retention time.
 //!
-//! # Migration from format 1
+//! # Integrity
 //!
-//! A format 1 file holds one record per item with a revision counter. On `open` each record becomes an item with one
-//! revision, in memory only: its id is derived (SHA-256 over a fixed domain, the account, collection, item and
-//! counter, first 16 bytes, so every open of the same file derives the same id), its epoch is the epoch of its
-//! collection's only key (1 for every file this crate ever wrote), it has no parents and it is marked `legacy`. A legacy
-//! revision keeps opening under its old binding (the counter). The next write of any kind persists the file as
-//! format 2, which an older build refuses to open (unknown format) instead of misreading. A legacy revision is
-//! re-sealed under the format 2 binding when it is exported, and is replaced whenever the item is saved.
+//! A manifest of every item's record and the header is sealed under the root key (`integrity.rs`) and checked on
+//! every unlock path. Files of earlier formats are refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -39,16 +34,15 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::keys::{
-    account_unlock_key, keys_equal, new_salt, open, seal, unwrap_key, wrap_key, Aad, Envelope,
-    KdfParams, RevAad, SecretKey, FORMAT,
+    keys_equal, new_salt, open, seal, unwrap_key, wrap_key, Aad, Envelope, KdfParams, MasterKeys,
+    RevAad, RootAad, FORMAT, SUITE_V1,
 };
 use crate::origin::{fills_on, Origin};
-use crate::secret::{hex_encode, random_id, Key, SecretString};
+use crate::secret::{random_id, Key, SecretString};
 
 #[cfg(all(
     not(target_arch = "wasm32"),
@@ -65,10 +59,13 @@ pub use chooser_index::{
     publish_web_chooser_index, read_indexed_web_login_candidates, stage_web_chooser_index,
     update_web_chooser_index_for_item, CHOOSER_INDEX_FORMAT_VERSION,
 };
+mod adopt;
 mod history;
+mod integrity;
 mod meta;
 #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
 mod record_store;
+mod recovery;
 mod rotation;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
 mod selected_read;
@@ -84,12 +81,11 @@ pub use selected_read::VaultItemReader;
 use history::{encode_body, remember, renew_marks_of_changed_secrets, PastVersion};
 pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
 pub use meta::{CustomField, FieldKind, ItemMeta, Section};
+pub use recovery::{RecoveryMethod, RecoveryWrap};
 pub use rotation::{RootRotation, MAX_LOCAL_RECORD_BYTES};
 
-/// The vault file's format string once it carries revision graphs. `keys::FORMAT` (format 1) stays in every AAD.
-const FILE_FORMAT_V2: &str = "rightkit-password-vault/2";
 /// The format string of an exported revision envelope.
-const ENVELOPE_FORMAT: &str = "rightkit-password-vault/revision/1";
+const ENVELOPE_FORMAT: &str = "rightkit-password-vault/revision/2";
 /// How long a tombstone is kept before `purge_tombstones` may drop it: 30 days.
 pub const TOMBSTONE_RETENTION_SECS: u64 = 30 * 24 * 60 * 60;
 /// Most parents one revision may name (the sync crate's limit).
@@ -199,18 +195,75 @@ struct StoredRevision {
     epoch: u64,
     /// Depth counter for display (`ItemSummary::revision`). Bound by the AAD only for `legacy` revisions.
     n: u64,
+    /// When its author wrote it. Sealed.
     updated_at: u64,
-    #[serde(default, skip_serializing_if = "is_false")]
-    legacy: bool,
+    /// The earlier time this device orders it by, when the author's clock was ahead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen_at: Option<u64>,
     #[serde(default, skip_serializing_if = "is_false")]
     tombstone: bool,
     /// For a tombstone: the Unix time after which `purge_tombstones` may drop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     purge_after: Option<u64>,
+    /// For an imported tombstone: keep it here at least until this time, however old it arrived.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keep_until: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<Envelope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     body: Option<Envelope>,
+    /// For a tombstone: an empty value sealed under the epoch key with the revision's binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<Envelope>,
+}
+
+impl StoredRevision {
+    /// The time this device orders and shows the revision by.
+    fn time(&self) -> u64 {
+        self.seen_at.unwrap_or(self.updated_at)
+    }
+
+    /// A revision with no sealed content yet.
+    fn unsealed(
+        id: String,
+        collection: &str,
+        parents: Vec<String>,
+        epoch: u64,
+        n: u64,
+        updated_at: u64,
+        purge_after: Option<u64>,
+    ) -> StoredRevision {
+        StoredRevision {
+            id,
+            collection: collection.to_string(),
+            parents,
+            epoch,
+            n,
+            updated_at,
+            seen_at: None,
+            tombstone: purge_after.is_some(),
+            purge_after,
+            keep_until: None,
+            key: None,
+            body: None,
+            mark: None,
+        }
+    }
+
+    fn aad<'a>(&'a self, vault: &'a str, item: &'a str, purpose: &'a str) -> RevAad<'a> {
+        RevAad {
+            vault,
+            purpose,
+            collection: &self.collection,
+            item,
+            revision: &self.id,
+            epoch: self.epoch,
+            parents: &self.parents,
+            updated_at: self.updated_at,
+            tombstone: self.tombstone,
+            purge_after: self.purge_after,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -220,55 +273,61 @@ struct StoredItem {
     revisions: Vec<StoredRevision>,
 }
 
-/// An item record of a format 1 file.
-#[derive(Deserialize)]
-struct LegacyItem {
-    id: String,
-    collection: String,
-    revision: u64,
-    updated_at: u64,
-    key: Envelope,
-    body: Envelope,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ItemRecord {
-    Current(StoredItem),
-    Legacy(LegacyItem),
-}
-
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct VaultFile {
     format: String,
+    #[serde(default)]
+    suite: u16,
     account: String,
     kdf: KdfParams,
     salt: String,
     root_key: Envelope,
     collections: Vec<StoredCollection>,
     items: Vec<StoredItem>,
+    /// Every item's record digest (`integrity.rs`).
+    #[serde(default)]
+    manifest: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    integrity: Option<Envelope>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// The file as read: either format's items.
-#[derive(Deserialize)]
-struct RawVaultFile {
-    format: String,
-    account: String,
-    kdf: KdfParams,
+/// The file as read, before [`check_file`].
+type RawVaultFile = VaultFile;
+
+/// A new master password that is derived and wrapped but not yet written, so a host can register its Worker proof key
+/// before the vault depends on it. [`Vault::commit_password`] writes it.
+pub struct PendingPassword {
+    previous: Option<MasterKeys>,
+    next: MasterKeys,
     salt: String,
+    kdf: KdfParams,
     root_key: Envelope,
-    collections: Vec<StoredCollection>,
-    items: Vec<ItemRecord>,
-    #[serde(flatten)]
-    extra: BTreeMap<String, serde_json::Value>,
+    replaces: Envelope,
 }
 
-/// What the owner keeps offline: the account id and the Secret Key in its printable form.
-pub struct EmergencyKit {
-    pub account: String,
-    pub secret_key: SecretKey,
+impl PendingPassword {
+    /// The keys of the password being replaced. `None` for a reset after recovery.
+    pub fn previous(&self) -> Option<&MasterKeys> {
+        self.previous.as_ref()
+    }
+
+    /// The new Worker proof public key.
+    pub fn public_key(&self) -> [u8; 32] {
+        self.next.proof_public_key()
+    }
+
+    /// The new salt (hex) and cost.
+    pub fn kdf(&self) -> (KdfParams, &str) {
+        (self.kdf, &self.salt)
+    }
+}
+
+/// The two sets of password keys around a change, for re-registering the Worker proof key.
+pub struct PasswordChange {
+    /// The keys of the old password. The new ones are [`Vault::master_keys`].
+    pub previous: MasterKeys,
 }
 
 /// A group of items with its own key.
@@ -397,6 +456,7 @@ impl core::fmt::Debug for CollectionKeyExport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevisionEnvelope {
     format: String,
+    suite: u16,
     vault: String,
     collection: String,
     item: String,
@@ -406,9 +466,13 @@ pub struct RevisionEnvelope {
     tombstone: bool,
     updated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    purge_after: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<Envelope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     body: Option<Envelope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<Envelope>,
 }
 
 impl RevisionEnvelope {
@@ -461,6 +525,9 @@ impl RevisionEnvelope {
         if self.format != ENVELOPE_FORMAT {
             return Err(bad("unknown envelope version"));
         }
+        if self.suite != SUITE_V1 {
+            return Err(bad("unknown suite"));
+        }
         if !valid_id(&self.vault)
             || !valid_id(&self.collection)
             || !valid_id(&self.item)
@@ -488,11 +555,16 @@ impl RevisionEnvelope {
             if self.key.is_some() || self.body.is_some() {
                 return Err(bad("a tombstone carries no content"));
             }
+            if self.mark.is_none() || self.purge_after.is_none() {
+                return Err(bad("a tombstone carries its sealed mark"));
+            }
             if self.parents.is_empty() {
                 return Err(bad("a tombstone needs a parent"));
             }
         } else if self.key.is_none() || self.body.is_none() {
             return Err(bad("a live revision carries its sealed content"));
+        } else if self.mark.is_some() || self.purge_after.is_some() {
+            return Err(bad("a live revision carries no tombstone mark"));
         }
         Ok(())
     }
@@ -512,6 +584,8 @@ impl CollectionKeys {
 struct Unlocked {
     root: Key,
     collections: BTreeMap<String, CollectionKeys>,
+    /// Held after a password unlock, not after a device or root key unlock.
+    master: Option<MasterKeys>,
 }
 
 impl Unlocked {
@@ -527,6 +601,7 @@ impl Unlocked {
         Unlocked {
             root: self.root.copy(),
             collections: collections.collect(),
+            master: self.master.as_ref().map(MasterKeys::copy),
         }
     }
 }
@@ -553,18 +628,10 @@ pub struct Vault {
     chooser_index: Option<chooser_index::AttachedChooserIndex>,
     file: VaultFile,
     unlocked: Option<Unlocked>,
+    /// Holds only the items a selected read asked for. Such a vault is read only.
+    partial: bool,
     /// Set inside `in_one_write`: `persist` waits for its end.
     write_held: bool,
-}
-
-fn root_aad(account: &str) -> Aad<'_> {
-    Aad {
-        account,
-        purpose: "root-key",
-        collection: "",
-        item: "",
-        revision: 0,
-    }
 }
 
 fn collection_key_aad<'a>(account: &'a str, collection: &'a str, epoch: u64) -> Aad<'a> {
@@ -612,20 +679,15 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
 }
 
-/// The id a migrated format 1 revision gets. Deterministic, so every open of one file agrees on it.
-fn legacy_revision_id(account: &str, collection: &str, item: &str, counter: u64) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(b"rightkit-password-vault/legacy-revision/1\0");
-    for field in [account, collection, item] {
-        hasher.update((field.len() as u32).to_be_bytes());
-        hasher.update(field.as_bytes());
+fn check_account_id(account: &str) -> Result<()> {
+    if valid_id(account) {
+        Ok(())
+    } else {
+        Err(Error::Invalid {
+            what: "account id",
+            reason: "is not well formed",
+        })
     }
-    hasher.update(counter.to_be_bytes());
-    let digest = hasher.finalize();
-    let bytes: &[u8] = digest.as_ref();
-    let mut id = String::from("rev_");
-    id.push_str(&hex_encode(bytes.get(..16).unwrap_or(bytes)));
-    id
 }
 
 fn conflict_error() -> Error {
@@ -658,7 +720,7 @@ fn heads_of(item: &StoredItem) -> Vec<&StoredRevision> {
         .iter()
         .filter(|r| !named.contains(r.id.as_str()))
         .collect();
-    heads.sort_by(|a, b| (a.updated_at, &a.id).cmp(&(b.updated_at, &b.id)));
+    heads.sort_by_key(|r| (r.time(), r.id.as_str()));
     heads
 }
 
@@ -674,6 +736,7 @@ fn prune(item: &mut StoredItem) {
         if !head_ids.contains(&revision.id) {
             revision.key = None;
             revision.body = None;
+            revision.mark = None;
         }
     }
     if item.revisions.len() <= MAX_REVISIONS_PER_ITEM {
@@ -691,7 +754,7 @@ fn prune(item: &mut StoredItem) {
         .revisions
         .iter()
         .filter(|r| !anchored.contains(&r.id))
-        .map(|r| (r.n, r.updated_at, r.id.clone()))
+        .map(|r| (r.n, r.time(), r.id.clone()))
         .collect();
     removable.sort();
     let excess = item.revisions.len() - MAX_REVISIONS_PER_ITEM;
@@ -723,65 +786,25 @@ fn would_cycle(item: &StoredItem, new_id: &str, parents: &[String]) -> bool {
     false
 }
 
-/// Read either file format into the current shape. A format 1 file is converted in memory (see the module docs).
-fn migrate(raw: RawVaultFile) -> Result<VaultFile> {
-    let legacy_file = if raw.format == FORMAT {
-        true
-    } else if raw.format == FILE_FORMAT_V2 {
-        false
-    } else {
+/// The manifest digest and integrity value of a one-item vault file, for the published vectors.
+#[cfg(test)]
+pub(crate) fn kat_integrity(bytes: &[u8], root: &Key) -> Result<(String, String, String)> {
+    let mut file: VaultFile =
+        serde_json::from_slice(bytes).map_err(|_| Error::Format("malformed"))?;
+    integrity::reseal(&mut file, root, None)?;
+    let digest = file.manifest.values().next().cloned().unwrap_or_default();
+    let sealed = file.integrity.ok_or(Error::Format("malformed"))?;
+    Ok((digest, sealed.n, sealed.c))
+}
+
+/// Refuse a file of another format or suite, and one whose structure could not be trusted.
+fn check_file(file: VaultFile) -> Result<VaultFile> {
+    if file.format != FORMAT {
         return Err(Error::Format("unknown format version"));
-    };
-    let RawVaultFile {
-        account,
-        kdf,
-        salt,
-        root_key,
-        collections,
-        items: records,
-        extra,
-        ..
-    } = raw;
-    let mut items = Vec::with_capacity(records.len());
-    for record in records {
-        match (record, legacy_file) {
-            (ItemRecord::Legacy(old), true) => {
-                let epoch = collections
-                    .iter()
-                    .find(|c| c.id == old.collection)
-                    .map_or(1, |c| c.epoch);
-                items.push(StoredItem {
-                    revisions: vec![StoredRevision {
-                        id: legacy_revision_id(&account, &old.collection, &old.id, old.revision),
-                        collection: old.collection.clone(),
-                        parents: Vec::new(),
-                        epoch,
-                        n: old.revision,
-                        updated_at: old.updated_at,
-                        legacy: true,
-                        tombstone: false,
-                        purge_after: None,
-                        key: Some(old.key),
-                        body: Some(old.body),
-                    }],
-                    id: old.id,
-                    collection: old.collection,
-                });
-            }
-            (ItemRecord::Current(item), false) => items.push(item),
-            _ => return Err(Error::Format("malformed")),
-        }
     }
-    let file = VaultFile {
-        format: FILE_FORMAT_V2.to_string(),
-        account,
-        kdf,
-        salt,
-        root_key,
-        collections,
-        items,
-        extra,
-    };
+    if file.suite != SUITE_V1 {
+        return Err(Error::Format("unknown suite"));
+    }
     validate(&file)?;
     Ok(file)
 }
@@ -846,52 +869,104 @@ struct NextRevision<'a> {
 }
 
 impl Vault {
-    /// Create a vault file with one collection and return it unlocked, with the Emergency Kit.
-    /// Refuses to overwrite an existing file.
+    /// Create a vault file with one collection and return it unlocked. Refuses to overwrite an existing file and a
+    /// master password below the strength floor.
+    /// Makes its own account id, so it is for tests only (feature `test-vaults`): a product creates under the
+    /// level-1 account id.
+    #[cfg(any(test, feature = "test-vaults"))]
     pub fn create(
         path: &Path,
         password: &str,
         first_collection: &str,
         kdf: KdfParams,
-    ) -> Result<(Vault, EmergencyKit)> {
-        check_password(password)?;
+    ) -> Result<Vault> {
+        crate::strength::check_master_password(password)?;
         if path.exists() {
             return Err(Error::AlreadyExists);
         }
-        Self::create_at(Some(path.to_path_buf()), password, first_collection, kdf)
+        Self::create_at(
+            Some(path.to_path_buf()),
+            random_id("acct_")?,
+            password,
+            first_collection,
+            kdf,
+        )
+    }
+
+    /// `create` under the level-1 account id, which contract C1 makes the vault's id: what a product creates.
+    pub fn create_for_account(
+        path: &Path,
+        account: &str,
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<Vault> {
+        check_account_id(account)?;
+        if path.exists() {
+            return Err(Error::AlreadyExists);
+        }
+        Self::create_at(
+            Some(path.to_path_buf()),
+            account.to_string(),
+            password,
+            first_collection,
+            kdf,
+        )
     }
 
     /// A vault that lives in memory only: `create` without a path, a file or the exists check. Nothing is ever
     /// written; [`Vault::to_bytes`] gives the sealed file for the caller to store.
+    /// Makes its own account id, so it is for tests only (feature `test-vaults`): a product creates under the
+    /// level-1 account id.
+    #[cfg(any(test, feature = "test-vaults"))]
     pub fn create_in_memory(
         password: &str,
         first_collection: &str,
         kdf: KdfParams,
-    ) -> Result<(Vault, EmergencyKit)> {
-        Self::create_at(None, password, first_collection, kdf)
+    ) -> Result<Vault> {
+        Self::create_at(None, random_id("acct_")?, password, first_collection, kdf)
+    }
+
+    /// `create_in_memory` under an account id the host already has. The id is part of the key derivation, so a
+    /// device that signs in from nothing must be able to learn it before it derives.
+    pub fn create_in_memory_for_account(
+        account: &str,
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<Vault> {
+        check_account_id(account)?;
+        Self::create_at(None, account.to_string(), password, first_collection, kdf)
     }
 
     fn create_at(
         path: Option<PathBuf>,
+        account: String,
         password: &str,
         first_collection: &str,
         kdf: KdfParams,
-    ) -> Result<(Vault, EmergencyKit)> {
-        check_password(password)?;
+    ) -> Result<Vault> {
+        crate::strength::check_master_password(password)?;
         kdf.validate()?;
-        let account = random_id("acct_")?;
-        let secret_key = SecretKey::generate()?;
         let salt = new_salt()?;
-        let unlock_key = account_unlock_key(password, &secret_key, &salt, kdf, &account)?;
+        let master = MasterKeys::derive_hex(password, &salt, kdf, &account)?;
         let root = Key::random()?;
+        let aad = RootAad {
+            account: &account,
+            kdf,
+            salt: &salt,
+        };
         let file = VaultFile {
-            format: FILE_FORMAT_V2.to_string(),
-            root_key: wrap_key(&unlock_key, &root_aad(&account), &root)?,
+            format: FORMAT.to_string(),
+            suite: SUITE_V1,
+            root_key: wrap_key(master.opening(), &aad, &root)?,
             account: account.clone(),
             kdf,
             salt,
             collections: Vec::new(),
             items: Vec::new(),
+            manifest: BTreeMap::new(),
+            integrity: None,
             extra: BTreeMap::new(),
         };
         let mut vault = Vault {
@@ -908,33 +983,49 @@ impl Vault {
             unlocked: Some(Unlocked {
                 root,
                 collections: BTreeMap::new(),
+                master: Some(master),
             }),
+            partial: false,
             write_held: false,
         };
         vault.add_collection(first_collection)?;
-        Ok((
-            vault,
-            EmergencyKit {
-                account,
-                secret_key,
-            },
-        ))
+        Ok(vault)
     }
 
     /// Create a native record-store vault with one collection. The completed database is published
     /// exclusively, and there is no legacy file or sidecar. Portable seals stay readable by the old format.
+    /// Makes its own account id, so it is for tests only (feature `test-vaults`): a product creates under the
+    /// level-1 account id.
+    #[cfg(any(test, feature = "test-vaults"))]
     #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
     pub fn create_record_store(
         path: &Path,
         password: &str,
         first_collection: &str,
         kdf: KdfParams,
-    ) -> Result<(Vault, EmergencyKit)> {
-        let (mut vault, kit) = Self::create_in_memory(password, first_collection, kdf)?;
+    ) -> Result<Vault> {
+        let mut vault = Self::create_in_memory(password, first_collection, kdf)?;
         let stamp = record_store::initialize(path, &vault.file)?;
         vault.path = Some(path.to_path_buf());
         vault.record_stamp = Some(stamp);
-        Ok((vault, kit))
+        Ok(vault)
+    }
+
+    /// `create_record_store` under the level-1 account id (contract C1).
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn create_record_store_for_account(
+        path: &Path,
+        account: &str,
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<Vault> {
+        let mut vault =
+            Self::create_in_memory_for_account(account, password, first_collection, kdf)?;
+        let stamp = record_store::initialize(path, &vault.file)?;
+        vault.path = Some(path.to_path_buf());
+        vault.record_stamp = Some(stamp);
+        Ok(vault)
     }
 
     /// Stage a separate record database from this snapshot. The original is never modified and
@@ -1035,6 +1126,7 @@ impl Vault {
             chooser_index: None,
             file,
             unlocked: None,
+            partial: false,
             write_held: false,
         }
     }
@@ -1050,7 +1142,7 @@ impl Vault {
         Ok(vault)
     }
 
-    /// `open` over the bytes of a vault file (format 1 or 2): parse, migrate, validate the cost. Locked, and in
+    /// `open` over the bytes of a vault file: parse, check the format and suite, validate the cost. Locked, and in
     /// memory only: `persist` writes nothing.
     pub fn open_from_bytes(bytes: &[u8]) -> Result<Vault> {
         if bytes.len() > MAX_VAULT_BYTES {
@@ -1058,7 +1150,7 @@ impl Vault {
         }
         let raw: RawVaultFile =
             serde_json::from_slice(bytes).map_err(|_| Error::Format("malformed"))?;
-        let file = migrate(raw)?;
+        let file = check_file(raw)?;
         file.kdf.validate()?;
         Ok(Vault {
             path: None,
@@ -1072,6 +1164,7 @@ impl Vault {
             chooser_index: None,
             file,
             unlocked: None,
+            partial: false,
             write_held: false,
         })
     }
@@ -1079,7 +1172,33 @@ impl Vault {
     /// Portable sealed JSON, independent of the local storage backend. Works locked.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.ensure_record_current()?;
-        serde_json::to_vec(&self.file).map_err(|_| Error::Format("vault file"))
+        let bytes =
+            |file: &VaultFile| serde_json::to_vec(file).map_err(|_| Error::Format("vault file"));
+        // Inside `in_one_write` the integrity value is from before the changes: seal the copy that leaves.
+        match (&self.unlocked, self.write_held) {
+            (Some(unlocked), true) => {
+                let mut file = self.file.clone();
+                integrity::reseal(&mut file, &unlocked.root, None)?;
+                bytes(&file)
+            }
+            _ => bytes(&self.file),
+        }
+    }
+
+    /// The vault's header with no collections and no items, sealed as a whole file of its own: what a device that
+    /// joins gets before sync brings the content. Needs the vault unlocked.
+    pub fn skeleton_bytes(&self) -> Result<Vec<u8>> {
+        let mut file = self.file.clone();
+        file.collections.clear();
+        file.items.clear();
+        file.extra.clear();
+        integrity::reseal(&mut file, &self.keys()?.root, None)?;
+        serde_json::to_vec(&file).map_err(|_| Error::Format("vault file"))
+    }
+
+    /// The key derivation settings and salt (hex) of this vault. Works locked; neither is secret.
+    pub fn kdf(&self) -> (KdfParams, &str) {
+        (self.file.kdf, &self.file.salt)
     }
 
     /// Ids of every head revision of an item, tombstone heads included. Decrypts nothing. `Unknown("item")` if absent.
@@ -1120,35 +1239,52 @@ impl Vault {
         Ok(())
     }
 
-    /// Open the key hierarchy. A wrong password, a wrong Secret Key and an altered file all answer `UnlockFailed`.
-    pub fn unlock(&mut self, password: &str, secret_key: &SecretKey) -> Result<()> {
+    /// Open the key hierarchy with the master password. A wrong password and an altered file both answer
+    /// `UnlockFailed`.
+    pub fn unlock(&mut self, password: &str) -> Result<()> {
         self.ensure_record_current()?;
-        let account = self.file.account.clone();
-        let unlock_key = account_unlock_key(
-            password,
-            secret_key,
-            &self.file.salt,
-            self.file.kdf,
-            &account,
-        )?;
-        let root = unwrap_key(&unlock_key, &root_aad(&account), &self.file.root_key)
-            .map_err(|_| Error::UnlockFailed)?;
-        self.unlock_with_root(root)
+        let master =
+            MasterKeys::derive_hex(password, &self.file.salt, self.file.kdf, &self.file.account)?;
+        self.unlock_with_master_keys(master)
     }
 
-    /// Open the key hierarchy from an Account Root Key that something other than the password and the Secret Key
-    /// released (a device record, `device.rs`). Every collection key, at every epoch, must open under it, so a root
-    /// that is not this vault's root (a stale or foreign device record) answers `UnlockFailed` and leaves the vault
-    /// locked. A vault always has at least one collection (`create` adds it and none can be removed), so that check
-    /// always runs.
+    /// `unlock` for a host that already derived the keys, to answer a Worker challenge before it had the vault.
+    pub fn unlock_with_master_keys(&mut self, master: MasterKeys) -> Result<()> {
+        self.ensure_record_current()?;
+        let root = self.root_under(&master)?;
+        self.unlock_with_root(root)?;
+        if let Some(unlocked) = &mut self.unlocked {
+            unlocked.master = Some(master);
+        }
+        Ok(())
+    }
+
+    fn root_under(&self, master: &MasterKeys) -> Result<Key> {
+        let aad = RootAad {
+            account: &self.file.account,
+            kdf: self.file.kdf,
+            salt: &self.file.salt,
+        };
+        unwrap_key(master.opening(), &aad, &self.file.root_key).map_err(|_| Error::UnlockFailed)
+    }
+
+    /// Open the key hierarchy from an Account Root Key that something other than the password released (a device
+    /// record, `device.rs`; a recovery passkey or code). The integrity value must open under it and match the file,
+    /// and every collection key at every epoch must open, so a stale or foreign root and an altered file both answer
+    /// `UnlockFailed` and leave the vault locked.
     pub(crate) fn unlock_with_root(&mut self, root: Key) -> Result<()> {
         self.ensure_record_current()?;
+        integrity::verify(&self.file, &root, !self.partial).map_err(|_| Error::UnlockFailed)?;
         let account = self.file.account.clone();
         let mut collections = BTreeMap::new();
         for c in &self.file.collections {
             collections.insert(c.id.clone(), open_collection(&root, &account, c)?);
         }
-        self.unlocked = Some(Unlocked { root, collections });
+        self.unlocked = Some(Unlocked {
+            root,
+            collections,
+            master: None,
+        });
         Ok(())
     }
 
@@ -1160,8 +1296,8 @@ impl Vault {
         )?))
     }
 
-    /// Unlock from an Account Root Key the host unsealed (feature `root-key`). Every collection key at every epoch
-    /// must open under it; a key that is not this vault's root answers `UnlockFailed` and the vault stays locked.
+    /// Unlock from an Account Root Key the host unsealed (feature `root-key`). It must pass the integrity check; a key
+    /// that is not this vault's root answers `UnlockFailed` and the vault stays locked.
     #[cfg(feature = "root-key")]
     pub fn unlock_with_root_key(&mut self, root: crate::secret::RootKey) -> Result<()> {
         let crate::secret::RootKey(key) = root;
@@ -1179,21 +1315,120 @@ impl Vault {
         self.unlocked = None;
     }
 
-    /// Re-wrap the root key under a new password. The Secret Key, the collections and the items are unchanged.
-    pub fn change_password(&mut self, new_password: &str, secret_key: &SecretKey) -> Result<()> {
-        check_password(new_password)?;
-        let account = self.file.account.clone();
+    /// The password's keys, for registering and using the Worker proof key. `None` when the vault was opened another
+    /// way; [`Vault::confirm_password`] brings them back.
+    pub fn master_keys(&self) -> Option<&MasterKeys> {
+        self.unlocked.as_ref().and_then(|u| u.master.as_ref())
+    }
+
+    /// Check the current master password on an unlocked vault, and keep its keys. `UnlockFailed` when it is wrong.
+    pub fn confirm_password(&mut self, password: &str) -> Result<()> {
+        self.keys()?;
+        let master =
+            MasterKeys::derive_hex(password, &self.file.salt, self.file.kdf, &self.file.account)?;
+        if !keys_equal(&self.root_under(&master)?, &self.keys()?.root) {
+            return Err(Error::UnlockFailed);
+        }
+        self.keys_mut()?.master = Some(master);
+        Ok(())
+    }
+
+    /// Re-wrap the root key under a new password. It takes the current password even though the vault is unlocked, so
+    /// an unattended unlocked device cannot be taken over. The collections and items are unchanged. The result holds
+    /// the old keys: the host replaces the Worker proof key with them.
+    pub fn change_password(
+        &mut self,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<PasswordChange> {
+        let pending = self.prepare_password_change(current_password, new_password)?;
+        let previous = pending
+            .previous
+            .as_ref()
+            .map(MasterKeys::copy)
+            .ok_or(Error::Locked)?;
+        self.commit_password(pending)?;
+        Ok(PasswordChange { previous })
+    }
+
+    /// The first half of [`Vault::change_password`]: check the current password and derive the new one. Nothing is
+    /// written.
+    pub fn prepare_password_change(
+        &mut self,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<PendingPassword> {
+        crate::strength::check_master_password(new_password)?;
+        self.confirm_password(current_password)?;
+        let previous = self.master_keys().map(MasterKeys::copy);
+        self.pending(previous, new_password)
+    }
+
+    /// A new master password without the old one: the forgotten password recovery (R9), after the vault was opened by
+    /// a device unlock, a recovery passkey or the recovery code. A host must not offer it otherwise. Nothing is
+    /// written until [`Vault::commit_password`].
+    pub fn prepare_password_reset(&self, new_password: &str) -> Result<PendingPassword> {
+        crate::strength::check_master_password(new_password)?;
+        self.pending(None, new_password)
+    }
+
+    /// `prepare_password_reset` and `commit_password` in one, for a host with no Worker to tell.
+    pub fn reset_password_after_recovery(&mut self, new_password: &str) -> Result<()> {
+        let pending = self.prepare_password_reset(new_password)?;
+        self.commit_password(pending)
+    }
+
+    fn pending(&self, previous: Option<MasterKeys>, new_password: &str) -> Result<PendingPassword> {
+        let account = &self.file.account;
+        let kdf = self.file.kdf;
         let salt = new_salt()?;
-        let unlock_key =
-            account_unlock_key(new_password, secret_key, &salt, self.file.kdf, &account)?;
-        let wrapped = wrap_key(&unlock_key, &root_aad(&account), &self.keys()?.root)?;
-        let old_key = std::mem::replace(&mut self.file.root_key, wrapped);
-        let old_salt = std::mem::replace(&mut self.file.salt, salt);
-        if let Err(e) = self.persist() {
+        let next = MasterKeys::derive_hex(new_password, &salt, kdf, account)?;
+        let aad = RootAad {
+            account,
+            kdf,
+            salt: &salt,
+        };
+        let root_key = wrap_key(next.opening(), &aad, &self.keys()?.root)?;
+        Ok(PendingPassword {
+            previous,
+            next,
+            salt,
+            kdf,
+            root_key,
+            replaces: self.file.root_key.clone(),
+        })
+    }
+
+    /// Write a prepared password. `Conflict` if the root key was rotated or the password changed since it was
+    /// prepared.
+    pub fn commit_password(&mut self, pending: PendingPassword) -> Result<()> {
+        self.keys()?;
+        if pending.replaces != self.file.root_key {
+            return Err(Error::Conflict);
+        }
+        let replaced = self.replaced_headers_with_current()?;
+        let old_key = std::mem::replace(&mut self.file.root_key, pending.root_key);
+        let old_salt = std::mem::replace(&mut self.file.salt, pending.salt);
+        let old_local = self.file.extra.get(rotation::LOCAL_RECORDS).cloned();
+        let write_result = self
+            .set_local_record_in_memory(rotation::REPLACED_HEADERS, Some(&replaced))
+            .and_then(|()| self.persist());
+        if let Err(e) = write_result {
             self.file.root_key = old_key;
             self.file.salt = old_salt;
+            match old_local {
+                Some(v) => {
+                    self.file
+                        .extra
+                        .insert(rotation::LOCAL_RECORDS.to_string(), v);
+                }
+                None => {
+                    self.file.extra.remove(rotation::LOCAL_RECORDS);
+                }
+            }
             return Err(e);
         }
+        self.keys_mut()?.master = Some(pending.next);
         Ok(())
     }
 
@@ -1629,7 +1864,7 @@ impl Vault {
                     revision: head.id.clone(),
                     parents: head.parents.clone(),
                     epoch: head.epoch,
-                    updated_at: head.updated_at,
+                    updated_at: head.time(),
                     tombstone: head.tombstone,
                     summary: if head.tombstone {
                         None
@@ -1777,20 +2012,8 @@ impl Vault {
         {
             return Err(history::too_large());
         }
-        let (key, sealed) = self.seal_new(collection, item_id, &id, epoch, &plaintext)?;
-        let revision = StoredRevision {
-            id,
-            collection: collection.to_string(),
-            parents,
-            epoch,
-            n,
-            updated_at: now,
-            legacy: false,
-            tombstone: false,
-            purge_after: None,
-            key: Some(key),
-            body: Some(sealed),
-        };
+        let mut revision = StoredRevision::unsealed(id, collection, parents, epoch, n, now, None);
+        self.seal_revision(item_id, &mut revision, Some(&plaintext))?;
         let previous = match existing {
             Some(at) => {
                 let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
@@ -1860,19 +2083,16 @@ impl Vault {
                 epoch,
             )
         };
-        let tombstone = StoredRevision {
-            id: random_id("rev_")?,
-            collection,
-            parents: vec![parent],
+        let mut tombstone = StoredRevision::unsealed(
+            random_id("rev_")?,
+            &collection,
+            vec![parent],
             epoch,
             n,
-            updated_at: now,
-            legacy: false,
-            tombstone: true,
-            purge_after: Some(now.saturating_add(TOMBSTONE_RETENTION_SECS)),
-            key: None,
-            body: None,
-        };
+            now,
+            Some(now.saturating_add(TOMBSTONE_RETENTION_SECS)),
+        );
+        self.seal_revision(id, &mut tombstone, None)?;
         let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
         let previous = item.clone();
         let tombstone_id = tombstone.id.clone();
@@ -1896,9 +2116,11 @@ impl Vault {
         self.file.items.retain(|item| {
             let heads = heads_of(item);
             let expired = !heads.is_empty()
-                && heads
-                    .iter()
-                    .all(|h| h.tombstone && h.purge_after.is_some_and(|t| t <= now));
+                && heads.iter().all(|h| {
+                    h.tombstone
+                        && h.purge_after.is_some_and(|t| t <= now)
+                        && h.keep_until.is_none_or(|t| t <= now)
+                });
             !expired
         });
         let purged = before - self.file.items.len();
@@ -1961,31 +2183,16 @@ impl Vault {
                 epoch,
             )
         };
-        let revision_id = random_id("rev_")?;
-        let (key, body) = match &plaintext {
-            Some(plain) => {
-                let (k, b) = self.seal_new(&collection, id, &revision_id, epoch, plain)?;
-                (Some(k), Some(b))
-            }
-            None => (None, None),
-        };
-        let merge = StoredRevision {
-            id: revision_id,
-            collection,
+        let mut merge = StoredRevision::unsealed(
+            random_id("rev_")?,
+            &collection,
             parents,
             epoch,
             n,
-            updated_at: now,
-            legacy: false,
-            tombstone,
-            purge_after: if tombstone {
-                Some(now.saturating_add(TOMBSTONE_RETENTION_SECS))
-            } else {
-                None
-            },
-            key,
-            body,
-        };
+            now,
+            tombstone.then(|| now.saturating_add(TOMBSTONE_RETENTION_SECS)),
+        );
+        self.seal_revision(id, &mut merge, plaintext.as_ref().map(|p| p.as_slice()))?;
         let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
         let previous = item.clone();
         item.revisions.push(merge);
@@ -2006,11 +2213,9 @@ impl Vault {
     // ---- revision export and import ----------------------------------------------------------------------
 
     /// One head revision as a ciphertext envelope for another device. No plaintext and no key is in it. Only a head
-    /// has content to export; any other revision answers `Unknown("revision content")`. A revision sealed under the
-    /// format 1 binding is re-sealed under the format 2 binding first (same content, same id).
-    pub fn export_revision(&mut self, item: &str, revision: &str) -> Result<RevisionEnvelope> {
+    /// has content to export; any other revision answers `Unknown("revision content")`.
+    pub fn export_revision(&self, item: &str, revision: &str) -> Result<RevisionEnvelope> {
         self.keys()?;
-        self.reseal_legacy(item, revision)?;
         let stored = self.stored(item)?;
         let rev = stored
             .revisions
@@ -2020,19 +2225,26 @@ impl Vault {
         if !rev.tombstone && (rev.key.is_none() || rev.body.is_none()) {
             return Err(Error::Unknown("revision content"));
         }
-        Ok(RevisionEnvelope {
+        Ok(self.envelope_of(&stored.id, rev))
+    }
+
+    fn envelope_of(&self, item: &str, rev: &StoredRevision) -> RevisionEnvelope {
+        RevisionEnvelope {
             format: ENVELOPE_FORMAT.to_string(),
+            suite: SUITE_V1,
             vault: self.file.account.clone(),
             collection: rev.collection.clone(),
-            item: stored.id.clone(),
+            item: item.to_string(),
             revision: rev.id.clone(),
             parents: rev.parents.clone(),
             epoch: rev.epoch,
             tombstone: rev.tombstone,
             updated_at: rev.updated_at,
+            purge_after: rev.purge_after,
             key: rev.key.clone(),
             body: rev.body.clone(),
-        })
+            mark: rev.mark.clone(),
+        }
     }
 
     /// The item's one head as an envelope whose parents are `replaced`: the revisions the other devices hold, which
@@ -2053,10 +2265,28 @@ impl Vault {
                 reason: "is still the head",
             });
         }
-        let mut envelope = self.export_revision(item, head)?;
-        envelope.parents = replaced.to_vec();
-        envelope.parents.sort();
-        envelope.parents.dedup();
+        // The parents are sealed, so the envelope is sealed anew with the replaced ones. The stored head is unchanged.
+        let mut revision = self
+            .stored(item)?
+            .revisions
+            .iter()
+            .find(|r| &r.id == head)
+            .ok_or(Error::Unknown("revision"))?
+            .clone();
+        let plaintext = if revision.tombstone {
+            None
+        } else {
+            Some(self.plain(item, &revision)?)
+        };
+        revision.parents = replaced.to_vec();
+        revision.parents.sort();
+        revision.parents.dedup();
+        self.seal_revision(
+            item,
+            &mut revision,
+            plaintext.as_ref().map(|p| p.as_slice()),
+        )?;
+        let envelope = self.envelope_of(item, &revision);
         envelope.check_shape()?;
         Ok(envelope)
     }
@@ -2096,8 +2326,9 @@ impl Vault {
                     && known.epoch == envelope.epoch
                     && known.tombstone == envelope.tombstone
                     && known.collection == envelope.collection
-                    && (known.legacy
-                        || known.key.is_none()
+                    && known.updated_at == envelope.updated_at
+                    && known.purge_after == envelope.purge_after
+                    && (known.key.is_none()
                         || known.body.is_none()
                         || (known.key == envelope.key && known.body == envelope.body));
                 return if same {
@@ -2127,9 +2358,7 @@ impl Vault {
                 });
             }
         }
-        if !envelope.tombstone {
-            self.verify_envelope(envelope)?;
-        }
+        self.verify_envelope(envelope)?;
         let (n, attached) = match existing {
             Some(at) => {
                 let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
@@ -2168,16 +2397,16 @@ impl Vault {
             parents: envelope.parents.clone(),
             epoch: envelope.epoch,
             n,
-            updated_at: envelope.updated_at.min(now),
-            legacy: false,
+            updated_at: envelope.updated_at,
+            seen_at: (envelope.updated_at > now).then_some(now),
             tombstone: envelope.tombstone,
-            purge_after: if envelope.tombstone {
-                Some(now.saturating_add(TOMBSTONE_RETENTION_SECS))
-            } else {
-                None
-            },
+            purge_after: envelope.purge_after,
+            keep_until: envelope
+                .tombstone
+                .then(|| now.saturating_add(TOMBSTONE_RETENTION_SECS)),
             key: envelope.key.clone(),
             body: envelope.body.clone(),
+            mark: envelope.mark.clone(),
         };
         let (previous, heads) = match existing {
             Some(at) => {
@@ -2225,11 +2454,8 @@ impl Vault {
         })
     }
 
-    /// Open a live envelope under the binding its own fields claim. Nothing is kept.
+    /// Open an envelope's sealed values under the binding its own fields claim. Nothing is kept.
     fn verify_envelope(&self, envelope: &RevisionEnvelope) -> Result<()> {
-        let (Some(key_env), Some(body_env)) = (&envelope.key, &envelope.body) else {
-            return Err(Error::Authentication);
-        };
         let epoch_key = self
             .keys()?
             .collections
@@ -2238,54 +2464,31 @@ impl Vault {
             .keys
             .get(&envelope.epoch)
             .ok_or(Error::Unknown("collection key epoch"))?;
-        let key_aad = RevAad {
+        let aad = |purpose| RevAad {
             vault: &envelope.vault,
-            purpose: "item-key",
+            purpose,
             collection: &envelope.collection,
             item: &envelope.item,
             revision: &envelope.revision,
             epoch: envelope.epoch,
+            parents: &envelope.parents,
+            updated_at: envelope.updated_at,
+            tombstone: envelope.tombstone,
+            purge_after: envelope.purge_after,
         };
-        let body_aad = RevAad {
-            purpose: "item-body",
-            ..key_aad
+        if envelope.tombstone {
+            let mark = envelope.mark.as_ref().ok_or(Error::Authentication)?;
+            open(epoch_key, &aad("tombstone"), mark)?;
+            return Ok(());
+        }
+        let (Some(key_env), Some(body_env)) = (&envelope.key, &envelope.body) else {
+            return Err(Error::Authentication);
         };
-        let item_key = unwrap_key(epoch_key, &key_aad, key_env)?;
-        let plaintext = open(&item_key, &body_aad, body_env)?;
+        let item_key = unwrap_key(epoch_key, &aad("item-key"), key_env)?;
+        let plaintext = open(&item_key, &aad("item-body"), body_env)?;
         // A body that opens but is not an item would break every listing: refuse it here.
-        serde_json::from_slice::<Body>(&plaintext).map_err(|_| Error::Authentication)?;
+        serde_json::from_slice::<Body>(&unpad(&plaintext)?).map_err(|_| Error::Authentication)?;
         Ok(())
-    }
-
-    /// Re-seal a format 1 revision under the format 2 binding, in place, if it still holds content.
-    fn reseal_legacy(&mut self, item_id: &str, revision_id: &str) -> Result<()> {
-        let at = self.item_at(item_id)?;
-        let (plaintext, collection, epoch) = {
-            let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
-            let rev = item
-                .revisions
-                .iter()
-                .find(|r| r.id == revision_id)
-                .ok_or(Error::Unknown("revision"))?;
-            if !rev.legacy {
-                return Ok(());
-            }
-            if rev.key.is_none() || rev.body.is_none() {
-                return Err(Error::Unknown("revision content"));
-            }
-            (self.plain(item_id, rev)?, rev.collection.clone(), rev.epoch)
-        };
-        let (key, body) = self.seal_new(&collection, item_id, revision_id, epoch, &plaintext)?;
-        let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
-        let rev = item
-            .revisions
-            .iter_mut()
-            .find(|r| r.id == revision_id)
-            .ok_or(Error::Unknown("revision"))?;
-        rev.key = Some(key);
-        rev.body = Some(body);
-        rev.legacy = false;
-        self.persist()
     }
 
     // ---- internals ----------------------------------------------------------------------------------------
@@ -2323,41 +2526,48 @@ impl Vault {
         Ok((item, revision))
     }
 
-    /// Seal a new item key and body for a revision: the key wrapped by the epoch key, both bound by `RevAad`.
-    fn seal_new(
+    /// Seal a revision's content under its epoch key, bound to everything the revision says about itself: a new item
+    /// key and padded body, or for a tombstone (`None`) the empty mark.
+    fn seal_revision(
         &self,
-        collection: &str,
         item: &str,
-        revision: &str,
-        epoch: u64,
-        plaintext: &[u8],
-    ) -> Result<(Envelope, Envelope)> {
+        revision: &mut StoredRevision,
+        plaintext: Option<&[u8]>,
+    ) -> Result<()> {
+        let account = &self.file.account;
         let epoch_key = self
             .keys()?
             .collections
-            .get(collection)
+            .get(&revision.collection)
             .ok_or(Error::Unknown("collection"))?
-            .key(epoch)?;
-        let key_aad = RevAad {
-            vault: &self.file.account,
-            purpose: "item-key",
-            collection,
-            item,
-            revision,
-            epoch,
+            .key(revision.epoch)?;
+        let (key, body, mark) = match plaintext {
+            Some(plaintext) => {
+                let item_key = Key::random()?;
+                let key = wrap_key(
+                    epoch_key,
+                    &revision.aad(account, item, "item-key"),
+                    &item_key,
+                )?;
+                let body = seal(
+                    &item_key,
+                    &revision.aad(account, item, "item-body"),
+                    &pad(plaintext),
+                )?;
+                (Some(key), Some(body), None)
+            }
+            None => {
+                let mark = seal(epoch_key, &revision.aad(account, item, "tombstone"), b"")?;
+                (None, None, Some(mark))
+            }
         };
-        let body_aad = RevAad {
-            purpose: "item-body",
-            ..key_aad
-        };
-        let item_key = Key::random()?;
-        Ok((
-            wrap_key(epoch_key, &key_aad, &item_key)?,
-            seal(&item_key, &body_aad, plaintext)?,
-        ))
+        revision.key = key;
+        revision.body = body;
+        revision.mark = mark;
+        Ok(())
     }
 
-    /// The decrypted body bytes of a revision that holds content.
+    /// The decrypted body bytes of a revision that holds content, without the padding.
     fn plain(&self, item_id: &str, rev: &StoredRevision) -> Result<Zeroizing<Vec<u8>>> {
         let account = &self.file.account;
         let (Some(key_env), Some(body_env)) = (&rev.key, &rev.body) else {
@@ -2369,36 +2579,12 @@ impl Vault {
             .get(&rev.collection)
             .ok_or(Error::Authentication)?
             .key(rev.epoch)?;
-        if rev.legacy {
-            let key_aad = Aad {
-                account,
-                purpose: "item-key",
-                collection: &rev.collection,
-                item: item_id,
-                revision: rev.n,
-            };
-            let body_aad = Aad {
-                purpose: "item-body",
-                ..key_aad
-            };
-            let item_key = unwrap_key(epoch_key, &key_aad, key_env)?;
-            open(&item_key, &body_aad, body_env)
-        } else {
-            let key_aad = RevAad {
-                vault: account,
-                purpose: "item-key",
-                collection: &rev.collection,
-                item: item_id,
-                revision: &rev.id,
-                epoch: rev.epoch,
-            };
-            let body_aad = RevAad {
-                purpose: "item-body",
-                ..key_aad
-            };
-            let item_key = unwrap_key(epoch_key, &key_aad, key_env)?;
-            open(&item_key, &body_aad, body_env)
-        }
+        let item_key = unwrap_key(epoch_key, &rev.aad(account, item_id, "item-key"), key_env)?;
+        unpad(&open(
+            &item_key,
+            &rev.aad(account, item_id, "item-body"),
+            body_env,
+        )?)
     }
 
     fn body(&self, item: &StoredItem, rev: &StoredRevision) -> Result<Body> {
@@ -2420,50 +2606,89 @@ impl Vault {
         Ok(self.visible(id)?.1.epoch)
     }
 
-    fn persist_pushed_revision(&self, existing: Option<usize>) -> Result<()> {
-        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
-        if let (Some(path), Some(stamp)) = (&self.path, &self.record_stamp) {
-            if self.write_held {
-                return Ok(());
-            }
-            let position = existing.unwrap_or_else(|| self.file.items.len().saturating_sub(1));
-            let item = self
-                .file
-                .items
-                .get(position)
-                .ok_or(Error::Unknown("item"))?;
-            let (previous_generation, _) = record_store::persist_item(path, position, item, stamp)?;
-            let _ = previous_generation;
-            #[cfg(feature = "root-key")]
-            if let Some(attached) = &self.chooser_index {
-                if chooser_index::update_web_chooser_index_for_item(
-                    self,
-                    &attached.path,
-                    &attached.key,
-                    &item.id,
-                    previous_generation,
-                )
-                .is_err()
-                {
-                    let _rebuilt = chooser_index::publish_web_chooser_index(
-                        self,
-                        &attached.path,
-                        &attached.key,
-                    );
-                }
-            }
-            return Ok(());
-        }
-        let _ = existing;
-        self.persist()
-    }
-
-    /// Write the file atomically with owner-only permissions. Only sealed data is written. An in-memory vault
-    /// writes nothing.
-    fn persist(&self) -> Result<()> {
+    /// Write after one item changed or was appended (`existing` is `None`).
+    fn persist_pushed_revision(&mut self, existing: Option<usize>) -> Result<()> {
         if self.write_held {
             return Ok(());
         }
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if self.path.is_some() && self.record_stamp.is_some() {
+            let position = existing.unwrap_or_else(|| self.file.items.len().saturating_sub(1));
+            return self.persist_one_record(position);
+        }
+        let position = existing.unwrap_or_else(|| self.file.items.len().saturating_sub(1));
+        self.persist_covering(Some(position))
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    fn persist_one_record(&mut self, position: usize) -> Result<()> {
+        let manifest = self.file.manifest.clone();
+        let sealed = self.file.integrity.clone();
+        let root = self.keys()?.root.copy();
+        integrity::reseal(&mut self.file, &root, Some(position))?;
+        let written = match (
+            &self.path,
+            &self.record_stamp,
+            self.file.items.get(position),
+        ) {
+            (Some(path), Some(stamp), Some(item)) => {
+                record_store::persist_item(path, &self.file, position, item, stamp)
+            }
+            _ => Err(Error::Unknown("item")),
+        };
+        let previous_generation = match written {
+            Ok((previous, _)) => previous,
+            Err(e) => {
+                self.file.manifest = manifest;
+                self.file.integrity = sealed;
+                return Err(e);
+            }
+        };
+        #[cfg(feature = "root-key")]
+        if let (Some(attached), Some(item)) = (&self.chooser_index, self.file.items.get(position)) {
+            if chooser_index::update_web_chooser_index_for_item(
+                self,
+                &attached.path,
+                &attached.key,
+                &item.id,
+                previous_generation,
+            )
+            .is_err()
+            {
+                let _rebuilt =
+                    chooser_index::publish_web_chooser_index(self, &attached.path, &attached.key);
+            }
+        }
+        #[cfg(not(feature = "root-key"))]
+        let _ = previous_generation;
+        Ok(())
+    }
+
+    /// Reseal the integrity value and write the file atomically with owner-only permissions. Only sealed data is
+    /// written. An in-memory vault writes nothing. When the write fails the integrity value is as it was, so a caller
+    /// that restores its own change leaves the vault consistent.
+    fn persist(&mut self) -> Result<()> {
+        self.persist_covering(None)
+    }
+
+    /// `persist` when only the item at `changed` differs, so the others are not hashed again.
+    fn persist_covering(&mut self, changed: Option<usize>) -> Result<()> {
+        if self.write_held {
+            return Ok(());
+        }
+        let manifest = self.file.manifest.clone();
+        let sealed = self.file.integrity.clone();
+        let root = self.keys()?.root.copy();
+        integrity::reseal(&mut self.file, &root, changed)?;
+        let written = self.write_out();
+        if written.is_err() {
+            self.file.manifest = manifest;
+            self.file.integrity = sealed;
+        }
+        written
+    }
+
+    fn write_out(&self) -> Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
@@ -2507,7 +2732,7 @@ fn summary_from(item: &StoredItem, rev: &StoredRevision, body: &Body) -> ItemSum
         secret_fields: body.secrets.keys().cloned().collect(),
         meta: body.meta.clone(),
         revision: rev.n,
-        updated_at: rev.updated_at,
+        updated_at: rev.time(),
     }
 }
 
@@ -2521,14 +2746,27 @@ fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn check_password(password: &str) -> Result<()> {
-    if password.chars().count() < 8 {
-        return Err(Error::Invalid {
-            what: "password",
-            reason: "must be at least 8 characters",
-        });
-    }
-    Ok(())
+/// Item bodies are padded before sealing so their length says little about them: a `0x80` byte, then zeros to the
+/// next multiple of 256 up to 8 KiB, and of 4 KiB above that.
+pub(crate) fn pad(plaintext: &[u8]) -> Zeroizing<Vec<u8>> {
+    let needed = plaintext.len() + 1;
+    let block = if needed <= 8 * 1024 { 256 } else { 4 * 1024 };
+    let mut out = Zeroizing::new(Vec::with_capacity(needed.next_multiple_of(block)));
+    out.extend_from_slice(plaintext);
+    out.push(0x80);
+    out.resize(needed.next_multiple_of(block), 0);
+    out
+}
+
+fn unpad(padded: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    let end = padded
+        .iter()
+        .rposition(|b| *b != 0)
+        .filter(|at| padded.get(*at) == Some(&0x80))
+        .ok_or(Error::Authentication)?;
+    Ok(Zeroizing::new(
+        padded.get(..end).ok_or(Error::Authentication)?.to_vec(),
+    ))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2581,12 +2819,11 @@ mod tests {
 
     #[test]
     fn an_item_moved_on_another_device_moves_here_and_takes_later_changes() -> Result<()> {
-        let (mut here, kit) =
-            Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+        let mut here = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let personal = here.collections()?.remove(0).id;
         let work = here.add_collection("Work")?.id;
         let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
-        there.unlock("correct horse", &kit.secret_key)?;
+        there.unlock("correct horse")?;
         let item = here.save(draft(&personal, None), 1)?.id;
         let mut sent = Vec::new();
         for (at, collection, password) in [
@@ -2622,8 +2859,7 @@ mod tests {
 
     #[test]
     fn a_tombstone_carries_no_key_and_no_payload() -> Result<()> {
-        let (mut vault, _) =
-            Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let first = vault.save(draft(&collection, None), 1_000)?;
         let second = vault.save(draft(&collection, Some(first.id.clone())), 2_000)?;

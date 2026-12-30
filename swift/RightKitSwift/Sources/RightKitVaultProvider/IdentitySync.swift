@@ -59,6 +59,13 @@ public protocol IdentityStoreClient: Sendable {
     func removeAll() async throws
     /// Removes specific entries (a stale one the extension found it cannot fill).
     func remove(_ records: [IdentityRecord]) async throws
+    /// Adds entries beside those already saved (an item the extension has just written).
+    func save(_ records: [IdentityRecord]) async throws
+}
+
+public extension IdentityStoreClient {
+    /// A store that cannot add one entry waits for the next replace.
+    func save(_ records: [IdentityRecord]) async throws {}
 }
 
 public enum IdentitySyncOutcome: Equatable, Sendable {
@@ -202,6 +209,17 @@ public actor IdentitySyncCoordinator {
         }
         lastWrite = Task { _ = await task.result }
         try await task.value
+    }
+
+    /// Adds the identities of an item the extension has just saved, so AutoFill offers it before the app next runs.
+    public func remember(_ records: [IdentityRecord]) async {
+        guard await store.isEnabled() else { return }
+        do {
+            try await store.save(records)
+            lastApplied = nil
+        } catch {
+            lastApplied = nil
+        }
     }
 
     /// Removes one identity the extension could not fill because the vault no longer holds it. A failure is not reported

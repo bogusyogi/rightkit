@@ -49,6 +49,18 @@ pub trait Carrier {
     fn send(&self, post: bool, path: &str, json: Option<Vec<u8>>)
         -> Result<Answer, TransportError>;
 
+    /// Sends one request carrying an explicit bearer token (such as a recovery ticket) instead of this device's
+    /// session. `None` means this carrier has no explicit-bearer path.
+    fn send_with_bearer(
+        &self,
+        _post: bool,
+        _path: &str,
+        _bearer: &str,
+        _json: Option<Vec<u8>>,
+    ) -> Result<Option<Answer>, TransportError> {
+        Ok(None)
+    }
+
     /// The way to carry sealed attachments, where there is one.
     fn files(&self) -> Option<&dyn FileStore> {
         None
@@ -139,7 +151,99 @@ impl<C: Carrier> WireServer<C> {
     }
 }
 
+impl<C: Carrier> WireServer<C> {
+    /// One `/v2/auth` POST: `None` when the server has no such route.
+    fn auth_post(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        let json = serde_json::to_vec(body)
+            .map_err(|_| TransportError::Rejected("the request cannot be encoded".to_string()))?;
+        let answer = self.carrier.send(true, path, Some(json))?;
+        match answer.status {
+            200..=299 => Ok(Some(answer.body)),
+            404 => Ok(None),
+            status => Err(error_for_status(
+                Route::Roster,
+                status,
+                &answer.body,
+                answer.retry_after,
+            )),
+        }
+    }
+
+    fn auth_bearer(
+        &self,
+        post: bool,
+        path: &str,
+        bearer: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        let json = match body {
+            Some(v) => Some(serde_json::to_vec(v).map_err(|_| {
+                TransportError::Rejected("the request cannot be encoded".to_string())
+            })?),
+            None => None,
+        };
+        let Some(answer) = self.carrier.send_with_bearer(post, path, bearer, json)? else {
+            return Ok(None);
+        };
+        match answer.status {
+            200..=299 => Ok(Some(answer.body)),
+            404 => Ok(None),
+            status => Err(error_for_status(
+                Route::Roster,
+                status,
+                &answer.body,
+                answer.retry_after,
+            )),
+        }
+    }
+}
+
 impl<C: Carrier> SyncServer for WireServer<C> {
+    fn auth_challenge(&self) -> Result<Option<Vec<u8>>, TransportError> {
+        self.auth_post("/v2/auth/challenge", &serde_json::json!({}))
+    }
+
+    fn auth_recovery_challenge(
+        &self,
+        recovery_ticket: &str,
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        self.auth_bearer(false, "/v2/auth/header", recovery_ticket, None)
+    }
+
+    fn auth_recover(
+        &self,
+        recovery_ticket: &str,
+        body: &serde_json::Value,
+    ) -> Result<Option<Vec<u8>>, TransportError> {
+        self.auth_bearer(true, "/v2/auth/recover", recovery_ticket, Some(body))
+    }
+
+    fn auth_rotate(&self, body: &serde_json::Value) -> Result<bool, TransportError> {
+        Ok(self.auth_post("/v2/auth/rotate", body)?.is_some())
+    }
+
+    fn auth_header_get(&self) -> Result<Option<Vec<u8>>, TransportError> {
+        let answer = self.carrier.send(false, "/v2/auth/header", None)?;
+        match answer.status {
+            200..=299 => Ok(Some(answer.body)),
+            404 => Ok(None),
+            status => Err(error_for_status(
+                Route::Roster,
+                status,
+                &answer.body,
+                answer.retry_after,
+            )),
+        }
+    }
+
+    fn auth_header_put(&self, body: &serde_json::Value) -> Result<bool, TransportError> {
+        Ok(self.auth_post("/v2/auth/header", body)?.is_some())
+    }
+
     fn roster_since(&self, after_seq: u64) -> Result<Vec<RosterEntry>, TransportError> {
         let mut out = Vec::new();
         let mut cursor = after_seq;
@@ -197,7 +301,7 @@ impl<C: Carrier> SyncServer for WireServer<C> {
             ));
         }
         let path = format!(
-            "/v2/sync/log?after={cursor}&limit={limit}&device={}",
+            "/v2/sync/log?after={cursor}&limit={limit}&device={}&compacted=1",
             device.as_str()
         );
         let response = self.get(Route::Log, &path)?;

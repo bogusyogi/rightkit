@@ -2,12 +2,12 @@
 //! stale-state check and the encrypted backup. Window-only methods, registered with the `vault.sync.*` ones.
 //!
 //! ```text
-//! vault.recovery.kit     {reveal?}                 -> {account, generation, has_secret_key, reveal, secret_key?}
+//! vault.recovery.kit                               -> {account, generation, root_device}
 //! vault.recovery.status                            -> {account, state, code, offer, reasons, generation, ...}
 //! vault.recovery.setup                             -> {code, generation, account, state_saved, show_once}
 //! vault.recovery.rotate                            -> the same, a new code and a higher generation
 //! vault.backup.export    {path, overwrite?}        -> {path, bytes, account, created_at, attachments_left_out}
-//! vault.backup.restore   {path, password, secret_key_kit} -> {restored, account, generation, unlocked: false}
+//! vault.backup.restore   {path, password} -> {restored, account, generation, unlocked: false}
 //! ```
 //!
 //! The access recovery code and its keys are [`crate::recovery`]. `<app>` below is `DriverConfig::format_prefix`.
@@ -40,7 +40,7 @@ use crate::recovery as shared_recovery;
 use rightkit_http::Request;
 use rightkit_password_vault::attachment::FIELD_PREFIX;
 use rightkit_password_vault::engine::attachment_dir;
-use rightkit_password_vault::{Error as VaultError, SecretKey, Vault};
+use rightkit_password_vault::{Error as VaultError, RecoveryMethod, RecoveryWrap, Vault};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -63,7 +63,6 @@ const REGRESSION_RETRIES: u32 = 8;
 const MAX_ACCOUNT_BYTES: usize = 128;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_PASSWORD_BYTES: usize = 1024;
-const MAX_KIT_BYTES: usize = 256;
 /// The largest backup file read back.
 const MAX_BACKUP_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -119,6 +118,9 @@ struct State {
     generation: u64,
     registered: Option<Registered>,
     pending: Option<u64>,
+    /// The root key sealed for the current recovery code, and for a recovery passkey. Sealed data.
+    code_wrap: Option<Value>,
+    passkey_wrap: Option<Value>,
 }
 
 impl State {
@@ -128,6 +130,8 @@ impl State {
             generation: 0,
             registered: None,
             pending: None,
+            code_wrap: None,
+            passkey_wrap: None,
         }
     }
 
@@ -150,6 +154,8 @@ impl State {
             "generation": self.generation,
             "registered": registered,
             "pending": self.pending,
+            "code_wrap": self.code_wrap,
+            "passkey_wrap": self.passkey_wrap,
         }))
         .map_err(|_| refuse("state", "the recovery state could not be encoded"))
     }
@@ -173,11 +179,14 @@ impl State {
             None | Some(Value::Null) => None,
             Some(n) => Some(n.as_u64()?),
         };
+        let wrap = |name: &str| doc.get(name).filter(|v| !v.is_null()).cloned();
         Some(State {
             account: account.to_string(),
             generation: doc.get("generation")?.as_u64()?,
             registered,
             pending,
+            code_wrap: wrap("code_wrap"),
+            passkey_wrap: wrap("passkey_wrap"),
         })
     }
 }
@@ -261,11 +270,18 @@ pub(super) fn read_vault(host: &SyncHost) -> JobResult<Facts> {
     let handle = host
         .vault_handle()
         .ok_or_else(|| refuse("locked", "the vault is locked"))?;
-    let (account, file, unlocked) = with_vault(&handle, |v| {
-        Ok((v.account().to_string(), v.to_bytes()?, v.is_unlocked()))
+    let (account, file, sealed, unlocked) = with_vault(&handle, |v| {
+        let file = v.to_bytes()?;
+        // Unlocked, the header carries the value a new device checks it with.
+        let sealed = if v.is_unlocked() {
+            v.skeleton_bytes()?
+        } else {
+            file.clone()
+        };
+        Ok((v.account().to_string(), file, sealed, v.is_unlocked()))
     })
     .map_err(Fail::into_job)?;
-    let header = Header::from_file(&file)
+    let header = Header::from_file(&sealed)
         .filter(|h| h.vault_id == account)
         .ok_or_else(|| {
             refuse(
@@ -290,7 +306,7 @@ pub(super) fn require_unlocked(facts: &Facts) -> JobResult<()> {
 }
 
 fn header_hash(header: &Header) -> String {
-    hex_encode(&sha256(header.to_value().to_string().as_bytes()))
+    hex_encode(&sha256(header.stable_value().to_string().as_bytes()))
 }
 
 fn flag(params: &Value, name: &str) -> JobResult<bool> {
@@ -309,6 +325,7 @@ pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Val
         method,
         "vault.recovery.setup"
             | "vault.recovery.rotate"
+            | "vault.recovery.reset"
             | "vault.backup.export"
             | "vault.backup.run"
             | "vault.backup.drill"
@@ -323,10 +340,12 @@ pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Val
         None
     };
     match method {
-        "vault.recovery.kit" => kit(host, params),
+        "vault.recovery.kit" => kit(host),
         "vault.recovery.status" => status(host),
         "vault.recovery.setup" => issue(host, Issue::Setup),
         "vault.recovery.rotate" => issue(host, Issue::Rotate),
+        "vault.recovery.reset" => reset(host, params),
+        "vault.recovery.passkey" => passkey(host, params),
         "vault.backup.export" => export(host, params),
         "vault.backup.restore" => restore(host, params),
         "vault.backup.drill" => drill(host, params),
@@ -356,38 +375,18 @@ pub fn password_changed(host: &SyncHost) {
     }
 }
 
-/// `vault.recovery.kit {reveal?}`: the Emergency Kit's contents. The Secret Key leaves only when `reveal` is true, one
-/// call at a time; the window shows it for as long as it shows other revealed secrets.
-fn kit(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
-    let reveal = flag(params, "reveal")?;
+/// `vault.recovery.kit`: what a printed recovery sheet names beside the code.
+fn kit(host: &Arc<SyncHost>) -> JobResult<Value> {
     let facts = read_vault(host)?;
     require_unlocked(&facts)?;
     let generation = load_state(host, &facts.account).map_or(0, |s| s.generation);
-    let stored = host.secret_key.load().map_err(|e| refuse("key_store", e))?;
-    let mut out = json!({
+    Ok(json!({
         "account": facts.account,
         "generation": generation,
         // What a recovering browser pins, so the server cannot give it another account's device list. Null while sync is
-        // off: print the kit again once it is on.
+        // off: print the sheet again once it is on.
         "root_device": host.status_value().get("root_device"),
-        "has_secret_key": stored.is_some(),
-        "reveal": reveal,
-    });
-    if reveal {
-        let bytes = stored.ok_or_else(|| {
-            refuse(
-                "secret_key_needed",
-                "this device holds no Secret Key; it is on the Emergency Kit",
-            )
-        })?;
-        let key = SecretKey::from_bytes(&bytes)
-            .map_err(|_| refuse("key_store", "the stored Secret Key is not readable"))?;
-        let kit_text = key.to_kit_string();
-        if let Some(map) = out.as_object_mut() {
-            map.insert("secret_key".to_string(), json!(kit_text.as_str()));
-        }
-    }
-    Ok(out)
+    }))
 }
 
 /// `vault.recovery.status`: what this device knows about the recovery code. It asks the worker nothing.
@@ -483,9 +482,38 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
             return Err(host.not_running());
         }
     }
-    let session = device_session(&host.store, &server, &facts.account)
-        .map_err(|m| old_code_note(refuse("key_store", m), true, "has already stopped working"))?;
-    match register(&session, &verifier, &facts.header.to_value(), chosen) {
+    let (handle, canonical) = (
+        host.vault_handle()
+            .ok_or_else(|| refuse("locked", "the vault is locked"))?,
+        shared_recovery::canonicalize(&code).map_err(super::sync_refusal)?,
+    );
+    let wrap = with_vault(&handle, |v| {
+        Ok(v.recovery_wrap(RecoveryMethod::Code, canonical.as_bytes())?)
+    })
+    .map_err(Fail::into_job)?;
+    let wrap = serde_json::to_value(wrap)
+        .map_err(|_| refuse("error", "the recovery wrap could not be encoded"))?;
+    let mut registration = facts.header.clone();
+    registration.recovery_wrap = Some(wrap.clone());
+    let meta = registration.to_value();
+    let direct = super::connect_server(host, &facts.account)?.map_or(Ok(None), |(_, direct)| {
+        direct
+            .recovery_register(&json!({ "verifier": verifier, "meta": meta, "generation": chosen }))
+    });
+    let registered = match direct {
+        Ok(Some(accepted)) => Ok(accepted),
+        Ok(None) => {
+            let session = device_session(&host.store, &server, &facts.account).map_err(|m| {
+                old_code_note(refuse("key_store", m), true, "has already stopped working")
+            })?;
+            register(&session, &verifier, &meta, chosen)
+        }
+        Err(_) => Err(refuse(
+            UNSURE,
+            "the sync server could not be reached; the recovery code may not have been set",
+        )),
+    };
+    match registered {
         Ok(accepted) => {
             let saved = update(host, &facts.account, |s| {
                 s.generation = s.generation.max(accepted);
@@ -495,8 +523,10 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
                     at: now_secs(),
                 });
                 s.pending = None;
+                s.code_wrap = Some(wrap.clone());
             })
             .is_ok();
+            host.changed();
             Ok(json!({
                 "code": code.as_str(),
                 "generation": accepted,
@@ -535,6 +565,157 @@ fn old_code_note(mut error: JobError, older: bool, became: &str) -> JobError {
         );
     }
     error
+}
+
+// ---- forgotten password (R9) ------------------------------------------------------------------------------------
+
+/// The wraps the server keeps for a browser that recovers.
+pub(super) fn stored_wraps(host: &SyncHost, account: &str) -> Vec<Value> {
+    load_state(host, account).map_or_else(
+        |_| Vec::new(),
+        |s| s.code_wrap.into_iter().chain(s.passkey_wrap).collect(),
+    )
+}
+
+fn hex_secret(text: &str) -> JobResult<Zeroizing<Vec<u8>>> {
+    super::header::hex_decode(text)
+        .map(Zeroizing::new)
+        .ok_or_else(|| refuse("invalid", "the passkey output is not hex"))
+}
+
+/// `vault.recovery.passkey {prf}`: seal the root key for a recovery passkey's PRF output (hex). Needs the vault
+/// unlocked; the wrap goes to the server with the header.
+fn passkey(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    let prf = hex_secret(text(params, "prf")?)?;
+    let facts = read_vault(host)?;
+    require_unlocked(&facts)?;
+    let handle = host
+        .vault_handle()
+        .ok_or_else(|| refuse("locked", "the vault is locked"))?;
+    let wrap = with_vault(&handle, |v| {
+        Ok(v.recovery_wrap(RecoveryMethod::PasskeyPrf, &prf)?)
+    })
+    .map_err(Fail::into_job)?;
+    let wrap = serde_json::to_value(wrap)
+        .map_err(|_| refuse("error", "the recovery wrap could not be encoded"))?;
+    update(host, &facts.account, |s| s.passkey_wrap = Some(wrap))?;
+    host.changed();
+    Ok(json!({ "passkey_set": true }))
+}
+
+/// `vault.recovery.reset {new_password, recovery_ticket, code?, prf?}`: the forgotten password. The ticket is the
+/// Cloudflare account proof (C4), checked by the server when it takes the new proof key; the vault is written only after
+/// that. The unwrap is `code`, `prf`, or a vault opened by a device unlock and not by the password. A used recovery code is replaced
+/// and the new one is returned once.
+fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    let new_password = Zeroizing::new(text(params, "new_password")?.to_string());
+    let ticket = text(params, "recovery_ticket")?.to_string();
+    if host.server_host().is_none() {
+        return Err(refuse(
+            "not_configured",
+            "set the sync server first: it checks the account proof",
+        ));
+    }
+    let handle = host
+        .vault_handle()
+        .ok_or_else(|| refuse("locked", "the vault is locked"))?;
+    let facts = read_vault(host)?;
+    let state = load_state(host, &facts.account)?;
+    let given = |name: &str| params.get(name).and_then(Value::as_str);
+    let unwrap = match (given("code"), given("prf")) {
+        (Some(code), _) => {
+            let canonical = shared_recovery::canonicalize(code).map_err(super::sync_refusal)?;
+            Some((
+                Zeroizing::new(canonical.as_bytes().to_vec()),
+                state.code_wrap.clone(),
+            ))
+        }
+        (None, Some(prf)) => Some((hex_secret(prf)?, state.passkey_wrap.clone())),
+        (None, None) => None,
+    };
+    // With neither, the unwrap must have been a device unlock. A vault opened with the password changes its password
+    // the ordinary way, which asks for the current one.
+    if unwrap.is_none()
+        && with_vault(&handle, |v| Ok(v.master_keys().is_some())).map_err(Fail::into_job)?
+    {
+        return Err(refuse(
+            "unwrap_needed",
+            "unlock with this device's biometrics, or give the recovery code or passkey",
+        ));
+    }
+    if let Some((secret, wrap)) = unwrap {
+        let wrap: RecoveryWrap = wrap
+            .and_then(|v| serde_json::from_value(v).ok())
+            .ok_or_else(|| {
+                refuse(
+                    "recovery_not_set",
+                    "this device has no recovery wrap of that kind",
+                )
+            })?;
+        with_vault(&handle, |v| Ok(v.unlock_with_recovery(&secret, &wrap)))
+            .map_err(Fail::into_job)?
+            .map_err(|e| match e {
+                VaultError::UnlockFailed => refuse(
+                    "unlock_failed",
+                    "that recovery code or passkey does not open this vault",
+                ),
+                other => refuse("invalid", other.to_string()),
+            })?;
+    }
+    let pending = with_vault(&handle, |v| Ok(v.prepare_password_reset(&new_password)?))
+        .map_err(Fail::into_job)?;
+    let (_, server) = super::connect_server(host, &facts.account)?
+        .ok_or_else(|| refuse("not_configured", "set the sync server first"))?;
+    // Contracts 1.2: the ticket alone rotates nothing. This enrolled device signs with its own key.
+    let refused = || {
+        refuse(
+            "server_refused",
+            "the sync server did not accept the account proof; the password was not changed",
+        )
+    };
+    let name = host.server_host().ok_or_else(refused)?;
+    let origin = format!("https://{name}");
+    let challenge = server
+        .auth_recovery_challenge(&ticket)
+        .map_err(|_| refused())?
+        .ok_or_else(refused)?;
+    let keys = super::device_keys(&host.store).map_err(|m| refuse("key_store", m))?;
+    let body = crate::worker_auth::RecoveryChallenge::parse(&challenge)
+        .map_err(super::sync_refusal)?
+        .rotate_body(
+            &ticket,
+            &keys,
+            &pending,
+            crate::worker_auth::WorkerTarget {
+                account_id: &facts.account,
+                origin: &origin,
+            },
+        )
+        .map_err(super::sync_refusal)?;
+    if !matches!(server.auth_rotate(&body), Ok(true)) {
+        return Err(refused());
+    }
+    let mut pending = Some(pending);
+    with_vault(&handle, |v| {
+        if let Some(pending) = pending.take() {
+            v.commit_password(pending)?;
+        }
+        Ok(())
+    })
+    .map_err(Fail::into_job)?;
+    password_changed(host);
+    SyncHost::ensure_started(host);
+    let mut answer = json!({ "reset": true });
+    if state.registered.is_some() {
+        let replaced = issue(host, Issue::Rotate);
+        if let Some(map) = answer.as_object_mut() {
+            match replaced {
+                Ok(code) => map.insert("recovery".into(), code),
+                Err(error) => map.insert("recovery_error".into(), json!(error.message)),
+            };
+        }
+    }
+    Ok(answer)
 }
 
 // ---- the worker -------------------------------------------------------------------------------------------------
@@ -768,46 +949,25 @@ pub(super) fn parse_backup(bytes: &[u8], format: &str) -> Option<Backup> {
 
 fn restore_refusal(error: VaultError) -> JobError {
     match error {
-        VaultError::UnlockFailed => refuse(
-            "unlock_failed",
-            "the password or the Secret Key is not right",
-        ),
+        VaultError::UnlockFailed => refuse("unlock_failed", "the password is not right"),
         other => refuse("invalid", other.to_string()),
     }
 }
 
-/// A backup opened in memory with the owner's password and Secret Key.
+/// A backup opened in memory with the owner's password.
 struct OpenedBackup {
     backup: Backup,
-    secret: SecretKey,
     /// Unlocked.
     vault: Vault,
     file: Vec<u8>,
     source: PathBuf,
 }
 
-/// A wrong password or Secret Key, or a file that was altered, is refused here, before anything is written.
+/// A wrong password, or a file that was altered, is refused here, before anything is written.
 fn open_backup(host: &SyncHost, params: &Value) -> JobResult<OpenedBackup> {
     let password = Zeroizing::new(text(params, "password")?.to_string());
     if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
         return Err(refuse("invalid", "the password is empty or too long"));
-    }
-    let kit = Zeroizing::new(
-        params
-            .get("secret_key_kit")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string(),
-    );
-    if kit.is_empty() {
-        return Err(refuse(
-            "secret_key_needed",
-            "enter the Secret Key from the Emergency Kit",
-        ));
-    }
-    if kit.len() > MAX_KIT_BYTES {
-        return Err(refuse("invalid", "the Secret Key is not well formed"));
     }
     let source = PathBuf::from(text(params, "path")?.trim());
     if !source.is_absolute() {
@@ -825,7 +985,6 @@ fn open_backup(host: &SyncHost, params: &Value) -> JobResult<OpenedBackup> {
         .ok_or_else(|| refuse("invalid", "that file is not a backup of this app"))?;
     check_account(&backup.account)?;
 
-    let secret = SecretKey::parse(&kit).map_err(restore_refusal)?;
     let mut vault = Vault::open_from_bytes(&backup.file).map_err(restore_refusal)?;
     if vault.account() != backup.account {
         return Err(refuse(
@@ -833,10 +992,13 @@ fn open_backup(host: &SyncHost, params: &Value) -> JobResult<OpenedBackup> {
             "the backup's account does not match its vault",
         ));
     }
-    vault.unlock(&password, &secret).map_err(restore_refusal)?;
+    vault.unlock(&password).map_err(restore_refusal)?;
     let file = vault.to_bytes().map_err(restore_refusal)?;
-    let sound = Header::from_file(&file)
-        .is_some_and(|h| h.vault_id == backup.account && h.to_value() == backup.header);
+    let sound = Header::from_file(&file).is_some_and(|h| {
+        h.vault_id == backup.account
+            && Header::from_value(&backup.header)
+                .is_some_and(|b| b.stable_value() == h.stable_value())
+    });
     if !sound {
         return Err(refuse(
             "invalid",
@@ -845,14 +1007,13 @@ fn open_backup(host: &SyncHost, params: &Value) -> JobResult<OpenedBackup> {
     }
     Ok(OpenedBackup {
         backup,
-        secret,
         vault,
         file,
         source,
     })
 }
 
-/// `vault.backup.drill {path, password, secret_key_kit}`: everything a restore does except writing.
+/// `vault.backup.drill {path, password}`: everything a restore does except writing.
 fn drill(host: &SyncHost, params: &Value) -> JobResult<Value> {
     let opened = open_backup(host, params)?;
     let files = attached_files(&opened);
@@ -865,9 +1026,8 @@ fn attached_files(opened: &OpenedBackup) -> PathBuf {
     super::backup::files_folder(folder, &opened.backup.account)
 }
 
-/// `vault.backup.restore {path, password, secret_key_kit}`: into an empty vault slot only. The backup is opened in
-/// memory first, so a wrong password or Secret Key, or a file that was altered, writes nothing. Then the Secret Key goes
-/// to the system key store and, last, the vault file, which is what makes the vault exist. The vault stays locked: the
+/// `vault.backup.restore {path, password}`: into an empty vault slot only. The backup is opened in
+/// memory first, so a wrong password, or a file that was altered, writes nothing. The vault file goes last, which is what makes the vault exist. The vault stays locked: the
 /// person unlocks it with the password.
 ///
 /// Sync is off afterwards. Sync state left from the vault that was here before describes newer items than the backup
@@ -887,7 +1047,6 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     let files = attached_files(&opened);
     let OpenedBackup {
         backup,
-        secret,
         mut vault,
         file,
         ..
@@ -914,10 +1073,7 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     // Set aside any pre-existing sync state before writing the restore install intent marker
     // so an interruption cannot cause prior sync state to be deleted.
     let set_aside = leave_sync(host)?;
-    let rollback = |wrote_secret: bool, aside: &Option<PathBuf>| {
-        if wrote_secret {
-            let _ = host.secret_key.clear();
-        }
+    let rollback = |aside: &Option<PathBuf>| {
         if let Some(old_sync) = aside {
             if !host.snapshot_path.exists() {
                 let _ = std::fs::rename(old_sync, &host.snapshot_path);
@@ -926,22 +1082,18 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         host.clear_install_intent();
     };
     if let Err(err) = host.begin_install_intent("restore", &backup.account) {
-        rollback(false, &set_aside);
+        rollback(&set_aside);
         return Err(err);
-    }
-    if let Err(e) = host.secret_key.save(secret.expose_bytes()) {
-        rollback(false, &set_aside);
-        return Err(refuse("key_store", e));
     }
     if let Err(err) = update(host, &backup.account, |s| {
         s.generation = s.generation.max(backup.generation);
     }) {
-        rollback(true, &set_aside);
+        rollback(&set_aside);
         return Err(err);
     }
     if let Err(failure) = host.install_portable_vault(&file, prepared) {
         if !failure.uncertain_publish {
-            rollback(true, &set_aside);
+            rollback(&set_aside);
         }
         return Err(failure.error);
     }
@@ -1005,6 +1157,8 @@ mod tests {
                 at: 7,
             }),
             pending,
+            code_wrap: None,
+            passkey_wrap: None,
         }
     }
 

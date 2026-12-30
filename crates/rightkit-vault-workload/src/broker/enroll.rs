@@ -24,18 +24,18 @@
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 
-use rightkit_vault_sync::{DeviceId, NewDeviceSession, PairingOffer, MAX_WRONG_CODES};
+use rightkit_vault_sync::{DeviceId, KemKey, NewDeviceSession, PairingOffer, MAX_WRONG_CODES};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::state::{self, Issuer, Keys, StateDir};
 use crate::credential::{Body, CLOCK_SKEW_SECS};
 use crate::package::Package;
-use crate::text::{hex_array, is_display_name, random_array};
+use crate::text::{hex_array, hex_decode, is_display_name, random_array};
 use crate::{OFFER_FORMAT, PAIRING_ACCOUNT, REQUEST_FORMAT, REVEAL_FORMAT};
 
 /// The longest message the host should read for this ceremony (a package is one line).
-pub const MAX_MESSAGE_BYTES: u64 = 300 * 1024;
+pub const MAX_MESSAGE_BYTES: u64 = 4 * 1024 * 1024 + 44 * 1024;
 
 /// What an enrolled machine holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +85,7 @@ fn check_package(
 ) -> Result<(Body, Issuer), String> {
     let sign_key = hex_array::<32>(&package.issuer_sign_key)
         .ok_or_else(|| "the package names no valid owner key".to_string())?;
-    let enc_key = hex_array::<32>(&package.issuer_enc_key)
+    let enc_key = kem_key(&package.issuer_enc_key)
         .ok_or_else(|| "the package names no valid owner key".to_string())?;
     let issuer = Issuer::new(sign_key, enc_key);
     // The short code authenticated the approver's device id. The keys must be the ones that id was made from.
@@ -100,7 +100,7 @@ fn check_package(
     }
     if body.workload != keys.device.id().as_str()
         || hex_array::<32>(&body.workload_sign_key) != Some(keys.device.sign_public())
-        || hex_array::<32>(&body.workload_enc_key) != Some(keys.device.enc_public())
+        || kem_key(&body.workload_enc_key) != Some(keys.device.enc_public())
     {
         return Err("the credential is for another machine".to_string());
     }
@@ -206,6 +206,7 @@ impl Enrollment {
         remove_if_present(&dir.wrapped_key_file())?;
         remove_if_present(&dir.revocations_file())?;
         remove_if_present(&dir.seen_tokens_file())?;
+        remove_if_present(&dir.tokens_file())?;
         state::save_keys(key_file, &self.keys)?;
         state::save_issuer(&dir.issuer_file(), &issuer)?;
         state::write_private(&dir.package_file(), text.as_bytes())?;
@@ -242,6 +243,24 @@ pub struct EnrollPrompts<'a> {
 
 fn say(output: &mut impl Write, line: &str) -> Result<(), String> {
     writeln!(output, "{line}").map_err(|e| format!("the output could not be written: {e}"))
+}
+
+fn kem_key(hex: &str) -> Option<KemKey> {
+    hex_decode(hex).and_then(|bytes| KemKey::from_bytes(&bytes).ok())
+}
+
+/// `@/path` is the package read from that file. A terminal cuts a typed line at 4,095 bytes and a package is longer than
+/// that, so a person gives its path. What the file holds is checked like a pasted line: it must carry the owner's
+/// signature.
+fn from_file(line: String) -> Result<String, String> {
+    let Some(path) = line.strip_prefix('@') else {
+        return Ok(line);
+    };
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| Read::take(file, MAX_MESSAGE_BYTES).read_to_string(&mut text))
+        .map_err(|e| format!("{path}: {e}"))?;
+    Ok(text.trim().to_string())
 }
 
 /// One line of the person's, trimmed, at most [`MAX_MESSAGE_BYTES`]. An end of input is an error: enrolling needs a
@@ -295,7 +314,23 @@ pub fn enroll_interactive(
         return Err(prompts.refused.to_string());
     }
 
-    let package = ask_line(input, output, prompts.package)?;
+    let package = from_file(ask_line(input, output, prompts.package)?)?;
     // The clock is read now, not at the start: the credential is issued while the ceremony runs.
     enrollment.finish(dir, key_file, &package, super::unix_now())
+}
+
+#[cfg(test)]
+mod from_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_package_is_given_as_a_file_and_a_pasted_one_as_itself() -> Result<(), String> {
+        let path = std::env::temp_dir().join(format!("rkvw-package-{}", std::process::id()));
+        let long = "x".repeat(20_000);
+        std::fs::write(&path, format!("{long}\n")).map_err(|e| e.to_string())?;
+        assert_eq!(from_file(format!("@{}", path.display()))?, long);
+        assert_eq!(from_file("{}".to_string())?, "{}");
+        assert!(from_file("@/no/such/file".to_string()).is_err());
+        std::fs::remove_file(&path).map_err(|e| e.to_string())
+    }
 }

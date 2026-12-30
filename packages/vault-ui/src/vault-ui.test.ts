@@ -4,7 +4,18 @@ import { classifyPairingError, joinNext, pairNext, parseBundle, parseMessage } f
 import { createSecretClipboard, type ConcealedClipboard, type TextClipboard } from "./clipboard.js";
 import { syncNowAllowed, syncSeverity, type SyncStatus } from "./sync.js";
 import { classifyEnrollError, issueReady, newAgentDraft, serviceReady } from "./workloads.js";
-import { approveOnceDecision, receiptOutcome } from "./approvals.js";
+import {
+  approvalDurationOptions,
+  approvalLifetime,
+  approvalMatchingCode,
+  approveDecision,
+  approveOnceDecision,
+  canAllowOutput,
+  isTier2Token,
+  receiptOutcome,
+  TIER2_TOKEN_MAX_SECONDS,
+} from "./approvals.js";
+import { createAgentClient } from "./agents.js";
 import { buildItemEdit } from "./itemEdit.js";
 import { planCapturedLogin } from "./capture.js";
 import { createVaultClient, type ItemSummary } from "./vault.js";
@@ -56,6 +67,40 @@ test("a truncated exact request is never approved once", () => {
   assert.equal(approveOnceDecision({ operation: "connector_call", once: { complete: false } }), undefined);
   assert.deepEqual(approveOnceDecision({ operation: "ssh_sign" }), { decision: "approve", duration_seconds: 600, uses: 1 });
   assert.equal(receiptOutcome({ decision: "approve", status: "error" }).outcome, "failed");
+});
+
+test("tier-2 token approvals cap duration at 15 minutes, default allow_output off and carry matching codes", async () => {
+  const tokenReq = { operation: "connector_call", code: "482910", checked: { tier: 2, use: "token" }, expires_at: 1000, duration_seconds: 3600 };
+  const runReq = { operation: "connector_call", code: "007123", checked: { tier: 1, use: "run" }, expires_at: 1000, duration_seconds: 3600 };
+  assert.equal(isTier2Token(tokenReq), true);
+  assert.equal(isTier2Token(runReq), false);
+  assert.deepEqual(approvalDurationOptions(tokenReq), [TIER2_TOKEN_MAX_SECONDS]);
+  assert.deepEqual(approvalLifetime(tokenReq), { kind: "asked", seconds: TIER2_TOKEN_MAX_SECONDS });
+  assert.equal(approveDecision(3600, 1, { req: tokenReq }), undefined);
+  assert.deepEqual(approveDecision(TIER2_TOKEN_MAX_SECONDS, 1, { req: tokenReq }), { decision: "approve", duration_seconds: 900, uses: 1 });
+  assert.equal(canAllowOutput(runReq), true);
+  assert.equal(canAllowOutput(tokenReq), false);
+  // Allow-output defaults to off and is ignored for non-run requests.
+  assert.deepEqual(approveDecision(900, 1, { req: runReq }), { decision: "approve", duration_seconds: 900, uses: 1 });
+  assert.deepEqual(approveDecision(900, 1, { req: runReq, allowOutput: true }), { decision: "approve", duration_seconds: 900, uses: 1, allow_output: true });
+  assert.deepEqual(approveDecision(900, 1, { req: tokenReq, allowOutput: true }), { decision: "approve", duration_seconds: 900, uses: 1 });
+  assert.equal(approvalMatchingCode(tokenReq), "482910");
+  assert.equal(approvalMatchingCode({ code: "bad" }), undefined);
+
+  const client = createAgentClient(async <T>() => ({
+    approvals: [{
+      request_id: "r1", plan_hash: "p1", code: "482910",
+      checked: { tier: 2, use: "token", host: "api.github.com" },
+      stated: { reason: "deploy", claimed_target: "api.github.com" },
+      principal_id: "a1", service: "gh", operation: "connector_call", connector: "github", action: "mint",
+      host: "api.github.com", method: "POST", path: "/token", exact: false, reason: "deploy", task_id: "t1",
+      created_at: 100, expires_at: 700,
+    }],
+  } as T));
+  const [mapped] = await client.approvals();
+  assert.equal(mapped?.code, "482910");
+  assert.equal(mapped?.checked?.tier, 2);
+  assert.equal(mapped?.stated?.reason, "deploy");
 });
 
 test("an edit keeps engine fields and stored secrets it does not touch", () => {
@@ -147,6 +192,12 @@ test("a copied secret is cleared only while it still holds the copy", async () =
   assert.equal(value, "someone else");
   await clip.copySecret("again");
   assert.equal(await clip.clearIfOurs(), "cleared");
+  assert.equal(value, "");
+
+  // Optional host-supplied digest (e.g. Rust WASM) works without WebCrypto in TypeScript.
+  const digested = createSecretClipboard({ text, digest: (v) => `tag:${v.length}:${v[0] ?? ""}`, clearMs: 60_000 });
+  await digested.copySecret("token");
+  assert.equal(await digested.clearIfOurs(), "cleared");
   assert.equal(value, "");
 });
 

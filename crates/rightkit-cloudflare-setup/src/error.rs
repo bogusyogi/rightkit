@@ -4,7 +4,9 @@
 
 use std::fmt;
 
+#[cfg(not(target_arch = "wasm32"))]
 use rightkit_http::HttpError;
+#[cfg(not(target_arch = "wasm32"))]
 use rightkit_oauth::OAuthError;
 
 /// Error returned by Cloudflare setup operations.
@@ -16,9 +18,13 @@ pub enum SetupError {
     /// A Worker bundle failed SHA-256 integrity or structure validation before upload.
     BundleIntegrity(String),
     /// OAuth sign-in, token refresh, or credential resolution failed.
+    #[cfg(not(target_arch = "wasm32"))]
     OAuth(OAuthError),
     /// Underlying HTTP transport or address-policy failure.
+    #[cfg(not(target_arch = "wasm32"))]
     Http(HttpError),
+    /// The host that makes the calls for `apply_over` failed or answered out of order.
+    Transport(String),
     /// The Cloudflare API rejected the request.
     Api {
         operation: String,
@@ -64,9 +70,12 @@ pub enum SetupError {
 impl fmt::Display for SetupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Transport(msg) => write!(f, "transport error: {msg}"),
             Self::InvalidConfig(msg) => write!(f, "invalid Cloudflare setup config: {msg}"),
             Self::BundleIntegrity(msg) => write!(f, "Worker bundle integrity check failed: {msg}"),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::OAuth(err) => write!(f, "Cloudflare OAuth error: {err}"),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Http(err) => write!(f, "HTTP error: {err}"),
             Self::Api {
                 operation,
@@ -148,19 +157,23 @@ impl fmt::Display for SetupError {
 impl std::error::Error for SetupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::OAuth(err) => Some(err),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Http(err) => Some(err),
             _ => None,
         }
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<OAuthError> for SetupError {
     fn from(value: OAuthError) -> Self {
         Self::OAuth(value)
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl From<HttpError> for SetupError {
     fn from(value: HttpError) -> Self {
         Self::Http(value)

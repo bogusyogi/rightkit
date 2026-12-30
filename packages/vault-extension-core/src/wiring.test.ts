@@ -1,12 +1,17 @@
-// Structural checks over the compiled background and wire modules, which the behaviour tests do not assert: every host
-// call that reaches the vault has a lockdown check beside it, each fill is one call and one delivery inside the fill
-// transaction, a capture is kept only after the checks, and a write names the document alone.
+// Structural checks the behaviour tests do not assert, over the core's Rust source (where the decisions are) and the
+// compiled loader: every host call that reaches the vault has a lockdown check beside it, each fill is one call and one
+// delivery inside the fill transaction, a capture is kept only after the checks, a write names the document alone, and
+// the TypeScript that is left calls no host method of its own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { codeOnly } from "./build/policy.js";
+import { core } from "./loader.js";
 
-const core = (name: string): string => codeOnly(readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
+const RUST = new URL("../../../../crates/rightkit-vault-extension-wasm/src/", import.meta.url);
+const rust = (name: string): string => codeOnly(readFileSync(new URL(name, RUST), "utf8"));
+const compiled = (name: string): string => codeOnly(readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
+const background = rust("js/background.rs");
 
 // The text from `from` up to the next `to`; both must be there.
 function between(where: string, from: string, to: string): string {
@@ -17,58 +22,70 @@ function between(where: string, from: string, to: string): string {
   return where.slice(start, end);
 }
 
+const count = (where: string, pattern: RegExp): number => where.match(new RegExp(pattern, "g"))?.length ?? 0;
+
 test("background: every host call that reaches the vault is behind a lockdown check in the same function, or inside the fill transaction", () => {
-  const pieces = `${core("background.js")}\n${core("wire.js")}`.split(/^\s*(?:export )?(?:async )?function /m);
+  const functions = background.split(/^\s*(?:pub(?:\(crate\))? )?(?:async )?fn /m);
   let seen = 0;
-  for (const piece of pieces) {
-    if (/(?:hostCall|wire\.call)\(\s*"(fill|profile_fill|capture|matches|status)"/.test(piece)) {
+  for (const piece of functions) {
+    if (/(?:host_call|approved)\([^)]*?"(fill|profile_fill|totp|capture|matches|status)"/.test(piece)) {
       seen += 1;
-      assert.equal(/requireOpen\(|guard\(|fillTransaction\(/.test(piece), true, piece.slice(0, 60));
+      // `ask` and `approved` are steps of the fill transaction, checked below.
+      const step = /^ask\(/.test(piece);
+      assert.equal(step || /require_open\(|held_for\(|lockdown::guard\(|transaction\(/.test(piece), true, piece.slice(0, 60));
     }
   }
-  assert.equal(seen >= 5, true); // popupState, saveCaptured, fillLogin, fillCard, fillAddress
+  assert.equal(seen >= 5, true);
+  assert.match(between(background, "async fn held_for", "async fn save_captured"), /require_open\(self\)/);
 });
 
-test("background: each fill runs through the fill transaction, whose ports read the engine, the tab and the page", () => {
-  const background = core("background.js");
-  const wire = core("wire.js");
-  assert.match(background, /const ports = \{\s*now,\s*confirm,\s*activeTab: requireActiveTab,\s*target: fillTarget,\s*describePage,?\s*\};/);
-  assert.match(background, /function requireOpen\(operation\) \{\s*return requireOpenFor\(ports, operation\);\s*\}/);
-  const count = (where: string, pattern: RegExp): number => where.match(new RegExp(pattern, "g"))?.length ?? 0;
-  // The host calls that yield a secret exist only in the three fills.
-  assert.equal(count(background, /"(fill|profile_fill)"/), 0);
-  assert.equal(count(wire, /wire\.call\(\s*"fill"/), 1);
-  assert.equal(count(wire, /wire\.call\(\s*"profile_fill"/), 2);
+test("background: each fill runs through the fill transaction, one host answer and one page write", () => {
   const fills = [
-    { name: "fillLogin", operation: "fill", approved: 0 },
-    { name: "fillCard", operation: "reveal", approved: 1 },
-    { name: "fillAddress", operation: "reveal", approved: 1 },
+    { fill: "fill_login", spec: "LoginFill", method: /host_call\(\s*"fill"/ },
+    { fill: "fill_code", spec: "CodeFill", method: /approved\(\s*self\.bg,\s*self\.ports,\s*self\.tab,\s*target,\s*"totp"/ },
+    { fill: "fill_card", spec: "CardFill", method: /approved\(\s*self\.bg,\s*self\.ports,\s*self\.tab,\s*target,\s*"profile_fill"/ },
+    { fill: "fill_address", spec: "AddressFill", method: /approved\(\s*self\.bg,\s*self\.ports,\s*self\.tab,\s*target,\s*"profile_fill"/ },
   ];
-  for (const fill of fills) {
-    const body = between(wire, `async function ${fill.name}(`, "\n}");
-    assert.equal(count(body, /fillTransaction\(/), 1, fill.name);
-    assert.equal(body.includes(`await fillTransaction(wire.ports, tabId, "${fill.operation}", {`), true, fill.name);
-    // The one host call of a fill is the transaction's ask, and the one page write is its delivery.
-    const ask = between(body, "ask:", "check:");
-    const deliver = body.slice(body.indexOf("deliver:"));
-    assert.equal(count(body, /wire\.call\(/), 1, fill.name);
-    assert.equal(count(ask, /wire\.call\(/), 1, fill.name);
-    assert.equal(count(ask, /untilApproved\(wire\.ports, "reveal", tabId, target,/), fill.approved, fill.name);
-    assert.equal(count(body, /\b(?:written|deliverPlan)\(wire, tabId, target,/), 1, fill.name);
-    assert.equal(count(deliver, /\b(?:written|deliverPlan)\(wire, tabId, target,/), 1, fill.name);
+  for (const one of fills) {
+    const entry = between(background, `async fn ${one.fill}(`, "\n    }");
+    assert.equal(count(entry, /transaction\(\s*&ports,\s*tab,\s*&/), 1, one.fill);
+    assert.equal(entry.includes(one.spec), true, one.fill);
+    const spec = between(background, `impl Spec<Described> for ${one.spec}<'_>`, "\n}");
+    const ask = between(spec, "async fn ask(", "fn check(");
+    const deliver = spec.slice(spec.indexOf("async fn deliver("));
+    assert.equal(count(spec, one.method), 1, one.spec);
+    assert.equal(count(ask, one.method), 1, one.spec);
+    assert.equal(count(deliver, /self\s*\.bg\s*\.(write|deliver_plan)\(\s*self\.tab,\s*target,/), 1, one.spec);
   }
+  assert.equal(count(background, /"profile_fill"/), 2);
+  assert.equal(count(background, /"fill"/), 1);
 });
 
 test("background: a capture is kept only after the lockdown check, and only from the top frame content script", () => {
-  const body = between(core("background.js"), "case PAGE_MESSAGES.captured:", "default:");
-  assert.equal(body.indexOf("fromTopFrameContent(sender)") >= 0, true);
-  assert.equal(body.indexOf('requireOpen("capture")') > body.indexOf("fromTopFrameContent(sender)"), true);
-  assert.equal(body.indexOf("pending.set(") > body.indexOf('requireOpen("capture")'), true);
+  const body = between(background, "async fn captured(", "async fn relay(");
+  assert.equal(body.indexOf("require_open(self)") >= 0, true);
+  assert.equal(body.indexOf("pending.set(") > body.indexOf("require_open(self)"), true);
+  assert.match(rust("rules/routing.rs"), /content\(Action::Captured\)/);
 });
 
 test("background: the fill message names the document, never a frame id beside it (Chromium refuses both)", () => {
-  const background = core("background.js");
-  assert.match(background, /send: \(tabId, documentId, message\) => api\.tabs\.sendMessage\(tabId, message, \{ documentId \}\)/);
-  assert.match(core("wire.js"), /wire\.send\(tabId, target\.documentId, message\)/);
-  assert.equal(/documentId(?::\s*[\w.]+)?\s*,\s*frameId\b[^:]*\}\)/.test(background), false);
+  const write = between(background, "async fn write(", "async fn deliver_plan(");
+  assert.match(write, /"documentId": target\.document_id/);
+  assert.equal(write.includes("frameId"), false);
+});
+
+test("loader: the TypeScript background names no host method, and injects one packaged file into one document", () => {
+  const text = compiled("background.js");
+  assert.equal(/connectNative\(|postMessage|popup\.|"(fill|profile_fill|capture|matches|status|gesture|lockdown)"/.test(text), false);
+  assert.match(text.replace(/\s+/g, " "), /api\.scripting\.executeScript\(\{ target: \{ tabId, documentIds: \[documentId\] \}, files: \[script\], \}\)/);
+});
+
+test("constants: what TypeScript names is what the core uses", async () => {
+  const theirs = core.constants() as Record<string, unknown>;
+  const ours = (await import("./index.js")) as unknown as Record<string, unknown>;
+  for (const [name, value] of Object.entries(theirs)) {
+    if (name in ours) assert.deepEqual({ ...{ [name]: ours[name] } }, { [name]: value }, name);
+  }
+  const { BACKGROUND_DEFAULTS } = await import("./background.js");
+  assert.deepEqual({ ...BACKGROUND_DEFAULTS }, core.background_defaults());
 });

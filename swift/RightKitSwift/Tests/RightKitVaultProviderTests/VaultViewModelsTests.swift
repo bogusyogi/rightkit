@@ -131,7 +131,7 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
         return Data(#"{"lines":["1 Way"],"line1":"1 Way","line2":null,"city":"City","region":"R","postal_code":"10001","country":"US"}"#.utf8)
     }
     func generatePassword(optionsJSON: String) throws -> Data { calls.append("generate"); return Data(generatedJSON.utf8) }
-    func enrol(path: String, password: String, secretKey: String) throws -> Data { calls.append("enrol"); return enrolledKey }
+    func enrol(path: String, password: String) throws -> Data { calls.append("enrol"); return enrolledKey }
 }
 
 private actor RecordingIdentityStore: IdentityStoreClient {
@@ -432,9 +432,9 @@ final class VaultViewModelsTests: XCTestCase {
         let library = FullFakeVaultLibrary()
         library.enrolledKey = Data(repeating: 0x33, count: 31)
         let controller = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: library)
-        let unlocked = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let unlocked = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(unlocked)
-        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+        XCTAssertEqual(controller.phase, .locked)
         XCTAssertNotNil(controller.lastError)
     }
 
@@ -472,7 +472,7 @@ final class VaultViewModelsTests: XCTestCase {
         // An unlock or enrolment asked for before the copy and key are gone is refused, or it would write them back.
         let unlockedAgain = await controller.unlockWithBiometry(reason: "Unlock")
         XCTAssertFalse(unlockedAgain)
-        let enrolledAgain = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let enrolledAgain = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(enrolledAgain)
         XCTAssertEqual(controller.phase, .unpaired)
 
@@ -546,7 +546,7 @@ final class VaultViewModelsTests: XCTestCase {
         } catch let error as ProviderError {
             guard case .failed = error else { return XCTFail("unexpected error \(error)") }
         }
-        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let enrolled = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(enrolled)
 
         await gate.open()
@@ -641,9 +641,9 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertTrue(opened)
 
         library.enrolledKey = Data([1])
-        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let enrolled = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(enrolled)
-        XCTAssertEqual(controller.phase, .biometricsInvalidated)
+        XCTAssertEqual(controller.phase, .locked)
         XCTAssertFalse(controller.isUnlocked)
         XCTAssertEqual(locks, 1)
         do {
@@ -1272,6 +1272,113 @@ final class VaultViewModelsTests: XCTestCase {
         // Follow-up pass after gate drained also runs without deadlock.
         let followUpOutcome = try await coordinator.syncPass(account: "acct_sync") { _ in }
         XCTAssertEqual(followUpOutcome, .synced(appliedOps: 1, pushedOps: 0, appliedSeq: 1, checkpointPosted: true))
+    }
+
+    // MARK: A6 — Phone Recovery Takeover Codes
+
+    @MainActor
+    func testPhoneRecoverySendsOldAndNewCodesToSyncUntilRecoveredTrue() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([1]).write(to: vaultURL)
+
+        let keys = MockChooserKeyStore()
+        let store = RecordingIdentityStore()
+        let baseLibrary = FullFakeVaultLibrary()
+        let host = ProviderSyncHost(vaultURL: vaultURL, rootKeys: keys, store: store) { url, keyReader in
+            VaultCopyIdentitySource(library: baseLibrary, vaultURL: url, rootKey: keyReader)
+        }
+        let session = VaultSessionLockController(
+            vaultURL: vaultURL,
+            rootKeys: keys,
+            syncHost: host,
+            identityStore: store,
+            enrolLibrary: baseLibrary
+        )
+        let phoneLib = FakePhoneVaultLibrary()
+        let deviceStore = InMemoryDeviceKeyStore()
+        let suiteName = "rightkit.test.phone.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let phoneSync = VaultPhoneSync(
+            library: phoneLib,
+            vaultURL: vaultURL,
+            session: session,
+            deviceKeys: deviceStore,
+            defaults: defaults
+        )
+        let account = VaultPhoneAccount(library: phoneLib, vaultURL: vaultURL, phone: phoneSync)
+
+        await account.recover(
+            oauthCode: "cf-code",
+            codeVerifier: "verifier-0123456789abcdefghijklmnopqrstuvwxyz",
+            redirectURI: "ward://cloudflare",
+            recoveryCode: "RPR1-OLD-CODE",
+            newPassword: "new master passphrase 42"
+        )
+        XCTAssertEqual(account.screen?.screen, "done")
+        XCTAssertEqual(account.screen?.newRecoveryCode, "RPR1-NEW-CODE")
+
+        // First sync pass must include recovery { old_code, new_code } and hold them while recovered == false.
+        phoneLib.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"recovered":false}"#
+        await phoneSync.sync(manual: true)
+        let firstReq = try XCTUnwrap(phoneLib.syncRequests.last)
+        let firstObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: firstReq) as? [String: Any])
+        let firstRecovery = try XCTUnwrap(firstObj["recovery"] as? [String: String])
+        XCTAssertEqual(firstRecovery["old_code"], "RPR1-OLD-CODE")
+        XCTAssertEqual(firstRecovery["new_code"], "RPR1-NEW-CODE")
+
+        // Second sync pass returns recovered == true -> clears pending recovery codes from memory & Keychain.
+        phoneLib.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"recovered":true}"#
+        await phoneSync.sync(manual: true)
+        XCTAssertEqual(phoneLib.syncRequests.count, 2)
+        let secondObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: phoneLib.syncRequests[1]) as? [String: Any])
+        let secondRecovery = try XCTUnwrap(secondObj["recovery"] as? [String: String])
+        XCTAssertEqual(secondRecovery["old_code"], "RPR1-OLD-CODE")
+        XCTAssertEqual(secondRecovery["new_code"], "RPR1-NEW-CODE")
+
+        // Third sync pass after recovered == true must NOT send recovery codes again.
+        await phoneSync.sync(manual: true)
+        XCTAssertEqual(phoneLib.syncRequests.count, 3)
+        let thirdObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: phoneLib.syncRequests[2]) as? [String: Any])
+        XCTAssertNil(thirdObj["recovery"])
+    }
+}
+
+private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendable {
+    var syncRequests: [Data] = []
+    var nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"recovered":false}"#
+
+    func checkABI() throws {}
+    func open(path: String, key: Data) throws -> Int { 1 }
+    func close(_ vault: Int) {}
+    func identities(_ vault: Int) throws -> Data { Data(#"{"identities":[]}"#.utf8) }
+    func passwordFill(_ vault: Int, recordID: String, serviceURL: String, expectedUser: String?) throws -> Data { Data() }
+    func passkeyAssert(_ vault: Int, rpID: String, clientDataHash: Data, credentialID: Data, userVerified: Bool) throws -> Data { Data() }
+    func saveLogin(path: String, key: Data, targetJSON: String, title: String, username: String, password: String) throws -> Data { Data() }
+    func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String, userVerified: Bool) throws -> Data { Data() }
+    func oneTimeCode(_ vault: Int, recordID: String, serviceURL: String) throws -> Data { Data() }
+    func loginEntries(_ vault: Int, requestJSON: String) throws -> Data { Data() }
+    func phoneAccount(requestJSON: Data) throws -> Data {
+        let root = Data(repeating: 0x33, count: 32).base64EncodedString()
+        let sign = Data(repeating: 0x44, count: 32).base64EncodedString()
+        let enc = Data(repeating: 0x55, count: 32).base64EncodedString()
+        return Data("""
+        {"screen":"done","account_id":"acct_phone_rec","worker_origin":"https://w.example.workers.dev","root_key_b64":"\(root)","sign_seed_b64":"\(sign)","enc_seed_b64":"\(enc)","new_recovery_code":"RPR1-NEW-CODE"}
+        """.utf8)
+    }
+    func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data) { (nil, Data()) }
+    func joinStep(_ join: OpaquePointer, code: String?) throws -> Data { Data() }
+    func joinClose(_ join: OpaquePointer) {}
+    func registerPasskey(path: String, key: Data, requestJSON: String, userVerified: Bool) throws -> Data { Data() }
+    func queueSignal(vaultPath: String, signalJSON: String) throws {}
+    func applySignals(vaultPath: String, key: Data) throws -> Data { Data(#"{"trashed":0}"#.utf8) }
+    func unlockHeader(requestJSON: Data) throws -> Data { Data() }
+    func installPhoneVault(requestJSON: Data, key: Data) throws {}
+    func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
+        syncRequests.append(requestJSON)
+        return Data(nextSyncReply.utf8)
     }
 }
 

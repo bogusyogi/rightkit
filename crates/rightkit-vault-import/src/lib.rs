@@ -27,6 +27,7 @@ mod chrome;
 pub mod commit;
 mod cxf;
 mod dashlane;
+mod enpass;
 mod error;
 mod export;
 mod firefox;
@@ -38,8 +39,10 @@ mod model;
 mod nordpass;
 mod onepassword;
 mod onepux;
+mod passkey;
 mod proton;
 mod roboform;
+mod ssh;
 mod table;
 mod walk;
 
@@ -55,8 +58,8 @@ pub use export::{
     plaintext_csv_for_migration, ExportItem, ExportReport, NotCarried, PlaintextAck, EXPORT_FORMAT,
 };
 pub use model::{
-    DuplicateGroup, Flagged, ImportBatch, ImportReport, ImportedItem, Limits, PasswordFlag,
-    RegisterAgain, Rejected, SourceFormat, SourceRef, TypeCount, Unmapped,
+    DuplicateGroup, Flagged, ImportBatch, ImportReport, ImportedAttachment, ImportedItem, Limits,
+    PasswordFlag, RegisterAgain, Rejected, SourceFormat, SourceRef, TypeCount, Unmapped,
 };
 pub use rightkit_password_vault::{ItemDraft, ItemKind, ItemMeta, SecretString};
 
@@ -107,6 +110,7 @@ pub fn import(format: SourceFormat, bytes: &[u8], limits: &Limits) -> Result<Imp
         SourceFormat::KeeperCsv => keeper::import(bytes, limits),
         SourceFormat::RoboformCsv => roboform::import(bytes, limits),
         SourceFormat::ProtonPassJson => proton::import(bytes, limits),
+        SourceFormat::EnpassJson => enpass::import(bytes, limits),
         SourceFormat::BitwardenEncryptedJson | SourceFormat::KeepassKdbx => Err(Error::Invalid {
             what: "password",
             reason: "this export is protected: use import_with_password",

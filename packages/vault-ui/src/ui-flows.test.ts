@@ -240,9 +240,8 @@ test("join sends the server and token first and keeps no secret after a call", a
   assert.deepEqual(order, ["configure", "token", "begin"]);
   assert.equal(c.get().token, "");
   c.type("password", "test-password");
-  c.type("secretKey", "test-key");
   await c.open();
-  assert.deepEqual([c.get().password, c.get().secretKey, c.get().notice, joined], ["", "", "wrong_password", 0]);
+  assert.deepEqual([c.get().password, c.get().notice, joined], ["", "wrong_password", 0]);
 });
 
 test("join drops the typed token when the server is refused", async () => {
@@ -378,7 +377,7 @@ test("recovery follows the engine's offer and refuses a number that is not whole
 test("typed secrets are dropped on refusal, and a mismatch sends nothing", async () => {
   let dropped = 0;
   const drop = () => { dropped += 1; };
-  await assert.rejects(spendSecrets("test", "key", refuse("unlock_failed"), drop));
+  await assert.rejects(spendSecrets("test", refuse("unlock_failed"), drop));
   let sent = 0;
   assert.equal(await changeConfirmedPassword(async () => { sent += 1; }, "a", "b", drop), false);
   assert.equal(await changeConfirmedPassword(async () => { sent += 1; }, "a", "a", drop), true);

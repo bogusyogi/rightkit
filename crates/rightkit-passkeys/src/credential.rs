@@ -145,6 +145,25 @@ impl PasskeyCredential {
         &self.extra
     }
 
+    /// Sets the names the relying party now gives this user (WebAuthn `signalCurrentUserDetails`), or the owner's
+    /// edit of them: the only members of a passkey that change after creation. `true` when either differs, so the
+    /// caller knows to store the record. A name over 1024 bytes is refused and nothing changes.
+    pub fn rename(
+        &mut self,
+        user_name: &str,
+        user_display_name: &str,
+    ) -> Result<bool, PasskeyError> {
+        if user_name.len() > MAX_TEXT_LEN || user_display_name.len() > MAX_TEXT_LEN {
+            return Err(PasskeyError::InvalidRecord("user_name"));
+        }
+        let changed = self.user_name != user_name || self.user_display_name != user_display_name;
+        if changed {
+            self.user_name = user_name.to_string();
+            self.user_display_name = user_display_name.to_string();
+        }
+        Ok(changed)
+    }
+
     /// Updates BS. A credential that is not backup eligible can never be backed up.
     pub fn set_backup_state(&mut self, backed_up: bool) -> Result<(), PasskeyError> {
         if backed_up && !self.backup_eligible {
@@ -541,6 +560,38 @@ mod tests {
             }),
         )?;
         assert!(PasskeyCredential::from_json_bytes(&serde_json::to_vec(&whole)?).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rename_changes_the_names_only_and_is_stored() -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = serde_json::to_vec(&v1_record())?;
+        let mut credential = PasskeyCredential::from_json_bytes(&bytes)?;
+        let key = credential.public_key_cose()?;
+        assert!(credential.rename("ada@example.org", "Ada L")?);
+        assert!(!credential.rename("ada@example.org", "Ada L")?);
+        let too_long = "a".repeat(MAX_TEXT_LEN + 1);
+        assert!(credential.rename("other", &too_long).is_err());
+        let loaded = PasskeyCredential::from_json_bytes(&credential.to_json_bytes()?)?;
+        assert_eq!(loaded.user_name(), "ada@example.org");
+        assert_eq!(loaded.user_display_name(), "Ada L");
+        assert_eq!(loaded.user_handle(), [1u8, 2, 3]);
+        assert_eq!(loaded.public_key_cose()?, key);
+        Ok(())
+    }
+
+    #[test]
+    fn an_ml_dsa_record_is_refused_as_an_algorithm_not_as_damage() -> Result<(), &'static str> {
+        // COSE ML-DSA-44, -65 and -87. The private key slot holds a 32-byte seed, which is also an ML-DSA seed.
+        for algorithm in [-48, -49, -50] {
+            let mut record = v1_record();
+            set(&mut record, "algorithm", serde_json::json!(algorithm))?;
+            let bytes = serde_json::to_vec(&record).map_err(|_| "json")?;
+            assert_eq!(
+                PasskeyCredential::from_json_bytes(&bytes).err(),
+                Some(PasskeyError::UnsupportedAlgorithm)
+            );
+        }
         Ok(())
     }
 

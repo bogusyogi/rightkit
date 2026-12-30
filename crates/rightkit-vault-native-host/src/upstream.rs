@@ -43,6 +43,8 @@ pub const ALLOWED_METHODS: &[&str] = &[
 ];
 
 const DEADLINE: Duration = Duration::from_secs(10);
+/// A signed request may be waiting on the person: a device unlock shows Touch ID or Hello.
+const GATE_DEADLINE: Duration = Duration::from_secs(90);
 
 /// Why the engine could not answer, with no engine text attached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +65,12 @@ pub enum UpstreamError {
     ApprovalPending,
     /// The owner refused this fill.
     Denied,
+    /// The request was signed by a key the owner has not approved.
+    Unpaired,
+    /// A fill without a fresh click of its own.
+    NoGesture,
+    /// An agent is at work, so the browser gets nothing.
+    AgentActive,
     /// The engine says the request is not valid.
     Invalid,
     Internal,
@@ -110,6 +118,17 @@ pub trait LockdownProbe {
     fn ask(&self) -> Result<Value, UpstreamError>;
 }
 
+/// The engine's check of the extension's pairing (contract C7). Served beside the lockdown question, to this host alone.
+pub const PAIR: &str = "vault.browser.pair";
+/// Checks one signed request.
+pub const AUTHORIZE: &str = "vault.browser.authorize";
+
+/// Who the engine says sent a request. A host with none passes nothing on.
+pub trait Gate {
+    /// `method` is [`PAIR`] or [`AUTHORIZE`].
+    fn ask_gate(&self, method: &str, params: Value) -> Result<Value, UpstreamError>;
+}
+
 /// A call to the vault engine. One at a time.
 pub trait Upstream {
     fn call(&self, method: &str, params: Value) -> Result<Value, UpstreamError>;
@@ -145,6 +164,10 @@ fn classify(error: &ServiceError) -> UpstreamError {
         | ERROR_SUITE_UNRESOLVED => UpstreamError::Unavailable,
         ERROR_HOST_IDENTITY => UpstreamError::Identity,
         "invalid" => UpstreamError::Invalid,
+        "unpaired" => UpstreamError::Unpaired,
+        "no_gesture" => UpstreamError::NoGesture,
+        "agent_active" => UpstreamError::AgentActive,
+        "bad_signature" | "replayed" => UpstreamError::Refused,
         "no_match" | "unknown" => UpstreamError::NoMatch,
         "no_secret" => UpstreamError::NoSecret,
         "approval_pending" => UpstreamError::ApprovalPending,
@@ -170,11 +193,12 @@ fn connect_engine(
     service: &str,
     app: &str,
     engine_file_name: &str,
+    deadline: Duration,
 ) -> Result<Client, UpstreamError> {
     let expect = HostExpectation::sibling_executable(engine_file_name)
         .map_err(|_| UpstreamError::Identity)?;
     let config = ClientConfig::new(service.to_string(), app.to_string())
-        .deadline(Some(DEADLINE))
+        .deadline(Some(deadline))
         .ignore_env_overrides(true);
     Client::connect_expecting(&config, &expect).map_err(|e| match &e {
         ConnectError::Service(service) => classify(service),
@@ -240,10 +264,32 @@ impl LockdownProbe for BrokerLockdown {
                     &self.target.service,
                     &self.target.app,
                     &self.engine_file_name,
+                    DEADLINE,
                 )
             },
             &self.target.method,
             Value::Object(serde_json::Map::new()),
+        )
+    }
+}
+
+impl Gate for BrokerLockdown {
+    fn ask_gate(&self, method: &str, params: Value) -> Result<Value, UpstreamError> {
+        if method != PAIR && method != AUTHORIZE {
+            return Err(UpstreamError::Refused);
+        }
+        call_in_slot(
+            &self.client,
+            || {
+                connect_engine(
+                    &self.target.service,
+                    &self.target.app,
+                    &self.engine_file_name,
+                    GATE_DEADLINE,
+                )
+            },
+            method,
+            params,
         )
     }
 }
@@ -260,6 +306,7 @@ impl Upstream for BrokerUpstream {
                     &self.config.service,
                     &self.config.app,
                     &self.config.engine_file_name,
+                    DEADLINE,
                 )
             },
             method,

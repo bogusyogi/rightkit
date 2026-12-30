@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- `rightkit-lint web-logic`: refuses cryptography, network, browser storage, `navigator.clipboard`, and `Phase|Stage|Step|State|Status` state-machine unions/enums in the TypeScript folders an app declares under `webLogic`, outside the adapter files it names.
+
 ## 0.2.4
 
 - `comments strip` writes nothing when any file of the run would change in code, and leaves a space where a comment held two tokens apart. Strict mode keeps the doc comments of a derive behind `cfg_attr`.

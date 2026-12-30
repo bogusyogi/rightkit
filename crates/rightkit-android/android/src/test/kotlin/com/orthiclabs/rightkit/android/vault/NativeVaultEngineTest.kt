@@ -10,5 +10,9 @@ class NativeVaultEngineTest {
         assertFalse(NativeVaultEngine.abiMatches)
         assertFalse(NativeVaultEngine.listLogins(ByteArray(32), "{}").ok)
         assertFalse(NativeVaultEngine.relyingParty(1, "{}").ok)
+        assertFalse(NativeVaultEngine.accountSignIn("{}", "a", "b").ok)
+        assertFalse(NativeVaultEngine.accountRecover("{}", "a", "b", "c").ok)
+        assertFalse(NativeVaultEngine.syncPass(ByteArray(32), ByteArray(64), "{}").ok)
+        assertFalse(NativeVaultEngine.accountWipe().ok)
     }
 }

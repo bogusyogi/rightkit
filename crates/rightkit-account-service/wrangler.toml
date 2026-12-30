@@ -1,0 +1,39 @@
+# The account service on Orthic's Cloudflare. Placeholders only; deploying it is the owner's to trigger.
+#
+# Build: cargo build --release --target wasm32-unknown-unknown -p rightkit-account-service, then
+#   node ../rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm <...>/rightkit_account_service.wasm \
+#     --out build --wasm-bindgen <verified wasm-bindgen 0.2.131>
+# Database: wrangler d1 migrations apply DB --remote
+# Secret:   wrangler secret put TICKET_SIGNING_KEY   (64 hex characters of randomness)
+
+name = "REPLACE_WITH_WORKER_NAME"
+main = "build/index.js"
+compatibility_date = "2026-04-01"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "ward.orthiclabs.com/api/account/*"
+zone_name = "orthiclabs.com"
+
+[triggers]
+crons = ["41 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "REPLACE_WITH_D1_DATABASE_NAME"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# The vault Worker to install in users' accounts: its packaged files and `manifest.json` (see README).
+[[r2_buckets]]
+binding = "BUNDLE"
+bucket_name = "REPLACE_WITH_BUNDLE_BUCKET_NAME"
+
+[vars]
+WEB_ORIGIN = "https://ward.orthiclabs.com"
+CF_CLIENT_ID = "REPLACE_WITH_CLOUDFLARE_OAUTH_CLIENT_ID"
+CF_REDIRECT_URIS = "https://ward.orthiclabs.com/REPLACE_WITH_CONNECT_PATH"
+# Comma separated. Empty turns that sign-in off.
+GOOGLE_CLIENT_IDS = ""
+APPLE_CLIENT_IDS = ""

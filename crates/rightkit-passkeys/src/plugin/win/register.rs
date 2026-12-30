@@ -10,6 +10,7 @@
 use windows::core::GUID;
 
 use super::ffi::api;
+use crate::plugin::engine::{passkeys_to_sync, Engine};
 use crate::plugin::host::{PluginState, RegisterError};
 use crate::plugin::response::authenticator_info;
 use crate::AAGUID;
@@ -24,6 +25,14 @@ pub fn register(clsid: u128, display_name: &str) -> Result<usize, RegisterError>
 /// Removes the registration.
 pub fn unregister(clsid: u128) -> Result<(), RegisterError> {
     Ok(api().remove_authenticator(&GUID::from_u128(clsid))?)
+}
+
+/// Gives Windows the vault's current passkeys, replacing what it held, and returns how many. A locked vault or an
+/// answer that is not whole changes nothing.
+pub fn sync_passkeys(clsid: u128, engine: &dyn Engine) -> Result<usize, RegisterError> {
+    let list = passkeys_to_sync(engine).map_err(|_| RegisterError::BadResult)?;
+    api().replace_credentials(&GUID::from_u128(clsid), &list)?;
+    Ok(list.len())
 }
 
 pub fn status(clsid: u128) -> Result<PluginState, RegisterError> {

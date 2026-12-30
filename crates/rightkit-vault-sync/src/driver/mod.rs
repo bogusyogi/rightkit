@@ -50,7 +50,7 @@ use crate::{
 };
 use rightkit_credentials::Store;
 use rightkit_password_vault::engine::{
-    AgentHook, Caller, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    AgentHook, Caller, CommandSet, DeviceKeyStore, JobError, JobResult, Sink, VaultAccess,
     VaultHandle, AGENT_COLLECTION,
 };
 use rightkit_password_vault::{RootKey, Vault};
@@ -59,16 +59,14 @@ use zeroize::Zeroizing;
 
 mod backup;
 mod files;
-mod header;
+pub use crate::header;
 mod join;
 mod recovery;
 mod relay;
 mod travel;
 
+use crate::header::{hex_array, hex_decode, hex_encode, nonce16, random_array, sha256, Header};
 use crate::{recovery_device_keys, seal_bundle, BundleContents, EnrollTranscript};
-use header::{
-    hex_array, hex_decode, hex_encode, nonce16, random_array, sha256, usable_enc_key, Header,
-};
 use relay::{Credential, Invitation, Relay, RelayError, Role};
 
 fn vault_install_error(err: impl std::fmt::Display) -> JobError {
@@ -192,6 +190,8 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.recovery.status",
     "vault.recovery.setup",
     "vault.recovery.rotate",
+    "vault.recovery.reset",
+    "vault.recovery.passkey",
     "vault.backup.export",
     "vault.backup.restore",
     "vault.backup.configure",
@@ -201,6 +201,7 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.travel.status",
     "vault.travel.leave",
     "vault.travel.return",
+    "vault.sync.sign_in",
 ];
 
 /// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
@@ -221,6 +222,8 @@ const RECOVERY_METHODS: &[&str] = &[
     "vault.recovery.status",
     "vault.recovery.setup",
     "vault.recovery.rotate",
+    "vault.recovery.reset",
+    "vault.recovery.passkey",
     "vault.backup.export",
     "vault.backup.restore",
     "vault.backup.configure",
@@ -236,6 +239,7 @@ const JOIN_METHODS: &[&str] = &[
     "vault.sync.join_confirm",
     "vault.sync.join_countersign",
     "vault.sync.join_finish",
+    "vault.sync.sign_in",
 ];
 
 /// The longest bearer token `vault.sync.set_token` stores.
@@ -312,7 +316,13 @@ fn parse_request(value: &Value) -> Option<PairingRequest> {
     Some(PairingRequest {
         account: value.get("account")?.as_str()?.to_string(),
         sign_key: key("signKey", "sign_key")?,
-        enc_key: key("encKey", "enc_key")?,
+        enc_key: serde_json::from_value(
+            value
+                .get("encKey")
+                .or_else(|| value.get("enc_key"))?
+                .clone(),
+        )
+        .ok()?,
         commit: value.get("commit")?.as_str()?.to_string(),
     })
 }
@@ -458,7 +468,8 @@ pub struct DriverConfig {
     /// The credential store namespace of this device's sync keys and the bearer token.
     pub store: Store,
     /// Where the vault command set keeps the device Secret Key; joining and restoring save it there.
-    pub secret_key: Arc<dyn SecretKeyStore>,
+    /// The host's store of this device's own key, cleared when an interrupted join or restore is rolled back.
+    pub device_key: Arc<dyn DeviceKeyStore>,
     /// The app's name in its file formats: `<prefix>-sync/1`, `<prefix>-recovery-state/1`, `<prefix>-backup/1`.
     pub format_prefix: String,
     /// Told what could not be saved when no caller is waiting for an answer. Never a secret.
@@ -492,7 +503,7 @@ pub struct SyncHost {
     settings_path: PathBuf,
     settings: Mutex<Settings>,
     store: Store,
-    secret_key: Arc<dyn SecretKeyStore>,
+    device_key: Arc<dyn DeviceKeyStore>,
     format_prefix: String,
     notice: fn(&str),
     connect: Connect,
@@ -543,7 +554,7 @@ impl SyncHost {
                 error: config_error,
             }),
             store: config.store,
-            secret_key: config.secret_key,
+            device_key: config.device_key,
             format_prefix: config.format_prefix,
             notice: config.notice,
             connect: config.connect,
@@ -566,6 +577,15 @@ impl SyncHost {
         let mut os = self.vault_path.as_os_str().to_os_string();
         os.push(".pending-install");
         PathBuf::from(os)
+    }
+
+    /// True when sync is configured and this vault has an established sync state file.
+    pub fn is_backed_up(&self) -> bool {
+        self.settings
+            .lock()
+            .map(|guard| guard.host.is_some())
+            .unwrap_or(false)
+            && self.snapshot_path.is_file()
     }
 
     fn begin_install_intent(&self, kind: &str, account: &str) -> JobResult<()> {
@@ -661,7 +681,7 @@ impl SyncHost {
         self.store
             .delete(DEVICE_KEY_ACCOUNT)
             .map_err(|e| refuse("key_store", e.to_string()))?;
-        let _ = self.secret_key.clear();
+        let _ = self.device_key.clear();
         if let Err(err) = std::fs::remove_file(&marker) {
             if err.kind() != std::io::ErrorKind::NotFound {
                 return Err(refuse(
@@ -1160,6 +1180,60 @@ impl SyncHost {
 }
 
 /// `(host, error)` from the settings file. No file is "not configured", not an error.
+/// A connection to the configured server on the calling thread, or `None` when none is configured.
+fn connect_server(
+    host: &SyncHost,
+    account: &str,
+) -> JobResult<Option<(String, Box<dyn SyncServer>)>> {
+    let Some(name) = host.server_host() else {
+        return Ok(None);
+    };
+    let keys = device_keys(&host.store).map_err(|m| refuse("key_store", m))?;
+    let server = (host.connect)(&name, account, keys, stored_token(&host.store))
+        .map_err(|e| refuse("settings", e))?;
+    Ok(Some((name, server)))
+}
+
+/// Replace the Worker proof key before the new password is written (contract C2). A server without the proof routes
+/// has no key to replace. A server that cannot be reached stops the change: the Worker would keep answering to the old
+/// password only.
+fn rotate_proof(
+    host: &SyncHost,
+    account: &str,
+    pending: &rightkit_password_vault::PendingPassword,
+) -> JobResult<()> {
+    let Some((name, server)) = connect_server(host, account)? else {
+        return Ok(());
+    };
+    let unreachable = |_: crate::transport::TransportError| {
+        refuse(
+            "offline",
+            "the password was not changed: the sync server could not record the new key. Try again when it can be reached",
+        )
+    };
+    let Some(challenge) = server.auth_challenge().map_err(unreachable)? else {
+        return Ok(());
+    };
+    let origin = format!("https://{name}");
+    let body = crate::worker_auth::Challenge::parse(&challenge)
+        .map_err(sync_refusal)?
+        .rotate_body(
+            pending,
+            crate::worker_auth::WorkerTarget {
+                account_id: account,
+                origin: &origin,
+            },
+        )
+        .map_err(sync_refusal)?;
+    if !server.auth_rotate(&body).map_err(unreachable)? {
+        return Err(refuse(
+            "server_refused",
+            "the password was not changed: the sync server did not take the new key",
+        ));
+    }
+    Ok(())
+}
+
 fn read_settings(path: &Path) -> (Option<String>, Option<String>) {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -1206,6 +1280,14 @@ impl AgentHook for SyncHook {
     }
 
     /// Runs with the vault lock held: signal only.
+    fn password_changing(
+        &self,
+        account: &str,
+        pending: &rightkit_password_vault::PendingPassword,
+    ) -> JobResult<()> {
+        self.inner.password_changing(account, pending)?;
+        rotate_proof(&self.host, account, pending)
+    }
     fn on_lock(&self) {
         self.inner.on_lock();
         self.host.stop();
@@ -1372,6 +1454,8 @@ struct Actor {
     pairing: Option<Pairing>,
     pairing_seq: u64,
     syncing: bool,
+    /// Digest of the header and recovery wraps the server last took.
+    header_sent: Option<[u8; 32]>,
 }
 
 /// The device's keys, from the OS credential store (created on first use).
@@ -1490,6 +1574,7 @@ impl Actor {
             pairing: None,
             pairing_seq: 0,
             syncing: false,
+            header_sent: None,
         })
     }
 
@@ -1610,7 +1695,7 @@ impl Actor {
         let list: Vec<Value> = roster
             .entries()
             .iter()
-            .filter(|entry| entry.action == Action::Enroll)
+            .filter(|entry| entry.action == Action::Enroll && !roster.is_sign_in(&entry.device))
             .map(|entry| {
                 let revoked = roster
                     .device(&entry.device)
@@ -1944,8 +2029,10 @@ impl Actor {
 
     /// The Account Root Key and the vault's public header, read under the vault lock for this call only.
     fn enrollment_material(&self) -> JobResult<(RootKey, Header)> {
-        let (root, file) = with_vault(&self.handle, |v| Ok((v.export_root_key()?, v.to_bytes()?)))
-            .map_err(Fail::into_job)?;
+        let (root, file) = with_vault(&self.handle, |v| {
+            Ok((v.export_root_key()?, v.skeleton_bytes()?))
+        })
+        .map_err(Fail::into_job)?;
         let header = Header::from_file(&file).filter(|h| h.vault_id == self.account);
         let header = header.ok_or_else(|| {
             refuse(
@@ -1971,9 +2058,6 @@ impl Actor {
             .ok_or_else(|| refuse("pairing_order", "the new device's request has not arrived"))?
             .proof()
             .map_err(sync_refusal)?;
-        if !usable_enc_key(&draft.enc_key) {
-            return Err(refuse("invalid", "the new device's key is not usable"));
-        }
         let (root, header) = self.enrollment_material()?;
         let entry = self
             .mirror
@@ -2056,6 +2140,13 @@ impl Actor {
                 "a device cannot revoke itself: use another device",
             ));
         }
+        // Rotating the root key needs the password's keys, which a device unlock does not leave behind.
+        if let Some(password) = params.get("password").and_then(Value::as_str) {
+            with_vault(&self.handle, |v| Ok(v.confirm_password(password)?))
+                .map_err(Fail::into_job)?;
+        }
+        // Rotating from a stale header would undo a password changed elsewhere.
+        self.sync_header();
         self.mirror.client.revoke(&target).map_err(sync_refusal)?;
         self.mirror.unsaved = true;
         let rotated = match self.mirror.rotations(&mut self.handle) {
@@ -2072,7 +2163,12 @@ impl Actor {
             }
         };
         self.pass(true);
-        Ok(json!({ "revoked": target.as_str(), "rotated_collections": rotated }))
+        let owed = self.mirror.status()["root_rotation_owed"].clone();
+        Ok(json!({
+            "revoked": target.as_str(),
+            "rotated_collections": rotated,
+            "root_rotation_owed": owed,
+        }))
     }
 
     /// Enrolls the code's device and waits until the server has it: a code that is shown must work. A failure says
@@ -2169,9 +2265,99 @@ impl Actor {
                 );
             }
         }
+        self.upkeep();
         self.syncing = false;
         self.persist();
         self.publish();
+    }
+
+    /// Takes a newer vault header another device published, or publishes this one (`header_sync`). True when the vault
+    /// is on the current header and the server takes it.
+    fn sync_header(&mut self) -> bool {
+        let Ok(answer) = self.server.auth_header_get() else {
+            return false;
+        };
+        let state =
+            answer.and_then(|body| serde_json::from_slice::<crate::SignInState>(&body).ok());
+        let record = state.as_ref().and_then(|s| {
+            serde_json::from_value::<crate::header_sync::SignedHeader>(s.record.clone()).ok()
+        });
+        let client = &mut self.mirror.client;
+        let Ok(found) = with_vault(&self.handle, |v| Ok(client.sync_header(v, record.as_ref())))
+        else {
+            return false;
+        };
+        let found = match found {
+            Ok(found) => found,
+            Err(error) => {
+                self.mirror.problem = Some(format!("the vault header was not accepted: {error}"));
+                return false;
+            }
+        };
+        if !found.current {
+            return false;
+        }
+        let Ok(skeleton) = with_vault(&self.handle, |v| Ok(v.skeleton_bytes()?)) else {
+            return false;
+        };
+        let Some(header) = Header::from_file(&skeleton) else {
+            return false;
+        };
+        let wraps = recovery::stored_wraps(&self.host, &self.account);
+        let publish = found.publish.or_else(|| record.clone());
+        let Some(publish) = publish else {
+            return false;
+        };
+        let mut mark = publish.version.to_be_bytes().to_vec();
+        for wrap in &wraps {
+            mark.extend_from_slice(wrap.to_string().as_bytes());
+        }
+        let mark = crate::header::sha256(&mark);
+        if self.header_sent == Some(mark) {
+            return true;
+        }
+        let Ok(value) = serde_json::to_value(&publish) else {
+            return false;
+        };
+        let body = crate::header_body(&header.to_value(), &wraps, &value);
+        if !matches!(self.server.auth_header_put(&body), Ok(true)) {
+            return false;
+        }
+        let kept = with_vault(&self.handle, |v| {
+            Ok(crate::header_sync::published(v, &publish))
+        });
+        if !matches!(kept, Ok(Ok(()))) {
+            return false;
+        }
+        self.header_sent = Some(mark);
+        true
+    }
+
+    /// Keeps what a new browser signs in with up to date (`account_device`): the header and recovery wraps on the
+    /// server, and the sign-in device on the device list. Nothing happens for a server without those routes.
+    fn upkeep(&mut self) {
+        if self.mirror.locked || !self.mirror.settled() || !self.mirror.client.is_member() {
+            return;
+        }
+        if !self.sync_header() {
+            return;
+        }
+        let Ok(root) = with_vault(&self.handle, |v| Ok(v.export_root_key()?)) else {
+            return;
+        };
+        let Ok(sign_in) = crate::sign_in_device_keys(root.expose(), &self.account) else {
+            return;
+        };
+        if self.mirror.client.roster().is_active(sign_in.id())
+            || self.mirror.client.enroll_sign_in_device(&sign_in).is_err()
+        {
+            return;
+        }
+        self.mirror.unsaved = true;
+        // An older sign-in device's end owes the collections a new key.
+        let _ = self.mirror.rotations(&mut self.handle);
+        self.mirror
+            .pass(&mut self.handle, self.server.as_ref(), true, now_ms());
     }
 
     // ---- status and state -------------------------------------------------------------------------------------
@@ -2230,8 +2416,8 @@ mod native_restore_stage_tests {
         std::fs::create_dir(&fixture.0).expect("synthetic root");
         rightkit_fs::ensure_private_dir(&fixture.0).expect("private synthetic root");
         let target = fixture.0.join("vault.rkpv");
-        let (source, _) =
-            Vault::create_in_memory("synthetic only", "Personal", KdfParams::minimum())
+        let source =
+            Vault::create_in_memory("synthetic only words", "Personal", KdfParams::minimum())
                 .expect("source");
         let sealed = source.to_bytes().expect("portable backup");
 

@@ -1,8 +1,7 @@
 /**
  * Creating or unlocking a vault. The typed password goes to the engine and is dropped as soon as the call returns,
- * whatever the answer, unless the engine only asks for the Secret Key too or the app keeps it for another try
- * (`keepTypedOnFailure`). A new account's recovery kit is held until the owner acknowledges it. Refusals come out as
- * reasons; the app words them.
+ * whatever the answer, unless the app keeps it for another try (`keepTypedOnFailure`). Refusals come out as reasons;
+ * the app words them.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EngineError, errorText } from "./engine.js";
@@ -30,13 +29,13 @@ const DEVICE_REFUSALS: Readonly<Record<string, DeviceRefusal | undefined>> = {
 export interface UnlockSources {
   /** The engine client, or another host's with the same three calls. What an unlock answers is not read. */
   vault: Pick<VaultClient, "create"> & {
-    unlock: (password: string, secretKey?: string) => Promise<unknown>;
+    unlock: (password: string) => Promise<unknown>;
     unlockDevice: () => Promise<unknown>;
   };
-  /** Says whether an unlock must ask for the Secret Key. Not read when `needKey` is given. */
+  /** The level-1 account a new vault is made for. Without it nothing is created. */
+  accountId?: string;
+  /** What the screen offers follows this. A host with no status offers a plain unlock. */
   status?: VaultStatus;
-  /** Overrides what `status` says, for a host that always asks, or never does. */
-  needKey?: boolean;
   /** A refused unlock or create leaves the typed values in place. By default they are dropped. */
   keepTypedOnFailure?: boolean;
   onUnlocked: () => void;
@@ -45,12 +44,9 @@ export interface UnlockSources {
 export interface UnlockState {
   password: string;
   confirm: string;
-  secretKey: string;
-  needKey: boolean;
   error: UnlockError | undefined;
   busy: boolean;
   deviceBusy: boolean;
-  kit: { account: string; secret_key: string } | undefined;
 }
 
 /** A refusal's code. A host that is not the engine hands its own errors with a `code`. */
@@ -60,16 +56,13 @@ const codeOf = (e: unknown): string | undefined => {
   return typeof code === "string" ? code : undefined;
 };
 
-export function createUnlock({ vault, status, needKey: askKey, keepTypedOnFailure = false, onUnlocked }: UnlockSources) {
+export function createUnlock({ vault, accountId = "", keepTypedOnFailure = false, onUnlocked }: UnlockSources) {
   let state: UnlockState = {
     password: "",
     confirm: "",
-    secretKey: "",
-    needKey: askKey ?? (status !== undefined && status.exists && !status.has_secret_key),
     error: undefined,
     busy: false,
     deviceBusy: false,
-    kit: undefined,
   };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<UnlockState>) => {
@@ -85,33 +78,26 @@ export function createUnlock({ vault, status, needKey: askKey, keepTypedOnFailur
     },
     setPassword: (password: string) => set({ password }),
     setConfirm: (confirm: string) => set({ confirm }),
-    setSecretKey: (secretKey: string) => set({ secretKey }),
     /** Creates the vault when `creating`, else unlocks it. Two differing passwords make no call. */
     submit: async (creating: boolean) => {
-      const { password, confirm, secretKey, needKey } = state;
+      const { password, confirm } = state;
       set({ error: undefined });
       if (creating && password !== confirm) {
         set({ error: { reason: "mismatch" } });
         return;
       }
       set({ busy: true });
-      let keepTyped = false;
+      let failed = false;
       try {
-        if (creating) {
-          set({ kit: await vault.create(password) });
-        } else {
-          await vault.unlock(password, needKey ? secretKey.trim() : undefined);
-          onUnlocked();
-        }
-        set({ secretKey: "" });
+        if (creating) await vault.create(accountId, password);
+        else await vault.unlock(password);
+        onUnlocked();
       } catch (e) {
-        const keyNeeded = codeOf(e) === "secret_key_needed";
-        if (keyNeeded) set({ needKey: true });
-        keepTyped = keepTypedOnFailure || keyNeeded;
+        failed = true;
         const wrong = codeOf(e) === "unlock_failed";
         set({ error: wrong ? { reason: "wrong" } : { reason: "other", message: errorText(e) } });
       } finally {
-        set(keepTyped ? { busy: false } : { password: "", confirm: "", busy: false });
+        set(failed && keepTypedOnFailure ? { busy: false } : { password: "", confirm: "", busy: false });
       }
     },
     unlockWithDevice: async () => {
@@ -125,10 +111,6 @@ export function createUnlock({ vault, status, needKey: askKey, keepTypedOnFailur
       } finally {
         set({ deviceBusy: false });
       }
-    },
-    acknowledgeKit: () => {
-      set({ kit: undefined });
-      onUnlocked();
     },
   };
 }
@@ -165,6 +147,6 @@ export function useUnlock(sources: UnlockSources) {
   }, [sources.onUnlocked]);
   const [unlock] = useState(() => createUnlock({ ...sources, onUnlocked: () => unlockedRef.current() }));
   const state = useSyncExternalStore(unlock.subscribe, unlock.getState);
-  const { setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit } = unlock;
-  return { ...state, ...unlockEligibility(sources.status, state), ...unlockOffers(sources.status), setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
+  const { setPassword, setConfirm, submit, unlockWithDevice } = unlock;
+  return { ...state, ...unlockEligibility(sources.status, state), ...unlockOffers(sources.status), setPassword, setConfirm, submit, unlockWithDevice };
 }

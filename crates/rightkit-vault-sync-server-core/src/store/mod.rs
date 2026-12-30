@@ -1,6 +1,6 @@
 //! Async `?Send` storage abstraction (`SyncStore`) and in-memory reference implementation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -11,7 +11,12 @@ use rightkit_vault_sync::{
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Scope;
+use crate::compaction::{CompactionStore, LogMeta};
 use crate::error::{Result, ServerError};
+use crate::worker_auth::{
+    AuthStore, WorkerAuthRecord, PROOF_LEVEL_MEMORY_MS, PROOF_MAX_BLOCK_MS, PROOF_MAX_FAILURES,
+    PROOF_WINDOW_MS,
+};
 
 mod memory;
 pub use memory::MemorySyncStore;
@@ -252,6 +257,14 @@ pub struct LogSnapshot {
     pub devices: BTreeMap<DeviceId, DeviceRecord>,
     /// Already-committed `(seq, link)` entries matching candidate `op_id`s prefetched for a push.
     pub existing_ops: BTreeMap<String, (u64, Hash)>,
+    /// `size_bytes` of rows compaction has emptied; the storage cap does not count them.
+    pub freed_bytes: u64,
+    /// Compaction has already been tried for this batch.
+    pub compaction_tried: bool,
+    /// An operation of this batch has been appended.
+    pub appended: bool,
+    /// Compaction ran in this request; the rest of the batch is sent again.
+    pub defer_rest: bool,
 }
 
 /// Current head of an account's `v2_roster` chain.
@@ -607,7 +620,7 @@ pub enum ZoneCommitResult {
 /// Uses `?Send` so Cloudflare Workers `wasm32` futures (which wrap `!Send` `JsFuture`) and native
 /// SQLite backends implement one identical trait.
 #[async_trait(?Send)]
-pub trait SyncStore {
+pub trait SyncStore: crate::worker_auth::AuthStore + crate::compaction::CompactionStore {
     /// The durable ledger of this backend's sealed files.
     fn file_ledger(&self) -> &dyn crate::ledger::FileLedger;
     /// Load and replay the full `v2_roster` chain (retained for roster verification; refuses > `MAX_ROSTER_ENTRIES`).

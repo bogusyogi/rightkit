@@ -440,11 +440,8 @@ impl SyncStore for SqliteSyncStore {
                     .map_err(|e| ServerError::Storage(e.to_string()))?;
                 let existing: RosterEntry =
                     serde_json::from_str(&raw).map_err(|e| ServerError::Encoding(e.to_string()))?;
-                if existing.sign_key == entry.sign_key
-                    || existing.sign_key == entry.enc_key
-                    || existing.enc_key == entry.sign_key
-                    || existing.enc_key == entry.enc_key
-                {
+                // A signing key and an encryption key are different types now, so only like can match.
+                if existing.sign_key == entry.sign_key || existing.enc_key == entry.enc_key {
                     key_reused = true;
                     break;
                 }
@@ -861,7 +858,22 @@ impl SyncStore for SqliteSyncStore {
             }
         }
 
+        drop(dev_rows);
+        drop(dev_stmt);
+        let freed_bytes = from_sql_u64(
+            conn.query_row(
+                compaction_sql::FREED_BYTES,
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?,
+        )?;
+
         Ok(LogSnapshot {
+            freed_bytes,
+            compaction_tried: false,
+            appended: false,
+            defer_rest: false,
             head,
             devices,
             existing_ops,
@@ -1568,6 +1580,14 @@ impl SyncStore for SqliteSyncStore {
             params![scope.app(), scope.account()],
         )
         .map_err(|e| ServerError::Storage(e.to_string()))?;
+        for statement in [
+            auth_sql::ERASE_AUTH,
+            auth_sql::ERASE_HEADER,
+            compaction_sql::ERASE_READERS,
+        ] {
+            tx.execute(statement, params![scope.app(), scope.account()])
+                .map_err(|e| ServerError::Storage(e.to_string()))?;
+        }
         tx.execute(
             "DELETE FROM v2_recovery WHERE app = ?1 AND account_id = ?2",
             params![scope.app(), scope.account()],
@@ -1655,6 +1675,13 @@ impl SyncStore for SqliteSyncStore {
                 params![now_ms],
             )
             .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(auth_sql::PRUNE_ONCE, params![now_ms])
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        tx.execute(
+            auth_sql::PRUNE_ATTEMPTS,
+            params![now_ms.saturating_sub(PROOF_LEVEL_MEMORY_MS)],
+        )
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
         let throttle_rows = tx
             .execute(
                 "DELETE FROM v2_throttle

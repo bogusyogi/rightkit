@@ -51,7 +51,19 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         rate_cost: u64,
         now_ms: i64,
     ) -> Result<()> {
-        self.admit_principal_with_mode(principal, scope, rate_cost, now_ms, false)
+        self.admit_principal_with_mode(principal, scope, rate_cost, now_ms, false, false)
+            .await
+    }
+
+    /// Admission for a route that a proof session may use when it only reads (`GET`).
+    pub(super) async fn admit_for(
+        &self,
+        method: &str,
+        principal: &Principal,
+        scope: &Scope,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.admit_principal_with_mode(principal, scope, 1, now_ms, false, method == "GET")
             .await
     }
 
@@ -62,7 +74,15 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         rate_cost: u64,
         now_ms: i64,
         allow_erase: bool,
+        allow_proof: bool,
     ) -> Result<()> {
+        if principal.proof && !allow_proof {
+            return Err(ServerError::refused(
+                403,
+                "read_only",
+                "a sign-in proof session may only read",
+            ));
+        }
         if self.config.single_owner {
             if let Some(expected_owner) = self.config.owner_account_id.as_deref() {
                 if scope.account() != expected_owner {
@@ -142,7 +162,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     ));
                 }
                 None => {
-                    if snap.has_any_device {
+                    if snap.has_any_device && !principal.proof {
                         return Err(ServerError::refused(
                             401,
                             "device_token_needed",
@@ -214,6 +234,18 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 "app is not enabled on this deployment",
             ));
         }
+
+        let worker_auth = match obj.get("worker_auth") {
+            None => None,
+            Some(serde_json::Value::Object(map)) => Some(browser::parse_registration(map)?),
+            Some(_) => {
+                return Err(ServerError::refused(
+                    400,
+                    "bad_request",
+                    "worker_auth must be an object",
+                ))
+            }
+        };
 
         let (entry, entry_json) = parse_roster_entry_value(entry_val)?;
         if !valid_name(&entry.account) {
@@ -311,6 +343,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     "deployment is already claimed; sign in with an enrolled device",
                 ));
             }
+        }
+
+        // If this write fails the vault is claimed without a key; the root device registers it
+        // through `POST /v2/auth/rotate`.
+        if let Some(record) = worker_auth {
+            self.store
+                .put_worker_auth(&scope, &record, None, now_ms)
+                .await?;
         }
 
         let now_s = now_ms.div_euclid(1000);

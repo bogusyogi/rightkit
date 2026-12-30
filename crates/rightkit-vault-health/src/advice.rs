@@ -15,6 +15,12 @@ const PASSKEY_SITES: &[&str] = &[
     "paypal.com",
 ];
 
+/// Whether the site at `origin` is on the list of sites that offer passkeys.
+pub(crate) fn offers_passkey(origin: &str) -> bool {
+    let host = host_of(origin);
+    PASSKEY_SITES.iter().any(|site| host_matches(&host, site))
+}
+
 /// Why the advice was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,10 +66,7 @@ pub fn advise(item: &ItemHealth, origins: &[String]) -> Advice {
         return Advice::ChangePassword(AdviceReason::Reused);
     }
     if item.missing_2fa_hint {
-        let passkey = origins.iter().any(|origin| {
-            let host = host_of(origin);
-            PASSKEY_SITES.iter().any(|site| host_matches(&host, site))
-        });
+        let passkey = origins.iter().any(|origin| offers_passkey(origin));
         return if passkey {
             Advice::AddPasskey(AdviceReason::PasskeyOffered)
         } else {

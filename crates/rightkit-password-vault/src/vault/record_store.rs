@@ -18,7 +18,7 @@ use rightkit_fs::AtomicWriter;
 use serde::Serialize;
 
 use super::{
-    validate, validate_item, StoredItem, StoredRevision, VaultFile, FILE_FORMAT_V2, MAX_VAULT_BYTES,
+    validate, validate_item, StoredItem, StoredRevision, VaultFile, FORMAT, MAX_VAULT_BYTES,
 };
 use crate::{Error, Result};
 
@@ -29,7 +29,7 @@ const SCHEMA: i64 = 2;
 // headers refuse explicitly rather than exceeding a native provider's read budget.
 // They remain restorable by the portable path; do not activate this backend for a
 // vault until its exact staged export has passed.
-const MAX_HEADER_BYTES: usize = 8 * 1024 * 1024;
+const MAX_HEADER_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REVISION_BYTES: usize = 16 * 1024 * 1024;
 
 const TABLES: &str = "
@@ -58,12 +58,15 @@ CREATE INDEX vault_revisions_order ON vault_revisions (item_id, position);
 #[derive(Serialize)]
 struct SealedHeader<'a> {
     format: &'a str,
+    suite: u16,
     account: &'a str,
     kdf: super::KdfParams,
     salt: &'a str,
     root_key: &'a super::Envelope,
     collections: &'a [super::StoredCollection],
     items: &'a [StoredItem],
+    manifest: &'a std::collections::BTreeMap<String, String>,
+    integrity: &'a Option<super::Envelope>,
     #[serde(flatten)]
     extra: &'a std::collections::BTreeMap<String, serde_json::Value>,
 }
@@ -72,12 +75,15 @@ impl<'a> From<&'a VaultFile> for SealedHeader<'a> {
     fn from(file: &'a VaultFile) -> Self {
         SealedHeader {
             format: &file.format,
+            suite: file.suite,
             account: &file.account,
             kdf: file.kdf,
             salt: &file.salt,
             root_key: &file.root_key,
             collections: &file.collections,
             items: &[],
+            manifest: &file.manifest,
+            integrity: &file.integrity,
             extra: &file.extra,
         }
     }
@@ -214,10 +220,10 @@ fn header(conn: &Connection, readonly_path: Option<&Path>) -> Result<(VaultFile,
     let bytes = bytes.ok_or(Error::Format("record store header too large"))?;
     let file: super::RawVaultFile =
         serde_json::from_slice(&bytes).map_err(|_| Error::Format("record store header"))?;
-    if file.format != FILE_FORMAT_V2 || !file.items.is_empty() || generation < 1 || id.is_empty() {
+    if file.format != FORMAT || !file.items.is_empty() || generation < 1 || id.is_empty() {
         return Err(Error::Format("record store header"));
     }
-    let file = super::migrate(file)?;
+    let file = super::check_file(file)?;
     file.kdf.validate()?;
     Ok((
         file,
@@ -347,6 +353,9 @@ pub(super) fn read_candidates(
                     return Err(Error::Format("record chooser read budget"));
                 }
                 file.items.push(item);
+            } else if file.manifest.contains_key(id) {
+                // The sealed manifest names it: its row was removed.
+                return Err(Error::Authentication);
             }
         }
     }
@@ -645,12 +654,13 @@ fn persist_current(path: &Path, file: &VaultFile, stamp: &Stamp) -> Result<()> {
 /// Returns `(previous_generation, new_generation)` on success.
 pub(super) fn persist_item(
     path: &Path,
+    file: &VaultFile,
     position: usize,
     item: &StoredItem,
     stamp: &Stamp,
 ) -> Result<(i64, i64)> {
     stamp.ensure_current()?;
-    let written = persist_item_current(path, position, item, stamp);
+    let written = persist_item_current(path, file, position, item, stamp);
     if written.is_err() {
         stamp.invalidated.store(true, Ordering::Release);
     }
@@ -659,6 +669,7 @@ pub(super) fn persist_item(
 
 fn persist_item_current(
     path: &Path,
+    file: &VaultFile,
     position: usize,
     item: &StoredItem,
     stamp: &Stamp,
@@ -675,9 +686,22 @@ fn persist_item_current(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(disk_error)?;
     verify_schema(&tx, None)?;
+    // The header carries the manifest and the integrity value, which cover this item.
+    let bytes = encode_header(file)?;
+    let old_header: i64 = tx
+        .query_row(
+            "SELECT length(header) FROM vault_header WHERE slot = 1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(disk_error)?;
+    size = size
+        .checked_sub(usize::try_from(old_header).map_err(|_| Error::Conflict)?)
+        .ok_or(Error::Conflict)?
+        .saturating_add(bytes.len());
     let rows = tx.execute(
-        "UPDATE vault_header SET generation = ?1 WHERE slot = 1 AND generation = ?2 AND store_id = ?3",
-        params![generation, previous, &stamp.id],
+        "UPDATE vault_header SET generation = ?1, header = ?4 WHERE slot = 1 AND generation = ?2 AND store_id = ?3",
+        params![generation, previous, &stamp.id, &bytes],
     ).map_err(disk_error)?;
     if rows != 1 {
         return Err(Error::Conflict);
@@ -752,7 +776,7 @@ mod tests {
     fn new_native_database_reopens_and_selected_read_matches_the_sealed_snapshot() -> Result<()> {
         let f = Fixture::create()?;
         let db = f.path("native.vault");
-        let (mut vault, kit) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let _ = vault.save(draft(&collection, None, "first fabricated login"), 1)?;
@@ -765,7 +789,7 @@ mod tests {
         assert_eq!(Vault::open_from_bytes(&portable)?.to_bytes()?, portable);
         let mut reader = VaultItemReader::open(&db, &item.id)?;
         assert!(matches!(reader.summary(), Err(Error::Locked)));
-        reader.unlock("synthetic fixture", &kit.secret_key)?;
+        reader.unlock("synthetic fixture")?;
         assert_eq!(reader.summary()?.title, item.title);
         let header = std::fs::read(&db).map_err(disk_error)?;
         assert!(!header
@@ -782,16 +806,16 @@ mod tests {
     fn writer_generation_refuses_a_stale_change_and_preserves_the_winner() -> Result<()> {
         let f = Fixture::create()?;
         let db = f.path("native.vault");
-        let (mut writer, kit) =
+        let mut writer =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = writer.collections()?.remove(0).id;
         let mut stale = Vault::open(&db)?;
-        stale.unlock("synthetic fixture", &kit.secret_key)?;
+        stale.unlock("synthetic fixture")?;
         let won = writer.save(draft(&collection, None, "preserved winner"), 1)?;
         let rejected = stale.save(draft(&collection, None, "stale edit"), 2);
         assert!(matches!(rejected, Err(Error::Conflict)));
         let mut reopened = Vault::open(&db)?;
-        reopened.unlock("synthetic fixture", &kit.secret_key)?;
+        reopened.unlock("synthetic fixture")?;
         let list = reopened.list()?;
         assert_eq!(list.len(), 1);
         assert_eq!(list.first().ok_or(Error::Unknown("item"))?.id, won.id);
@@ -806,7 +830,7 @@ mod tests {
         let f = Fixture::create()?;
         let source = f.path("original.rkpv");
         let candidate = f.path("record.vault");
-        let (mut vault, _) = Vault::create(
+        let mut vault = Vault::create(
             &source,
             "synthetic fixture",
             "Personal",
@@ -832,7 +856,7 @@ mod tests {
         let f = Fixture::create()?;
         let db = f.path("native.vault");
         let candidate = f.path("candidate.vault");
-        let (mut vault, _) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let _ = vault.save(draft(&collection, None, "committed"), 1)?;
@@ -869,7 +893,7 @@ mod tests {
     fn editing_one_item_does_not_touch_another_items_rows() -> Result<()> {
         let f = Fixture::create()?;
         let db = f.path("native.vault");
-        let (mut vault, _) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let changed = vault.save(draft(&collection, None, "old"), 1)?;
@@ -910,7 +934,7 @@ mod tests {
     fn selected_read_does_not_load_an_unrelated_row_but_full_read_rejects_it() -> Result<()> {
         let f = Fixture::create()?;
         let db = f.path("native.vault");
-        let (mut vault, kit) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let selected = vault.save(draft(&collection, None, "selected"), 1)?;
@@ -926,7 +950,7 @@ mod tests {
         }
         assert!(matches!(Vault::open(&db), Err(Error::Format(_))));
         let mut reader = VaultItemReader::open(&db, &selected.id)?;
-        reader.unlock("synthetic fixture", &kit.secret_key)?;
+        reader.unlock("synthetic fixture")?;
         assert_eq!(reader.summary()?.title, "selected");
         Ok(())
     }
@@ -938,7 +962,7 @@ mod tests {
         let live = f.path("live.vault");
         let crashed = f.path("crashed.vault");
         let crashed_journal = rollback_journal_path(&crashed);
-        let (mut vault, kit) = Vault::create_record_store(
+        let mut vault = Vault::create_record_store(
             &live,
             "synthetic fixture",
             "Personal",
@@ -1052,7 +1076,7 @@ mod tests {
         let mut recovered = Vault::open_owner(&crashed)?;
         assert!(!crashed_journal.exists());
         assert_eq!(recovered.to_bytes()?, committed_bytes);
-        recovered.unlock("synthetic fixture", &kit.secret_key)?;
+        recovered.unlock("synthetic fixture")?;
         let items = recovered.list()?;
         assert_eq!(items.len(), 1);
         assert_eq!(
@@ -1062,7 +1086,7 @@ mod tests {
 
         // After owner recovery, read-only opens succeed again.
         let mut reader = VaultItemReader::open(&crashed, &saved.id)?;
-        reader.unlock("synthetic fixture", &kit.secret_key)?;
+        reader.unlock("synthetic fixture")?;
         assert_eq!(reader.summary()?.title, "committed before crash");
         Ok(())
     }
@@ -1073,7 +1097,7 @@ mod tests {
     ) -> Result<()> {
         let f = Fixture::create()?;
         let db = f.path("active-write.vault");
-        let (mut vault, kit) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let saved = vault.save(draft(&collection, None, "concurrent read target"), 1)?;
@@ -1120,11 +1144,11 @@ mod tests {
             .join()
             .map_err(|_| Error::Format("writer thread panicked"))??;
         assert!(!rollback_journal_path(&db).exists());
-        opened.unlock("synthetic fixture", &kit.secret_key)?;
+        opened.unlock("synthetic fixture")?;
         assert_eq!(opened.get(&saved.id)?.title, "concurrent read target");
 
         let mut reader = VaultItemReader::open(&db, &saved.id)?;
-        reader.unlock("synthetic fixture", &kit.secret_key)?;
+        reader.unlock("synthetic fixture")?;
         assert_eq!(reader.summary()?.title, "concurrent read target");
         #[cfg(feature = "root-key")]
         {

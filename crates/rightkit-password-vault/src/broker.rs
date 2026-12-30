@@ -589,7 +589,6 @@ mod tests {
             "exists": true,
             "unlocked": false,
             "account": "owner-fixture",
-            "has_secret_key": true,
             "device_unlock": { "enrolled": true },
             "future_private_field": "new metadata"
         }))?;
@@ -600,13 +599,13 @@ mod tests {
 
     #[test]
     fn direct_window_commands_still_read_a_synthetic_owner_value() -> crate::engine::JobResult<()> {
-        use crate::engine::{CommandSet, SecretKeyStore, Sink};
+        use crate::engine::{CommandSet, DeviceKeyStore, Sink};
         use crate::KdfParams;
         use zeroize::Zeroizing;
 
         #[derive(Default)]
         struct TestKey(Mutex<Option<Zeroizing<Vec<u8>>>>);
-        impl SecretKeyStore for TestKey {
+        impl DeviceKeyStore for TestKey {
             fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
                 self.0
                     .lock()
@@ -646,7 +645,7 @@ mod tests {
         let result = (|| {
             call(
                 "vault.create",
-                json!({ "password": "owner fixture only lorem ipsum" }),
+                json!({ "account_id": "acct_synthetic", "password": "owner fixture only lorem ipsum" }),
             )?;
             let cols = call("vault.collections", json!({}))?;
             let item = call(

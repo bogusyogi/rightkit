@@ -14,7 +14,8 @@
 )]
 
 pub use rightkit_vault_sync_server_core::{
-    auth, blobs, crypto, error, ledger, migrations, service, store, webauthn,
+    auth, blobs, compaction, crypto, error, ledger, migrations, service, store, webauthn,
+    worker_auth,
 };
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub mod selfhost;
@@ -22,9 +23,9 @@ pub mod selfhost;
 pub mod sqlite;
 
 pub use auth::{
-    address_key, authenticate, mint_device_token, valid_name, verify_claim_secret, Principal,
-    Scope, AUDIENCE, CLOCK_SKEW_S, DEVICE_SESSION_TTL_S, MAX_TOKEN_LIFETIME_S,
-    MIN_CLAIM_SECRET_LEN, SCOPE,
+    address_key, authenticate, mint_device_token, mint_proof_token, valid_name,
+    verify_claim_secret, Principal, Scope, AUDIENCE, CLOCK_SKEW_S, DEVICE_SESSION_TTL_S,
+    MAX_TOKEN_LIFETIME_S, MIN_CLAIM_SECRET_LEN, SCOPE,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use blobs::FsBlobStore;
@@ -33,6 +34,7 @@ pub use blobs::{
     BlobListPage, BlobStore, BulkListState, MemoryBlobStore, NoopBlobStore, PutBlobResult,
     DEFAULT_FILE_STORAGE_CAP_BYTES, MAX_FILES, MAX_FILE_BYTES,
 };
+pub use compaction::{superseded, CompactionStore, LogMeta};
 pub use crypto::{
     check_strict_ed25519_inputs, check_strict_ed25519_pubkey, ed25519_strict_vectors,
     DalekVerifier, Ed25519StrictVector, Ed25519Verifier, WebAuthnAlg,
@@ -57,15 +59,16 @@ pub use selfhost::{
 };
 pub use service::{
     apply_cors_headers, eval_cors_plan, parse_allowed_origin, parse_web_origins,
-    AdmittedRecoverySession, AdmittedRoute, CheckpointListResponse, CheckpointPutResponse,
-    CorsPlan, DeviceChallengeResponse, DeviceSessionResponse, EraseAccountResponse,
-    FileDeleteResponse, FileListResponse, FileStoreResponse, HealthResponse, HealthV1Response,
+    AdmittedRecoverySession, AdmittedRoute, AuthChallengeResponse, AuthProveResponse,
+    AuthRotateResponse, ChallengeCaller, CheckpointListResponse, CheckpointPutResponse, CorsPlan,
+    DeviceChallengeResponse, DeviceSessionResponse, EraseAccountResponse, FileDeleteResponse,
+    FileListResponse, FileStoreResponse, HeaderReader, HealthResponse, HealthV1Response,
     HttpRequest, HttpResponse, LogOutcome, LogWrite, OwnerClaimResponse, PairCaller,
     PairDeleteResponse, PairMessageWire, PairMessagesResponse, PairOpenResponse,
     PairPostMessageResponse, RecoveryBundleResponse, RecoveryChallengeResponse,
     RecoveryEnrollResponse, RecoveryRegisterResponse, RecoverySessionResponse,
-    RecoveryWebAuthnChallengeResponse, RosterAppendResponse, RosterListResponse, RouteHeaders,
-    ServiceConfig, StoredFileSummary, SyncService, WireRecord, ZoneChangesResponse,
+    RecoveryWebAuthnChallengeResponse, RosterAppendResponse, RosterListResponse, RotateCaller,
+    RouteHeaders, ServiceConfig, StoredFileSummary, SyncService, WireRecord, ZoneChangesResponse,
     ZonePrepareResponse, ZoneRecordResponse, ZoneSaveOutcome, ZoneSaveResponse,
     CHECKPOINT_POST_MAX_BODY_BYTES, CLAIM_IP_PER_MIN, DEFAULT_BLOB_SPILL_BYTES,
     DEFAULT_MAX_PUSH_OPS, DEFAULT_RATE_LIMIT_PER_MINUTE, DEFAULT_STORAGE_CAP_BYTES,
@@ -99,4 +102,10 @@ pub use store::{
 pub use webauthn::{
     der_to_raw_p256, parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion,
     StoredCredential, WebAuthnAssertion, RECOVERY_MAX_WEBAUTHN,
+};
+pub use worker_auth::{
+    proof_transcript, rotate_transcript, AuthStore, DecodedTicket, KdfCost, Ticket,
+    WorkerAuthRecord, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN, ACTION_PROVE, ACTION_RECOVER,
+    ACTION_ROTATE, LEVEL1_SESSION_DOMAIN, PROOF_CHALLENGE_TTL_S, RECOVERY_SESSION_DOMAIN,
+    RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
 };

@@ -1,25 +1,25 @@
 # rightkit-password-vault
 
-A local encrypted credential vault for a password manager: one file that opens only with the account password and a device-held Secret Key.
+A local encrypted credential vault for a password manager: one file that opens with the master password (file format `rightkit-password-vault/3`; earlier formats are refused). There is no Secret Key, so the strength floor on the password is part of the security.
 
 **Status: unreviewed.** The key hierarchy and file format (`rightkit-password-vault/1`) have had no independent cryptographic review. Use synthetic data until one has passed.
 
 ## What it does
 
-- `Vault::create(path, password, first_collection, kdf)` writes a new vault and returns it unlocked with an `EmergencyKit` (the account id and the `SecretKey`). It never overwrites a file.
-- `Vault::open(path)` reads a vault, locked. `unlock(password, &secret_key)` opens it; a wrong password, a wrong Secret Key and an altered file all answer `Error::UnlockFailed`. `lock()` drops every key.
+- `Vault::create(path, password, first_collection, kdf)` writes a new vault and returns it unlocked. It refuses a password below the floor (`check_master_password`) and never overwrites a file.
+- `Vault::open(path)` reads a vault, locked. `unlock(password)` opens it; a wrong password and an altered file both answer `Error::UnlockFailed`. `lock()` drops every key.
 - `add_collection`, `collections`: groups of items, each with its own key.
 - `save(ItemDraft, now)` creates an item or writes a new revision under a fresh item key. `list` and `get` return `ItemSummary`, which names an item's secret fields but never holds their values. `reveal(id, field)` returns one secret as a `SecretString`. `delete` removes an item.
 - `matches_for(page_url)`: the items saved for exactly that https origin. `Origin::parse` and `fills_on` are the rule: same host and port, nothing looser. Userinfo, non-https, non-ASCII hosts and malformed ports are refused.
-- `change_password(new, &secret_key)` re-wraps the root key under a new salt.
+- `change_password(current, new)` re-wraps the root key under a new salt. `rotate_root()` replaces the root key and keeps the password, for revoking a device.
 - `generate_password(PasswordOptions)`: uniform random choice, at least one character of each chosen class, look-alike characters left out.
 - `policy::authorize(now, &request, resource_id, &principal, &grants)`: the pure decision for an agent or workload request. Default deny. A connector call must match one grant's host, method and path template. An agent is never allowed plaintext, credential management or a run profile, whatever its grants say.
 
 ## Engine command set (feature `engine`)
 
-`engine::VaultCommands::new(path, kdf, key_store)` is the vault as a `rightkit-job-queue` `CommandSet`, so an app's engine adds it to its dispatcher and gets the `vault.*` methods (`status`, `create`, `unlock`, `lock`, `change_password`, `collections`, `collection.add`, `list`, `get`, `matches`, `reveal`, `save`, `delete`, `generate`). It owns the vault and its lock state for the life of the process. Summaries carry no secret value; a secret crosses only as the answer to `vault.reveal` or `vault.generate`, and `vault.create` returns the Secret Key once for the Emergency Kit.
+`engine::VaultCommands::new(path, kdf, key_store)` is the vault as a `rightkit-job-queue` `CommandSet`, so an app's engine adds it to its dispatcher and gets the `vault.*` methods (`status`, `create`, `unlock`, `lock`, `change_password`, `collections`, `collection.add`, `list`, `get`, `matches`, `reveal`, `save`, `delete`, `generate`). It owns the vault and its lock state for the life of the process. Summaries carry no secret value; a secret crosses only as the answer to `vault.reveal` or `vault.generate`.
 
-The host says where the device Secret Key is kept by implementing `engine::SecretKeyStore`. Feature `os-keystore` adds `engine::OsKeyStore`, which keeps it in the OS credential store through `rightkit-credentials`. A device with no stored Secret Key answers `secret_key_needed` until the owner types it from the kit.
+The host implements `engine::DeviceKeyStore`, which keeps the key of this device's sealed lookup index (`chooser_index_path`). Feature `os-keystore` adds `engine::OsKeyStore`, which keeps it in the OS credential store through `rightkit-credentials`.
 
 ### Agent hook
 
@@ -94,17 +94,17 @@ window and the CLI are thin clients.
 
 - **Enrol** (`enroll`, vault unlocked): the Account Root Key is sealed by an OS-bound key and the blob is kept in `<vault file name>.device` beside the vault. The blob is opened once before it is kept. The vault file itself does not change.
 - **Unlock** (`unlock`): the OS verifies the person and releases the key; only then does the root key exist in the process.
-- **Fallback**: if the biometric set changed, Hello was reset, or the record is damaged or stale, the record is removed and `DeviceError::Invalidated` is returned. The password with the Secret Key always works, and the person can enrol again.
+- **Fallback**: if the biometric set changed, Hello was reset, or the record is damaged or stale, the record is removed and `DeviceError::Invalidated` is returned. The master password always works, and the person can enrol again.
 - **Unenrol** (`unenroll`): removes the record and the OS key; needs no prompt.
 - `state()` never prompts: `unsupported`, `available`, `enrolled`, `invalidated`, `unavailable`.
 - **Limits.** It does not protect against a compromised OS or code running as the same user while the vault is unlocked. No biometric data is ever seen. On Windows the key is derived from a Hello-gated signature, not a documented key release, so `LESS_PROTECTED` is true and a host must present it as the weaker mode. There is no PIN, file or memory fallback. Not verified on real hardware.
-- **Engine**: `vault.unlock_device`, `vault.enroll_device`, `vault.unenroll_device`, and `device_unlock {state, mechanism, less_protected}` in `vault.status`. They are not CLI methods. The host's `SecretKeyStore::device_namespace` says where the OS key lives (`OsKeyStore` does).
+- **Engine**: `vault.unlock_device`, `vault.enroll_device`, `vault.unenroll_device`, and `device_unlock {state, mechanism, less_protected}` in `vault.status`. They are not CLI methods. The host's `DeviceKeyStore::device_namespace` says where the OS key lives (`OsKeyStore` does).
 
 ## Keys
 
 | Key | Made from | Protects |
 | --- | --- | --- |
-| Account Unlock Key | Argon2id over the password, then HKDF-SHA256 keyed by the Secret Key. Never stored | The root key |
+| Master password keys | Argon2id over the NFC password, then HKDF-SHA-256 into the vault opening key and the Worker proof seed. Never stored | The opening key wraps the root key |
 | Account Root Key | Random | Collection keys |
 | Collection key | Random, one per collection | Item keys and the collection name |
 | Item key | Random, one per item revision | The item body |
@@ -123,8 +123,8 @@ Item ids, revision counters, update times and which collection an item is in. Ki
 
 ## Not here
 
-- Sync, sharing, device rosters and recovery beyond the Secret Key.
-- Passkeys (`rightkit-passkeys`) and OS-bound key release (`rightkit-credentials` `protected-key`). A host keeps the Secret Key with `SecretKey::expose_bytes` and `from_bytes` in its own credential store.
+- Sync, sharing, device rosters and recovery.
+- Passkeys (`rightkit-passkeys`) and OS-bound key release (`rightkit-credentials` `protected-key`).
 - Moving sealed attachments between devices.
 - Protection against code running as the same OS user while the vault is unlocked.
 

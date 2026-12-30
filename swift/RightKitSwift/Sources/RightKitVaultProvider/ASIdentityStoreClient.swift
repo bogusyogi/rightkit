@@ -50,6 +50,15 @@ public struct ASIdentityStoreClient: IdentityStoreClient {
         }
     }
 
+    public func save(_ records: [IdentityRecord]) async throws {
+        let entries = Self.entries(records)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ASCredentialIdentityStore.shared.saveCredentialIdentities(entries) { success, error in
+                Self.finish(continuation, success: success, error: error)
+            }
+        }
+    }
+
     private static func finish(_ continuation: CheckedContinuation<Void, Error>, success: Bool, error: Error?) {
         if let error {
             continuation.resume(throwing: error)
@@ -62,7 +71,7 @@ public struct ASIdentityStoreClient: IdentityStoreClient {
 
     /// The system's identity objects for our records.
     static func entries(_ records: [IdentityRecord]) -> [any ASCredentialIdentity] {
-        records.map { record -> any ASCredentialIdentity in
+        records.compactMap { record -> (any ASCredentialIdentity)? in
             switch record {
             case .password(let recordID, let service, let user):
                 let type: ASCredentialServiceIdentifier.IdentifierType = service.kind == .domain ? .domain : .URL
@@ -77,6 +86,14 @@ public struct ASIdentityStoreClient: IdentityStoreClient {
                     userName: userName,
                     credentialID: credentialID,
                     userHandle: userHandle,
+                    recordIdentifier: recordID
+                )
+            case .oneTimeCode(let recordID, let service, let label):
+                guard #available(iOS 18.0, macOS 15.0, *) else { return nil }
+                let type: ASCredentialServiceIdentifier.IdentifierType = service.kind == .domain ? .domain : .URL
+                return ASOneTimeCodeCredentialIdentity(
+                    serviceIdentifier: ASCredentialServiceIdentifier(identifier: service.identifier, type: type),
+                    label: label,
                     recordIdentifier: recordID
                 )
             }

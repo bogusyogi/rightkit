@@ -17,6 +17,14 @@
 //! never has: a key of the owner's vault, or any way to approve a request: it serves no window endpoint, so
 //! `approval_required` cannot be turned into an approval here.
 //!
+//! ## Its own user (finding S22)
+//!
+//! On Unix the broker starts only if no other user could read or replace its state and key files (`isolation`), and no
+//! program it serves may run as its user or as root. Server programs are served on the broker's own sockets
+//! (`programs`, Linux). The agent endpoint is `rightkit-daemon`'s, which admits only the service's own user, so an agent
+//! would be able to read the machine key: a credential with agents is refused unless the host sets
+//! [`Options::same_user_agents`].
+//!
 //! The vault's password is derived from the machine's encryption seed and its Secret Key is stored wrapped under a key
 //! derived from the same seed, so the vault file is useless without the key file.
 //!
@@ -38,11 +46,11 @@ use rightkit_daemon::{
     ServiceError, Suite, ERROR_FORBIDDEN,
 };
 use rightkit_password_vault::engine::{
-    AgentHook, Caller, Channel, CommandSet, JobError, JobResult, PeerCheck, SecretKeyStore, Sink,
+    AgentHook, Caller, Channel, CommandSet, DeviceKeyStore, JobError, JobResult, PeerCheck, Sink,
     VaultAccess, VaultCommands, VaultHandle, AGENT_METHODS,
 };
 use rightkit_password_vault::KdfParams;
-use rightkit_vault_agent::{AgentConfig, AgentEngine};
+use rightkit_vault_agent::{AgentConfig, AgentEngine, Approval, OwnerCheck, OwnerRefusal};
 use rightkit_vault_connectors::HttpTransport;
 use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
@@ -68,8 +76,19 @@ pub mod cli;
 mod enroll;
 mod fetch;
 mod identity;
+#[cfg(unix)]
+mod isolation;
+#[cfg(target_os = "linux")]
+mod programs;
+#[cfg(target_os = "linux")]
+mod protect;
 mod revocations;
 mod state;
+
+#[cfg(target_os = "linux")]
+pub use programs::{fetch_key, issue_token};
+#[cfg(target_os = "linux")]
+pub use protect::{protect_key, Protected, MACHINE_KEY_CREDENTIAL};
 
 /// The method that takes a job's OIDC token: `{principal_id, token}` to `{status, expires_at}`.
 pub const IDENTIFY: &str = "vault.workload.identify";
@@ -78,7 +97,7 @@ pub const IDENTIFY: &str = "vault.workload.identify";
 const COLLECTION: &str = "Workload";
 const VAULT_PASSWORD_INFO: &str = "rightpass-workload/vault-password/1";
 const VAULT_WRAP_INFO: &str = "rightpass-workload/vault-wrap/1";
-const VAULT_WRAP_AAD: &[u8] = b"rightpass-workload/vault-secret-key/1";
+const VAULT_WRAP_AAD: &[u8] = b"rightpass-workload/vault-device-key/1";
 /// Item titles of shares: `rpshare:<share id>`.
 const SHARE_TITLE_PREFIX: &str = "rpshare:";
 
@@ -135,6 +154,10 @@ pub enum Event {
     RenewalFailed { name: String, reason: String },
     /// A file that holds shared credentials, or opens them, is still there.
     FileLeft { path: PathBuf, reason: String },
+    /// A server program was given one of its keys. Names only, never a value.
+    Delivered { program: String, key: String },
+    /// A request on a program socket was refused.
+    Refused { uid: u32, reason: String },
 }
 
 /// An agent's capability token. Its `Debug` form is redacted.
@@ -183,13 +206,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The Secret Key of the agent-only vault, wrapped under a key derived from the workload's encryption seed.
+/// The device key of the agent-only vault's lookup index (it opens nothing), wrapped under a key derived from the
+/// workload's encryption seed.
 struct WrappedKeyStore {
     file: PathBuf,
     wrap: Zeroizing<[u8; 32]>,
 }
 
-impl SecretKeyStore for WrappedKeyStore {
+impl DeviceKeyStore for WrappedKeyStore {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         match std::fs::read(&self.file) {
             Ok(bytes) => seal::decrypt(&self.wrap, VAULT_WRAP_AAD, &bytes)
@@ -203,6 +227,18 @@ impl SecretKeyStore for WrappedKeyStore {
     fn save(&self, key: &[u8]) -> Result<(), String> {
         let wrapped = seal::encrypt(&self.wrap, VAULT_WRAP_AAD, key).map_err(str::to_string)?;
         state::write_private(&self.file, &wrapped)
+    }
+}
+
+/// The owner check of a broker: the only decisions it makes are the standing grants of the owner's signed package.
+struct PackageApproved;
+
+impl OwnerCheck for PackageApproved {
+    fn confirm(&self, _: &str, _: &str, _: Option<&str>) -> Result<Approval, OwnerRefusal> {
+        Ok(Approval {
+            method: "owner_signed_package".to_string(),
+            signature: None,
+        })
     }
 }
 
@@ -307,7 +343,6 @@ fn open_vault(commands: &VaultCommands, password: &str) -> Result<(), String> {
     if status.get("exists").and_then(Value::as_bool) == Some(true) {
         let _status = local(commands, "vault.unlock", json!({ "password": password }))?;
     } else {
-        // The answer holds the Secret Key once; it is already kept, wrapped, and is dropped here.
         let _created = local(
             commands,
             "vault.create",
@@ -340,7 +375,12 @@ fn import_shares(
         .cloned()
         .unwrap_or_default();
     let mut map = BTreeMap::new();
-    for spec in &body.shares {
+    let used = |share: &str| {
+        body.principals
+            .iter()
+            .any(|p| p.aliases.iter().any(|a| a.share == share))
+    };
+    for spec in body.shares.iter().filter(|s| used(&s.id)) {
         let title = format!("{SHARE_TITLE_PREFIX}{}", spec.id);
         let present = items
             .iter()
@@ -625,24 +665,49 @@ fn refusal(admission: Admission) -> Value {
     json!({ "status": admission.status(), "error_code": admission.code() })
 }
 
-struct WorkloadHandler {
-    hook: Arc<BrokerHook>,
-    provision: Arc<Provision>,
+/// Whether the machine's credential still counts, asked before anything is done with a shared credential.
+struct Lease {
     revocations: Revocations,
-    identities: Identities,
     id: String,
     expires_at: u64,
     grace_secs: u64,
     wiped: AtomicBool,
+    /// The agent side, when the credential has agents: it holds the shares in its vault.
+    agents: Option<Arc<Provision>>,
+    erase: Vec<PathBuf>,
+    report: Report,
+}
+
+impl Lease {
+    /// The first revoked or expired answer removes the shared credentials from this machine.
+    fn admit(&self, now: u64) -> Admission {
+        let (revoked, check) = self.revocations.standing(&self.id, self.grace_secs, now);
+        let admission = admit(now, self.expires_at, revoked, check);
+        if matches!(admission, Admission::Revoked | Admission::Expired)
+            && !self.wiped.swap(true, Ordering::SeqCst)
+        {
+            match &self.agents {
+                Some(agents) => agents.wipe(),
+                None => erase(&self.erase, &self.report),
+            }
+        }
+        admission
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tell(&self, event: Event) {
+        (self.report)(event);
+    }
+}
+
+struct WorkloadHandler {
+    hook: Arc<BrokerHook>,
+    provision: Arc<Provision>,
+    lease: Arc<Lease>,
+    identities: Identities,
 }
 
 impl WorkloadHandler {
-    fn wipe_once(&self) {
-        if !self.wiped.swap(true, Ordering::SeqCst) {
-            self.provision.wipe();
-        }
-    }
-
     /// A job presents its token for one agent of the credential.
     fn identify(&self, conn: u64, params: &Value, now: u64) -> Value {
         let found = text_of(params, "principal_id").and_then(|id| {
@@ -710,12 +775,8 @@ impl Handler for WorkloadHandler {
             ));
         }
         let now = unix_now();
-        let (revoked, check) = self.revocations.standing(&self.id, self.grace_secs, now);
-        let admission = admit(now, self.expires_at, revoked, check);
+        let admission = self.lease.admit(now);
         if admission != Admission::Admit {
-            if matches!(admission, Admission::Revoked | Admission::Expired) {
-                self.wipe_once();
-            }
             return Ok(refusal(admission));
         }
         if method == IDENTIFY {
@@ -763,11 +824,21 @@ pub struct Options {
     pub version: String,
     /// Where events go.
     pub report: Report,
+    /// Serve a credential's agents although they run as this process's user, and so can read the machine key (S22).
+    /// The broker program never sets this.
+    pub same_user_agents: bool,
+    /// Where server programs ask for their keys with their token. Linux only.
+    pub programs_socket: Option<PathBuf>,
+    /// The listening, root-only socket systemd asks for credentials. Linux only.
+    #[cfg(unix)]
+    pub systemd_socket: Option<std::os::unix::net::UnixListener>,
 }
 
 /// A running broker. It serves until this is dropped.
 pub struct Broker {
-    _service: Service,
+    _service: Option<Service>,
+    #[cfg(target_os = "linux")]
+    _sockets: Vec<programs::Listening>,
     credential: String,
     expires_at: u64,
 }
@@ -814,6 +885,7 @@ pub fn start(options: Options) -> Result<Broker, Failure> {
         options.state.vault_file(),
         options.state.wrapped_key_file(),
         options.state.package_file(),
+        options.state.tokens_file(),
     ];
     if now >= body.expires_at {
         erase(&erase_list, &report);
@@ -822,8 +894,6 @@ pub fn start(options: Options) -> Result<Broker, Failure> {
                 .to_string(),
         ));
     }
-    options.state.ensure()?;
-
     let revocations = Revocations::load(
         options.state.revocations_file(),
         issuer.sign_key,
@@ -840,13 +910,157 @@ pub fn start(options: Options) -> Result<Broker, Failure> {
         ));
     }
 
+    // Before anything is tightened or written: a state that was open to others is reported, not quietly repaired.
+    #[cfg(unix)]
+    isolation::check(
+        &options.state,
+        &options.key_file,
+        rustix::process::geteuid().as_raw(),
+    )
+    .map_err(Failure::Final)?;
+    if !body.principals.is_empty() && !options.same_user_agents {
+        return Err(Failure::Final(
+            "this credential has agents, and the agent endpoint admits only the broker's own user: an agent could read the machine key. Enroll with server programs only"
+                .to_string(),
+        ));
+    }
+    options.state.ensure()?;
+
+    let agents = match body.principals.is_empty() {
+        true => None,
+        false => Some(start_agents(&options, &keys, &body, &package, &erase_list)?),
+    };
+    let lease = Arc::new(Lease {
+        revocations,
+        id: body.id.clone(),
+        expires_at: body.expires_at,
+        grace_secs: body.offline_grace_secs,
+        wiped: AtomicBool::new(false),
+        agents: agents.as_ref().map(|a| Arc::clone(&a.provision)),
+        erase: erase_list,
+        report,
+    });
+    let id = body.id.clone();
+    let expires_at = body.expires_at;
+    #[cfg(not(target_os = "linux"))]
+    if !body.programs.is_empty() {
+        return Err(Failure::Final(
+            "server programs are served on Linux only".to_string(),
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    let sockets = serve_programs(
+        options.programs_socket.as_deref(),
+        options.systemd_socket,
+        &lease,
+        body,
+        package,
+        keys,
+        options.state.tokens_file(),
+    )?;
+
+    let service = match agents {
+        None => None,
+        Some(Agents {
+            hook,
+            provision,
+            identities,
+        }) => {
+            let handler = Arc::new(WorkloadHandler {
+                hook,
+                provision,
+                lease,
+                identities,
+            });
+            let suite = Suite::at(options.state.suite_dir()).map_err(|e| e.to_string())?;
+            state::ensure_private(&options.state.suite_dir())?;
+            let (table, allowlist) = agent_endpoint(&options.agent_app)?;
+            let service = Service::builder()
+                .methods(table)
+                .handler(handler)
+                .local(
+                    &suite,
+                    ServiceConfig::new(&options.service, "vault", 1, &options.version, allowlist),
+                    HostOptions::new(),
+                )
+                .start()
+                .map_err(|e| e.to_string())?;
+            Some(service)
+        }
+    };
+    Ok(Broker {
+        _service: service,
+        #[cfg(target_os = "linux")]
+        _sockets: sockets,
+        credential: id,
+        expires_at,
+    })
+}
+
+/// Serves the credential's server programs on the sockets the host named.
+#[cfg(target_os = "linux")]
+fn serve_programs(
+    tokens_socket: Option<&std::path::Path>,
+    systemd_socket: Option<std::os::unix::net::UnixListener>,
+    lease: &Arc<Lease>,
+    body: Body,
+    package: Package,
+    keys: Keys,
+    tokens_file: PathBuf,
+) -> Result<Vec<programs::Listening>, Failure> {
+    if body.programs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if tokens_socket.is_none() && systemd_socket.is_none() {
+        return Err(Failure::Retry(
+            "the credential has programs: name a socket to serve them on".to_string(),
+        ));
+    }
+    let vendor = Arc::new(programs::Vendor::new(
+        Arc::clone(lease),
+        body,
+        package,
+        keys.enc_seed,
+        tokens_file,
+    )?);
+    let mut sockets = Vec::new();
+    if let Some(path) = tokens_socket {
+        sockets.push(programs::serve_tokens(path, Arc::clone(&vendor))?);
+    }
+    if let Some(listener) = systemd_socket {
+        sockets.push(programs::serve_systemd(listener, vendor)?);
+    }
+    Ok(sockets)
+}
+
+/// The agent side of a running broker.
+struct Agents {
+    hook: Arc<BrokerHook>,
+    provision: Arc<Provision>,
+    identities: Identities,
+}
+
+/// Opens the agent-only vault, imports the agents' shares, pairs the agents and gives their standing grants.
+fn start_agents(
+    options: &Options,
+    keys: &Keys,
+    body: &Body,
+    package: &Package,
+    erase_list: &[PathBuf],
+) -> Result<Agents, Failure> {
+    let report = Arc::clone(&options.report);
+    let now = unix_now();
     let engine = AgentEngine::new(AgentConfig {
         transport: Arc::new(HttpTransport::new()),
         custom_connectors: Vec::new(),
         clock: None,
         halt_marker: None,
     })
-    .map_err(|e| format!("agent engine: {e}"))?;
+    .map_err(|e| format!("agent engine: {e}"))?
+    // No one sits at this machine: the broker identifies an agent itself (OS user, executable, OIDC token), and the
+    // owner approved its standing grants by signing the package they came in.
+    .trusting_peer_identity()
+    .with_owner_check(Arc::new(PackageApproved));
     let hook = Arc::new(BrokerHook {
         engine: Arc::new(engine),
         handle: Mutex::new(None),
@@ -870,8 +1084,8 @@ pub fn start(options: Options) -> Result<Broker, Failure> {
         .with_agent(hook.clone()),
     );
     open_vault(&commands, password.as_str())?;
-    let items = import_shares(&commands, &keys, &body, &package)?;
-    let paired = pair_principals(&commands, &body, &items)?;
+    let items = import_shares(&commands, keys, body, package)?;
+    let paired = pair_principals(&commands, body, &items)?;
     for (spec, (id, token)) in body.principals.iter().zip(paired.iter()) {
         report(Event::AgentReady {
             name: spec.name.clone(),
@@ -892,40 +1106,17 @@ pub fn start(options: Options) -> Result<Broker, Failure> {
         hook: Arc::clone(&hook),
         item_ids: items.values().cloned().collect(),
         principal_ids,
-        erase: erase_list,
+        erase: erase_list.to_vec(),
         last_renewal: Mutex::new(0),
         body: body.clone(),
         report,
     });
     provision.renew(&identities, now);
 
-    let handler = Arc::new(WorkloadHandler {
+    Ok(Agents {
         hook,
         provision,
-        revocations,
         identities,
-        id: body.id.clone(),
-        expires_at: body.expires_at,
-        grace_secs: body.offline_grace_secs,
-        wiped: AtomicBool::new(false),
-    });
-    let suite = Suite::at(options.state.suite_dir()).map_err(|e| e.to_string())?;
-    state::ensure_private(&options.state.suite_dir())?;
-    let (table, allowlist) = agent_endpoint(&options.agent_app)?;
-    let service = Service::builder()
-        .methods(table)
-        .handler(handler)
-        .local(
-            &suite,
-            ServiceConfig::new(&options.service, "vault", 1, &options.version, allowlist),
-            HostOptions::new(),
-        )
-        .start()
-        .map_err(|e| e.to_string())?;
-    Ok(Broker {
-        _service: service,
-        credential: body.id,
-        expires_at: body.expires_at,
     })
 }
 
@@ -997,6 +1188,81 @@ pub fn standing(dir: &StateDir, now: u64) -> Result<Standing, String> {
 /// Keeps a signed revocation list if it verifies and is not older than the one held. A running broker sees it at once.
 /// Returns its sequence number.
 pub fn apply_revocations(dir: &StateDir, document: &str, now: u64) -> Result<u64, String> {
+    // A list written by another user is one the broker cannot read.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let owner = std::fs::metadata(dir.root())
+            .map_err(|e| format!("{}: {e}", dir.root().display()))?
+            .uid();
+        if owner != rustix::process::geteuid().as_raw() {
+            return Err(
+                "run this as the user the broker runs as, which owns the state directory"
+                    .to_string(),
+            );
+        }
+    }
     let (_body, revocations) = enrolled(dir)?;
     revocations.apply(document, now)
+}
+
+#[cfg(all(test, unix))]
+mod peer_tests {
+    use super::*;
+    use rightkit_daemon::{Client, ClientConfig, Emit};
+
+    /// Answers the real peer check for the caller of a real connection.
+    struct Probe;
+
+    impl Handler for Probe {
+        fn call(
+            &self,
+            cx: &CallContext,
+            _method: &str,
+            params: &Value,
+            _emit: &Emit,
+        ) -> Result<Value, ServiceError> {
+            let executable = params["executable"].as_str().unwrap_or_default();
+            let user = params["user"].as_str();
+            Ok(json!(DaemonPeer(cx).is(executable, user)))
+        }
+    }
+
+    #[test]
+    fn the_os_names_the_program_and_user_on_the_other_end() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("rkvw-peer-{}", std::process::id()));
+        state::ensure_private(&dir)?;
+        let suite = Suite::at(dir.clone())?;
+        let table = MethodTable::new()
+            .try_method("peer.check", MethodPolicy::local(vec!["probe".to_string()]))?;
+        let allowlist = Allowlist::new().allow("probe", ["peer.check"]);
+        let _service = Service::builder()
+            .methods(table)
+            .handler(Arc::new(Probe))
+            .local(
+                &suite,
+                ServiceConfig::new("peer-probe", "vault", 1, "1", allowlist),
+                HostOptions::new(),
+            )
+            .start()?;
+        let me = std::env::current_exe()?;
+        let client = Client::connect_expecting(
+            &ClientConfig::new("peer-probe", "probe").suite(suite),
+            &HostExpectation::executable(&me),
+        )?;
+        let uid = rustix::process::geteuid().as_raw().to_string();
+        let ask = |executable: &str, user: Option<&str>| {
+            client.call(
+                "peer.check",
+                json!({ "executable": executable, "user": user }),
+            )
+        };
+        let me = me.to_str().ok_or("path")?;
+        assert_eq!(ask(me, Some(&uid))?, json!(true));
+        assert_eq!(ask("/bin/sh", Some(&uid))?, json!(false), "another program");
+        assert_eq!(ask(me, Some("4294000000"))?, json!(false), "another user");
+        let _left = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }
