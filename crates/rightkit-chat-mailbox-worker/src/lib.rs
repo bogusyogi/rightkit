@@ -4,7 +4,7 @@ mod circle;
 mod limits;
 mod mailbox;
 
-pub use circle::{Circle, FixedList, Listed, Member};
+pub use circle::{Challenge, Circle, FixedList, Listed, Member};
 pub use limits::Limits;
 pub use mailbox::Mailbox;
 

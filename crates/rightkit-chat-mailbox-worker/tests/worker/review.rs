@@ -377,10 +377,10 @@ fn the_sign_in_signature_covers_this_mailbox_and_this_challenge() {
     let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
     for wrong in ["host", "nonce"] {
         let mut socket = worker.socket();
-        let nonce = loop {
+        let (nonce, mailbox) = loop {
             if let tungstenite::Message::Text(text) = socket.read().unwrap() {
                 match serde_json::from_str(&text).unwrap() {
-                    FromMailbox::Challenge { nonce, .. } => break nonce,
+                    FromMailbox::Challenge { nonce, mailbox, .. } => break (nonce, mailbox),
                     other => panic!("{other:?}"),
                 }
             }
@@ -389,11 +389,12 @@ fn the_sign_in_signature_covers_this_mailbox_and_this_challenge() {
             "host" => ("other.example".to_string(), nonce),
             _ => (worker.host.clone(), "0".repeat(32)),
         };
-        let signed = hello_bytes(&host, &nonce, &owner.address);
+        let signed = hello_bytes(VERSION, &mailbox, &host, &nonce, &owner.address);
         let hello = FromClient::Hello {
             v: VERSION,
             who: owner.who(),
             signature: hex::encode(owner.keys.sign(&signed)),
+            urgent: false,
         };
         socket
             .send(tungstenite::Message::text(

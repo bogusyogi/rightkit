@@ -107,7 +107,7 @@ impl Checker {
         self.former = former;
     }
 
-    /// The computers on the list are now these.
+    /// The computers on the list are now these. No removal list takes one of them out.
     pub fn set_computers(&mut self, computers: Vec<String>) {
         self.computers = computers.into_iter().collect();
     }
@@ -140,8 +140,7 @@ impl Checker {
     /// gives: the clock of the device that signed it may be behind.
     pub fn apply_removals(&mut self, doc: &Signed, now: u64) -> Result<bool, Refused> {
         let signer = doc.verified(REMOVALS_FORMAT).ok_or(Refused::BadDocument)?;
-        let owner = self.owners.contains(&signer);
-        if !owner && !self.former.contains(&signer) {
+        if !self.owners.contains(&signer) && !self.former.contains(&signer) {
             return Err(Refused::NotOwner);
         }
         let list: Removals = read(&doc.body)?;
@@ -151,8 +150,9 @@ impl Checker {
         let until = forgettable(list.issued_at);
         let mut new = false;
         for id in &list.removed {
-            // A device that has left takes cloud keys and sessions away, never a computer that is on the list.
-            if !owner && self.computers.contains(id) {
+            // A computer on the list is removed through the list only, whoever signed this: one broken computer
+            // could otherwise refuse all the others for ever.
+            if self.computers.contains(id) {
                 continue;
             }
             let held = self.removed.entry(id.clone()).or_insert_with(|| {

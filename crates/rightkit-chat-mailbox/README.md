@@ -52,7 +52,7 @@ let outcome = client.send(envelope); // Pending, Held, Delivered
 `circle::trust(list, now_ms, removed)` is who it takes messages from and can seal to, from a
 `rightkit_circle_list::Circle` the app has updated. Seal to a `Trust::computers` entry, so to the key the list holds;
 a mailbox is never asked for a key. Give the client a new `Trust` with `set_trust` when the list changes, and read the
-list before connecting: a message from a device the computer's list does not have yet is refused for good.
+list before connecting: a message from a device the computer's list does not have yet is put off until a new `Trust` names it.
 
 ## What the app keeps over a restart
 
@@ -65,7 +65,13 @@ list before connecting: a message from a device the computer's list does not hav
 - **Removal lists the app asked for:** keep each from `Inbox::keep_removal` until `Inbox::removal_answered`, and hand
   them out in `Inbox::kept_removals`.
 - **Receipts:** keep the last outcome of each message, because the mailbox tells a sender that was away only once
-  (`Inbox::receipt`); sending the same envelope again within 14 days of its end asks for it.
+  (`Inbox::receipt`); sending the same envelope again within 7 days of its end (up to 14 after it was sent) asks for it.
+
+## A mailbox deployed anew
+
+It has a new id. The client does not take it over: it calls `Inbox::mailbox_changed` and stops. Once the owner accepts
+the id, start a new client with it in `Config::mailbox`. Envelopes sealed for the old one then end as refused
+(`other_mailbox`): seal and send them again.
 
 ## Versions
 

@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rightkit_chat_mailbox::circle::{identity, trust};
-use rightkit_chat_mailbox::client::{Client, Config, Inbox, Outcome, Proxy, Received};
+use rightkit_chat_mailbox::client::{Client, Config, Inbox, Outcome, Proxy, Received, Stored};
 use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, Reason, State, Who};
 use rightkit_circle_key::{new_id, Removals};
 use rightkit_circle_list::Circle;
@@ -81,9 +81,9 @@ fn now_ms() -> i64 {
 struct Keep(mpsc::UnboundedSender<Received>);
 
 impl Inbox for Keep {
-    fn store(&mut self, message: &Received) -> bool {
+    fn store(&mut self, message: &Received) -> Stored {
         let _ = self.0.send(message.clone());
-        true
+        Stored::Kept
     }
 }
 
@@ -427,4 +427,22 @@ fn a_departed_device_cannot_remove_a_computer() {
     assert!(matches!(owner.read(), FromMailbox::Removed { .. }));
     drop(owner);
     let _again = worker.connect(&first.party);
+}
+
+#[test]
+fn a_computer_on_the_list_cannot_remove_another() {
+    let (first, second) = (computer(), computer());
+    let entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[]);
+    let mut link: Link = worker.connect(&second.party);
+    link.say(&FromClient::Removals {
+        list: Removals {
+            seq: 1,
+            issued_at: now_ms() as u64 / 1000,
+            removed: vec![first.party.address.clone()],
+        }
+        .signed(&second.party.keys),
+    });
+    assert!(matches!(link.read(), FromMailbox::Removed { .. }));
+    let _still = worker.connect(&first.party);
 }

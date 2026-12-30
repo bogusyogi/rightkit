@@ -52,5 +52,6 @@ What another implementation needs to write and check a credential.
   are harmless. A checker that restarts must be given `Checker::removed` back with `Checker::restore`.
 - An id is forgotten only by `Checker::forget`, 90 days after the last list that named it.
 - A device that has left the list still has its removal lists taken (`Checker::set_former`), for cloud keys and
-  sessions only: never for a computer that is on the list (`Checker::set_computers`).
+  sessions only. No removal list takes out a computer that is on the list (`Checker::set_computers`): a computer is
+  removed through the list.
 - The constructions here have had no outside cryptographic review.

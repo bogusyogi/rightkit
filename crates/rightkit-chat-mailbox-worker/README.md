@@ -67,8 +67,8 @@ sender. At a limit the sender is told (`too_fast`, or `full`); nothing already a
 `RETENTION_SECS` change them; retention can only be made shorter than 7 days.
 
 Of those signing in, one address (`cf-connecting-ip`) holds at most 8 places; when all are taken, the oldest of the
-address holding most is closed. A signed-in party has 20000 frames a day. A frame over either rate is answered
-`too_fast` and the connection is closed. The day's count is written every 5 frames, so up to 4 can be forgotten when
+address holding most is closed. A signed-in party has 20000 frames a day, its sign-ins counted. Over it, a sign-in is refused with the seconds until midnight UTC; a computer with a removal list to send is let in for that alone, is sent nothing, and removal lists are never counted. A frame over either rate is answered
+`too_fast` (with `retry_after_secs` for the day) and the connection is closed. Places of an IPv6 address are held by its first 64 bits. The day's count is written every 5 frames, so up to 4 can be forgotten when
 the object sleeps.
 
 A new message is taken only when its receiver can take it: its `sent_at` is not ahead of the mailbox's clock by more

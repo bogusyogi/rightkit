@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rightkit_chat_mailbox::protocol::{
-    delivered_bytes, hello_bytes, Envelope, FromClient, FromMailbox, Who, VERSION,
+    delivered_bytes, hello_bytes, Envelope, FromClient, FromMailbox, Route, Who, VERSION,
 };
 use rightkit_chat_mailbox::seal;
 use rightkit_circle_key::{new_id, session_id, Chain, CloudGrant, Keys, Sign};
@@ -72,36 +72,30 @@ impl Party {
     }
 
     pub fn envelope_in(&self, deployment: &str, to: &Party, id: &str, text: &str) -> Envelope {
-        let (encapsulated, sealed) = seal::seal(
-            deployment,
-            &to.keys.public().enc,
-            &self.address,
-            &to.address,
+        let route = Route {
+            mailbox: deployment,
             id,
-            text.as_bytes(),
-        )
-        .unwrap();
-        let mut envelope = Envelope::new(
-            deployment,
-            id,
-            &self.address,
-            &to.address,
-            now(),
-            &encapsulated,
-            &sealed,
-        );
+            from: &self.address,
+            to: &to.address,
+        };
+        let (encapsulated, sealed) =
+            seal::seal(&route, &to.keys.public().enc, text.as_bytes()).unwrap();
+        let mut envelope = Envelope::new(&route, now(), &encapsulated, &sealed);
         envelope.chain = self.chain.clone();
         envelope.signed(&self.keys)
     }
 
     /// Opens what was sealed for `mailbox`.
     pub fn open_at(&self, _: &Worker, envelope: &Envelope) -> String {
+        let route = Route {
+            mailbox: &envelope.mailbox,
+            id: &envelope.id,
+            from: &envelope.from,
+            to: &envelope.to,
+        };
         let text = seal::open(
-            &envelope.mailbox,
+            &route,
             self.keys.enc_seed(),
-            &envelope.from,
-            &envelope.to,
-            &envelope.id,
             &hex::decode(&envelope.encapsulated).unwrap(),
             &hex::decode(&envelope.sealed).unwrap(),
         )
@@ -301,14 +295,15 @@ impl Worker {
         who: Who,
         sign: impl Fn(&[u8]) -> Vec<u8>,
     ) -> FromMailbox {
-        let FromMailbox::Challenge { nonce, .. } = link.read() else {
+        let FromMailbox::Challenge { nonce, mailbox, .. } = link.read() else {
             panic!("a challenge");
         };
-        let signature = sign(&hello_bytes(&self.host, &nonce, address));
+        let signature = sign(&hello_bytes(VERSION, &mailbox, &self.host, &nonce, address));
         link.say(&FromClient::Hello {
             v: VERSION,
             who,
             signature: hex::encode(signature),
+            urgent: false,
         });
         link.read()
     }

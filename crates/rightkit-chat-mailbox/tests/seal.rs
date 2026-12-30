@@ -1,37 +1,46 @@
 //! What the seal and the signature bind.
 
-use rightkit_chat_mailbox::protocol::Envelope;
+use rightkit_chat_mailbox::protocol::{Envelope, Route};
 use rightkit_chat_mailbox::seal;
 use rightkit_circle_key::{Keys, Sign};
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BOX: &str = "cccccccccccccccccccccccccccccccc";
+fn route<'a>(from: &'a str, to: &'a str, id: &'a str) -> Route<'a> {
+    Route {
+        mailbox: BOX,
+        id,
+        from,
+        to,
+    }
+}
+
 const ID: &str = "11111111111111111111111111111111";
 
 #[test]
 fn a_sealed_message_opens_only_for_its_sender_receiver_and_id() {
     let receiver = Keys::generate().unwrap();
-    let (key, text) = seal::seal(BOX, &receiver.public().enc, A, B, ID, b"secret").unwrap();
+    let (key, text) = seal::seal(&route(A, B, ID), &receiver.public().enc, b"secret").unwrap();
     let seed = receiver.enc_seed();
     assert_eq!(
-        seal::open(BOX, seed, A, B, ID, &key, &text).unwrap(),
+        seal::open(&route(A, B, ID), seed, &key, &text).unwrap(),
         b"secret"
     );
     let other_id = "22222222222222222222222222222222";
     for (from, to, id) in [(B, B, ID), (A, A, ID), (A, B, other_id)] {
-        assert!(seal::open(BOX, seed, from, to, id, &key, &text).is_err());
+        assert!(seal::open(&route(from, to, id), seed, &key, &text).is_err());
     }
     let stranger = Keys::generate().unwrap();
-    assert!(seal::open(BOX, stranger.enc_seed(), A, B, ID, &key, &text).is_err());
+    assert!(seal::open(&route(A, B, ID), stranger.enc_seed(), &key, &text).is_err());
 }
 
 #[test]
 fn a_change_to_any_field_breaks_the_signature() {
     let sender = Keys::generate().unwrap();
     let receiver = Keys::generate().unwrap();
-    let (key, text) = seal::seal(BOX, &receiver.public().enc, A, B, ID, b"x").unwrap();
-    let envelope = Envelope::new(BOX, ID, A, B, 7, &key, &text).signed(&sender);
+    let (key, text) = seal::seal(&route(A, B, ID), &receiver.public().enc, b"x").unwrap();
+    let envelope = Envelope::new(&route(A, B, ID), 7, &key, &text).signed(&sender);
     assert!(envelope.is_well_formed(&sender.sign_public()));
     assert!(!envelope.is_well_formed(&receiver.sign_public()));
     let edits: [fn(&mut Envelope); 6] = [

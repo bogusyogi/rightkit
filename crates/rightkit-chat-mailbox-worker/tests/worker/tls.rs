@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair};
 use rightkit_chat_mailbox::client::{
-    Client, Config, Connection, Identity, Inbox, Outcome, Peer, Received, Trust,
+    Client, Config, Connection, Identity, Inbox, Outcome, Peer, Received, Stored, Trust,
 };
 use rightkit_circle_key::{Keys, Sign};
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -20,8 +20,8 @@ use crate::support::{circle, Party, Worker, WAIT};
 struct Nothing;
 
 impl Inbox for Nothing {
-    fn store(&mut self, _: &Received) -> bool {
-        true
+    fn store(&mut self, _: &Received) -> Stored {
+        Stored::Kept
     }
 }
 

@@ -18,7 +18,7 @@ use worker::{
     SqlStorageValue, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
 };
 
-use crate::circle::{chain_digest, Circle, FixedList, Listed, Member};
+use crate::circle::{chain_digest, Challenge, Circle, FixedList, Listed, Member};
 use crate::limits::Limits;
 
 const SIGN_IN_SECS: u64 = 10;
@@ -69,6 +69,9 @@ struct Seat {
     member: Option<Member>,
     /// The bytes of the messages sent on this connection and not yet answered.
     in_flight: i64,
+    /// Over its day and let in for a removal list only: nothing is sent to it.
+    #[serde(default)]
+    quiet: bool,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +277,7 @@ impl DurableObject for Mailbox {
             .headers()
             .get("cf-connecting-ip")?
             .unwrap_or_default();
+        let from = address_group(&from);
         let mut held: HashMap<String, i64> = HashMap::new();
         for (_, socket) in &waiting {
             if let Some(seat) = seat(socket) {
@@ -317,6 +321,7 @@ impl DurableObject for Mailbox {
             nonce: Some(nonce.clone()),
             member: None,
             in_flight: 0,
+            quiet: false,
         })?;
         say(
             &pair.server,
@@ -370,21 +375,20 @@ impl DurableObject for Mailbox {
             close(&socket, "invalid frame");
             return Ok(());
         };
-        let party = seat.member.as_ref().map_or_else(
-            || seat.conn.clone(),
-            |member| {
-                member
-                    .grant
-                    .clone()
-                    .unwrap_or_else(|| member.address.clone())
-            },
-        );
+        let party = seat
+            .member
+            .as_ref()
+            .map_or_else(|| seat.conn.clone(), quota_of);
+        // A removal list is never counted against the day: taking access away must get through.
+        let removal = matches!(parsed, Some(FromClient::Removals { .. }));
         let today = match &seat.member {
-            Some(_) => self.over_day(&party, now())?,
-            None => false,
+            Some(_) if !removal => self.over_day(&party, now())?,
+            _ => false,
         };
-        if self.over_frames(&party, now()) || today {
-            refuse(&socket, Reason::TooFast, None, None);
+        let fast = self.over_frames(&party, now());
+        if fast || today {
+            let wait = today.then(|| until_tomorrow(now()));
+            refuse(&socket, Reason::TooFast, None, wait);
             close(&socket, "too many frames");
             return Ok(());
         }
@@ -392,9 +396,15 @@ impl DurableObject for Mailbox {
             return Ok(());
         };
         let Some(member) = seat.member.clone() else {
-            if let FromClient::Hello { v, who, signature } = message {
+            if let FromClient::Hello {
+                v,
+                who,
+                signature,
+                urgent,
+            } = message
+            {
                 if v != VERSION {
-                    refuse(&socket, Reason::Malformed, None, None);
+                    refuse(&socket, Reason::UnsupportedVersion, None, None);
                     close(&socket, "another version");
                     return Ok(());
                 }
@@ -417,7 +427,7 @@ impl DurableObject for Mailbox {
                 if !is_open(&socket) {
                     return Ok(());
                 }
-                self.sign_in(&socket, seat, &who, &nonce, &signature)?;
+                self.sign_in(&socket, seat, &who, &nonce, &signature, urgent)?;
                 return self.schedule().await;
             }
             close(&socket, "sign in first");
@@ -448,6 +458,10 @@ impl DurableObject for Mailbox {
             FromClient::Removals { list } => self.remove(&socket, &list)?,
             FromClient::Reject { from, id, reason } => {
                 self.reject(&socket, &member, &from, &id, reason)?
+            }
+            FromClient::Again => {
+                self.due_now(&member.address)?;
+                self.pump(&socket)?;
             }
             // `FromClient` may grow: what is not handled here is skipped.
             _ => {}
@@ -642,7 +656,8 @@ impl Mailbox {
 
     /// Drops what waits that `id`, an address or a cloud grant, sent.
     fn drop_left_by(&self, id: &str) -> Result<BTreeSet<String>> {
-        self.drop_where("(sender = ?1 OR quota = ?1)", id)
+        // A cloud grant's quota has its own prefix, so an id names a sender or a grant and never both.
+        self.drop_where("(sender = ?1 OR quota = 'grant:' || ?1)", id)
     }
 
     /// Marks them and sends nothing: returns their receivers, for [`Mailbox::send_on`].
@@ -746,6 +761,7 @@ impl Mailbox {
         who: &Who,
         nonce: &str,
         signature: &str,
+        urgent: bool,
     ) -> Result<()> {
         if too_late(seat.since, now()) {
             close(socket, "sign-in timed out");
@@ -758,14 +774,14 @@ impl Mailbox {
                 return Ok(());
             }
         }
-        let admitted = self.circle().admit(
-            who,
-            &seat.host,
+        let at = Challenge {
+            mailbox: &self.id,
+            host: &seat.host,
             nonce,
-            signature,
-            &self.checker.borrow(),
-            now(),
-        );
+        };
+        let admitted = self
+            .circle()
+            .admit(who, &at, signature, &self.checker.borrow(), now());
         let member = match admitted {
             Ok(member) => member,
             Err(reason) => {
@@ -777,6 +793,13 @@ impl Mailbox {
         if member.cloud && self.no_place(&member) {
             refuse(socket, Reason::Full, None, None);
             close(socket, "refused");
+            return Ok(());
+        }
+        // The sign-in counts against the day too, or reconnecting would cost nothing.
+        let quiet = self.over_day(&quota_of(&member), now())?;
+        if quiet && (member.cloud || !urgent) {
+            refuse(socket, Reason::TooFast, None, Some(until_tomorrow(now())));
+            close(socket, "too many frames");
             return Ok(());
         }
         if !member.cloud {
@@ -802,6 +825,7 @@ impl Mailbox {
         }
         socket.serialize_attachment(Seat {
             member: Some(member.clone()),
+            quiet,
             ..seat
         })?;
         say(
@@ -810,15 +834,23 @@ impl Mailbox {
                 address: member.address.clone(),
             },
         );
+        if quiet {
+            return Ok(());
+        }
         if !member.cloud {
             self.send_removals(socket);
         }
         // Back again, it may take what it could not before.
+        self.due_now(&member.address)?;
+        self.catch_up(socket, &member.address)
+    }
+
+    fn due_now(&self, receiver: &str) -> Result<()> {
         self.run(
             "UPDATE messages SET offer_at = 0, tries = 0 WHERE receiver = ? AND state = 'held' AND offer_at > 0",
-            vec![member.address.as_str().into()],
+            vec![receiver.into()],
         )?;
-        self.catch_up(socket, &member.address)
+        Ok(())
     }
 
     /// Sessions leave places for computers, and one cloud key holds only a few.
@@ -878,7 +910,7 @@ impl Mailbox {
         let Some(address) = seat.member.as_ref().map(|member| member.address.clone()) else {
             return Ok(());
         };
-        if !is_open(socket) {
+        if !is_open(socket) || seat.quiet {
             return Ok(());
         }
         let now = now();
@@ -1047,8 +1079,11 @@ impl Mailbox {
             accepted_at: now,
         })
         .is_ok_and(|frame| frame.len() <= MAX_FRAME_BYTES - FRAME_SPARE_BYTES);
-        let good = envelope.v == VERSION
-            && envelope.from == member.address
+        if envelope.v != VERSION {
+            refuse(socket, Reason::UnsupportedVersion, Some(id), None);
+            return Ok(());
+        }
+        let good = envelope.from == member.address
             && chain_matches
             && deliverable
             && sender_key.is_some_and(|key| envelope.is_well_formed(&key));
@@ -1086,7 +1121,8 @@ impl Mailbox {
         let text = serde_json::to_string(envelope)?;
         let bytes = text.len() as i64;
         // Every session of a cloud key counts against that key: a holder can make as many sessions as it likes.
-        let quota = member.grant.as_deref().unwrap_or(sender);
+        let quota = quota_of(member);
+        let quota = quota.as_str();
         if !self.knows(&envelope.to, now)? {
             refuse(socket, Reason::UnknownReceiver, Some(id), None);
             return Ok(());
@@ -1470,6 +1506,36 @@ impl Mailbox {
     }
 }
 
+/// What a party's allowances are counted under: its address, or the cloud key all its sessions share.
+fn quota_of(member: &Member) -> String {
+    match &member.grant {
+        Some(grant) => format!("grant:{grant}"),
+        None => member.address.clone(),
+    }
+}
+
+/// Seconds until the day's counts start again.
+fn until_tomorrow(now: u64) -> u64 {
+    86_400 - now % 86_400
+}
+
+/// The address places are held by: an IPv6 one by its first 64 bits, which one party holds as a whole.
+fn address_group(text: &str) -> String {
+    match text.parse::<std::net::Ipv6Addr>() {
+        Ok(address) => match address.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let part = address.segments();
+                format!(
+                    "{:x}:{:x}:{:x}:{:x}::/64",
+                    part[0], part[1], part[2], part[3]
+                )
+            }
+        },
+        Err(_) => text.to_string(),
+    }
+}
+
 /// The `type` of a frame.
 fn kind_of(text: &str) -> Option<String> {
     #[derive(Deserialize)]
@@ -1482,7 +1548,7 @@ fn kind_of(text: &str) -> Option<String> {
 /// A kind this version knows: a frame of one that does not parse is malformed, not of a later version.
 fn known(kind: &str) -> bool {
     [
-        "hello", "send", "confirm", "later", "reject", "status", "removals",
+        "hello", "send", "confirm", "later", "reject", "status", "removals", "again",
     ]
     .contains(&kind)
 }
@@ -1523,7 +1589,21 @@ fn mailbox_id(state: &State) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{too_late, SIGN_IN_SECS};
+    use super::{address_group, too_late, SIGN_IN_SECS};
+
+    #[test]
+    fn m2_an_ipv6_address_holds_places_by_its_64_bit_prefix() {
+        assert_eq!(
+            address_group("2001:db8:1:2:aaaa::1"),
+            address_group("2001:db8:1:2:bbbb::2")
+        );
+        assert_ne!(
+            address_group("2001:db8:1:2::1"),
+            address_group("2001:db8:1:3::1")
+        );
+        assert_eq!(address_group("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(address_group("192.0.2.7"), "192.0.2.7");
+    }
 
     #[test]
     fn l7_a_hello_after_ten_seconds_is_too_late() {

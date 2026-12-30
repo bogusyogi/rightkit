@@ -1,6 +1,6 @@
 //! Who may connect. The circle list replaces [`FixedList`] by implementing [`Circle`].
 
-use rightkit_chat_mailbox::protocol::{hello_bytes, is_id, Reason, Who};
+use rightkit_chat_mailbox::protocol::{hello_bytes, is_id, Reason, Who, VERSION};
 use rightkit_circle_key::{verify_signature, Checker, Refused};
 use rightkit_circle_list::Device;
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,13 @@ pub struct Member {
     pub chain_digest: Option<String>,
 }
 
+/// What a party signs to sign in, besides its address.
+pub struct Challenge<'a> {
+    pub mailbox: &'a str,
+    pub host: &'a str,
+    pub nonce: &'a str,
+}
+
 pub trait Circle {
     /// The Ed25519 keys of the computers that may remove keys and sign cloud grants.
     fn owners(&self) -> Vec<[u8; 32]>;
@@ -44,8 +51,7 @@ pub trait Circle {
     fn admit(
         &self,
         who: &Who,
-        host: &str,
-        nonce: &str,
+        at: &Challenge<'_>,
         signature: &str,
         checker: &Checker,
         now: u64,
@@ -56,7 +62,7 @@ pub trait Circle {
                 if checker.is_removed(address) {
                     return Err(Reason::Removed);
                 }
-                if !proves(&public, host, nonce, address, signature) {
+                if !proves(&public, at, address, signature) {
                     return Err(Reason::NotAdmitted);
                 }
                 Ok(Member {
@@ -75,7 +81,7 @@ pub trait Circle {
                     Refused::Expired => Reason::Ended,
                     _ => Reason::NotAdmitted,
                 })?;
-                if !proves(&session.keys.sign, host, nonce, &session.id, signature) {
+                if !proves(&session.keys.sign, at, &session.id, signature) {
                     return Err(Reason::NotAdmitted);
                 }
                 Ok(Member {
@@ -151,10 +157,9 @@ fn key(text: &str) -> Option<[u8; 32]> {
     hex::decode(text).ok()?.try_into().ok()
 }
 
-fn proves(sign_key: &[u8; 32], host: &str, nonce: &str, address: &str, signature: &str) -> bool {
-    hex::decode(signature).is_ok_and(|signature| {
-        verify_signature(sign_key, &hello_bytes(host, nonce, address), &signature)
-    })
+fn proves(sign_key: &[u8; 32], at: &Challenge<'_>, address: &str, signature: &str) -> bool {
+    let signed = hello_bytes(VERSION, at.mailbox, at.host, at.nonce, address);
+    hex::decode(signature).is_ok_and(|signature| verify_signature(sign_key, &signed, &signature))
 }
 
 impl Circle for FixedList {

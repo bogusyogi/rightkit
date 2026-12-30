@@ -21,6 +21,8 @@ use sha2::{Digest, Sha256};
 pub const VERSION: u32 = 1;
 /// The longest text of one message.
 pub const MAX_PLAINTEXT_BYTES: usize = 32 * 1024;
+/// The longest a text is once padded: its length, then it.
+pub const MAX_PADDED_BYTES: usize = MAX_PLAINTEXT_BYTES + 4;
 /// The longest a mailbox keeps a message.
 pub const MAX_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
 /// The longest frame either side reads. A full message with a cloud credential is about 75 KiB.
@@ -39,9 +41,18 @@ pub fn is_id(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The names of one message: the mailbox it is made for, its id and who it goes from and to.
+#[derive(Clone, Copy, Debug)]
+pub struct Route<'a> {
+    pub mailbox: &'a str,
+    pub id: &'a str,
+    pub from: &'a str,
+    pub to: &'a str,
+}
+
 /// One sealed message. A retry sends the same envelope: sealing again would make other bytes under the same id.
+/// A later version may add fields: a reader takes what it knows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Envelope {
     /// [`VERSION`].
@@ -68,21 +79,13 @@ pub struct Envelope {
 
 impl Envelope {
     /// An envelope of this version, sent at `sent_at`, not yet signed and without a credential.
-    pub fn new(
-        mailbox: impl Into<String>,
-        id: impl Into<String>,
-        from: impl Into<String>,
-        to: impl Into<String>,
-        sent_at: u64,
-        encapsulated: &[u8],
-        sealed: &[u8],
-    ) -> Envelope {
+    pub fn new(route: &Route<'_>, sent_at: u64, encapsulated: &[u8], sealed: &[u8]) -> Envelope {
         Envelope {
             v: VERSION,
-            mailbox: mailbox.into(),
-            id: id.into(),
-            from: from.into(),
-            to: to.into(),
+            mailbox: route.mailbox.into(),
+            id: route.id.into(),
+            from: route.from.into(),
+            to: route.to.into(),
             sent_at,
             encapsulated: hex::encode(encapsulated),
             sealed: hex::encode(sealed),
@@ -130,7 +133,7 @@ impl Envelope {
             && is_id(&self.to)
             && self.encapsulated.len() == 2 * ENCAPSULATED_BYTES
             && self.sealed.len() >= 2 * TAG_BYTES
-            && self.sealed.len() <= 2 * (MAX_PLAINTEXT_BYTES + TAG_BYTES)
+            && self.sealed.len() <= 2 * (MAX_PADDED_BYTES + TAG_BYTES)
             && hex::decode(&self.signature)
                 .is_ok_and(|sig| verify_signature(sender, &self.signing_bytes(), &sig))
     }
@@ -187,14 +190,22 @@ impl Proof {
     }
 }
 
-/// What the sign-in signature covers. `host` is the mailbox's, as in the request URL.
-pub fn hello_bytes(host: &str, nonce: &str, address: &str) -> Vec<u8> {
+/// What the sign-in signature covers. `host` is the mailbox's, as in the request URL, and `mailbox` its own id.
+pub fn hello_bytes(v: u32, mailbox: &str, host: &str, nonce: &str, address: &str) -> Vec<u8> {
     encode(
         "rightkit-chat-mailbox/hello/1",
-        &[host.as_bytes(), nonce.as_bytes(), address.as_bytes()],
+        &[
+            &v.to_be_bytes(),
+            mailbox.as_bytes(),
+            host.as_bytes(),
+            nonce.as_bytes(),
+            address.as_bytes(),
+        ],
     )
 }
 
+/// Unstable: the wire between the two crates of one release. Its variants and their fields may change in a patch
+/// release; an app uses [`crate::client`], not these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -203,7 +214,12 @@ pub enum FromClient {
         v: u32,
         who: Who,
         signature: String,
+        /// A removal list waits: a computer over its day is let in for that alone.
+        #[serde(default)]
+        urgent: bool,
     },
+    /// What was put off for this receiver may be taken now.
+    Again,
     Send {
         envelope: Box<Envelope>,
     },
@@ -219,8 +235,8 @@ pub enum FromClient {
         from: String,
         id: String,
     },
-    /// The receiver will never be able to take it: `reason` is `bad_signature`, `unknown_sender`, `does_not_open`
-    /// or `removed`. A receiver that only failed to store it says nothing, and it comes again.
+    /// The receiver will never be able to take it: `reason` is `bad_signature`, `does_not_open` or `removed`. With
+    /// `unknown_sender` the message is put off like `later`, never dropped. A receiver that only failed to store it says nothing, and it comes again.
     Reject {
         from: String,
         id: String,
@@ -277,8 +293,10 @@ pub enum Reason {
     DoesNotOpen,
     /// The address is neither a computer of the circle nor a session that signed in and has not ended.
     UnknownReceiver,
-    /// The message was made for another mailbox. The sender keeps it.
+    /// The message was made for another mailbox: seal it again.
     OtherMailbox,
+    /// A protocol version the other side does not speak.
+    UnsupportedVersion,
     /// A reason of a later version.
     #[serde(other)]
     Other,
@@ -300,11 +318,14 @@ impl std::fmt::Display for Reason {
             Reason::DoesNotOpen => "it does not open with the receiver's key",
             Reason::UnknownReceiver => "no computer or session has this address",
             Reason::OtherMailbox => "made for another mailbox",
+            Reason::UnsupportedVersion => "a version the other side does not speak",
             Reason::Other => "a reason this version does not know",
         })
     }
 }
 
+/// Unstable: the wire between the two crates of one release. Its variants and their fields may change in a patch
+/// release; an app uses [`crate::client`], not these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]

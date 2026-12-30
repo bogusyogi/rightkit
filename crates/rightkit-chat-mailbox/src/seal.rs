@@ -8,27 +8,49 @@ use hpke::kem::XWing;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use rightkit_circle_key::encode;
 
+use crate::protocol::{Route, MAX_PADDED_BYTES, MAX_PLAINTEXT_BYTES};
+
 const INFO: &[u8] = b"rightkit-chat-mailbox/seal/1";
 
-fn aad(mailbox: &str, from: &str, to: &str, id: &str) -> Vec<u8> {
+fn aad(route: &Route<'_>) -> Vec<u8> {
     encode(
         "rightkit-chat-mailbox/seal/1",
         &[
-            mailbox.as_bytes(),
-            from.as_bytes(),
-            to.as_bytes(),
-            id.as_bytes(),
+            route.mailbox.as_bytes(),
+            route.from.as_bytes(),
+            route.to.as_bytes(),
+            route.id.as_bytes(),
         ],
     )
 }
 
+/// The text with its length before it, filled to the next power of two from 256 bytes, so that the sealed size
+/// says only about how long it is.
+fn pad(text: &[u8]) -> Result<Vec<u8>, &'static str> {
+    if text.len() > MAX_PLAINTEXT_BYTES {
+        return Err("the message is too long");
+    }
+    let length = u32::try_from(text.len()).map_err(|_| "the message is too long")?;
+    let size = (text.len() + 4)
+        .next_power_of_two()
+        .clamp(256, MAX_PADDED_BYTES);
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(text);
+    out.resize(size, 0);
+    Ok(out)
+}
+
+fn unpad(padded: Vec<u8>) -> Option<Vec<u8>> {
+    let length = u32::from_be_bytes(padded.get(..4)?.try_into().ok()?);
+    let end = 4usize.checked_add(usize::try_from(length).ok()?)?;
+    padded.get(4..end).map(<[u8]>::to_vec)
+}
+
 /// The encapsulated key and the ciphertext.
 pub fn seal(
-    mailbox: &str,
+    route: &Route<'_>,
     receiver: &[u8],
-    from: &str,
-    to: &str,
-    id: &str,
     text: &[u8],
 ) -> Result<(Vec<u8>, Vec<u8>), &'static str> {
     let public = <XWing as Kem>::PublicKey::from_bytes(receiver).map_err(|_| "bad receiver key")?;
@@ -36,8 +58,8 @@ pub fn seal(
         &OpModeS::Base,
         &public,
         INFO,
-        text,
-        &aad(mailbox, from, to, id),
+        &pad(text)?,
+        &aad(route),
     )
     .map_err(|_| "the message could not be sealed")?;
     Ok((encapsulated.to_bytes().to_vec(), sealed))
@@ -45,24 +67,22 @@ pub fn seal(
 
 /// Opens what [`seal`] made for the key pair of `seed`.
 pub fn open(
-    mailbox: &str,
+    route: &Route<'_>,
     seed: &[u8; 32],
-    from: &str,
-    to: &str,
-    id: &str,
     encapsulated: &[u8],
     sealed: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
     const BAD: &str = "the message does not open";
     let secret = <XWing as Kem>::PrivateKey::from_bytes(seed).map_err(|_| BAD)?;
     let encapsulated = <XWing as Kem>::EncappedKey::from_bytes(encapsulated).map_err(|_| BAD)?;
-    hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, XWing>(
+    let padded = hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, XWing>(
         &OpModeR::Base,
         &secret,
         &encapsulated,
         INFO,
         sealed,
-        &aad(mailbox, from, to, id),
+        &aad(route),
     )
-    .map_err(|_| BAD)
+    .map_err(|_| BAD)?;
+    unpad(padded).ok_or(BAD)
 }

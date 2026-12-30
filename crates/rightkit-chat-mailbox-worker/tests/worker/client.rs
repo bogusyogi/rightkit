@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use rightkit_chat_mailbox::client::{
-    Client, Config, Connection, Identity, Inbox, Outcome, Peer, Proxy, Received, Trust,
+    Client, Config, Connection, Identity, Inbox, Outcome, Peer, Proxy, Received, Stored, Trust,
 };
 use rightkit_chat_mailbox::protocol::{Envelope, FromMailbox, Reason, VERSION};
 use rightkit_circle_key::{new_id, Keys, Removals, Removed, Sign, Signed};
@@ -23,9 +23,13 @@ struct Keep {
 }
 
 impl Inbox for Keep {
-    fn store(&mut self, message: &Received) -> bool {
+    fn store(&mut self, message: &Received) -> Stored {
         let _ = self.stored.send(message.clone());
-        self.keeps
+        if self.keeps {
+            Stored::Kept
+        } else {
+            Stored::Later
+        }
     }
 
     fn removals(&mut self, removed: &Removed) {
@@ -434,7 +438,7 @@ async fn a_list_is_applied_before_the_next_message_and_handed_to_the_app() {
 pub struct Nothing;
 
 impl Inbox for Nothing {
-    fn store(&mut self, _: &Received) -> bool {
-        false
+    fn store(&mut self, _: &Received) -> Stored {
+        Stored::Later
     }
 }

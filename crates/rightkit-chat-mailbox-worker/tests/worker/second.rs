@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rightkit_chat_mailbox::client::{Outcome, Proxy};
+use rightkit_chat_mailbox::client::{Outcome, Proxy, Stored};
 use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, State};
 use rightkit_circle_key::{new_id, CloudGrant, Keys, Removals, Sign};
 use tungstenite::client::IntoClientRequest;
@@ -127,13 +127,20 @@ fn a_party_over_its_frames_for_the_day_is_closed() {
         ));
     }
     assert_eq!(link.end(), "too many frames");
-    // Sleeping does not start the day again.
+    // Sleeping does not start the day again: it is turned away at the sign-in.
     worker.sleep();
-    let mut again = worker.connect(&a);
-    again.say(&FromClient::Status {
-        id: new_id().unwrap(),
-    });
-    assert_eq!(again.end(), "too many frames");
+    let (_, answer) = worker.sign_in_as(&a, &a.keys);
+    assert!(
+        matches!(
+            answer,
+            FromMailbox::Refused {
+                reason: Reason::TooFast,
+                retry_after_secs: Some(_),
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
 }
 
 /// A stranger's flood of new connections does not push out a computer that is signing in from elsewhere.
@@ -260,18 +267,23 @@ use rightkit_circle_key::Signed;
 #[derive(Clone, Default)]
 struct App {
     mailbox: Arc<Mutex<Option<String>>>,
+    changed: Arc<Mutex<Option<String>>>,
     removals: Arc<Mutex<Vec<Signed>>>,
     answered: Arc<Mutex<Vec<Option<Reason>>>>,
     receipts: Arc<Mutex<Vec<(String, Outcome)>>>,
 }
 
 impl Inbox for App {
-    fn store(&mut self, _: &Received) -> bool {
-        true
+    fn store(&mut self, _: &Received) -> Stored {
+        Stored::Kept
     }
 
     fn mailbox(&mut self, id: &str) {
         *self.mailbox.lock().unwrap() = Some(id.into());
+    }
+
+    fn mailbox_changed(&mut self, id: &str) {
+        *self.changed.lock().unwrap() = Some(id.into());
     }
 
     fn keep_removal(&mut self, list: &Signed) {
@@ -402,4 +414,234 @@ fn a_kind_of_a_later_version_is_skipped_and_a_broken_one_of_this_version_closes(
         .send(tungstenite::Message::text(r#"{"type":"status"}"#))
         .unwrap();
     assert_eq!(link.end(), "invalid frame");
+}
+
+/// Over its day, a party is turned away at the sign-in, told when to come back, and a removal list still gets in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_party_over_its_day_is_told_to_wait_and_can_still_remove_a_key() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[("FRAMES_PER_DAY", "6")]);
+    let url = format!("http://{}", worker.host);
+    let mut link = worker.connect(&owner);
+    for _ in 0..8 {
+        let _ = link.socket.send(tungstenite::Message::text(
+            serde_json::to_string(&FromClient::Status {
+                id: new_id().unwrap(),
+            })
+            .unwrap(),
+        ));
+    }
+    assert_eq!(link.end(), "too many frames");
+    let (_, answer) = worker.sign_in_as(&owner, &owner.keys);
+    match answer {
+        FromMailbox::Refused {
+            reason: Reason::TooFast,
+            retry_after_secs: Some(wait),
+            ..
+        } => assert!(wait > 0 && wait <= 86_400, "{wait}"),
+        other => panic!("turned away with a time to come back, not {other:?}"),
+    }
+    let app = App::default();
+    let trust = crate::client::trust(&[], &owner);
+    let client = app_client(&url, &owner, trust, &app, Vec::new());
+    client.remove(
+        Removals {
+            seq: 1,
+            issued_at: now(),
+            removed: vec![new_id().unwrap()],
+        }
+        .signed(&owner.keys),
+    );
+    until("taken although over the day", || {
+        *app.answered.lock().unwrap() == [None]
+    })
+    .await;
+}
+
+/// The mailbox was deployed anew: what was sealed for the old one ends as refused, so the app can seal it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_for_a_mailbox_that_is_gone_ends_as_refused() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&a, true), (&b, false)]), &[]);
+    let url = format!("http://{}", worker.host);
+    let app = App::default();
+    *app.mailbox.lock().unwrap() = Some("a".repeat(32));
+    let trust = crate::client::trust(&[&b], &a);
+    let old = app_client(&url, &a, trust.clone(), &app, Vec::new());
+    let envelope = old
+        .seal(&crate::client::peer(&b), b"for the old one")
+        .unwrap();
+    drop(old);
+    *app.mailbox.lock().unwrap() = Some(worker.id());
+    let new = app_client(&url, &a, trust, &app, Vec::new());
+    let mut outcome = new.send(envelope);
+    let ended = tokio::time::timeout(
+        WAIT,
+        outcome.wait_for(|o| {
+            matches!(
+                o,
+                Outcome::Refused {
+                    reason: Reason::OtherMailbox,
+                    ..
+                }
+            )
+        }),
+    )
+    .await
+    .map(|r| r.map(|_| ()));
+    assert!(ended.is_ok(), "still {:?}", *outcome.borrow());
+}
+
+/// A later version may add to a delivery. An older receiver takes what it can and goes on; what it cannot read it
+/// puts off, and nothing behind it is held up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_with_something_new_does_not_stop_the_receiver() {
+    let (a, b) = (Party::device(), Party::device());
+    let first = a.envelope_in(crate::client::STAND_IN, &b, &new_id().unwrap(), "with more");
+    let second = a.envelope_in(crate::client::STAND_IN, &b, &new_id().unwrap(), "after it");
+    let mut newer = serde_json::to_value(&first).unwrap();
+    newer["priority"] = serde_json::json!(1);
+    let unread = serde_json::json!({
+        "type": "deliver", "accepted_at": now(),
+        "envelope": {"v": 2, "id": "ffffffffffffffffffffffffffffffff", "from": a.address, "shape": "new"}
+    });
+    let frames = vec![
+        unread.to_string(),
+        serde_json::json!({"type": "deliver", "envelope": newer, "accepted_at": now()}).to_string(),
+        serde_json::json!({"type": "deliver", "envelope": second, "accepted_at": now()})
+            .to_string(),
+    ];
+    let (url, said) = stand_in(frames).await;
+    let trust = crate::client::trust(&[&a], &a);
+    let mut running = crate::client::start_with(url, &b, trust, true, Proxy::None);
+    assert_eq!(running.received().await.text, b"with more");
+    assert_eq!(running.received().await.text, b"after it");
+    until("the unreadable one is put off", || {
+        said.lock()
+            .unwrap()
+            .iter()
+            .any(|a| a.contains(r#""type":"later""#) && a.contains("ffffffff"))
+    })
+    .await;
+}
+
+/// A mailbox that welcomes whoever comes, says `frames` as they are and keeps what it is answered.
+async fn stand_in(frames: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&heard);
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let challenge = serde_json::json!({
+            "type": "challenge", "v": 1, "nonce": "n", "mailbox": crate::client::STAND_IN
+        });
+        socket
+            .send(Message::text(challenge.to_string()))
+            .await
+            .unwrap();
+        socket.next().await;
+        let welcome = serde_json::json!({"type": "welcome", "address": "x"});
+        socket
+            .send(Message::text(welcome.to_string()))
+            .await
+            .unwrap();
+        for frame in frames {
+            socket.send(Message::text(frame)).await.unwrap();
+        }
+        while let Some(Ok(message)) = socket.next().await {
+            if let Message::Text(text) = message {
+                kept.lock().unwrap().push(text.to_string());
+            }
+        }
+    });
+    (url, heard)
+}
+
+/// What was put off for want of the sender's key is asked for again as soon as the key is known.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_trust_brings_what_was_put_off_at_once() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(&circle(&[(&a, true), (&b, false)]), &[]);
+    let receiver = crate::client::start(&worker, &b, crate::client::trust(&[], &b));
+    let sender = crate::client::start(&worker, &a, crate::client::trust(&[&b], &a));
+    let envelope = sender
+        .client
+        .seal(&crate::client::peer(&b), b"early")
+        .unwrap();
+    let mut outcome = sender.client.send(envelope);
+    // Offered and put off at about 0, 1, 3 and 7 seconds; the next offer would be at 15.
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    receiver.client.set_trust(crate::client::trust(&[&a], &b));
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        outcome.wait_for(|o| *o == Outcome::Delivered),
+    )
+    .await
+    .expect("at once")
+    .unwrap();
+}
+
+/// A cloud grant whose id is a computer's address shares nothing with that computer.
+#[test]
+fn a_grant_id_and_a_computers_address_are_two_quotas() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(
+        &circle(&[(&a, true), (&b, false)]),
+        &[("HELD_PER_SENDER", "1")],
+    );
+    let keys = Keys::generate().unwrap();
+    let grant = CloudGrant::issue(&a.keys, &keys.sign_public(), b.address.clone(), now(), 3600);
+    let cloud = Cloud {
+        keys,
+        grant,
+        grant_id: b.address.clone(),
+    };
+    let session = cloud.session(3600);
+    let mut from_cloud = worker.connect(&session);
+    from_cloud.send(&session.envelope(&worker, &a, &new_id().unwrap(), "from the cloud"));
+    assert!(matches!(
+        from_cloud.read(),
+        FromMailbox::Receipt {
+            state: State::Held,
+            ..
+        }
+    ));
+    let mut computer = worker.connect(&b);
+    computer.send(&b.envelope(&worker, &a, &new_id().unwrap(), "from the computer"));
+    let answer = computer.read();
+    assert!(
+        matches!(
+            answer,
+            FromMailbox::Receipt {
+                state: State::Held,
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_mailbox_id_is_not_taken_over_silently() {
+    use rightkit_chat_mailbox::client::Connection;
+    let a = Party::device();
+    let worker = Worker::start(&circle(&[(&a, true)]), &[]);
+    let url = format!("http://{}", worker.host);
+    let app = App::default();
+    *app.mailbox.lock().unwrap() = Some("a".repeat(32));
+    let client = app_client(&url, &a, crate::client::trust(&[], &a), &app, Vec::new());
+    let mut connection = client.connection();
+    tokio::time::timeout(
+        WAIT,
+        connection.wait_for(|c| *c == Connection::Stopped(Reason::OtherMailbox)),
+    )
+    .await
+    .expect("stopped")
+    .unwrap();
+    assert_eq!(*app.changed.lock().unwrap(), Some(worker.id()));
+    assert_eq!(client.mailbox(), Some("a".repeat(32)));
 }
