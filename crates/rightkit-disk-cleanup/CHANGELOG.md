@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Tests only: past breakages stay caught. The code is the same.
+
 ## 0.3.1
 
 - Fix: a scan whose root cannot be shown (a folder that is gone) no longer replaces the saved scan with an empty one; it fails, and `Status::interrupted` says why (`failed: …`) until a scan that covers it finishes (Pulse #574).
