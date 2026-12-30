@@ -13495,7 +13495,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-pill"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -14999,7 +14999,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "rightkit-a11y-win",
  "rightkit-automation",
