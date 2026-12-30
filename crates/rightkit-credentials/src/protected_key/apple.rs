@@ -39,7 +39,7 @@ pub(super) fn fingerprint() -> Fingerprint {
         };
         // SAFETY: `-[LAContext canEvaluatePolicy:error:]` takes an NSInteger policy and an NSError
         // out-parameter and returns BOOL; it never shows UI.
-        let can: Result<(), Retained<NSError>> =
+        let can: std::result::Result<(), Retained<NSError>> =
             unsafe { msg_send![&*context, canEvaluatePolicy: POLICY_BIOMETRICS, error: _] };
         let refused = can.err().map(|error| error.code());
         // SAFETY: `-[LAContext biometryType]` takes no arguments and returns an NSInteger. It is set by the question
