@@ -17,6 +17,7 @@ pub use rightkit_vault_sync_server_core::{
     auth, blobs, compaction, crypto, error, ledger, migrations, service, store, webauthn,
     worker_auth,
 };
+pub use rightkit_vault_sync_server_core::{AppProfile, PRANA, WARD};
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub mod selfhost;
 #[cfg(feature = "sqlite")]
@@ -104,8 +105,8 @@ pub use webauthn::{
     StoredCredential, WebAuthnAssertion, RECOVERY_MAX_WEBAUTHN,
 };
 pub use worker_auth::{
-    proof_transcript, rotate_transcript, AuthStore, DecodedTicket, KdfCost, Ticket,
-    WorkerAuthRecord, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN, ACTION_PROVE, ACTION_RECOVER,
-    ACTION_ROTATE, LEVEL1_SESSION_DOMAIN, PROOF_CHALLENGE_TTL_S, RECOVERY_SESSION_DOMAIN,
-    RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
+    proof_transcript, proof_transcript_in, rotate_transcript, rotate_transcript_in, AuthStore,
+    DecodedTicket, KdfCost, Ticket, WorkerAuthRecord, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN,
+    ACTION_PROVE, ACTION_RECOVER, ACTION_ROTATE, LEVEL1_SESSION_DOMAIN, PROOF_CHALLENGE_TTL_S,
+    RECOVERY_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
 };

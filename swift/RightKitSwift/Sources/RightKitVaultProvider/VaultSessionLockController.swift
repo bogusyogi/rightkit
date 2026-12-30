@@ -296,7 +296,8 @@ public final class VaultSessionLockController {
 
     /// Takes the root key of a vault file already on this device (installed at pairing or recovery, or just opened with
     /// the password): stores it under the device's protection, replaces the identities and enters the unlocked session.
-    /// The file is not rewritten.
+    /// The file is not rewritten. A lock or sign-out that comes in between wins: the key stays stored (or is removed by
+    /// the sign-out) and the session stays locked, without an error.
     public func adoptInstalledVault(rootKey: Data) async throws {
         guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
         guard signOutsPending == 0 else { throw ProviderError.failed("sign-out is still finishing") }
@@ -360,7 +361,8 @@ public final class VaultSessionLockController {
             return lockGeneration == generation && isUnlocked
         } catch {
             guard lockGeneration == generation else { return false }
-            phase = wasInvalidated ? .biometricsInvalidated : .locked
+            // With no key stored there is nothing for an unlock screen to read.
+            phase = wasInvalidated ? .biometricsInvalidated : rootKeys.exists() ? .locked : .unpaired
             lastError = "That password did not unlock the vault."
             return false
         }

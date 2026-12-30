@@ -1,7 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Fixed: leaving Cloudflare without approving no longer ends on a screen with no way on; Connect is offered again.
+- Breaking (`ABI_VERSION = 10`): sign-in and sign-up from the session of the account site (`sessionRequest`, `sessionAnswer`, `session`), and `bindSessionRequest` after the Cloudflare proof. Requests say with `withSession` whether the site's cookie goes along.
+- `use_app` (`useApp` in the browser) makes the core serve Prana; Ward where not called.
+
 ## 0.5.0
 
+- Breaking (`ABI_VERSION = 9`): `PrfEnrollmentMachine`, `providerBegin`, `providerReturned`, `recoveryPasskeyBegin`, `recoveryPasskeyFinish`, `unshownRecoveryCode`, `recoveryCodeShown`. `changePassword` runs in steps and answers `more` until the last.
+- Recovery wraps carry a rising number and the newest is published, whichever browser syncs.
 - Sign-up and sign-in are `rightkit-account-service`'s client (verifier in hex). `/cf/provision` sends `public_key`, `salt` and `kdf` beside `owner_claim: {entry}`.
 
 - Breaking: vault format 3 (no Secret Key). The browser stores the whole sealed file in its header record; every write

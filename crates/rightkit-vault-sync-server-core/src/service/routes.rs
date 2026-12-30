@@ -277,15 +277,16 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
 
         if trimmed.starts_with("/v2/recovery/") {
             let recovery_app = self.recovery_app()?;
-            // A vault with an account service (Ward) recovers only through `/v2/auth` (contracts
+            // A vault with an account service (Ward, or any app named in `APP_PROFILE`) recovers only through `/v2/auth` (contracts
             // 1.2), so the code-only routes are not served there. Registration stays.
-            let is_ward = self.config.allowed_apps.contains("ward")
+            let has_accounts = self.config.app.id != "ward"
+                || self.config.allowed_apps.contains("ward")
                 || self.config.recovery_app.as_deref() == Some("ward");
             if trimmed != "/v2/recovery/register" {
                 if self.config.ticket_public_key.is_some() {
                     return Err(ServerError::refused(404, "not_found", "unknown route"));
                 }
-                if self.config.single_owner && is_ward {
+                if self.config.single_owner && has_accounts {
                     return Err(ServerError::refused(
                         503,
                         "auth_not_configured",

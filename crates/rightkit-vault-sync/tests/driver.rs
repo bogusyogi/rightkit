@@ -62,6 +62,10 @@ impl Log {
     }
 }
 
+/// Password changes with an unknown outcome, and removing a device without the password.
+#[path = "driver_cases/password.rs"]
+mod password_change;
+
 #[derive(Default, Clone)]
 struct Auth {
     proof_key: [u8; 32],
@@ -71,6 +75,18 @@ struct Auth {
     offline: bool,
     /// The generation and header of the last recovery registration.
     registered: Option<(u64, Value)>,
+    /// The salt and cost a rotate set, which challenges then answer with.
+    rotated: Option<(Value, Value)>,
+    /// Seconds added to the expiry a challenge states: the Worker's clock moving on.
+    clock: u64,
+    /// A rotate is applied, its answer is lost.
+    lose_rotate_answer: bool,
+    /// A rotate never arrives.
+    drop_rotate: bool,
+    /// A rotate is refused.
+    refuse_rotate: bool,
+    /// A rotate is applied and then refused, as a repeat of an applied request is.
+    refuse_after_apply: bool,
 }
 
 const NONCE: [u8; 16] = [7; 16];
@@ -98,6 +114,19 @@ fn auth_of(log: &mut Log) -> Answer<Option<&mut Auth>> {
 #[derive(Default, Clone)]
 struct MemServer(Arc<Mutex<Log>>);
 
+impl MemServer {
+    /// Empties every put a later operation names as a parent, as log compaction does.
+    fn compact(&self) {
+        let mut log = held(&self.0);
+        let named: Vec<String> = log.ops.iter().flat_map(|s| s.op.parents.clone()).collect();
+        for stored in &mut log.ops {
+            if named.contains(&stored.op.revision) {
+                stored.op.ciphertext.clear();
+            }
+        }
+    }
+}
+
 type Answer<T> = Result<T, TransportError>;
 
 impl SyncServer for MemServer {
@@ -108,11 +137,15 @@ impl SyncServer for MemServer {
         let mut log = held(&self.0);
         Ok(auth_of(&mut log)?.map(|auth| {
             let kdf = &auth.header["kdf"];
+            let (salt, kdf) = auth.rotated.clone().unwrap_or_else(|| (
+                auth.header["saltHex"].clone(),
+                json!({ "memory_kib": kdf["memoryKib"], "iterations": kdf["iterations"], "lanes": kdf["lanes"] }),
+            ));
             json!({
-                "salt": auth.header["saltHex"],
-                "kdf": { "memory_kib": kdf["memoryKib"], "iterations": kdf["iterations"], "lanes": kdf["lanes"] },
+                "salt": salt,
+                "kdf": kdf,
                 "nonce": hex(&NONCE),
-                "expires_at": EXPIRES,
+                "expires_at": EXPIRES + auth.clock,
             })
             .to_string()
             .into_bytes()
@@ -138,6 +171,18 @@ impl SyncServer for MemServer {
         let Some(auth) = auth_of(&mut log)? else {
             return Ok(false);
         };
+        if auth.drop_rotate {
+            return Err(TransportError::Unavailable {
+                retry_after_ms: None,
+            });
+        }
+        if auth.refuse_rotate {
+            return Err(TransportError::Refused {
+                code: RefusalCode::Auth(401),
+                message: "refused for the test".into(),
+            });
+        }
+        let expires_at = EXPIRES + auth.clock;
         let field = |name: &str| unhex(body[name].as_str().unwrap_or(""));
         let new_key: [u8; 32] = field("public_key").try_into().unwrap_or([0; 32]);
         let proven = if body["recovery_ticket"].is_string() {
@@ -167,7 +212,7 @@ impl SyncServer for MemServer {
                 "acct_drivertest",
                 "https://sync.example.com",
                 &NONCE,
-                EXPIRES,
+                expires_at,
                 &new_key,
                 &salt,
                 kdf,
@@ -180,6 +225,20 @@ impl SyncServer for MemServer {
             return Err(TransportError::Rejected("not proven".into()));
         }
         auth.proof_key = new_key;
+        auth.rotated = Some((body["salt"].clone(), body["kdf"].clone()));
+        if auth.refuse_after_apply {
+            return Err(TransportError::Refused {
+                code: RefusalCode::Auth(401),
+                message: "refused for the test".into(),
+            });
+        }
+        if auth.lose_rotate_answer {
+            // And the Worker cannot be asked what it holds.
+            auth.offline = true;
+            return Err(TransportError::Unavailable {
+                retry_after_ms: None,
+            });
+        }
         Ok(true)
     }
     fn recovery_register(&self, body: &Value) -> Answer<Option<u64>> {
@@ -1046,6 +1105,141 @@ fn edits_trash_and_deletes_reach_the_other_device_without_a_conflict() -> R {
     assert!(second.titles()?.is_empty());
     let trash = second.run("vault.trash.list", json!({}))?;
     assert!(!trash.to_string().contains(&item));
+    Ok(())
+}
+
+/// Two devices that both hold one item: (first, second, item, collection).
+fn shared_item(server: &MemServer) -> R<(Device, Device, String, String)> {
+    let first = first_device(server)?;
+    let collection = first.first_collection()?;
+    let item = first.save(None, &collection, "one")?;
+    first.sync()?;
+    let second = join(&first, server)?;
+    second.sync()?;
+    assert_eq!(second.titles()?, ["one"]);
+    Ok((first, second, item, collection))
+}
+
+#[test]
+fn compacted_revisions_do_not_turn_a_later_edit_into_a_conflict() -> R {
+    // One emptied revision between what the second device holds and what it receives, then two in a row.
+    for titles in [&["two", "three"][..], &["two", "three", "four"][..]] {
+        let server = MemServer::default();
+        let (first, second, item, collection) = shared_item(&server)?;
+        for title in titles {
+            first.save(Some(&item), &collection, title)?;
+            first.sync()?;
+        }
+        server.compact();
+        let status = second.sync()?;
+        assert_eq!(status["conflicts"], 0, "{titles:?}: {status}");
+        assert_eq!(status["import_refused"], 0, "{titles:?}: {status}");
+        assert_eq!(second.titles()?, titles[titles.len() - 1..]);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_edit_concurrent_with_compacted_revisions_still_conflicts() -> R {
+    let server = MemServer::default();
+    let (first, second, item, collection) = shared_item(&server)?;
+    second.sync_off()?;
+    second.save(Some(&item), &collection, "mine")?;
+    for title in ["two", "three"] {
+        first.save(Some(&item), &collection, title)?;
+        first.sync()?;
+    }
+    server.compact();
+    second.sync_on()?;
+    let status = second.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["conflicts"], 1, "{status}");
+    Ok(())
+}
+
+#[test]
+fn a_delete_after_a_compacted_revision_still_deletes() -> R {
+    let server = MemServer::default();
+    let (first, second, item, collection) = shared_item(&server)?;
+    first.save(Some(&item), &collection, "two")?;
+    first.sync()?;
+    first.run("vault.delete", json!({ "id": item }))?;
+    first.sync()?;
+    server.compact();
+    let status = second.sync()?;
+    assert_eq!(status["import_refused"], 0, "{status}");
+    assert!(second.titles()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_current_revision_without_its_content_is_refused_and_taken_when_served_whole() -> R {
+    let server = MemServer::default();
+    let (first, second, item, collection) = shared_item(&server)?;
+    first.save(Some(&item), &collection, "two")?;
+    first.sync()?;
+    let whole = held(&server.0).ops.clone();
+    for stored in &mut held(&server.0).ops {
+        stored.op.ciphertext.clear();
+    }
+    let status = second.run("vault.sync.now", json!({}))?;
+    assert_ne!(status["code"], "ok", "{status}");
+    assert_eq!(second.titles()?, ["one"]);
+    held(&server.0).ops = whole;
+    // Past the retry delay of the refused pass.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    second.sync()?;
+    assert_eq!(second.titles()?, ["two"]);
+    Ok(())
+}
+
+/// A removed device's late write supersedes a revision the server then empties: the pass goes on and says which item
+/// has nothing left.
+#[test]
+fn an_item_left_without_content_by_a_refused_successor_is_reported() -> R {
+    let server = MemServer::default();
+    let (first, second, item, collection) = shared_item(&server)?;
+    let before = held(&server.0).clone();
+    second.save(Some(&item), &collection, "late")?;
+    second.sync()?;
+    let late = held(&server.0).ops.last().ok_or("no write")?.op.clone();
+    {
+        let mut log = held(&server.0);
+        log.ops = before.ops;
+        log.links = before.links;
+        log.checkpoints = before.checkpoints;
+    }
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    let other = listed["devices"]
+        .as_array()
+        .and_then(|devices| devices.iter().find(|d| d["this_device"] == false))
+        .ok_or("no other device")?["id"]
+        .clone();
+    first.run(
+        "vault.sync.revoke",
+        json!({ "device": other, "password": PASSPHRASE }),
+    )?;
+    first.sync()?;
+    {
+        let mut log = held(&server.0);
+        let seq = log.head() + 1;
+        let prev = log.link_at(log.head());
+        log.links
+            .push(chain_link(&prev, seq, &late.envelope_hash()));
+        log.ops.push(ServerOp {
+            server_seq: seq,
+            op: late,
+        });
+    }
+    server.compact();
+    let kept = first.sync().map_err(|e| format!("first: {e}"))?;
+    assert_eq!(kept["missing_items"], json!([]), "{kept}");
+    let third = join(&first, &server)?;
+    let status = third.sync()?;
+    assert_eq!(
+        status["missing_items"],
+        json!([{ "collection": collection, "item": item }]),
+        "{status}"
+    );
     Ok(())
 }
 

@@ -15,7 +15,8 @@ use rightkit_vault_sync::{enroll_body, sign_in_browser, DeviceKeys, SignInState}
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::account::{self, AccountRequest, SignedIn};
+use crate::account::{self, AccountRequest, SessionState, SignedIn};
+use crate::app::app;
 use crate::crypt::{hex_encode, seal_device_keys, seeds_of};
 use crate::error::{from_vault, Code, CoreError, Result};
 use crate::keys::Made;
@@ -34,6 +35,15 @@ impl core::fmt::Debug for WorkerRequest {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "WorkerRequest({})", self.url)
     }
+}
+
+/// What the page draws from, before it asks for a master password.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub state: SessionState,
+    pub email: Option<String>,
+    pub sync_address: Option<String>,
 }
 
 #[derive(Default)]
@@ -120,6 +130,28 @@ impl SignIn {
         Ok(address)
     }
 
+    /// Ask the account site who is signed in here (`POST /session`).
+    pub fn session_request() -> Result<AccountRequest> {
+        account::session()
+    }
+
+    /// Where this browser stands, the address signed in, and the vault's address. With a vault, sign-in goes on with
+    /// `challenge_request`; without one, sign-up does.
+    pub fn session_answer(&mut self, status: u16, body: &str) -> Session {
+        *self = SignIn::default();
+        let (state, signed_in) = account::read_session(status, body);
+        let answer = Session {
+            state,
+            email: signed_in.as_ref().and_then(|s| s.email.clone()),
+            sync_address: signed_in
+                .as_ref()
+                .and_then(|s| s.sync_worker.as_ref())
+                .map(|o| o.as_str().to_string()),
+        };
+        self.signed_in = signed_in;
+        answer
+    }
+
     fn account(&self) -> Result<(&SignedIn, &str)> {
         let signed_in = self
             .signed_in
@@ -152,7 +184,9 @@ impl SignIn {
         if status != 200 {
             return Err(worker_refusal(status));
         }
-        let challenge = Challenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let challenge = Challenge::parse(body.as_bytes())
+            .map_err(|_| no_answer())?
+            .with_app(app());
         crate::session::check_capacity(&challenge.kdf, 0)?;
         let (signed_in, origin) = self.account()?;
         let keys = challenge
@@ -249,13 +283,9 @@ impl SignIn {
             roster_hash: hex_encode(&entry.hash()),
             generation: 0,
         };
-        let wrap = header
-            .recovery_wrap
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|_| CoreError::internal())?;
-        let core = Core::over(vault, device_id, wrap, 0);
+        // Wraps come from the server only when their MAC holds (`recovery_wraps`).
+        let mut core = Core::over(vault, device_id, None, 0);
+        core.adopt_served_wraps(&state.recovery_wraps);
         let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
         self.joining = Some(Made {
             persisted: core.persisted_json()?,
@@ -363,6 +393,23 @@ mod tests {
                 expected
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_account_sites_session_leads_to_the_vaults_challenge() -> Result<()> {
+        let mut s = SignIn::default();
+        let out = s.session_answer(401, r#"{"error":{"code":"signed_out"}}"#);
+        assert_eq!((out.state, out.email), (SessionState::SignedOut, None));
+        assert!(s.challenge_request().is_err());
+        let login = json!({"account_id": ACCOUNT, "sync_worker_url": ORIGIN, "email": "a@example.com",
+            "access_ticket": "ticket-made-up", "ticket_expires_at": 9});
+        let out = s.session_answer(200, &login.to_string());
+        assert_eq!(out.state, SessionState::WithVault);
+        assert_eq!(out.email.as_deref(), Some("a@example.com"));
+        assert_eq!(out.sync_address.as_deref(), Some(ORIGIN));
+        let first = s.challenge_request()?;
+        assert_eq!(first.url, format!("{ORIGIN}/v2/auth/challenge"));
         Ok(())
     }
 

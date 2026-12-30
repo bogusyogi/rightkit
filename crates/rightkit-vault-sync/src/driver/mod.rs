@@ -66,6 +66,7 @@ mod relay;
 mod travel;
 
 use crate::header::{hex_array, hex_decode, hex_encode, nonce16, random_array, sha256, Header};
+use crate::worker_auth::settle_rotate;
 use crate::{recovery_device_keys, seal_bundle, BundleContents, EnrollTranscript};
 use relay::{Credential, Invitation, Relay, RelayError, Role};
 
@@ -1194,15 +1195,44 @@ fn connect_server(
     Ok(Some((name, server)))
 }
 
-/// Replace the Worker proof key before the new password is written (contract C2). A server without the proof routes
-/// has no key to replace. A server that cannot be reached stops the change: the Worker would keep answering to the old
-/// password only.
+fn change_unsettled(why: &str) -> JobError {
+    refuse(
+        "password_change_pending",
+        format!("the last password change is not confirmed yet: {why}"),
+    )
+}
+
+/// Before another change: ask the Worker which password an unconfirmed one left it with. With sync switched off the
+/// change stays for the caller to resolve with the password typed.
+fn settle_before_change(host: &SyncHost, vault: &mut Vault) -> JobResult<bool> {
+    if !vault.password_change_pending() {
+        return Ok(false);
+    }
+    let account = vault.account().to_string();
+    let Some((_, server)) = connect_server(host, &account)? else {
+        return Ok(false);
+    };
+    let challenge = server
+        .auth_challenge()
+        .ok()
+        .flatten()
+        .ok_or_else(|| change_unsettled("try again when the sync server can be reached"))?;
+    match settle_rotate(vault, Some(&challenge), false, now_secs()).map_err(sync_refusal)? {
+        Some(changed) => Ok(changed),
+        None => Err(change_unsettled("try again in a minute")),
+    }
+}
+
+/// Replace the Worker proof key before the new password is written (contract C2). The change is recorded in the vault
+/// first, so an answer that does not arrive leaves it there to be settled. A server without the proof routes has no
+/// key to replace. A server that cannot be reached for the challenge stops the change.
 fn rotate_proof(
     host: &SyncHost,
-    account: &str,
+    vault: &mut Vault,
     pending: &rightkit_password_vault::PendingPassword,
 ) -> JobResult<()> {
-    let Some((name, server)) = connect_server(host, account)? else {
+    let account = vault.account().to_string();
+    let Some((name, server)) = connect_server(host, &account)? else {
         return Ok(());
     };
     let unreachable = |_: crate::transport::TransportError| {
@@ -1215,23 +1245,36 @@ fn rotate_proof(
         return Ok(());
     };
     let origin = format!("https://{name}");
-    let body = crate::worker_auth::Challenge::parse(&challenge)
-        .map_err(sync_refusal)?
+    let challenge = crate::worker_auth::Challenge::parse(&challenge).map_err(sync_refusal)?;
+    let body = challenge
         .rotate_body(
             pending,
             crate::worker_auth::WorkerTarget {
-                account_id: account,
+                account_id: &account,
                 origin: &origin,
             },
         )
         .map_err(sync_refusal)?;
-    if !server.auth_rotate(&body).map_err(unreachable)? {
-        return Err(refuse(
+    vault
+        .record_password_change(pending, now_secs())
+        .map_err(|e| refuse("vault", format!("the password was not changed: {e}")))?;
+    let answer = server.auth_rotate(&body);
+    if matches!(answer, Ok(true)) {
+        return Ok(());
+    }
+    let refused = matches!(answer, Ok(false) | Err(TransportError::Refused { .. }));
+    let after = server.auth_challenge().ok().flatten();
+    match settle_rotate(vault, after.as_deref(), refused, now_secs()).map_err(sync_refusal)? {
+        Some(true) => Ok(()),
+        Some(false) => Err(refuse(
             "server_refused",
             "the password was not changed: the sync server did not take the new key",
-        ));
+        )),
+        None => Err(refuse(
+            "offline",
+            "the password change is not confirmed: the sync server did not answer. Both passwords open this vault until it does",
+        )),
     }
-    Ok(())
 }
 
 fn read_settings(path: &Path) -> (Option<String>, Option<String>) {
@@ -1279,14 +1322,19 @@ impl AgentHook for SyncHook {
         self.inner.call(caller, method, params, vault)
     }
 
-    /// Runs with the vault lock held: signal only.
+    /// Both run with the vault lock held: they use the vault given and take no other handle to it.
+    fn password_settling(&self, vault: &mut Vault) -> JobResult<bool> {
+        let inner = self.inner.password_settling(vault)?;
+        Ok(settle_before_change(&self.host, vault)? || inner)
+    }
+
     fn password_changing(
         &self,
-        account: &str,
+        vault: &mut Vault,
         pending: &rightkit_password_vault::PendingPassword,
     ) -> JobResult<()> {
-        self.inner.password_changing(account, pending)?;
-        rotate_proof(&self.host, account, pending)
+        self.inner.password_changing(vault, pending)?;
+        rotate_proof(&self.host, vault, pending)
     }
     fn on_lock(&self) {
         self.inner.on_lock();
@@ -2140,15 +2188,49 @@ impl Actor {
                 "a device cannot revoke itself: use another device",
             ));
         }
+        self.settle_password();
+        // Rotating from a stale header would undo a password changed elsewhere.
+        self.sync_header();
+        if with_vault(&self.handle, |v| Ok(v.password_change_pending())).map_err(Fail::into_job)? {
+            return Err(change_unsettled(
+                "remove the device once sync has finished it",
+            ));
+        }
         // Rotating the root key needs the password's keys, which a device unlock does not leave behind.
-        if let Some(password) = params.get("password").and_then(Value::as_str) {
+        let typed = params.get("password").and_then(Value::as_str);
+        if let Some(password) = typed.filter(|p| !p.is_empty()) {
             with_vault(&self.handle, |v| Ok(v.confirm_password(password)?))
                 .map_err(Fail::into_job)?;
         }
-        // Rotating from a stale header would undo a password changed elsewhere.
-        self.sync_header();
+        let roster = self.mirror.client.roster();
+        // A member holds the root key; a recovery or sign-in device does not.
+        let member = !roster.is_recovery(&target) && !roster.is_sign_in(&target);
+        let sign_ins = if member {
+            roster.sign_in_devices()
+        } else {
+            Vec::new()
+        };
+        if member
+            && !with_vault(&self.handle, |v| Ok(v.master_keys().is_some()))
+                .map_err(Fail::into_job)?
+        {
+            return Err(refuse(
+                "password_required",
+                "Enter your master password to remove this device. Without it the device would keep its access.",
+            ));
+        }
         self.mirror.client.revoke(&target).map_err(sync_refusal)?;
         self.mirror.unsaved = true;
+        if member {
+            self.mirror
+                .owe_root_rotation(&mut self.handle)
+                .map_err(Fail::into_job)?;
+        }
+        // The sign-in device is made from the root the removed device holds. It ends before any new key is wrapped;
+        // the pass below enrolls one made from the new root.
+        for sign_in in sign_ins {
+            self.mirror.client.revoke(&sign_in).map_err(sync_refusal)?;
+        }
         let rotated = match self.mirror.rotations(&mut self.handle) {
             Ok(count) => count,
             Err(fail) => {
@@ -2240,7 +2322,28 @@ impl Actor {
 
     // ---- one sync pass ----------------------------------------------------------------------------------------
 
+    /// Finishes or gives up a password change whose outcome was never learned. The vault lock is not held while the
+    /// server is asked.
+    fn settle_password(&mut self) {
+        if !matches!(
+            with_vault(&self.handle, |v| Ok(v.password_change_pending())),
+            Ok(true)
+        ) {
+            return;
+        }
+        let Ok(Some(challenge)) = self.server.auth_challenge() else {
+            return;
+        };
+        let settled = with_vault(&self.handle, |v| {
+            Ok(settle_rotate(v, Some(&challenge), false, now_secs()))
+        });
+        if matches!(settled, Ok(Ok(Some(true)))) {
+            recovery::password_changed(&self.host);
+        }
+    }
+
     fn pass(&mut self, manual: bool) {
+        self.settle_password();
         if !self.mirror.may_pass(manual) {
             self.publish();
             return;
@@ -2303,7 +2406,11 @@ impl Actor {
         let Some(header) = Header::from_file(&skeleton) else {
             return false;
         };
-        let wraps = recovery::stored_wraps(&self.host, &self.account);
+        let Ok(root) = with_vault(&self.handle, |v| Ok(v.export_root_key()?)) else {
+            return false;
+        };
+        let served = state.as_ref().map_or(&[][..], |s| &s.recovery_wraps);
+        let wraps = recovery::published_wraps(&self.host, &self.account, root.expose(), served);
         let publish = found.publish.or_else(|| record.clone());
         let Some(publish) = publish else {
             return false;
@@ -2348,7 +2455,9 @@ impl Actor {
         let Ok(sign_in) = crate::sign_in_device_keys(root.expose(), &self.account) else {
             return;
         };
-        if self.mirror.client.roster().is_active(sign_in.id())
+        // While a root rotation is owed, a sign-in device made now would come from the root a removed device holds.
+        if self.mirror.status()["root_rotation_owed"].as_bool() == Some(true)
+            || self.mirror.client.roster().is_active(sign_in.id())
             || self.mirror.client.enroll_sign_in_device(&sign_in).is_err()
         {
             return;

@@ -37,9 +37,10 @@ use std::sync::{Arc, Mutex};
 
 use crate::http::{base64_decode, base64_encode};
 use crate::recovery as shared_recovery;
+use crate::recovery_wraps;
 use rightkit_http::Request;
 use rightkit_password_vault::attachment::FIELD_PREFIX;
-use rightkit_password_vault::engine::attachment_dir;
+use rightkit_password_vault::engine::{attachment_dir, VaultHandle};
 use rightkit_password_vault::{Error as VaultError, RecoveryMethod, RecoveryWrap, Vault};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -491,8 +492,7 @@ fn issue(host: &Arc<SyncHost>, kind: Issue) -> JobResult<Value> {
         Ok(v.recovery_wrap(RecoveryMethod::Code, canonical.as_bytes())?)
     })
     .map_err(Fail::into_job)?;
-    let wrap = serde_json::to_value(wrap)
-        .map_err(|_| refuse("error", "the recovery wrap could not be encoded"))?;
+    let wrap = stamped_wrap(host, &handle, &facts.account, &wrap)?;
     let mut registration = facts.header.clone();
     registration.recovery_wrap = Some(wrap.clone());
     let meta = registration.to_value();
@@ -569,12 +569,52 @@ fn old_code_note(mut error: JobError, older: bool, became: &str) -> JobError {
 
 // ---- forgotten password (R9) ------------------------------------------------------------------------------------
 
-/// The wraps the server keeps for a browser that recovers.
-pub(super) fn stored_wraps(host: &SyncHost, account: &str) -> Vec<Value> {
-    load_state(host, account).map_or_else(
-        |_| Vec::new(),
-        |s| s.code_wrap.into_iter().chain(s.passkey_wrap).collect(),
-    )
+/// The wraps the server keeps for a browser that recovers: this device's joined with the newer ones `served`, which
+/// it then holds too (`recovery_wraps`).
+pub(super) fn published_wraps(
+    host: &SyncHost,
+    account: &str,
+    root: &[u8; 32],
+    served: &[Value],
+) -> Vec<Value> {
+    let Ok(state) = load_state(host, account) else {
+        return Vec::new();
+    };
+    let join = |held: &Option<Value>, method| {
+        recovery_wraps::merge(root, account, held.as_ref(), method, served)
+    };
+    let code = join(&state.code_wrap, RecoveryMethod::Code);
+    let passkey = join(&state.passkey_wrap, RecoveryMethod::PasskeyPrf);
+    let news = |new: &Option<Value>, old: &Option<Value>| new.is_some() && new != old;
+    if news(&code, &state.code_wrap) || news(&passkey, &state.passkey_wrap) {
+        // A state file that cannot be written leaves the join for the next pass.
+        let _saved = update(host, account, |s| {
+            s.code_wrap = code.clone().or_else(|| s.code_wrap.take());
+            s.passkey_wrap = passkey.clone().or_else(|| s.passkey_wrap.take());
+        });
+    }
+    code.into_iter().chain(passkey).collect()
+}
+
+/// `wrap` as this device holds and publishes it: stamped with the vault's root key and numbered as the newest.
+fn stamped_wrap(
+    host: &SyncHost,
+    handle: &VaultHandle,
+    account: &str,
+    wrap: &RecoveryWrap,
+) -> JobResult<Value> {
+    let failed = || refuse("error", "the recovery wrap could not be encoded");
+    let root = with_vault(handle, |v| Ok(v.export_root_key()?)).map_err(Fail::into_job)?;
+    let held = load_state(host, account)
+        .ok()
+        .and_then(|s| match wrap.method() {
+            RecoveryMethod::Code => s.code_wrap,
+            RecoveryMethod::PasskeyPrf => s.passkey_wrap,
+        });
+    let next = held.and_then(|w| recovery_wraps::verified(root.expose(), account, &w));
+    let next = recovery_wraps::next_number(next, now_secs());
+    let value = serde_json::to_value(wrap).map_err(|_| failed())?;
+    recovery_wraps::stamp(root.expose(), account, &value, next).ok_or_else(failed)
 }
 
 fn hex_secret(text: &str) -> JobResult<Zeroizing<Vec<u8>>> {
@@ -596,8 +636,7 @@ fn passkey(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         Ok(v.recovery_wrap(RecoveryMethod::PasskeyPrf, &prf)?)
     })
     .map_err(Fail::into_job)?;
-    let wrap = serde_json::to_value(wrap)
-        .map_err(|_| refuse("error", "the recovery wrap could not be encoded"))?;
+    let wrap = stamped_wrap(host, &handle, &facts.account, &wrap)?;
     update(host, &facts.account, |s| s.passkey_wrap = Some(wrap))?;
     host.changed();
     Ok(json!({ "passkey_set": true }))
@@ -636,7 +675,10 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     // With neither, the unwrap must have been a device unlock. A vault opened with the password changes its password
     // the ordinary way, which asks for the current one.
     if unwrap.is_none()
-        && with_vault(&handle, |v| Ok(v.master_keys().is_some())).map_err(Fail::into_job)?
+        && with_vault(&handle, |v| {
+            Ok(v.master_keys().is_some() || v.password_change_pending())
+        })
+        .map_err(Fail::into_job)?
     {
         return Err(refuse(
             "unwrap_needed",
@@ -662,6 +704,8 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
                 other => refuse("invalid", other.to_string()),
             })?;
     }
+    // An earlier unconfirmed change is settled first, so this one does not overwrite the only record of it.
+    with_vault(&handle, |v| Ok(super::settle_before_change(host, v))).map_err(Fail::into_job)??;
     let pending = with_vault(&handle, |v| Ok(v.prepare_password_reset(&new_password)?))
         .map_err(Fail::into_job)?;
     let (_, server) = super::connect_server(host, &facts.account)?
@@ -680,8 +724,9 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         .map_err(|_| refused())?
         .ok_or_else(refused)?;
     let keys = super::device_keys(&host.store).map_err(|m| refuse("key_store", m))?;
-    let body = crate::worker_auth::RecoveryChallenge::parse(&challenge)
-        .map_err(super::sync_refusal)?
+    let challenge =
+        crate::worker_auth::RecoveryChallenge::parse(&challenge).map_err(super::sync_refusal)?;
+    let body = challenge
         .rotate_body(
             &ticket,
             &keys,
@@ -692,8 +737,34 @@ fn reset(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
             },
         )
         .map_err(super::sync_refusal)?;
-    if !matches!(server.auth_rotate(&body), Ok(true)) {
-        return Err(refused());
+    // Recorded before the Worker is told: an answer that does not arrive leaves the new password able to open it.
+    with_vault(&handle, |v| {
+        Ok(v.record_password_change(&pending, super::now_secs())?)
+    })
+    .map_err(Fail::into_job)?;
+    let answer = server.auth_rotate(&body);
+    if !matches!(answer, Ok(true)) {
+        let turned_down = matches!(
+            answer,
+            Ok(false) | Err(crate::transport::TransportError::Refused { .. })
+        );
+        let after = server.auth_challenge().ok().flatten();
+        let settled = with_vault(&handle, |v| {
+            let now = super::now_secs();
+            Ok(super::settle_rotate(v, after.as_deref(), turned_down, now))
+        })
+        .map_err(Fail::into_job)?
+        .map_err(super::sync_refusal)?;
+        match settled {
+            Some(true) => {}
+            Some(false) => return Err(refused()),
+            None => {
+                return Err(refuse(
+                    "offline",
+                    "the password change is not confirmed: the sync server did not answer. Sync finishes it when it can be reached",
+                ));
+            }
+        }
     }
     let mut pending = Some(pending);
     with_vault(&handle, |v| {

@@ -15,9 +15,7 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::worker_auth::{
-    proof_transcript, ACTION_RECOVER, RECOVERY_TICKET_DOMAIN, VAULT_HEADER_MAX_BYTES,
-};
+use crate::worker_auth::{proof_transcript_in, ACTION_RECOVER, VAULT_HEADER_MAX_BYTES};
 
 /// The zone `rightkit-vault-sync` keeps key wraps in.
 const WRAP_ZONE: &str = "wraps";
@@ -124,8 +122,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             // The ticket alone: the wraps, which only the printed code or the passkey opens.
             HeaderReader::RecoveryTicket(raw) => {
                 let owner = self.owner_scope().await?;
-                self.verify_ticket(RECOVERY_TICKET_DOMAIN, raw, &owner, origin, now_ms)
-                    .await?;
+                self.verify_ticket(
+                    self.config.app.recovery_ticket_domain,
+                    raw,
+                    &owner,
+                    origin,
+                    now_ms,
+                )
+                .await?;
                 let kept: Value = self
                     .store
                     .load_vault_header(&owner)
@@ -151,15 +155,28 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         now_ms: i64,
     ) -> Result<Value> {
         let owner = self.owner_scope().await?;
-        self.verify_ticket(RECOVERY_TICKET_DOMAIN, ticket, &owner, origin, now_ms)
-            .await?;
+        self.verify_ticket(
+            self.config.app.recovery_ticket_domain,
+            ticket,
+            &owner,
+            origin,
+            now_ms,
+        )
+        .await?;
         let value: Value = serde_json::from_slice(body).map_err(|_| bad_request())?;
         let field = |name: &str| value.get(name).and_then(Value::as_str);
         let (Some(nonce), Some(signature)) = (field("nonce"), field("signature")) else {
             return Err(bad_request());
         };
         self.check_held_key(&owner, nonce, signature, now_ms, |nonce, expires_at| {
-            proof_transcript(owner.account(), origin, ACTION_RECOVER, nonce, expires_at)
+            proof_transcript_in(
+                self.config.app.proof_domain,
+                owner.account(),
+                origin,
+                ACTION_RECOVER,
+                nonce,
+                expires_at,
+            )
         })
         .await?;
         let mut answer = self.header_state(&owner).await?;

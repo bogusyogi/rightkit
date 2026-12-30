@@ -80,6 +80,9 @@ fn object(fields: &[(&str, JsValue)]) -> Result<Object, JsError> {
     Ok(out)
 }
 
+// The recovery passkey, the Google / Apple redirect and the passkey-unlock enrolment (`wasm/extra.rs`).
+mod extra;
+
 /// One unlocked vault. Not constructible from JS: `create` and `open` make it.
 #[wasm_bindgen]
 pub struct VaultCore {
@@ -630,10 +633,11 @@ pub fn recovery_sheet_pdf(email: &str, recovery_code: String) -> Result<Vec<u8>,
 
 fn effect_json(effect: Effect) -> serde_json::Value {
     use serde_json::json;
-    let call = |kind: &str, r: crate::account::AccountRequest| json!({ "kind": kind, "url": r.url, "body": r.body.as_str() });
+    let call = |kind: &str, r: crate::account::AccountRequest| json!({ "kind": kind, "url": r.url, "body": r.body.as_str(), "withSession": r.with_session });
     match effect {
         Effect::SignUp(r) => call("sign_up", r),
         Effect::SignIn(r) => call("sign_in", r),
+        Effect::Session(r) => call("session", r),
         Effect::Provision(r) => call("provision", r),
         Effect::Redirect {
             url,
@@ -695,6 +699,18 @@ impl SignUpMachine {
         self.answer(Ok(Effect::None))
     }
 
+    /// Start from the account site's session. Carry out the `session` effect and give its answer to `sessionAnswer`.
+    pub fn session(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.session();
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = sessionAnswer)]
+    pub fn session_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let effect = self.inner.session_answer(status, body);
+        self.answer(effect)
+    }
+
     pub fn account(&mut self, email: &str, account_password: String) -> Result<JsString, JsError> {
         let password = Zeroizing::new(account_password);
         let effect = self.inner.account(email, &password);
@@ -703,9 +719,15 @@ impl SignUpMachine {
 
     #[wasm_bindgen(js_name = masterPassword)]
     pub fn master_password(&mut self, master: String) -> Result<JsString, JsError> {
-        let effect = self
-            .inner
-            .master_password(Zeroizing::new(master), &CoreKeys::new(None));
+        let master = Zeroizing::new(master);
+        let mut keys = CoreKeys::new(None);
+        let effect = if self.inner.has_session_account() {
+            let effect = self.inner.session_master_password(master, &mut keys);
+            self.made = keys.made;
+            effect
+        } else {
+            self.inner.master_password(master, &keys)
+        };
         self.answer(effect)
     }
 
@@ -857,6 +879,15 @@ fn request_json(url: &str, bearer: Option<&str>, body: &str) -> Result<JsString,
     Ok(JsString::from(out.as_str()))
 }
 
+/// A request the account site's session cookie goes along with.
+fn session_request_json(r: &crate::account::AccountRequest) -> Result<JsString, JsError> {
+    let out = Zeroizing::new(
+        serde_json::json!({ "url": r.url, "bearer": null, "body": r.body.as_str(), "withSession": r.with_session })
+            .to_string(),
+    );
+    Ok(JsString::from(out.as_str()))
+}
+
 fn recovery_step_json(step: crate::recovery::RecoveryStep) -> Result<JsString, JsError> {
     let out = match step {
         crate::recovery::RecoveryStep::Request(r) => Zeroizing::new(
@@ -884,6 +915,20 @@ impl SignInMachine {
         SignInMachine::default()
     }
 
+    /// Who is signed in at the account site; give the answer to `sessionAnswer`.
+    #[wasm_bindgen(js_name = sessionRequest)]
+    pub fn session_request(&self) -> Result<JsString, JsError> {
+        session_request_json(&SignIn::session_request().map_err(thrown)?)
+    }
+
+    /// `{ state, email, syncAddress }`.
+    #[wasm_bindgen(js_name = sessionAnswer)]
+    pub fn session_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let session = self.inner.session_answer(status, body);
+        let out = serde_json::to_string(&session).map_err(|_| thrown(CoreError::internal()))?;
+        Ok(JsString::from(out.as_str()))
+    }
+
     #[wasm_bindgen(js_name = accountRequest)]
     pub fn account_request(
         email: &str,
@@ -892,16 +937,6 @@ impl SignInMachine {
     ) -> Result<JsString, JsError> {
         let password = Zeroizing::new(account_password);
         let r = SignIn::account_request(email, &password, totp_code).map_err(thrown)?;
-        request_json(&r.url, None, &r.body)
-    }
-
-    #[wasm_bindgen(js_name = oauthRequest)]
-    pub fn oauth_request(
-        provider: &str,
-        id_token: &str,
-        nonce: Option<String>,
-    ) -> Result<JsString, JsError> {
-        let r = SignIn::oauth_request(provider, id_token, nonce.as_deref()).map_err(thrown)?;
         request_json(&r.url, None, &r.body)
     }
 
@@ -1073,9 +1108,25 @@ impl RecoveryMachine {
         request_json(&r.url, None, &r.body)
     }
 
+    /// Give the vault to the person signed in at the account site; give the answer to `bindSessionAnswer`.
+    #[wasm_bindgen(js_name = bindSessionRequest)]
+    pub fn bind_session_request(&self) -> Result<JsString, JsError> {
+        session_request_json(&self.inner.bind_session_request().map_err(thrown)?)
+    }
+
     #[wasm_bindgen(js_name = bindAnswer)]
     pub fn bind_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
         let address = self.inner.bind_answer(status, body).map_err(thrown)?;
+        let out = serde_json::json!({ "syncAddress": address });
+        Ok(JsString::from(out.to_string().as_str()))
+    }
+
+    #[wasm_bindgen(js_name = bindSessionAnswer)]
+    pub fn bind_session_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let address = self
+            .inner
+            .bind_session_answer(status, body)
+            .map_err(thrown)?;
         let out = serde_json::json!({ "syncAddress": address });
         Ok(JsString::from(out.to_string().as_str()))
     }
@@ -1096,15 +1147,14 @@ impl RecoveryMachine {
         recovery_step_json(step)
     }
 
-    /// Begin the Rust-driven Contracts 1.2 + 1.4 recovery sequence using a hex-encoded WebAuthn PRF output.
+    /// Begin the Rust-driven Contracts 1.2 + 1.4 recovery sequence with the recovery passkey's 32-byte PRF output.
     #[wasm_bindgen(js_name = beginOpenWithPrf)]
     pub fn begin_open_with_prf(
         &mut self,
-        prf_hex: String,
+        output: Vec<u8>,
         new_password: String,
     ) -> Result<JsString, JsError> {
-        let prf_hex = Zeroizing::new(prf_hex);
-        let unlock = crate::recovery::prf_unlock_from_hex(&prf_hex).map_err(thrown)?;
+        let unlock = crate::recovery::RecoveryUnlock::passkey(output).map_err(thrown)?;
         let step = self
             .inner
             .begin_open(unlock, Zeroizing::new(new_password))
@@ -1145,10 +1195,9 @@ impl RecoveryMachine {
         &mut self,
         status: u16,
         body: &str,
-        prf_hex: String,
+        output: Vec<u8>,
     ) -> Result<JsString, JsError> {
-        let prf_hex = Zeroizing::new(prf_hex);
-        let unlock = crate::recovery::prf_unlock_from_hex(&prf_hex).map_err(thrown)?;
+        let unlock = crate::recovery::RecoveryUnlock::passkey(output).map_err(thrown)?;
         let r = self
             .inner
             .header_challenge_answer(status, body, unlock)
@@ -1234,4 +1283,13 @@ pub fn sign_up_takes_over(
     unlocked: bool,
 ) -> bool {
     crate::signup::sign_up_takes_over(checkpoint.as_deref(), has_redirect, query, unlocked)
+}
+
+/// Serve `app` (`ward` or `prana`) in this worker. Call it once, before anything else; without it the core is Ward's.
+#[wasm_bindgen(js_name = useApp)]
+pub fn use_app(app: &str) -> Result<(), JsError> {
+    let app = rightkit_account_client::AppProfile::by_id(app)
+        .ok_or_else(|| JsError::new("This build serves no such app."))?;
+    crate::app::use_app(app);
+    Ok(())
 }

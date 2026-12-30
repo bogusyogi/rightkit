@@ -50,6 +50,61 @@ fn two_edits_between_syncs_replace_the_other_devices_revision() -> Result<()> {
     Ok(())
 }
 
+/// A vault holding revision one of an item, its collection, the item, that revision, and the ones written after it.
+fn behind(edits: u64) -> Result<(Vault, String, String, String, Vec<RevisionEnvelope>)> {
+    let (mut here, collection) = vault()?;
+    let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
+    there.unlock("correct horse")?;
+    let item = here.save(login(&collection, "first"), 1)?.id;
+    let shared = here.primary_revision(&item)?;
+    there.import_revision(&here.export_revision(&item, &shared)?, 2)?;
+    let mut later = Vec::new();
+    for at in 0..edits {
+        let mut draft = login(&collection, &format!("edit {at}"));
+        draft.id = Some(item.clone());
+        here.save(draft, 3 + at)?;
+        let head = here.primary_revision(&item)?;
+        later.push(here.export_revision(&item, &head)?);
+    }
+    Ok((there, collection, item, shared, later))
+}
+
+#[test]
+fn a_revision_past_missing_ones_replaces_its_ancestor() -> Result<()> {
+    for edits in [2, 3] {
+        let (mut there, _, item, shared, later) = behind(edits)?;
+        let [.., missing, newest] = later.as_slice() else {
+            return Err(Error::Format("test envelopes"));
+        };
+        let only = [newest.revision().to_string()];
+        there.import_revision_after(newest, 9, std::slice::from_ref(&shared))?;
+        assert_eq!(there.head_ids(&item)?, only);
+        assert!(there.conflicts()?.is_empty());
+        // The missing parent turning up after all changes nothing, and the vault still opens.
+        there.import_revision(missing, 10)?;
+        assert_eq!(there.head_ids(&item)?, only);
+        let mut reopened = Vault::open_from_bytes(&there.to_bytes()?)?;
+        reopened.unlock("correct horse")?;
+        assert_eq!(reopened.head_ids(&item)?, only);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_concurrent_edit_still_conflicts_past_missing_revisions() -> Result<()> {
+    let (mut there, collection, item, shared, later) = behind(2)?;
+    let mut mine = login(&collection, "mine");
+    mine.id = Some(item.clone());
+    there.save(mine, 8)?;
+    let [.., newest] = later.as_slice() else {
+        return Err(Error::Format("test envelopes"));
+    };
+    there.import_revision_after(newest, 9, std::slice::from_ref(&shared))?;
+    assert_eq!(there.head_ids(&item)?.len(), 2);
+    assert_eq!(there.conflicts()?.len(), 1);
+    Ok(())
+}
+
 #[test]
 fn an_edit_keeps_untouched_secrets_and_refuses_a_stale_revision() -> Result<()> {
     let (mut vault, collection) = vault()?;

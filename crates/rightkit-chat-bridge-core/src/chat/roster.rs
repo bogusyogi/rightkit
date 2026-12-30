@@ -16,6 +16,10 @@
 use super::ChatError;
 use super::capability;
 use super::capability::Capability;
+use super::codex_hook;
+use super::continuity;
+use super::continuity::Former;
+use super::deliver_claude::HOOK_SEEN_WITHIN;
 use super::deliver_claude::start_identity;
 use super::deliver_claude::text_of;
 use super::deliver_codex::ChatState;
@@ -70,6 +74,9 @@ pub struct RosterEntry {
     /// What may really be done with the chat; absent from a computer that does not say.
     #[serde(default)]
     pub capability: Option<Capability>,
+    /// Earlier session ids of the same running chat (`/clear` gives it a new one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<Former>,
 }
 
 /// The liveness of a chat on a linked computer that could not be asked now: its row is
@@ -142,6 +149,42 @@ pub fn wake_word(session: &LocalSession, switches: &WakeSwitches) -> &'static st
     }
 }
 
+/// What a listing says a message does to `session`. For a chat that is not live it is
+/// `wake_word`; for a live one: "wake" (idle with a message socket: the message starts a
+/// turn), "queue" (read at its next turn or tool call), "hold" (its `crossSessionInbound`
+/// setting holds it for its user), or "none:<why>" (nothing here can hand it over). The
+/// setting is read by the listing into `raw["crossSessionInbound"]`; it is only a view, and a
+/// delivery looks again.
+pub fn reach_word(session: &LocalSession, switches: &WakeSwitches) -> String {
+    let brand = super::brand::brand();
+    if session.liveness != "live" {
+        return wake_word(session, switches).to_string();
+    }
+    let busy = session.status == "busy";
+    let next_turn = "queue".to_string();
+    match session.kind.as_str() {
+        "claude" => match session.raw["crossSessionInbound"].as_str() {
+            Some("refuse") => {
+                "none:its crossSessionInbound setting refuses messages from other chats".to_string()
+            }
+            Some("hold") => "hold".to_string(),
+            _ if session.messaging_socket.is_some() => {
+                if busy {
+                    next_turn
+                } else {
+                    "wake".to_string()
+                }
+            }
+            _ if codex_hook::claude_hook_seen_recently(&session.id, HOOK_SEEN_WITHIN) => next_turn,
+            _ => format!(
+                "none:it has no message socket and its {} hook has not run",
+                brand.product
+            ),
+        },
+        _ => next_turn,
+    }
+}
+
 impl LocalSession {
     pub fn entry(&self) -> RosterEntry {
         self.entry_with(&WakeSwitches::current())
@@ -157,9 +200,10 @@ impl LocalSession {
             status: self.status.clone(),
             updated_ms: self.updated_ms,
             liveness: self.liveness.clone(),
-            wake: wake_word(self, switches).to_string(),
+            wake: reach_word(self, switches),
             account: self.account(),
             capability: Some(capability::of(self, switches)),
+            former: continuity::former(self),
         }
     }
 
@@ -197,6 +241,9 @@ pub struct Peer {
     pub account: String,
     /// See `RosterEntry::capability`; absent for a row that is only a name.
     pub capability: Option<Capability>,
+    /// See `RosterEntry::former`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<Former>,
 }
 
 /// How recently a terminal chat must have been active to be listed: 6 hours. A documented
@@ -435,15 +482,21 @@ pub fn pid_reused(value: &Value) -> bool {
         .is_some_and(|actual| actual > started_ms.saturating_add(PID_REUSE_TOLERANCE_MS))
 }
 
-/// When process `pid` started, in milliseconds since the epoch, from `/proc/<pid>/stat` (field 22,
-/// clock ticks after boot) and the boot time in `/proc/stat`. None when either cannot be read.
+/// When process `pid` started, in clock ticks after boot: field 22 of `/proc/<pid>/stat`.
 #[cfg(target_os = "linux")]
-pub fn process_started_ms(pid: u32) -> Option<u64> {
+pub fn process_start_ticks(pid: u32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The command name (field 2) may hold spaces and parentheses: fields resume after the last
     // `)`, field 3 first, so field 22 is the 20th after it.
     let after = &stat[stat.rfind(')')? + 1..];
-    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    after.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// When process `pid` started, in milliseconds since the epoch, from `process_start_ticks` and the
+/// boot time in `/proc/stat`. None when either cannot be read.
+#[cfg(target_os = "linux")]
+pub fn process_started_ms(pid: u32) -> Option<u64> {
+    let ticks = process_start_ticks(pid)?;
     // SAFETY: sysconf has no preconditions.
     let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
         .ok()
@@ -1438,7 +1491,7 @@ pub fn merge_with(
             !(s.kind == "claude" && s.liveness != "live" && elsewhere.contains(s.id.as_str()))
         })
         .map(|s| Peer {
-            wake: wake_word(s, &switches).to_string(),
+            wake: reach_word(s, &switches),
             id: s.id.clone(),
             session: s.id.clone(),
             name: s.name.clone(),
@@ -1454,6 +1507,7 @@ pub fn merge_with(
             last_seen_ms: None,
             account: s.account(),
             capability: Some(capability::of(s, &switches)),
+            former: continuity::former(s),
         })
         .collect();
     for remote in remotes {
@@ -1483,6 +1537,7 @@ pub fn merge_with(
                 last_seen_ms,
                 wake: entry.wake.clone(),
                 account: entry.account.clone(),
+                former: entry.former.clone(),
                 capability: if last_seen_ms.is_some() {
                     entry.capability.clone().map(Capability::unreachable)
                 } else {
@@ -1508,6 +1563,18 @@ pub fn matches_tier(tier: usize, p: &Peer, wanted: &str) -> bool {
         // chat's name: it is refused.
         _ => !wanted.contains(" on ") && p.display.to_lowercase().contains(wanted),
     }
+}
+
+/// `matches_tier` against the ids and names a chat had before `/clear`. It counts only when no
+/// chat has `wanted` now (`resolve_exact`), so an old name never takes a current one's place.
+fn matches_former(tier: usize, p: &Peer, wanted: &str) -> bool {
+    p.former.iter().any(|f| match tier {
+        0 => !p.local && format!("{}:{}", p.device, f.session).to_lowercase() == wanted,
+        1 => f.session.to_lowercase() == wanted,
+        _ => {
+            f.name.to_lowercase() == wanted || display(&f.name, &p.device).to_lowercase() == wanted
+        }
+    })
 }
 
 /// The peer a user or chat meant: exact id, then session id, then title or
@@ -1558,10 +1625,14 @@ pub fn age_words(updated_ms: Option<u64>, now_ms: u64) -> String {
     }
 }
 
-/// A recently active idle Codex, Antigravity or hook-harness (Muse) chat can receive queued
-/// messages. Their roster uses "stale" for a finished turn too. Keep refusing old chats and those
-/// without a believable timestamp.
+/// A chat listed "live" (its process and start time verified) is never stale, however long it has
+/// been idle. A recently active idle Codex, Antigravity or hook-harness (Muse) chat can receive
+/// queued messages. Their roster uses "stale" for a finished turn too. Otherwise keep refusing old
+/// chats and those without a believable timestamp.
 pub fn is_stale_recipient(peer: &Peer, now_ms: u64) -> bool {
+    if peer.liveness == "live" {
+        return false;
+    }
     let window = u64::try_from(TERMINAL_CHAT_WINDOW.as_millis()).unwrap_or(u64::MAX);
     let idle_kind = peer.kind == "codex"
         || peer.kind == super::antigravity::KIND
@@ -1610,10 +1681,26 @@ pub fn resolve_exact(peers: &[Peer], query: &str) -> Result<(Peer, Option<String
     if wanted.is_empty() {
         return Err(ChatError::Invalid("who should it go to?".into()));
     }
-    for tier in 0..4 {
+    // Ids and names of now, then those of before `/clear`, then a fragment of a name.
+    let tiers = [
+        (false, 0),
+        (false, 1),
+        (false, 2),
+        (true, 0),
+        (true, 1),
+        (true, 2),
+        (false, 3),
+    ];
+    for (former, tier) in tiers {
         let hits: Vec<&Peer> = peers
             .iter()
-            .filter(|p| matches_tier(tier, p, &wanted))
+            .filter(|p| {
+                if former {
+                    matches_former(tier, p, &wanted)
+                } else {
+                    matches_tier(tier, p, &wanted)
+                }
+            })
             .collect();
         match hits.len() {
             0 => continue,
@@ -1688,5 +1775,40 @@ mod sdk_listing_tests {
         let entry =
             serde_json::json!({"entrypoint": "sdk-cli", "kind": "interactive", "updatedAt": 1000});
         assert!(!super::listed_entrypoint(&entry, true, 1000));
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    #[test]
+    fn a_live_chat_says_what_a_message_does_to_it() {
+        let live = |kind: &str, status: &str, socket: Option<&str>, raw: serde_json::Value| {
+            let session = LocalSession {
+                id: "reach-1".to_string(),
+                kind: kind.to_string(),
+                name: "Chat".to_string(),
+                cwd: String::new(),
+                status: status.to_string(),
+                updated_ms: None,
+                liveness: "live".to_string(),
+                pid: Some(1),
+                messaging_socket: socket.map(str::to_string),
+                peer_protocol: None,
+                entrypoint: None,
+                raw,
+            };
+            session.entry_with(&WakeSwitches::default()).wake
+        };
+        let none = serde_json::json!({});
+        assert_eq!(live("claude", "idle", Some("/s"), none.clone()), "wake");
+        assert_eq!(live("claude", "busy", Some("/s"), none.clone()), "queue");
+        assert_eq!(live("codex", "busy", None, none.clone()), "queue");
+        assert!(live("claude", "idle", None, none.clone()).starts_with("none:"));
+        let refuses = serde_json::json!({"crossSessionInbound": "refuse"});
+        assert!(live("claude", "idle", Some("/s"), refuses).starts_with("none:"));
+        let holds = serde_json::json!({"crossSessionInbound": "hold"});
+        assert_eq!(live("claude", "idle", Some("/s"), holds), "hold");
     }
 }

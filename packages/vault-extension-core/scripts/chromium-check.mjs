@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildExtension } from "../dist/build/index.js";
+import { ATTACKS, FRAME, framedPopup, OTHER_SITE } from "./attack-pages.mjs";
 
 const pkg = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -117,10 +118,16 @@ async function launch() {
     channel: "chromium",
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--no-sandbox"],
   });
-  await context.route(`${SITE}/**`, (route) => route.fulfill({
-    contentType: "text/html",
-    body: '<!doctype html><form action="/in" onsubmit="return false"><input id="u" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><button id="go">Sign in</button></form>',
-  }));
+  await context.route(`${SITE}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const attack = path.startsWith("/attack/") ? ATTACKS[Number(path.slice(8))]?.html : undefined;
+    return route.fulfill({
+      contentType: "text/html",
+      body: attack ?? (path === "/framed-popup" ? framedPopup(id) :
+        '<!doctype html><form action="/in" onsubmit="return false"><input id="u" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><button id="go">Sign in</button></form>'),
+    });
+  });
+  await context.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ contentType: "text/html", body: FRAME }));
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   assert.equal(new URL(worker.url()).host, id);
   return { context, worker };
@@ -199,6 +206,40 @@ try {
     assert.equal(await page.inputValue("#u"), "sam");
     console.log("pass: a fill chosen in the action popup is written into the page");
   }
+  // The attacks mean something only after the control above: the same popup fills an honest page.
+  if (popupError !== null) {
+    console.log("not run: clickjacking pages (no action popup)");
+  } else {
+    for (const open of context.pages()) if (open !== page) await open.close();
+    const methods = () => sent().map((m) => (m.method === "signed" ? JSON.parse(m.params.body).method : m.method));
+    const secrets = () => methods().filter((method) => method === "fill" || method === "totp").length;
+    for (const [index, attack] of ATTACKS.entries()) {
+      const before = secrets();
+      await page.goto(`${SITE}/attack/${index}`);
+      await page.bringToFront();
+      await page.waitForTimeout(500);
+      if (attack.choose) {
+        const popup = context.waitForEvent("page", { timeout: 10_000 });
+        await worker.evaluate(() => chrome.action.openPopup());
+        const shown = await popup;
+        await shown.waitForFunction(() => globalThis.views?.some((view) => view.startsWith("refused")), null, { timeout: 10_000 });
+        await shown.close();
+      } else {
+        await page.waitForTimeout(1500);
+      }
+      assert.equal(secrets(), before, `${attack.name}: a secret was asked for`);
+      for (const frame of page.frames()) {
+        const values = await frame.locator("input").evaluateAll((inputs) => inputs.map((input) => input.value));
+        assert.ok(values.every((value) => value === ""), `${attack.name}: ${values}`);
+      }
+      console.log(`pass: no fill, ${attack.name}`);
+    }
+    await page.goto(`${SITE}/framed-popup`);
+    await page.waitForTimeout(1000);
+    assert.ok(!page.frames().some((frame) => frame.url() === `chrome-extension://${id}/popup.html`), "the popup was framed");
+    console.log("pass: a page cannot frame the popup");
+  }
+
   let counter = 0;
   for (const message of sent().filter((m) => m.method === "signed")) {
     const next = checkSigned(message.params);

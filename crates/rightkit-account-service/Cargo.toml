@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-account-service"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 publish = false
@@ -42,11 +42,11 @@ service = [
 worker-host = ["service", "dep:worker", "dep:wasm-bindgen", "dep:js-sys", "dep:futures-util"]
 
 [dependencies]
-rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+rightkit-account-client = { version = "0.1.1", path = "../rightkit-account-client", optional = true }
 data-encoding = { version = "2", optional = true }
 sha2 = { version = "0.11", optional = true }
 # Ticket format (C3) and the one-use-id and throttle SQL.
-rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync-server", default-features = false, optional = true }
+rightkit-vault-sync-server = { version = "0.3.1", path = "../rightkit-vault-sync-server", default-features = false, optional = true }
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false, optional = true }
 async-trait = { version = "0.1", optional = true }
 ed25519-dalek = { version = "3", optional = true }
@@ -66,6 +66,7 @@ js-sys = { version = "0.3", optional = true }
 futures-util = { version = "0.3", optional = true }
 
 [dev-dependencies]
+rightkit-account-client = { version = "0.1.1", path = "../rightkit-account-client" }
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false }
 getrandom = { version = "0.4", features = ["sys_rng"] }
 url = "2.5"
@@ -74,7 +75,11 @@ rsa = { version = "0.10", default-features = false, features = ["std", "encoding
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["rt"] }
-rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
+rightkit-vault-sync-server = { version = "0.3.1", path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
+
+# The test server's SQLite: Windows has none of its own to link.
+[target.'cfg(windows)'.dev-dependencies]
+rightkit-db = { version = "0.5.14", path = "../rightkit-db", default-features = false, features = ["bundled"] }
 
 [lints.clippy]
 unwrap_used = "deny"

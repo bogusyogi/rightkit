@@ -489,13 +489,6 @@ pub fn send_text_routed(ask: RoutedSend<'_>) -> Result<SendOutcome, ChatError> {
         };
         let now = envelope::now_ms();
         if stale == Some(false) && roster::is_stale_recipient(&peer, now) {
-            // A chat whose process is alive but idle for hours (a server's terminal chat) is not a
-            // dead one: say so, and name the flag that sends to it.
-            let alive_note = if peer.liveness == "stale" {
-                ""
-            } else {
-                " Its process is alive; it has only been idle that long."
-            };
             let recent = peer
                 .updated_ms
                 .is_some_and(|at| roster::within_terminal_window(at, now));
@@ -505,7 +498,7 @@ pub fn send_text_routed(ask: RoutedSend<'_>) -> Result<SendOutcome, ChatError> {
                 "more than 6 hours is stale"
             };
             return Err(ChatError::Stale(brand::branded(&format!(
-                "{} is stale (liveness {}, last active {}; {why}).{alive_note} \
+                "{} is stale (liveness {}, last active {}; {why}). \
                  Nothing was sent. Run `@cli@ chat peers`, pick a live chat, or pass --even-if-stale \
                  to send anyway",
                 peer.display,
