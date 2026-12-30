@@ -1621,9 +1621,17 @@ pub mod shell_restored_tests {
             only_progress: false,
         };
         let note = omission_note(&view, full.len(), &spill);
-        assert!(note.starts_with("[3999 of 4000 lines omitted: the output was 20000 bytes"), "{note}");
+        assert!(
+            note.starts_with("[3999 of 4000 lines omitted: the output was 20000 bytes"),
+            "{note}"
+        );
         assert!(note.contains("Run a narrower command"), "{note}");
-        assert!(note.ends_with(&format!("stored at shell-output/{name} if one range of it is needed.]\n")), "{note}");
+        assert!(
+            note.ends_with(&format!(
+                "stored at shell-output/{name} if one range of it is needed.]\n"
+            )),
+            "{note}"
+        );
         let passing = crate::output_diagnostics::View {
             text: "step\n".into(),
             omitted: 3999,

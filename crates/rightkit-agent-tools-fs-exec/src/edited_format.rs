@@ -7,7 +7,12 @@ pub use rightkit_agent_tools_fs::edited_format::*;
 
 /// Check the Rust files among `files`; others are left out. Runs rustfmt in the workspace's sandbox.
 pub async fn check_edited_format(workspace_root: &Path, files: &[EditedFile]) -> FormatReport {
-    check_edited_format_with(&crate::shell::NativeCommandSandboxAdapter, workspace_root, files).await
+    check_edited_format_with(
+        &crate::shell::NativeCommandSandboxAdapter,
+        workspace_root,
+        files,
+    )
+    .await
 }
 
 #[cfg(test)]

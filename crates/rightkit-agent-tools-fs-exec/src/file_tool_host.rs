@@ -9,6 +9,7 @@ pub(crate) const FILE_TOOL_HOST: FileToolHost = FileToolHost {
     output_alias: crate::shell::shell_output_alias,
     #[cfg(feature = "host")]
     recovery_unavailable: |path, session_id| {
-        crate::shell::shell_output_recovery_unavailable(path, session_id).map(|reason| reason.label())
+        crate::shell::shell_output_recovery_unavailable(path, session_id)
+            .map(|reason| reason.label())
     },
 };

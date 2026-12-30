@@ -20,6 +20,6 @@ pub mod write_file;
 pub use host::FileToolHost;
 
 pub(crate) use rightkit_agent_tool_spi::{
-    context, durable_write, effect_receipt_store, file_service, harness_options, lsp_notify, observed_version,
-    output_compaction, path_access, test_change_flag, tool_options, tool_trait,
+    context, durable_write, effect_receipt_store, file_service, harness_options, lsp_notify,
+    observed_version, output_compaction, path_access, test_change_flag, tool_options, tool_trait,
 };

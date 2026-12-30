@@ -164,7 +164,9 @@ fn omission_note(
             } else {
                 "full output"
             };
-            if !view.only_progress && !std::env::var("CODERIGHT_SHELL_OUTPUT_HINT").is_ok_and(|v| v.trim() == "stored") {
+            if !view.only_progress
+                && !std::env::var("CODERIGHT_SHELL_OUTPUT_HINT").is_ok_and(|v| v.trim() == "stored")
+            {
                 return format!("{gap}[{counted}: the output was {captured} bytes, more than is shown at once. Do not page through the rest. Run a narrower command so the answer fits: name the path, grep for what you need, print a line range with sed -n, or use a summary flag (--stat, -q, --name-only). The {copy} is stored at {SHELL_OUTPUT_DIR}/{name} if one range of it is needed.]\n");
             }
             format!("{gap}[{counted}; {copy} (stored) at {SHELL_OUTPUT_DIR}/{name}]\n")

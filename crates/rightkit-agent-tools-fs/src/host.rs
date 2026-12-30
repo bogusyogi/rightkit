@@ -35,3 +35,49 @@ impl FileToolHost {
         recovery_unavailable: |_, _| None,
     };
 }
+
+/// Declares the unit struct `$name`: the `read_file` tool with `$host` as its
+/// [`FileToolHost`]. Every `Tool` method `HostedReadFileTool` overrides is forwarded.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! read_file_tool {
+    ($name:ident, $host:expr) => {
+        pub struct $name;
+
+        impl $name {
+            fn hosted() -> &'static $crate::read_file::HostedReadFileTool {
+                static HOSTED: $crate::read_file::HostedReadFileTool =
+                    $crate::read_file::HostedReadFileTool::with_host($host);
+                &HOSTED
+            }
+        }
+
+        #[::async_trait::async_trait]
+        impl ::rightkit_agent_tool_spi::tool_trait::Tool for $name {
+            fn name(&self) -> &str {
+                ::rightkit_agent_tool_spi::tool_trait::Tool::name(Self::hosted())
+            }
+
+            fn is_read_only(&self) -> bool {
+                ::rightkit_agent_tool_spi::tool_trait::Tool::is_read_only(Self::hosted())
+            }
+
+            fn description(&self) -> &str {
+                ::rightkit_agent_tool_spi::tool_trait::Tool::description(Self::hosted())
+            }
+
+            fn input_schema(&self) -> ::serde_json::Value {
+                ::rightkit_agent_tool_spi::tool_trait::Tool::input_schema(Self::hosted())
+            }
+
+            async fn execute(
+                &self,
+                args: ::serde_json::Value,
+                ctx: &::rightkit_agent_tool_spi::context::ToolContext,
+            ) -> ::rightkit_agent_tool_spi::tool_trait::ToolResult {
+                ::rightkit_agent_tool_spi::tool_trait::Tool::execute(Self::hosted(), args, ctx)
+                    .await
+            }
+        }
+    };
+}

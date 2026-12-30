@@ -1,20 +1,20 @@
 use super::*;
 
-pub struct ReadFileTool {
+/// `read_file` with the value of its [`FileToolHost`](crate::FileToolHost). The tool a host registers is
+/// `ReadFileTool`, which [`read_file_tool!`](crate::read_file_tool) declares.
+#[doc(hidden)]
+pub struct HostedReadFileTool {
     host: crate::FileToolHost,
 }
 
-impl ReadFileTool {
-    #[doc(hidden)]
+impl HostedReadFileTool {
     pub const fn with_host(host: crate::FileToolHost) -> Self {
         Self { host }
     }
 }
 
-/// The value the tests of this crate use; the execution crate exports the real one.
 #[cfg(test)]
-#[allow(non_upper_case_globals)]
-pub(crate) const ReadFileTool: ReadFileTool = ReadFileTool::with_host(crate::FileToolHost::TEST);
+crate::read_file_tool!(ReadFileTool, crate::FileToolHost::TEST);
 
 const PLAIN_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Use offset/limit to page through large files (default cap: 2000 lines). The path must resolve inside the workspace root.";
 const PLAIN_WINDOWS_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Each call returns at most 2000 lines or 128 KB; page a larger file with offset/limit, continuing from the offset the result names, or pass allow_large=true for up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. The path must resolve inside the workspace root.";
@@ -106,7 +106,7 @@ pub fn read_bounded_bytes(path: &Path, max_bytes: usize, kind: &str) -> Result<V
 }
 
 #[async_trait::async_trait]
-impl Tool for ReadFileTool {
+impl Tool for HostedReadFileTool {
     fn name(&self) -> &str {
         "read_file"
     }
@@ -197,8 +197,7 @@ impl Tool for ReadFileTool {
         // calling session's own copies qualify.
         // `shell-output/<name>.txt`: the short name a shortened command output gives its copy.
         #[cfg(feature = "host")]
-        let alias =
-            (self.host.output_alias)(path_str, &ctx.workspace_root, &ctx.session_id);
+        let alias = (self.host.output_alias)(path_str, &ctx.workspace_root, &ctx.session_id);
         #[cfg(not(feature = "host"))]
         let alias: Option<std::path::PathBuf> = None;
         let recovery_candidate = alias
@@ -206,13 +205,9 @@ impl Tool for ReadFileTool {
             .unwrap_or_else(|| std::path::Path::new(path_str));
         // Shell (and its recovery copies) exists only in host builds, not iOS.
         #[cfg(feature = "host")]
-        if let Some(reason) =
-            (self.host.recovery_unavailable)(recovery_candidate, &ctx.session_id)
+        if let Some(reason) = (self.host.recovery_unavailable)(recovery_candidate, &ctx.session_id)
         {
-            return ToolResult::error(format!(
-                "[shell output recovery unavailable: {}]",
-                reason
-            ));
+            return ToolResult::error(format!("[shell output recovery unavailable: {}]", reason));
         }
         let is_recovery = recovery_candidate.is_absolute()
             && crate::output_compaction::is_shell_output_recovery_path(
@@ -260,14 +255,13 @@ impl Tool for ReadFileTool {
         // PDF/notebook/office readers run in a worker process. Without one,
         // fall through to the plain text read below.
         #[cfg(feature = "host")]
-        if let Some(result) =
-            crate::rich_parser_worker::read_rich_file_with(
-                (self.host.launch_adapter)(),
-                &path,
-                &args,
-                &ctx.workspace_root,
-            )
-            .await
+        if let Some(result) = crate::rich_parser_worker::read_rich_file_with(
+            (self.host.launch_adapter)(),
+            &path,
+            &args,
+            &ctx.workspace_root,
+        )
+        .await
         {
             return result;
         }
