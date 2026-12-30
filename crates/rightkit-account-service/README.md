@@ -15,8 +15,13 @@ All are `POST` with a JSON body. Shop sign-in is below. Errors are `{"error":{"c
 | `/session/app` | the cookie, and `{redirect_uri, code_challenge, state}` from the address of the page an app opened | `{return_to}`: where to send the browser. Only after the person pressed a button that names the app: anybody can make a link to that page. A redirect that is not the app's own is refused |
 | `/login/app` | `{code, code_verifier, redirect_uri}` | as `/login/email`. The code works once, for a minute, for the app that began |
 | `/login/again` | `{level1_session}` | as `/login/email`, without a new session. Another access ticket while the session is current; it is neither spent nor renewed, and the ticket ends with it |
-| `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
-| `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?}` |
+| `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url, cloudflare_account_name?}` |
+| `/cf/cleanup` | `{level1_session}` or `{cleanup_token}` | `{removed}`. Tries again to revoke a permission that was not; see below |
+| `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?, email_masked?}` |
+
+A `502 revoke_failed` that carries `cleanup_expires_at` (unix seconds) means the service still holds the permission and `/cf/cleanup` can try again until then. Without it, the person removes the permission in the Cloudflare dashboard. After `/cf/provision` the answer also has `sync_worker_url` and `cloudflare_account_name?` when the vault was set up, or `setup_error` (a code) when it was not. There `/cf/cleanup` takes any current `level1_session` of the same account, spent or not. After `/recover/cf-prove`, where nobody is signed in, the answer has a `cleanup_token` to send instead. `removed: false` means only that nothing is held now: it is also the answer after the time has passed or the service was restarted, and the permission may still be there. Only the native server holds permissions.
+
+`409 choose_account` carries `vaults: [{id, created_at?, email_masked?}]`; send one `id` as `account_id` with a new Cloudflare code. `created_at` (unix seconds) is kept for vaults set up from 0.9.0 on; `email_masked` only for an email sign-in.
 
 `/login/bind` **replaces** the account's login and authenticator; the old ones stop working, and every `level1_session` issued before the change is refused. It is also how a forgotten account password is reset.
 
@@ -42,7 +47,7 @@ A network is an IPv4 address or an IPv6 /64. A successful request counts like an
 | Counted | Allowed a minute | Block |
 |---|---|---|
 | one network and one address, on `/login/email` and on `/login/bind` with an email | 5 | 60 s, doubling to an hour |
-| one network, all sign-in routes together (`/login/*`, `/session`, `/cf/provision`, `/recover/cf-prove`) | 60 | 60 s |
+| one network, all sign-in routes together (`/login/*`, `/session`, `/cf/provision`, `/cf/cleanup`, `/recover/cf-prove`) | 60 | 60 s |
 | one network, `/signup/email` | 20 | 60 s |
 | one IPv6 /48, sign-in routes and sign-up counted apart | 300 | 60 s |
 
@@ -71,7 +76,7 @@ Error codes a client acts on: `account_exists`, `login_refused`, `totp_required`
 
 ## What is stored
 
-`{account_id, login_identity, sync_worker_url}` per person, plus for the email route a salted HMAC of the verifier and the authenticator seed. Besides that, only expiring rows: used ticket ids, used codes and attempt counters (keys are digests).
+`{account_id, login_identity, sync_worker_url}` per person, plus for the email route a salted HMAC of the verifier and the authenticator seed, and when a vault was set up. A permission awaiting `/cf/cleanup` is in memory only. Besides that, only expiring rows: used ticket ids, used codes and attempt counters (keys are digests).
 
 ## Hosts
 

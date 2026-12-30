@@ -72,6 +72,11 @@ struct Blocked {
     blocked_until: f64,
 }
 
+#[derive(Deserialize)]
+struct Created {
+    created_at: f64,
+}
+
 struct D1AccountStore(D1Database);
 
 impl D1AccountStore {
@@ -190,6 +195,18 @@ impl AccountStore for D1AccountStore {
             )
             .await?;
         Ok(written.is_some())
+    }
+
+    async fn record_vault_created(&self, account_id: &str, at_s: i64) -> Result<()> {
+        self.run(sql::INSERT_VAULT_CREATED, &[text(account_id), number(at_s)])
+            .await
+    }
+
+    async fn vault_created(&self, account_id: &str) -> Result<Option<i64>> {
+        let row: Option<Created> = self
+            .first(sql::SELECT_VAULT_CREATED, &[text(account_id)])
+            .await?;
+        Ok(row.map(|r| r.created_at as i64))
     }
 
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
