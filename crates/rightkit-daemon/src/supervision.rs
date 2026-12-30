@@ -313,7 +313,7 @@ impl Latch {
         let spec = self.spec;
         let exhaustion = self.inner.record_exhaustion(now_ms());
         self.write(exhaustion.until_ms);
-        if let Some(cooldown) = exhaustion.cooldown() {
+        if let Some(cooldown) = exhaustion.until_ms.map(|_| self.inner.cooldown()) {
             spec.log.error(
                 "supervisor.latched",
                 json!({
@@ -692,7 +692,7 @@ pub fn run(spec: &'static SupervisionSpec, parent_stdin: bool) -> i32 {
         if let Some(finished) = session.take() {
             finished.handle.stop();
         }
-        if exhaustion.give_up {
+        if latch.inner.gave_up() {
             eprintln!(
                 "{}: gave up: the engine kept failing through every pause",
                 spec.program
@@ -703,7 +703,7 @@ pub fn run(spec: &'static SupervisionSpec, parent_stdin: bool) -> i32 {
             );
             break (crash_latch::EXIT_GAVE_UP, "gave up");
         }
-        let cooldown = exhaustion.cooldown();
+        let cooldown = exhaustion.until_ms.map(|_| latch.inner.cooldown());
         let pause = cooldown.unwrap_or(EXHAUST_PAUSE);
         let latched = cooldown.is_some();
         spec.log.warn(

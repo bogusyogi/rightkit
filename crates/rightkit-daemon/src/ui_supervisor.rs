@@ -760,6 +760,17 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         self.announce();
     }
 
+    /// A process that stayed up for `exit_window` starts the count of latches again.
+    fn settle(&self, state: &mut Supervision, now: Instant) {
+        if state
+            .launched
+            .is_some_and(|at| now.saturating_duration_since(at) >= self.config.exit_window)
+        {
+            state.releases = 0;
+            state.probing = false;
+        }
+    }
+
     fn start_if_gone(&self, reason: &str) {
         let mut child = lock(&self.child);
         if self.quitting.load(Ordering::Relaxed) || self.stopping.load(Ordering::SeqCst) {
@@ -769,7 +780,10 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         let mut state = self.supervision();
         if let Some(running) = child.as_mut() {
             let code = match self.look(running) {
-                Look::Running => return,
+                Look::Running => {
+                    self.settle(&mut state, now);
+                    return;
+                }
                 Look::Exited(code) => code,
                 Look::Unknown(_) => return,
             };
@@ -842,13 +856,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
                 .record("hub.latch_released", &[("cooldown_s", cooldown as i64)]);
         }
         if self.listening() {
-            let stayed_up = state
-                .launched
-                .is_some_and(|at| now.saturating_duration_since(at) >= self.config.exit_window);
-            if stayed_up {
-                state.releases = 0;
-                state.probing = false;
-            }
+            self.settle(&mut state, now);
             return;
         }
         if state.next_start.is_some_and(|at| now < at)
@@ -1076,6 +1084,8 @@ mod gives_up_tests {
     struct Dying {
         program: PathBuf,
         spawns: AtomicUsize,
+        /// The next start stays up for about five seconds before it leaves with exit code 1.
+        lives: AtomicBool,
     }
 
     impl UiHost for &'static Dying {
@@ -1087,7 +1097,11 @@ mod gives_up_tests {
         }
         fn command(&self, path: &Path, _: Option<&str>, _: bool) -> Command {
             let mut command = rightkit_child_process::command_std(path);
-            command.args(["/c", "exit", "1"]);
+            if self.lives.swap(false, Ordering::SeqCst) {
+                command.args(["/c", "ping -n 6 127.0.0.1 >nul & exit 1"]);
+            } else {
+                command.args(["/c", "exit", "1"]);
+            }
             command
         }
         fn spawned(&self, _: u32) {
@@ -1121,8 +1135,14 @@ mod gives_up_tests {
         assert_eq!(host.spawns.load(Ordering::SeqCst), spawns);
     }
 
-    #[test]
-    fn a_window_that_keeps_dying_is_given_up_then_gets_one_start_per_period_and_per_update() {
+    type Ui = &'static UiSupervisor<&'static Dying>;
+
+    fn dying(
+        show_event: &'static str,
+        quit_event: &'static str,
+        exit_window: Duration,
+        revive: Duration,
+    ) -> (tempfile::TempDir, PathBuf, &'static Dying, Ui) {
         let temp = tempfile::tempdir().unwrap();
         // A real program under its own name that leaves with exit code 1 at once.
         let program = temp
@@ -1133,14 +1153,15 @@ mod gives_up_tests {
         let host: &'static Dying = Box::leak(Box::new(Dying {
             program: program.clone(),
             spawns: AtomicUsize::new(0),
+            lives: AtomicBool::new(false),
         }));
         let ui: &'static UiSupervisor<&'static Dying> = Box::leak(Box::new(
             UiSupervisor::new(
                 host,
                 UiConfig {
                     exe_name: "dying.exe",
-                    show_event: "Local\\rightkit.test.gives_up.show.",
-                    quit_event: "Local\\rightkit.test.gives_up.quit.",
+                    show_event,
+                    quit_event,
                     ready_section: "overview",
                     window_class: "none",
                     window_titles: &[],
@@ -1151,7 +1172,7 @@ mod gives_up_tests {
                     tick: Duration::from_millis(20),
                     restart_spacing: Duration::from_millis(20),
                     latch_exits: 2,
-                    exit_window: Duration::from_secs(60),
+                    exit_window,
                     latch_cooldown: Duration::from_millis(100),
                     forwarded_within: Duration::ZERO,
                     heartbeat_stale: Duration::from_secs(90),
@@ -1161,8 +1182,28 @@ mod gives_up_tests {
                 },
                 "rightkit.test.command.v1",
             )
-            .revive_every(Duration::from_secs(3)),
+            .revive_every(revive),
         ));
+        (temp, program, host, ui)
+    }
+
+    fn touch(program: &Path) {
+        std::fs::File::options()
+            .append(true)
+            .open(program)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_window_that_keeps_dying_is_given_up_then_gets_one_start_per_period_and_per_update() {
+        let (_temp, program, host, ui) = dying(
+            "Local\\rightkit.test.gives_up.show.",
+            "Local\\rightkit.test.gives_up.quit.",
+            Duration::from_secs(60),
+            Duration::from_secs(3),
+        );
         ui.supervise();
         // Three rounds of two starts, then nothing until the period.
         wait_for(host, 6, Duration::from_secs(15));
@@ -1174,13 +1215,27 @@ mod gives_up_tests {
         std::thread::sleep(Duration::from_millis(1500));
         wait_for(host, 7, Duration::ZERO);
         // The program file changes: one start at once.
-        std::fs::File::options()
-            .append(true)
-            .open(&program)
-            .unwrap()
-            .set_modified(SystemTime::now() + Duration::from_secs(5))
-            .unwrap();
+        touch(&program);
         wait_for(host, 8, Duration::from_secs(1));
+        ui.terminate();
+    }
+
+    #[test]
+    fn a_window_that_stays_up_starts_the_count_again() {
+        let (_temp, program, host, ui) = dying(
+            "Local\\rightkit.test.stays_up.show.",
+            "Local\\rightkit.test.stays_up.quit.",
+            Duration::from_secs(3),
+            Duration::from_secs(3600),
+        );
+        ui.supervise();
+        wait_for(host, 6, Duration::from_secs(15));
+        // Given up. An update starts it once, and this time it stays up past the window.
+        host.lives.store(true, Ordering::SeqCst);
+        touch(&program);
+        wait_for(host, 7, Duration::from_secs(5));
+        // Its later exit is a first one: it is started again, not held for the period.
+        wait_for(host, 8, Duration::from_secs(15));
         ui.terminate();
     }
 }

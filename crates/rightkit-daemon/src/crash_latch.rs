@@ -42,21 +42,17 @@ pub const FILE_VERSION: u64 = 2;
 /// What one exhausted budget did to the latch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Exhaustion {
-    /// When it happened (Unix ms).
-    pub at_ms: u64,
     /// Exhaustions inside the window, this one included.
     pub count: usize,
     /// When the latch lets go (Unix ms), `None` when this one did not latch.
     pub until_ms: Option<u64>,
-    /// The latches are used up: stop for good.
-    pub give_up: bool,
 }
 
 impl Exhaustion {
-    /// How long to stay idle when this one latched.
+    /// How long the first latch stays idle, when this one latched. Later latches are longer:
+    /// [`CrashLatch::cooldown`] knows this one's length.
     pub fn cooldown(&self) -> Option<Duration> {
-        self.until_ms
-            .map(|until| Duration::from_millis(until.saturating_sub(self.at_ms)))
+        self.until_ms.map(|_| Duration::from_millis(COOLDOWN_MS))
     }
 }
 
@@ -102,6 +98,7 @@ pub struct CrashLatch {
     exhaustions: Vec<u64>,
     /// Latches since a child last stayed ready.
     latches: u32,
+    gave_up: bool,
 }
 
 impl CrashLatch {
@@ -121,18 +118,26 @@ impl CrashLatch {
             .retain(|at| now_ms.saturating_sub(*at) <= WINDOW_MS);
         self.exhaustions.push(now_ms);
         let full = self.exhaustions.len() >= AFTER;
-        let give_up = full && self.latches >= LATCHES_BEFORE_GIVING_UP;
-        let until_ms = (full && !give_up)
+        self.gave_up = full && self.latches >= LATCHES_BEFORE_GIVING_UP;
+        let until_ms = (full && !self.gave_up)
             .then(|| now_ms.saturating_add(COOLDOWN_MS * u64::from(2u32.pow(self.latches))));
         if until_ms.is_some() {
             self.latches += 1;
         }
         Exhaustion {
-            at_ms: now_ms,
             count: self.exhaustions.len(),
             until_ms,
-            give_up,
         }
+    }
+
+    /// How long the last latch stays idle: each is twice as long as the one before.
+    pub fn cooldown(&self) -> Duration {
+        Duration::from_millis(COOLDOWN_MS * u64::from(2u32.pow(self.latches.saturating_sub(1))))
+    }
+
+    /// The latches are used up: stop for good.
+    pub fn gave_up(&self) -> bool {
+        self.gave_up
     }
 
     /// A child stayed ready long enough: the streak is over. Returns whether there was one.
@@ -140,6 +145,7 @@ impl CrashLatch {
         let had = !self.exhaustions.is_empty() || self.latches > 0;
         self.exhaustions.clear();
         self.latches = 0;
+        self.gave_up = false;
         had
     }
 
@@ -189,12 +195,13 @@ mod tests {
         loop {
             now += 1_000;
             let exhaustion = latch.record_exhaustion(now);
-            if exhaustion.give_up {
+            if latch.gave_up() {
                 break;
             }
-            if let Some(cooldown) = exhaustion.cooldown() {
-                pauses.push(cooldown);
-                now = exhaustion.until_ms.unwrap();
+            if let Some(until) = exhaustion.until_ms {
+                assert_eq!(until - now, latch.cooldown().as_millis() as u64);
+                pauses.push(latch.cooldown());
+                now = until;
             }
             assert!(pauses.len() <= 2, "it never stopped: {pauses:?}");
         }
@@ -207,7 +214,8 @@ mod tests {
         );
         // A healthy child starts the count again.
         latch.clear();
-        assert!(!latch.record_exhaustion(now).give_up);
+        latch.record_exhaustion(now);
+        assert!(!latch.gave_up());
     }
 
     #[test]
