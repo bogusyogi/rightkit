@@ -149,12 +149,14 @@ public struct VaultImportPreview: Decodable, Sendable, Equatable {
         public let count: Int
     }
     public let counts: [Count]
+    /// What the export holds that was left out. No secret values.
+    public let notes: [String]?
     public let alreadyPresent: Int
     public let otherContent: Int
     public let unreadable: Int
     public let failed: Int
     enum CodingKeys: String, CodingKey {
-        case counts, unreadable, failed
+        case counts, notes, unreadable, failed
         case alreadyPresent = "already_present"
         case otherContent = "other_content"
     }
@@ -169,6 +171,8 @@ public struct VaultImportResult: Decodable, Sendable, Equatable {
     public let skipped: Int
     public let failed: [Failed]
     public let rejected: Int
+    /// What the export holds that was left out. No secret values.
+    public let notes: [String]?
 }
 
 public struct VaultPasswordStrength: Decodable, Sendable, Equatable {
@@ -198,6 +202,7 @@ public struct VaultCheckUp: Decodable, Sendable, Equatable {
 }
 
 /// Every item of the unlocked vault for the host app's screens. Revealed values and what was listed are dropped on lock.
+/// The vault is read and written off the main actor, one request at a time, in the order asked.
 @available(iOS 17.0, macOS 14.0, *)
 @MainActor
 @Observable
@@ -211,6 +216,9 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
     @ObservationIgnored private let vaultURL: URL?
     @ObservationIgnored private let session: VaultSessionLockController
     @ObservationIgnored private var locks = 0
+    @ObservationIgnored private var hides = 0
+    @ObservationIgnored private var busy = false
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
 
     public init(library: Library, vaultURL: URL?, session: VaultSessionLockController) {
         self.library = library
@@ -238,12 +246,14 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
 
     public func reveal(_ field: String) async throws {
         guard let id = detail?.id else { return }
+        let before = hides
         let answer: Revealed = try await ask("reveal", RevealBody(id: id, field: field))
-        // Another item may have been opened while this one was read.
-        if detail?.id == id { revealed[field] = answer.value }
+        // Another item may have been opened, or the secrets hidden, while this one was read.
+        if detail?.id == id, hides == before { revealed[field] = answer.value }
     }
 
     public func hideSecrets() {
+        hides += 1
         revealed = [:]
     }
 
@@ -305,7 +315,7 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
         try await ask("check_up", NoBody())
     }
 
-    private func write<Body: Encodable, Answer: Decodable>(_ op: String, _ body: Body) async throws -> Answer {
+    private func write<Body: Encodable, Answer: Decodable & Sendable>(_ op: String, _ body: Body) async throws -> Answer {
         // Written is written: a lock that came in between does not make it a failure, or it would be saved twice.
         let answer: Answer = try await run(op, body)
         // The open item may no longer be what is stored.
@@ -315,7 +325,7 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
         return answer
     }
 
-    private func ask<Body: Encodable, Answer: Decodable>(_ op: String, _ body: Body) async throws -> Answer {
+    private func ask<Body: Encodable, Answer: Decodable & Sendable>(_ op: String, _ body: Body) async throws -> Answer {
         let before = locks
         let answer: Answer = try await run(op, body)
         // A lock that came in between has cleared everything; nothing is put back.
@@ -323,18 +333,42 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
         return answer
     }
 
-    private func run<Body: Encodable, Answer: Decodable>(_ op: String, _ body: Body) async throws -> Answer {
+    private func run<Body: Encodable, Answer: Decodable & Sendable>(_ op: String, _ body: Body) async throws -> Answer {
         guard let vaultURL else { throw ProviderError.failed("Vault container is unavailable.") }
         try library.checkABI()
+        let before = locks
+        await takeTurn()
+        defer { endTurn() }
+        // What was asked for before a lock does not run after it, even if the vault was unlocked again.
+        guard locks == before else { throw ProviderError.needsApp(.notEnrolled) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         var request = try encoder.encode(ItemsRequest(op: op, body: body))
         defer { request.resetBytes(in: 0..<request.count) }
+        // The key is taken only once it is this request's turn, and its copy is zeroed when the call is back.
         return try await session.withActiveRootKey { key in
-            try VaultCopyAnswer.decode(Answer.self) {
-                try self.library.vaultItems(path: vaultURL.path, key: key, requestJSON: request)
-            }
+            try await vaultItemsOffMain(library, path: vaultURL.path, key: key, request: request)
         }
+    }
+
+    private func takeTurn() async {
+        guard busy else {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func endTurn() {
+        if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
+    }
+}
+
+/// Not isolated to any actor, so the blocking call does not hold the screen. It keeps neither the key nor the request.
+private func vaultItemsOffMain<Library: VaultCopyItemLibrary, Answer: Decodable & Sendable>(
+    _ library: Library, path: String, key: Data, request: Data) async throws -> Answer {
+    try VaultCopyAnswer.decode(Answer.self) {
+        try library.vaultItems(path: path, key: key, requestJSON: request)
     }
 }
 

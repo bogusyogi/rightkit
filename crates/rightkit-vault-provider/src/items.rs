@@ -931,6 +931,8 @@ struct Preview {
     unreadable: usize,
     /// Rows read that the vault would refuse.
     failed: usize,
+    /// What the file holds that was left out. No secret values.
+    notes: Vec<String>,
 }
 
 fn import_preview(vault: &Vault, asked: &PreviewArgs) -> Answer {
@@ -950,6 +952,7 @@ fn import_preview(vault: &Vault, asked: &PreviewArgs) -> Answer {
         other_content: planned.plan.other_password,
         unreadable: batch.report.rejected.len(),
         failed: planned.failed.len(),
+        notes: batch.report.notes.clone(),
     })
 }
 
@@ -965,6 +968,7 @@ struct Imported {
     skipped: usize,
     failed: Vec<FailedRow>,
     rejected: usize,
+    notes: Vec<String>,
 }
 
 fn import_file(vault: &mut Vault, asked: ImportArgs, now: u64) -> Answer {
@@ -992,6 +996,7 @@ fn import_file(vault: &mut Vault, asked: ImportArgs, now: u64) -> Answer {
             })
             .collect(),
         rejected,
+        notes: outcome.report.notes,
     })
 }
 
@@ -1344,6 +1349,24 @@ mod tests {
         let done = f.text(&request("import"))?;
         assert!(done.contains("\"saved\":1") && !done.contains(&made_up("csv")));
         assert_eq!(*at(&f.ask(request("import"))?, "/skipped"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn both_import_answers_tell_what_was_left_out() -> TestResult {
+        let f = Fixture::new()?;
+        let csv = format!(
+            "name,url,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state\nAcme,https://acme.example.com,pat@example.com,{},,,,,,,{},,,,,,,,\nBeta,https://beta.example.com,pat@example.com,{},,,,,,,,,,,,,,,\n",
+            made_up("reserved"),
+            AGENT_COLLECTION,
+            made_up("kept")
+        );
+        let content = Base64::encode_string(csv.as_bytes());
+        for op in ["import_preview", "import"] {
+            let answer = f.ask(json!({"op": op, "source": "nordpass", "content_b64": content}))?;
+            let notes = at(&answer, "/notes").to_string();
+            assert!(notes.contains("agent records") && !notes.contains(&made_up("reserved")));
+        }
         Ok(())
     }
 
