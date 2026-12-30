@@ -944,7 +944,7 @@ mod gives_up_tests {
 
     #[test]
     fn a_child_that_keeps_dying_is_given_up_with_growing_pauses_until_retried() {
-        let (_temp, host, supervisor) = supervisor("/bin/false", &[], REVIVE_EVERY);
+        let (_temp, host, supervisor) = supervisor("/bin/sh", &["-c", "exit 1"], REVIVE_EVERY);
         run_for(supervisor, Duration::from_secs(3));
         assert_eq!(
             host.spawns.load(Ordering::SeqCst),
