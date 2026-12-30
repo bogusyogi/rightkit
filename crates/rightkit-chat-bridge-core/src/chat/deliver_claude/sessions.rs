@@ -397,7 +397,30 @@ pub fn start_check(
             });
         }
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        // Claude writes `procStart` on Linux as the start in clock ticks after boot (field 22 of
+        // `/proc/<pid>/stat`), and `pidDomain` as `linux:<id>:pid:[<namespace>]`. A pid of another
+        // namespace names another process here, so it is not compared; nor is a start of another
+        // shape.
+        let ours = domain.is_none_or(|d| {
+            d.starts_with("linux")
+                && d.find("pid:[").is_none_or(|at| {
+                    std::fs::read_link("/proc/self/ns/pid")
+                        .is_ok_and(|own| own.to_str() == Some(&d[at..]))
+                })
+        });
+        if ours && let Some(want) = recorded_start.and_then(|r| r.parse::<u64>().ok()) {
+            // SAFETY: sysconf has no preconditions.
+            let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+            let hz = u32::try_from(hz).ok().filter(|hz| *hz > 0)?;
+            return Some(match super::super::roster::process_start_ticks(pid) {
+                Some(have) => Ok(want.abs_diff(have) as f64 / f64::from(hz)),
+                None => Err("the live process's start time could not be read"),
+            });
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = (pid, recorded_start, domain);
     }

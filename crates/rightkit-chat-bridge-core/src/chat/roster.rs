@@ -435,15 +435,21 @@ pub fn pid_reused(value: &Value) -> bool {
         .is_some_and(|actual| actual > started_ms.saturating_add(PID_REUSE_TOLERANCE_MS))
 }
 
-/// When process `pid` started, in milliseconds since the epoch, from `/proc/<pid>/stat` (field 22,
-/// clock ticks after boot) and the boot time in `/proc/stat`. None when either cannot be read.
+/// When process `pid` started, in clock ticks after boot: field 22 of `/proc/<pid>/stat`.
 #[cfg(target_os = "linux")]
-pub fn process_started_ms(pid: u32) -> Option<u64> {
+pub fn process_start_ticks(pid: u32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The command name (field 2) may hold spaces and parentheses: fields resume after the last
     // `)`, field 3 first, so field 22 is the 20th after it.
     let after = &stat[stat.rfind(')')? + 1..];
-    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    after.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// When process `pid` started, in milliseconds since the epoch, from `process_start_ticks` and the
+/// boot time in `/proc/stat`. None when either cannot be read.
+#[cfg(target_os = "linux")]
+pub fn process_started_ms(pid: u32) -> Option<u64> {
+    let ticks = process_start_ticks(pid)?;
     // SAFETY: sysconf has no preconditions.
     let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
         .ok()
@@ -1558,10 +1564,14 @@ pub fn age_words(updated_ms: Option<u64>, now_ms: u64) -> String {
     }
 }
 
-/// A recently active idle Codex, Antigravity or hook-harness (Muse) chat can receive queued
-/// messages. Their roster uses "stale" for a finished turn too. Keep refusing old chats and those
-/// without a believable timestamp.
+/// A chat listed "live" (its process and start time verified) is never stale, however long it has
+/// been idle. A recently active idle Codex, Antigravity or hook-harness (Muse) chat can receive
+/// queued messages. Their roster uses "stale" for a finished turn too. Otherwise keep refusing old
+/// chats and those without a believable timestamp.
 pub fn is_stale_recipient(peer: &Peer, now_ms: u64) -> bool {
+    if peer.liveness == "live" {
+        return false;
+    }
     let window = u64::try_from(TERMINAL_CHAT_WINDOW.as_millis()).unwrap_or(u64::MAX);
     let idle_kind = peer.kind == "codex"
         || peer.kind == super::antigravity::KIND

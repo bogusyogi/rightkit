@@ -4,6 +4,8 @@
 - Fixed (bogusyogi/prana#793, #2469): on Linux, `chat reply` to a Claude chat that had exited was refused with `no chat matches`, because the sender's process start was never compared and so never recorded.
 - Fixed: a message held for a stopped chat was lost when the resumed chat could not be pushed to: it was reported `held` and written to no inbox.
 - Changed: while a hub runs, a reply to an exited chat is held and handed over once when the chat with that session id is resumed, like a post for a stopped chat (dropped after 24 hours with an `expired` receipt). With no hub it is kept in that chat's inbox, as before.
+- Fixed: a chat listed `live` was refused as `stale_recipient` once it had been idle 6 hours. A live chat is now never stale. On Linux a Claude chat whose process has the recorded start is now listed `live` (it was always `unknown`), and one whose pid belongs to another process is no longer listed (bogusyogi/prana#905).
+
 ## 0.3.12
 
 - Split the crate in three: `rightkit-chat-bridge-core`, `rightkit-chat-bridge-adapters` and this one, which re-exports both. Existing paths are unchanged. Items that were private to the lower two are now public.
