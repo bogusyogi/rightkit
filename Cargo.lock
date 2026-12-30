@@ -15068,7 +15068,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -16529,7 +16529,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -16727,7 +16727,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",

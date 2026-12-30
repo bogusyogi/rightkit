@@ -13,7 +13,7 @@
 //! | `vault.unlock_device` | | status (prompts Touch ID / Windows Hello; no password) |
 //! | `vault.enroll_device` | | status (vault must be unlocked; prompts) |
 //! | `vault.unenroll_device` | | status |
-//! | `vault.lock` | | status (the asking surface only; the command line locks every surface) |
+//! | `vault.lock` | `{all?}` | status (the asking surface only; the command line, and the window with `all`, lock every surface) |
 //! | `vault.extension.unlock` | `{request, password}` (window only, open or locked; requests are `extension_requests` in the window's `vault.status`) | `{}` |
 //! | `vault.extension.refuse` | `{request}` | `{}` |
 //! | `vault.extension.decide` | `{request, approve}` (window only; requests are `extension_approvals` in the status of a locked window) | `{approved}` |
@@ -568,6 +568,38 @@ impl VaultHandle {
         surfaces::disown(f)
     }
 
+    /// Whether this thread is serving the extension's pop-up, not the window.
+    pub fn asked_by_extension(&self) -> bool {
+        surfaces::serving_now().is_some()
+    }
+
+    /// For moving the vault file away. Under the vault lock, which is held throughout so nothing opens or writes the
+    /// file: closes every surface and locks the vault, lets `read` see it, then drops it from the engine and runs
+    /// `take`. When `read` refuses, the vault stays. The host's lock hooks are not run here: lock every surface first.
+    pub fn retire<T, R>(
+        &self,
+        read: impl FnOnce(&Vault) -> JobResult<T>,
+        take: impl FnOnce(T) -> JobResult<R>,
+    ) -> JobResult<R> {
+        let mut slot = self
+            .vault
+            .lock()
+            .map_err(|_| refuse("engine", "vault state is poisoned"))?;
+        if slot.as_ref().is_some_and(Vault::is_invalidated) {
+            *slot = None;
+        }
+        if slot.is_none() && self.path.exists() {
+            *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
+        }
+        self.lock_epoch.fetch_add(1, Ordering::SeqCst);
+        surfaces::state(&self.surfaces).close_all_surfaces();
+        let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
+        vault.lock();
+        let seen = read(vault)?;
+        *slot = None;
+        take(seen)
+    }
+
     pub fn access(&self) -> VaultAccess<'_> {
         VaultAccess {
             path: &self.path,
@@ -736,6 +768,25 @@ impl VaultCommands {
             requests.connection_closed(conn);
         }
     }
+}
+
+/// Removes the OS key that opens the vault of `account` at `vault` without its password, and its record beside the
+/// file. Nothing to do for a host that keeps no such key.
+pub fn forget_device_unlock(
+    keys: &dyn DeviceKeyStore,
+    vault: &std::path::Path,
+    account: &str,
+) -> Result<(), String> {
+    #[cfg(feature = "protected-unlock")]
+    if let Some(namespace) = keys.device_namespace() {
+        use crate::device::{DeviceError, DeviceUnlock};
+        return match DeviceUnlock::new(&namespace, vault, account).and_then(|d| d.unenroll()) {
+            Ok(()) | Err(DeviceError::Unsupported) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        };
+    }
+    let _none_kept = (keys, vault, account);
+    Ok(())
 }
 
 fn refuse(code: &str, message: impl Into<String>) -> JobError {
@@ -1380,7 +1431,12 @@ impl VaultCommands {
                 // Under the vault lock, so a device unlock that finishes later sees that a lock happened.
                 match surfaces::serving_now() {
                     Some(who) => self.lock_session_in(slot, &who),
-                    None if caller.channel == Channel::Window => self.lock_window_in(slot),
+                    // The window may ask for every surface, as before the vault file is moved away.
+                    None if caller.channel == Channel::Window
+                        && params.get("all").and_then(Value::as_bool) != Some(true) =>
+                    {
+                        self.lock_window_in(slot)
+                    }
                     None => self.lock_all_in(slot),
                 }
                 self.status(slot)

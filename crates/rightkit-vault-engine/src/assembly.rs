@@ -788,6 +788,7 @@ mod tests {
             "vault.sync.sign_in_begin",
             "vault.sync.sign_in_finish",
             "vault.sync.take_header",
+            "vault.sync.set_aside",
             "vault.recovery.kit",
             "vault.recovery.status",
             "vault.recovery.setup",

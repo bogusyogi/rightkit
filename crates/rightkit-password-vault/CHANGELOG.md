@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.6
+
+- For moving a vault away: `VaultHandle::retire`, `VaultHandle::asked_by_extension`, `engine::forget_device_unlock` and `Vault::live_head_ids`.
+- The window's `vault.lock {all: true}` locks every surface.
+
 ## 0.4.5
 
 - `vault.status {lock_generation: true}` and `vault.unlock {password, lock_generation}`: an unlock asked for after a wait is refused with `locked_meanwhile` when there was a lock since; `VaultHandle::lock_generation`.
