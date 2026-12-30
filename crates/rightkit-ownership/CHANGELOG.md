@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.16
+
+- Catalog: added `rightkit-send-core`.
+
 ## 0.4.15
 
 - Catalog: added `rightkit-account-client`, `rightkit-account-service`, and `rightkit-vault-extension-wasm`.

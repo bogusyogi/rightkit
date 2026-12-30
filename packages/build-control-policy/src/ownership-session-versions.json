@@ -290,6 +290,7 @@
       "rightkit-search": "0.4.10",
       "rightkit-secrets": "0.2.0",
       "rightkit-send": "0.6.3",
+      "rightkit-send-core": "0.0.1",
       "rightkit-service": "0.1.4",
       "rightkit-settings": "0.2.0",
       "rightkit-shell": "0.3.0",
@@ -2218,5 +2219,5 @@
       "version": "0.15.0"
     }
   },
-  "refreshedAt": "2026-12-30T09:43:13.240Z"
+  "refreshedAt": "2026-12-30T09:48:17.291Z"
 }
