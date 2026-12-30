@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { crateList, gateFeatures } from "./measure-build.mjs";
 
 const SOURCES = "crate-loop-sources.json";
-// The slowest test program of the 106 measured took 19 s.
-const TEST_LIMIT = 180_000;
+// The slowest one known, the vault's password tests, takes 190 s in a debug build.
+const TEST_LIMIT = 600_000;
 export const PARTS = ["all", "tests-1", "tests-2", "lint", "docs"];
 
 /** The crates one part takes: every second one for each half of the tests, all of them for the rest. */
@@ -233,7 +233,7 @@ export function told(text, most = 400) {
   const at = lines.findIndex((line) => line === "failures:");
   // libtest says after a minute which test still runs.
   const slow = lines.filter((line) => /has been running for over \d+ seconds/.test(line));
-  if (slow.length > 0 && at >= 0) return [...slow, ...lines.slice(at, at + most)].join("\n");
+  if (slow.length > 0 && at >= 0) return [...lines.filter((line) => /^test .* \.\.\. /.test(line)).slice(-most), ...slow, ...lines.slice(at, at + most)].join("\n");
   return (errors.length > 0 ? errors : at >= 0 ? lines.slice(at, at + most) : lines.slice(-80)).join("\n");
 }
 
