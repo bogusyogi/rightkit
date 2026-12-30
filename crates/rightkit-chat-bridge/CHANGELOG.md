@@ -1,7 +1,7 @@
 # Changelog
 ## 0.3.14
 
-- Tests only: past breakages stay caught. The code is the same.
+- Tests only: past breakages stay caught. Requires `rightkit-chat-bridge-core` 0.1.2.
 
 ## 0.3.13
 

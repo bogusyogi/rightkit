@@ -10,7 +10,10 @@ use rightkit_disk_cleanup::cleanup_scan::{BinLookup, CleanupRule, Request, apply
 
 #[test]
 fn a_recent_write_deep_inside_keeps_an_old_folder() {
-    let home = std::env::temp_dir().join(format!("rk-deep-age-{}", std::process::id()));
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("rk-deep-age-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home);
     let item = home.join("cache/item");
     fs::create_dir_all(item.join("inner")).expect("folders");

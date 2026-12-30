@@ -2,9 +2,19 @@
 
 use super::*;
 
+/// The temporary folder by its own path: a Mac names it through a link, and the safety record refuses links.
+fn temporary() -> PathBuf {
+    let folder = std::env::temp_dir();
+    if cfg!(unix) {
+        folder.canonicalize().unwrap()
+    } else {
+        folder
+    }
+}
+
 /// A new, empty folder for one test.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rk-cleanup-{name}-{}", std::process::id()));
+    let dir = temporary().join(format!("rk-cleanup-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -120,7 +130,7 @@ fn the_intent_is_on_disk_before_the_item_moves() {
 /// Undo puts back the item that was moved, never whatever now has its place in the Trash.
 #[test]
 fn undo_leaves_a_different_item_at_the_trash_location() {
-    let home = std::env::temp_dir().join(format!("rk-undo-identity-{}", std::process::id()));
+    let home = temporary().join(format!("rk-undo-identity-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     let target = home.join("junk-cache");

@@ -200,7 +200,7 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
     while (queue.length > 0) {
       const program = queue.shift();
       // In the user's own temporary folder, by its long name: a sandboxed child may not read another drive's folders.
-      const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "crate-loop-"));
+      const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "cl-"));
       const log = path.join(out, `${program.crate}-${program.name.replace(/[^A-Za-z0-9_-]+/g, "-")}.log`);
       const r = await run(program.exe, [], { cwd: program.dir, env: { ...process.env, CARGO_MANIFEST_DIR: program.dir, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, log, limit: TEST_LIMIT });
       results.push({ crate: program.crate, program: program.name, ...r });
