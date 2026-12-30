@@ -1,0 +1,64 @@
+    --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/execution_helpers.rs:2387:43  error[E0603]: constant `LINUX_TEMPORARY_FOLDER` is private
+    --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/execution_helpers.rs:2387:66  error[E0624]: method `install` is private
+    --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/execution_helpers.rs:2388:16  error[E0277]: the size for values of type `[u8]` cannot be known at compilation time
+    --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/execution_helpers.rs:2462:46  error[E0603]: module `git_shield` is private
+    --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/tools.rs:1049:28  error[E0425]: cannot find function `shield_git` in this scope
+    --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/tools.rs:1182:13  error[E0425]: cannot find function `execute_shell_recorded` in this scope
+   --> crates/rightkit-agent-tools-fs-exec/src/edit_file.rs:122:35  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+   --> crates/rightkit-agent-tools-fs-exec/src/edit_file.rs:376:31  error[E0425]: cannot find function `execute_shell_git_guarded` in this scope
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:185:22  error[E0425]: cannot find function `resolve_for` in this scope
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:266:18  error[E0624]: method `record_seen_lines` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:274:14  error[E0624]: method `has_seen_lines` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:292:14  error[E0624]: method `write_line_edit` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:336:14  error[E0624]: method `note_line_move` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:349:22  error[E0624]: method `record_seen_lines` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/line_edit.rs:351:30  error[E0603]: function `holds_known_credential` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/output_diagnostics.rs:9:32  error[E0603]: function `progress_noise` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/output_diagnostics.rs:9:52  error[E0603]: function `rewrites_output` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/output_diagnostics.rs:9:68  error[E0603]: struct `LineMove` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/read_file/implementation/tool_and_rich_readers.rs:211:19  error[E0624]: method `record_seen_lines` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/read_file/implementation/tool_and_rich_readers.rs:330:26  error[E0624]: associated function `for_workspace` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/secret_env.rs:46:34  error[E0603]: module `git_shield` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/change_diff.rs:158:33  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+   --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/git_protect.rs:375:22  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+   --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/git_protect.rs:378:45  error[E0624]: method `moved_lines` is private
+   --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/tools.rs:381:13  error[E0425]: cannot find function `name_stored_outputs` in this scope
+   --> crates/rightkit-agent-tools-fs-exec/src/shell/implementation/tools.rs:872:32  error[E0425]: cannot find function `stored_output_dir` in this scope
+   --> crates/rightkit-agent-tools-fs-exec/src/undo_edit.rs:182:31  error[E0277]: the size for values of type `[u8]` cannot be known at compilation time
+   --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:141:23  error[E0599]: no method named `clone` found for struct `std::path::Path` in the current scope
+   --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:189:32  error: could not compile `rightkit-agent-tools-fs-exec` (lib) due to 39 previous errors; 3 warnings emitted
+   --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:224:31  error[E0603]: function `apply_command_rule` is private
+  --> crates/rightkit-agent-tool-spi/Cargo.toml:45:1  error[E0433]: cannot find module or crate `futures` in this scope
+  --> crates/rightkit-agent-tools-fs-exec/src/edit_file.rs:31:34  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+  --> crates/rightkit-agent-tools-fs-exec/src/edited_format.rs:69:49  error[E0433]: cannot find `search` in the crate root
+  --> crates/rightkit-agent-tools-fs-exec/src/undo_edit.rs:49:13  error[E0277]: the size for values of type `[u8]` cannot be known at compilation time
+  --> crates/rightkit-agent-tools-fs-exec/src/undo_edit.rs:50:37  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+  --> crates/rightkit-agent-tools-fs-exec/src/undo_edit.rs:52:20  error[E0599]: no method named `clone` found for struct `std::path::Path` in the current scope
+  --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:51:35  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+  --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:67:13  error[E0277]: the size for values of type `[u8]` cannot be known at compilation time
+  --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:68:37  error[E0425]: cannot find function `resolve_for` in module `crate::read_file`
+  --> crates/rightkit-agent-tools-fs-exec/src/write_file.rs:70:20  error[E0599]: no method named `clone` found for struct `std::path::Path` in the current scope
+error: associated items `for_workspace`, `new`, `install`, and `enter` are never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:49:19
+error: constant `LINUX_TEMPORARY_FOLDER` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/implementation/config.rs:223:18
+error: constant `MAX_LINE_MOVES` is never used  --> crates/rightkit-agent-tool-spi/src/file_service.rs:504:7
+error: could not compile `rightkit-agent-tool-spi` (lib) due to 21 previous errors  error: could not compile `rightkit-agent-tool-spi` (lib test) due to 12 previous errors
+error: field `line_moves` is never read  --> crates/rightkit-agent-tool-spi/src/file_service.rs:535:5
+error: fields `before`, `after`, `start`, `end`, and `count` are never read  --> crates/rightkit-agent-tool-spi/src/file_service.rs:510:9
+error: function `c_path` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:144:4
+error: function `check` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:164:4
+error: function `holds_known_credential` is never used  --> crates/rightkit-agent-tool-spi/src/output_compaction.rs:839:15
+error: function `mount` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:172:4
+error: function `namespaces_work` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:205:4
+error: function `progress_noise` is never used  --> crates/rightkit-agent-tool-spi/src/output_compaction.rs:402:15
+error: function `read_only` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:148:4
+error: function `refusal_note` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:231:15
+error: function `release_session_ledger` is never used  --> crates/rightkit-agent-tool-spi/src/effect_receipt_store.rs:358:15
+error: function `resolve_for` is never used  --> crates/rightkit-agent-tool-spi/src/path_access.rs:175:15
+error: function `rewrites_output` is never used  --> crates/rightkit-agent-tool-spi/src/output_compaction.rs:390:15
+error: function `write_file` is never used  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:187:4
+error: items after a test module  --> crates/rightkit-agent-tool-spi/src/path_access.rs:379:1
+error: method `replaced` is never used  --> crates/rightkit-agent-tool-spi/src/file_service.rs:518:8
+error: methods `note_line_move`, `moved_lines`, and `write_line_edit` are never used  --> crates/rightkit-agent-tool-spi/src/file_service.rs:620:19
+error: methods `record_seen_lines`, `note_line_move`, `moved_lines`, `has_seen_lines`, and `write_line_edit` are never used  --> crates/rightkit-agent-tool-spi/src/file_service.rs:595:19
+error: struct `GitShield` is never constructed  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:39:19
+error: struct `Mount` is never constructed  --> crates/rightkit-agent-tool-spi/src/sandbox/git_shield.rs:32:8
