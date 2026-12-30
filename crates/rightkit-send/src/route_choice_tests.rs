@@ -1616,3 +1616,38 @@ fn part_of_a_name_picks_only_an_approved_device() {
         service.stop();
     }
 }
+
+// With the other computer known on both routes: the local one fails before anyone is asked, the
+// device link is declined, and that is the end of it.
+#[test]
+fn a_decline_on_the_mesh_after_a_local_failure_does_not_go_back() {
+    let world = World::new(Setup {
+        mesh_allows: false,
+        ..Setup::default()
+    });
+    world
+        .b
+        .trust()
+        .set_trust("dev_a", TrustState::Deny)
+        .expect("deny");
+    world
+        .a_lan_side
+        .stop_receiver_at_send
+        .store(true, Ordering::SeqCst);
+    world.send(Some(4096));
+    wait_for("the device-link send to fail", || {
+        world.mesh_rows().iter().any(|row| row["state"] == "failed")
+    });
+    std::thread::sleep(QUIET);
+    // The fallback clears the local row, so the router's log says how often it went that way.
+    let local_tries = world
+        .logged("share.transfer.start")
+        .into_iter()
+        .filter(|f| f["route"] == "lan")
+        .count();
+    assert_eq!(local_tries, 1, "one local try");
+    assert!(world.a_lan.snapshot().transfers.is_empty(), "no second one");
+    assert_eq!(world.logged("share.fallback.mesh").len(), 1);
+    assert_eq!(world.mesh_calls(), 0, "no file left after the refusal");
+    assert!(world.saved("lan").is_empty() && world.saved("mesh").is_empty());
+}
