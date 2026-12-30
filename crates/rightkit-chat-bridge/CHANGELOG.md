@@ -1,6 +1,7 @@
 # Changelog
 ## 0.3.13
 
+- Fixed (bogusyogi/prana#905): the `peers` column now reads `wakes when idle`, `read at its next turn`, `held for its user's approval` or `not reachable: <why>` for a live chat.
 - Fixed (bogusyogi/prana#793, #2469): on Linux, `chat reply` to a Claude chat that had exited was refused with `no chat matches`, because the sender's process start was never compared and so never recorded.
 - Fixed: a message held for a stopped chat was lost when the resumed chat could not be pushed to: it was reported `held` and written to no inbox.
 - Changed: while a hub runs, a reply to an exited chat is held and handed over once when the chat with that session id is resumed, like a post for a stopped chat (dropped after 24 hours with an `expired` receipt). With no hub it is kept in that chat's inbox, as before.

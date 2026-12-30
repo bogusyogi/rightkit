@@ -343,6 +343,23 @@ pub fn local_session_by_id_within(
     found
 }
 
+/// Note each running Claude chat's `crossSessionInbound` setting when it holds or refuses, so
+/// the listing can say so before anything is sent.
+fn with_inbound(sessions: &mut [LocalSession]) {
+    use super::claude_inbound::{Inbound, of_session};
+    for session in sessions
+        .iter_mut()
+        .filter(|s| s.kind == "claude" && s.liveness == "live")
+    {
+        let inbound = of_session(session);
+        if matches!(inbound, Inbound::Hold | Inbound::Refuse)
+            && let Some(raw) = session.raw.as_object_mut()
+        {
+            raw.insert("crossSessionInbound".to_string(), inbound.as_str().into());
+        }
+    }
+}
+
 /// `continuity::annotate` over this computer's Claude session folders.
 fn with_continuity(store: &Store, sessions: &mut Vec<LocalSession>) {
     let dirs: Vec<std::path::PathBuf> = super::deliver_claude::sessions_dirs()
@@ -375,6 +392,7 @@ pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
     add_hook_harness_sessions(&mut sessions, store, store.terminal_chats());
     let harness_ms = began.elapsed();
     super::antigravity::add_sessions(&mut sessions, store.terminal_chats());
+    with_inbound(&mut sessions);
     let total = began.elapsed();
     let lock_wait = take_lock_wait();
     if total >= SLOW_SWEEP {

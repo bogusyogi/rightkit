@@ -16,8 +16,10 @@
 use super::ChatError;
 use super::capability;
 use super::capability::Capability;
+use super::codex_hook;
 use super::continuity;
 use super::continuity::Former;
+use super::deliver_claude::HOOK_SEEN_WITHIN;
 use super::deliver_claude::start_identity;
 use super::deliver_claude::text_of;
 use super::deliver_codex::ChatState;
@@ -147,6 +149,42 @@ pub fn wake_word(session: &LocalSession, switches: &WakeSwitches) -> &'static st
     }
 }
 
+/// What a listing says a message does to `session`. For a chat that is not live it is
+/// `wake_word`; for a live one: "wake" (idle with a message socket: the message starts a
+/// turn), "queue" (read at its next turn or tool call), "hold" (its `crossSessionInbound`
+/// setting holds it for its user), or "none:<why>" (nothing here can hand it over). The
+/// setting is read by the listing into `raw["crossSessionInbound"]`; it is only a view, and a
+/// delivery looks again.
+pub fn reach_word(session: &LocalSession, switches: &WakeSwitches) -> String {
+    let brand = super::brand::brand();
+    if session.liveness != "live" {
+        return wake_word(session, switches).to_string();
+    }
+    let busy = session.status == "busy";
+    let next_turn = "queue".to_string();
+    match session.kind.as_str() {
+        "claude" => match session.raw["crossSessionInbound"].as_str() {
+            Some("refuse") => {
+                "none:its crossSessionInbound setting refuses messages from other chats".to_string()
+            }
+            Some("hold") => "hold".to_string(),
+            _ if session.messaging_socket.is_some() => {
+                if busy {
+                    next_turn
+                } else {
+                    "wake".to_string()
+                }
+            }
+            _ if codex_hook::claude_hook_seen_recently(&session.id, HOOK_SEEN_WITHIN) => next_turn,
+            _ => format!(
+                "none:it has no message socket and its {} hook has not run",
+                brand.product
+            ),
+        },
+        _ => next_turn,
+    }
+}
+
 impl LocalSession {
     pub fn entry(&self) -> RosterEntry {
         self.entry_with(&WakeSwitches::current())
@@ -162,7 +200,7 @@ impl LocalSession {
             status: self.status.clone(),
             updated_ms: self.updated_ms,
             liveness: self.liveness.clone(),
-            wake: wake_word(self, switches).to_string(),
+            wake: reach_word(self, switches),
             account: self.account(),
             capability: Some(capability::of(self, switches)),
             former: continuity::former(self),
@@ -1453,7 +1491,7 @@ pub fn merge_with(
             !(s.kind == "claude" && s.liveness != "live" && elsewhere.contains(s.id.as_str()))
         })
         .map(|s| Peer {
-            wake: wake_word(s, &switches).to_string(),
+            wake: reach_word(s, &switches),
             id: s.id.clone(),
             session: s.id.clone(),
             name: s.name.clone(),
@@ -1737,5 +1775,40 @@ mod sdk_listing_tests {
         let entry =
             serde_json::json!({"entrypoint": "sdk-cli", "kind": "interactive", "updatedAt": 1000});
         assert!(!super::listed_entrypoint(&entry, true, 1000));
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    #[test]
+    fn a_live_chat_says_what_a_message_does_to_it() {
+        let live = |kind: &str, status: &str, socket: Option<&str>, raw: serde_json::Value| {
+            let session = LocalSession {
+                id: "reach-1".to_string(),
+                kind: kind.to_string(),
+                name: "Chat".to_string(),
+                cwd: String::new(),
+                status: status.to_string(),
+                updated_ms: None,
+                liveness: "live".to_string(),
+                pid: Some(1),
+                messaging_socket: socket.map(str::to_string),
+                peer_protocol: None,
+                entrypoint: None,
+                raw,
+            };
+            session.entry_with(&WakeSwitches::default()).wake
+        };
+        let none = serde_json::json!({});
+        assert_eq!(live("claude", "idle", Some("/s"), none.clone()), "wake");
+        assert_eq!(live("claude", "busy", Some("/s"), none.clone()), "queue");
+        assert_eq!(live("codex", "busy", None, none.clone()), "queue");
+        assert!(live("claude", "idle", None, none.clone()).starts_with("none:"));
+        let refuses = serde_json::json!({"crossSessionInbound": "refuse"});
+        assert!(live("claude", "idle", Some("/s"), refuses).starts_with("none:"));
+        let holds = serde_json::json!({"crossSessionInbound": "hold"});
+        assert_eq!(live("claude", "idle", Some("/s"), holds), "hold");
     }
 }

@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- Fixed (bogusyogi/prana#905): `peers` and listings showed `wake unknown` for every live chat. `roster::reach_word` says `wake`, `queue`, `hold` or `none:<why>`; `wake_word` and capabilities are unchanged.
 - Fixed (bogusyogi/rightkit#2470): a Claude chat's message was reported `picked-up` when its id alone was in the transcript (a header or wake line), and was lost from view behind more than 4 MB of later output. The body now stands between markers naming its length and SHA-256, and only a record holding every byte of it counts; each look reads what the chat wrote since the last one.
 - Changed: a Codex body without those markers is never reported read from its header.
 - `receipts::final_receipt`, `SENT` and `HELD` update states; `late_delivered` also reports `sent`, `held` and `refused`, and no longer calls a held message delivered (bogusyogi/prana#437).
