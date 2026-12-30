@@ -21,6 +21,15 @@ pub struct Account {
     pub totp_seed: Option<String>,
 }
 
+impl Account {
+    /// Signs in the same way: address or identity, password and authenticator.
+    pub fn same_login(&self, other: &Self) -> bool {
+        self.login_identity == other.login_identity
+            && self.password_check == other.password_check
+            && self.totp_seed == other.totp_seed
+    }
+}
+
 #[async_trait(?Send)]
 pub trait AccountStore {
     /// `false` if the login identity or account id is taken.
@@ -29,7 +38,8 @@ pub trait AccountStore {
     async fn by_id(&self, account_id: &str) -> Result<Option<Account>>;
     async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>>;
     /// Replace how an account signs in. `false` if another account has that login.
-    async fn set_login(&self, account: &Account) -> Result<bool>;
+    /// Also `false` if the stored login is no longer that of `was`.
+    async fn set_login(&self, was: &Account, account: &Account) -> Result<bool>;
     /// Set the vault address. `false` if the account already has a different one.
     async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool>;
     /// Record a one-use id. `false` if it was already recorded.
@@ -83,7 +93,9 @@ pub mod sql {
     /// `?1` account, `?2` login, `?3` password check, `?4` authenticator seed.
     pub const SET_LOGIN: &str = "UPDATE accounts
          SET login_identity = ?2, password_check = ?3, totp_seed = ?4
-         WHERE account_id = ?1 AND NOT EXISTS
+         WHERE account_id = ?1
+           AND login_identity = ?5 AND password_check IS ?6 AND totp_seed IS ?7
+           AND NOT EXISTS
            (SELECT 1 FROM accounts WHERE login_identity = ?2 AND account_id <> ?1)
          RETURNING account_id";
     pub const SET_WORKER_URL: &str = "UPDATE accounts SET sync_worker_url = ?2
@@ -153,7 +165,7 @@ impl AccountStore for MemoryAccountStore {
             .collect())
     }
 
-    async fn set_login(&self, account: &Account) -> Result<bool> {
+    async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
         let mut accounts = self.accounts()?;
         if accounts.values().any(|a| {
             a.login_identity == account.login_identity && a.account_id != account.account_id
@@ -161,13 +173,13 @@ impl AccountStore for MemoryAccountStore {
             return Ok(false);
         }
         match accounts.get_mut(&account.account_id) {
-            Some(stored) => {
+            Some(stored) if stored.same_login(was) => {
                 stored.login_identity = account.login_identity.clone();
                 stored.password_check = account.password_check.clone();
                 stored.totp_seed = account.totp_seed.clone();
                 Ok(true)
             }
-            None => Ok(false),
+            _ => Ok(false),
         }
     }
 

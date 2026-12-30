@@ -89,8 +89,9 @@ impl DurableObject for Ledger {
 
     async fn alarm(&self) -> Result<Response> {
         self.open()?;
-        self.sweep().await?;
+        // The next sweep is set before this one: a sweep that fails must not be the last.
         self.watch().await?;
+        self.sweep().await?;
         Response::empty()
     }
 
@@ -244,16 +245,18 @@ impl Ledger {
 
     /// Ends the relay credentials whose computer or phone the circle no longer allows.
     async fn sweep(&self) -> Result<()> {
+        let mut result = Ok(());
         for session in self.live_sessions()? {
             let owner = self.is_owner(&session.computer).await?;
             let gone = (!owner && !self.unread())
                 || self.removed(&session.computer)
                 || self.removed(&session.phone);
             if gone {
-                self.revoke(&session.id).await?;
+                // One that fails is tried again in a minute, and does not keep the others alive.
+                result = result.and(self.revoke(&session.id).await.map(drop));
             }
         }
-        Ok(())
+        result
     }
 
     /// Looks again in a minute while any credential lives, so a removal nobody asks about ends it.

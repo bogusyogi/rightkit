@@ -1226,3 +1226,12 @@ pub fn sign_up_takes_over(
 ) -> bool {
     crate::signup::sign_up_takes_over(checkpoint.as_deref(), has_redirect, query, unlocked)
 }
+
+/// Serve `app` (`ward` or `prana`) in this worker. Call it once, before anything else; without it the core is Ward's.
+#[wasm_bindgen(js_name = useApp)]
+pub fn use_app(app: &str) -> Result<(), JsError> {
+    let app = rightkit_account_client::AppProfile::by_id(app)
+        .ok_or_else(|| JsError::new("This build serves no such app."))?;
+    crate::app::use_app(app);
+    Ok(())
+}

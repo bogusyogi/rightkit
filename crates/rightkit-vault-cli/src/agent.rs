@@ -771,7 +771,7 @@ mod tests {
         let (_, params) = calls.first().ok_or("nothing sent")?;
         assert_eq!(
             params.pointer("/command/program").and_then(Value::as_str),
-            Some("/work/tool.sh")
+            Path::new("/work").join("tool.sh").to_str()
         );
         assert_eq!(
             params.pointer("/command/cwd").and_then(Value::as_str),

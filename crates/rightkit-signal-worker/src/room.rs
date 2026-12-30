@@ -148,6 +148,10 @@ impl DurableObject for Room {
 
     async fn alarm(&self) -> Result<Response> {
         let circled = self.circled();
+        // The next check is set before this one: a check that fails must not be the last.
+        if circled {
+            self.wake(CHECK_MS).await?;
+        }
         if circled && self.recheck().await? {
             return Response::empty();
         }
@@ -157,11 +161,9 @@ impl DurableObject for Room {
         let open = !self.state.get_websockets().is_empty();
         let waiting = rows.first().is_some_and(|row| row.count > 0);
         if !open && !waiting {
-            self.state.storage().delete_all().await?;
+            self.forget().await?;
         } else if waiting {
             self.wake(queue::TTL_MS as u64).await?;
-        } else if circled {
-            self.wake(CHECK_MS).await?;
         }
         Response::empty()
     }
@@ -392,7 +394,14 @@ impl Room {
         for socket in self.state.get_websockets() {
             close(&socket, CLOSE_NORMAL, "session closed");
         }
-        self.state.storage().delete_all().await
+        self.forget().await
+    }
+
+    /// Every row goes, and the alarm with them, or an empty room would wake for ever.
+    async fn forget(&self) -> Result<()> {
+        let storage = self.state.storage();
+        storage.delete_alarm().await?;
+        storage.delete_all().await
     }
 
     async fn leave(&self, socket: &WebSocket) -> Result<()> {

@@ -128,8 +128,10 @@ impl Checker {
         self.removed.contains_key(id)
     }
 
-    /// Takes a removal list signed by an owner device, of any number. `true` when it said something new.
-    pub fn apply_removals(&mut self, doc: &Signed) -> Result<bool, Refused> {
+    /// Takes a removal list signed by an owner device, of any number, at time `now`. `true` when it said something
+    /// new. An id heard of for the first time is kept for a grant's longest life from `now`, whatever time the list
+    /// gives: the clock of the device that signed it may be behind.
+    pub fn apply_removals(&mut self, doc: &Signed, now: u64) -> Result<bool, Refused> {
         let signer = doc.verified(REMOVALS_FORMAT).ok_or(Refused::BadDocument)?;
         if !self.owners.contains(&signer) && !self.former.contains(&signer) {
             return Err(Refused::NotOwner);
@@ -141,7 +143,10 @@ impl Checker {
         let until = forgettable(list.issued_at);
         let mut new = false;
         for id in &list.removed {
-            let held = self.removed.entry(id.clone()).or_default();
+            let held = self.removed.entry(id.clone()).or_insert_with(|| {
+                new = true;
+                forgettable(now)
+            });
             if *held < until {
                 *held = until;
                 new = true;
@@ -167,8 +172,9 @@ impl Checker {
     /// Forgets ids whose grants must have ended by `now`, except those `keep` names.
     pub fn forget(&mut self, now: u64, keep: impl Fn(&str) -> bool) {
         self.removed.retain(|id, until| *until > now || keep(id));
+        let removed = &self.removed;
         self.lists
-            .retain(|kept| forgettable(kept.issued_at) > now || kept.ids.iter().any(|id| keep(id)));
+            .retain(|kept| kept.ids.iter().any(|id| removed.contains_key(id)));
     }
 
     /// Checks a session's credential at time `now`.

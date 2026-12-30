@@ -492,7 +492,7 @@ impl Mailbox {
         let mut checker = self.checker.borrow_mut();
         for row in lists {
             if let Ok(list) = serde_json::from_str::<Signed>(&row.value) {
-                let _ = checker.apply_removals(&list);
+                let _ = checker.apply_removals(&list, now());
             }
         }
         Ok(())
@@ -1198,7 +1198,7 @@ impl Mailbox {
     }
 
     fn remove(&self, socket: &WebSocket, list: &Signed) -> Result<()> {
-        let applied = self.checker.borrow_mut().apply_removals(list);
+        let applied = self.checker.borrow_mut().apply_removals(list, now());
         if applied.is_err() {
             refuse(socket, Reason::NotAdmitted, None, None);
             return Ok(());

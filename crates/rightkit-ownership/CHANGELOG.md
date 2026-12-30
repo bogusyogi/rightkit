@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.16
+
+- Catalog: added `rightkit-circle-list`, `rightkit-circle-key` and `rightkit-chat-mailbox`.
+
 ## 0.4.15
 
 - Catalog: added `rightkit-account-client`, `rightkit-account-service`, and `rightkit-vault-extension-wasm`.

@@ -8,9 +8,8 @@ use serde::Serialize;
 use super::*;
 use crate::auth::{mint_proof_token, DEVICE_SESSION_TTL_S};
 use crate::worker_auth::{
-    proof_transcript, rotate_transcript, DecodedTicket, KdfCost, Ticket, WorkerAuthRecord,
-    ACCESS_TICKET_DOMAIN, ACTION_PROVE, PROOF_CHALLENGE_TTL_S, RECOVERY_TICKET_DOMAIN,
-    TICKET_CLOCK_SKEW_S,
+    proof_transcript_in, rotate_transcript_in, DecodedTicket, KdfCost, Ticket, WorkerAuthRecord,
+    ACTION_PROVE, PROOF_CHALLENGE_TTL_S, TICKET_CLOCK_SKEW_S,
 };
 
 /// Who is asking for a challenge.
@@ -339,8 +338,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let owner = self.owner_scope().await?;
         match caller {
             ChallengeCaller::Ticket(raw) => {
-                self.spend_ticket(ACCESS_TICKET_DOMAIN, raw, &owner, origin, now_ms)
-                    .await?;
+                self.spend_ticket(
+                    self.config.app.access_ticket_domain,
+                    raw,
+                    &owner,
+                    origin,
+                    now_ms,
+                )
+                .await?;
             }
             ChallengeCaller::Device(scope) if *scope == owner => {}
             ChallengeCaller::Device(_) => return Err(proof_refused()),
@@ -443,7 +448,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let owner = self.owner_scope().await?;
         let obj = json_object(body)?;
         self.check_proof(&owner, address, &obj, now_ms, |nonce, expires_at| {
-            proof_transcript(owner.account(), origin, ACTION_PROVE, nonce, expires_at)
+            proof_transcript_in(
+                self.config.app.proof_domain,
+                owner.account(),
+                origin,
+                ACTION_PROVE,
+                nonce,
+                expires_at,
+            )
         })
         .await?;
         let now_s = now_ms.div_euclid(1000);
@@ -470,8 +482,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let ticket = text_field(&obj, "recovery_ticket");
         let expected = if let Some(raw) = ticket {
             // The ticket is Orthic's word; the signature is the user's (contracts 1.2).
-            self.verify_ticket(RECOVERY_TICKET_DOMAIN, raw, &owner, origin, now_ms)
-                .await?;
+            self.verify_ticket(
+                self.config.app.recovery_ticket_domain,
+                raw,
+                &owner,
+                origin,
+                now_ms,
+            )
+            .await?;
             let (Some(nonce), Some(signature)) =
                 (text_field(&obj, "nonce"), text_field(&obj, "signature"))
             else {
@@ -484,9 +502,9 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             let salt = decode_fixed_hex::<16>(&record.salt_hex).ok_or_else(bad_request)?;
             let kdf: KdfCost = serde_json::from_str(&record.kdf_json).map_err(|_| bad_request())?;
             self.check_held_key(&owner, nonce, signature, now_ms, |nonce, expires_at| {
-                rotate_transcript(
-                    owner.account(),
-                    origin,
+                rotate_transcript_in(
+                    self.config.app.proof_domain,
+                    [owner.account(), origin],
                     nonce,
                     expires_at,
                     &record.public_key,
@@ -495,8 +513,14 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 )
             })
             .await?;
-            self.spend_ticket(RECOVERY_TICKET_DOMAIN, raw, &owner, origin, now_ms)
-                .await?;
+            self.spend_ticket(
+                self.config.app.recovery_ticket_domain,
+                raw,
+                &owner,
+                origin,
+                now_ms,
+            )
+            .await?;
             self.store
                 .load_worker_auth(&owner)
                 .await?
@@ -506,9 +530,9 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             let kdf: KdfCost = serde_json::from_str(&record.kdf_json).map_err(|_| bad_request())?;
             let old = self
                 .check_proof(&owner, address, &obj, now_ms, |nonce, expires_at| {
-                    rotate_transcript(
-                        owner.account(),
-                        origin,
+                    rotate_transcript_in(
+                        self.config.app.proof_domain,
+                        [owner.account(), origin],
                         nonce,
                         expires_at,
                         &record.public_key,
