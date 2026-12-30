@@ -84,3 +84,18 @@ The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through 
 ## Not yet proven on a real Cloudflare account
 
 The OAuth scope names, the revoke endpoint, Worker-to-Worker claim over `workers.dev`, and Cloudflare as a level-1 sign-in (not offered).
+
+## On a server
+
+`cargo build --release -p rightkit-account-service --no-default-features --features server` gives one program with SQLite built in. It listens on this machine only, behind the site's web server, which sends it `/api/account/` and nothing else. One program serves one app: Ward and Prana each run their own, with their own `DATA_DIR`.
+
+| Setting | |
+|---|---|
+| `APP_PROFILE` | `ward` or `prana` |
+| `LISTEN` | default `127.0.0.1:8790`. Use a private address when the web server runs in a container; never a public one |
+| `DATA_DIR` | database and `ticket.key`; made private to the user. Back it up, and never put the key anywhere else: without it every vault has to be upgraded before it takes a ticket again |
+| `BUNDLE_DIR` | the packaged vault Worker and its `manifest.json`, as for `BUNDLE` above |
+| `CLIENT_IP_HEADER` | the header the web server sets to the caller's address, replacing what the caller sent. When set, a request without it is refused; the request limits rest on it |
+| `WEB_ORIGIN`, `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE` | as for the Worker host |
+
+No setting is a secret. `GET /healthz` answers `{"ok":true}`; do not publish it. The program logs no request, address, cookie or token. `SIGTERM` finishes the requests under way.

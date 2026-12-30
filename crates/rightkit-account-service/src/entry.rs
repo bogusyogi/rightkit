@@ -20,6 +20,7 @@ use worker::{
 
 use crate::error::{Error, Result};
 use crate::limit::within;
+use crate::provision::Manifest;
 use crate::store::{sql, Account, AccountStore};
 use crate::{
     cors_headers, AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
@@ -27,7 +28,7 @@ use crate::{
     MAX_BODY_BYTES,
 };
 use rightkit_account_client::AppProfile;
-use rightkit_cloudflare_setup::{WorkerBundle, WorkerModulePart};
+use rightkit_cloudflare_setup::WorkerBundle;
 
 fn storage<E>(_: E) -> Error {
     Error::storage()
@@ -298,22 +299,6 @@ impl Outbound for FetchOutbound {
 /// The vault Worker bundle, in the `BUNDLE` bucket: `manifest.json` and the files it names.
 struct R2Bundle(Env);
 
-#[derive(Deserialize)]
-struct Manifest {
-    main_module: String,
-    compatibility_date: String,
-    #[serde(default)]
-    compatibility_flags: Vec<String>,
-    files: Vec<ManifestFile>,
-}
-
-#[derive(Deserialize)]
-struct ManifestFile {
-    path: String,
-    content_type: String,
-    sha256: String,
-}
-
 impl R2Bundle {
     async fn object(&self, key: &str) -> Result<Vec<u8>> {
         let missing = || Error::new(503, "config_error", "the vault bundle is not installed");
@@ -331,23 +316,12 @@ impl R2Bundle {
 #[async_trait(?Send)]
 impl BundleSource for R2Bundle {
     async fn load(&self) -> Result<WorkerBundle> {
-        let manifest: Manifest =
-            serde_json::from_slice(&self.object("manifest.json").await?).map_err(storage)?;
-        let mut parts = Vec::with_capacity(manifest.files.len());
-        for file in manifest.files {
-            parts.push(WorkerModulePart {
-                content: self.object(&file.path).await?,
-                name: file.path,
-                content_type: file.content_type,
-                sha256: file.sha256,
-            });
+        let manifest = Manifest::read(&self.object("manifest.json").await?)?;
+        let mut contents = Vec::with_capacity(manifest.files.len());
+        for file in &manifest.files {
+            contents.push(self.object(&file.path).await?);
         }
-        Ok(WorkerBundle {
-            main_module: manifest.main_module,
-            compatibility_date: manifest.compatibility_date,
-            compatibility_flags: manifest.compatibility_flags,
-            parts,
-        })
+        Ok(manifest.bundle(contents))
     }
 }
 

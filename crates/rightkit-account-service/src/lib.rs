@@ -47,6 +47,8 @@ mod totp;
 
 #[cfg(all(feature = "worker-host", target_arch = "wasm32"))]
 mod entry;
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+pub mod server;
 
 #[cfg(feature = "service")]
 pub use cloudflare::{CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL};
