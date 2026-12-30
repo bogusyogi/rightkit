@@ -395,3 +395,86 @@ fn putting_off_an_upgrade_keeps_the_vaults_home() -> Result<()> {
     assert!(s.sync_origin().is_some());
     Ok(())
 }
+
+#[test]
+fn a_refused_set_up_carries_a_code_beside_its_sentence() -> Result<()> {
+    for (query, now, code) in [
+        ("?error=access_denied&state=STATE", 200, "consent_denied"),
+        ("?state=STATE", 200, "consent_cancelled"),
+        (
+            "?error=server_error&state=STATE",
+            200,
+            "cloudflare_unexpected",
+        ),
+        ("?code=cf-code&state=another", 200, "lost_place"),
+        ("?code=cf-code&state=STATE", u64::MAX, "too_slow"),
+    ] {
+        let (mut s, _) = at_sheet()?;
+        let (state, tab_key, sealed) = away(&mut s)?;
+        s.returned(&query.replace("STATE", &state), &tab_key, &sealed, now)?;
+        assert!(s.view().error.is_some());
+        assert_eq!(s.view().error_code, Some(code), "{query}");
+    }
+    for (named, code) in [
+        ("revoke_failed", "permission_kept"),
+        ("bundle_mismatch", "page_outdated"),
+        ("storage_error", "service_fault"),
+        ("upstream_error", "cloudflare_unexpected"),
+        ("vault_taken", "other_account"),
+        ("not_the_owner", "none_eligible"),
+        ("choose_cloudflare_account", "several_eligible"),
+        ("a_new_code", "other"),
+    ] {
+        let (mut s, _) = at_sheet()?;
+        let (state, tab_key, sealed) = away(&mut s)?;
+        s.returned(
+            &format!("?code=cf-code&state={state}"),
+            &tab_key,
+            &sealed,
+            200,
+        )?;
+        assert!(s.view().progress.is_empty(), "one request, nothing known");
+        s.provision_answer(409, &format!(r#"{{"error":{{"code":"{named}"}}}}"#))?;
+        assert_eq!(s.view().error_code, Some(code), "{named}");
+    }
+    let mut s = SignUp::new(config());
+    let mut keys = Keys::default();
+    s.account("ward-dev@example.com", ACCOUNT_PW)?;
+    s.master_password(master(MASTER), &keys)?;
+    s.signup_answer(409, r#"{"error":{"code":"account_exists"}}"#, &mut keys)?;
+    assert_eq!(s.view().error_code, Some("account_taken"));
+    Ok(())
+}
+
+#[test]
+fn progress_says_only_what_is_known() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    let (state, tab_key, sealed) = away(&mut s)?;
+    s.returned(
+        &format!("?code=cf-code&state={state}"),
+        &tab_key,
+        &sealed,
+        200,
+    )?;
+    s.provision_answer(
+        200,
+        r#"{"sync_worker_url":"https://w.example.workers.dev"}"#,
+    )?;
+    let said = |s: &SignUp| {
+        s.view()
+            .progress
+            .iter()
+            .map(|p| (p.step, p.state))
+            .collect::<Vec<_>>()
+    };
+    let mut steps = vec![
+        ("storage", "done"),
+        ("service", "done"),
+        ("cleanup", "done"),
+    ];
+    assert_eq!(said(&s), steps);
+    s.first_sync_done()?;
+    steps.push(("upload", "done"));
+    assert_eq!(said(&s), steps);
+    Ok(())
+}

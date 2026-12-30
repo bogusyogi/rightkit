@@ -6,6 +6,8 @@
 #![deny(unsafe_code)]
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rightkit_vault_sync::header::{sha256, Header};
@@ -30,6 +32,8 @@ use crate::wire::{EnvelopeWire, MetaWire, PersistedWire};
 
 /// Names the saved sync state, so another product's or version's state is refused.
 const STATE_FORMAT: &str = "rightkit-vault-web-sync/1";
+/// What [`WebSync`] heard when a request got no answer; any other value but zero is an HTTP status.
+const NO_ANSWER: u16 = 1;
 
 /// One request to the sync server. `path` starts with `/`.
 pub struct Call<'a> {
@@ -52,6 +56,7 @@ pub type Fetch<'a> = &'a dyn Fn(Call<'_>) -> Option<Reply>;
 struct Signed<'a> {
     fetch: Fetch<'a>,
     token: Option<Zeroizing<String>>,
+    heard: Arc<AtomicU16>,
 }
 
 impl Carrier for Signed<'_> {
@@ -76,6 +81,10 @@ impl Carrier for Signed<'_> {
         let reply = (self.fetch)(call).ok_or(TransportError::Unavailable {
             retry_after_ms: None,
         })?;
+        // The device list is a route every server has: its refusal speaks for the server, another route's may not.
+        if path.starts_with("/v2/sync/roster") && matches!(reply.status, 401 | 403 | 404 | 410) {
+            self.heard.store(reply.status, Ordering::Relaxed);
+        }
         Ok(Answer {
             status: reply.status,
             body: reply.body,
@@ -192,6 +201,8 @@ pub struct WebSync {
     /// The header last checked against the server's, so it is asked again only when this one changes.
     header_checked: Option<[u8; 32]>,
     change: Option<Change>,
+    /// The last refusal or silence of this pass that says something about the server.
+    heard: Arc<AtomicU16>,
 }
 
 impl WebSync {
@@ -244,6 +255,7 @@ impl WebSync {
             device_id: meta.device_id,
             header_checked: None,
             change: None,
+            heard: Arc::default(),
         })
     }
 
@@ -255,6 +267,7 @@ impl WebSync {
                 &self.origin,
                 self.mirror.client().account(),
                 &self.signer,
+                &self.heard,
             )
             .map(|(token, life)| {
                 let life = u64::try_from(life.as_millis()).unwrap_or(0);
@@ -264,6 +277,7 @@ impl WebSync {
         WireServer::new(Signed {
             fetch,
             token: kept.as_ref().map(|(token, _)| token.clone()),
+            heard: self.heard.clone(),
         })
     }
 
@@ -273,6 +287,7 @@ impl WebSync {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
         core.in_step = false;
+        self.heard.store(0, Ordering::Relaxed);
         let server = self.carrier(fetch, now);
         // A change whose outcome was never learned (a lost answer, a closed tab) is settled before anything here uses
         // the root key or publishes the header.
@@ -574,7 +589,12 @@ impl WebSync {
             .iter()
             .all(|name| status.get(name).and_then(Value::as_u64) == Some(0));
         core.in_step = sent && taken;
+        let problem = problem_code(
+            status.get("code").and_then(Value::as_str),
+            self.heard.load(Ordering::Relaxed),
+        );
         let text = json_text(&json!({
+            "problem_code": problem,
             "status": status,
             "roster": roster,
             "state": state,
@@ -619,7 +639,7 @@ pub fn verify_device_ownership(
     }
     let root = core.root_key()?;
     let keys = open_keys(root.expose(), &account, &meta.device_id, &sealed)?;
-    Ok(signed_in(fetch, origin, &account, &keys).is_some())
+    Ok(signed_in(fetch, origin, &account, &keys, &AtomicU16::new(0)).is_some())
 }
 
 fn signed_in(
@@ -627,17 +647,39 @@ fn signed_in(
     origin: &str,
     account: &str,
     keys: &DeviceKeys,
+    heard: &AtomicU16,
 ) -> Option<(Zeroizing<String>, Duration)> {
     let post = |path: &str, json: Vec<u8>| {
-        let reply = fetch(Call {
+        let Some(reply) = fetch(Call {
             post: true,
             path,
             bearer: None,
             json: Some(json),
-        })?;
-        (200..300).contains(&reply.status).then_some(reply.body)
+        }) else {
+            heard.store(NO_ANSWER, Ordering::Relaxed);
+            return None;
+        };
+        if !(200..300).contains(&reply.status) {
+            heard.store(reply.status, Ordering::Relaxed);
+            return None;
+        }
+        Some(reply.body)
     };
     sign_in(&post, origin, account, keys)
+}
+
+/// `problem_code` of a pass report, from the sync status and what was heard. `device_removed` only when the signed
+/// device list proves it: a server's refusal alone is `device_refused`.
+fn problem_code(status: Option<&str>, heard: u16) -> Option<&'static str> {
+    match (status?, heard) {
+        ("self_revoked", _) => Some("device_removed"),
+        ("offline" | "backoff", _) => Some("storage_unavailable"),
+        ("auth" | "server_refused", 404 | 410) => Some("storage_withdrawn"),
+        // `0`: an answer came, and it was not the server's.
+        ("auth", 0 | NO_ANSWER | 408 | 429 | 500..=599) => Some("storage_unavailable"),
+        ("auth", _) => Some("device_refused"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

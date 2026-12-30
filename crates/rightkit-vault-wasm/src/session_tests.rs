@@ -133,6 +133,13 @@ fn the_recovery_code_sets_a_new_password_and_is_replaced() -> TestRes {
         code_of(Core::recover(&stored, other_code, secret(OTHER))),
         Some(Code::RecoveryInvalid)
     );
+    // A slip of the pen reads as a code that opens nothing, as it always did.
+    assert_eq!(
+        Core::recover(&stored, secret("RPR1-0123"), secret(OTHER))
+            .err()
+            .map(|e| e.message()),
+        Some("That recovery code does not open this vault.")
+    );
     let (recovered, next) = Core::recover(&stored, code.clone(), secret(OTHER))?;
     assert_ne!(*next, *code);
     assert!(recovered.list()?.contains("Acme"));
@@ -250,5 +257,29 @@ fn sign_up_makes_a_vault_the_worker_can_be_claimed_with() -> TestRes {
     assert_eq!(pin.get("rosterSeq"), Some(&json!(1)));
     let (recovered, _) = Core::recover(&made.persisted, created.recovery_code, secret(OTHER))?;
     assert_eq!(recovered.account(), ACCOUNT);
+    Ok(())
+}
+
+#[test]
+fn a_local_copy_is_recovered_from_a_pasted_sheet_and_the_text_is_not_echoed() -> TestRes {
+    let mut core = made()?;
+    let code = core.new_recovery_code()?;
+    let stored = core.persisted_json()?;
+    let another = rightkit_vault_sync::recovery::generate_code()?;
+    let none = zeroize::Zeroizing::new("A recovery sheet with no code. ".repeat(5));
+    assert_eq!(
+        code_of(Core::recover(&stored, none, secret(OTHER))),
+        Some(Code::RecoveryCodeMissing)
+    );
+    let two = zeroize::Zeroizing::new(format!("{}\n{}", *code, *another));
+    let refused = Core::recover(&stored, two, secret(OTHER)).err();
+    assert!(refused.is_some_and(|e| {
+        e.code() == Code::RecoveryCodesDiffer && !e.to_string().contains("RPR1")
+    }));
+    let sheet = zeroize::Zeroizing::new(format!(
+        "Recovery sheet\nRecovery code\n{}\nThis code is only for a forgotten master password.",
+        code.to_lowercase()
+    ));
+    assert!(Core::recover(&stored, sheet, secret(OTHER)).is_ok());
     Ok(())
 }

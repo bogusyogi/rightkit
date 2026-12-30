@@ -1018,6 +1018,11 @@ impl SignInMachine {
         self.inner.prove_answer(status, body).map_err(thrown)
     }
 
+    /// Why the last step of the master password failed (`SignIn::failure`); `undefined` when it did not.
+    pub fn failure(&self) -> Option<String> {
+        self.inner.failure().map(str::to_string)
+    }
+
     /// A `GET`: the body is empty.
     #[wasm_bindgen(js_name = headerRequest)]
     pub fn header_request(&self) -> Result<JsString, JsError> {
@@ -1207,6 +1212,12 @@ impl RecoveryMachine {
     pub fn header_challenge_request(&self) -> Result<JsString, JsError> {
         let r = self.inner.header_challenge_request().map_err(thrown)?;
         request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    /// Whether the server lists a recovery passkey, from the answer to `headerChallengeRequest`.
+    #[wasm_bindgen(js_name = passkeyEnrolled)]
+    pub fn passkey_enrolled(&self, status: u16, body: &str) -> Result<bool, JsError> {
+        crate::recovery::Recovery::passkey_listed(status, body).map_err(thrown)
     }
 
     #[wasm_bindgen(js_name = headerChallengeAnswerWithCode)]
