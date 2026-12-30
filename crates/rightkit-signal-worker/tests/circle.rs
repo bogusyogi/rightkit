@@ -434,3 +434,18 @@ fn a_removal_seen_before_a_restart_still_ends_that_phones_session() {
     closed(&mut guest);
     still_open(&mut host, Duration::from_secs(2));
 }
+
+/// Signalling needs no signer beside a grant: it is kept under the computer that signed it, and that computer
+/// is asked after every time.
+#[test]
+fn a_grant_of_a_removed_computer_lets_no_phone_in() {
+    let mut owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    sleep(Duration::from_secs(21)); // past the age at which the list is read again
+    assert_eq!(server.join(&computer, &phone).err(), Some(403));
+}
