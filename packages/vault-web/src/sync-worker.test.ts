@@ -46,6 +46,7 @@ interface Probe {
   passFails: string | undefined;
   /** What a pass reports as its verified roster. */
   roster: unknown;
+  problem?: string;
   /** The HTTP status of each request a pass makes, in order. `null` is no answer. */
   answers: (number | null)[];
   /** The actions the core was given. */
@@ -108,7 +109,7 @@ function bindings(probe: Probe): WasmBindings {
             probe.steps.push(nowMs);
             for (let i = 0; i < probe.answers.length; i++) fetch(true, "/v2/device/challenge", null, null);
             if (probe.passFails !== undefined) throw new Error(probe.passFails);
-            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster });
+            return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster, ...(probe.problem === undefined ? {} : { problem_code: probe.problem }) });
           },
           free: () => undefined,
         };
@@ -203,7 +204,7 @@ test("a pass stores its state and the vault in one write, and opens the sync fro
   const probe = newProbe();
   const h = await prepared(backend, probe);
   const before = backend.batches.length;
-  assert.deepEqual(await ok(h, "sync.pass", {}), { status: { state: "idle" }, serverRefused: false, roster: null });
+  assert.deepEqual(await ok(h, "sync.pass", {}), { status: { state: "idle" }, serverRefused: false, roster: null, problem: null });
   assert.equal(backend.batches.length, before + 1);
   const last = backend.batches[backend.batches.length - 1] ?? [];
   assert.ok(last.some((op) => op.op === "put" && op.store === "sync" && op.key === SYNC_KEYS.state));
@@ -220,6 +221,8 @@ test("a pass hands on the core's roster, and a failed pass hands on none", async
   assert.equal((await ok(h, "sync.pass", {})).roster, null);
   probe.roster = "[{}]";
   assert.equal((await ok(h, "sync.pass", {})).roster, "[{}]");
+  probe.problem = "storage_withdrawn";
+  assert.equal((await ok(h, "sync.pass", {})).problem, "storage_withdrawn");
   probe.passFails = "sync: Sync could not do that now.";
   assert.equal(await refusedCode(h, "sync.pass", {}), "sync");
   probe.passFails = undefined;

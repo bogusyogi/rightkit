@@ -1,6 +1,8 @@
 // Sign-up as the page sees it. The order, every refusal and every request body are the wasm package's `SignUpMachine`
 // (`signup.rs`); this file passes actions in, carries the requests it asks for and hands the answers back.
 
+import type { SignInFailure } from "./wasm.js";
+
 export interface SignUpView {
   readonly stage: string;
   readonly step: 1 | 2 | 3;
@@ -10,7 +12,11 @@ export interface SignUpView {
   /** Signed in at the account site: send a refused sign-in there, never ask for a password here. */
   readonly fromSession: boolean;
   readonly error: string | null;
+  /** The stable code of `error`; `other` where it has none of its own. */
+  readonly errorCode: string | null;
   readonly keysHeld: boolean;
+  /** The set-up steps known to be done. */
+  readonly progress: readonly { readonly step: "storage" | "service" | "cleanup" | "upload"; readonly state: "done" }[];
 }
 
 export type SignUpAction =
@@ -151,6 +157,8 @@ export interface SignInMachineHandle {
   headerRequest(): string;
   headerAnswer(status: number, body: string, master: string): string;
   enrollAnswer(status: number): void;
+  /** Why the last step of the master password failed. */
+  failure?(): SignInFailure | undefined;
   takeVault(): { core: unknown; persisted: string; deviceKeys: string; pin: string; address: string } | undefined;
   free(): void;
 }
