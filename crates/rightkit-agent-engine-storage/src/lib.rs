@@ -88,18 +88,6 @@ pub use inference::{
 pub use partial_reply::PartialReply;
 pub use remote::{RemoteBindingRow, RemoteChannelRow, RemoteDeliveryRow};
 pub use resume_checkpoint::{ResumeCheckpoint, ResumeCheckpointLookup};
-pub use session::SessionRow;
-pub use soak_health::{
-    freelist_count, integrity_ok, orphan_event_count, orphan_session_count, orphan_snapshot,
-    page_count, page_size, seq_contiguous, seq_gaps, wal_size_for, wal_snapshot, OrphanSnapshot,
-    WalSnapshot,
-};
-pub use tool_invocations::{
-    EffectReceiptStoreRow, ToolInvocationCancellationRow, ToolInvocationEventStoreRow,
-    ToolInvocationStoreRow, WorkspaceLeaseHolder,
-};
-pub use transcript_export::TranscriptExportCursor;
-pub use user_rules::{UserRuleChange, UserRuleRow, UserRuleScope};
 #[cfg(feature = "workflow")]
 pub use rightkit_agent_engine_storage_workflow::{
     parse_payload_json, HmacAdmittedTriggerEnvelope, JournalAppend, JournalAppendOutcome,
@@ -116,6 +104,18 @@ pub use rightkit_agent_engine_storage_workflow::{
     WorkflowTriggerRawArtifactWrite, WorkflowTriggerRow, WorkflowTriggerWriter, WorkflowVersionRow,
     WorkflowWaitRow,
 };
+pub use session::SessionRow;
+pub use soak_health::{
+    freelist_count, integrity_ok, orphan_event_count, orphan_session_count, orphan_snapshot,
+    page_count, page_size, seq_contiguous, seq_gaps, wal_size_for, wal_snapshot, OrphanSnapshot,
+    WalSnapshot,
+};
+pub use tool_invocations::{
+    EffectReceiptStoreRow, ToolInvocationCancellationRow, ToolInvocationEventStoreRow,
+    ToolInvocationStoreRow, WorkspaceLeaseHolder,
+};
+pub use transcript_export::TranscriptExportCursor;
+pub use user_rules::{UserRuleChange, UserRuleRow, UserRuleScope};
 
 #[derive(Debug, Clone)]
 pub struct BenchmarkRow {

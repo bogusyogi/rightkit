@@ -660,8 +660,7 @@ fn hmac_trigger_admission_is_atomic_and_idempotent() {
     unavailable_envelope.event.raw_artifact_id = Some("artifact-unavailable".into());
     unavailable_envelope.occurrence.id = "wfo-trigger-unavailable".into();
     unavailable_envelope.occurrence.dedupe_key = "delivery-unavailable".into();
-    unavailable_envelope.occurrence.trigger_event_id =
-        Some(unavailable_envelope.event.id.clone());
+    unavailable_envelope.occurrence.trigger_event_id = Some(unavailable_envelope.event.id.clone());
     unavailable_envelope.raw_artifact.id = "artifact-unavailable".into();
     writer
         .admit_hmac_envelope(&FailingTriggerArtifactStore, &unavailable_envelope, None)
