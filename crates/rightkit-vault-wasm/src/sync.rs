@@ -151,7 +151,7 @@ fn settle(core: &mut Core, status: u16, body: &str) -> Option<Option<bool>> {
 enum Change {
     /// It is in the returned vault; the Worker has not been told.
     Rotate {
-        rotate: PendingPasswordRotate,
+        rotate: Box<PendingPasswordRotate>,
         body: Zeroizing<String>,
         next: Zeroizing<String>,
     },
@@ -396,7 +396,7 @@ impl WebSync {
                 body,
                 next: stored,
             }) if *stored == *next => {
-                return self.rotate_step(core, rotate, &body, fetch, now_ms)
+                return self.rotate_step(core, *rotate, &body, fetch, now_ms)
             }
             // The same change asked again after its answer was lost has just been finished.
             Some(Change::Settled) if core.vault_mut().confirm_password(&next).is_ok() => {
@@ -418,7 +418,7 @@ impl WebSync {
         let (rotate, request) =
             PendingPasswordRotate::prepare(core, &current, &next, &pinned, status, &body)?;
         self.change = Some(Change::Rotate {
-            rotate,
+            rotate: Box::new(rotate),
             body: request.body,
             next,
         });
