@@ -12194,7 +12194,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-fs"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -12217,7 +12217,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-fs-exec"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12250,7 +12250,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-runtime-ext"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -12313,7 +12313,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-vcs"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12343,7 +12343,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-web-cloud"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
