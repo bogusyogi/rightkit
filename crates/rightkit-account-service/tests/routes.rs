@@ -18,7 +18,8 @@ use rightkit_account_service::client::{self, account_pw_verifier};
 use rightkit_account_service::{
     totp_code, Account, AccountConfig, AccountRequest, AccountService, AccountStore, Browser,
     Error, HttpCall, HttpReply, MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest,
-    Provisioner, Result, SellRightSessions, CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL, CLEANUP_CRON,
+    Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL,
+    CLEANUP_CRON,
 };
 use rightkit_account_service::{BundleSource, CloudflareSetupProvisioner};
 use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
@@ -1539,4 +1540,69 @@ fn shop_sign_in_needs_all_its_settings() {
         now_ms: NOW,
     }));
     assert_eq!(res.status, 501);
+}
+
+#[test]
+fn a_page_of_another_origin_reaches_no_route_and_an_app_without_one_does() {
+    let harness = Harness::new();
+    for route in [
+        "/login/email",
+        "/cf/provision",
+        "/recover/cf-prove",
+        "/signup/email",
+    ] {
+        for origin in ["https://shop.example.com", "null", ""] {
+            let (status, body) = harness.browser(route, &json!({}), Some(origin), "");
+            assert_eq!(
+                (status, code(&body)),
+                (403, "origin_refused"),
+                "{route} {origin}"
+            );
+        }
+        assert_ne!(harness.post(route, &json!({})).0, 403, "{route}");
+        assert_ne!(
+            harness.browser(route, &json!({}), Some(WEB), "").0,
+            403,
+            "{route}"
+        );
+    }
+}
+
+#[test]
+fn cors_names_the_configured_origin_only_and_is_never_a_wildcard() {
+    let headers = rightkit_account_service::cors_headers(WEB);
+    let value = |name: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(value("access-control-allow-origin"), Some(WEB));
+    assert_eq!(value("access-control-allow-credentials"), Some("true"));
+    assert_eq!(value("vary"), Some("Origin"));
+    assert_eq!(value("cache-control"), Some("no-store"));
+}
+
+#[test]
+fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
+    let world = World::default();
+    world.shop.sessions.borrow_mut().insert(
+        "__Host-sr_cust=mine".to_owned(),
+        json!({"id": "cus1", "emailVerified": true}),
+    );
+    let sessions = |name: &str| {
+        SellRightSessions::new(
+            world.clone(),
+            "https://shop.example.com",
+            "ward",
+            "ward.example.com",
+        )
+        .and_then(|s| s.cookie(name))
+    };
+    assert!(sessions("other").is_none());
+    let sessions = sessions("__Host-sr_cust").ok_or("no sessions")?;
+    let both = "sr_cust=planted; __Host-sr_cust=mine";
+    assert_eq!(run(sessions.customer(both))?.as_deref(), Some("cus1"));
+    assert_eq!(run(sessions.customer("sr_cust=planted"))?, None);
+    Ok(())
 }

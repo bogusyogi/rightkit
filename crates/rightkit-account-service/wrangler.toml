@@ -31,6 +31,7 @@ binding = "BUNDLE"
 bucket_name = "REPLACE_WITH_BUNDLE_BUCKET_NAME"
 
 [vars]
+# The app's own origin, a host apart from the store's: the only browser page that may call this service.
 WEB_ORIGIN = "https://ward.orthiclabs.com"
 CF_CLIENT_ID = "REPLACE_WITH_CLOUDFLARE_OAUTH_CLIENT_ID"
 CF_REDIRECT_URIS = "https://ward.orthiclabs.com/REPLACE_WITH_CONNECT_PATH"
@@ -42,3 +43,5 @@ APPLE_CLIENT_IDS = ""
 IDENTITY_ORIGIN = ""
 IDENTITY_STORE = ""
 IDENTITY_STORE_HOST = ""
+# `sr_cust` when empty, or `__Host-sr_cust` once the store sets that one.
+IDENTITY_COOKIE = ""

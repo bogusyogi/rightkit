@@ -56,6 +56,24 @@ pub struct AccountRequest<'a> {
     pub now_ms: i64,
 }
 
+fn origin_refused() -> Error {
+    Error::new(403, "origin_refused", "sign in from the web app")
+}
+
+/// Response headers that let the web app, on a host of its own, read an answer and send the session cookie. They are
+/// the same for every request and every status: the origin is the configured one, never the caller's.
+pub fn cors_headers(web_origin: &str) -> [(&'static str, String); 7] {
+    [
+        ("access-control-allow-origin", web_origin.to_owned()),
+        ("access-control-allow-credentials", "true".to_owned()),
+        ("access-control-allow-methods", "POST".to_owned()),
+        ("access-control-allow-headers", "content-type".to_owned()),
+        ("access-control-max-age", "600".to_owned()),
+        ("vary", "Origin".to_owned()),
+        ("cache-control", "no-store".to_owned()),
+    ]
+}
+
 /// What a browser sends along by itself, and where it says the request came from.
 #[derive(Clone, Copy, Default)]
 pub struct Browser<'a> {
@@ -307,6 +325,13 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         ) {
             return Err(Error::new(404, "not_found", "unknown route"));
         }
+        // The apps send no origin. A browser always does, and only the web app may use this service from one.
+        if browser
+            .origin
+            .is_some_and(|origin| origin != self.config.web_origin)
+        {
+            return Err(origin_refused());
+        }
         if request.method != "POST" {
             return Err(Error::new(405, "method_not_allowed", "use POST"));
         }
@@ -520,11 +545,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         ))?;
         // `SameSite` lets other hosts of the same site send the cookie, so the origin decides.
         if browser.origin != Some(self.config.web_origin.as_str()) {
-            return Err(Error::new(
-                403,
-                "origin_refused",
-                "sign in from the web app",
-            ));
+            return Err(origin_refused());
         }
         let customer = sessions
             .customer(browser.cookie.unwrap_or(""))

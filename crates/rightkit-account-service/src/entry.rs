@@ -2,7 +2,7 @@
 //!
 //! Secrets: `TICKET_SIGNING_KEY` (64 hex). Vars: `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `WEB_ORIGIN`,
 //! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated), and for shop sign-in
-//! `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`.
+//! `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE`.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use worker::{
 use crate::error::{Error, Result};
 use crate::store::{sql, Account, AccountStore};
 use crate::{
-    AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
+    cors_headers, AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
     CloudflareSetupProvisioner, HttpCall, HttpReply, OidcProvider, Outbound, SellRightSessions,
     MAX_BODY_BYTES,
 };
@@ -383,7 +383,25 @@ fn refuse(err: &Error) -> WorkerResult<Response> {
 }
 
 #[event(fetch)]
-pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Response> {
+pub async fn fetch(req: Request, env: Env, _ctx: Context) -> WorkerResult<Response> {
+    let web_origin = env
+        .var("WEB_ORIGIN")
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let mut response = if req.method() == Method::Options {
+        // A preflight reads nothing and is the same for everyone; the browser compares the origin.
+        Response::empty()?.with_status(204)
+    } else {
+        answer(req, env).await?
+    };
+    let headers = response.headers_mut();
+    for (name, value) in cors_headers(&web_origin) {
+        headers.set(name, &value)?;
+    }
+    Ok(response)
+}
+
+async fn answer(mut req: Request, env: Env) -> WorkerResult<Response> {
     let config = match config(&env) {
         Ok(config) => config,
         Err(err) => return refuse(&err),
@@ -423,7 +441,8 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
         &setting("IDENTITY_ORIGIN"),
         &setting("IDENTITY_STORE"),
         &setting("IDENTITY_STORE_HOST"),
-    );
+    )
+    .and_then(|sessions| sessions.cookie(&setting("IDENTITY_COOKIE")));
     let mut service = AccountService::new(
         D1AccountStore(env.d1("DB")?),
         FetchOutbound,

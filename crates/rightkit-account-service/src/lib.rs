@@ -58,8 +58,8 @@ pub use provision::{
 pub use sellright::{SellRightSessions, Sessions};
 #[cfg(feature = "service")]
 pub use service::{
-    AccountConfig, AccountRequest, AccountResponse, AccountService, Browser, API_PREFIX,
-    MAX_BODY_BYTES,
+    cors_headers, AccountConfig, AccountRequest, AccountResponse, AccountService, Browser,
+    API_PREFIX, MAX_BODY_BYTES,
 };
 #[cfg(feature = "service")]
 pub use store::{sql, Account, AccountStore, MemoryAccountStore, SCHEMA_SQL};

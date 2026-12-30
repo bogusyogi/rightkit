@@ -26,7 +26,7 @@ A web app on the same host as a SellRight store (`/v1/*` is the store, `/api/acc
 | `POST /session` | `{}` | as `/login/email` |
 | `POST /login/bind` | `{recovery_session}` alone | as `/login/email`; the vault account now belongs to the signed-in customer |
 
-Both need `Origin` equal to `WEB_ORIGIN`; a missing one is refused. The service sends the store only the `sr_cust` cookie, to `GET /v1/shop/auth/me`, with `x-store-slug` and `x-forwarded-host` taken from its own settings, never from the caller. The account is `sellright:<store>:<customer id>`, never the address. A customer whose address is unconfirmed is refused. A store that does not answer is `502`, not signed out.
+The app is served from a host of its own, never the store's: pages of one host can read each other. Both hosts must belong to one registrable domain, or the browser does not send the cookie. Both routes need `Origin` equal to `WEB_ORIGIN`, the app's; a missing one is refused. Any other route refuses a wrong `Origin` and takes a missing one, as the native apps send none. Answers carry CORS headers for that one origin. `IDENTITY_COOKIE` can name `__Host-sr_cust`, which no other host of the domain can plant. The service sends the store only the `sr_cust` cookie, to `GET /v1/shop/auth/me`, with `x-store-slug` and `x-forwarded-host` taken from its own settings, never from the caller. The account is `sellright:<store>:<customer id>`, never the address. A customer whose address is unconfirmed is refused. A store that does not answer is `502`, not signed out.
 
 A lost sign-in is reset at the store. Moving a vault to another customer takes the Cloudflare proof; a shop session alone cannot, and `/login/bind` with its `level1_session` is refused for a shop account.
 

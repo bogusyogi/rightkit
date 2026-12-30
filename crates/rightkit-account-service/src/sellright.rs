@@ -7,8 +7,9 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 use crate::{HttpCall, Outbound};
 
-/// The engine's customer session cookie, the only one ever forwarded.
-const COOKIE: &str = "sr_cust";
+/// The names the engine's customer session cookie may have. Only the configured one is read and forwarded. A browser
+/// takes a `__Host-` cookie from the exact host alone, so no other host of the domain can plant one.
+const COOKIES: [&str; 2] = ["sr_cust", "__Host-sr_cust"];
 const MAX_COOKIE_BYTES: usize = 512;
 const MAX_REPLY_BYTES: usize = 16 * 1024;
 const TIMEOUT_MS: u64 = 5_000;
@@ -31,12 +32,13 @@ pub struct SellRightSessions<O> {
     url: String,
     store: String,
     store_host: String,
+    cookie: &'static str,
 }
 
 impl<O: Outbound> SellRightSessions<O> {
     /// `None` unless all three settings are present and well formed. `identity_origin` is an
     /// `https` origin, or `http` on this machine. The store's slug and host are these settings
-    /// alone, never anything a caller sent.
+    /// alone, never anything a caller sent. The cookie is `sr_cust` unless [`Self::cookie`] says otherwise.
     pub fn new(outbound: O, identity_origin: &str, store: &str, store_host: &str) -> Option<Self> {
         let origin = url::Url::parse(identity_origin).ok()?;
         let local = matches!(origin.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
@@ -60,19 +62,28 @@ impl<O: Outbound> SellRightSessions<O> {
             url: format!("{}/v1/shop/auth/me", origin.origin().ascii_serialization()),
             store: store.to_owned(),
             store_host: store_host.to_owned(),
+            cookie: "sr_cust",
         })
+    }
+
+    /// Read the session from the cookie `name`; empty keeps the default. `None` for a name the engine does not use.
+    pub fn cookie(mut self, name: &str) -> Option<Self> {
+        if !name.is_empty() {
+            self.cookie = COOKIES.into_iter().find(|known| *known == name)?;
+        }
+        Some(self)
     }
 }
 
 /// The one session cookie of a `Cookie` header. Two different values are no credential: a cookie
 /// planted by another host of the same domain must not choose who is signed in.
-fn session_cookie(header: &str) -> Option<&str> {
+fn session_cookie<'h>(header: &'h str, cookie: &str) -> Option<&'h str> {
     let mut found = None;
     for part in header.split(';') {
         let Some((name, value)) = part.split_once('=') else {
             continue;
         };
-        if name.trim() != COOKIE {
+        if name.trim() != cookie {
             continue;
         }
         let value = value.trim();
@@ -93,7 +104,7 @@ impl<O: Outbound> Sessions for SellRightSessions<O> {
     }
 
     async fn customer(&self, cookie_header: &str) -> Result<Option<String>> {
-        let Some(token) = session_cookie(cookie_header) else {
+        let Some(token) = session_cookie(cookie_header, self.cookie) else {
             return Ok(None);
         };
         let call = HttpCall {
@@ -101,7 +112,7 @@ impl<O: Outbound> Sessions for SellRightSessions<O> {
             url: self.url.clone(),
             headers: vec![
                 ("accept", "application/json".to_owned()),
-                ("cookie", format!("{COOKIE}={token}")),
+                ("cookie", format!("{}={token}", self.cookie)),
                 // The engine takes the slug first, then the forwarded host.
                 ("x-store-slug", self.store.clone()),
                 ("x-forwarded-host", self.store_host.clone()),
