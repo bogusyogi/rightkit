@@ -263,7 +263,11 @@ func (s *Session) launch() error {
 	if s.config.Visible {
 		args = append(args, "--visible")
 	} else {
-		s.front = stayBehind()
+		watch, err := stayBehind(s.config.AppExe)
+		if err != nil {
+			return err
+		}
+		s.front = watch
 	}
 	opened, err := qa(s.config, "open", args, nil)
 	// Refused because of a session that someone else has open: that one is not ours to close.
@@ -293,7 +297,7 @@ func (s *Session) launch() error {
 	}
 	s.pid = report.PID
 	s.log = report.Log
-	return s.front.is(s.pid)
+	return s.front.fault()
 }
 
 // Open opens a session for journey: its evidence folder is EvidenceRoot/journey.
@@ -363,7 +367,7 @@ func (s *Session) restart() error {
 	if a != nil {
 		a.Restarts = append(a.Restarts, report.PID)
 	}
-	return s.front.is(s.pid)
+	return s.front.fault()
 }
 
 // leftOver is how right-ctl refuses a close whose restore is verified while the app's helpers still run.
