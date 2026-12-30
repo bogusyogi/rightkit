@@ -23,6 +23,7 @@
     "test:browser": "pnpm run build && node scripts/chromium-check.mjs",
     "test": "node scripts/wasm.mjs build && tsc -p tsconfig.test.json && node scripts/wasm.mjs copy dist/test && node --import ./dist/test/testing/load-core.js --test dist/test/*.test.js"
   },
+  "rightkit": { "packedBy": "gate" },
   "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public" },
   "repository": { "type": "git", "url": "git+https://github.com/bogusyogi/rightkit.git", "directory": "packages/vault-extension-core" },
   "packageManager": "pnpm@12.29.0"

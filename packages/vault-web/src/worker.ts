@@ -4,7 +4,7 @@
 //
 // The app's worker entry calls `startVaultWorker` with the wasm bindings it loaded and a store backend (IndexedDB in a
 // browser). Nothing here imports the wasm module or opens a database by path.
-import { accountHttp, driveSignUp, recoverBindEmail, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
+import { accountHttp, driveSignUp, recoverBindEmail, recoverBindSession, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInSession, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
 import { CoreError, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
@@ -402,6 +402,12 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return requireCore().recoverySheet(machine);
     },
 
+    async sign_in_session() {
+      signIn?.free();
+      signIn = await wasm.signInMachine();
+      return signInSession(signIn, deps.signUp?.http ?? accountHttp);
+    },
+
     async sign_in({ email, password, totp }) {
       signIn?.free();
       signIn = await wasm.signInMachine();
@@ -510,6 +516,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     async totp_enroll_verify({ seed, code }) {
       if (wasm.totpEnrollVerify === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
       return { valid: await wasm.totpEnrollVerify(seed, code, nowSeconds()) };
+    },
+
+    async recover_bind_session() {
+      if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
+      return recoverBindSession(recovery.instance, deps.signUp?.http ?? accountHttp);
     },
 
     async recover_bind_email({ email, password, totpSeed }) {

@@ -80,7 +80,7 @@ impl SessionOptions {
         self.build_inner(path, false, false)
     }
 
-    /// Build the encoder. `static_shape` says the graph declares a fixed time
+    /// Build the encoder. `static_shape` says the graph is not marked fusion safe and declares a fixed time
     /// dimension, which on DirectML requires the fusion workaround below.
     pub(crate) fn build_encoder(
         &self,
@@ -182,10 +182,10 @@ impl SessionOptions {
         // the DML partition compiler, which left a residual collapse when
         // `disable_graph_fusion` was set alone.
         //
-        // Costs roughly 2x encoder time, which is why it is scoped to exactly
-        // static + DirectML. REMOVAL CONDITION: an onnxruntime-directml release
-        // that fixes static-conformer fusion — drop it once a static DML decode
-        // passes the corpus without it.
+        // Costs up to 2x encoder time. The cause is the `Split` before the gated
+        // convolution's sigmoid: with two `Slice` nodes in its place the fused
+        // encoder matches the CPU (0.99999) and makes the same word errors. An
+        // export changed that way says `dml_fusion_safe` in its `config.json`.
         if static_shape && self.is_directml() {
             builder = builder
                 .with_config_entry("ep.dml.disable_graph_fusion", "1")

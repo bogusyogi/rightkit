@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "rightkit",
-  "version": "1",
-  "frozen": "1 b129ceb2a7122fdafbe9a41ad6b7117c228bd05b60a32134a08779f2d50e368b",
+  "version": "3",
+  "frozen": "3 38e4f3494453fd4939d1109c74f8908f62b383b51c1bc252ce90232d78442c94",
   "cases": [
     {
       "id": "R1",
@@ -21,10 +21,13 @@
         "commit bf8f310ff3"
       ],
       "check": {
+        "test": "check-case-r1",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R1"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -51,10 +54,13 @@
         "commit 73c1ce6c43"
       ],
       "check": {
+        "test": "check-case-r2",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R2"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -81,10 +87,13 @@
         "commit 11dfe5b8ab"
       ],
       "check": {
+        "test": "check-case-r3",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R3"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -110,10 +119,13 @@
         "commit d16f9e20a2"
       ],
       "check": {
+        "test": "check-case-r4",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R4"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -140,10 +152,13 @@
         "commit 4f461cd138"
       ],
       "check": {
+        "test": "check-case-r5",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R5"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -170,10 +185,13 @@
         "commit e77a3159ff"
       ],
       "check": {
+        "test": "check-case-r6",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R6"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -200,10 +218,13 @@
         "commit a1e6ab2b28"
       ],
       "check": {
+        "test": "check-case-r7",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R7"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -230,10 +251,13 @@
         "commit 3ca64cb217"
       ],
       "check": {
+        "test": "check-case-r8",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R8"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -259,10 +283,13 @@
         "commit ea3fe86148"
       ],
       "check": {
+        "test": "check-case-r9",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R9"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -289,10 +316,13 @@
         "commit 87156029ce"
       ],
       "check": {
+        "test": "check-case-r10",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R10"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -319,10 +349,13 @@
         "commit 93e7c5906b"
       ],
       "check": {
+        "test": "check-case-r11",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R11"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -349,10 +382,13 @@
         "commit c429d754dd"
       ],
       "check": {
+        "test": "check-case-r12",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R12"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -379,10 +415,13 @@
         "commit b6209dd533"
       ],
       "check": {
+        "test": "check-case-r13",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R13"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -409,10 +448,13 @@
         "commit 622b554ce5"
       ],
       "check": {
+        "test": "check-case-r14",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R14"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -439,10 +481,13 @@
         "commit 19cdbbb674"
       ],
       "check": {
+        "test": "check-case-r15",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R15"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -468,10 +513,13 @@
         "commit 05eb60eb5f"
       ],
       "check": {
+        "test": "check-case-r16",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R16"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -498,10 +546,13 @@
         "commit f63d9fa73e"
       ],
       "check": {
+        "test": "check-case-r17",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R17"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -528,10 +579,13 @@
         "commit 45f91233f6"
       ],
       "check": {
+        "test": "check-case-r18",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R18"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -558,10 +612,13 @@
         "commit 350e1896d8"
       ],
       "check": {
+        "test": "check-case-r19",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R19"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
@@ -588,16 +645,168 @@
         "commit c799995b08"
       ],
       "check": {
+        "test": "check-case-r20",
         "command": [
           "node",
           "scripts/regression/check-case.mjs",
-          "R20"
+          "{case}",
+          "{test}",
+          "{result}"
         ],
         "files": [
           "scripts/regression/check-case.mjs"
         ],
         "failure": "ChangeCoalescer suppresses RenameTarget removals even when seed_existing was never called",
         "passed": "PASS R20",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R21",
+      "cause": "e2e-app bundled a separate React for each linked @rightkit package",
+      "platform": "any",
+      "trigger": "Open the built page of the test app",
+      "expected": "One React in the page; the screens render",
+      "observed": "The page crashed on the first hook and every fixture journey failed",
+      "entry": "e2e-app/vite.config.ts",
+      "broken": "24f5a3eace5109960d07c37ef548ff1a583981ee",
+      "fixed": "9b16b2aab659aed9694d12be65401abd40d03f20",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "bogusyogi/rightkit#3750"
+      ],
+      "check": {
+        "test": "check-case-r21",
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "e2e-app bundles a React of its own for each linked package",
+        "passed": "PASS R21",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R22",
+      "cause": "The shared installer template added the additional plugin folder after includes that already use a plugin",
+      "platform": "any",
+      "trigger": "Build a signed installer of an app on Tauri 2.13",
+      "expected": "makensis builds the installer",
+      "observed": "makensis stopped: Plugin command System::Call conflicts with a plugin in another directory",
+      "entry": "r2-upload/pack/templates/nsis-in-place-upgrade.nsi",
+      "broken": "12d1983517f9012276cfd587f1f4d35c7cad2947",
+      "fixed": "df9baf5fe193512a5f196b53a6b80d4d05cbb4ec",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "bogusyogi/rightkit#3747"
+      ],
+      "check": {
+        "test": "check-case-r22",
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "the installer template adds a plugin folder after its first include",
+        "passed": "PASS R22",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "R23",
+      "cause": "History kept the previous tab's rows while the next tab was read",
+      "platform": "any",
+      "trigger": "Change tab in the history list while the read is slow",
+      "expected": "No rows of the previous tab are returned and loaded is false until the new rows come",
+      "observed": "The previous tab's rows were shown under the new tab",
+      "entry": "packages/library-ui/src/list/useLibraryQuery.ts useLibraryQuery",
+      "broken": "d420a92c84deb597a7562bdcb7001865c1a2e756",
+      "fixed": "051ce51fc94cf2a4b87398e5852cdf07833d9a2b",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "bogusyogi/rightkit#3735"
+      ]
+    },
+    {
+      "id": "R24",
+      "cause": "A confirmed voice stop or send whose words were not found in the text went to History only",
+      "platform": "any",
+      "trigger": "Stop or send by voice when the command's words cannot be cut from the text",
+      "expected": "The dictation is pasted, and send presses Enter",
+      "observed": "Nothing was pasted or copied, and send did not press Enter",
+      "entry": "crates/rightkit-dictation-runtime/src/runtime/finalize_transcript.rs",
+      "broken": "6964e2eeebf0a3745c0516aa8d3421b61686caa0",
+      "fixed": "cba5935e647e487f07155856527e70ccd0b09a4f",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960",
+        "bogusyogi/rightkit#3740"
+      ]
+    },
+    {
+      "id": "R25",
+      "cause": "On macOS the speech detector could not load once keyword spotting had started",
+      "platform": "macos",
+      "trigger": "Start keyword spotting, then the speech detector, in one process",
+      "expected": "Both load",
+      "observed": "The speech detector failed to load",
+      "entry": "crates/rightkit-dictation-inference/src/vad.rs",
+      "broken": "ec0109b99584cd31b9e3ae447dbfce91da1e154b",
+      "fixed": "64e63656746887afd75be7eeac3781f365d4860a",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#3725",
+        "bogusyogi/rightkit#3727"
+      ]
+    },
+    {
+      "id": "R26",
+      "cause": "A published crate named a version of a crate with publish = false, in its test dependencies",
+      "platform": "any",
+      "trigger": "Publish rightkit-vault-wasm 0.6.0",
+      "expected": "crates.io takes the package",
+      "observed": "no matching package named rightkit-vault-sync-server found, after both hosts had passed",
+      "entry": "crates/rightkit-vault-wasm/Cargo.toml",
+      "broken": "d7941b5535e19e7a6a06a7ebe0553004330ae435",
+      "fixed": "1c71ba1f17511de5d9c3c56ef6d2847178275da6",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "bogusyogi/rightkit#2960"
+      ],
+      "check": {
+        "test": "check-case-r26",
+        "command": [
+          "node",
+          "scripts/regression/check-case.mjs",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "scripts/regression/check-case.mjs"
+        ],
+        "failure": "a published crate names a version of a crate that is never published",
+        "passed": "PASS R26",
         "timeout_seconds": 30
       }
     }

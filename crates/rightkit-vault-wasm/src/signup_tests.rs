@@ -272,3 +272,126 @@ fn sign_up_takes_the_screen_only_on_return_or_while_unfinished() -> Result<()> {
     assert!(!sign_up_pending(None));
     Ok(())
 }
+
+const SESSION: &str = r#"{"account_id":"acct_1","access_ticket":"ticket-made-up","ticket_expires_at":1000,"level1_session":"session-made-up","session_expires_at":1000,"email":"ward-dev@example.com"}"#;
+const SIGNED_OUT: &str = r#"{"error":{"code":"signed_out"}}"#;
+
+/// Signed in at the account site: no account password anywhere, also not after a reload.
+#[test]
+fn a_session_makes_the_vault_and_connects_without_an_account_password() -> Result<()> {
+    let mut s = SignUp::new(config());
+    let mut keys = Keys::default();
+    let Effect::Session(r) = s.session()? else {
+        return Err(CoreError::internal());
+    };
+    assert!(r.with_session);
+    s.session_answer(200, SESSION)?;
+    assert_eq!(s.view().email, "ward-dev@example.com");
+    assert!(s.view().from_session && s.has_session_account());
+    assert_eq!(s.checkpoint()?, None, "nothing is kept before the vault");
+
+    s.session_master_password(master("short"), &mut keys)?;
+    assert_eq!(s.view().stage, Stage::MasterPassword);
+    assert!(!keys.open, "no vault below the floor");
+    s.session_master_password(master(MASTER), &mut keys)?;
+    assert_eq!(s.view().stage, Stage::RecoverySheet);
+    assert!(!s.has_session_account());
+    s.sheet_saved()?;
+
+    let kept = s.checkpoint()?.ok_or_else(CoreError::internal)?;
+    let mut s = SignUp::resume(config(), &kept)?;
+    let Effect::SignIn(r) = s.connect()? else {
+        return Err(CoreError::internal());
+    };
+    assert!(r.with_session);
+    // Signed out meanwhile: said so, and tried again without a password.
+    s.sign_in_answer(401, SIGNED_OUT)?;
+    assert_eq!(s.view().stage, Stage::SignInAgain);
+    assert!(s.view().error.is_some());
+    assert!(matches!(s.connect()?, Effect::SignIn(r) if r.with_session));
+    // Another person signed in there does not get this vault.
+    s.sign_in_answer(200, &SESSION.replace("acct_1", "acct_2"))?;
+    assert_eq!(s.view().stage, Stage::SignInAgain);
+    s.connect()?;
+    assert!(matches!(
+        s.sign_in_answer(200, SESSION)?,
+        Effect::Redirect { .. }
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_session_without_a_person_or_with_a_vault_starts_no_sign_up() -> Result<()> {
+    let taken = SESSION.replace(
+        r#""email""#,
+        r#""sync_worker_url":"https://w.example.workers.dev","email""#,
+    );
+    for (status, body) in [(401, SIGNED_OUT), (0, ""), (502, ""), (200, taken.as_str())] {
+        let mut s = SignUp::new(config());
+        s.session()?;
+        s.session_answer(status, body)?;
+        assert_eq!(s.view().stage, Stage::Account, "{status}");
+        assert!(s.view().error.is_some(), "{status}");
+        assert!(!s.has_session_account());
+    }
+    Ok(())
+}
+
+/// A set-up stored before this version still goes on with the account password.
+#[test]
+fn a_checkpoint_from_before_the_session_path_still_opens() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    s.sheet_saved()?;
+    let kept = s.checkpoint()?.ok_or_else(CoreError::internal)?;
+    let mut old: serde_json::Value =
+        serde_json::from_str(&kept).map_err(|_| CoreError::internal())?;
+    let removed = old.as_object_mut().and_then(|o| o.remove("from_session"));
+    assert!(removed.is_some());
+    let mut s = SignUp::resume(config(), &old.to_string())?;
+    assert!(!s.view().from_session);
+    assert!(
+        matches!(s.connect()?, Effect::None),
+        "asks for the password"
+    );
+    Ok(())
+}
+
+/// Back from Cloudflare without an answer: Connect is offered again. With one, the set-up goes on.
+#[test]
+fn a_tab_that_left_for_cloudflare_is_never_stuck() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    let (state, tab_key, sealed) = away(&mut s)?;
+    let kept = s.checkpoint()?.ok_or_else(CoreError::internal)?;
+
+    let mut back = SignUp::resume(config(), &kept)?;
+    assert_eq!(back.view().stage, Stage::Connect);
+    back.connect()?;
+    assert_eq!(back.view().stage, Stage::SignInAgain);
+
+    let mut answered = SignUp::resume(config(), &kept)?;
+    let query = format!("?code=good&state={state}");
+    assert!(matches!(
+        answered.returned(&query, &tab_key, &sealed, 1)?,
+        Effect::Provision(_)
+    ));
+    assert_eq!(answered.view().stage, Stage::Provisioning);
+    Ok(())
+}
+
+#[test]
+fn putting_off_an_upgrade_keeps_the_vaults_home() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    let (state, tab_key, sealed) = away(&mut s)?;
+    s.returned(&format!("?code=good&state={state}"), &tab_key, &sealed, 1)?;
+    s.provision_answer(
+        200,
+        r#"{"sync_worker_url":"https://w.example.workers.dev"}"#,
+    )?;
+    s.first_sync_done()?;
+    s.upgrade_worker()?;
+    s.later()?;
+    assert_eq!(s.view().stage, Stage::Done);
+    assert!(!s.view().local_only);
+    assert!(s.sync_origin().is_some());
+    Ok(())
+}

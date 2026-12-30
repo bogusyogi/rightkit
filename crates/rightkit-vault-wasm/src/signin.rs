@@ -15,7 +15,7 @@ use rightkit_vault_sync::{enroll_body, sign_in_browser, DeviceKeys, SignInState}
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::account::{self, AccountRequest, SignedIn};
+use crate::account::{self, AccountRequest, SessionState, SignedIn};
 use crate::app::app;
 use crate::crypt::{hex_encode, seal_device_keys, seeds_of};
 use crate::error::{from_vault, Code, CoreError, Result};
@@ -35,6 +35,15 @@ impl core::fmt::Debug for WorkerRequest {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "WorkerRequest({})", self.url)
     }
+}
+
+/// What the page draws from, before it asks for a master password.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub state: SessionState,
+    pub email: Option<String>,
+    pub sync_address: Option<String>,
 }
 
 #[derive(Default)]
@@ -119,6 +128,28 @@ impl SignIn {
             .map(|o| o.as_str().to_string());
         self.signed_in = Some(signed_in);
         Ok(address)
+    }
+
+    /// Ask the account site who is signed in here (`POST /session`).
+    pub fn session_request() -> Result<AccountRequest> {
+        account::session()
+    }
+
+    /// Where this browser stands, the address signed in, and the vault's address. With a vault, sign-in goes on with
+    /// `challenge_request`; without one, sign-up does.
+    pub fn session_answer(&mut self, status: u16, body: &str) -> Session {
+        *self = SignIn::default();
+        let (state, signed_in) = account::read_session(status, body);
+        let answer = Session {
+            state,
+            email: signed_in.as_ref().and_then(|s| s.email.clone()),
+            sync_address: signed_in
+                .as_ref()
+                .and_then(|s| s.sync_worker.as_ref())
+                .map(|o| o.as_str().to_string()),
+        };
+        self.signed_in = signed_in;
+        answer
     }
 
     fn account(&self) -> Result<(&SignedIn, &str)> {
@@ -362,6 +393,23 @@ mod tests {
                 expected
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_account_sites_session_leads_to_the_vaults_challenge() -> Result<()> {
+        let mut s = SignIn::default();
+        let out = s.session_answer(401, r#"{"error":{"code":"signed_out"}}"#);
+        assert_eq!((out.state, out.email), (SessionState::SignedOut, None));
+        assert!(s.challenge_request().is_err());
+        let login = json!({"account_id": ACCOUNT, "sync_worker_url": ORIGIN, "email": "a@example.com",
+            "access_ticket": "ticket-made-up", "ticket_expires_at": 9});
+        let out = s.session_answer(200, &login.to_string());
+        assert_eq!(out.state, SessionState::WithVault);
+        assert_eq!(out.email.as_deref(), Some("a@example.com"));
+        assert_eq!(out.sync_address.as_deref(), Some(ORIGIN));
+        let first = s.challenge_request()?;
+        assert_eq!(first.url, format!("{ORIGIN}/v2/auth/challenge"));
         Ok(())
     }
 

@@ -10,9 +10,8 @@ import Security
 /// `RootKeyStore` & `ChooserKeySessionStore` over RightKitCredentials' `SecretsStore`.
 ///
 /// Defaults to `.biometryCurrentSet` (real Keychain `.biometryCurrentSet` access control, so adding or
-/// removing a face or finger invalidates the stored key). Callers that explicitly target a device or
-/// policy allowing passcode fallback behind a biometrics-only `LAContext` gate may pass
-/// `desiredProtection: .userPresenceWithBiometricGate` (or set it on the configuration): the device passcode then works.
+/// removing a face or finger invalidates the stored key). `desiredProtection: .userPresenceWithBiometricGate` (or the
+/// same on the configuration) asks for Face ID or Touch ID first and accepts the device passcode instead.
 public struct RightKitRootKeyStore: ChooserKeySessionStore {
     private let secrets: SecretsStore
     private let account: String

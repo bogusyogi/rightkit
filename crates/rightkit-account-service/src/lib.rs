@@ -59,7 +59,7 @@ pub use provision::{
     BundleSource, CloudflareSetupProvisioner, ProvisionRequest, Provisioner, CLEANUP_CRON,
 };
 #[cfg(feature = "service")]
-pub use sellright::{SellRightSessions, Sessions};
+pub use sellright::{Customer, SellRightSessions, Sessions};
 #[cfg(feature = "service")]
 pub use service::{
     cors_headers, AccountConfig, AccountRequest, AccountResponse, AccountService, Browser,

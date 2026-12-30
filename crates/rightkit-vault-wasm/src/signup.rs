@@ -68,6 +68,8 @@ pub enum Effect {
     /// Send, then call the answer method named.
     SignUp(AccountRequest),
     SignIn(AccountRequest),
+    /// Ask who is signed in at the account site; answered to `session_answer`.
+    Session(AccountRequest),
     Provision(AccountRequest),
     /// Keep `tab_key` for this tab only and `sealed` in the browser, then go to `url` in this tab.
     Redirect {
@@ -90,6 +92,9 @@ struct Checkpoint {
     local_only: bool,
     #[serde(default)]
     left: bool,
+    /// The account is that of the person signed in at the account site: no account password is ever asked here.
+    #[serde(default)]
+    from_session: bool,
     public_key: String,
     salt: String,
     kdf: Value,
@@ -125,6 +130,8 @@ pub struct View<'a> {
     pub step: u8,
     pub email: &'a str,
     pub sync_address: Option<&'a str>,
+    /// Signed in at the account site: a refused sign-in is mended there, not with a password here.
+    pub from_session: bool,
     /// The vault stays in this browser until Cloudflare is connected.
     pub local_only: bool,
     pub error: Option<&'static str>,
@@ -137,6 +144,8 @@ pub struct SignUp {
     cp: Checkpoint,
     /// Held only between the account screen and the sign-in that follows.
     account_password: Option<Zeroizing<String>>,
+    /// The account the account site's session named, until its vault is made.
+    session_account: Option<String>,
     /// Held only while `/signup/email` is in flight.
     master: Option<Zeroizing<String>>,
     error: Option<&'static str>,
@@ -154,12 +163,14 @@ impl SignUp {
                 sheet: None,
                 local_only: false,
                 left: false,
+                from_session: false,
                 public_key: String::new(),
                 salt: String::new(),
                 kdf: Value::Null,
                 owner_claim: Value::Null,
             },
             account_password: None,
+            session_account: None,
             master: None,
             error: None,
         }
@@ -173,7 +184,8 @@ impl SignUp {
         s.cp = cp;
         s.cp.stage = match s.cp.stage {
             Stage::MasterPassword | Stage::CreatingAccount => Stage::Account,
-            Stage::SignInAgain | Stage::ProvisionFailed => Stage::Connect,
+            // Also a tab that left for Cloudflare: it is back without an answer unless `returned` says otherwise.
+            Stage::SignInAgain | Stage::ProvisionFailed | Stage::Provisioning => Stage::Connect,
             other => other,
         };
         Ok(s)
@@ -200,6 +212,7 @@ impl SignUp {
             step,
             email: &self.cp.email,
             sync_address: self.cp.sync_worker.as_deref(),
+            from_session: self.cp.from_session,
             local_only: self.cp.local_only,
             error: self.error,
             keys_held: self.cp.stage == Stage::RecoverySheet,
@@ -222,6 +235,62 @@ impl SignUp {
         Effect::None
     }
 
+    /// Start from the account site's session instead of an email and account password.
+    pub fn session(&mut self) -> Result<Effect> {
+        self.at(&[Stage::Account, Stage::MasterPassword])?;
+        self.cp.stage = Stage::Account;
+        Ok(Effect::Session(account::session()?))
+    }
+
+    pub fn session_answer(&mut self, status: u16, body: &str) -> Result<Effect> {
+        self.at(&[Stage::Account])?;
+        self.session_account = None;
+        let (state, signed_in) = account::read_session(status, body);
+        if let Some(error) = state.error() {
+            return Ok(self.refuse(Stage::Account, error));
+        }
+        let signed_in = signed_in.ok_or_else(CoreError::internal)?;
+        if signed_in.sync_worker.is_some() {
+            // A second vault would never open what the first one holds.
+            return Ok(self.refuse(
+                Stage::Account,
+                CoreError::new(Code::Conflict, "This account already has a vault."),
+            ));
+        }
+        self.cp.email = signed_in.email.ok_or_else(CoreError::internal)?;
+        self.cp.from_session = true;
+        self.session_account = Some(signed_in.account_id);
+        self.account_password = None;
+        self.cp.stage = Stage::MasterPassword;
+        Ok(Effect::None)
+    }
+
+    /// Does the master password make the vault at once, with [`SignUp::session_master_password`]?
+    pub fn has_session_account(&self) -> bool {
+        self.session_account.is_some()
+    }
+
+    /// Screen 2 after [`SignUp::session`]: the account exists, so the vault is made here and nothing is sent.
+    pub fn session_master_password(
+        &mut self,
+        master: Zeroizing<String>,
+        keys: &mut dyn KeyCeremony,
+    ) -> Result<Effect> {
+        self.at(&[Stage::MasterPassword])?;
+        let account_id = self
+            .session_account
+            .clone()
+            .ok_or_else(|| CoreError::invalid("Sign in to your account first."))?;
+        if let Err(error) = keys.check_strength(&master) {
+            return Ok(self.refuse(Stage::MasterPassword, error));
+        }
+        let effect = self.make_vault(account_id, master, keys)?;
+        if self.cp.stage == Stage::RecoverySheet {
+            self.session_account = None;
+        }
+        Ok(effect)
+    }
+
     /// Screen 1: the level-1 email and account password. Also how the person goes back and changes them.
     pub fn account(&mut self, email: &str, account_password: &str) -> Result<Effect> {
         self.at(&[Stage::Account, Stage::MasterPassword])?;
@@ -236,6 +305,8 @@ impl SignUp {
             ));
         }
         self.account_password = Some(Zeroizing::new(account_password.to_string()));
+        self.session_account = None;
+        self.cp.from_session = false;
         self.cp.email = email;
         self.cp.stage = Stage::MasterPassword;
         Ok(Effect::None)
@@ -295,6 +366,15 @@ impl SignUp {
                 return Ok(self.refuse(back, error));
             }
         };
+        self.make_vault(account_id, master, keys)
+    }
+
+    fn make_vault(
+        &mut self,
+        account_id: String,
+        master: Zeroizing<String>,
+        keys: &mut dyn KeyCeremony,
+    ) -> Result<Effect> {
         let created = keys.create_vault(&account_id, &master);
         drop(master);
         let created = match created {
@@ -343,7 +423,8 @@ impl SignUp {
     pub fn later(&mut self) -> Result<Effect> {
         self.at(&[Stage::Connect, Stage::SignInAgain, Stage::ProvisionFailed])?;
         self.cp.sheet = None;
-        self.cp.local_only = true;
+        // A vault that already has its home keeps it: only an upgrade was put off.
+        self.cp.local_only = self.cp.sync_worker.is_none();
         self.cp.stage = Stage::Done;
         self.account_password = None;
         Ok(Effect::ForgetRedirect)
@@ -352,7 +433,20 @@ impl SignUp {
     /// The Connect button. Signs in for a level-1 session, then leaves for Cloudflare in this tab.
     /// Also supports upgrading an already-claimed Worker (`Stage::Done`, `!local_only`, P1.2).
     pub fn connect(&mut self) -> Result<Effect> {
-        self.at(&[Stage::Connect, Stage::ProvisionFailed, Stage::Done])?;
+        self.at(if self.cp.from_session {
+            &[
+                Stage::Connect,
+                Stage::SignInAgain,
+                Stage::ProvisionFailed,
+                Stage::Done,
+            ]
+        } else {
+            &[Stage::Connect, Stage::ProvisionFailed, Stage::Done]
+        })?;
+        if self.cp.from_session {
+            self.cp.stage = Stage::SignInAgain;
+            return Ok(Effect::SignIn(account::session()?));
+        }
         // A level-1 session token is used once (Contracts v1.3), so every departure signs in for a fresh one.
         match &self.account_password {
             Some(password) => {
@@ -378,6 +472,9 @@ impl SignUp {
     /// The account password typed again after a reload, or with an authenticator code.
     pub fn sign_in_again(&mut self, account_password: &str, totp_code: &str) -> Result<Effect> {
         self.at(&[Stage::SignInAgain])?;
+        if self.cp.from_session {
+            return self.connect();
+        }
         let request = account::login_email(&self.cp.email, account_password, Some(totp_code))?;
         self.account_password = Some(Zeroizing::new(account_password.to_string()));
         Ok(Effect::SignIn(request))
@@ -385,7 +482,17 @@ impl SignUp {
 
     pub fn sign_in_answer(&mut self, status: u16, body: &str) -> Result<Effect> {
         self.at(&[Stage::SignInAgain])?;
-        match account::read_login(status, body) {
+        let answer = if self.cp.from_session {
+            let (state, signed_in) = account::read_session(status, body);
+            match (state.error(), signed_in) {
+                (None, Some(signed_in)) => Ok(signed_in),
+                (Some(error), _) => Err(error),
+                (None, None) => Err(CoreError::internal()),
+            }
+        } else {
+            account::read_login(status, body)
+        };
+        match answer {
             Ok(signed_in) if signed_in.account_id == self.cp.account_id => {
                 if signed_in.level1_session.is_empty() {
                     return Ok(self.refuse(
@@ -432,7 +539,7 @@ impl SignUp {
         })
     }
 
-    /// The tab is back from Cloudflare with `query`. Needs no open vault.
+    /// The tab is back from Cloudflare with `query`, after a reload. Needs no open vault.
     pub fn returned(
         &mut self,
         query: &str,
@@ -440,7 +547,7 @@ impl SignUp {
         sealed: &str,
         now_seconds: u64,
     ) -> Result<Effect> {
-        self.at(&[Stage::Provisioning])?;
+        self.at(&[Stage::Provisioning, Stage::Connect])?;
         let failed = |s: &mut SignUp, message: &'static str| {
             s.refuse(Stage::ProvisionFailed, CoreError::invalid(message));
             Ok(Effect::ForgetRedirect)
@@ -473,6 +580,7 @@ impl SignUp {
             kdf: &self.cp.kdf,
         })?;
         drop(Zeroizing::new(record.level1_session));
+        self.cp.stage = Stage::Provisioning;
         Ok(Effect::Provision(request))
     }
 

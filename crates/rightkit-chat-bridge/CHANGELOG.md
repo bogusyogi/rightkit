@@ -1,4 +1,10 @@
 # Changelog
+
+## 0.3.14
+
+- Added: a cloud session beside the linked computers. The host app writes its members (`chat::links::set_cloud_members`), each is listed under its name as one chat, `send` and `reply` reach it through the host's mailbox, and a removed or ended key is refused with the reason. `chat::cloud::deliver` puts a session's message into the chat it names, as a guest's. -core and -adapters 0.1.2.
+- Added: a host mailbox (`chat::links::set_mailbox`) takes a message when no direct way reached the computer.
+- Changed: a configured ssh goes before a device link that runs over a relay.
 ## 0.3.13
 
 - Fixed (bogusyogi/prana#905): the `peers` column now reads `wakes when idle`, `read at its next turn`, `held for its user's approval` or `not reachable: <why>` for a live chat.

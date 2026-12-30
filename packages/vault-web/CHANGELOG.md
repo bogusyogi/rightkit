@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Breaking (`WASM_ABI_VERSION = 10`): `sign_in_session`, `recover_bind_session` and the sign-up action `session` use the session of the account site, on a host of its own; its cookie is sent only where the core says so. `SignUpView.fromSession`.
+
 ## 0.7.0
 
 - Breaking (`WASM_ABI_VERSION = 9`): passkey enrolment, the Google and Apple redirect and the recovery passkey are the core's; the worker stores each step. New commands `recovery_code_pending` and `recovery_code_saved`; `change_password` reports `passwordChanged` and `syncOwed`.

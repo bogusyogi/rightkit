@@ -397,6 +397,12 @@ features = "swift,windows-resources"
 [workspace.rightkit-dictation-core]
 features = "settings-store"
 
+# Replays the owner's recordings through the production cut. It needs models and private recordings, so Gate only builds it.
+[workspace.rightkit-dictation-engine]
+extra_build = [
+  { systems = ["macos", "windows"], cmd = "cargo build --release --locked -p rightkit-dictation-engine --example command_cut_replay --example kws_bench", outputs = ["release/examples/command_cut_replay{exe}", "release/examples/kws_bench{exe}"] },
+]
+
 [workspace.rightkit-dictation-ffi]
 features = "session"
 
@@ -720,8 +726,8 @@ kind = "go"
 toolchain = "go1.27.5"
 extra_reads = ["crates/rightkit-qa/src/embedded/mod.rs", "crates/rightkit-qa-host/src/service/session.rs", "crates/rightkit-tauri-shell/src/devtools.rs"]
 build = [
-  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}"] },
-  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}"] },
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}", "bin/right-model{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}", "bin/right-model{exe}"] },
 ]
 tests = ["go vet ./...", "go test ./..."]
 

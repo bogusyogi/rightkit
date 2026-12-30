@@ -2,12 +2,13 @@
 // Deterministic regression verifiers for RightKit's historical bug register (`regressions.json`).
 // JS/Node cases dynamically import and execute the checked-out revision's real modules (no mocks);
 // config, workflow, TypeScript, Rust, and Swift cases verify the exact structural root-cause fix.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const id = process.argv[2];
+// With `legion regression replay` it gets the test's name and a file for its one result.
+const [id, testName, resultFile] = process.argv.slice(2);
 const cwd = process.cwd();
 
 const read = (rel) => {
@@ -17,12 +18,17 @@ const read = (rel) => {
 
 const importLocal = (rel) => import(pathToFileURL(path.resolve(cwd, rel)).href);
 
+const result = (status, reason) => {
+  if (resultFile) writeFileSync(resultFile, JSON.stringify({ schema: 1, case: id, test: testName, status, reason }), { flag: "wx" });
+};
 const fail = (msg) => {
+  result("fail", msg);
   console.error(`FAIL ${id}: ${msg}`);
   process.exit(1);
 };
 
 const pass = () => {
+  result("pass", `PASS ${id}`);
   console.log(`PASS ${id}`);
   process.exit(0);
 };
@@ -211,14 +217,27 @@ switch (id) {
   }
 
   case "R9": {
+    const problem = "vault-web resumes disabled workers.dev Worker without verifying OWNER_ROOT_SIGN_KEY in Worker settings";
     const src = read("packages/vault-web/src/cloudflare-setup.ts");
+    if (src) {
+      if (
+        !src.includes("/workers/scripts/${options.workerName}/settings")
+        || !src.includes('b.name === "OWNER_ROOT_SIGN_KEY"')
+        || !src.includes("keyBinding.text !== ownerRootSignKey")
+      ) {
+        fail(problem);
+      }
+      pass();
+    }
+    // vault-web 0.7.0 dropped the browser setup; rightkit-cloudflare-setup does it, and tells its own Worker by the owner tag.
+    const setup = read("crates/rightkit-cloudflare-setup/src/setup.rs");
+    const tests = read("crates/rightkit-cloudflare-setup/src/tests.rs");
     if (
-      !src
-      || !src.includes("/workers/scripts/${options.workerName}/settings")
-      || !src.includes('b.name === "OWNER_ROOT_SIGN_KEY"')
-      || !src.includes("keyBinding.text !== ownerRootSignKey")
+      !setup
+      || !/if !existing\.has_tag\(&plan\.owner_tag\) \{\s*return Err\(SetupError::ForeignWorker/.test(setup)
+      || !tests?.includes("fn refuses_untagged_worker_even_when_workers_dev_is_off()")
     ) {
-      fail("vault-web resumes disabled workers.dev Worker without verifying OWNER_ROOT_SIGN_KEY in Worker settings");
+      fail(problem);
     }
     pass();
   }
@@ -269,15 +288,20 @@ switch (id) {
   }
 
   case "R14": {
+    const problem = "vault-web Cloudflare OAuth revocation lacks AbortSignal timeout or handedOver double-revoke guard";
     const src = read("packages/vault-web/src/cloudflare-setup.ts");
-    if (
-      !src
-      || !src.includes("AbortSignal.timeout(REVOKE_TIMEOUT_MS)")
-      || !src.includes("let handedOver = false")
-      || !src.includes("if (!handedOver) await revokeOAuthToken(")
-    ) {
-      fail("vault-web Cloudflare OAuth revocation lacks AbortSignal timeout or handedOver double-revoke guard");
+    if (src) {
+      if (
+        !src.includes("AbortSignal.timeout(REVOKE_TIMEOUT_MS)")
+        || !src.includes("let handedOver = false")
+        || !src.includes("if (!handedOver) await revokeOAuthToken(")
+      ) {
+        fail(problem);
+      }
+      pass();
     }
+    // vault-web 0.7.0 dropped the browser setup; rightkit-account-service gives the token back now.
+    if (!read("crates/rightkit-account-service/src/entry.rs")?.includes(".send_with_signal(")) fail(problem);
     pass();
   }
 
@@ -349,6 +373,38 @@ switch (id) {
       || !src.includes("touch.first == First::RenameTarget && !self.seeded")
     ) {
       fail("ChangeCoalescer suppresses RenameTarget removals even when seed_existing was never called");
+    }
+    pass();
+  }
+
+  case "R21": {
+    const src = read("e2e-app/vite.config.ts");
+    const deduped = /dedupe:\s*\[([^\]]*)\]/.exec(src ?? "")?.[1] ?? "";
+    if (!deduped.includes('"react"') || !deduped.includes('"react-dom"')) {
+      fail("e2e-app bundles a React of its own for each linked package");
+    }
+    pass();
+  }
+
+  case "R22": {
+    const src = read("r2-upload/pack/templates/nsis-in-place-upgrade.nsi") ?? "";
+    const firstInclude = src.indexOf("\n!include ");
+    const lastFolder = src.lastIndexOf("!addplugindir ");
+    if (firstInclude < 0 || lastFolder < 0 || firstInclude < lastFolder) {
+      fail("the installer template adds a plugin folder after its first include");
+    }
+    pass();
+  }
+
+  case "R26": {
+    const manifests = readdirSync("crates").map((name) => [name, read(`crates/${name}/Cargo.toml`)]).filter(([, text]) => text);
+    const unpublished = new Set(manifests.filter(([, text]) => /^publish\s*=\s*false/m.test(text)).map(([name]) => name));
+    const versioned = manifests.filter(([name]) => !unpublished.has(name)).flatMap(([name, text]) =>
+      [...text.matchAll(/^(rightkit-[a-z0-9-]+)\s*=\s*\{([^}]*)\}/gm)]
+        .filter(([, needs, how]) => unpublished.has(needs) && /\bversion\s*=/.test(how)).map(([, needs]) => `${name} -> ${needs}`));
+    if (versioned.length > 0) {
+      console.error(versioned.join("\n"));
+      fail("a published crate names a version of a crate that is never published");
     }
     pass();
   }

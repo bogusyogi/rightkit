@@ -1066,27 +1066,6 @@ impl AsrRuntime {
         work(self)
     }
 
-    /// `with_inference_lease` for OPTIONAL work: the lease is awaited only until `deadline`.
-    /// Returns `Err` without running `work` when another decode still holds the gate then, so
-    /// optional alignment never starts after a lease wait has exhausted its budget. Core ML
-    /// and ONNX share the same process-wide gate as `with_inference_lease`.
-    pub fn with_inference_lease_until<T>(
-        &mut self,
-        owner: &'static str,
-        deadline: std::time::Instant,
-        work: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let Some(_lease) = crate::inference_gate::lease_until(owner, deadline) else {
-            return Err(format!(
-                "inference lease not available before the deadline ({owner})"
-            ));
-        };
-        if crate::inference_gate::deadline_passed(Some(deadline)) {
-            return Err(crate::inference_gate::ALIGNMENT_DEADLINE_ERROR.to_string());
-        }
-        work(self)
-    }
-
     pub fn transcribe(&mut self, samples: &[f32]) -> Result<String, String> {
         let owner = match self {
             #[cfg(not(target_os = "macos"))]

@@ -995,6 +995,11 @@ pub fn read_remote(
     session: &str,
     limit: usize,
 ) -> Result<Found, SaidError> {
+    if super::links::cloud_address(link).is_some() {
+        return Err(SaidError::Refused(
+            "a cloud session has no typed words of the user to read".into(),
+        ));
+    }
     if !valid_id(session) {
         return Err(SaidError::Refused(
             "that is not a chat id (letters, digits, - and _ only)".into(),

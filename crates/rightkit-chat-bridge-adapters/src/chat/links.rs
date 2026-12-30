@@ -252,6 +252,9 @@ pub fn poll(
     twin: Option<Link>,
     deadline: Option<Instant>,
 ) -> RemoteChats {
+    if cloud_address(&link).is_some() {
+        return cloud_chats(store, link);
+    }
     let first = poll_link(store, link, deadline);
     match twin {
         Some(twin) if first.listing.is_err() && !MESH_REFUSED.with(std::cell::Cell::get) => {
@@ -355,6 +358,10 @@ pub fn poll_link(store: &Store, mut link: Link, deadline: Option<Instant>) -> Re
 /// is asked again over the ssh link of the same computer, when there is one; the error is
 /// the device link's when both fail.
 pub fn list_chats_or_twin(store: &Store, link: &Link) -> Result<RemoteListing, String> {
+    // Also one that is gone resolves, so that a message to it is refused with the reason.
+    if let Some(member) = cloud_member(store, link) {
+        return Ok(cloud_listing(&member));
+    }
     match list_chats(link) {
         Ok(listing) => Ok(listing),
         Err(first) if MESH_REFUSED.with(std::cell::Cell::get) => Err(first),
@@ -546,6 +553,13 @@ pub fn post_traced_inner(
     env: &Envelope,
     verdict: Option<Duration>,
 ) -> (Result<Value, String>, PostTrace) {
+    if cloud_address(link).is_some() {
+        let trace = PostTrace {
+            transport: "mailbox",
+            ..PostTrace::default()
+        };
+        return (post_cloud(store, link, env), trace);
+    }
     if super::mesh::mesh_id(link).is_none() {
         let trace = PostTrace {
             transport: "ssh",
@@ -696,7 +710,36 @@ pub fn post_traced_inner(
 
 /// Post one receipt update to the sending computer over `link`: `<cli> chat receipt-post
 /// <base64 json>`. Ok when that computer stored it.
+/// A message to a cloud member: refused when its key is gone, otherwise left in the host's mailbox.
+fn post_cloud(store: Option<&Store>, link: &Link, env: &Envelope) -> Result<Value, String> {
+    let member = match store {
+        Some(store) => cloud_member(store, link),
+        None => Store::open_default()
+            .ok()
+            .and_then(|store| cloud_member(&store, link)),
+    };
+    let why = match &member {
+        None => Some("it is no longer a member of your circle"),
+        Some(member) => member.gone.as_deref(),
+    };
+    if let Some(why) = why {
+        return Ok(serde_json::json!({
+            "msg_id": env.id,
+            "status": "refused",
+            "detail": format!("{} cannot be reached: {why}", link.device),
+        }));
+    }
+    let mailbox = MAILBOX.read().ok().and_then(|slot| slot.clone());
+    mailbox
+        .and_then(|mailbox| mailbox.leave(link, env))
+        .ok_or_else(|| format!("{}: no mailbox is connected here", link.device))
+}
+
 pub fn post_receipt(link: &Link, update: &Update) -> Result<(), String> {
+    // The mailbox itself says what became of a message to or from a cloud session.
+    if cloud_address(link).is_some() {
+        return Ok(());
+    }
     let json = serde_json::to_string(update).map_err(|e| e.to_string())?;
     let encoded = rightkit_crypto::base64_encode(json.as_bytes());
     let value: Value = if super::mesh::mesh_id(link).is_some() {
