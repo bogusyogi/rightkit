@@ -31,6 +31,7 @@ import { exportCommit, exportWorktree, gitEnv, listCommitFiles, readJson, readOb
 import { loadTomlParse } from "./ci/toml-parser.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./ci/trust-roots.mjs";
 import { ungatedPackages, unrunNodeTests } from "./ci/unrun-node-tests.mjs";
+import { regressionProblems } from "./ci/regressions-hold.mjs";
 import { unitTestsPresentProblems } from "./ci/unit-tests-present.mjs";
 import { copyProblems } from "./ownership/catalog.mjs";
 
@@ -650,6 +651,12 @@ function unitTestsPresent({ root, files }) {
   return unitTestsPresentProblems({ root, files });
 }
 
+/** G47: no failure in regressions.json is back. */
+function regressionsHold({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  return regressionProblems({ root, register: readJson(root, "regressions.json") });
+}
+
 export const RULES = Object.freeze([
   { id: "eol-pinned", gap: "G25", run: eolPinned },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
@@ -667,6 +674,7 @@ export const RULES = Object.freeze([
   { id: "breaking-version", gap: "G39", run: breakingVersion },
   { id: "node-tests-run", gap: "G42", run: nodeTestsRun },
   { id: "unit-tests-present", gap: "G46", run: unitTestsPresent },
+  { id: "regressions-hold", gap: "G47", run: regressionsHold },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "qa-platform", gap: "G13", run: qaPlatform },
   { id: "test-harness", gap: "G14", run: testHarness },
