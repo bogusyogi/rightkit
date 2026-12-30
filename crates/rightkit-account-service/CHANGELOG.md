@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: `BUNDLE_DIR`, and the Worker host's `BUNDLE` bucket, hold the `dist` of `@rightkit/cloudflare-workers` as published. The hand-made `manifest.json` of one Worker is no longer read.
+
 ## 0.3.0
 
 - The `server` feature and the program `rightkit-account-service`: the service on a server of its own, with SQLite, a ticket key made at the first start, and the vault Worker bundle in a folder. The settings have the Worker host's names.

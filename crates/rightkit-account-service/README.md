@@ -72,12 +72,7 @@ Error codes a client acts on: `account_exists`, `login_refused`, `totp_required`
 
 ## Hosts
 
-The Worker host (`wrangler.toml`) uses D1, `fetch`, and an R2 bucket bound as `BUNDLE` holding the vault Worker it installs: each file of the packaged `rightkit-vault-sync-worker` under its path, and `manifest.json`:
-
-```json
-{"main_module": "index.js", "compatibility_date": "2026-04-01",
- "files": [{"path": "index.js", "content_type": "application/javascript+module", "sha256": "..."}]}
-```
+The Worker host (`wrangler.toml`) uses D1, `fetch`, and an R2 bucket bound as `BUNDLE` holding the `dist` of `@rightkit/cloudflare-workers`, version 0.2.0 or newer, as published: `manifest.json` and the folders beside it. It installs `vault-sync`; the package's other Workers may stay, and are not used.
 
 The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through the host's outbound calls.
 
@@ -94,7 +89,7 @@ The OAuth scope names, the revoke endpoint, Worker-to-Worker claim over `workers
 | `APP_PROFILE` | `ward` or `prana` |
 | `LISTEN` | default `127.0.0.1:8790`. Use a private address when the web server runs in a container; never a public one |
 | `DATA_DIR` | the accounts, `ticket.key` and which app they are for; made private to the user. See Backup |
-| `BUNDLE_DIR` | the packaged vault Worker and its `manifest.json`, as for `BUNDLE` above |
+| `BUNDLE_DIR` | the `dist` folder of `@rightkit/cloudflare-workers`, as for `BUNDLE` above |
 | `CLIENT_IP_HEADER` | required: the header the web server sets to the caller's address. A request without exactly one address in it is refused; the request limits rest on it |
 | `WEB_ORIGIN`, `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE` | as for the Worker host |
 
