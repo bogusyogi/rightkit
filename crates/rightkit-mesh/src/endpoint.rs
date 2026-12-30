@@ -37,7 +37,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::caps::{PathKind, RELAY_CIRCLE_MONTH, RELAY_TRANSFER_MAX, RelayBudget};
 use crate::error::MeshError;
 use crate::hello::{
-    ALPN_HELLO, CAP_IDLE_CLOSE, HelloBook, HelloHandler, PeerHello, clamp_build, spawn_hello,
+    ALPN_HELLO, CAP_IDLE_CLOSE, HelloBook, HelloHandler, PeerHello, clamp_build, fetch_hello,
+    spawn_hello,
 };
 use crate::identity::{PeerTrust, secret_key_from_seed};
 use crate::keys::KeyExchange;
@@ -1167,6 +1168,20 @@ impl Mesh {
         self.hello.cached(peer)
     }
 
+    /// [`Mesh::peer_hello`] asked again now, for a caller about to refuse on the cached answer:
+    /// the peer may have been updated since (bogusyogi/prana#562). Waits for the answer, 8 s at
+    /// most; an attempt that fails keeps the cached one.
+    pub async fn peer_hello_now(&self, peer: &[u8; 32]) -> PeerHello {
+        if !self.dialable(peer, ALPN_HELLO).unwrap_or(false) {
+            return self.hello.cached(peer);
+        }
+        let Ok(addr) = self.peer_addr(peer) else {
+            return self.hello.cached(peer);
+        };
+        let fetched = fetch_hello(&self.endpoint, addr).await;
+        self.hello.record(peer, fetched)
+    }
+
     /// Tell iroh the network changed (wake from sleep, Wi-Fi switch) and forget the shared dial
     /// cache (Pulse #560): a cached connection from before the change is likely dead and would cost
     /// a failed first stream. Nothing is closed: an entry only leaves the cache, and a stream in
@@ -1877,6 +1892,11 @@ impl SyncMesh {
     /// See [`Mesh::peer_hello`]: cached only, with a background fetch; never blocks on the network.
     pub fn peer_hello(&self, peer: &[u8; 32]) -> PeerHello {
         self.mesh.peer_hello(peer)
+    }
+
+    /// See [`Mesh::peer_hello_now`]. Blocks.
+    pub fn peer_hello_now(&self, peer: &[u8; 32]) -> PeerHello {
+        self.rt.block_on(self.mesh.peer_hello_now(peer))
     }
 
     /// See [`Mesh::forget_shared_key`].

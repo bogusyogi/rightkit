@@ -110,6 +110,11 @@ pub trait MeshLink: Send + Sync + 'static {
         PeerHello::Unknown
     }
 
+    /// [`MeshLink::peer_hello`] asked for again, not from a cache. May block.
+    fn peer_hello_now(&self, device_id: &str) -> PeerHello {
+        self.peer_hello(device_id)
+    }
+
     fn peer_lan_ip(&self, _device_id: &str) -> Option<std::net::IpAddr> {
         None
     }

@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased
+
+- Fixed (bogusyogi/prana#562): after the other device was updated, a Send was still refused as older for up to 10 minutes. The hello is now asked again before refusing (`BatchHost::hello_again`, `MeshLink::peer_hello_now`; both default to the cached answer).
 
 ## 0.6.3
 
