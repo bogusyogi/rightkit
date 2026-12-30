@@ -54,8 +54,9 @@ function timed(cmd, args, { cwd, env, out, err }) {
   const started = performance.now();
   const seconds = () => (performance.now() - started) / 1000;
   if (process.platform === "win32") {
+    // Not "-Wait": that waits for what the program leaves behind too, and Microsoft's linker leaves a helper that stays 15 minutes.
     const script = "$a = ConvertFrom-Json $env:M_ARGS; $p = Start-Process -FilePath $env:M_CMD -ArgumentList $a -WorkingDirectory $env:M_DIR "
-      + "-RedirectStandardOutput $env:M_OUT -RedirectStandardError $env:M_ERR -NoNewWindow -PassThru -Wait; "
+      + "-RedirectStandardOutput $env:M_OUT -RedirectStandardError $env:M_ERR -NoNewWindow -PassThru; $null = $p.Handle; $p.WaitForExit(); "
       + 'Write-Output "$($p.ExitCode) $($p.TotalProcessorTime.TotalSeconds)"';
     const child = spawn("pwsh", ["-NoProfile", "-Command", script], {
       cwd, env: { ...env, M_CMD: cmd, M_ARGS: JSON.stringify(args), M_DIR: cwd, M_OUT: out, M_ERR: err }, stdio: ["ignore", "pipe", "ignore"],
