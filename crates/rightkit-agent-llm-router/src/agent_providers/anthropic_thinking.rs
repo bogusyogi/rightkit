@@ -183,7 +183,8 @@ pub(crate) fn thinking_support(model_id: &str) -> ThinkingSupport {
 fn off_mode(m: &Parsed) -> OffMode {
     match (m.family, m.major, m.minor) {
         (Family::Opus, 5, 0) | (Family::Sonnet, 5, 0) | (Family::Haiku, 5, _) => OffMode::Disabled,
-        (Family::Sonnet, 5, _) => OffMode::BetweenTools,
+        // Sonnet 5.6 refuses `between_tools` as well as `disabled`: it cannot be turned off.
+        (Family::Sonnet, 5, 5) => OffMode::BetweenTools,
         _ => OffMode::Omit,
     }
 }
@@ -614,6 +615,8 @@ mod tests {
         assert_eq!(p.effort, Some("high"));
         // Always-on and default-off models: omit.
         assert_eq!(plan("claude-opus-5-5", &off, None, false).thinking, None);
+        assert_eq!(plan("claude-sonnet-5-6", &off, None, false).thinking, None);
+        assert_eq!(plan("claude-opus-5-6", &off, None, false).thinking, None);
         assert_eq!(plan("claude-fable-5-1", &off, None, false).thinking, None);
         assert_eq!(plan("claude-opus-4-8", &off, None, false).thinking, None);
         // Manual models: omit.

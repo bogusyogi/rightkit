@@ -386,22 +386,8 @@ impl SessionEngine {
             result: result_msg,
         });
 
-        // A lone todo_write also updates the task graph (the concurrent batch path does the same), so
-        // the daemon's task list and a rebuilt session show the agent's plan.
-        if call.name == "todo_write" && !is_error {
-            let args: serde_json::Value =
-                serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
-            let tasks = rightkit_agent_coding_tools::todo_write::task_nodes_from_args(&args, "t");
-            if !tasks.is_empty() {
-                let summary = format!("{} todos", tasks.len());
-                self.emit(|seq| ProtocolEvent::TaskGraphUpdated {
-                    session_id: sid.to_string(),
-                    seq,
-                    created_at: now_iso(),
-                    summary,
-                    tasks,
-                });
-            }
+        if let Some(tasks) = self.accept_todo_tool_result(call, is_error) {
+            self.emit_accepted_todo_task_graph(sid, tasks);
         }
         if changes_durable_task_graph(&call.name) && !is_error {
             self.note_owned_task(&call.name, &result.content);

@@ -1673,10 +1673,47 @@ fn verify_backup_file(path: &Path) -> std::result::Result<(), String> {
     }
 }
 
+/// Make an empty database with the schema the whole migration list ends in, in one batch, instead
+/// of running every step over it. `false` when the database is not empty.
+fn create_fresh(conn: &Connection) -> Result<bool> {
+    let empty = |conn: &Connection| -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version) = 0 AND NOT EXISTS (SELECT 1 FROM sqlite_master)",
+            [],
+            |row| row.get(0),
+        )
+    };
+    if !empty(conn)? {
+        return Ok(false);
+    }
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    let made = empty(conn).and_then(|still| {
+        if still {
+            let version = all_migrations().last().map_or(0, |m| m.version);
+            conn.execute_batch(include_str!("fresh_schema.sql"))?;
+            conn.execute_batch(&format!("PRAGMA user_version = {version};"))?;
+        }
+        Ok(still)
+    });
+    match made {
+        Ok(made) => {
+            conn.execute_batch("COMMIT;")?;
+            Ok(made)
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(error.into())
+        }
+    }
+}
+
 /// Bring `conn` (backed by the file at `db_path`, or `None` for `:memory:`)
 /// up to date via `rightkit_db::migrate`. Thin adapter: it only supplies the
 /// host app's migration list, forward-compat probe and error mapping.
 pub fn migrate(conn: &Connection, db_path: Option<&Path>) -> Result<()> {
+    if create_fresh(conn)? {
+        return Ok(());
+    }
     let options = migrate_options(db_path);
     match rightkit_db::migrate(conn, db_path, &rightkit_migrations(), &options) {
         Ok(report) => {
@@ -1916,5 +1953,65 @@ mod tests {
         let before = user_version(&conn).unwrap();
         assert!(rightkit_db::rollback_to(&conn, &rightkit_migrations(), 0).is_err());
         assert_eq!(user_version(&conn).unwrap(), before);
+    }
+
+    /// Everything a database holds: each object's SQL, each table's columns and foreign keys,
+    /// each row, and the version. SQLite's own statistics tables are left out.
+    fn contents(conn: &Connection) -> Vec<String> {
+        let rows = |sql: &str| -> Vec<String> {
+            let mut statement = conn.prepare(sql).unwrap();
+            let columns = statement.column_count();
+            statement
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap()
+                .map(|row| format!("{:?}", row.unwrap()))
+                .collect()
+        };
+        let mut all = rows(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master \
+             WHERE name NOT LIKE 'sqlite_stat%' ORDER BY type, name",
+        );
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for table in tables {
+            all.push(format!("table {table}"));
+            all.extend(rows(&format!(
+                "SELECT * FROM pragma_table_xinfo('{table}')"
+            )));
+            all.extend(rows(&format!(
+                "SELECT * FROM pragma_foreign_key_list('{table}')"
+            )));
+            let mut data = rows(&format!("SELECT * FROM \"{table}\""));
+            data.sort();
+            all.extend(data);
+        }
+        all.extend(rows("PRAGMA user_version"));
+        all
+    }
+
+    /// `fresh_schema.sql` is what a new install gets in place of the migrations. A migration added
+    /// to the list and not to it would be marked applied on every new install: this fails first.
+    #[test]
+    fn a_fresh_database_holds_what_the_whole_migration_list_makes() {
+        let stepped = open_mem();
+        rightkit_db::migrate(
+            &stepped,
+            None,
+            &rightkit_migrations(),
+            &migrate_options(None),
+        )
+        .unwrap();
+        let fresh = open_mem();
+        assert!(create_fresh(&fresh).unwrap());
+        assert_eq!(contents(&fresh), contents(&stepped));
     }
 }

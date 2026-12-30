@@ -205,6 +205,7 @@ mod tests {
             seq: 11,
             created_at: "t".into(),
             call: crate::ToolCall {
+                extra_content: None,
                 id: "tool-11".into(),
                 name: "read_file".into(),
                 arguments_json: "{}".into(),

@@ -1,5 +1,7 @@
 //! Unified diff generation — pure std, no external crates.
 
+use std::collections::HashMap;
+
 /// Produce a `diff -u`-style string between `old` and `new` for `path`.
 /// Returns an empty string when `old == new`.
 pub fn unified_diff(old: &str, new: &str, path: &str) -> String {
@@ -34,8 +36,108 @@ enum Op {
     Insert(usize),      // new_idx
 }
 
-/// Compute LCS as a Vec of (old_idx, new_idx) pairs in order.
+/// Most cells the full comparison table may have; larger stretches are first cut at the lines that
+/// occur once on both sides.
+const MAX_TABLE_CELLS: usize = 1 << 20;
+
+/// The lines both sides share, as (old_idx, new_idx) pairs in order. What is equal at the start and
+/// at the end is paired without a table, so an edit costs as much as the lines it touches, not
+/// the square of the file.
 fn compute_lcs(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    pair_range(old, new, (0, 0), &mut pairs);
+    pairs
+}
+
+fn pair_range(
+    old: &[&str],
+    new: &[&str],
+    (old_at, new_at): (usize, usize),
+    pairs: &mut Vec<(usize, usize)>,
+) {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    pairs.extend((0..head).map(|i| (old_at + i, new_at + i)));
+    let (old, new) = (&old[head..], &new[head..]);
+    let (old_at, new_at) = (old_at + head, new_at + head);
+    let tail = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old_end, new_end) = (old.len() - tail, new.len() - tail);
+    let (old_mid, new_mid) = (&old[..old_end], &new[..new_end]);
+    if (old_mid.len() + 1).saturating_mul(new_mid.len() + 1) <= MAX_TABLE_CELLS {
+        let table = table_lcs(old_mid, new_mid);
+        pairs.extend(table.into_iter().map(|(i, j)| (old_at + i, new_at + j)));
+    } else {
+        // Without a line to cut at, the stretch counts as replaced.
+        let anchors = unique_common_lines(old_mid, new_mid);
+        if !anchors.is_empty() {
+            let (mut i, mut j) = (0, 0);
+            for (ai, aj) in anchors {
+                pair_range(
+                    &old_mid[i..ai],
+                    &new_mid[j..aj],
+                    (old_at + i, new_at + j),
+                    pairs,
+                );
+                pairs.push((old_at + ai, new_at + aj));
+                (i, j) = (ai + 1, aj + 1);
+            }
+            pair_range(
+                &old_mid[i..],
+                &new_mid[j..],
+                (old_at + i, new_at + j),
+                pairs,
+            );
+        }
+    }
+    pairs.extend((0..tail).map(|i| (old_at + old_end + i, new_at + new_end + i)));
+}
+
+/// The longest run, in order on both sides, of lines that occur exactly once in each.
+fn unique_common_lines(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let mut seen: HashMap<&str, (u32, u32, usize, usize)> = HashMap::new();
+    for (i, line) in old.iter().enumerate() {
+        let entry = seen.entry(line).or_default();
+        (entry.0, entry.2) = (entry.0 + 1, i);
+    }
+    for (j, line) in new.iter().enumerate() {
+        if let Some(entry) = seen.get_mut(line) {
+            (entry.1, entry.3) = (entry.1 + 1, j);
+        }
+    }
+    let mut both: Vec<(usize, usize)> = seen
+        .into_values()
+        .filter(|entry| entry.0 == 1 && entry.1 == 1)
+        .map(|entry| (entry.2, entry.3))
+        .collect();
+    both.sort_unstable();
+    // `ends[n]`: the entry that ends the best run of n + 1 lines; `before[k]`: the one before k.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = vec![None; both.len()];
+    for k in 0..both.len() {
+        let n = ends.partition_point(|&end| both[end].1 < both[k].1);
+        before[k] = n.checked_sub(1).map(|n| ends[n]);
+        if n == ends.len() {
+            ends.push(k);
+        } else {
+            ends[n] = k;
+        }
+    }
+    let mut run = Vec::new();
+    let mut at = ends.last().copied();
+    while let Some(k) = at {
+        run.push(both[k]);
+        at = before[k];
+    }
+    run.reverse();
+    run
+}
+
+/// The longest common subsequence by the full table.
+fn table_lcs(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     let m = old.len();
     let n = new.len();
 
@@ -250,5 +352,50 @@ mod tests {
     fn empty_new_is_pure_delete() {
         let d = unified_diff("hello\n", "", "f.txt");
         assert!(d.contains("-hello"));
+    }
+
+    fn numbered(lines: usize) -> Vec<String> {
+        (0..lines).map(|i| format!("line {i}")).collect()
+    }
+
+    #[test]
+    fn one_edit_in_a_very_long_file_is_one_small_hunk() {
+        let old = numbered(200_000);
+        let mut new = old.clone();
+        new[100_000] = "changed".into();
+        let diff = unified_diff(&old.join("\n"), &new.join("\n"), "f.txt");
+        assert_eq!(diff.lines().count(), 2 + 1 + 6 + 2, "{diff}");
+        assert!(diff.contains("-line 100000\n+changed\n"));
+    }
+
+    #[test]
+    fn two_far_edits_in_a_long_file_keep_what_is_between_them() {
+        let old = numbered(50_000);
+        let mut new = old.clone();
+        new[10] = "first".into();
+        new.remove(40_000);
+        let diff = unified_diff(&old.join("\n"), &new.join("\n"), "f.txt");
+        assert_eq!(diff.matches("@@ -").count(), 2);
+        assert!(diff.contains("-line 10\n+first\n") && diff.contains("-line 40000\n"));
+        assert!(!diff.contains("line 20000"));
+    }
+
+    #[test]
+    fn the_shared_lines_are_as_many_as_the_full_table_finds() {
+        let mut state = 7u32;
+        let mut next = |below: u32| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) % below
+        };
+        for _ in 0..300 {
+            let old: Vec<String> = (0..next(30)).map(|_| next(6).to_string()).collect();
+            let new: Vec<String> = (0..next(30)).map(|_| next(6).to_string()).collect();
+            let old: Vec<&str> = old.iter().map(String::as_str).collect();
+            let new: Vec<&str> = new.iter().map(String::as_str).collect();
+            let pairs = compute_lcs(&old, &new);
+            assert_eq!(pairs.len(), table_lcs(&old, &new).len());
+            assert!(pairs.iter().all(|&(i, j)| old[i] == new[j]));
+            assert!(pairs.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1));
+        }
     }
 }

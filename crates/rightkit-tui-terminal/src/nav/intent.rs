@@ -79,6 +79,8 @@ pub enum ProviderAction {
     RemoveKey,
     TestConnection,
     Status,
+    /// Turn the provider off, or on again when it is off.
+    ToggleProvider,
 }
 
 /// Secret text that never reaches `Debug` output: intents are logged and

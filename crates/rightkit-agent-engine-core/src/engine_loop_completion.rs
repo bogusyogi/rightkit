@@ -36,6 +36,35 @@ impl SessionEngine {
         ))
     }
 
+    /// A loop guard ended the turn: the work is unfinished, so the turn fails with its own kind and
+    /// never reads as a completed answer. `text` says what stopped it.
+    pub(in crate::engine) fn fail_stalled_loop(
+        &mut self,
+        sid: &str,
+        text: String,
+        session_span_id: Option<&str>,
+    ) -> EngineError {
+        let error = EngineError::ToolLoopStalled;
+        let message = error.to_string();
+        let reasoning = self.current_turn_reasoning();
+        self.emit_assistant_completed(
+            sid,
+            rightkit_agent_engine_protocol::AssistantMessagePhase::Interim,
+            text,
+            reasoning,
+        );
+        self.emit(|seq| ProtocolEvent::RunFailed {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            error: message.clone(),
+            kind: "tool_loop_stalled".into(),
+            hint: "Review the work already done and narrow or change the remaining request.".into(),
+        });
+        self.record_session_end(session_span_id, "failed", Some(&message));
+        error
+    }
+
     pub(in crate::engine) fn complete_forced_stop(
         &mut self,
         sid: &str,
@@ -51,6 +80,7 @@ impl SessionEngine {
         });
         self.transcript
             .push_assistant(text.to_string(), None, Vec::new());
+        self.record_step(sid);
         self.emit(|seq| ProtocolEvent::AssistantMessageCompleted {
             session_id: sid.to_string(),
             seq,
@@ -115,7 +145,7 @@ impl SessionEngine {
             );
             return Some(AssistantCompletionOutcome::Finished(warning));
         }
-        let receipts = self.assurance_mutation_receipts();
+        let receipts = self.assurance_mutation_receipts(pending_verify.results());
         let run = crate::verify_fanout::run_verify_fanout(
             self.fan_out_request(pending_verify.results(), &receipts),
         );
@@ -146,9 +176,15 @@ impl SessionEngine {
                 created_at: now_iso(),
             },
         });
-        let blocked = report.is_fenced()
-            || required_gap
-            || !crate::verify_fanout::actionable_findings(&report).is_empty();
+        let blocked = if self.check_in_edit {
+            // A check that did not run asks for no further turn, unless it is the one that failed.
+            crate::verify_fanout::injection::check_failed(&report)
+                || pending_verify.awaits_verdict(&report)
+        } else {
+            report.is_fenced()
+                || required_gap
+                || !crate::verify_fanout::actionable_findings(&report).is_empty()
+        };
         if !blocked {
             pending_verify.clear();
             return None;
@@ -160,6 +196,7 @@ impl SessionEngine {
                  edits; resolve the gaps above before finishing."
                     .to_string()
             });
+        let instruction = pending_verify.say(instruction);
         let instruction =
             crate::tool_result_store::bound_gate_text(&mut self.tool_results, &instruction);
         self.transcript.push_nudge(instruction.clone());

@@ -401,6 +401,7 @@ mod tests {
             slug: "anthropic/claude-opus-4-8".to_string(),
             prompt_per_m: 15.0,
             completion_per_m: 75.0,
+            cache_read_per_m: None,
             context_window_tokens: 200_000,
             compaction_trigger_percent: 70,
             compaction_reserve_tokens: 32_768,

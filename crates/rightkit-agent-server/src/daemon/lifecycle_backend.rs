@@ -574,7 +574,7 @@ fn reload_hash(artifact: Option<&std::path::Path>) -> Result<String, String> {
 }
 
 /// One buffered, bearer-authenticated GET to the daemon with a short budget.
-async fn daemon_get(url: &str, token: &str) -> Result<(u16, String), String> {
+pub(crate) async fn daemon_get(url: &str, token: &str) -> Result<(u16, String), String> {
     let client = rightkit_agent_daemon::http_client::daemon_client_probe(
         url,
         std::time::Duration::from_millis(500),

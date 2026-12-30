@@ -177,6 +177,22 @@ async fn compact_session_once(
             return Err(StatusCode::BAD_GATEWAY);
         }
     };
+    // The answer means the summary is kept: a one-shot run ends right after it, and the next run
+    // starts from what is stored.
+    if outcome.compacted && live.storage.is_some() {
+        let written = crate::api::await_event_persistence(
+            live.persistence_state.clone(),
+            live.conduit.current_high_water(),
+        )
+        .await;
+        if let Err(error) = written {
+            tracing::error!(session_id = %id, %error, "compaction was not stored");
+            if let Ok(mut slot) = failure.lock() {
+                *slot = Some(format!("the summary could not be stored: {error}"));
+            }
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+    }
     let compaction_policy = live
         .compaction_policy_tx
         .as_ref()
@@ -272,6 +288,16 @@ pub(crate) async fn resolve_tool_approval(
             return Err(StatusCode::BAD_REQUEST);
         }
     }
+    // An approval covers the files as they were when it was asked for. Checked before the sender is
+    // taken, so a second answer that arrives meanwhile still finds the call.
+    let approves = body
+        .decision
+        .as_ref()
+        .map_or(body.approved, |decision| decision.is_approved());
+    let changed = match context.as_ref().filter(|_| approves) {
+        Some(context) => approval_no_longer_covers(&live, &body.tool_call_id, context).await,
+        None => None,
+    };
     // Validate identity while the sender is still pending. A malformed
     // response must leave the live request available for a correct retry.
     let sender = {
@@ -289,6 +315,23 @@ pub(crate) async fn resolve_tool_approval(
             .flatten()
             .ok_or(StatusCode::NOT_FOUND)?
     };
+    if let Some(reason) = changed {
+        if !refuse_changed_call(&live, &body.tool_call_id, sender, &reason) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let mut answer = serde_json::json!({
+            "resolved": true,
+            "approved": false,
+            "ok": true,
+            "code": crate::approval_binding::FILE_CHANGED,
+            "message": reason,
+        });
+        if remember.is_some() {
+            answer["remembered"] = serde_json::Value::Null;
+            answer["notRemembered"] = serde_json::Value::String(reason);
+        }
+        return Ok(Json(answer));
+    }
     let gate_response = body.decision.as_ref().map(|decision| {
         rightkit_agent_engine_protocol::PermissionGateResponse {
             allow: decision.is_approved(),
@@ -507,6 +550,77 @@ pub(crate) async fn resolve_tool_approval(
     Ok(Json(response))
 }
 
+/// Why a "yes" to this call no longer covers what it would change, or `None` when it does.
+async fn approval_no_longer_covers(
+    live: &std::sync::Arc<LiveSession>,
+    tool_call_id: &str,
+    context: &rightkit_agent_engine_protocol::PendingApprovalContext,
+) -> Option<String> {
+    let tools = live.tool_catalog.snapshot();
+    crate::approval_binding::still_covers(
+        &live.id,
+        tool_call_id,
+        &live.workspace_root,
+        context,
+        tools.as_deref(),
+    )
+    .await
+    .err()
+}
+
+/// Settle an approved call as not run because its files changed, and tell the person and the model.
+/// `false` when the call had already ended.
+fn refuse_changed_call(
+    live: &std::sync::Arc<LiveSession>,
+    tool_call_id: &str,
+    sender: tokio::sync::oneshot::Sender<bool>,
+    reason: &str,
+) -> bool {
+    // Left for the engine, which takes the context when the wait ends: the refusal is not the user's.
+    if let Some(context) = lock_recover(
+        &live.pending_approval_contexts,
+        "session.pending_approval_contexts",
+    )
+    .get_mut(tool_call_id)
+    {
+        context.policy_source = Some(crate::approval_binding::FILE_CHANGED.to_string());
+        context.reason = Some(reason.to_string());
+    }
+    if sender.send(false).is_err() {
+        return false;
+    }
+    let (session_id, call_id) = (live.id.clone(), tool_call_id.to_string());
+    let summary = reason.to_string();
+    live.conduit.emit(|seq| {
+        rightkit_agent_engine_protocol::ProtocolEvent::OrchestrationObservationRecorded {
+            session_id,
+            seq,
+            created_at: crate::api::now_iso(),
+            observation: rightkit_agent_engine_protocol::OrchestrationObservation {
+                id: format!("{}-{call_id}", crate::approval_binding::FILE_CHANGED),
+                kind: crate::approval_binding::FILE_CHANGED.to_string(),
+                subject: call_id.clone(),
+                summary,
+                fields: std::collections::HashMap::from([("toolCallId".to_string(), call_id)]),
+                created_at: crate::api::now_iso(),
+            },
+        }
+    });
+    notify_compaction_revision(live);
+    true
+}
+
+/// An approval answered with [`crate::approval_binding::FILE_CHANGED`], as the error a terminal shows.
+pub(crate) fn refused_by_change(answer: &serde_json::Value) -> Result<(), String> {
+    if answer["code"].as_str() != Some(crate::approval_binding::FILE_CHANGED) {
+        return Ok(());
+    }
+    Err(answer["message"]
+        .as_str()
+        .unwrap_or("the approved call was not run because its files changed")
+        .to_string())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RememberScope {
     Session,
@@ -668,6 +782,11 @@ pub(crate) fn note_pending_question(
 
 pub(crate) fn forget_pending_question(session_id: &str, question_id: &str) {
     question_payloads().remove(&(session_id.to_string(), question_id.to_string()));
+}
+
+/// Drop the questions of a session that ended; their waits ended with it.
+pub(crate) fn forget_session_questions(session_id: &str) {
+    question_payloads().retain(|(session, _), _| session != session_id);
 }
 
 /// The approval cards of one session as the live event drew them, oldest first.
@@ -930,6 +1049,7 @@ pub(crate) async fn answer_claude_can_use_tool(
             .get("details")
             .and_then(|details| serde_json::from_value(details.clone()).ok()),
         call: rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
             id: call_id.to_string(),
             name: name.to_string(),
             arguments_json: input.to_string(),
@@ -1260,6 +1380,11 @@ pub(crate) async fn resolve_tool_approval_with_device_proof(
                 device_refusal(StatusCode::FORBIDDEN, &refusal.code, refusal.message, false)
             })?;
     }
+    let changed = if body.approved {
+        approval_no_longer_covers(&live, &body.tool_call_id, &context).await
+    } else {
+        None
+    };
     // The last step: still pending, still unexpired, and taken by exactly one decision. The
     // sender leaves the map only here, so every refusal above left the call open.
     let sender = {
@@ -1293,6 +1418,16 @@ pub(crate) async fn resolve_tool_approval_with_device_proof(
         })?
     };
     record_decided(key, crate::api::now_millis());
+    // The one refusal that settles the call: what the device signed for is gone.
+    if let Some(reason) = changed {
+        refuse_changed_call(&live, &body.tool_call_id, sender, &reason);
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            crate::approval_binding::FILE_CHANGED,
+            reason,
+            false,
+        ));
+    }
     if sender.send(body.approved).is_err() {
         return Err(device_refusal(
             StatusCode::CONFLICT,
@@ -1452,6 +1587,18 @@ mod pending_and_remember_tests {
             .expect("resolves");
             assert_eq!(*mode_tx.borrow(), after);
         }
+    }
+
+    #[test]
+    fn an_answer_refused_by_a_change_is_shown_and_any_other_is_not() {
+        let refused = serde_json::json!({
+            "resolved": true, "approved": false, "ok": true,
+            "code": crate::approval_binding::FILE_CHANGED, "message": "a.txt changed",
+        });
+        assert_eq!(refused_by_change(&refused), Err("a.txt changed".into()));
+        let approved = serde_json::json!({"resolved": true, "approved": true, "ok": true});
+        assert_eq!(refused_by_change(&approved), Ok(()));
+        assert_eq!(refused_by_change(&serde_json::Value::Null), Ok(()));
     }
 
     #[test]

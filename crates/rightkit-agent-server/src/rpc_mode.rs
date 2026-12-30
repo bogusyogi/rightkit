@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// The protocol id the `initialize` answer reports: `{app}.rpc.v1`.
-fn protocol() -> String {
+pub(crate) fn protocol() -> String {
     crate::host_identity::schema("rpc.v1")
 }
 

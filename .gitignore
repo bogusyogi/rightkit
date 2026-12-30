@@ -40,3 +40,5 @@ GeneralSans*.woff2
 GeneralSans*.[ot]tf
 # One person's Claude Code settings; Linux git on the Dell has no global rule for it.
 .claude/settings.local.json
+# Scratch folders that tests of the sandbox make beside their crate, on the drive the sandbox may use: gone when the test ends.
+/crates/*/.tmp??????/

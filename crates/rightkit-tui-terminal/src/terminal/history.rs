@@ -53,13 +53,6 @@ pub enum InsertMode {
     /// everywhere the region is honoured, which is every real terminal.
     /// (Donor `InsertHistoryMode::Standard`.)
     ScrollRegion,
-    /// Print at the top of the screen and let the terminal's own wrapping
-    /// scroll naturally, then repaint the viewport.
-    ///
-    /// Zellij emulates scroll regions but does not confine soft-wrapped
-    /// continuation rows to them, so the region approach leaks composer rows
-    /// into history. Screen and tmux are also safer here.
-    MultiplexerSafe,
     /// Scroll the WHOLE screen with newline sequences instead of a partial
     /// DECSTBM region.
     ///
@@ -147,6 +140,53 @@ fn move_to(writer: &mut impl Write, col: u16, row: u16) -> io::Result<()> {
     )
 }
 
+/// [`insert`] after `reclaim` blank rows were dropped from the screen's top: the first lines go
+/// into the rows that freed, just above the viewport, and only the rest scroll. Returns the slide
+/// and how many freed rows the lines did not fill.
+pub fn insert_reclaiming(
+    writer: &mut impl Write,
+    viewport: Viewport,
+    screen: ratatui::layout::Size,
+    lines: &[HyperlinkLine],
+    wrap_policy: HistoryLineWrapPolicy,
+    restore_cursor: (u16, u16),
+    reclaim: u16,
+) -> io::Result<(u16, u16)> {
+    let ratatui::layout::Size {
+        width: screen_width,
+        height: screen_height,
+    } = screen;
+    if lines.is_empty() || viewport.top == 0 {
+        return Ok((0, reclaim));
+    }
+    let wrap_width = (screen_width as usize).max(1);
+    let (wrapped, wrapped_rows) = wrap_history_hyperlink_lines(lines, wrap_width, wrap_policy);
+    let reclaim = reclaim.min(viewport.top);
+    writer.write_all(b"\x1b[?2026h")?;
+    drop_blank_top(writer, viewport.top, reclaim)?;
+    let slid = insert_scroll_region(
+        writer,
+        viewport,
+        screen_height,
+        Wrapped {
+            lines: &wrapped,
+            rows: wrapped_rows as u16,
+            width: wrap_width,
+        },
+        restore_cursor,
+        reclaim,
+    );
+    let slid = slid?;
+    let left = reclaim.saturating_sub((wrapped_rows as u16).saturating_add(slid));
+    if left > 0 {
+        slide_history_down(writer, viewport.top.saturating_add(slid), left)?;
+    }
+    move_to(writer, restore_cursor.0, restore_cursor.1)?;
+    writer.write_all(b"\x1b[?2026l")?;
+    writer.flush()?;
+    Ok((slid, left))
+}
+
 /// Insert `lines` into scrollback above `viewport`, restoring the cursor.
 ///
 /// `lines` are styled [`HyperlinkLine`]s from the transcript renderer; they
@@ -197,15 +237,14 @@ pub fn insert(
             writer,
             viewport,
             screen_height,
-            &wrapped,
-            wrapped_lines,
-            wrap_width,
+            Wrapped {
+                lines: &wrapped,
+                rows: wrapped_lines,
+                width: wrap_width,
+            },
             restore_cursor,
+            0,
         ),
-        InsertMode::MultiplexerSafe => {
-            insert_multiplexer_safe(writer, viewport, &wrapped, wrap_width, restore_cursor)
-                .map(|()| 0)
-        }
         InsertMode::FullScreen => insert_full_screen(
             writer,
             viewport,
@@ -227,15 +266,26 @@ pub fn insert(
 /// reverse-scrolled (`\x1bM`) -- pushing those rows into real scrollback and
 /// sliding the viewport down into the freed space. The lines are then printed
 /// into the region above the slid viewport.
+/// History lines wrapped for the screen: the rows they take and the width they were wrapped to.
+struct Wrapped<'a> {
+    lines: &'a [HyperlinkLine],
+    rows: u16,
+    width: usize,
+}
+
 fn insert_scroll_region(
     writer: &mut impl Write,
     viewport: Viewport,
     screen_height: u16,
-    wrapped: &[HyperlinkLine],
-    wrapped_lines: u16,
-    wrap_width: usize,
+    wrapped: Wrapped<'_>,
     restore_cursor: (u16, u16),
+    reclaim: u16,
 ) -> io::Result<u16> {
+    let Wrapped {
+        lines: wrapped,
+        rows: wrapped_lines,
+        width: wrap_width,
+    } = wrapped;
     // Slide-down: free rows below the viewport become room for history.
     let free_below = screen_height.saturating_sub(viewport.bottom_exclusive());
     let slide = free_below.min(wrapped_lines);
@@ -263,7 +313,12 @@ fn insert_scroll_region(
 
         // Park on the region's last row. Printing a newline here scrolls the
         // region rather than moving down into the viewport.
-        move_to(region.writer(), 0, top.saturating_sub(1))?;
+        // With rows reclaimed, start that much higher: the first newlines walk down into them.
+        move_to(
+            region.writer(),
+            0,
+            top.saturating_sub(1).saturating_sub(reclaim),
+        )?;
 
         // Every row must reach terminal scrollback, including batches taller
         // than this region. Its height bounds visibility, never delivery.
@@ -280,30 +335,6 @@ fn insert_scroll_region(
     move_to(writer, restore_cursor.0, restore_cursor.1)?;
     writer.flush()?;
     Ok(slide)
-}
-
-fn insert_multiplexer_safe(
-    writer: &mut impl Write,
-    viewport: Viewport,
-    wrapped: &[HyperlinkLine],
-    wrap_width: usize,
-    restore_cursor: (u16, u16),
-) -> io::Result<()> {
-    // Clear the viewport first, so the terminal's own scrolling cannot drag
-    // stale composer rows up into history.
-    for row in viewport.top..viewport.bottom_exclusive() {
-        move_to(writer, 0, row)?;
-        writer.write_all(b"\x1b[K")?;
-    }
-
-    move_to(writer, 0, viewport.top)?;
-    for line in wrapped {
-        write_history_line(writer, line, wrap_width)?;
-        writer.write_all(b"\r\n")?;
-    }
-
-    move_to(writer, restore_cursor.0, restore_cursor.1)?;
-    writer.flush()
 }
 
 /// Windows Terminal insertion (donor `InsertHistoryMode::FullScreen`).
@@ -383,8 +414,6 @@ fn commit_native_history(writer: &mut impl Write) -> io::Result<()> {
 ///
 /// - `ScrollRegion`: scroll only the region above the boundary. Below row 1
 ///   there is no meaningful region, so the full-screen path is used.
-/// - `MultiplexerSafe`: noop -- the host-line insertion path owns
-///   scrollback under tmux/screen/zellij and accepts degraded growth.
 /// - `FullScreen`: Windows Terminal can DISCARD rows scrolled out of a
 ///   partial DECSTBM region, so the stale viewport is cleared and the whole
 ///   screen is scrolled with `\r\n` from the last row.
@@ -398,7 +427,7 @@ pub fn grow_viewport(
 ) -> io::Result<()> {
     // Donor guard (`scroll_by == 0 || viewport_top == 0`): a viewport anchored
     // at row 0 has no band above it, so growth is a cursor-neutral no-op.
-    if count == 0 || viewport_top == 0 || mode == InsertMode::MultiplexerSafe {
+    if count == 0 || viewport_top == 0 {
         return Ok(());
     }
     if mode == InsertMode::ScrollRegion && viewport_top > 1 {
@@ -432,23 +461,21 @@ pub fn grow_viewport(
 
 /// Pick an insertion mode for the detected environment.
 ///
-/// A multiplexer wins over Windows Terminal (WT + tmux keeps the
-/// host-line strategy); a bare Windows Terminal session takes the
-/// newline-scrolling `FullScreen` mode. Native Windows consoles need the
-/// same mode even without WT_SESSION: ConPTY also drops rows scrolled out
-/// of a partial region. Other platforms scroll regions.
-///
-/// Under Zellij with terminal-managed wrapping the donor upgrades to
-/// `FullScreen` (`ScrollbackStrategy::history_insertion_mode`); our mux path
-/// already pre-wraps, so the dedicated `MultiplexerSafe` mode stays correct.
+/// tmux and screen keep what scrolls off a region that starts at the top row,
+/// so they take the ordinary scroll-region path, as current Codex does. Zellij
+/// does not, and neither does Windows Terminal or a native Windows console:
+/// those scroll the whole screen with newlines. (A third path that only printed
+/// at the viewport and repainted over it lost the chat and the user's own shell
+/// output.)
 pub fn mode_for(
     multiplexer: Option<super::capability::Multiplexer>,
     windows_terminal: bool,
 ) -> InsertMode {
-    match (multiplexer, windows_terminal || cfg!(windows)) {
-        (Some(_), _) => InsertMode::MultiplexerSafe,
-        (None, true) => InsertMode::FullScreen,
-        (None, false) => InsertMode::ScrollRegion,
+    match multiplexer {
+        Some(super::capability::Multiplexer::Zellij) => InsertMode::FullScreen,
+        Some(_) => InsertMode::ScrollRegion,
+        None if windows_terminal || cfg!(windows) => InsertMode::FullScreen,
+        None => InsertMode::ScrollRegion,
     }
 }
 
@@ -686,6 +713,17 @@ pub fn slide_history_down(writer: &mut impl Write, above_rows: u16, rows: u16) -
     Ok(())
 }
 
+/// Delete `rows` blank rows from the top of the screen, inside `1..=region_bottom`, so they never
+/// reach scrollback: a deleted line is not saved, a scrolled one is. What was below moves up and
+/// the `rows` rows just above `region_bottom` are left blank.
+pub fn drop_blank_top(writer: &mut impl Write, region_bottom: u16, rows: u16) -> io::Result<()> {
+    let rows = rows.min(region_bottom);
+    if rows == 0 {
+        return Ok(());
+    }
+    write!(writer, "\x1b[1;{region_bottom}r\x1b[1;1H\x1b[{rows}M\x1b[r")
+}
+
 /// A bottom-anchored viewport that shrinks leaves its released rows blank
 /// between the history above and the smaller footprint below. Slide the
 /// history down over them (reverse-index inside the region above the new top)
@@ -701,18 +739,56 @@ pub fn close_released_band(
     old_height: u16,
     new_y: u16,
     new_height: u16,
-) -> io::Result<()> {
+) -> io::Result<u16> {
     if old_y.saturating_add(old_height) != screen_height
         || new_y.saturating_add(new_height) != screen_height
         || new_y <= old_y
     {
-        return Ok(());
+        return Ok(0);
     }
-    slide_history_down(writer, new_y, new_y - old_y)
+    slide_history_down(writer, new_y, new_y - old_y)?;
+    // These rows are now blank at the top of the screen.
+    Ok(new_y - old_y)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rows_slid_down_from_the_top_are_refilled_not_scrolled_into_history() {
+        // The screen after a shrink: 4 blank rows on top, history h1..h10, a 6-row footprint.
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::new(20).unwrap(),
+            std::num::NonZeroU16::new(40).unwrap(),
+            0,
+        );
+        for row in 0..10 {
+            parser.process(format!("\x1b[{};1Hh{}", row + 5, row + 1).as_bytes());
+        }
+        let mut wire = Vec::new();
+        let vp = Viewport { top: 14, height: 6 };
+        let (slid, left) = insert_reclaiming(
+            &mut wire,
+            vp,
+            ratatui::layout::Size::new(40, 20),
+            &[hl("new1"), hl("new2")],
+            HistoryLineWrapPolicy::PreWrap,
+            (0, 14),
+            4,
+        )
+        .unwrap();
+        assert_eq!((slid, left), (0, 2));
+        parser.process(&wire);
+        let screen = parser.screen();
+        let row_text = |row: u16| screen.contents_between(row, 0, row, 40);
+        // The new lines follow h10 with nothing between, right above the footprint; the two rows
+        // still free are back on top, and no history line was lost.
+        assert_eq!(row_text(13), "new2");
+        assert_eq!(row_text(12), "new1");
+        assert_eq!(row_text(11), "h10");
+        assert_eq!(row_text(2), "h1");
+        assert_eq!(row_text(1), "");
+    }
+
     #[test]
     fn a_bottom_anchored_shrink_slides_history_down_so_no_gap_opens() {
         // 20-row screen: history on rows 6..=9, a 10-row footprint at row 10

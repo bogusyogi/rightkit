@@ -162,6 +162,8 @@ pub enum Command {
         /// schemas/{app}-config.v1.schema.json) instead of the merged configuration.
         #[arg(long)]
         schema: bool,
+        #[command(subcommand)]
+        command: Option<ConfigCommand>,
     },
     /// Decide a shell command with the permission policy without running it.
     Execpolicy {
@@ -412,8 +414,9 @@ pub enum Command {
     },
     /// Tail SSE events for a background session.
     Logs {
-        /// Session ID to stream logs from.
-        session_id: String,
+        /// Session ID to stream logs from. Without one: where the log files are, and the last lines
+        /// of the newest.
+        session_id: Option<String>,
     },
     /// Resume a dormant session and forward stdin/stdout interactively.
     Attach {
@@ -560,6 +563,11 @@ pub enum Command {
     Provider {
         #[command(subcommand)]
         command: ProviderCommand,
+    },
+    /// List models and turn them off or on.
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
     },
     /// Inspect local model readiness through the running daemon.
     #[command(name = "local-model", alias = "local-models")]

@@ -293,7 +293,13 @@ impl DaemonSessionClient {
 
     pub(super) async fn session_snapshot(&self, session_id: &str) -> Result<Option<Value>, String> {
         let response = self
-            .send(self.req(DaemonVerb::Get, "/sessions?includeSubagents=true"))
+            .send(self.req(
+                DaemonVerb::Get,
+                &format!(
+                    "/sessions?includeSubagents=true&id={}",
+                    url_encode_component(session_id)
+                ),
+            ))
             .await
             .map_err(|error| format!("inspect conflicting daemon session: {error}"))?;
         if !rightkit_agent_daemon::http_client::is_success(response.status) {
@@ -692,6 +698,19 @@ impl DaemonSessionClient {
         suffix: &str,
         body: &Value,
     ) -> Result<(), String> {
+        self.respond_interaction_with_answer(session_id, suffix, body)
+            .await
+            .map(|_| ())
+    }
+
+    /// [`respond_interaction`](Self::respond_interaction) with what the daemon answered; `null` when
+    /// the answer has no JSON body.
+    pub(crate) async fn respond_interaction_with_answer(
+        &self,
+        session_id: &str,
+        suffix: &str,
+        body: &Value,
+    ) -> Result<Value, String> {
         let response = self
             .send(self.req_json(
                 DaemonVerb::Post,
@@ -701,7 +720,7 @@ impl DaemonSessionClient {
             .await
             .map_err(|error| format!("respond to daemon interaction: {error}"))?;
         if rightkit_agent_daemon::http_client::is_success(response.status) {
-            Ok(())
+            Ok(response.json::<Value>().unwrap_or(Value::Null))
         } else {
             Err(format!(
                 "respond to daemon interaction: HTTP {}",
@@ -1169,8 +1188,8 @@ pub(super) fn daemon_session_create_body(
     // A headless run tells the session nobody is attached (after the user's own appended text).
     let append_system_prompt = if args.unattended {
         Some(match args.append_system_prompt.as_deref() {
-            Some(user) => format!("{user}\n\n{}", crate::main_runtime::UNATTENDED_RUN_NOTE),
-            None => crate::main_runtime::UNATTENDED_RUN_NOTE.to_string(),
+            Some(user) => format!("{user}\n\n{}", crate::main_runtime::unattended_run_note()),
+            None => crate::main_runtime::unattended_run_note().to_string(),
         })
     } else {
         args.append_system_prompt.clone()

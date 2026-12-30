@@ -1116,7 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn parallel_tool_calls_render_as_one_bracketed_block() {
+    fn parallel_tool_calls_sit_under_one_counting_row() {
         let mut cell = ExecCell::parallel(vec![
             ExecCall::tool("a", "read_file", r#"{"path":"src/a.rs"}"#),
             ExecCall::tool("b", "read_file", r#"{"path":"src/b.rs"}"#),
@@ -1132,8 +1132,8 @@ mod tests {
             .iter()
             .map(text_of)
             .collect();
-        assert!(t[0].starts_with("┌ ✓ read"), "{t:?}");
-        assert!(t[1].starts_with("└ ✓ read"), "{t:?}");
-        assert_eq!(t[2].trim_end(), "  2 ran in parallel");
+        assert_eq!(t[0], "  ✓ 2 ran in parallel");
+        assert!(t[1].starts_with("      ✓ read"), "{t:?}");
+        assert!(t[2].starts_with("      ✓ read"), "{t:?}");
     }
 }

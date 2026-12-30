@@ -15,11 +15,36 @@ pub(super) fn records_from_events(
 /// result has settled it, so it stays small whatever the log holds.
 #[derive(Default)]
 pub(crate) struct InterruptedEffectScan {
-    pub(super) starts: BTreeMap<String, (i64, String, ToolCall)>,
-    pub(super) settled: std::collections::HashSet<String>,
+    starts: BTreeMap<String, (i64, String, ToolCall)>,
+    /// Asked for, and neither started nor given a result. An answer does not close it: a call that
+    /// was approved but never started has no result either.
+    approvals: BTreeMap<String, (i64, String, ToolCall)>,
+    settled: std::collections::HashSet<String>,
 }
 
 impl InterruptedEffectScan {
+    /// A scan that goes on after a point where every started call had its result: `settled` holds
+    /// the calls answered before it.
+    pub(crate) fn after_settled(settled: std::collections::HashSet<String>) -> Self {
+        Self {
+            starts: BTreeMap::new(),
+            approvals: BTreeMap::new(),
+            settled,
+        }
+    }
+
+    /// No call fed so far is still without its result.
+    pub(crate) fn nothing_open(&self) -> bool {
+        self.starts.is_empty() && self.approvals.is_empty()
+    }
+
+    /// A call started by this daemon is live and must not be reconciled.
+    pub(crate) fn note_live_start(&mut self, call_id: &str) {
+        self.approvals.remove(call_id);
+        self.starts.remove(call_id);
+        self.settled.insert(call_id.to_string());
+    }
+
     /// Feed one decoded row, in seq order.
     pub(crate) fn note(&mut self, session_id: &str, seq: i64, event: &ProtocolEvent) {
         match event {
@@ -29,8 +54,20 @@ impl InterruptedEffectScan {
                 call,
                 ..
             } if sid == session_id => {
+                self.approvals.remove(&call.id);
                 if !self.settled.contains(&call.id) {
                     self.starts
+                        .insert(call.id.clone(), (seq, created_at.clone(), call.clone()));
+                }
+            }
+            ProtocolEvent::ToolApprovalRequested {
+                session_id: sid,
+                created_at,
+                call,
+                ..
+            } if sid == session_id => {
+                if !self.settled.contains(&call.id) && !self.starts.contains_key(&call.id) {
+                    self.approvals
                         .insert(call.id.clone(), (seq, created_at.clone(), call.clone()));
                 }
             }
@@ -40,6 +77,7 @@ impl InterruptedEffectScan {
                 ..
             } if sid == session_id => {
                 self.starts.remove(tool_call_id);
+                self.approvals.remove(tool_call_id);
                 self.settled.insert(tool_call_id.clone());
             }
             _ => {}
@@ -60,15 +98,37 @@ impl InterruptedEffectScan {
         session_id: &str,
         last_seq: i64,
     ) -> Result<Vec<String>, String> {
-        let Self { starts, settled } = self;
+        let Self {
+            starts,
+            approvals,
+            settled,
+        } = self;
         let mut next_seq = last_seq + 1;
         let mut reconciled = Vec::new();
-        for (call_id, (_origin_seq, started_at, call)) in starts {
+        let interrupted = approvals
+            .into_iter()
+            .map(|(id, value)| (id, value, true))
+            .chain(starts.into_iter().map(|(id, value)| (id, value, false)));
+        for (call_id, (_origin_seq, started_at, call), approval_only) in interrupted {
             if settled.contains(&call_id) {
                 continue;
             }
             let created_at = rightkit_agent_engine_protocol::now_iso();
-            let summary = "External effect settlement is interrupted/unknown (interrupted_unknown) after process recovery; automatic replay is forbidden until reconciled.".to_string();
+            let summary = if approval_only {
+                "Approval interrupted by process recovery (approval_interrupted); the request will not be resumed or replayed. Check the workspace and request a new approval before trying again."
+            } else {
+                "External effect settlement is interrupted/unknown (interrupted_unknown) after process recovery; automatic replay is forbidden until reconciled."
+            }.to_string();
+            let lifecycle = if approval_only {
+                "cancelled"
+            } else {
+                "interrupted_unknown"
+            };
+            let error_class = if approval_only {
+                "approval_interrupted"
+            } else {
+                "interrupted_unknown"
+            };
             let event = ProtocolEvent::ToolResultAdded {
                 session_id: session_id.to_string(),
                 seq: next_seq,
@@ -86,25 +146,20 @@ impl InterruptedEffectScan {
                 },
             };
             let payload = serde_json::to_string(&event).map_err(|error| error.to_string())?;
-            crate::api::append_event_via_storage_authority(
-                store,
-                session_id,
-                next_seq,
-                "toolResultAdded",
-                &payload,
-            )?;
             let mut row = store
                 .get_tool_invocation(&call_id)
                 .map_err(|error| error.to_string())?
                 .unwrap_or_else(|| {
                     let mut builder = builder_from_call(session_id, &call, &HashMap::new());
-                    builder.started_at = Some(started_at.clone());
-                    storage_row_from_builder(builder, "interrupted_unknown", &created_at)
+                    if !approval_only {
+                        builder.started_at = Some(started_at.clone());
+                    }
+                    storage_row_from_builder(builder, lifecycle, &created_at)
                 });
-            row.lifecycle_state = "interrupted_unknown".to_string();
-            row.completed_at = None;
+            row.lifecycle_state = lifecycle.to_string();
+            row.completed_at = approval_only.then(|| created_at.clone());
             row.output_hash = None;
-            row.error_class = Some("interrupted_unknown".to_string());
+            row.error_class = Some(error_class.to_string());
             row.updated_at = created_at.clone();
             store
                 .upsert_tool_invocation(&row)
@@ -114,14 +169,24 @@ impl InterruptedEffectScan {
                     session_id,
                     &call_id,
                     next_seq,
-                    "effectSettlementInterruptedUnknown",
+                    if approval_only { "approvalInterrupted" } else { "effectSettlementInterruptedUnknown" },
                     &created_at,
-                    serde_json::json!({
-                        "settlement": rightkit_agent_engine_protocol::ExternalEffectSettlement::InterruptedUnknown,
-                        "automaticReplayAllowed": false
-                    }),
+                    if approval_only {
+                        serde_json::json!({ "reason": "approval_interrupted", "automaticReplayAllowed": false })
+                    } else {
+                        serde_json::json!({ "settlement": rightkit_agent_engine_protocol::ExternalEffectSettlement::InterruptedUnknown, "automaticReplayAllowed": false })
+                    },
                 ))
                 .map_err(|error| error.to_string())?;
+            // The result closes the scan, so it is written last: a crash before it leaves the call
+            // open and the next recovery writes all three again.
+            crate::api::append_event_via_storage_authority(
+                store,
+                session_id,
+                next_seq,
+                "toolResultAdded",
+                &payload,
+            )?;
             next_seq += 1;
             reconciled.push(call_id);
         }

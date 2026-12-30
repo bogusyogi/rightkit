@@ -454,6 +454,16 @@ fn allowlist_filter() -> io::Result<Vec<SockFilter>> {
 }
 
 #[cfg(target_arch = "x86_64")]
+fn local_build_filter() -> io::Result<Vec<SockFilter>> {
+    seccomp::local_build_program(seccomp::AUDIT_ARCH_X86_64, &seccomp::X86_64_LOCAL_BUILD)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn local_build_filter() -> io::Result<Vec<SockFilter>> {
+    allowlist_filter()
+}
+
+#[cfg(target_arch = "x86_64")]
 fn network_only_filter(deny_unix: bool) -> io::Result<Vec<SockFilter>> {
     seccomp::network_only_program(&seccomp::X86_64_NETWORK, deny_unix)
 }
@@ -501,6 +511,10 @@ impl Prepared {
             || matches!(&policy.unix_sockets, UnixSocketPolicy::Allow(paths) if paths.is_empty());
         let seccomp = if policy.network == NetworkPolicy::Deny {
             Some(match policy.seccomp {
+                // A policy that denies unix sockets keeps them denied.
+                SeccompMode::Allowlist if policy.local_build_calls && !deny_unix => {
+                    local_build_filter()?
+                }
                 SeccompMode::Allowlist => allowlist_filter()?,
                 SeccompMode::NetworkOnly => network_only_filter(deny_unix)?,
             })
@@ -741,6 +755,58 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_build_filter_opens_no_network_call() {
+        let prog =
+            seccomp::local_build_program(seccomp::AUDIT_ARCH_X86_64, &seccomp::X86_64_LOCAL_BUILD)
+                .expect("the build allowlist fits byte jumps");
+        for &nr in ALLOWED_SYSCALLS {
+            assert_eq!(
+                run(&prog, seccomp::AUDIT_ARCH_X86_64, nr, 0),
+                seccomp::SECCOMP_RET_ALLOW,
+                "{nr}"
+            );
+        }
+        for (nr, name) in NETWORK_SYSCALLS {
+            // `recvfrom` only reads a descriptor the process holds; `socketpair` is judged by its
+            // domain below. Everything else stays denied, whatever its first argument.
+            if matches!(*nr, 45 | 53) {
+                continue;
+            }
+            for argument in [1, 2] {
+                assert_eq!(
+                    run(&prog, seccomp::AUDIT_ARCH_X86_64, *nr, argument),
+                    seccomp::SECCOMP_RET_DENY,
+                    "{name}"
+                );
+            }
+        }
+        assert_eq!(
+            run(&prog, seccomp::AUDIT_ARCH_X86_64, 53, 2),
+            seccomp::SECCOMP_RET_DENY
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_build_calls_are_opt_in_and_yield_to_a_unix_socket_deny() {
+        let strict = SandboxPolicy::new().landlock(LandlockMode::SkipWhenNoPaths);
+        let program = |policy: &SandboxPolicy| Prepared::new(policy).unwrap().seccomp.unwrap();
+        assert_eq!(program(&strict), allowlist_filter().unwrap());
+        assert_eq!(
+            program(&strict.clone().local_build_calls(true)),
+            local_build_filter().unwrap()
+        );
+        assert_eq!(
+            program(
+                &strict
+                    .local_build_calls(true)
+                    .unix_sockets(UnixSocketPolicy::Deny)
+            ),
+            allowlist_filter().unwrap()
+        );
     }
 
     #[test]

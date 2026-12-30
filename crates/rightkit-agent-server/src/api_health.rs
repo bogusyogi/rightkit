@@ -162,23 +162,16 @@ pub(crate) struct DiagnosticsBundleDownload {
     pub(crate) content_base64: String,
 }
 
-/// The sandbox tier a shell command in `workspace_root` runs under at session start: the operator
-/// and workspace settings resolved as `GET /sandbox/settings` does, then lowered the way `Bypass`
-/// lowers it (tools contract: Bypass keeps filesystem confinement and permits network).
+/// The sandbox tier a shell command in `workspace_root` runs under: the shell's own rule, so what the
+/// model is told and what the shell does cannot differ.
 pub(crate) fn effective_sandbox_tier_for_session(
     workspace_root: &str,
     mode: rightkit_agent_policy::PermissionMode,
 ) -> rightkit_agent_policy::SandboxTier {
-    let saved = optional_workspace_root(Some(workspace_root))
-        .and_then(|root| load_sandbox_settings(&root).ok().flatten());
-    let tier = resolve_sandbox_settings(saved.as_ref()).effective;
-    if mode == rightkit_agent_policy::PermissionMode::Bypass
-        && tier > rightkit_agent_policy::SandboxTier::WorkspaceWrite
-    {
-        rightkit_agent_policy::SandboxTier::WorkspaceWrite
-    } else {
-        tier
-    }
+    rightkit_agent_coding_tools::shell::effective_sandbox_tier(
+        FsPath::new(workspace_root),
+        Some(mode),
+    )
 }
 
 fn diagnostics_bundle_dir() -> Option<PathBuf> {
@@ -581,7 +574,7 @@ async fn machine_status(State(state): State<DaemonState>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!(payload))).into_response()
 }
 
-async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
+pub(crate) async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
     if state.bound_port == 0 && state.database_path.is_empty() {
         return machine_unavailable_response(
             MachineStatus::Stopped,

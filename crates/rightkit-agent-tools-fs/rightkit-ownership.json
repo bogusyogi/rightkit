@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-tools-fs",
+  "capabilities": [
+    {
+      "capability": "agent-tools-fs",
+      "summary": "The coding tools for reading, editing and patching files.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-tools-fs-exec to hold the Gate crate size limit."
+      ]
+    }
+  ]
+}

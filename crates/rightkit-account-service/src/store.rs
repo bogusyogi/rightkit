@@ -8,7 +8,10 @@ use rightkit_vault_sync_server::{AuthStore, MemorySyncStore};
 
 use crate::error::{Error, Result};
 
-pub const SCHEMA_SQL: &str = include_str!("../migrations/0001_accounts.sql");
+pub const SCHEMA_SQL: &str = concat!(
+    include_str!("../migrations/0001_accounts.sql"),
+    include_str!("../migrations/0002_vault_created.sql")
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
@@ -39,6 +42,14 @@ pub trait AccountStore {
         url: &str,
         cloudflare_account: &str,
     ) -> Result<bool>;
+    /// Keep when an account's vault was first recorded, in unix seconds. The first call stands.
+    async fn record_vault_created(&self, _account_id: &str, _at_s: i64) -> Result<()> {
+        Ok(())
+    }
+    /// `None` for a vault whose time was not kept.
+    async fn vault_created(&self, _account_id: &str) -> Result<Option<i64>> {
+        Ok(None)
+    }
     /// Record a one-use id. `false` if it was already recorded.
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool>;
     /// Count an attempt and return the time `key` is blocked until (past or `0`: not blocked).
@@ -103,6 +114,11 @@ pub mod sql {
          WHERE account_id = ?1 AND (sync_worker_url IS NULL
            OR (sync_worker_url = ?2 AND cloudflare_account = ?3))
          RETURNING account_id";
+    /// `?1` account, `?2` unix seconds.
+    pub const INSERT_VAULT_CREATED: &str = "INSERT INTO vault_created (account_id, created_at)
+         VALUES (?1, ?2) ON CONFLICT DO NOTHING";
+    pub const SELECT_VAULT_CREATED: &str =
+        "SELECT created_at FROM vault_created WHERE account_id = ?1";
 }
 
 /// One ceiling's row, as [`sql::COUNT_WINDOW`] keeps it.
@@ -120,6 +136,7 @@ pub struct MemoryAccountStore {
     windows: Mutex<BTreeMap<String, Window>>,
     /// The Cloudflare account of each account's vault.
     cloudflare: Mutex<BTreeMap<String, String>>,
+    created: Mutex<BTreeMap<String, i64>>,
 }
 
 impl MemoryAccountStore {
@@ -211,6 +228,17 @@ impl AccountStore for MemoryAccountStore {
         account.sync_worker_url = Some(url.to_owned());
         cloudflare.insert(account_id.to_owned(), cloudflare_account.to_owned());
         Ok(true)
+    }
+
+    async fn record_vault_created(&self, account_id: &str, at_s: i64) -> Result<()> {
+        let mut created = self.created.lock().map_err(|_| Error::storage())?;
+        created.entry(account_id.to_owned()).or_insert(at_s);
+        Ok(())
+    }
+
+    async fn vault_created(&self, account_id: &str) -> Result<Option<i64>> {
+        let created = self.created.lock().map_err(|_| Error::storage())?;
+        Ok(created.get(account_id).copied())
     }
 
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {

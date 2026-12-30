@@ -1,5 +1,11 @@
 # RightKitSwift changelog
 
+## 0.22.0 - 2026-12-31
+
+- Breaking (`RightKitVaultProvider`): the root key is stored only when the person turns it on. Opening, pairing, recovering and typing the master password keep the key in memory until the app locks; `VaultSessionLockController.turnOnDeviceUnlock(reason:)` stores it, `turnOffDeviceUnlock()` removes it and the chooser index key, and `deviceUnlockIsOn` says which. `VaultCopyEnrollment.install` and `ProviderSyncHost` only replace a key that is already stored. A vault copy without a stored key is `.locked`, never `.unpaired`. AutoFill then asks for the master password through the new `VaultProviderController.presentMasterPassword(wrongPassword:onSubmit:onCancel:)` (a host that does not override it ends the request); `NeedsAppReason` has the new cases `deviceUnlockOff` and `passwordNeedsApp` (the vault asks for more than 64 MiB) and `tooManyWrongPasswords` (five in one sheet). `VaultSessionLockController.init` requires `enrolLibrary`. A key that an earlier version stored without asking stays on for a vault that is already here: call `turnOffDeviceUnlockOnce()` at start to clear it once and ask again. A stored key with no vault of its account is removed.
+- Added (`RightKitVaultProvider`): `MasterPasswordBackend` and `MasterPasswordSession`, one request opened with a typed password; `VaultWriter.saveLogin(_:rootKey:)` and the passkey call with `rootKey:`, for a host that holds the key of an open session.
+- Breaking (`RightKitVaultProvider`): `NeedsAppReason` has the new case `vaultUnreadable`, for vault data that cannot be read (`RKVP_VAULT_FORMAT`). It was `vaultKeyMismatch`, a wrong password.
+
 ## 0.21.1 - 2026-12-30
 
 - `VaultItemsModel` reads and writes the vault off the main actor, one request at a time. A request still waiting when the vault locks is not run.

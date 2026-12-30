@@ -53,6 +53,7 @@ impl StallSeverity {
 impl StallGuardrail {
     /// The Ask fires on the fourth identical call in a row: three have run.
     pub const ASK_AT: u32 = 4;
+    const RESULTS_KEPT: usize = 1024;
 
     pub fn new() -> Self {
         Self::default()
@@ -75,6 +76,11 @@ impl StallGuardrail {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         crate::mop::strip_change_report(output).hash(&mut hasher);
         let result = hasher.finish();
+        // Only the last few results can belong to a run; the rest is one entry per distinct call
+        // of the session.
+        if self.last_results.len() >= Self::RESULTS_KEPT && !self.last_results.contains_key(&key) {
+            self.last_results.clear();
+        }
         if let Some(previous) = self.last_results.insert(key.clone(), result) {
             if previous != result && self.last.as_ref() == Some(&key) {
                 self.run = 1;

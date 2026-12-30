@@ -515,6 +515,22 @@ impl Storage {
 /// the engine crate.
 pub const SESSION_COMPACTED_EVENT_KIND: &str = "sessionCompacted";
 
+/// Whether a stored row is one a compaction commit wrote for storage's own use: the projection
+/// record, the lineage segment or the epoch marker. None of them is a protocol event, so a reader
+/// that folds the log passes over them; they are not damage, and a checkpoint may lie behind them.
+/// The epoch marker shares its kind with the protocol event of the same name, which carries a
+/// `$kind` tag; the marker does not.
+pub fn is_compaction_bookkeeping(kind: &str, payload_json: &str) -> bool {
+    match kind {
+        "compactionProjection" | "compactionLineage" => true,
+        SESSION_COMPACTED_EVENT_KIND => {
+            serde_json::from_str::<SessionCompactedPayload>(payload_json).is_ok()
+                && !payload_json.contains("\"$kind\"")
+        }
+        _ => false,
+    }
+}
+
 /// Payload for a [`SESSION_COMPACTED_EVENT_KIND`] event. `epoch` is the
 /// post-commit (already-incremented) value — identical to what
 /// `Storage::compaction_epoch` reads back afterward — so replay/rehydrate
@@ -561,6 +577,7 @@ fn insert_event_row(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         (session_id, seq, kind, payload_json, created_at),
     )?;
+    crate::events::checksum::record(tx, session_id, seq, kind, payload_json, created_at)?;
     Ok(())
 }
 

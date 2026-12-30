@@ -1,6 +1,6 @@
 use rightkit_mcp::agent_mcp::{
     McpServerModePolicy, RequestContext, RightKitMcpBackend, RightKitMcpError, RightKitMcpServer,
-    ToolDescriptor, MCP_SUPPORTED_VERSIONS,
+    ToolDescriptor,
 };
 use serde_json::{json, Value};
 use std::io::BufRead;
@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const MAX_MCP_LINE_BYTES: usize = 1024 * 1024;
 
 /// Read one request line into `line`, but never more than one byte past the limit, so a peer
@@ -331,6 +331,8 @@ impl HostMcpBackend {
     fn raw_tools(&self) -> Vec<Value> {
         let mut tools = self.inline_tools.clone();
         if self.vendor_permissions {
+            // The CLI loads tools on demand by itself.
+            tools.retain(|tool| tool["name"] != "tool_search");
             tools.push(json!({
                 "name": "permission_prompt",
                 "description": format!(
@@ -438,6 +440,47 @@ impl RightKitMcpBackend for HostMcpBackend {
     }
 }
 
+const DELEGATE_TOOL: &str = "delegate";
+
+/// `spawn_subagent` as a CLI this host started sees it. Shared MCP policy hides the original from
+/// every client; this one is only offered to a CLI whose calls already go through the session's
+/// approvals, and only when the user has named a model for at least one role.
+fn delegate_tool(workers: &[(String, String)]) -> Option<Value> {
+    if workers.is_empty() {
+        return None;
+    }
+    let list = workers
+        .iter()
+        .map(|(role, model)| format!("{role} ({model})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let roles = workers.iter().map(|(role, _)| role).collect::<Vec<_>>();
+    Some(json!({
+        "name": DELEGATE_TOOL,
+        "description": format!("Hand one self-contained job to a cheaper worker and get its short report back. Good for reading many files, tracing where something is used, or summarising long output: the worker reads, and you keep only the answer. The worker sees nothing but your text, so name the paths, what to find and what to report, and ask for file:line with each claim. Do a single lookup or a small edit yourself. For several jobs make ONE call with `tasks` (one text per job): they run at the same time and their reports come back together. Separate calls run one after another. Workers: {list}."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "role": {"type": "string", "enum": roles},
+                "task": {"type": "string"},
+                "tasks": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 30}
+            },
+            "required": ["role"]
+        },
+        "annotations": {"readOnlyHint": false},
+        "_meta": {"anthropic/alwaysLoad": true}
+    }))
+}
+
+/// The session's tool behind a name a wrapped CLI called.
+pub(crate) fn session_tool_for(name: &str) -> &str {
+    if name == DELEGATE_TOOL {
+        "spawn_subagent"
+    } else {
+        name
+    }
+}
+
 fn sort_tools(tools: &mut [Value]) {
     tools.sort_by(|left, right| {
         left.get("name")
@@ -484,7 +527,8 @@ impl McpStdioServer {
     pub(crate) async fn for_vendor(
         inline: crate::main_runtime::InlineMcpProjection,
     ) -> Result<Self, String> {
-        let inline_tools = inline.tools().await?;
+        let mut inline_tools = inline.tools().await?;
+        inline_tools.extend(delegate_tool(&inline.workers()));
         Ok(Self::new(
             McpServerOptions {
                 workspace: None,
@@ -522,24 +566,6 @@ impl McpStdioServer {
             };
         }
         let method = method.unwrap_or_default();
-        if method == "initialize" {
-            if let Some(version) = request
-                .pointer("/params/protocolVersion")
-                .and_then(Value::as_str)
-            {
-                if !MCP_SUPPORTED_VERSIONS.contains(&version) {
-                    return if is_notification {
-                        None
-                    } else {
-                        Some(error_response(
-                            id,
-                            -32602,
-                            format!("unsupported MCP protocolVersion: {version}"),
-                        ))
-                    };
-                }
-            }
-        }
         if matches!(method, "tools/list" | "tools/call") && !self.initialized {
             return if is_notification {
                 None
@@ -586,6 +612,27 @@ fn error_response(id: Option<Value>, code: i64, message: impl Into<String>) -> V
             "message": message.into(),
         }
     })
+}
+
+#[cfg(test)]
+mod delegate_tests {
+    use super::*;
+
+    #[test]
+    fn a_cli_is_offered_a_worker_only_when_one_is_configured() {
+        assert!(delegate_tool(&[]).is_none());
+        let tool = delegate_tool(&[("reader".into(), "cheap-1".into())]).expect("tool");
+        assert_eq!(
+            tool["inputSchema"]["properties"]["role"]["enum"],
+            json!(["reader"])
+        );
+        assert!(tool["description"]
+            .as_str()
+            .expect("text")
+            .contains("reader (cheap-1)"));
+        assert_eq!(session_tool_for("delegate"), "spawn_subagent");
+        assert_eq!(session_tool_for("shell"), "shell");
+    }
 }
 
 #[cfg(test)]

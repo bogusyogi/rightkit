@@ -218,6 +218,12 @@ fn is_vendor_launch(spec: &CommandLaunchSpec) -> bool {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn inherited_env_names_to_remove(spec: &CommandLaunchSpec) -> Vec<std::ffi::OsString> {
     let mut names = inherited_scrubbed_env_names(&spec.env);
+    // The project's own checks run the project's code, so they get no credential either.
+    let is_project_check = spec.context.sandbox_profile.as_deref() == Some("workspace")
+        && !spec.context.network_required;
+    if is_project_check {
+        names.extend(crate::secret_env::withheld_beside(&spec.env));
+    }
     if crate::shell::strip_parent_claude_session_env() && is_vendor_launch(spec) {
         names.extend(
             CLAUDE_HOST_SESSION_ENV
@@ -314,6 +320,10 @@ fn inherited_scrubbed_from(
 /// vendor program, a parent Claude Code session's variables the launch does not set to a value.
 pub fn launch_removed_env_names(spec: &CommandLaunchSpec) -> Vec<std::ffi::OsString> {
     let mut names = licence_env_names(spec);
+    // An agent's command in a terminal of its own.
+    if spec.context.sandbox_profile.as_deref() == Some("shell") {
+        names.extend(crate::secret_env::withheld_beside(&spec.env));
+    }
     if crate::shell::strip_parent_claude_session_env() && is_vendor_launch(spec) {
         names.extend(
             CLAUDE_HOST_SESSION_ENV

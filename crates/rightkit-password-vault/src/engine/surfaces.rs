@@ -740,5 +740,5 @@ pub(super) fn open_extension_for_test(
 }
 
 #[cfg(test)]
-#[path = "surfaces_tests.rs"]
+#[path = "../../tests/private/engine_surfaces.rs"]
 mod tests;

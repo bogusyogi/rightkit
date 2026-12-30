@@ -17,7 +17,7 @@ use crate::api::{kind_matches, now_iso, AfterQuery, DaemonState};
 /// coverage. Reuses the existing `streamResyncRequired` kind so client-side
 /// terminal detection recognises it unchanged; the driver must resync from
 /// durable session state before reconnecting.
-fn resync_event(
+pub(crate) fn resync_event(
     session_id: &str,
     after_seq: i64,
     oldest_available_seq: i64,
@@ -504,7 +504,18 @@ pub(crate) async fn get_events_history(
             Some(limit + 1)
         },
     };
-    let Json(mut events) = get_events_history_all(State(state), Path(id), Query(query)).await?;
+    let bounded_filtered = if !backward && q.kind.is_some() {
+        get_filtered_history_page(&state, &id, after, limit + 1, &q.kind).await?
+    } else {
+        None
+    };
+    let mut events = if let Some(events) = bounded_filtered {
+        events
+    } else {
+        get_events_history_all(State(state), Path(id), Query(query))
+            .await?
+            .0
+    };
     let mut headers = axum::http::HeaderMap::new();
     if !backward {
         let has_more = events.len() > limit;
@@ -519,6 +530,89 @@ pub(crate) async fn get_events_history(
         );
     }
     Ok((headers, Json(events)))
+}
+
+#[derive(serde::Deserialize)]
+struct StoredHistoryTag<'a> {
+    #[serde(rename = "$kind", borrow)]
+    kind: std::borrow::Cow<'a, str>,
+}
+
+/// Forward filtered REST history stops after enough decoded matches; it never
+/// materializes the complete durable log to assemble a small response.
+/// In-process unbounded and backward callers keep their existing path.
+async fn get_filtered_history_page(
+    state: &DaemonState,
+    id: &str,
+    after: i64,
+    limit: usize,
+    filter: &Option<String>,
+) -> Result<Option<Vec<ProtocolEvent>>, (StatusCode, Json<serde_json::Value>)> {
+    let Some(storage) = state.storage.clone() else {
+        return Ok(None); // original live/empty/not-found handling
+    };
+    let id2 = id.to_string();
+    let filter = filter.clone();
+    tokio::task::spawn_blocking(move || {
+        const RAW_PAGE: usize = 256;
+        let (ceiling, mut page) = {
+            let store = storage.blocking_lock();
+            let ceiling = store.latest_seq(&id2).map_err(|error| error.to_string())?;
+            let page = store
+                .events_page_after(&id2, after, RAW_PAGE)
+                .map_err(|error| error.to_string())?;
+            (ceiling, page)
+        };
+        if page.rows.is_empty() {
+            return Ok(None); // no raw durable history in range; preserve original fallback
+        }
+        let mut matched = Vec::new();
+        loop {
+            // A concurrent append after we observed the high-water mark belongs
+            // to the next request. Decoding happens outside the storage lock.
+            let rows = page.rows.partition_point(|row| row.seq <= ceiling);
+            for row in &page.rows[..rows] {
+                // This pinned protocol uses the same explicit serde value for
+                // decoding and encoding each internally tagged variant. A well-
+                // formed other tag is not a possible match. Still require full
+                // typed decoding for candidates or an undecidable header.
+                if filter.as_deref().is_some_and(|kind| {
+                    serde_json::from_str::<StoredHistoryTag<'_>>(&row.payload_json)
+                        .is_ok_and(|tag| tag.kind.as_ref() != kind)
+                }) {
+                    continue;
+                }
+                let mut decoded = decode_page_rows(&id2, std::slice::from_ref(row)).0;
+                let Some(event) = decoded.pop() else {
+                    continue;
+                };
+                if serde_json::to_string(&event)
+                    .ok()
+                    .is_some_and(|data| kind_matches(&data, &filter))
+                {
+                    matched.push(event);
+                    if matched.len() == limit {
+                        return Ok(Some(matched));
+                    }
+                }
+            }
+            if rows < page.rows.len() || page.complete || page.next >= ceiling {
+                return Ok(Some(matched));
+            }
+            let next = page.next;
+            let store = storage.blocking_lock();
+            page = store
+                .events_page_after(&id2, next, RAW_PAGE)
+                .map_err(|error| error.to_string())?;
+            if !page.complete && page.next <= next {
+                return Err("filtered history page did not advance".into());
+            }
+        }
+    })
+    .await
+    .map_err(|join_error| join_error.to_string())
+    .and_then(|inner| inner)
+    .map_err(|detail| history_catch_up_error(id, detail))
 }
 
 /// The same read without the default bound: the in-process callers that must see the whole tail
@@ -547,13 +641,11 @@ pub(crate) async fn get_events_history_all(
                 (Some(before_seq), limit) => store
                     .events_before(&id2, before_seq, limit.unwrap_or(DEFAULT_SCROLLBACK_PAGE))
                     .map_err(|error| error.to_string()),
-                // Forward paging with an explicit bound.
+                // Clamp the read in SQLite, not after materializing every row.
+                // Leave the backward and unbounded callers on their existing paths.
                 (None, Some(limit)) => store
-                    .events_after(&id2, after)
-                    .map(|mut rows| {
-                        rows.truncate(limit);
-                        rows
-                    })
+                    .events_page_after(&id2, after, limit)
+                    .map(|page| page.rows)
                     .map_err(|error| error.to_string()),
                 // Unbounded, as before. Kept so existing cursor-only clients
                 // are unaffected by the addition of paging.

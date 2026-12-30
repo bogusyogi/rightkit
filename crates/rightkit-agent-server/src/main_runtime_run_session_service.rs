@@ -22,6 +22,8 @@ impl RunOutputMode {
 }
 
 /// What a run says when its turn spent the round budget before the work was done.
+pub(in super::super) const UNEXPLAINED_FAILURE: &str =
+    "the turn failed without saying why; the log has the reason";
 pub(in super::super) const TURN_LIMIT_MESSAGE: &str =
     "the run reached its turn limit (--max-turns) before the work was finished; the answer is a summary of what was done so far";
 
@@ -61,16 +63,36 @@ pub(in super::super::super) struct RunOutputState {
     pub(in super::super) turns: u32,
     pub(in super::super) input_tokens: i64,
     pub(in super::super) cached_input_tokens: i64,
+    pub(in super::super) cache_creation_tokens: i64,
     pub(in super::super) output_tokens: i64,
     pub(in super::super) reasoning_tokens: i64,
     pub(in super::super) cost_usd: Option<f64>,
     /// Every priced request carried the provider's own charge (`cost_source` "provider").
     pub(in super::super) cost_billed: bool,
+    /// For the summary lines of a text run: the last request's whole input and its output, the
+    /// requests whose input had to be written again instead of read, and the tokens written then.
+    pub(in super::super) last_input_tokens: i64,
+    pub(in super::super) last_output_tokens: i64,
+    pub(in super::super) cache_losses: u32,
+    pub(in super::super) cache_rewritten_tokens: i64,
+    pub(in super::super) summary_printed: bool,
 }
+
+/// Set when `run` goes on with a stored chat, whose first request should then read the cache.
+pub(super) static RUN_CONTINUED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Set by `run --verbose`: each model response, retry and the final status print one line on stderr.
 pub(in super::super::super) static RUN_VERBOSE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// The share of all input tokens, cached and written ones included, that the provider read from its cache.
+pub(in super::super) fn cache_hit_pct(input_tokens: i64, cached_input_tokens: i64) -> f64 {
+    if input_tokens <= 0 {
+        return 0.0;
+    }
+    (cached_input_tokens as f64 / input_tokens as f64 * 1000.0).round() / 10.0
+}
 
 pub(in super::super) fn verbose_event_line(
     event: &rightkit_agent_engine_protocol::ProtocolEvent,
@@ -105,6 +127,79 @@ pub(in super::super) fn verbose_event_line(
         }
         _ => None,
     }
+}
+
+/// A request lost the cache when it read less than half of what the request before it sent. The
+/// first request of a continued chat has nothing to compare with: reading nothing at all is a loss.
+fn lost_the_cache(previous_input: i64, continued: bool, input: i64, cached: i64) -> bool {
+    if previous_input > 0 {
+        cached * 2 < previous_input
+    } else {
+        continued && cached == 0 && input > 2000
+    }
+}
+
+fn short_tokens(tokens: i64) -> String {
+    if tokens < 1000 {
+        tokens.to_string()
+    } else {
+        format!("{:.1}k", tokens as f64 / 1000.0)
+    }
+}
+
+/// The lines a text run ends with, on stderr: cost, what was sent and read from cache, and what a
+/// cache that was lost, or is left to expire, costs.
+fn run_summary_lines(state: &RunOutputState, seconds: u64) -> Vec<String> {
+    let cost = match state.cost_usd {
+        Some(cost) if state.cost_billed => format!("${cost:.4} billed"),
+        Some(cost) => format!("${cost:.4} estimated"),
+        None => "cost unknown".to_string(),
+    };
+    let context = state.last_input_tokens + state.last_output_tokens;
+    let mut lines = vec![
+        format!("run: {cost} · {} requests · {seconds}s", state.turns),
+        format!(
+            "tokens: {} in ({}% from cache, {} written) · {} out · context {}",
+            short_tokens(state.input_tokens),
+            cache_hit_pct(state.input_tokens, state.cached_input_tokens),
+            short_tokens(state.cache_creation_tokens),
+            short_tokens(state.output_tokens),
+            short_tokens(context),
+        ),
+    ];
+    let model = state
+        .final_assistant_event
+        .as_ref()
+        .or(state.last_assistant_event.as_ref())
+        .and_then(|event| event.pointer("/message/origin/model"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let prices = rightkit_llm::agent_providers::cache_price_per_1k(model);
+    // What writing costs over reading, for these many tokens.
+    let extra = |tokens: i64| {
+        prices.map_or(String::new(), |(read, write)| {
+            format!(
+                " (about ${:.3} more than a read)",
+                tokens as f64 / 1000.0 * (write - read)
+            )
+        })
+    };
+    if state.cache_losses > 0 {
+        lines.push(format!(
+            "cache: lost {} time(s), {} tokens written again{}",
+            state.cache_losses,
+            short_tokens(state.cache_rewritten_tokens),
+            extra(state.cache_rewritten_tokens),
+        ));
+    }
+    if prices.is_some() && context > 0 {
+        lines.push(format!(
+            "cache: if it has expired by the next message, about {} tokens are written again{}",
+            short_tokens(context),
+            extra(context),
+        ));
+    }
+    lines
 }
 
 /// When this process first saw a run event: the start of `duration_ms` in the JSON result.
@@ -538,6 +633,24 @@ pub(in super::super) fn process_daemon_event_with_mode(
                 if let Some(line) = verbose_event_line(&protocol_event) {
                     eprintln!("{line}");
                 }
+                if matches!(
+                    protocol_event,
+                    ProtocolEvent::SessionTurnFinished { .. } | ProtocolEvent::RunFailed { .. }
+                ) {
+                    eprintln!(
+                        "[verbose] totals: responses={} input={} cache_hit={}% output={} cost_usd={}",
+                        state.turns,
+                        state.input_tokens,
+                        cache_hit_pct(state.input_tokens, state.cached_input_tokens),
+                        state.output_tokens,
+                        state.cost_usd.map_or("unknown".to_string(), |cost| format!("{cost:.4}"))
+                    );
+                }
+            } else if let ProtocolEvent::ProviderRetrying { reason, .. } = &protocol_event {
+                // Not a retry to wait for: a setting the person chose is not in effect.
+                if reason.starts_with("this model refuses") {
+                    eprintln!("warning: {reason}");
+                }
             }
             match &protocol_event {
                 // A request that went out with context off (over budget, no room): the run says so.
@@ -570,13 +683,26 @@ pub(in super::super) fn process_daemon_event_with_mode(
                     session_id: event_session,
                     input_tokens,
                     cached_input_tokens,
+                    cache_creation_tokens,
                     output_tokens,
                     reasoning_tokens,
                     ..
                 } if event_session == session_id => {
                     state.turns += 1;
+                    if lost_the_cache(
+                        state.last_input_tokens,
+                        RUN_CONTINUED.load(std::sync::atomic::Ordering::Relaxed),
+                        *input_tokens,
+                        *cached_input_tokens,
+                    ) {
+                        state.cache_losses += 1;
+                        state.cache_rewritten_tokens += cache_creation_tokens;
+                    }
+                    state.last_input_tokens = *input_tokens;
+                    state.last_output_tokens = *output_tokens;
                     state.input_tokens += input_tokens;
                     state.cached_input_tokens += cached_input_tokens;
+                    state.cache_creation_tokens += cache_creation_tokens;
                     state.output_tokens += output_tokens;
                     state.reasoning_tokens += reasoning_tokens;
                 }
@@ -658,6 +784,22 @@ pub(in super::super) fn process_daemon_event_with_mode(
                     eprintln!("error: {TURN_LIMIT_MESSAGE}");
                 }
             }
+            // A turn that failed without an event that says why must not end as a success.
+            let unexplained = terminal
+                && first_error.is_none()
+                && matches!(
+                    &protocol_event,
+                    ProtocolEvent::SessionTurnFinished { status, .. } if status == "failed"
+                );
+            if unexplained {
+                *first_error = Some(RunExitCode::Generic);
+                // Without this the run exited 0: the exit code reads `output_error`.
+                state.output_error.get_or_insert(RunExitCode::Generic);
+                state.failure_message = Some(UNEXPLAINED_FAILURE.to_string());
+                if matches!(mode, RunOutputMode::Text | RunOutputMode::Print) {
+                    eprintln!("error: {UNEXPLAINED_FAILURE}");
+                }
+            }
             match mode {
                 RunOutputMode::StreamJson => {
                     emit_cli_json_line(&render_cli_stream_event(&protocol_event));
@@ -691,7 +833,9 @@ pub(in super::super) fn process_daemon_event_with_mode(
                             .unwrap_or_else(|| state.assistant_deltas.clone()),
                     );
                     envelope["is_error"] = serde_json::Value::Bool(
-                        cut_off || run_exit_code_for_event(&protocol_event).is_some(),
+                        cut_off
+                            || unexplained
+                            || run_exit_code_for_event(&protocol_event).is_some(),
                     );
                     if run_exit_code_for_event(&protocol_event).is_some() {
                         state.failure_message =
@@ -705,6 +849,8 @@ pub(in super::super) fn process_daemon_event_with_mode(
                     envelope["usage"] = serde_json::json!({
                         "input_tokens": state.input_tokens,
                         "cached_input_tokens": state.cached_input_tokens,
+                        "cache_creation_tokens": state.cache_creation_tokens,
+                        "cache_hit_pct": cache_hit_pct(state.input_tokens, state.cached_input_tokens),
                         "output_tokens": state.output_tokens,
                         "reasoning_tokens": state.reasoning_tokens,
                     });
@@ -767,6 +913,22 @@ pub(in super::super) fn process_daemon_event_with_mode(
                     print_event(&protocol_event, color)
                 }
                 _ => {}
+            }
+            // Text and print runs say after the answer what they cost; `--json` carries it in the result.
+            if terminal
+                && !is_resync
+                && state.turns > 0
+                && !state.summary_printed
+                && matches!(mode, RunOutputMode::Text | RunOutputMode::Print)
+                && !RUN_VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                let seconds = RUN_FIRST_EVENT
+                    .get()
+                    .map_or(0, |first| first.elapsed().as_secs());
+                state.summary_printed = true;
+                for line in run_summary_lines(state, seconds) {
+                    eprintln!("{line}");
+                }
             }
             if first_error.is_none() {
                 *first_error = run_exit_code_for_event(&protocol_event);

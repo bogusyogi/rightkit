@@ -379,8 +379,8 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::PidUsage;
-    use crate::process_windows::os_error;
     use crate::ProcessUsage;
+    use rightkit_child_process_core::os_error;
     use std::io;
     use windows::Win32::{
         Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE},

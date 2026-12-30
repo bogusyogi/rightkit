@@ -46,7 +46,7 @@ minimum deployment targets of iOS 17 and macOS 14.
 | `RightKitHub` | Shared SwiftUI hub base: `HubSection`/`HubShell`/`HubScene`, `HubTheme`/`HubBrand`, toasts, search, components (`HubCard`, `HubBarChart`, ...), platform services (`HubPlatformServices`, `MacPlatformServices`), and the settings kit (`HubSetting`, `HubSettingsView`, `EngineSettingsStore`). Re-exports `RightKitEngineClient`, not `RightKitEngine`. |
 | `RightKitHubQA` | Scripted `QAEngineClient`, `RecordingPlatformServices`, `InMemorySettingsStore` and a component gallery for QA runs. Release builds never link it. |
 | `RightKitSystem` | macOS system services (empty on iOS): `RightKitProcesses` (running apps, Dock apps, launch/terminate/activate `AsyncStream`, kernel process table by executable suffix, pid liveness with start-time check, `stop`), `RightKitBoundedProcess` (timeout and capped output), `RightKitSupervisedChild` (restart backoff, crash latch, rotated stderr log via `RightKitChildLog`), `RightKitBanners` (Notification Center banners, presenter, permission asked only when undetermined) with `RightKitThresholdTracker`, `RightKitLoginItem` (`SMAppService`, optional install-path rule), `RightKitPermissionProbes` (silent status reads and the standard system prompts), `RightKitRuntime` (test-host detection and real-data guards). |
-| `RightKitVaultProvider` | Native Apple vault provider, credential extension host, and sans-IO pairing/recovery/sync controllers over `RightKitVaultProviderFFI` (`rightkit-vault-provider-ffi` `RKVP_ABI_VERSION = 6`): `VaultSessionLockController`, `ProviderSyncHost`, `VaultPairingController`, `VaultRecoveryController`, and `VaultSyncCoordinator`. All cryptography, SAS derivation, sealed bundle opening, signed roster replay, op signing, and checkpoint verification run in Rust; Swift executes only HTTPS transport and local persistence. Once `VaultPairingController.finishWithBundle` succeeds, the device is already enrolled on the account roster, so a host must treat a thrown `VaultSessionLockController.adoptEnrolledVault(sealedVault:rootKey:)` after pairing as "retry adoption" rather than restarting pairing. |
+| `RightKitVaultProvider` | Native Apple vault provider, credential extension host, and sans-IO pairing/recovery/sync controllers over `RightKitVaultProviderFFI` (`rightkit-vault-provider-ffi` `RKVP_ABI_VERSION = 9`): `VaultSessionLockController`, `ProviderSyncHost`, `VaultPairingController`, `VaultRecoveryController`, and `VaultSyncCoordinator`. All cryptography, SAS derivation, sealed bundle opening, signed roster replay, op signing, and checkpoint verification run in Rust; Swift executes only HTTPS transport and local persistence. Once `VaultPairingController.finishWithBundle` succeeds, the device is already enrolled on the account roster, so a host must treat a thrown `VaultSessionLockController.adoptEnrolledVault(sealedVault:rootKey:)` after pairing as "retry adoption" rather than restarting pairing. |
 
 `RightKitAIUsage` builds the vendored Zstandard decoder (`Sources/CRightKitZstd`, BSD-3-Clause). An app that links it ships that licence's notice.
 
@@ -309,7 +309,7 @@ recorded in the `swift` section of `ci/published-versions.json`.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/bogusyogi/rightkit", exact: "0.21.1"),
+    .package(url: "https://github.com/bogusyogi/rightkit", exact: "0.22.0"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [

@@ -1,6 +1,7 @@
 //! Append-only event log. Powers SSE replay / catch-up.
 
 mod append;
+pub(crate) mod checksum;
 mod identity;
 mod query;
 mod recovery;
@@ -9,6 +10,7 @@ mod scrollback;
 mod search;
 
 pub(crate) use append::spill_oversized_payload;
+pub use checksum::EventIntegrity;
 pub use identity::{
     tool_call_origin_id, DecodedEvent, EventPersistenceSnapshot, EventPersistenceState,
     PersistenceGapError, PersistenceStateError,

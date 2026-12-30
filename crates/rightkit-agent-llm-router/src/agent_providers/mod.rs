@@ -17,6 +17,7 @@ pub mod extension_registration;
 pub mod github;
 mod github_guard;
 pub mod pricing;
+pub mod reasoning_store;
 pub mod registry;
 pub mod registry_meta;
 pub mod subscription_auth;

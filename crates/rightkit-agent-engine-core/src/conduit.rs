@@ -17,7 +17,7 @@
 
 use rightkit_agent_engine_protocol::ProtocolEvent;
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
 
@@ -62,7 +62,7 @@ struct RetainedEvent {
 
 /// A subscription to the conduit's live event stream.
 pub struct ConduitSubscription {
-    rx: broadcast::Receiver<ProtocolEvent>,
+    rx: broadcast::Receiver<Arc<ProtocolEvent>>,
     /// Present only for a human client ([`Conduit::subscribe_human`]); counts it as attached
     /// until the subscription is dropped.
     _human: Option<HumanClientGuard>,
@@ -80,13 +80,13 @@ impl Drop for HumanClientGuard {
 impl ConduitSubscription {
     /// Non-blocking receive of an already-published live event.
     pub fn try_recv(&mut self) -> Option<ProtocolEvent> {
-        self.rx.try_recv().ok()
+        self.rx.try_recv().ok().map(Arc::unwrap_or_clone)
     }
 
     /// Await one live result without hiding dropped events.
     pub async fn recv(&mut self) -> ConduitReceive {
         match self.rx.recv().await {
-            Ok(event) => ConduitReceive::Event(event),
+            Ok(event) => ConduitReceive::Event(Arc::unwrap_or_clone(event)),
             Err(broadcast::error::RecvError::Lagged(missed)) => ConduitReceive::Lagged { missed },
             Err(broadcast::error::RecvError::Closed) => ConduitReceive::Closed,
         }
@@ -95,7 +95,8 @@ impl ConduitSubscription {
 
 /// The event conduit. Assigns seq numbers, buffers recent history, fans out live.
 pub struct Conduit {
-    tx: broadcast::Sender<ProtocolEvent>,
+    /// The channel allocates every slot up front, so a slot holds a pointer, not an event.
+    tx: broadcast::Sender<Arc<ProtocolEvent>>,
     /// Ring buffer of recent events for catch-up replay.
     history: Mutex<VecDeque<RetainedEvent>>,
     history_cap: usize,
@@ -151,7 +152,8 @@ impl Conduit {
         };
         Self {
             tx,
-            history: Mutex::new(VecDeque::with_capacity(history_cap)),
+            // Grows with the session: most hold far fewer events than the cap.
+            history: Mutex::new(VecDeque::new()),
             history_cap,
             history_byte_cap: MAX_HISTORY_BYTES,
             next_seq: Mutex::new(start),
@@ -410,7 +412,7 @@ impl Conduit {
     /// Fan `event` out to the live subscribers. No subscriber is a normal state (nothing is
     /// attached), not a failure.
     fn send_live(&self, event: ProtocolEvent) {
-        if let Err(undelivered) = self.tx.send(event) {
+        if let Err(undelivered) = self.tx.send(Arc::new(event)) {
             tracing::trace!(
                 seq = seq_of(&undelivered.0),
                 "no live subscriber for the event"
@@ -499,4 +501,46 @@ fn prune_expired(history: &mut VecDeque<RetainedEvent>) {
 /// Extract the seq from any `ProtocolEvent` variant.
 pub fn seq_of(e: &ProtocolEvent) -> i64 {
     e.seq()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delta(text: &str) -> ProtocolEvent {
+        ProtocolEvent::AssistantDelta {
+            session_id: "s".into(),
+            seq: 0,
+            created_at: "now".into(),
+            text: text.into(),
+            is_reasoning: false,
+        }
+    }
+
+    #[test]
+    fn a_new_conduit_reserves_no_history_and_keeps_its_cap() {
+        let conduit = Conduit::new(MAX_HISTORY_EVENTS);
+        assert_eq!(recover_lock(&conduit.history).capacity(), 0);
+        assert_eq!(conduit.history_cap, MAX_HISTORY_EVENTS);
+    }
+
+    #[tokio::test]
+    async fn every_subscriber_gets_the_whole_event_and_a_full_ring_still_reports_lag() {
+        let conduit = Conduit::new(2);
+        let (mut one, mut two) = (conduit.subscribe(), conduit.subscribe());
+        conduit.publish(delta("first"));
+        for subscriber in [&mut one, &mut two] {
+            assert!(matches!(
+                subscriber.recv().await,
+                ConduitReceive::Event(ProtocolEvent::AssistantDelta { text, .. }) if text == "first"
+            ));
+        }
+        for text in ["a", "b", "c"] {
+            conduit.publish(delta(text));
+        }
+        assert!(matches!(
+            one.recv().await,
+            ConduitReceive::Lagged { missed: 1 }
+        ));
+    }
 }

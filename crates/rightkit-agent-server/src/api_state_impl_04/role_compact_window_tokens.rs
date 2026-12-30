@@ -268,6 +268,10 @@ impl rightkit_hooks::agent_hooks::ProcessLaunchAdapter for DaemonHookProcessLaun
         context: rightkit_sandbox::execution::ProcessLaunchContext,
         stdin: Vec<u8>,
     ) -> Result<std::process::Output, String> {
+        // The daemon's own Stop gate stands in the hook chain; it is not a program to start.
+        if crate::harness_options::run_tests() && command == crate::completion_tests::STOP_GATE {
+            return Ok(crate::completion_tests::answer_stop(&stdin).await);
+        }
         let launcher = crate::main_runtime::governed_child_process_launcher()
             .map_err(|error| format!("hook process admission denied: {error}"))?;
         run_hook_process(
@@ -362,10 +366,10 @@ pub(in super::super) fn native_provider_fallback_route(
     disable_thinking: bool,
     fallback_models: Vec<String>,
 ) -> crate::provider_client::ProviderRoute {
-    let (base_url, api_key) = rightkit_llm::agent_providers::find_provider(provider_id)
-        .map(|provider| {
+    let (base_url, api_key) = crate::main_runtime::provider_base_url(provider_id)
+        .map(|base_url| {
             (
-                provider.base_url.to_string(),
+                base_url.to_string(),
                 rightkit_llm::agent_providers::load_api_key(provider_id).unwrap_or_default(),
             )
         })

@@ -1,7 +1,7 @@
 //! The few Cloudflare calls the service makes itself: exchange the code, list what the account
 //! holds (recovery proof) and revoke the permission.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use data_encoding::BASE64URL_NOPAD;
 use serde_json::Value;
@@ -19,7 +19,8 @@ const MAX_ACCOUNTS: usize = 10;
 /// Cloudflare's name for the role of an account's owner.
 const OWNER_ROLE: &str = "Super Administrator - All Privileges";
 
-/// The permission of one consent. Lives in memory for one request.
+/// The permission of one consent. Lives in memory only: for one request, or in [`crate::HeldPermissions`] while it
+/// still has to be revoked.
 pub(crate) struct Grant {
     pub access_token: String,
     refresh_token: Option<String>,
@@ -72,6 +73,16 @@ pub(crate) async fn exchange_code<O: Outbound>(
         access_token: text("access_token").ok_or(refused)?,
         refresh_token: text("refresh_token"),
     })
+}
+
+#[cfg(test)]
+impl Grant {
+    pub(crate) fn made_up() -> Grant {
+        Grant {
+            access_token: "made-up-access".to_owned(),
+            refresh_token: Some("made-up-refresh".to_owned()),
+        }
+    }
 }
 
 /// Revoke everything the consent granted. A refresh token was not asked for; one that arrives anyway
@@ -139,21 +150,25 @@ pub(crate) struct OwnedWorker {
 
 /// The Cloudflare accounts this consent covers and the consenting user owns: has the role of `Super Administrator` in.
 /// Whoever is only a member of an account, with whatever other rights, does not speak for the vault in it. A membership
-/// that does not name its role counts as none.
+/// that does not name its role counts as none. By id, with the name where Cloudflare gave one.
 pub(crate) async fn owned_accounts<O: Outbound>(
     outbound: &O,
     grant: &Grant,
-) -> Result<BTreeSet<String>> {
+) -> Result<BTreeMap<String, Option<String>>> {
     let id_of = |account: Option<&Value>| {
         let id = account?.get("id")?.as_str()?;
         segment(id).map(str::to_owned)
     };
     let covered = api_get(outbound, grant, "/accounts?per_page=50").await?;
-    let covered: BTreeSet<String> = covered
+    let covered: BTreeMap<String, Option<String>> = covered
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|account| id_of(Some(account)))
+        .filter_map(|account| {
+            let name = account.get("name").and_then(Value::as_str);
+            let name = name.filter(|n| !n.is_empty()).map(str::to_owned);
+            Some((id_of(Some(account))?, name))
+        })
         .collect();
     let memberships = api_get(outbound, grant, "/memberships?status=accepted&per_page=50").await?;
     let owns = |membership: &Value| {
@@ -170,7 +185,10 @@ pub(crate) async fn owned_accounts<O: Outbound>(
         .flatten()
         .filter(|m| owns(m))
         .filter_map(|m| id_of(m.get("account")))
-        .filter(|id| covered.contains(id))
+        .filter_map(|id| {
+            let name = covered.get(&id)?.clone();
+            Some((id, name))
+        })
         .take(MAX_ACCOUNTS)
         .collect())
 }
@@ -181,7 +199,7 @@ pub(crate) async fn owned_workers<O: Outbound>(
     grant: &Grant,
 ) -> Result<Vec<OwnedWorker>> {
     let mut owned = Vec::new();
-    for id in owned_accounts(outbound, grant).await? {
+    for id in owned_accounts(outbound, grant).await?.into_keys() {
         let subdomain = api_get(
             outbound,
             grant,
@@ -256,10 +274,7 @@ mod tests {
 
     #[test]
     fn a_token_is_given_back_even_when_the_other_could_not_be() {
-        let grant = Grant {
-            access_token: "made-up-access".to_owned(),
-            refresh_token: Some("made-up-refresh".to_owned()),
-        };
+        let grant = Grant::made_up();
         let cloudflare = HalfDown(RefCell::default());
         let done = pin!(revoke(&cloudflare, "client", &grant))
             .poll(&mut Context::from_waker(Waker::noop()));

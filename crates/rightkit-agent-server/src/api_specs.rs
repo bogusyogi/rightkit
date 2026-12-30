@@ -62,7 +62,7 @@ pub(crate) fn write_spec_store(
     Ok(())
 }
 
-fn persist_spec_store(
+pub(crate) fn persist_spec_store(
     state: &DaemonState,
     store: &rightkit_evidence::SpecStore,
 ) -> Result<(), SpecError> {

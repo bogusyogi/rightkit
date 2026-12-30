@@ -115,7 +115,7 @@ fn text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-async fn prepare(
+pub(crate) async fn prepare(
     workspace: &Path,
     id: &str,
     worktree: Option<SubagentWorktreeOptions>,

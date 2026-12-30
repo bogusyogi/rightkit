@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools-vcs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding tools for git, GitHub, worktrees, workspace checkpoints and workspace search."
@@ -44,8 +44,12 @@ git2 = { version = "0.22.0", default-features = false, features = ["vendored-lib
 ignore = "0.4"
 globset = "0.4"
 regex = "1"
+rightkit-agent-syntax = { version = "0.1.0", path = "../rightkit-agent-syntax" }
 rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi" }
 rightkit-agent-tools-fs-exec = { version = "0.1.0", path = "../rightkit-agent-tools-fs-exec" }
 
 [target."cfg(windows)".dependencies]
 windows = { workspace = true }
+
+[dev-dependencies]
+rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi", features = ["test-support"] }

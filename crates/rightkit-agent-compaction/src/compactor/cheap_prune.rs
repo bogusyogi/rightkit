@@ -24,6 +24,30 @@ pub trait CheapPruner: Send + Sync {
 pub fn estimate_transcript_tokens(messages: &[TranscriptMessage]) -> u32 {
     messages
         .iter()
+        .map(|message| {
+            // The provider is sent a call's arguments whole: a session that writes files is mostly
+            // arguments, and would look small without them.
+            let unseen: usize = match message {
+                TranscriptMessage::Assistant { tool_calls, .. } => tool_calls
+                    .iter()
+                    .map(|call| {
+                        let shown =
+                            truncate_utf8(&call.arguments_json, MAX_CALL_ARGUMENT_BYTES).len();
+                        call.arguments_json[shown..].chars().count()
+                    })
+                    .sum(),
+                _ => 0,
+            };
+            TokenBudgetSummarizer::estimate_tokens(&format_message_for_summarizer(message))
+                .saturating_add((unseen as f64 / CHARS_PER_TOKEN).ceil() as u32)
+        })
+        .fold(0u32, |acc, tokens| acc.saturating_add(tokens))
+}
+
+/// Estimated size of `messages` as the summarizer is shown them, with long arguments cut.
+pub(crate) fn estimate_summarizer_tokens(messages: &[TranscriptMessage]) -> u32 {
+    messages
+        .iter()
         .map(|m| TokenBudgetSummarizer::estimate_tokens(&format_message_for_summarizer(m)))
         .fold(0u32, |acc, tokens| acc.saturating_add(tokens))
 }

@@ -5,6 +5,7 @@
 //! bound to their estimator basis before callers compare or add them.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 const TOOL_SCHEMA: &str = "coderight.tool-schema-observation.v1";
@@ -16,6 +17,13 @@ const BYTE_ESTIMATOR_VERSION: &str = "1";
 const MAX_ROWS: usize = 4096;
 const MAX_EVIDENCE_LABEL_BYTES: usize = 512;
 const MAX_LOADED_CONTEXT_IDENTITIES: usize = 256;
+/// Message identities kept in one H4 row, newest last. A row describes one
+/// request; the number of messages that request carried stays exact in
+/// `visible_turn_total`.
+pub const MAX_VISIBLE_TURN_IDS: usize = 16;
+/// Approximate heap bytes one ring may retain, whatever its rows contain.
+const MAX_RING_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PROVIDER_TURN_RING_BYTES: usize = 4 * 1024 * 1024;
 
 /// Why a value could not be observed.  A missing observation is never encoded
 /// as numeric zero.
@@ -429,6 +437,31 @@ pub struct ProviderTurnEvidenceRingV1 {
     pub rows: Vec<ProviderTurnEvidenceV1>,
 }
 
+/// The newest [`MAX_VISIBLE_TURN_IDS`] identities of `ids`, in their original
+/// order. A recorder that walks a transcript calls this once per request, so
+/// the cost of a row does not depend on the length of the history.
+pub fn newest_turn_ids<'a, I>(ids: I) -> Vec<String>
+where
+    I: IntoIterator<Item = &'a str>,
+    I::IntoIter: DoubleEndedIterator,
+{
+    let mut newest: Vec<String> = ids
+        .into_iter()
+        .rev()
+        .take(MAX_VISIBLE_TURN_IDS)
+        .map(str::to_string)
+        .collect();
+    newest.reverse();
+    newest
+}
+
+/// Cut `ids` to its newest entries and give the rest back to the allocator.
+fn keep_newest(ids: &mut Vec<String>) {
+    if ids.len() > MAX_VISIBLE_TURN_IDS {
+        *ids = ids.split_off(ids.len() - MAX_VISIBLE_TURN_IDS);
+    }
+}
+
 /// C-2 per-tool schema and execution observation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolSchemaObservationV1 {
@@ -441,7 +474,10 @@ pub struct ToolSchemaObservationV1 {
     pub schema_bytes: u64,
     pub schema_token_estimate: TokenEstimateV1,
     pub always_on: bool,
+    /// Newest identities only; see `visible_turn_total` for how many there were.
     pub visible_turn_ids: Vec<String>,
+    #[serde(default)]
+    pub visible_turn_total: u64,
     pub visible_turn_ids_unavailable_reason: Option<UnavailableReason>,
     pub invocation_count: CountObservationV1,
     pub success_count: CountObservationV1,
@@ -460,14 +496,17 @@ impl ToolSchemaObservationV1 {
         tool_name: impl Into<String>,
         schema: &[u8],
         always_on: bool,
-        visible_turn_ids: Vec<String>,
+        mut visible_turn_ids: Vec<String>,
         invocation_count: CountObservationV1,
         success_count: CountObservationV1,
         failure_count: CountObservationV1,
         result_bytes_total: CountObservationV1,
         exact_overlap_refs: Vec<String>,
-        provenance: ProvenanceV1,
+        mut provenance: ProvenanceV1,
     ) -> Self {
+        let visible_turn_total = visible_turn_ids.len() as u64;
+        keep_newest(&mut visible_turn_ids);
+        keep_newest(&mut provenance.evidence_ids);
         let result_token_estimate_total = result_bytes_total
             .count
             .and_then(|bytes| usize::try_from(bytes).ok())
@@ -496,6 +535,7 @@ impl ToolSchemaObservationV1 {
                 .is_empty()
                 .then_some(UnavailableReason::InputNotProvided),
             visible_turn_ids,
+            visible_turn_total,
             invocation_count,
             success_count,
             failure_count,
@@ -505,6 +545,13 @@ impl ToolSchemaObservationV1 {
             exact_overlap_refs_unavailable_reason,
             provenance,
         }
+    }
+
+    /// State how many messages the request carried when the caller passed only
+    /// the newest identities (see [`newest_turn_ids`]).
+    pub fn with_visible_turn_total(mut self, total: u64) -> Self {
+        self.visible_turn_total = total.max(self.visible_turn_ids.len() as u64);
+        self
     }
 }
 
@@ -535,7 +582,10 @@ pub struct ProceduralAssetObservationV1 {
     pub bytes: u64,
     pub token_estimate: TokenEstimateV1,
     pub always_on: bool,
+    /// Newest identities only; see `visible_turn_total` for how many there were.
     pub visible_turn_ids: Vec<String>,
+    #[serde(default)]
+    pub visible_turn_total: u64,
     pub visible_turn_ids_unavailable_reason: Option<UnavailableReason>,
     pub exposed_count: CountObservationV1,
     pub selected_count: CountObservationV1,
@@ -553,14 +603,17 @@ impl ProceduralAssetObservationV1 {
         asset_kind: ProceduralAssetKind,
         bytes: &[u8],
         always_on: bool,
-        visible_turn_ids: Vec<String>,
+        mut visible_turn_ids: Vec<String>,
         exposed_count: CountObservationV1,
         selected_count: CountObservationV1,
         applied_count: CountObservationV1,
         corrections_after_use: CountObservationV1,
         provenance: Option<AssetProvenance>,
-        provenance_receipt: ProvenanceV1,
+        mut provenance_receipt: ProvenanceV1,
     ) -> Self {
+        let visible_turn_total = visible_turn_ids.len() as u64;
+        keep_newest(&mut visible_turn_ids);
+        keep_newest(&mut provenance_receipt.evidence_ids);
         let provenance_unavailable_reason = provenance
             .is_none()
             .then_some(UnavailableReason::InputNotProvided);
@@ -576,6 +629,7 @@ impl ProceduralAssetObservationV1 {
                 .is_empty()
                 .then_some(UnavailableReason::InputNotProvided),
             visible_turn_ids,
+            visible_turn_total,
             exposed_count,
             selected_count,
             applied_count,
@@ -769,13 +823,180 @@ impl EvaluationOutcomeV1 {
     }
 }
 
-#[derive(Debug, Default)]
+/// Heap bytes a retained row holds, close enough to bound a ring by them.
+trait RetainedBytes {
+    fn retained_bytes(&self) -> usize;
+}
+
+fn text_bytes(value: &str) -> usize {
+    // String header plus the smallest allocation a non-empty string costs.
+    std::mem::size_of::<String>() + value.len().max(16)
+}
+
+fn list_bytes(values: &[String]) -> usize {
+    values.iter().map(|value| text_bytes(value)).sum()
+}
+
+fn optional_bytes(value: &Option<String>) -> usize {
+    value.as_deref().map(text_bytes).unwrap_or_default()
+}
+
+impl RetainedBytes for ProvenanceV1 {
+    fn retained_bytes(&self) -> usize {
+        text_bytes(&self.source) + list_bytes(&self.evidence_ids) + optional_bytes(&self.receipt_id)
+    }
+}
+
+impl RetainedBytes for ToolSchemaObservationV1 {
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + text_bytes(&self.schema_version)
+            + text_bytes(&self.tool_id)
+            + optional_bytes(&self.server_id)
+            + text_bytes(&self.tool_name)
+            + text_bytes(&self.schema_digest)
+            + list_bytes(&self.visible_turn_ids)
+            + list_bytes(&self.exact_overlap_refs)
+            + self.provenance.retained_bytes()
+    }
+}
+
+impl RetainedBytes for ProceduralAssetObservationV1 {
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + text_bytes(&self.schema_version)
+            + text_bytes(&self.asset_id)
+            + text_bytes(&self.digest)
+            + list_bytes(&self.visible_turn_ids)
+            + self.provenance_receipt.retained_bytes()
+    }
+}
+
+impl RetainedBytes for EvaluationOutcomeV1 {
+    fn retained_bytes(&self) -> usize {
+        let optional = [
+            &self.evaluator_id,
+            &self.evaluator_version,
+            &self.dataset_id,
+            &self.dataset_digest,
+            &self.case_id,
+            &self.experiment_id,
+            &self.trace_id,
+            &self.session_id,
+            &self.task_id,
+            &self.model,
+            &self.client,
+            &self.route_policy,
+            &self.expected,
+            &self.reference,
+            &self.baseline_ref,
+        ];
+        std::mem::size_of::<Self>()
+            + optional.into_iter().map(optional_bytes).sum::<usize>()
+            + text_bytes(&self.schema_version)
+            + text_bytes(&self.outcome_id)
+            + text_bytes(&self.score_type)
+            + text_bytes(&self.evidence_source)
+            + self.execution_receipt.retained_bytes()
+            + self
+                .unavailable_fields
+                .iter()
+                .map(|field| {
+                    std::mem::size_of::<UnavailableFieldV1>()
+                        + field.field.len()
+                        + field.source.len()
+                })
+                .sum::<usize>()
+    }
+}
+
+impl RetainedBytes for ProviderTurnEvidenceV1 {
+    fn retained_bytes(&self) -> usize {
+        let labels = [
+            &self.schema_version,
+            &self.session_id,
+            &self.task_id,
+            &self.request_id,
+            &self.authorization_id,
+            &self.prepared_digest,
+            &self.prepared_content_type,
+            &self.prepared_route,
+            &self.prepared_model,
+            &self.modality,
+        ];
+        std::mem::size_of::<Self>()
+            + labels
+                .into_iter()
+                .map(|label| text_bytes(label))
+                .sum::<usize>()
+            + self
+                .loaded_context_identities
+                .value
+                .as_deref()
+                .map(list_bytes)
+                .unwrap_or_default()
+            + optional_bytes(&self.retained_representation_digest.value)
+            + self.provenance.retained_bytes()
+    }
+}
+
+/// Oldest-first ring bounded by rows and by bytes. The newest row is always
+/// kept, even one that is larger than the byte bound on its own.
+#[derive(Debug)]
+struct Ring<T> {
+    rows: VecDeque<(T, usize)>,
+    bytes: usize,
+    max_bytes: usize,
+    dropped: u64,
+}
+
+impl<T: RetainedBytes + Clone> Ring<T> {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            rows: VecDeque::new(),
+            bytes: 0,
+            max_bytes,
+            dropped: 0,
+        }
+    }
+
+    fn push(&mut self, row: T) {
+        let row_bytes = row.retained_bytes();
+        while !self.rows.is_empty()
+            && (self.rows.len() >= MAX_ROWS
+                || self.bytes.saturating_add(row_bytes) > self.max_bytes)
+        {
+            if let Some((_, freed)) = self.rows.pop_front() {
+                self.bytes = self.bytes.saturating_sub(freed);
+                self.dropped = self.dropped.saturating_add(1);
+            }
+        }
+        self.bytes = self.bytes.saturating_add(row_bytes);
+        self.rows.push_back((row, row_bytes));
+    }
+
+    fn snapshot(&self) -> Vec<T> {
+        self.rows.iter().map(|(row, _)| row.clone()).collect()
+    }
+}
+
+#[derive(Debug)]
 struct EvidenceSink {
-    tool_schema: Vec<ToolSchemaObservationV1>,
-    procedural_assets: Vec<ProceduralAssetObservationV1>,
-    evaluation_outcomes: Vec<EvaluationOutcomeV1>,
-    provider_turn_evidence: Vec<ProviderTurnEvidenceV1>,
-    provider_turn_evidence_dropped_rows: u64,
+    tool_schema: Ring<ToolSchemaObservationV1>,
+    procedural_assets: Ring<ProceduralAssetObservationV1>,
+    evaluation_outcomes: Ring<EvaluationOutcomeV1>,
+    provider_turn_evidence: Ring<ProviderTurnEvidenceV1>,
+}
+
+impl Default for EvidenceSink {
+    fn default() -> Self {
+        Self {
+            tool_schema: Ring::new(MAX_RING_BYTES),
+            procedural_assets: Ring::new(MAX_RING_BYTES),
+            evaluation_outcomes: Ring::new(MAX_RING_BYTES),
+            provider_turn_evidence: Ring::new(MAX_PROVIDER_TURN_RING_BYTES),
+        }
+    }
 }
 
 static SINK: Mutex<Option<EvidenceSink>> = Mutex::new(None);
@@ -785,14 +1006,7 @@ fn with_sink<R>(f: impl FnOnce(&mut EvidenceSink) -> R) -> R {
     f(guard.get_or_insert_with(EvidenceSink::default))
 }
 
-fn push_bounded<T>(rows: &mut Vec<T>, row: T) {
-    if rows.len() >= MAX_ROWS {
-        rows.remove(0);
-    }
-    rows.push(row);
-}
-
-pub fn record_tool_schema_observation(event: ToolSchemaObservationV1) {
+pub fn record_tool_schema_observation(mut event: ToolSchemaObservationV1) {
     if let Err(error) = validate_provenance(&event.provenance) {
         tracing::warn!(?error, tool_id = %event.tool_id, "rejected tool evidence without provenance");
         return;
@@ -804,10 +1018,13 @@ pub fn record_tool_schema_observation(event: ToolSchemaObservationV1) {
         schema_bytes = event.schema_bytes,
         "tool schema observation"
     );
-    with_sink(|sink| push_bounded(&mut sink.tool_schema, event));
+    // Public fields can be filled without the constructor.
+    keep_newest(&mut event.visible_turn_ids);
+    keep_newest(&mut event.provenance.evidence_ids);
+    with_sink(|sink| sink.tool_schema.push(event));
 }
 
-pub fn record_procedural_asset_observation(event: ProceduralAssetObservationV1) {
+pub fn record_procedural_asset_observation(mut event: ProceduralAssetObservationV1) {
     if let Err(error) = validate_provenance(&event.provenance_receipt) {
         tracing::warn!(?error, asset_id = %event.asset_id, "rejected asset evidence without provenance");
         return;
@@ -819,7 +1036,9 @@ pub fn record_procedural_asset_observation(event: ProceduralAssetObservationV1) 
         asset_bytes = event.bytes,
         "procedural asset observation"
     );
-    with_sink(|sink| push_bounded(&mut sink.procedural_assets, event));
+    keep_newest(&mut event.visible_turn_ids);
+    keep_newest(&mut event.provenance_receipt.evidence_ids);
+    with_sink(|sink| sink.procedural_assets.push(event));
 }
 
 pub fn record_evaluation_outcome(event: EvaluationOutcomeV1) {
@@ -834,7 +1053,7 @@ pub fn record_evaluation_outcome(event: EvaluationOutcomeV1) {
         verdict = ?event.verdict,
         "evaluation outcome"
     );
-    with_sink(|sink| push_bounded(&mut sink.evaluation_outcomes, event));
+    with_sink(|sink| sink.evaluation_outcomes.push(event));
 }
 
 /// Admit one H9/H10 physical-attempt row. Invalid rows are returned to caller
@@ -854,45 +1073,32 @@ pub fn record_provider_turn_evidence(
         measured_tokens = event.measured_tokens,
         "provider turn evidence"
     );
-    with_sink(|sink| {
-        if sink.provider_turn_evidence.len() >= MAX_ROWS {
-            sink.provider_turn_evidence.remove(0);
-            sink.provider_turn_evidence_dropped_rows =
-                sink.provider_turn_evidence_dropped_rows.saturating_add(1);
-        }
-        sink.provider_turn_evidence.push(event);
-    });
+    with_sink(|sink| sink.provider_turn_evidence.push(event));
     Ok(())
 }
 
 pub fn tool_schema_observations() -> Vec<ToolSchemaObservationV1> {
-    with_sink(|sink| sink.tool_schema.clone())
+    with_sink(|sink| sink.tool_schema.snapshot())
 }
 
 pub fn procedural_asset_observations() -> Vec<ProceduralAssetObservationV1> {
-    with_sink(|sink| sink.procedural_assets.clone())
+    with_sink(|sink| sink.procedural_assets.snapshot())
 }
 
 pub fn evaluation_outcomes() -> Vec<EvaluationOutcomeV1> {
-    with_sink(|sink| sink.evaluation_outcomes.clone())
+    with_sink(|sink| sink.evaluation_outcomes.snapshot())
 }
 
 pub fn provider_turn_evidence_ring() -> ProviderTurnEvidenceRingV1 {
     with_sink(|sink| ProviderTurnEvidenceRingV1 {
         capacity: MAX_ROWS,
-        dropped_rows: sink.provider_turn_evidence_dropped_rows,
-        rows: sink.provider_turn_evidence.clone(),
+        dropped_rows: sink.provider_turn_evidence.dropped,
+        rows: sink.provider_turn_evidence.snapshot(),
     })
 }
 
 pub fn reset_evidence_telemetry() {
-    with_sink(|sink| {
-        sink.tool_schema.clear();
-        sink.procedural_assets.clear();
-        sink.evaluation_outcomes.clear();
-        sink.provider_turn_evidence.clear();
-        sink.provider_turn_evidence_dropped_rows = 0;
-    });
+    with_sink(|sink| *sink = EvidenceSink::default());
     super::context_ceiling::reset_remaining_context_telemetry();
 }
 
@@ -903,4 +1109,81 @@ fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(digest, "{byte:02x}");
     }
     digest
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    fn ids(count: usize) -> Vec<String> {
+        (0..count).map(|index| format!("message-{index}")).collect()
+    }
+
+    fn observation(history: usize) -> ToolSchemaObservationV1 {
+        ToolSchemaObservationV1::from_schema_bytes(
+            "read_file",
+            "read_file",
+            b"{}",
+            true,
+            ids(history),
+            CountObservationV1::observed(0),
+            CountObservationV1::observed(0),
+            CountObservationV1::observed(0),
+            CountObservationV1::observed(0),
+            Vec::new(),
+            ProvenanceV1::from_evidence("provider_request_transcript", ids(history)),
+        )
+    }
+
+    #[test]
+    fn a_row_costs_the_same_for_any_history_and_keeps_the_exact_count() {
+        let short = observation(MAX_VISIBLE_TURN_IDS * 10);
+        let long = observation(90_000);
+        assert_eq!(long.visible_turn_total, 90_000);
+        assert_eq!(long.visible_turn_ids.len(), MAX_VISIBLE_TURN_IDS);
+        assert_eq!(
+            long.visible_turn_ids.last().map(String::as_str),
+            Some("message-89999")
+        );
+        assert_eq!(long.provenance.evidence_ids, long.visible_turn_ids);
+        assert!(long.retained_bytes() < short.retained_bytes() * 2);
+    }
+
+    #[test]
+    fn newest_ids_keep_their_order_and_a_short_list_is_whole() {
+        let all = ids(MAX_VISIBLE_TURN_IDS + 3);
+        let newest = newest_turn_ids(all.iter().map(String::as_str));
+        assert_eq!(newest, all[3..].to_vec());
+        assert_eq!(newest_turn_ids(["a", "b"]), vec!["a", "b"]);
+        let row = observation(2).with_visible_turn_total(700);
+        assert_eq!(row.visible_turn_total, 700);
+        assert_eq!(row.visible_turn_ids.len(), 2);
+    }
+
+    #[test]
+    fn a_ring_is_bounded_by_bytes_and_by_rows() {
+        let mut ring = Ring::new(50_000);
+        for _ in 0..1_000 {
+            ring.push(observation(1_000));
+        }
+        assert!(ring.bytes <= 50_000);
+        assert!(!ring.rows.is_empty());
+        assert_eq!(ring.rows.len() as u64 + ring.dropped, 1_000);
+
+        let mut ring = Ring::new(usize::MAX);
+        for _ in 0..MAX_ROWS + 5 {
+            ring.push(observation(0));
+        }
+        assert_eq!(ring.rows.len(), MAX_ROWS);
+        assert_eq!(ring.dropped, 5);
+    }
+
+    #[test]
+    fn one_oversized_row_is_kept_alone() {
+        let mut ring = Ring::new(10);
+        ring.push(observation(1));
+        ring.push(observation(2));
+        assert_eq!(ring.rows.len(), 1);
+        assert_eq!(ring.snapshot()[0].visible_turn_total, 2);
+    }
 }

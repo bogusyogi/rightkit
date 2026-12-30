@@ -182,6 +182,13 @@ pub fn enforce_durable_write_provenance(
     )
 }
 
+/// Whether a durable write of `kind` still asks in Bypass. There the user has said that nothing
+/// asks, whatever the agent has read; memory and schedules act beyond the session and its
+/// workspace, so for them the answer stays with the user.
+pub fn asks_in_bypass(kind: DurableWriteKind) -> bool {
+    matches!(kind, DurableWriteKind::Memory | DurableWriteKind::Schedule)
+}
+
 /// Sink-side backstop. The engine's approval flow is not the security boundary:
 /// a durable tool called directly still has to present per-call approval.
 pub fn durable_write_is_authorized(

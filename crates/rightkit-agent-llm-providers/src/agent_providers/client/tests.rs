@@ -50,6 +50,33 @@ fn profile(route: &str) -> CapacityProfileV1 {
 }
 
 #[test]
+fn sealed_reasoning_is_not_counted_as_prose() {
+    use super::capacity::{measure_o200k_base, project_sealed_reasoning};
+    // Random base64, as sealed content is (xorshift64).
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let blob: String = (0..60_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                    [(state % 64) as usize],
+            )
+        })
+        .collect();
+    let body = serde_json::json!({"input": [
+        {"type": "reasoning", "encrypted_content": blob},
+        {"type": "message", "content": blob.get(..300)},
+    ]})
+    .to_string();
+    let (projected, sealed) = project_sealed_reasoning(&body);
+    assert_eq!(sealed, 11_250);
+    assert!(!projected.contains(&blob) && projected.contains(&blob[..300]));
+    assert!(measure_o200k_base(&body) > 3 * (measure_o200k_base(&projected) + sealed));
+}
+
+#[test]
 fn a_key_in_the_draft_or_in_the_added_context_is_masked() {
     struct AddsContext;
     impl RequestAuthorityV1 for AddsContext {
@@ -113,9 +140,7 @@ fn federated_final_body_is_exact_measured_digest_source() {
     );
     assert_eq!(
         prepared.measured_tokens,
-        Some(measure_o200k_base(
-            std::str::from_utf8(&prepared.bytes).unwrap()
-        ))
+        Some((prepared.bytes.len() as u64).div_ceil(4))
     );
     assert_eq!(prepared.authorization_id.as_deref(), Some("authority-4"));
     assert_eq!(
@@ -407,6 +432,16 @@ fn effort_serializes_as_reasoning_object_not_legacy_top_level_effort() {
 }
 
 #[test]
+fn a_request_without_a_chosen_effort_asks_for_medium() {
+    crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+    let client = OpenAiCompatClient::new("key", "model", "http://127.0.0.1");
+
+    let body = chat_body(&client, vec![user_message()], Vec::new());
+
+    assert_eq!(body["reasoning"]["effort"], "medium");
+}
+
+#[test]
 fn explicit_reasoning_budget_overrides_effort() {
     crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
     let client = OpenAiCompatClient::new("key", "model", "http://127.0.0.1")
@@ -459,11 +494,13 @@ fn malformed_or_duplicate_tool_calls_are_rejected_before_dispatch() {
     // unique call ID; the host app checks this at provider boundary.
     let duplicate = vec![
         rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
             id: "call-1".into(),
             name: "read_file".into(),
             arguments_json: "{}".into(),
         },
         rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
             id: "call-1".into(),
             name: "write_file".into(),
             arguments_json: "{}".into(),
@@ -471,6 +508,7 @@ fn malformed_or_duplicate_tool_calls_are_rejected_before_dispatch() {
     ];
     assert!(validate_complete_tool_calls(&duplicate).is_err());
     let malformed = vec![rightkit_agent_engine_protocol::ToolCall {
+        extra_content: None,
         id: "call-2".into(),
         name: "read_file".into(),
         arguments_json: "{\"path\":".into(),
@@ -479,11 +517,13 @@ fn malformed_or_duplicate_tool_calls_are_rejected_before_dispatch() {
 
     let complete = vec![
         rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
             id: "call-3".into(),
             name: "read_file".into(),
             arguments_json: r#"{"path":"Cargo.toml"}"#.into(),
         },
         rightkit_agent_engine_protocol::ToolCall {
+            extra_content: None,
             id: "call-4".into(),
             name: "write_file".into(),
             arguments_json: r#"{"path":"notes.txt","content":"ok"}"#.into(),

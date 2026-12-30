@@ -39,6 +39,8 @@ const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
 const EPERM: u32 = 1;
 /// What a denied syscall returns: `EPERM`.
 pub(crate) const SECCOMP_RET_DENY: u32 = SECCOMP_RET_ERRNO | EPERM;
+/// What a question about extended attributes returns: `EOPNOTSUPP`, as on a disk that has none.
+pub(crate) const SECCOMP_RET_UNSUPPORTED: u32 = SECCOMP_RET_ERRNO | 95;
 
 pub(crate) const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
 pub(crate) const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;
@@ -146,13 +148,27 @@ fn jump_offset(from: usize, to: usize) -> io::Result<u8> {
         })
 }
 
+/// x86_64 `getxattr` to `flistxattr` (191 to 196), the calls that read extended attributes, answer
+/// "not supported". With `EPERM`, `ls -l` prints an error for every file.
+fn no_extended_attributes(arch: u32) -> Vec<SockFilter> {
+    if arch != AUDIT_ARCH_X86_64 {
+        return Vec::new();
+    }
+    vec![
+        jump_ge(191, 0, 2),
+        jump_ge(197, 1, 0),
+        ret(SECCOMP_RET_UNSUPPORTED),
+    ]
+}
+
 /// Default-deny program: only the syscalls in `allowed` return success; everything else returns
 /// `EPERM`. `allowed` holds numbers for `arch`; a call made under any other architecture kills
 /// the process, and x32 numbers (`nr | 0x4000_0000`) match no entry so they are denied.
 pub(crate) fn allowlist_program(arch: u32, allowed: &[u32]) -> io::Result<Vec<SockFilter>> {
     let n = allowed.len();
-    let mut prog = Vec::with_capacity(n + 6);
+    let mut prog = Vec::with_capacity(n + 9);
     prog.extend(arch_prologue(arch));
+    prog.extend(no_extended_attributes(arch));
     let base = prog.len();
     // The ALLOW instruction is last, right after DENY; each jump skips the compares after it.
     let allow_at = base + n + 1;
@@ -161,6 +177,89 @@ pub(crate) fn allowlist_program(arch: u32, allowed: &[u32]) -> io::Result<Vec<So
     }
     prog.push(ret(SECCOMP_RET_DENY));
     prog.push(ret(SECCOMP_RET_ALLOW));
+    Ok(prog)
+}
+
+/// Syscall numbers [`local_build_program`] names.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocalBuildNumbers {
+    pub socketpair: u32,
+    pub denied: &'static [u32],
+}
+
+/// What a confined command may not call on x86_64. Everything else is ordinary work: timers, file
+/// times, file watching, polling, scheduling. An allowlist refused those one tool at a time.
+///
+/// Changing a file outside the granted folders is Landlock's to refuse, not this filter's.
+pub(crate) const X86_64_LOCAL_BUILD: LocalBuildNumbers = LocalBuildNumbers {
+    socketpair: X86_64_NETWORK.socketpair,
+    denied: &[
+        // The network: socket, connect, accept, sendto, sendmsg, recvmsg, shutdown, bind, listen,
+        // getsockname, getpeername, setsockopt, getsockopt, accept4, recvmmsg, sendmmsg. `recvfrom`
+        // only reads a descriptor the process holds.
+        41, 42, 43, 44, 46, 47, 48, 49, 50, 51, 52, 54, 55, 288, 299, 307,
+        // io_uring makes sockets without `socket`: setup, enter, register.
+        425, 426, 427,
+        // Other processes: ptrace, process_vm_readv, process_vm_writev, kcmp, pidfd_getfd.
+        101, 310, 311, 312, 438,
+        // The kernel's key store, whose helpers run outside the sandbox: add_key, request_key, keyctl.
+        248, 249, 250,
+        // Namespaces and mounts: unshare, setns, mount, umount2, pivot_root, chroot, open_tree,
+        // move_mount, fsopen, fsconfig, fsmount, fspick, mount_setattr.
+        272, 308, 165, 166, 155, 161, 428, 429, 430, 431, 432, 433, 442,
+        // A file by handle, past the path rules: open_by_handle_at.
+        304,
+        // Kernel surfaces no build needs: bpf, perf_event_open, userfaultfd, fanotify_init,
+        // fanotify_mark, syslog.
+        321, 298, 323, 300, 301, 103,
+        // Extended attributes of files outside the granted folders, which Landlock does not guard:
+        // setxattr, lsetxattr, fsetxattr, removexattr, lremovexattr, fremovexattr, setxattrat,
+        // removexattrat.
+        188, 189, 190, 197, 198, 199, 463, 466,
+        // The machine: reboot, swapon, swapoff, sethostname, setdomainname, iopl, ioperm,
+        // init_module, delete_module, finit_module, kexec_load, kexec_file_load, settimeofday,
+        // clock_settime, adjtimex, clock_adjtime, acct, quotactl, quotactl_fd, vhangup.
+        169, 167, 168, 170, 171, 172, 173, 175, 176, 313, 246, 320, 164, 227, 159, 305, 163, 179,
+        443, 153,
+    ],
+};
+
+/// Allows every syscall except `build.denied` and the x32 range, which return `EPERM`; a call made
+/// under any other architecture kills the process. `socketpair` is allowed when, and only when, its
+/// first argument is `AF_UNIX`.
+///
+/// `socketpair(AF_UNIX)` makes two sockets connected to each other and to nothing else. Neither has
+/// an address, and the calls that could give one an address or another peer stay denied, so the
+/// pair carries bytes between the process and its own children only.
+pub(crate) fn local_build_program(
+    arch: u32,
+    build: &LocalBuildNumbers,
+) -> io::Result<Vec<SockFilter>> {
+    let mut prog: Vec<SockFilter> = arch_prologue(arch).to_vec();
+    // After the compares: ALLOW, the domain check, DENY, ALLOW.
+    let pair_at = prog.len() + 1 + build.denied.len();
+    let check_load_at = pair_at + 2;
+    let check_jump_at = check_load_at + 1;
+    let deny_at = check_jump_at + 1;
+    let allow_at = deny_at + 1;
+    prog.push(jump_ge(
+        X32_SYSCALL_BIT,
+        jump_offset(prog.len(), deny_at)?,
+        0,
+    ));
+    for &nr in build.denied {
+        prog.push(jump_eq(nr, jump_offset(prog.len(), deny_at)?, 0));
+    }
+    prog.push(jump_eq(
+        build.socketpair,
+        jump_offset(pair_at, check_load_at)?,
+        0,
+    ));
+    prog.push(ret(SECCOMP_RET_ALLOW));
+    prog.push(load(OFFSET_ARG0_LOW)); // check_load_at
+    prog.push(jump_eq(AF_UNIX, jump_offset(check_jump_at, allow_at)?, 0)); // check_jump_at
+    prog.push(ret(SECCOMP_RET_DENY)); // deny_at
+    prog.push(ret(SECCOMP_RET_ALLOW)); // allow_at
     Ok(prog)
 }
 
@@ -257,6 +356,29 @@ mod tests {
     }
 
     #[test]
+    fn extended_attributes_can_be_read_in_a_build_and_never_written() {
+        let strict = allowlist_program(AUDIT_ARCH_X86_64, &[0, 1, 60]).unwrap();
+        let build = local_build();
+        for nr in 191..=196 {
+            assert_eq!(
+                net(&strict, AUDIT_ARCH_X86_64, nr, 0),
+                SECCOMP_RET_UNSUPPORTED
+            );
+            assert_eq!(net(&build, AUDIT_ARCH_X86_64, nr, 0), SECCOMP_RET_ALLOW);
+        }
+        for prog in [strict, build] {
+            for nr in [188, 189, 190, 197, 198, 199, 463, 466] {
+                assert_eq!(
+                    net(&prog, AUDIT_ARCH_X86_64, nr, 0),
+                    SECCOMP_RET_DENY,
+                    "{nr}"
+                );
+            }
+            assert_eq!(net(&prog, AUDIT_ARCH_X86_64, 60, 0), SECCOMP_RET_ALLOW);
+        }
+    }
+
+    #[test]
     fn allowlist_kills_a_foreign_architecture_even_for_a_listed_number() {
         let prog = allowlist_program(AUDIT_ARCH_X86_64, &[0, 1, 60]).unwrap();
         // i386 `exit` is 1: the same number is `write` on x86_64. Under another architecture it
@@ -289,6 +411,75 @@ mod tests {
         // One more than a byte can span: refuse instead of wrapping a jump.
         let too_many: Vec<u32> = (0..300).collect();
         assert!(allowlist_program(AUDIT_ARCH_X86_64, &too_many).is_err());
+    }
+
+    fn local_build() -> Vec<SockFilter> {
+        local_build_program(AUDIT_ARCH_X86_64, &X86_64_LOCAL_BUILD).unwrap()
+    }
+
+    #[test]
+    fn local_build_allows_a_unix_socketpair_and_the_listed_calls() {
+        let prog = local_build();
+        // Among them timer_create, utimensat, getgroups, inotify_init1, sched_setaffinity, prctl.
+        for nr in [
+            0, 1, 60, 45, 232, 265, 266, 267, 222, 280, 115, 294, 203, 157,
+        ] {
+            assert_eq!(
+                run(&prog, AUDIT_ARCH_X86_64, nr, 0),
+                SECCOMP_RET_ALLOW,
+                "{nr}"
+            );
+        }
+        // The kernel reads the domain as a 32-bit int: what is above it changes nothing.
+        for domain in [1, (0xdead_beef_u64 << 32) | 1] {
+            assert_eq!(
+                run(&prog, AUDIT_ARCH_X86_64, 53, domain),
+                SECCOMP_RET_ALLOW,
+                "{domain:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_build_denies_every_other_socket_call() {
+        let prog = local_build();
+        for domain in [
+            0u64,
+            2,
+            3,
+            10,
+            16,
+            17,
+            38,
+            40,
+            44,
+            255,
+            (0xdead_beef_u64 << 32) | 2,
+            1 << 32,
+        ] {
+            assert_eq!(
+                run(&prog, AUDIT_ARCH_X86_64, 53, domain),
+                SECCOMP_RET_DENY,
+                "socketpair domain {domain:#x}"
+            );
+        }
+        // socket, connect, accept, sendto, sendmsg, recvmsg, bind, listen, accept4, recvmmsg,
+        // sendmmsg, io_uring_*, pidfd_getfd: denied even where the first argument reads as AF_UNIX.
+        for nr in [
+            41, 42, 43, 44, 46, 47, 49, 50, 288, 299, 307, 425, 426, 427, 438,
+        ] {
+            assert_eq!(
+                run(&prog, AUDIT_ARCH_X86_64, nr, 1),
+                SECCOMP_RET_DENY,
+                "{nr}"
+            );
+        }
+        // Neither under another architecture nor as an x32 number.
+        assert_eq!(run(&prog, I386, 53, 1), SECCOMP_RET_KILL_PROCESS);
+        assert_eq!(
+            run(&prog, AUDIT_ARCH_X86_64, 53 | X32_SYSCALL_BIT, 1),
+            SECCOMP_RET_DENY
+        );
     }
 
     #[test]
@@ -415,6 +606,7 @@ mod tests {
             network_only_program(&X86_64_NETWORK, false).unwrap(),
             network_only_program(&AARCH64_NETWORK, false).unwrap(),
             allowlist_program(AUDIT_ARCH_X86_64, &[0, 1, 2]).unwrap(),
+            local_build(),
         ] {
             assert_eq!(prog.last().unwrap().code, BPF_RET | BPF_K);
             for (i, insn) in prog.iter().enumerate() {

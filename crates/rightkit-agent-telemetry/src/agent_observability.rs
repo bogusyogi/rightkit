@@ -9,6 +9,7 @@
 //! infers agent activity that was not explicitly reported.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 pub const AGENT_OBSERVABILITY_SCHEMA: &str = "coderight.agent-observability.v1";
@@ -86,7 +87,7 @@ impl AgentObservationV1 {
 
 #[derive(Debug, Default)]
 struct AgentObservabilitySink {
-    observations: Vec<AgentObservationV1>,
+    observations: VecDeque<AgentObservationV1>,
 }
 
 static SINK: Mutex<Option<AgentObservabilitySink>> = Mutex::new(None);
@@ -111,14 +112,14 @@ pub fn record_agent_observation(event: AgentObservationV1) {
     );
     with_sink(|sink| {
         if sink.observations.len() >= MAX_ROWS {
-            sink.observations.remove(0);
+            sink.observations.pop_front();
         }
-        sink.observations.push(event);
+        sink.observations.push_back(event);
     });
 }
 
 pub fn agent_observations() -> Vec<AgentObservationV1> {
-    with_sink(|sink| sink.observations.clone())
+    with_sink(|sink| sink.observations.iter().cloned().collect())
 }
 
 /// Observations for one session, in recorded order.

@@ -1368,6 +1368,55 @@ pub async fn run_command_unit(
     }
 }
 
+/// The format check of the edited files (`rightkit_agent_coding_tools::edited_format`).
+#[cfg(feature = "host")]
+async fn run_format_unit(
+    id: &str,
+    workspace_root: &Path,
+    files: &[rightkit_agent_coding_tools::edited_format::EditedFile],
+) -> VerifierOutcome {
+    let verifier = VerifierId::command(id);
+    let report =
+        rightkit_agent_coding_tools::edited_format::check_edited_format(workspace_root, files)
+            .await;
+    let findings: Vec<VerifiedFinding> = report
+        .problems
+        .into_iter()
+        .map(|problem| VerifiedFinding {
+            source: verifier.0.clone(),
+            range: Some(FindingRange::point(problem.line.saturating_sub(1), 0)),
+            severity: FindingSeverity::Error,
+            category: FindingCategory::Format,
+            message: if problem.expected.is_empty() {
+                "not formatted: rustfmt removes this".to_string()
+            } else {
+                format!("not formatted; rustfmt writes: {}", problem.expected)
+            },
+            content_hash: content_hash(&problem.path),
+            fixability: FindingFixability::FixAvailable {
+                hint: "write the lines as rustfmt does".into(),
+            },
+            path: problem.path,
+        })
+        .collect();
+    if !findings.is_empty() {
+        return VerifierOutcome::failed(
+            verifier,
+            None,
+            "the edit left lines unformatted".into(),
+            findings,
+        );
+    }
+    match report.unchecked.first() {
+        Some((path, reason)) => VerifierOutcome::unavailable(
+            verifier,
+            None,
+            format!("{} was not format-checked: {reason}", path.display()),
+        ),
+        None => VerifierOutcome::clean(verifier, None),
+    }
+}
+
 // ─── Python verification (required syntax + optional provisioned typecheck) ─
 
 /// Verifier id for the default Python syntax check (required).
@@ -1781,6 +1830,38 @@ pub fn build_units(
             spec.argv = scope_cargo_to_packages(&spec.argv, &tool_ctx.workspace_root, &applicable);
         }
         let root = tool_ctx.workspace_root.clone();
+        // The built-in format check: the edited files alone, and only what the edit introduced.
+        #[cfg(feature = "host")]
+        if spec.category == FindingCategory::Format
+            && spec.argv.first().map(String::as_str) == Some("cargo")
+            && spec.argv.get(1).map(String::as_str) == Some("fmt")
+        {
+            let files: Vec<rightkit_agent_coding_tools::edited_format::EditedFile> = applicable
+                .iter()
+                .filter(|path| extension_of(path) == "rs")
+                .map(
+                    |path| rightkit_agent_coding_tools::edited_format::EditedFile {
+                        path: path.clone(),
+                        before: tool_ctx.before.get(path).cloned(),
+                    },
+                )
+                .collect();
+            if files.is_empty() {
+                continue;
+            }
+            let covered = files.iter().map(|file| file.path.clone()).collect();
+            tasks.push(VerifierTask {
+                verifier: VerifierId::command(&spec.id),
+                subject: None,
+                // A file that does not parse has no format verdict; the type check, which is
+                // required, reports why.
+                requirement: VerifierRequirement::Optional,
+                covered_paths: covered,
+                budget: command_budget(spec.category, budgets),
+                run: Box::pin(async move { run_format_unit(&spec.id, &root, &files).await }),
+            });
+            continue;
+        }
         tasks.push(VerifierTask {
             verifier: VerifierId::command(&spec.id),
             subject: None,

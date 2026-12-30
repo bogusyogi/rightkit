@@ -230,6 +230,15 @@ impl ListPicker {
     }
 
     /// The search/filter buffer.
+    /// Add text to the filter as typed: a paste, or a character the list would otherwise take as a
+    /// row number.
+    pub fn push_query(&mut self, text: &str) {
+        if self.is_searchable {
+            self.query.extend(text.chars().filter(|c| !c.is_control()));
+            self.apply_filter();
+        }
+    }
+
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -428,6 +437,13 @@ impl ListPicker {
         }
     }
 
+    fn subtitle_lines(&self, width: u16) -> Vec<String> {
+        self.subtitle
+            .as_deref()
+            .map(|text| crate::transcript::wrap::wrap(text, width.max(1)))
+            .unwrap_or_default()
+    }
+
     fn rows(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
         let dim = Style::default().fg(theme.color(Role::Dim));
         let mut lines: Vec<Line<'static>> = Vec::new();
@@ -436,8 +452,9 @@ impl ListPicker {
             self.title.clone(),
             Style::default().add_modifier(Modifier::BOLD),
         )));
-        if let Some(subtitle) = &self.subtitle {
-            lines.push(Line::from(Span::styled(subtitle.clone(), dim)));
+        // Wrapped, never cut: a message can carry an address the person has to copy.
+        for text in self.subtitle_lines(width) {
+            lines.push(Line::from(Span::styled(text, dim)));
         }
         if self.is_searchable {
             lines.push(Line::from(vec![
@@ -562,14 +579,12 @@ impl Component for ListPicker {
         Outcome::Redraw
     }
 
-    fn desired_height(&self, _width: u16, available: u16) -> u16 {
+    fn desired_height(&self, width: u16, available: u16) -> u16 {
         // Title + optional subtitle + optional search + blank + items +
         // blank + footer, plus the border.
         let mut h = 2u16; // border
         h += 1; // title
-        if self.subtitle.is_some() {
-            h += 1;
-        }
+        h += u16::try_from(self.subtitle_lines(width).len()).unwrap_or(u16::MAX - 64);
         if self.is_searchable {
             h += 1;
         }
@@ -603,6 +618,17 @@ mod tests {
             SelectionItem::new("beta").current(true),
             SelectionItem::new("gamma"),
         ]
+    }
+
+    #[test]
+    fn a_long_subtitle_is_shown_whole() {
+        let url = format!("https://auth.example/authorize?state={}", "a".repeat(200));
+        let mut params = PickerParams::picker(1, "pick", items());
+        params.subtitle = Some(format!("Open {url}"));
+        let picker = ListPicker::new(params);
+        let shown: String = picker.subtitle_lines(40).concat();
+        assert!(shown.replace(' ', "").contains(&url));
+        assert!(picker.desired_height(40, 100) > picker.desired_height(400, 100));
     }
 
     #[test]

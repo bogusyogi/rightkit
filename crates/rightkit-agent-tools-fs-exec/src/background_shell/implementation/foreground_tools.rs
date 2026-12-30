@@ -165,7 +165,11 @@ impl Tool for ProcessTool {
                 }
                 // With `set_shell_approval_for_remote_content_only` only remote (web, MCP) content
                 // makes process input a durable sink that needs approval, as for the shell tool.
-                let input_authorized = if crate::shell::shell_approval_for_remote_content_only() {
+                let input_authorized = if ctx.permission_mode
+                    == rightkit_agent_policy::PermissionMode::Bypass
+                {
+                    true
+                } else if crate::shell::shell_approval_for_remote_content_only() {
                     rightkit_agent_policy::shell_durable_write_is_authorized(
                         &ctx.content_provenance,
                         ctx.durable_write_approved,
@@ -455,6 +459,9 @@ impl Tool for GetShellOutputTool {
                     ));
                 }
                 let status = status_label(&sh.status());
+                if sh.exit_status().is_some() {
+                    mark_background_end_seen(shell_id);
+                }
                 let exit = sh
                     .exit_status()
                     .map(|e| format!(" exit={}", serde_json::to_string(&e).unwrap_or_default()))

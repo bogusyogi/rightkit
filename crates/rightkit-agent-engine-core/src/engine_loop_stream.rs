@@ -3,6 +3,15 @@
 use super::*;
 
 impl SessionEngine {
+    /// Name the local skills the user's message triggers.
+    pub(super) fn add_prompt_skill_hint(&mut self, text: &str) {
+        self.add_triggered_skill_hint("UserPromptSubmit", |ctx| {
+            ctx.set("message", text);
+            ctx.trigger_type = Some("message".into());
+            ctx.trigger_payload = Some(text.to_string());
+        });
+    }
+
     /// Add a finished reply's tokens and cost to the session totals. Called once per reply.
     pub(super) fn record_reply_usage(
         &mut self,
@@ -23,7 +32,43 @@ impl SessionEngine {
             self.usage.bill_last_record(billed);
         }
         self.usage.record_reasoning(persistence.reasoning_tokens);
+        self.replies_seen = self.replies_seen.saturating_add(1);
+        let cached =
+            u64::from(response.cache_read_tokens) + u64::from(response.cache_creation_tokens);
+        self.warm_cache = self
+            .request_began
+            .filter(|_| {
+                crate::harness_options::keep_warm()
+                    && retention == crate::llm::CacheRetention::Long
+                    && self.llm.can_request_no_output()
+            })
+            .and_then(|began| {
+                crate::warm_cache::WarmCache::new(began, cached, &self.usage.current_prices())
+            });
         self.observe_compaction_accounting();
+    }
+
+    /// Counts what the provider said it had already billed for a reply that broke off.
+    fn record_cut_reply(
+        &mut self,
+        sid: &str,
+        response: &crate::llm::LlmResponse,
+        retention: Option<crate::llm::CacheRetention>,
+    ) {
+        if response.prompt_tokens == 0
+            && response.cache_read_tokens == 0
+            && response.cache_creation_tokens == 0
+        {
+            return;
+        }
+        self.usage.record_with_retention(
+            response.prompt_tokens,
+            response.completion_tokens,
+            response.cache_read_tokens,
+            response.cache_creation_tokens,
+            retention.unwrap_or_default(),
+        );
+        self.emit_usage_totals(sid);
     }
 
     pub(super) fn emit_usage_totals(&self, sid: &str) {
@@ -237,12 +282,13 @@ impl SessionEngine {
                             // invocation's terminal disposition.
                             while let Some((call, result)) = in_flight.next().await {
                                 completed_streaming_results.push((call, result));
-                            }
-                            if let Some(id) = assistant_id.as_deref() {
-                                self.finalize_streaming_assistant(id, &response);
-                            }
-                            self.record_undispatched_streaming_calls(
-                                sid,
+                                }
+                                if let Some(id) = assistant_id.as_deref() {
+                                    self.finalize_streaming_assistant(id, &response);
+                    self.record_step(sid);
+                                }
+                                self.record_undispatched_streaming_calls(
+                                    sid,
                                 deferred_calls.iter().cloned(),
                                 "the turn was interrupted before the generation completed",
                                 &mut turn_results,
@@ -283,6 +329,7 @@ impl SessionEngine {
                         }
                         if let Some(id) = assistant_id.as_deref() {
                             self.finalize_streaming_assistant(id, &response);
+                self.record_step(sid);
                         }
                         self.record_undispatched_streaming_calls(
                             sid,
@@ -337,6 +384,7 @@ impl SessionEngine {
                         self.record_streaming_concurrent_result(call, result, &mut turn_results)
                             .await;
                     }
+                    self.record_cut_reply(sid, &response, metadata.cache_retention);
                     return Err(EngineError::Llm(error));
                 }
             };
@@ -640,11 +688,12 @@ impl SessionEngine {
         // The loop detector must decide before the calls run, not after: a
         // hard stop here drops the repeated calls so none of them executes.
         if !deferred_calls.is_empty() {
-            match loop_detector.record(&deferred_calls) {
+            match record_tool_calls(loop_detector, &deferred_calls, &self.tools) {
                 Some(crate::mop::LoopSignal::Warn(message)) => {
                     *pending_loop_warning = Some(message);
                 }
                 Some(crate::mop::LoopSignal::HardStop(message)) => {
+                    stream_persistence.tool_loop_stopped = true;
                     let reason = crate::stall_strategy::stalled_reason(&message);
                     self.emit(|seq| ProtocolEvent::OrchestrationObservationRecorded {
                         session_id: sid.to_string(),
@@ -674,6 +723,7 @@ impl SessionEngine {
         }
         if let Some(id) = assistant_id.as_deref() {
             self.finalize_streaming_assistant(id, &response);
+            self.record_step(sid);
         }
         for (call, result) in completed_streaming_results {
             self.record_streaming_concurrent_result(call, result, &mut turn_results)
@@ -698,6 +748,7 @@ impl SessionEngine {
         // every other call runs alone. Five parallel reads used to cost five
         // serial executions (audit 2026-11-10, LOOP-01). A user interrupt still
         // aborts before any not-yet-started deferred call runs.
+        self.begin_edit_check(&deferred_calls);
         let mut index = 0usize;
         while index < deferred_calls.len() {
             if self.conduit.persistence_failure().is_some() {
@@ -809,6 +860,8 @@ impl SessionEngine {
                         // The call that was running had its future dropped: it needs a
                         // result of its own, or the provider sees a tool call with no answer.
                         self.cancel_open_approvals(sid);
+                        // Unless only the check of a finished edit was dropped.
+                        self.record_unrecorded_edit(sid, &mut turn_results);
                         if !turn_results.contains_key(&call.id) {
                             self.record_tool_error(
                                 sid,
@@ -994,6 +1047,23 @@ impl SessionEngine {
                 tool_calls.clone_from(&response.tool_calls);
             }
         }
+    }
+
+    /// Store the reply just added to the transcript as the next request will repeat it. It goes
+    /// before the results of its calls, so a resumed session finds both in the order they were sent.
+    pub(in crate::engine) fn record_step(&self, sid: &str) {
+        let Some(message @ TranscriptMessage::Assistant { .. }) = self.transcript.messages().last()
+        else {
+            return;
+        };
+        let native_reasoning = self.llm.native_reasoning(message);
+        self.emit(|seq| ProtocolEvent::AssistantStepRecorded {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            message: message.clone(),
+            native_reasoning,
+        });
     }
 
     pub(super) fn finalize_streaming_assistant(

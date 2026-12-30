@@ -23,7 +23,7 @@ pub struct AgentRoster {
 /// the SSE stream for changes a human cannot perceive at that rate.
 const ROSTER_METRIC_PUBLISH_INTERVAL_MS: u128 = 1_000;
 
-fn now_ms() -> u128 {
+pub(crate) fn now_ms() -> u128 {
     crate::api::now_millis()
 }
 

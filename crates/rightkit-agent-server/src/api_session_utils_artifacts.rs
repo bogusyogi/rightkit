@@ -75,6 +75,18 @@ pub(crate) fn publish_agent_roster(parent: &LiveSession) {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/// The `$kind` of a serialized event, without building the rest of it.
+fn event_kind(payload: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        #[serde(rename = "$kind", default)]
+        kind: String,
+    }
+    serde_json::from_str::<Kind>(payload)
+        .map(|event| event.kind)
+        .unwrap_or_default()
+}
+
 pub(crate) fn spawn_event_persister(
     session_id: String,
     conduit: Arc<Conduit>,
@@ -88,7 +100,17 @@ pub(crate) fn spawn_event_persister(
     // their own live broadcast; projections are enqueued before live delivery.
     let first_seq = conduit.current_high_water().saturating_add(1);
     let mut admissions = conduit.install_persistence_gate();
-    let conduit_for_commit = conduit.clone();
+    // Weak: the conduit owns the sending side of this queue, so a strong reference here kept both
+    // alive, and with them the history ring of every session that ever ended. The queue closes when
+    // the last owner of the conduit is gone; what is still in it is stored first.
+    let conduit_for_commit = Arc::downgrade(&conduit);
+    drop(conduit);
+    let commit_to = conduit_for_commit.clone();
+    let latch_failure = move |reason: String| {
+        if let Some(conduit) = conduit_for_commit.upgrade() {
+            conduit.latch_persistence_failure(reason);
+        }
+    };
     tokio::spawn(async move {
         // Events that precede everything the session publishes (a forked child's seed): stored
         // first, in order, waiting for the session row they belong to.
@@ -118,8 +140,7 @@ pub(crate) fn spawn_event_persister(
                 }
             }
             if !stored {
-                conduit_for_commit
-                    .latch_persistence_failure(format!("seed event {seq} could not be stored"));
+                latch_failure(format!("seed event {seq} could not be stored"));
                 break;
             }
         }
@@ -166,7 +187,7 @@ pub(crate) fn spawn_event_persister(
                 }
                 if seq > next_seq {
                     if waiting.len() >= rightkit_agent_engine_core::conduit::MAX_HISTORY_EVENTS {
-                        conduit_for_commit.latch_persistence_failure(format!(
+                        latch_failure(format!(
                             "event admission reorder bound reached while waiting for sequence {next_seq}"
                         ));
                         let previous = persistence_state.snapshot();
@@ -189,7 +210,7 @@ pub(crate) fn spawn_event_persister(
                 {
                     Ok(envelope) => Some(envelope),
                     Err(error) => {
-                        conduit_for_commit.latch_persistence_failure(format!(
+                        latch_failure(format!(
                             "invalid durable event envelope at seq {}: {error}",
                             meta.seq
                         ));
@@ -212,7 +233,7 @@ pub(crate) fn spawn_event_persister(
             let payload = match serde_json::to_string(&ev) {
                 Ok(payload) => payload,
                 Err(error) => {
-                    conduit_for_commit.latch_persistence_failure(format!(
+                    latch_failure(format!(
                         "event serialization failed at seq {}: {error}",
                         meta.seq
                     ));
@@ -227,15 +248,10 @@ pub(crate) fn spawn_event_persister(
                     continue;
                 }
             };
-            let kind = serde_json::from_str::<serde_json::Value>(&payload)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("$kind")
-                        .and_then(|kind| kind.as_str())
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
+            let kind = event_kind(&payload);
+            // Shared by the attempts below: a tool result can be megabytes long.
+            let payload: Arc<str> = payload.into();
+            let ev = Arc::new(ev);
             let sid = if meta.session_id.is_empty() {
                 session_id.clone()
             } else {
@@ -258,11 +274,11 @@ pub(crate) fn spawn_event_persister(
                 let event = ev.clone();
                 let meta = meta.clone();
                 let result = tokio::task::spawn_blocking(move || -> Result<bool, String> {
-                    let deleted_ids = lock_recover(&deleted_session_ids, "deleted_session_ids");
-                    if deleted_ids.contains(&sid) {
+                    // The store first, as when a session's row is written.
+                    let mut storage = store.blocking_lock();
+                    if lock_recover(&deleted_session_ids, "deleted_session_ids").contains(&sid) {
                         return Ok(false);
                     }
-                    let mut storage = store.blocking_lock();
                     crate::api::append_event_via_storage_authority(
                         &mut storage,
                         &sid,
@@ -319,7 +335,11 @@ pub(crate) fn spawn_event_persister(
                         schema_version = envelope.schema_version,
                         "publishing committed durable event"
                     );
-                    conduit_for_commit.publish_committed(ev);
+                    if let Some(conduit) = commit_to.upgrade() {
+                        conduit.publish_committed(
+                            Arc::try_unwrap(ev).unwrap_or_else(|shared| (*shared).clone()),
+                        );
+                    }
                     let previous = persistence_state.snapshot();
                     persistence_state.update(
                         rightkit_agent_engine_storage::EventPersistenceSnapshot {
@@ -342,7 +362,7 @@ pub(crate) fn spawn_event_persister(
             );
             // Latch session health (live-only) so producers are refused and
             // the engine loop stops; nothing durable is written about it.
-            conduit_for_commit.latch_persistence_failure(format!(
+            latch_failure(format!(
                 "seq {} failed to persist after retries: {error}",
                 meta.seq
             ));
@@ -401,7 +421,8 @@ pub(crate) fn spawn_partial_reply_snapshotter(
                     rightkit_agent_engine_core::conduit::ConduitReceive::Lagged { .. } => Step::Tick,
                     rightkit_agent_engine_core::conduit::ConduitReceive::Closed => Step::Done,
                 },
-                _ = tick.tick() => Step::Tick,
+                // Only while there is text to save: an idle session has no reason to wake up.
+                _ = tick.tick(), if unsaved_bytes > 0 => Step::Tick,
             };
             let mut settled = false;
             match step {

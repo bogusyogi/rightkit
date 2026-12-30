@@ -216,6 +216,9 @@ pub struct SandboxPolicy {
     pub unix_sockets: UnixSocketPolicy,
     /// Which processes the child may signal. Default [`SignalScope::Off`].
     pub signal_scope: SignalScope,
+    /// Linux [`SeccompMode::Allowlist`] on x86_64: also allow what a compiler driver needs to start
+    /// its tools. Default `false`. See [`SandboxPolicy::local_build_calls()`].
+    pub local_build_calls: bool,
 }
 
 impl SandboxPolicy {
@@ -350,6 +353,18 @@ impl SandboxPolicy {
     /// Sets which processes the child may signal. See [`SignalScope`].
     pub fn signal_scope(mut self, scope: SignalScope) -> Self {
         self.signal_scope = scope;
+        self
+    }
+
+    /// Linux, strict seccomp on x86_64 only: `true` refuses a short list of calls (the network,
+    /// other processes, mounts, the kernel's own settings) instead of allowing a short list, so
+    /// that ordinary programs run, and allows `socketpair` for `AF_UNIX`.
+    /// `socket`, `connect`, `bind`, every sending call but `write`, and `socketpair` for any other
+    /// domain stay denied: the pair is connected to itself and can reach no network and no socket
+    /// that already exists. No effect with [`UnixSocketPolicy::Deny`], in
+    /// [`SeccompMode::NetworkOnly`] (which allows them) or on another platform.
+    pub fn local_build_calls(mut self, allow: bool) -> Self {
+        self.local_build_calls = allow;
         self
     }
 
@@ -514,6 +529,7 @@ mod knob_tests {
         assert_eq!(policy.seccomp, SeccompMode::Allowlist);
         assert_eq!(policy.landlock, LandlockMode::Always);
         assert_eq!(policy.loopback, LoopbackPolicy::Blocked);
+        assert!(!policy.local_build_calls);
     }
 
     #[test]
