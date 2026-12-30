@@ -292,6 +292,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-engine-storage-workflow",
+      "capability": "agent-engine-storage-workflow",
+      "summary": "Durable storage for the agent workflow control plane (journal writer, repository, triggers) and the storage error type, over a borrowed SQLite connection.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Workflow persistence borrows the database connection. Storage keeps migration ownership."
+      ]
+    },
+    {
       "package": "rightkit-agent-engine-tasks",
       "capability": "agent-tasks",
       "summary": "Agent engine task model: task records, states and transitions for agent hosts; declaration-only detection (no precise implementation fingerprint)",
@@ -322,6 +332,16 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-inbox",
+      "capability": "agent-inbox",
+      "summary": "Durable attention inbox, quiet hours and delivery decisions for agents.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The inbox owns its files, shared attention state lock and quiet-hours settings. Delivery, HTTP routes and actions stay with rightkit-agent-engine-attention."
       ]
     },
     {
@@ -411,6 +431,16 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-tui",
+      "capability": "agent-server-tui",
+      "summary": "Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The terminal session delegates server actions to its host and shares contract types."
       ]
     },
     {
@@ -517,6 +547,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    },
+    {
+      "package": "rightkit-agent-tools-search",
+      "capability": "agent-tools-search",
+      "summary": "Workspace file listing, text search and indexed symbol lookup for agent tools.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Use the search tools without registering Git operations. The VCS crate re-exports the modules for existing callers."
       ]
     },
     {
@@ -1429,6 +1469,16 @@
       ]
     },
     {
+      "package": "rightkit-child-process-core",
+      "capability": "child-process-core",
+      "summary": "Process-ownership core of rightkit-child-process: spawn, identity, containment, cancellation, wait, capture, reaping and the process table.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Process creation, identity, containment and reaping stay under one owner."
+      ]
+    },
+    {
       "package": "rightkit-clipboard",
       "capability": "clipboard",
       "summary": "Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks.; declaration-only detection (no precise implementation fingerprint)",
@@ -1847,6 +1897,16 @@
       ]
     },
     {
+      "package": "rightkit-daemon-client",
+      "capability": "daemon-client",
+      "summary": "Local service discovery client, connection pool and retry policy.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "A caller that only connects to a running local service can use this crate without the resident lifecycle or UI supervision."
+      ]
+    },
+    {
       "package": "rightkit-daemon-remote",
       "capability": "daemon-remote",
       "summary": "Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol.; declaration-only detection (no precise implementation fingerprint)",
@@ -1856,6 +1916,16 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
         "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-daemon-ui",
+      "capability": "daemon-ui",
+      "summary": "Owner pipe records and Windows desktop process supervision.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The owner pipe works without the engine. On Windows the UI watchdog observes its own process and heartbeat. The daemon retains resident lifecycle and restart policy."
       ]
     },
     {
@@ -1995,6 +2065,16 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-device-link-protocol",
+      "capability": "device-link-protocol",
+      "summary": "Device link pairing, membership, transport contracts and replay state.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Use the protocol without a phone management service. The existing device link API re-exports the same records and wire types."
       ]
     },
     {
@@ -5598,6 +5678,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-tauri-window",
+      "capability": "tauri-window",
+      "summary": "Tauri window visibility policy, presentation, geometry persistence and restore.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Window restore and direct reveals consult the same policy. The shell owns app state, commands, navigation and restart decisions."
       ]
     },
     {

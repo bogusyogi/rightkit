@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-daemon-ui",
+  "capabilities": [
+    {
+      "capability": "daemon-ui",
+      "summary": "Owner pipe records and Windows desktop process supervision.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The owner pipe works without the engine. On Windows the UI watchdog observes its own process and heartbeat. The daemon retains resident lifecycle and restart policy."
+      ]
+    }
+  ]
+}

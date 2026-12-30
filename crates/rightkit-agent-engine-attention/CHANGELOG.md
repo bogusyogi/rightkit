@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- Re-export the inbox, shared state lock and quiet-hours settings from `rightkit-agent-inbox`.
+
 ## 0.2.7
 - Fixed: reading the attention files no longer renames a file the system would not read just now, and a snooze is refused rather than written over one. Not compiled.
 - **Security**: an act whose item id or action label holds a line break is refused when planned and when a signature is checked, so its digest cannot collide with another. Not compiled.

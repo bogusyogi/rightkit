@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- The file lifecycle tool and parser-backed annotations moved to `rightkit-agent-tools-fs`. Tool implementers no longer depend on the source parsers. Use `rightkit-agent-coding-tools` for the assembled tool API.
+
 ## 0.1.1
 
 - New modules `harness_options`, `syntax` (now the `rightkit-agent-syntax` crate, re-exported) and `test_change_flag`.

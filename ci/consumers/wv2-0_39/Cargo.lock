@@ -2860,12 +2860,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.18"
+version = "0.9.19"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon-client",
  "rightkit-daemon-lan",
+ "rightkit-daemon-ui",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
@@ -2874,6 +2876,16 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-daemon-client"
+version = "0.1.0"
+dependencies = [
+ "rightkit-daemon-lan",
+ "rightkit-roots",
+ "rightkit-sidecar",
+ "serde_json",
 ]
 
 [[package]]
@@ -2893,6 +2905,18 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-daemon-ui"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3066,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "block2",
  "libc",
@@ -3085,6 +3109,7 @@ dependencies = [
  "rightkit-presence",
  "rightkit-signal",
  "rightkit-tauri-daemon-bridge",
+ "rightkit-tauri-window",
  "serde",
  "serde_json",
  "tauri",
@@ -3092,6 +3117,15 @@ dependencies = [
  "webview2-com",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-tauri-window"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
 ]
 
 [[package]]

@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-daemon-client",
+  "capabilities": [
+    {
+      "capability": "daemon-client",
+      "summary": "Local service discovery client, connection pool and retry policy.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "A caller that only connects to a running local service can use this crate without the resident lifecycle or UI supervision."
+      ]
+    }
+  ]
+}

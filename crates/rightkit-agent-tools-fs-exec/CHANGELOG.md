@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking in name only: the tool types are those of `rightkit-agent-tool-spi` 0.2.0, so this version never mixes with crates on 0.1.
+- Use the parser-independent tool interface and the file-tools implementation.
+
 ## 0.1.1
 
 - The file tools (`read_file`, `apply_patch`, `edit_file`, `line_edit`, `multi_edit`, `undo_edit`, `write_file`, `edit_helpers`, `rich_parser_worker`, `edited_format`) moved to `rightkit-agent-tools-fs` and are re-exported here.

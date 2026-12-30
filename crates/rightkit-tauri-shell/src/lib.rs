@@ -175,8 +175,7 @@ pub mod watchdog;
 pub mod watchdog_log;
 pub mod webview2_env;
 pub mod webview2_menu;
-pub mod window_motion;
-pub mod window_state;
+pub use rightkit_tauri_window::{window_motion, window_state};
 #[cfg(feature = "workspace-tools")]
 pub mod workspace_tools;
 /// The `windows` / `webview2-com` generation selected by `wv2-0_39`.
@@ -187,7 +186,7 @@ pub(crate) mod winapi {
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 mod permissions;
-mod shell_window;
+use rightkit_tauri_window::shell_window;
 pub mod windows;
 #[cfg(all(feature = "companion", windows))]
 pub mod windows_notices;
@@ -1798,6 +1797,10 @@ fn setup(
     app.manage(preview::PreviewOrigins::new(
         cfg.previews.iter().map(|(scheme, _)| scheme.clone()),
     ));
+    rightkit_tauri_window::lifecycle::bind_policy(app, |app| {
+        app.try_state::<ShellState>()
+            .map(|state| &state.inner().show_policy)
+    });
     app.manage(ShellState {
         main_thread_id: std::thread::current().id(),
         app_id: cfg.app_id.clone(),

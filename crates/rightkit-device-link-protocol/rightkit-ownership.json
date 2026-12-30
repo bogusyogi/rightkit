@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-device-link-protocol",
+  "capabilities": [
+    {
+      "capability": "device-link-protocol",
+      "summary": "Device link pairing, membership, transport contracts and replay state.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Use the protocol without a phone management service. The existing device link API re-exports the same records and wire types."
+      ]
+    }
+  ]
+}

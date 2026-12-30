@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Keep the file service and test-change API together while composing file tools and search from their new owners.
+
 ## 0.4.1
 
 - New `session_memory` module and `registry/core_diet`.

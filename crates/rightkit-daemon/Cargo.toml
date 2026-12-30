@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon"
-version = "0.9.18"
+version = "0.9.19"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist."
@@ -10,6 +10,8 @@ readme = "README.md"
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
+rightkit-daemon-client = { version = "0.1.0", path = "../rightkit-daemon-client" }
+rightkit-daemon-ui = { version = "0.1.0", path = "../rightkit-daemon-ui" }
 # The host layer: loopback HTTP, LAN discovery, the local host, transport and peer checks,
 # re-exported under this crate's paths.
 rightkit-daemon-lan = { version = "0.1.1", path = "../rightkit-daemon-lan" }
