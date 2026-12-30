@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { builtSources, changedSince, featureList, finished, freshen, testPrograms, told } from "./crate-loop.mjs";
+import { builtSources, changedSince, featureList, finished, freshen, loop, testPrograms, told } from "./crate-loop.mjs";
 
 const root = path.resolve("/w");
 const pkg = (name, ...deps) => ({ name, id: `id-${name}`, manifest_path: path.join(root, "crates", name, "Cargo.toml"), dependencies: deps.map((d) => ({ name: d })) });
@@ -76,4 +76,15 @@ test("the test programs come with their package and its folder, each once", () =
 test("a failed log is told by its errors, or by the tests that failed", () => {
   assert.equal(told("Compiling a\nerror[E0425]: no name\n --> x.rs:1\n\nwarning: other"), "error[E0425]: no name\n --> x.rs:1\n");
   assert.equal(told("running\nfailures:\n    one"), "failures:\n    one");
+});
+
+test("clippy's own lines say what a lint-only run finished", () => {
+  const packages = [{ id: "a-id", name: "rightkit-a", dependencies: [] }, { id: "b-id", name: "rightkit-b", dependencies: [] }];
+  const artifact = (id) => JSON.stringify({ reason: "compiler-artifact", package_id: id });
+  const lines = [artifact("a-id"), artifact("b-id"), "error: could not compile `rightkit-b` (lib) due to 1 previous error"].join("\n");
+  assert.deepEqual([...finished(lines, lines, packages)], ["rightkit-a"]);
+});
+
+test("a part that does not exist is refused before anything runs", async () => {
+  await assert.rejects(loop({ crates: [], root: ".", target: "/nonexistent", out: "/nonexistent", part: "both" }), /--part is one of/);
 });

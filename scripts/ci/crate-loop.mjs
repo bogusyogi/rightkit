@@ -2,7 +2,9 @@
 // The everyday compile loop on GitHub: the named crates linted, built and tested together, on a target folder that is kept between
 // runs. measure-build.mjs is the stopwatch, always cold and one crate at a time; this is what a crate's author waits for.
 //   node scripts/ci/crate-loop.mjs fresh   after the cache is restored: only files that changed since look new to Cargo
-//   node scripts/ci/crate-loop.mjs run --crates "a b" --out DIR
+//   node scripts/ci/crate-loop.mjs run --crates "a b" --out DIR [--part all|tests|lint|docs]
+// On Windows each part has a machine and a kept build of its own. A part's kept build is never given to another: the list of what is
+// built speaks only for the part that wrote it.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { crateList, gateFeatures } from "./measure-build.mjs";
 
 const SOURCES = "crate-loop-sources.json";
+export const PARTS = ["all", "tests", "lint", "docs"];
 // Older than anything Cargo builds, so a file with this time never makes a build look out of date.
 const OLD = new Date("2020-01-01T00:00:00Z");
 
@@ -55,7 +58,7 @@ export function freshen(root, target) {
   return { kept: true, changed: files.size };
 }
 
-/** The packages of the workspace that both Cargo calls finished: named by the test build's JSON, not failed in either log, and not
+/** The packages of the workspace that the Cargo calls finished: named by the JSON of one, not failed in either log, and not
  * resting on one that failed. `packages` is cargo metadata's list. */
 export function finished(built, logs, packages) {
   const good = new Set();
@@ -120,7 +123,9 @@ function run(cmd, args, { cwd, env, log }) {
   });
 }
 
-export async function loop({ crates, root, target, out, cargo = "cargo", lanes = Math.max(2, Math.floor(os.cpus().length / 2)) }) {
+export async function loop({ crates, root, target, out, part = "all", cargo = "cargo", lanes = Math.max(2, Math.floor(os.cpus().length / 2)) }) {
+  if (!PARTS.includes(part)) throw new Error(`--part is one of ${PARTS.join(", ")}`);
+  const does = (name) => part === "all" || part === name;
   fs.mkdirSync(out, { recursive: true });
   fs.mkdirSync(target, { recursive: true });
   const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", CARGO_TERM_COLOR: "never" };
@@ -142,9 +147,11 @@ export async function loop({ crates, root, target, out, cargo = "cargo", lanes =
   };
   const list = path.join(target, SOURCES);
   const kept = fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, "utf8")) : {};
-  const built = await step("tests-build", ["build", "--locked", "--tests", "--keep-going", "--message-format=json-render-diagnostics", ...named]);
-  const linted = await step("clippy", ["clippy", "--locked", "--all-targets", "--no-deps", "--keep-going", ...named, "--", "-D", "warnings"]);
-  fs.writeFileSync(list, JSON.stringify(builtSources(kept, tracked(root), finished(built, linted, metadata.packages), metadata.packages, root)));
+  const json = "--message-format=json-render-diagnostics";
+  const built = does("tests") ? await step("tests-build", ["build", "--locked", "--tests", "--keep-going", json, ...named]) : "";
+  const linted = does("lint") ? await step("clippy", ["clippy", "--locked", "--all-targets", "--no-deps", "--keep-going", json, ...named, "--", "-D", "warnings"]) : "";
+  const keep = (told, logs) => fs.writeFileSync(list, JSON.stringify(builtSources(kept, tracked(root), finished(told, logs, metadata.packages), metadata.packages, root)));
+  if (part !== "docs") keep(built || linted, linted);
 
   const programs = testPrograms(built, metadata.packages);
   const started = performance.now(), queue = [...programs], results = [];
@@ -159,11 +166,16 @@ export async function loop({ crates, root, target, out, cargo = "cargo", lanes =
       if (r.code !== 0) failed.push({ step: `${program.crate} ${program.name}`, log });
     }
   }));
-  const wall = Math.round((performance.now() - started) / 100) / 10;
-  steps.push({ name: "tests", code: results.some((r) => r.code !== 0) ? 1 : 0, seconds: wall, compiled: 0 });
-  console.log(`tests: ${results.filter((r) => r.code === 0).length} of ${results.length} programs pass in ${wall} s`);
-  await step("doc-examples", ["test", "--locked", "--doc", "--no-fail-fast", ...named]);
-  const result = { schema: "rightkit.crate-loop/1", crates, steps, programs: results.sort((a, b) => b.seconds - a.seconds) };
+  if (does("tests")) {
+    const wall = Math.round((performance.now() - started) / 100) / 10;
+    steps.push({ name: "tests", code: results.some((r) => r.code !== 0) ? 1 : 0, seconds: wall, compiled: 0 });
+    console.log(`tests: ${results.filter((r) => r.code === 0).length} of ${results.length} programs pass in ${wall} s`);
+  }
+  if (does("docs")) {
+    const examples = await step("doc-examples", ["test", "--locked", "--doc", "--no-fail-fast", json, ...named]);
+    if (part === "docs") keep(examples, "");
+  }
+  const result = { schema: "rightkit.crate-loop/1", part, crates, steps, programs: results.sort((a, b) => b.seconds - a.seconds) };
   fs.writeFileSync(path.join(out, "crate-loop.json"), `${JSON.stringify(result, null, 2)}\n`);
   return { result, failed };
 }
@@ -183,12 +195,12 @@ export function told(text, most = 400) {
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = process.cwd(), target = path.join(root, "target");
-  const option = (name) => process.argv[process.argv.indexOf(`--${name}`) + 1];
+  const option = (name) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : undefined);
   if (process.argv[2] === "fresh") {
     const { kept, changed } = freshen(root, target);
     console.log(kept ? `kept build found; ${changed} tracked files differ from it` : "no kept build: everything compiles");
   } else if (process.argv[2] === "run") {
-    const { result, failed } = await loop({ crates: crateList(option("crates")), root, target, out: option("out") });
+    const { result, failed } = await loop({ crates: crateList(option("crates")), root, target, out: option("out"), part: option("part") });
     for (const { step, log } of failed) console.log(`\n== ${step}\n${told(fs.readFileSync(log, "utf8"))}`);
     if (process.env.GITHUB_STEP_SUMMARY) {
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ["| step | result | seconds | crates compiled |", "|---|---|---|---|",
@@ -199,7 +211,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       process.exit(1);
     }
   } else {
-    console.error('usage: crate-loop.mjs fresh | run --crates "a b" --out DIR');
+    console.error('usage: crate-loop.mjs fresh | run --crates "a b" --out DIR [--part all|tests|lint|docs]');
     process.exit(2);
   }
 }

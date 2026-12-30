@@ -330,10 +330,11 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
 
 2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
 
-One machine takes all the crates together: tests are built, clippy runs with warnings as errors, the test programs run side by side, then
+All the crates are taken together: tests are built, clippy runs with warnings as errors, the test programs run side by side, then
 the examples in the docs. One crate's error does not hide another's. The build is kept, also after a failure, and the next run on that
 system compiles only what changed. A broken file never passes on an old build: only files whose crate finished count as built.
-Measured on 30 December 2026 with the 34 crates of the CodeRight split: Linux 6 minutes 11, Windows 8 minutes 48.
+On Windows the tests, clippy and the examples run on three machines at the same time, each with a kept build of its own.
+Measured on 30 December 2026 with the 34 crates of the CodeRight split: Linux 6 minutes 11 with one crate to rebuild.
 
 - Never loop with `measure-build.yml`. It is the stopwatch: always cold, one machine per crate, and 34 crates build the same
   outside libraries 34 times.

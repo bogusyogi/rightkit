@@ -24,7 +24,12 @@ permissions:
   contents: read
 jobs:
   loop:
-    name: ${{ inputs.system }}
+    name: ${{ inputs.system }} ${{ matrix.part }}
+    # Windows starts and links programs slowest, so its three parts run at the same time, each on a kept build of its own.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.system == 'windows' && '["tests", "lint", "docs"]' || '["all"]') }}
     runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
     timeout-minutes: 45
     defaults:
@@ -33,6 +38,7 @@ jobs:
     env:
       COMMIT: ${{ inputs.commit }}
       CRATES: ${{ inputs.crates }}
+      PART: ${{ matrix.part }}
     steps:
       - name: Refuse a commit that is not a full SHA
         run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
@@ -77,9 +83,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: crate-loop-1-${{ inputs.system }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            crate-loop-1-${{ inputs.system }}-${{ hashFiles('rust-toolchain.toml') }}-
+            crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Show Cargo only what changed since the kept build
         run: node "$LOOP" fresh
       - name: Install the Linux system libraries that these crates link
@@ -113,7 +119,7 @@ jobs:
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint, build and test the crates together
         id: loop
-        run: node "$LOOP" run --crates "$CRATES" --out "$RUNNER_TEMP/crate-loop"
+        run: node "$LOOP" run --crates "$CRATES" --part "$PART" --out "$RUNNER_TEMP/crate-loop"
       # Kept after a failure too: what did compile is as good, and the script leaves a broken file out of the list.
       - name: Keep the build for the next run
         if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
@@ -124,15 +130,15 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: crate-loop-1-${{ inputs.system }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Keep the times and the results
         if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: crate-loop-${{ inputs.system }}
+          name: crate-loop-${{ inputs.system }}-${{ matrix.part }}
           path: ${{ runner.temp }}/crate-loop/crate-loop.json
           retention-days: 30
-  # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per system is all a run takes.
+  # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per part is all a run takes.
   only-the-newest-build:
     needs: loop
     if: ${{ !cancelled() }}
@@ -146,5 +152,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYSTEM: ${{ inputs.system }}
         run: |
-          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-1-$SYSTEM-" --sort created_at --order desc --limit 50 --json id --jq '.[1:][].id' \
-            | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done
+          for part in all tests lint docs; do
+            gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-2-$SYSTEM-$part-" --sort created_at --order desc --limit 50 --json id --jq '.[1:][].id' \
+              | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done
+          done
