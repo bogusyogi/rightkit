@@ -91,7 +91,7 @@ impl Outbound for Shop {
         if let Ok(mut seen) = self.0.lock() {
             seen.push(cookie);
         }
-        let me = json!({"id": "cus1", "email": "a@example.com", "emailVerified": true});
+        let me = json!({"id": "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b", "email": "a@example.com", "emailVerified": true});
         Ok(HttpReply {
             status: if known { 200 } else { 401 },
             body: me.to_string().into_bytes(),
@@ -343,7 +343,7 @@ async fn the_shared_statements_keep_their_rules() -> Outcome {
     assert!(store.create(&was).await?);
     assert!(!store.create(&was).await?);
     let shop = Account {
-        login_identity: "sellright:prana:cus1".to_owned(),
+        login_identity: "sellright:prana:1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b".to_owned(),
         password_check: None,
         ..was.clone()
     };

@@ -13,7 +13,6 @@ const COOKIES: [&str; 2] = ["sr_cust", "__Host-sr_cust"];
 const MAX_COOKIE_BYTES: usize = 512;
 const MAX_REPLY_BYTES: usize = 16 * 1024;
 const TIMEOUT_MS: u64 = 5_000;
-const MAX_ID_BYTES: usize = 128;
 const MAX_EMAIL_BYTES: usize = 254;
 
 /// Who a session belongs to: the store's customer id, and the address to show them.
@@ -102,6 +101,16 @@ fn session_cookie<'h>(header: &'h str, cookie: &str) -> Option<&'h str> {
     })
 }
 
+/// A UUID as the store writes it. The account's name rests on it: the store gives each customer a random one, in no two
+/// stores the same and never given again, where a counted id would be another person's in another store.
+fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
 #[async_trait(?Send)]
 impl<O: Outbound> Sessions for SellRightSessions<O> {
     async fn customer(&self, cookie_header: &str) -> Result<Option<Customer>> {
@@ -133,11 +142,7 @@ impl<O: Outbound> Sessions for SellRightSessions<O> {
         let id = me
             .get("id")
             .and_then(Value::as_str)
-            .filter(|id| {
-                !id.is_empty()
-                    && id.len() <= MAX_ID_BYTES
-                    && id.bytes().all(|b| b.is_ascii_graphic())
-            })
+            .filter(|id| is_uuid(id))
             .ok_or_else(Error::upstream)?;
         // An address nobody has proven can be registered by anyone, and its owner later takes
         // over the same customer id. No vault is tied to such an account.
