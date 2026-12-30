@@ -34,8 +34,8 @@ pub(crate) use rightkit_agent_engine_api_workflows::{
 };
 use rightkit_agent_engine_storage::{
     HmacAdmittedTriggerEnvelope, JournalAppend, ProjectionUpdate, TriggerRunAdmission,
-    WorkflowCommandRow, WorkflowDefinitionWriter, WorkflowOccurrenceRow, WorkflowQueueRow,
-    WorkflowRepository, WorkflowRunRow, WorkflowTriggerArtifactPut, WorkflowTriggerArtifactStore,
+    WorkflowCommandRow, WorkflowDefinitionWriter, WorkflowQueueRow, WorkflowRepository,
+    WorkflowRunRow, WorkflowTriggerArtifactPut, WorkflowTriggerArtifactStore,
     WorkflowTriggerEventRow, WorkflowTriggerRawArtifactRow, WorkflowTriggerRawArtifactWrite,
     WorkflowTriggerWriter,
 };
@@ -44,7 +44,6 @@ use rightkit_workflow::control_plane::{
     compiler::{compile, parse_authoring_json, parse_json, validate_source_authority},
     domain::CompilerOutcome,
     domain::{run_id, workflow_id, workflow_version_id, LifecyclePhase, LifecycleState, Revision},
-    prelude::{DedupeStrategy, MisfirePolicy, OccurrencePolicy, OverlapPolicy},
     reducer::{
         ApprovalDecisionKind, Command, CommandKind, NodeCommand, NodeLifecycleState, NodePhase,
     },
@@ -52,6 +51,7 @@ use rightkit_workflow::control_plane::{
 };
 
 use crate::api::DaemonState;
+use crate::workflow::admission::{occurrence_policy, trigger_run_admission, unique_suffix};
 
 use super::error::WorkflowApiError;
 use super::openapi::openapi_v1_schema;

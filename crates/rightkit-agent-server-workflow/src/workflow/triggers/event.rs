@@ -12,7 +12,7 @@
 //!
 //! Every value here is built exactly once. Re-deriving the event id from
 //! `(source, delivery_id, time)` is the only way to reproduce the id across
-//! restarts and replays; we expose [`crate::dedupe::derive_event_id`] for
+//! restarts and replays; we expose [`crate::workflow::triggers::dedupe::derive_event_id`] for
 //! that purpose.
 //!
 //! ## Constraint summary (matches the schema)

@@ -1,11 +1,11 @@
 //! WP-07 durable continuation worker for waits & local draft effects.
 #![forbid(unsafe_code)]
 
-use crate::api::SharedStorage;
 use rightkit_agent_engine_storage::{
     JournalAppend, ProjectionUpdate, WorkflowAttentionRow, WorkflowCommandRow, WorkflowEffectClaim,
     WorkflowEffectOutcome, WorkflowJournalWriter, WorkflowRepository,
 };
+use rightkit_agent_server_log::SharedStorage;
 use rightkit_workflow::control_plane::{
     clock::{Clock, SystemClock},
     domain::Revision,
@@ -93,7 +93,7 @@ fn iso(now_ms: i64) -> String {
 
 /// Match a committed normalized event against exact open event waits. Callers
 /// invoke this only after their event admission transaction returns.
-pub(crate) fn match_event_waits(
+pub fn match_event_waits(
     conn: &rightkit_db::rusqlite::Connection,
     topic: &str,
     correlation: &str,

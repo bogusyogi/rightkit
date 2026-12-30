@@ -564,6 +564,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-workflow",
+      "capability": "agent-server-workflow",
+      "summary": "Workflow supervision, queue processing, recovery, trigger admission and execution contracts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Durable workers and trigger admission use the same storage and execution contract. The daemon supplies the runtime dispatcher, feature selection and HTTP routes."
+      ]
+    },
+    {
       "package": "rightkit-agent-skills",
       "capability": "agent-skills",
       "summary": "Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects; declaration-only detection (no precise implementation fingerprint)",

@@ -19,11 +19,11 @@ use rightkit_db::rusqlite::{params, Connection};
 use thiserror::Error;
 use tracing::{debug, info, warn};
 
-use crate::api::SharedStorage;
 use rightkit_agent_engine_storage::{
     JournalAppend, LeaseRelease, ProjectionUpdate, StorageError, WorkflowJournalWriter,
     WorkflowNodeStateRow, WorkflowRepository, WorkflowRunRow, WorkflowVersionRow,
 };
+use rightkit_agent_server_log::SharedStorage;
 use rightkit_workflow::control_plane::prelude::FailureClass;
 use rightkit_workflow::control_plane::prelude::{
     Clock, CompiledPlan, FeatureGate, LifecyclePhase, LifecycleState, Prefix, Revision, WorkflowId,

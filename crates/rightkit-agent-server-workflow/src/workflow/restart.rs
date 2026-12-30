@@ -51,8 +51,8 @@ use rightkit_workflow::control_plane::domain::{
 use rightkit_workflow::control_plane::prelude::{Clock, Revision};
 use rightkit_workflow::control_plane::reducer::{reduce, Command, ReducerOutcome};
 
-use crate::api::SharedStorage;
 use crate::workflow::supervisor::SupervisorError;
+use rightkit_agent_server_log::SharedStorage;
 
 // ─── Outcome enum ───────────────────────────────────────────────────────────
 

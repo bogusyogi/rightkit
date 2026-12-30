@@ -27,13 +27,14 @@ state-store-env = ["rightkit-agent-server-stores/state-store-env"]
 # `<PREFIX>_A2A_DESCRIPTOR_JSON` and `<PREFIX>_A2A_EXECUTOR_URL`. Turn it off and the reads, their
 # names, the trust-root verifier and the remote transport are not compiled in: workflows never
 # get an A2A adapter.
-workflow-a2a-env = []
+workflow-a2a-env = ["rightkit-agent-server-workflow/workflow-a2a-env"]
 # The evaluation harness (benchmark, compare, terminal-bench, executed and corpus bake-offs, soak).
 benchmarks = []
 qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-workflow = { version = "0.1.0", path = "../rightkit-agent-server-workflow" }
 rightkit-agent-server-client = { version = "0.1.0", path = "../rightkit-agent-server-client" }
 rightkit-agent-server-run = { version = "0.1.0", path = "../rightkit-agent-server-run" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }

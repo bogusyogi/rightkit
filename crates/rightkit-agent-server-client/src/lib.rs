@@ -3,10 +3,15 @@
 use futures_util::{Stream, StreamExt};
 use rightkit_agent_server_cli::cli::{LearningCommand, SessionCommand};
 use rightkit_agent_server_host::{host_identity, open_url};
-use rightkit_agent_server_run::{cli_gate, RunArgs};
+use rightkit_agent_server_run::{
+    cli_gate, daemon_error_exit, final_assistant_content, host_unreachable_exit,
+    is_auditor_transcript_artifact, no_daemon_message, output_schema_value, RunArgs,
+};
 use rightkit_agent_server_supervision::{cli_presence, daemon};
 use serde_json::{json, Value};
+use std::io::{BufRead, Write};
 use std::pin::Pin;
+#[cfg(test)]
 use std::sync::Arc;
 
 mod actions;

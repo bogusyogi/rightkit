@@ -47,12 +47,12 @@ use rightkit_db::rusqlite::OptionalExtension;
 use thiserror::Error;
 use tracing::{debug, info};
 
-use crate::api::SharedStorage;
 use rightkit_agent_engine_storage::{
     JournalAppend, ProjectionUpdate, StorageError, WorkflowApprovalRow, WorkflowAttentionRow,
     WorkflowCommandRow, WorkflowEffectRow, WorkflowJournalWriter, WorkflowNodeStateRow,
     WorkflowOutboxRow, WorkflowQueueRow, WorkflowRepository, WorkflowWaitRow,
 };
+use rightkit_agent_server_log::SharedStorage;
 use rightkit_workflow::control_plane::context::{
     ContextBudget, ContextBuilder, ContextSection, IterationKind,
 };

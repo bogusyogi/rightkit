@@ -11711,6 +11711,7 @@ dependencies = [
  "rightkit-agent-server-supervision",
  "rightkit-agent-server-tools",
  "rightkit-agent-server-tui",
+ "rightkit-agent-server-workflow",
  "rightkit-agent-skills",
  "rightkit-agent-telemetry",
  "rightkit-agents",
@@ -12060,6 +12061,35 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.0+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-workflow"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ed25519-dalek",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-api-workflows",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-log",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-sandbox",
+ "rightkit-scheduler",
+ "rightkit-time",
+ "rightkit-workflow",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 

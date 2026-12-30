@@ -31,6 +31,7 @@
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_return)]
 
+pub mod admission;
 pub mod continuations;
 pub mod cron;
 pub mod dispatcher;
@@ -38,6 +39,7 @@ pub mod executor;
 pub mod executors;
 pub mod monitor;
 pub mod restart;
+pub mod state;
 pub mod supervisor;
 pub mod triggers;
 
@@ -57,7 +59,7 @@ use std::sync::Arc;
 /// when the gate is disabled so the caller can avoid paying the cost of
 /// constructing idle state.
 pub fn maybe_build_supervisor(
-    storage: crate::api::SharedStorage,
+    storage: rightkit_agent_server_log::SharedStorage,
     feature: FeatureGate,
     clock: Arc<dyn Clock>,
 ) -> Option<Arc<RunSupervisor>> {

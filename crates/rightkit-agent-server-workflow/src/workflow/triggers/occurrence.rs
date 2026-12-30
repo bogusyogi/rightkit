@@ -52,20 +52,20 @@ use super::event::NormalizedTriggerEvent;
 /// Resolve a cron due instant through the daemon's IANA resolver. The
 /// resolver owns zone normalization & offset lookup; this bridge turns its
 /// durable epoch result into the workflow domain's explicit DST policy gate.
-pub(crate) fn resolve_cron_due(
+pub fn resolve_cron_due(
     cron: &str,
     timezone: &str,
     after_unix_ms: i64,
     policy: rightkit_workflow::control_plane::trigger::DstResolutionPolicy,
 ) -> Result<Option<i64>, OccurrenceError> {
-    let timezone = crate::scheduler::time::normalize_time_zone(timezone).map_err(|error| {
+    let timezone = rightkit_scheduler::time::normalize_time_zone(timezone).map_err(|error| {
         OccurrenceError::InvalidDecision {
             decision: "timezone",
             message: error,
         }
     })?;
     let after_minute = after_unix_ms.div_euclid(60_000);
-    let due = crate::scheduler::time::next_due_epoch_minute_in_time_zone(
+    let due = rightkit_scheduler::time::next_due_epoch_minute_in_time_zone(
         cron,
         &timezone,
         after_minute,
@@ -78,27 +78,26 @@ pub(crate) fn resolve_cron_due(
     let Some(epoch_minute) = due else {
         return Ok(None);
     };
-    let local_minute = crate::scheduler::time::local_epoch_minute(&timezone, epoch_minute)
+    let local_minute = rightkit_scheduler::time::local_epoch_minute(&timezone, epoch_minute)
         .map_err(|error| OccurrenceError::InvalidDecision {
             decision: "timezone",
             message: error,
         })?;
     let resolution =
-        match crate::scheduler::time::resolve_local_epoch_minute(&timezone, local_minute).map_err(
-            |error| OccurrenceError::InvalidDecision {
+        match rightkit_scheduler::time::resolve_local_epoch_minute(&timezone, local_minute)
+            .map_err(|error| OccurrenceError::InvalidDecision {
                 decision: "timezone",
                 message: error,
-            },
-        )? {
-            crate::scheduler::time::LocalMinuteResolution::Gap => {
+            })? {
+            rightkit_scheduler::time::LocalMinuteResolution::Gap => {
                 rightkit_workflow::control_plane::trigger::LocalTimeResolution::Gap
             }
-            crate::scheduler::time::LocalMinuteResolution::Unique(minute) => {
+            rightkit_scheduler::time::LocalMinuteResolution::Unique(minute) => {
                 rightkit_workflow::control_plane::trigger::LocalTimeResolution::Unique {
                     unix_ms: minute.saturating_mul(60_000),
                 }
             }
-            crate::scheduler::time::LocalMinuteResolution::Overlap { earlier, later } => {
+            rightkit_scheduler::time::LocalMinuteResolution::Overlap { earlier, later } => {
                 rightkit_workflow::control_plane::trigger::LocalTimeResolution::Overlap {
                     earlier_unix_ms: earlier.saturating_mul(60_000),
                     later_unix_ms: later.saturating_mul(60_000),

@@ -803,7 +803,7 @@ pub(super) async fn serve(
                         std::sync::Arc<crate::workflow::executors::A2aAdapter>,
                     > = None;
                     let dispatcher = std::sync::Arc::new(
-                        crate::workflow::dispatcher::RuntimeNodeDispatcher::new_with_a2a_adapter(
+                        crate::workflow_dispatcher::RuntimeNodeDispatcher::new_with_a2a_adapter(
                             workflow_state,
                             a2a_adapter,
                         ),

@@ -207,7 +207,8 @@ mod unattended_guard;
 pub(crate) use rightkit_agent_server_log::user_rules;
 mod vendor_mcp_pipe;
 mod web_credentials;
-mod workflow;
+pub(crate) use rightkit_agent_server_workflow::workflow;
+mod workflow_dispatcher;
 
 /// Crash capture for the engine process (M16, `rightkit-crash`).
 ///
