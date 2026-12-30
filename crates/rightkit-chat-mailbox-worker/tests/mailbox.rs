@@ -297,3 +297,29 @@ fn a_session_is_closed_when_its_credential_ends() {
     let (_, answer) = worker.sign_in_as(&session, &session.keys);
     assert_eq!(refusal(answer).0, Reason::Ended);
 }
+
+#[test]
+fn the_sessions_of_one_cloud_key_share_one_allowance() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[("HELD_PER_SENDER", "2")]);
+    let cloud = Cloud::new(&owner, 3600);
+    // A key holder makes as many sessions as it likes.
+    for n in 0..3 {
+        let session = cloud.session(3600);
+        let mut link = worker.connect(&session);
+        let id = new_id().unwrap();
+        link.send(&session.envelope(&owner, &id, "again"));
+        let answer = link.read();
+        if n < 2 {
+            assert_eq!(answer, receipt(&id, State::Held));
+        } else {
+            assert_eq!(refusal(answer), refused(Reason::Full, Some(&id)));
+        }
+    }
+    // Another cloud key has its own.
+    let session = Cloud::new(&owner, 3600).session(3600);
+    let mut link = worker.connect(&session);
+    let id = new_id().unwrap();
+    link.send(&session.envelope(&owner, &id, "mine"));
+    assert_eq!(link.read(), receipt(&id, State::Held));
+}

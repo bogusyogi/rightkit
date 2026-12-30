@@ -228,12 +228,12 @@ impl Mailbox {
     fn restore(&self) -> Result<()> {
         self.run(
             "CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, \
-             id TEXT NOT NULL, receiver TEXT NOT NULL, digest TEXT NOT NULL, envelope TEXT, bytes INTEGER NOT NULL, \
+             id TEXT NOT NULL, receiver TEXT NOT NULL, quota TEXT NOT NULL, digest TEXT NOT NULL, envelope TEXT, bytes INTEGER NOT NULL, \
              state TEXT NOT NULL, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0, UNIQUE (sender, id))",
             vec![],
         )?;
         self.run(
-            "CREATE TABLE IF NOT EXISTS rate (sender TEXT PRIMARY KEY, minute INTEGER NOT NULL, n INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS rate (quota TEXT PRIMARY KEY, minute INTEGER NOT NULL, n INTEGER NOT NULL)",
             vec![],
         )?;
         self.run(
@@ -382,21 +382,24 @@ impl Mailbox {
         let text = serde_json::to_string(envelope)?;
         let bytes = text.len() as i64;
         let now = now();
-        if let Some(wait) = self.over_rate(sender, now)? {
+        // Every session of a cloud key counts against that key: a holder can make as many sessions as it likes.
+        let quota = member.grant.as_deref().unwrap_or(sender);
+        if let Some(wait) = self.over_rate(quota, now)? {
             refuse(socket, Reason::TooFast, Some(id), Some(wait));
             return Ok(());
         }
-        if self.is_full(sender, bytes)? {
+        if self.is_full(quota, bytes)? {
             refuse(socket, Reason::Full, Some(id), None);
             return Ok(());
         }
         self.run(
-            "INSERT INTO messages (sender, id, receiver, digest, envelope, bytes, state, at) \
-             VALUES (?, ?, ?, ?, ?, ?, 'held', ?)",
+            "INSERT INTO messages (sender, id, receiver, quota, digest, envelope, bytes, state, at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'held', ?)",
             vec![
                 sender.into(),
                 id.into(),
                 envelope.to.as_str().into(),
+                quota.into(),
                 digest.into(),
                 text.into(),
                 bytes.into(),
@@ -422,37 +425,37 @@ impl Mailbox {
     }
 
     /// Counts a new message against the sender's minute. `Some(seconds)` when it is over.
-    fn over_rate(&self, sender: &str, now: u64) -> Result<Option<u64>> {
+    fn over_rate(&self, quota: &str, now: u64) -> Result<Option<u64>> {
         let minute = (now / 60) as i64;
         let rows: Vec<One> = self.rows(
-            "SELECT n AS value FROM rate WHERE sender = ? AND minute = ?",
-            vec![sender.into(), minute.into()],
+            "SELECT n AS value FROM rate WHERE quota = ? AND minute = ?",
+            vec![quota.into(), minute.into()],
         )?;
         let used = rows.first().map_or(0, |row| row.value);
         if used >= self.limits.per_minute {
             return Ok(Some(60 - now % 60));
         }
         self.run(
-            "INSERT INTO rate (sender, minute, n) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(sender) DO UPDATE SET minute = ?2, n = ?3",
-            vec![sender.into(), minute.into(), (used + 1).into()],
+            "INSERT INTO rate (quota, minute, n) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(quota) DO UPDATE SET minute = ?2, n = ?3",
+            vec![quota.into(), minute.into(), (used + 1).into()],
         )?;
         Ok(None)
     }
 
-    fn is_full(&self, sender: &str, bytes: i64) -> Result<bool> {
+    fn is_full(&self, quota: &str, bytes: i64) -> Result<bool> {
         let count = |query: &str, values: Vec<SqlStorageValue>| -> Result<Count> {
             let mut rows: Vec<Count> = self.rows(query, values)?;
             rows.pop()
                 .ok_or_else(|| Error::RustError("no count".into()))
         };
         let held = count(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM messages WHERE sender = ? AND state = 'held'",
-            vec![sender.into()],
+            "SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM messages WHERE quota = ? AND state = 'held'",
+            vec![quota.into()],
         )?;
         let records = count(
-            "SELECT COUNT(*) AS n, 0 AS bytes FROM messages WHERE sender = ?",
-            vec![sender.into()],
+            "SELECT COUNT(*) AS n, 0 AS bytes FROM messages WHERE quota = ?",
+            vec![quota.into()],
         )?;
         let all = count(
             "SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM messages WHERE state = 'held'",

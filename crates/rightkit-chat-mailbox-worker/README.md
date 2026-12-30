@@ -24,7 +24,7 @@ refused. A session is closed when its credential ends.
 
 ## Limits
 
-One sender: 60 new messages a minute, 200 messages or 4 MiB waiting, 5000 remembered. Everybody: 32 MiB waiting,
+One sender (a computer, or all the sessions of one cloud key together): 60 new messages a minute, 200 messages or 4 MiB waiting, 5000 remembered. Everybody: 32 MiB waiting,
 256 connections, 32 of them signing in for at most 10 seconds, 32 KiB of text a message. At a limit the sender is told
 (`too_fast` with a wait, or `full`); nothing already accepted is dropped. The settings `RATE_PER_MINUTE`,
 `HELD_PER_SENDER`, `HELD_BYTES_PER_SENDER`, `RECORDS_PER_SENDER`, `HELD_BYTES` and `RETENTION_SECS` change them;
