@@ -251,15 +251,15 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   }
 
   /** The vault sign-up, sign-in, or recovery made is stored in one write and kept open. */
-  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">, replace = false): Promise<string | undefined> {
+  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">, replace = false, onMade = (_code: string): void => undefined): Promise<string | undefined> {
     const made = await wasm.takeSignedUp(running);
     if (made === undefined) return undefined;
+    onMade(made.newRecoveryCode ?? "");
     try {
       if (core) throw new CoreError("invalid", "A vault is already open.");
       const db = await theStore();
-      if (replace) await db.replaceJoined(made.meta, made.deviceKeys, made.pin);
-      else await db.beginJoined(made.meta, made.deviceKeys, made.pin);
-      if (made.address !== undefined) await db.setSyncOrigin(made.address);
+      if (replace) await db.replaceJoined(made.meta, made.deviceKeys, made.pin, made.address);
+      else await db.beginJoined(made.meta, made.deviceKeys, made.pin, made.address);
     } catch (error) {
       made.adapter.dispose();
       throw error;
@@ -543,8 +543,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     },
 
     async recover_local() {
-      const db = await theStore();
-      return { holdsVault: (await db.readMeta()) !== undefined, unsent: (await db.pending()).length };
+      if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
+      const account = recovery.instance.accountId();
+      const held = await (await theStore()).held();
+      if (held === undefined) return { held: null };
+      return { held: { otherAccount: held.vaultId !== account, synced: held.synced, unsent: held.unsent } };
     },
 
     async recover_complete(params) {
@@ -557,12 +560,20 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       } finally {
         if (params.method === "prf") params.output.fill(0);
       }
-      const newRecoveryCode = await keepSignedUp(recovery.instance, params.replace === true) ?? "";
-      const adapter = requireCore();
-      await firstPasses(adapter);
+      // From here the server holds the new password and code: whatever happens in this browser, the person gets the code.
+      let newRecoveryCode = "";
+      let stored = true;
+      const recovered = recovery.instance.accountId();
+      try {
+        await keepSignedUp(recovery.instance, params.replace === true, (code) => { newRecoveryCode = code; });
+        await firstPasses(requireCore());
+      } catch (error) {
+        if (newRecoveryCode === "") throw error;
+        stored = false;
+      }
       recovery.instance.free();
       recovery = undefined;
-      return { account: account ?? "", newRecoveryCode };
+      return { account: recovered, newRecoveryCode, stored };
     },
 
     async signup({ action, checkpoint }) {

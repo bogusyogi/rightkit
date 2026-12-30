@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.6.1
+## 0.7.0
 
+- Breaking (`ABI_VERSION = 11`): `RecoveryMachine.accountId` names the account the Cloudflare proof is for.
 - Prana has one address, `prana.orthiclabs.com` (rightkit-account-client 0.1.2). Ward is unchanged.
 
 ## 0.6.0

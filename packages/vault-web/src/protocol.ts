@@ -65,10 +65,11 @@ export interface CommandMap {
   /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
   recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
   /**
-   * Does this browser hold a vault that a recovery would replace, and how many changes in it were never sent? Ask before
-   * `recover_complete`, say it to the person, and pass `replace` only on their yes.
+   * After the Cloudflare proof: what a recovery would replace in this browser. `held` is null when there is no vault here.
+   * `otherAccount`: it belongs to someone else. `synced`: false means it exists nowhere but here. `unsent`: changes made
+   * here may not have been sent. Say it to the person and pass `replace` only on their yes.
    */
-  recover_local: { params: Record<string, never>; result: { holdsVault: boolean; unsent: number } };
+  recover_local: { params: Record<string, never>; result: { held: { otherAccount: boolean; synced: boolean; unsent: boolean } | null } };
   /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
   change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true; passwordChanged: boolean; syncOwed: boolean } };
   /** The new recovery code of a password reset, until `recovery_code_saved`: it survives a reload. */
@@ -83,7 +84,8 @@ export interface CommandMap {
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */
-  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string } };
+  /** `stored` false: the new password and code hold, but this browser could not keep the vault. Show the code, then sign in. */
+  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string; readonly replace?: true }; result: { account: string; newRecoveryCode: string; stored: boolean } };
   /** With the vault open: create options for a recovery passkey. Refused for a vault that does not sync. */
   recovery_passkey_begin: { params: Record<string, never>; result: RecoveryPasskeyOptions };
   /** The new passkey's 32-byte PRF output. The buffer is zeroed on every path. */
