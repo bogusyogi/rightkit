@@ -272,6 +272,7 @@ impl WebSync {
     pub fn pass(&mut self, core: &mut Core, fetch: Fetch<'_>, now_ms: f64) -> Result<String> {
         let now = crate::session::seconds(now_ms)?;
         core.check_open()?;
+        core.in_step = false;
         let server = self.carrier(fetch, now);
         // A change whose outcome was never learned (a lost answer, a closed tab) is settled before anything here uses
         // the root key or publishes the header.
