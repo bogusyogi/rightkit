@@ -3,6 +3,7 @@
 ## 0.3.8
 
 - `driver::unsent_in`: the rule behind `vault.sync.set_aside`'s `unsent`, for a host with no `SyncHost`.
+- Fixed: the answer to a changed sync server could name the old one when the vault was locked meanwhile.
 
 ## 0.3.7
 

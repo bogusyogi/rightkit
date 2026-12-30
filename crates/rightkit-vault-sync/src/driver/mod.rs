@@ -969,9 +969,8 @@ impl SyncHost {
     fn with_settings(&self, mut status: Value) -> Value {
         if let Some(map) = status.as_object_mut() {
             map.insert("token_present".to_string(), json!(self.token_present()));
-            if map.get("host").is_none_or(Value::is_null) {
-                map.insert("host".to_string(), json!(self.server_host()));
-            }
+            // Always the saved one: a status published before the server was changed still names the old one.
+            map.insert("host".to_string(), json!(self.server_host()));
         }
         status
     }
