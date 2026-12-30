@@ -54,6 +54,9 @@ public final class VaultSessionLockController {
     private var storedKeyChanges = 0
     /// Counts the turnings-off: what was asked for before one stores no key after it.
     @ObservationIgnored private var offCount: UInt64 = 0
+    /// Set the moment the person turns device unlock off, cleared only when they turn it on: until then nothing stores a
+    /// key, whatever was in flight and whatever phase it leaves behind.
+    @ObservationIgnored private var turnedOff = false
     /// How often a write was reported, for tests.
     @ObservationIgnored private(set) var vaultMutations = 0
 
@@ -152,6 +155,7 @@ public final class VaultSessionLockController {
                 try? self.rootKeys.removeKeys()
                 throw error
             }
+            self.turnedOff = false
             UnownedKeys.mark(false, self.vaultURL)
         }
     }
@@ -160,6 +164,7 @@ public final class VaultSessionLockController {
     /// asks for the master password. Throws when a key could not be removed.
     public func turnOffDeviceUnlock() async throws {
         offCount &+= 1
+        turnedOff = true
         // The person turned it off: no password and no vault that comes in may store a key again. Before the wait for its
         // turn, since both read the phase at their start; and after it, for a face change seen meanwhile.
         if phase == .biometricsInvalidated { phase = .locked }
@@ -546,7 +551,7 @@ public final class VaultSessionLockController {
     /// Replaces a stored key, never leaving a stale one: a replacement that fails turns device unlock off. Throws only
     /// when the old key could not be removed either.
     private func renewStoredKey(_ rootKey: Data, restore: Bool) throws {
-        guard restore || rootKeys.isStored(for: vaultURL) else { return }
+        guard !turnedOff, restore || rootKeys.isStored(for: vaultURL) else { return }
         defer { storedKeyChanges += 1 }
         do {
             try rootKeys.store(rootKey)

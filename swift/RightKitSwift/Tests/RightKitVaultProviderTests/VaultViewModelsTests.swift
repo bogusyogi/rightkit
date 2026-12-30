@@ -3018,6 +3018,23 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertFalse(session.deviceUnlockIsOn)
     }
 
+    func testAPromptThatStartsBehindAWaitingTurnOffStoresNothingWhenTheKeyCannotBeRemoved() async throws {
+        turnedOnBefore()
+        keys.readFailure = .needsApp(.biometricsChanged)
+        keys.removeFails = true
+        let session = controller(try vault())
+        let locking = Task { await session.lock() }
+        let turningOff = Task { try await session.turnOffDeviceUnlock() }
+        let unlocking = Task { await session.unlockWithBiometry(reason: "Unlock") }
+        await locking.value
+        _ = await turningOff.result
+        _ = await unlocking.value
+        keys.removeFails = false
+        let open = await session.enrolWithPassphrase(password: "p")
+        XCTAssertTrue(open)
+        XCTAssertEqual(keys.storeCount, 0)
+    }
+
     // MARK: A marked key is read by nobody
 
     private func marked() throws -> URL {
