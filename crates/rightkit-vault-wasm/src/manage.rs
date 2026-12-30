@@ -216,10 +216,17 @@ mod tests {
 
     const DAY: f64 = 86_400.0;
 
+    fn kdf_json() -> String {
+        let k = KdfParams::minimum();
+        format!(
+            r#"{{"memoryKib":{},"iterations":{},"lanes":{}}}"#,
+            k.memory_kib, k.iterations, k.lanes
+        )
+    }
+
     fn core() -> Result<Core> {
-        let kdf = to_json(&KdfParams::testing())?;
         let password = Zeroizing::new("a long test passphrase".to_string());
-        Ok(Core::create(password, &kdf, "dev_0011223344556677", 1.0)?.0)
+        Ok(Core::create(password, &kdf_json(), "dev_0011223344556677", 1.0)?.0)
     }
 
     fn read(text: &str) -> Result<Value> {
