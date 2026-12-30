@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Requires `rightkit-overlay-win` 0.1.13. No other change.
+
 ## 0.4.3
 
 - Updated the Windows overlay dependency to 0.1.12 so hidden hint and recent-clip panels can idle while protected from screen capture.
