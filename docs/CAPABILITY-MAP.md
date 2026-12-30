@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 384 (56 with fingerprints, 328 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -92,7 +92,8 @@ Capabilities: 382 (56 with fingerprints, 326 declaration-only). Internal owners 
 | build-script | `rightkit-build-script` | none | declaration-only | 0 | rightkit-build-script: published 0.1.1 (crates.io) |
 | channel-memory | `rightkit-channel-memory` | none | declaration-only | 0 | rightkit-channel-memory: published 0.2.3 (crates.io) |
 | chat-bridge | `rightkit-chat-bridge` | none | declaration-only | 0 | rightkit-chat-bridge: published 0.3.11 (crates.io) |
-| circle-device-admission | `rightkit-circle-list` | none | declaration-only | 0 | rightkit-circle-list: none recorded |
+| chat-mailbox-client | `rightkit-chat-mailbox` | none | declaration-only | 0 | rightkit-chat-mailbox: none recorded |
+| chat-mailbox-worker | `rightkit-chat-mailbox-worker` | none | declaration-only | 0 | rightkit-chat-mailbox-worker: none recorded |
 | clipboard | `rightkit-clipboard` | none | declaration-only | 0 | rightkit-clipboard: published 0.1.3 (crates.io) |
 | clipboard-history | `rightkit-clipboard-history` | none | declaration-only | 0 | rightkit-clipboard-history: published 0.5.1 (crates.io) |
 | cloud-chat-credential | `rightkit-circle-key` | none | declaration-only | 0 | rightkit-circle-key: none recorded |

@@ -1367,6 +1367,26 @@
       ]
     },
     {
+      "package": "rightkit-chat-mailbox",
+      "capability": "chat-mailbox-client",
+      "summary": "Sealed end to end chat messages between the owner's computers and cloud sessions through a mailbox, with held and delivered receipts",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-chat-mailbox-worker",
+      "capability": "chat-mailbox-worker",
+      "summary": "Cloudflare Worker and Durable Object that keep sealed chat messages until the receiver has stored them",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-child-process",
       "capability": "owned-processes",
       "summary": "Child processes owned as a tree: process groups / kill-on-close jobs, hidden windows",

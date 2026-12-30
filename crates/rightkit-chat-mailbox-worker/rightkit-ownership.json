@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-chat-mailbox-worker",
+  "capabilities": [
+    {
+      "capability": "chat-mailbox-worker",
+      "summary": "Cloudflare Worker and Durable Object that keep sealed chat messages until the receiver has stored them",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

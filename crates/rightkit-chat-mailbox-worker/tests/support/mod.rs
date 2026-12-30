@@ -1,0 +1,280 @@
+//! The built Worker in Cloudflare's local runtime, and the parties of a circle.
+
+#![allow(dead_code)]
+
+use std::io::{BufRead, BufReader, Lines, Write};
+use std::net::TcpStream;
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rightkit_chat_mailbox::protocol::{hello_bytes, Envelope, FromClient, FromMailbox, Who};
+use rightkit_chat_mailbox::seal;
+use rightkit_circle_key::{new_id, session_id, Chain, CloudGrant, Keys, Sign};
+use serde_json::json;
+use tungstenite::client::IntoClientRequest;
+use tungstenite::{Message, WebSocket};
+
+pub const WAIT: Duration = Duration::from_secs(10);
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// A computer or a cloud session.
+pub struct Party {
+    pub keys: Keys,
+    pub address: String,
+    pub chain: Option<Chain>,
+}
+
+impl Party {
+    pub fn device() -> Party {
+        Party {
+            keys: Keys::generate().unwrap(),
+            address: new_id().unwrap(),
+            chain: None,
+        }
+    }
+
+    pub fn who(&self) -> Who {
+        match &self.chain {
+            Some(chain) => Who::Cloud(chain.clone()),
+            None => Who::Device(self.address.clone()),
+        }
+    }
+
+    pub fn envelope(&self, to: &Party, id: &str, text: &str) -> Envelope {
+        let (encapsulated, sealed) = seal::seal(
+            &to.keys.public().enc,
+            &self.address,
+            &to.address,
+            id,
+            text.as_bytes(),
+        )
+        .unwrap();
+        Envelope {
+            id: id.into(),
+            from: self.address.clone(),
+            to: to.address.clone(),
+            sent_at: now(),
+            encapsulated: hex::encode(encapsulated),
+            sealed: hex::encode(sealed),
+            signature: String::new(),
+            chain: self.chain.clone(),
+        }
+        .signed(&self.keys)
+    }
+
+    pub fn open(&self, envelope: &Envelope) -> String {
+        let text = seal::open(
+            self.keys.enc_seed(),
+            &envelope.from,
+            &envelope.to,
+            &envelope.id,
+            &hex::decode(&envelope.encapsulated).unwrap(),
+            &hex::decode(&envelope.sealed).unwrap(),
+        )
+        .unwrap();
+        String::from_utf8(text).unwrap()
+    }
+}
+
+/// A cloud key and the owner who granted it.
+pub struct Cloud {
+    pub keys: Keys,
+    pub grant: rightkit_circle_key::Signed,
+    pub grant_id: String,
+}
+
+impl Cloud {
+    pub fn new(owner: &Party, ttl: u64) -> Cloud {
+        let keys = Keys::generate().unwrap();
+        let grant_id = new_id().unwrap();
+        let grant = CloudGrant::issue(
+            &owner.keys,
+            &keys.sign_public(),
+            grant_id.clone(),
+            now(),
+            ttl,
+        );
+        Cloud {
+            keys,
+            grant,
+            grant_id,
+        }
+    }
+
+    pub fn session(&self, ttl: u64) -> Party {
+        let keys = Keys::generate().unwrap();
+        let chain = Chain::issue(&self.keys, &self.grant, keys.public(), now(), ttl).unwrap();
+        let address = session_id(keys.public());
+        Party {
+            keys,
+            address,
+            chain: Some(chain),
+        }
+    }
+}
+
+pub fn circle(devices: &[(&Party, bool)]) -> String {
+    let list: Vec<_> = devices
+        .iter()
+        .map(|(party, owner)| {
+            json!({"id": party.address, "sign_key": hex::encode(party.keys.sign_public()), "owner": owner})
+        })
+        .collect();
+    json!(list).to_string()
+}
+
+pub struct Worker {
+    /// Its input takes the order to sleep, and its end stops the server.
+    server: Mutex<(Child, Lines<BufReader<ChildStdout>>)>,
+    pub host: String,
+}
+
+impl Worker {
+    pub fn start(circle: &str, extra: &[(&str, &str)]) -> Worker {
+        let mut vars = serde_json::Map::new();
+        vars.insert("CIRCLE".into(), circle.into());
+        for (name, value) in extra {
+            vars.insert((*name).into(), (*value).into());
+        }
+        let mut child = Command::new("node")
+            .args([
+                "tests/serve.mjs",
+                &serde_json::Value::Object(vars).to_string(),
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("node starts");
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready = said(&mut lines, "Ready on http://");
+        Worker {
+            server: Mutex::new((child, lines)),
+            host: ready.trim().trim_end_matches('/').to_owned(),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        format!("ws://{}/mailbox", self.host)
+    }
+
+    pub fn sleep(&self) {
+        let mut server = self.server.lock().unwrap();
+        let orders = server.0.stdin.as_mut().unwrap();
+        orders.write_all(b"sleep\n").unwrap();
+        said(&mut server.1, "Asleep");
+    }
+
+    fn socket(&self) -> WebSocket<TcpStream> {
+        let request = self.url().into_client_request().unwrap();
+        let stream = TcpStream::connect(&self.host).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        tungstenite::client(request, stream).unwrap().0
+    }
+
+    /// The answer to the sign-in of `party`, which signs with `signer`'s key.
+    pub fn sign_in_as(&self, party: &Party, signer: &Keys) -> (Link, FromMailbox) {
+        let mut link = Link {
+            socket: self.socket(),
+        };
+        let FromMailbox::Challenge { nonce } = link.read() else {
+            panic!("a challenge");
+        };
+        let signature = signer.sign(&hello_bytes(&self.host, &nonce, &party.address));
+        link.say(&FromClient::Hello {
+            who: party.who(),
+            signature: hex::encode(signature),
+        });
+        let answer = link.read();
+        (link, answer)
+    }
+
+    pub fn connect(&self, party: &Party) -> Link {
+        let (link, answer) = self.sign_in_as(party, &party.keys);
+        assert_eq!(
+            answer,
+            FromMailbox::Welcome {
+                address: party.address.clone()
+            }
+        );
+        link
+    }
+}
+
+/// What follows `words` on the first line that holds them.
+fn said(lines: &mut Lines<BufReader<ChildStdout>>, words: &str) -> String {
+    lines
+        .map_while(Result::ok)
+        .inspect(|line| println!("{line}"))
+        .find_map(|line| Some(line.split_once(words)?.1.to_owned()))
+        .unwrap_or_else(|| panic!("the server says {words}"))
+}
+
+pub struct Link {
+    pub socket: WebSocket<TcpStream>,
+}
+
+impl Link {
+    pub fn say(&mut self, message: &FromClient) {
+        self.socket
+            .send(Message::text(serde_json::to_string(message).unwrap()))
+            .unwrap();
+    }
+
+    pub fn send(&mut self, envelope: &Envelope) {
+        self.say(&FromClient::Send {
+            envelope: Box::new(envelope.clone()),
+        });
+    }
+
+    pub fn confirm(&mut self, envelope: &Envelope) {
+        self.say(&FromClient::Confirm {
+            from: envelope.from.clone(),
+            id: envelope.id.clone(),
+        });
+    }
+
+    pub fn read(&mut self) -> FromMailbox {
+        loop {
+            if let Message::Text(text) = self.socket.read().expect("a frame") {
+                return serde_json::from_str(&text).unwrap();
+            }
+        }
+    }
+
+    pub fn delivered_envelope(&mut self) -> Envelope {
+        match self.read() {
+            FromMailbox::Deliver { envelope } => *envelope,
+            other => panic!("a delivery, not {other:?}"),
+        }
+    }
+
+    /// Nothing more comes for a short while.
+    pub fn is_quiet(&mut self) -> bool {
+        self.socket
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(700)))
+            .unwrap();
+        let quiet = !matches!(self.socket.read(), Ok(Message::Text(_)));
+        self.socket.get_ref().set_read_timeout(Some(WAIT)).unwrap();
+        quiet
+    }
+
+    /// The reason the mailbox gave for closing.
+    pub fn end(&mut self) -> String {
+        loop {
+            match self.socket.read().expect("a close") {
+                Message::Close(frame) => return frame.unwrap().reason.to_string(),
+                _ => continue,
+            }
+        }
+    }
+}

@@ -12568,6 +12568,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-chat-mailbox"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hpke",
+ "rightkit-circle-key",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "rightkit-chat-mailbox-worker"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hex",
+ "rightkit-chat-mailbox",
+ "rightkit-circle-key",
+ "serde",
+ "serde_json",
+ "tungstenite 0.29.0",
+ "wasm-bindgen",
+ "worker",
+]
+
+[[package]]
 name = "rightkit-child-process"
 version = "0.5.23"
 dependencies = [

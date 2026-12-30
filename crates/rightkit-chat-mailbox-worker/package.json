@@ -1,0 +1,19 @@
+{
+  "name": "rightkit-chat-mailbox-worker-tools",
+  "version": "0.1.0",
+  "description": "Cloudflare's own tool, which runs and deploys the Rust mailbox Worker.",
+  "license": "MIT OR Apache-2.0",
+  "packageManager": "pnpm@12.29.0",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bogusyogi/rightkit.git",
+    "directory": "crates/rightkit-chat-mailbox-worker"
+  }
+}

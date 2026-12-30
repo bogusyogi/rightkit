@@ -1,0 +1,14 @@
+//! Chat between computers that have no direct way, and the cloud sessions in it.
+//!
+//! A message is sealed to the receiver's key and signed by the sender, and a mailbox keeps it until the receiver
+//! confirms it has stored it. The mailbox sees ids, sizes and times, never the text.
+//!
+//! * [`protocol`]: what travels, what is signed, and the limits. The Worker needs only this.
+//! * [`seal`] (feature `client`): HPKE to the receiver's X-Wing key, with sender, receiver and id bound in.
+
+pub mod protocol;
+
+#[cfg(feature = "client")]
+pub mod seal;
+
+pub use rightkit_circle_key as circle_key;

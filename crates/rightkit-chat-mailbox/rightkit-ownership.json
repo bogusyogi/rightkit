@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-chat-mailbox",
+  "capabilities": [
+    {
+      "capability": "chat-mailbox-client",
+      "summary": "Sealed end to end chat messages between the owner's computers and cloud sessions through a mailbox, with held and delivered receipts",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+[package]
+name = "rightkit-chat-mailbox-worker"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Cloudflare Worker and Durable Object that keep sealed chat messages for one owner's computers and cloud sessions until the receiver has stored them."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+publish = false
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hex = "0.4"
+rightkit-chat-mailbox = { version = "0.1.0", path = "../rightkit-chat-mailbox", default-features = false }
+rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The worker macros name it.
+wasm-bindgen = "0.2"
+worker = "0.10.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = "0.4"
+
+[dev-dependencies]
+rightkit-chat-mailbox = { version = "0.1.0", path = "../rightkit-chat-mailbox" }
+rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key" }
+hex = "0.4"
+serde_json = "1"
+tungstenite = "0.29"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "a Cloudflare Worker: it runs only in Cloudflare's runtime, on requests, socket messages and its own alarm."

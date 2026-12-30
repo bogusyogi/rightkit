@@ -1,0 +1,16 @@
+name = "chat-mailbox-worker"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox"]
+
+[vars]
+# The computers of the circle, as JSON: [{"id": "<32 hex>", "sign_key": "<64 hex>", "owner": true}].
+# A stand-in until the circle list is wired in. Empty refuses everybody.
+CIRCLE = ""

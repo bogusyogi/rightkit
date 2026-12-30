@@ -1,0 +1,38 @@
+[package]
+name = "rightkit-chat-mailbox"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Chat between computers that have no direct way: sealed end to end messages through a mailbox, with receipts, reconnecting and HTTPS proxy support."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["chat", "e2ee", "mailbox", "websocket", "agents"]
+categories = ["network-programming", "cryptography"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = ["client"]
+# The client. Without it the crate is the shared types and their signatures, which is what the Worker needs.
+client = ["rightkit-circle-key/keys", "dep:hpke"]
+
+[dependencies]
+hex = "0.4"
+rightkit-circle-key = { version = "0.1.0", path = "../rightkit-circle-key", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
+
+# HPKE with X-Wing, ChaCha20-Poly1305, the pins and construction of rightkit-vault-sync.
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "chacha", "hkdfsha2", "mlkem", "x25519", "getrandom"], optional = true }
+
+[dev-dependencies]
+hex = "0.4"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "types, signatures and sealing; no thread, timer, file or network."
+
+[[test]]
+name = "seal"
+required-features = ["client"]

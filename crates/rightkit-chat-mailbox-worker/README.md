@@ -1,0 +1,40 @@
+# rightkit-chat-mailbox-worker
+
+A mailbox for one owner's computers and cloud sessions, as a Cloudflare Worker with one Durable Object. Private
+package: it is deployed to the owner's own Cloudflare account, not published.
+
+It takes sealed messages, keeps each until its receiver confirms that it stored it (7 days at most), and passes it on
+at once when the receiver is connected. It sees ids, sizes and times. It never sees text or titles.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /mailbox` | The WebSocket of `rightkit_chat_mailbox::protocol` |
+| `GET /ping` | A probe |
+
+## Who gets in
+
+A party proves its key by signing a fresh challenge that names the mailbox's host.
+
+- A computer must be in `CIRCLE`, a JSON list of `{"id", "sign_key", "owner"}`. This stands in for the circle list:
+  `circle::Circle` is the trait it implements. With none set, the Worker refuses everybody.
+- A cloud session presents its `rightkit-circle-key` credential, signed up to an owner computer's key.
+
+An owner's numbered removal list (`Removals` on the socket) is kept, closes what it removes, and an older one is
+refused. A session is closed when its credential ends.
+
+## Limits
+
+One sender: 60 new messages a minute, 200 messages or 4 MiB waiting, 5000 remembered. Everybody: 32 MiB waiting,
+256 connections, 32 of them signing in for at most 10 seconds, 32 KiB of text a message. At a limit the sender is told
+(`too_fast` with a wait, or `full`); nothing already accepted is dropped. The settings `RATE_PER_MINUTE`,
+`HELD_PER_SENDER`, `HELD_BYTES_PER_SENDER`, `RECORDS_PER_SENDER`, `HELD_BYTES` and `RETENTION_SECS` change them;
+retention can only be made shorter than 7 days.
+
+A message id belongs to its sender. A repeat of the same message is answered with its state and taken once; other
+content under the id is refused. After delivery only the id, the sizes and the times are kept, for 7 days.
+
+## Develop
+
+Gate compiles it for `wasm32-unknown-unknown`, packs it into `build/` with
+`crates/rightkit-vault-sync-worker/scripts/package-worker.mjs` and runs the tests, which start that build in
+Cloudflare's local runtime and drive it over real sockets. `pnpm fetch` once in this folder.
