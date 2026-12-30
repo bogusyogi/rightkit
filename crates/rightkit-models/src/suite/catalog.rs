@@ -577,7 +577,7 @@ pub const PARAKEET_ULTRA_WINDOWS_PINS: Option<ParakeetUltraPins> = Some(Parakeet
     archive_sha256: "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e",
     archive_size: 317_169_546,
     files: PARAKEET_ULTRA_WINDOWS_FILES,
-    installed_size_bytes: 363_322_003,
+    installed_size_bytes: 363_325_439,
 });
 
 const PARAKEET_ULTRA_MACOS_FILES: &[SpecFile] = &[

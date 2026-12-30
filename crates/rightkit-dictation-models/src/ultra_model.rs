@@ -96,7 +96,7 @@ const ULTRA_FILES: &[SpecFile] = &[
     SpecFile {
         path: "encoder-model.onnx",
         sha256: Some("9e0a2b0ba99e3de4167cec7ae764ad2e1f591844ba7c94b9a8a1068bf6041a10"),
-        size: Some(343814723),
+        size: Some(343818153),
     },
     SpecFile {
         path: "decoder_joint-model.onnx",
@@ -247,7 +247,7 @@ const ULTRA_FILES: &[SpecFile] = &[
 ];
 
 #[cfg(not(target_os = "macos"))]
-const ULTRA_SIZE_HINT_BYTES: u64 = 363322003;
+const ULTRA_SIZE_HINT_BYTES: u64 = 363325439;
 #[cfg(target_os = "macos")]
 const ULTRA_SIZE_HINT_BYTES: u64 = 432894292;
 
