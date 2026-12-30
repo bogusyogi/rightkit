@@ -55,7 +55,7 @@ async function run(answers: readonly (object | Error)[]) {
       create: () => {
         throw new Error("unused in this test");
       },
-      open: () => core,
+      openAt: () => core,
     },
     VaultSync: { open: () => sync },
     vault_open_with_prf: () => core,

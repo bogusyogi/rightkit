@@ -1,5 +1,6 @@
 // Typed messages between the UI thread and the crypto worker. This is the whole surface the UI has onto the vault:
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
+import type { PrfCreateOptions } from "./enroll/protocol.js";
 import type { AccountSession, ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
 import type { BackupFile, BrowsePage, BrowseQuery, CheckUpItem, ImportFileReport, ImportFolders, ImportPreview, RestoreReport, ItemForm, ManageAction, ManageResult, PasswordStrength, RecoveryPasskeyOptions, TotpCode, Trash } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
@@ -35,6 +36,14 @@ export interface CommandMap {
   unlock: { params: { password: string }; result: WorkerStatus };
   /** Unlock with a remembered-browser passkey PRF output. The output buffer is transferred and zeroed on every path. */
   unlock_prf: { params: { output: Uint8Array }; result: WorkerStatus };
+  /**
+   * Turning passkey unlock on from the open vault (`enrollPrfUnlocked`). `prf_begin` is refused `password_required`
+   * unless the password opened it just now. No password or key crosses.
+   */
+  prf_begin: { params: Record<string, never>; result: PrfCreateOptions };
+  prf_register: { params: { credentialId: string; output: Uint8Array }; result: { verifyChallenge: string } };
+  prf_verify: { params: { output: Uint8Array }; result: { enabled: true } };
+  prf_abort: { params: Record<string, never>; result: { aborted: true } };
   lock: { params: Record<string, never>; result: WorkerStatus };
   /** Search over decrypted titles, user names and origins inside the worker. Results carry ids and row fields only. */
   query_metadata: { params: { query: string; limit?: number }; result: SearchHit[] };

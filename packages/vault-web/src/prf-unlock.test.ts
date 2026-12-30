@@ -65,7 +65,7 @@ function makeBindings(onOpenPrf: WasmBindings["vault_open_with_prf"]): WasmBindi
     abi_version: () => WASM_ABI_VERSION,
     kdf_capacity_kib: () => 64 * 1024,
     generate_password: () => "generated",
-    VaultCore: { create: () => ({ core, resultJson: "{}" }), open: () => core },
+    VaultCore: { create: () => ({ core, resultJson: "{}" }), openAt: () => core },
     VaultSync: { open: () => { throw new Error("unused"); } },
     vault_open_with_prf: onOpenPrf,
   };

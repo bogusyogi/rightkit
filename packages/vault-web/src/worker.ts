@@ -12,6 +12,8 @@ import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, V
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
 import { type EnrollDatabase, EnrollStoreError, withEnrollStore } from "./enroll/store.js";
 import { prfContextOf, type PrfRecord } from "./enroll/types.js";
+import { EnrollError } from "./enroll/errors.js";
+import type { EnrollWasm, PrfEnrollmentSteps } from "./enroll/wasm.js";
 
 /** The part of a dedicated worker's global scope this file uses. */
 export interface VaultWorkerScope {
@@ -38,6 +40,11 @@ export interface VaultWorkerDeps {
   readonly signUp?: SignUpWorkerConfig;
   /** Custom passkey record reader for tests (used instead of `enrollDatabase` when supplied). */
   readonly readPrf?: () => Promise<PrfRecord | undefined>;
+  /**
+   * Turning passkey unlock on from the open vault; needs `enrollDatabase` too. `wasm` is `bindEnrollWasm` over the same
+   * loader as `wasm` above, and the names are the enrollment worker's `passkey`.
+   */
+  readonly passkeyEnrolment?: { readonly wasm: Pick<EnrollWasm, "prfEnrollment">; readonly rpName: string; readonly userLabel: string };
 }
 
 /** What sign-up needs from the app. */
@@ -75,6 +82,30 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   let signIn: SignInMachineHandle | undefined;
   let recovery: { staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle } | undefined;
 
+  // The passkey steps started from the open vault. They hold the root key, so every lock ends them. `passkeyRun` marks a
+  // `prf_begin` still reading when something ended it.
+  let passkey: PrfEnrollmentSteps | undefined;
+  let passkeyTimer: ReturnType<typeof setTimeout> | undefined;
+  let passkeyRun = 0;
+
+  function endPasskey(): void {
+    passkeyRun += 1;
+    if (passkeyTimer !== undefined) clearTimeout(passkeyTimer);
+    passkeyTimer = undefined;
+    passkey?.reset();
+  }
+
+  function passkeyConfig(): { database: EnrollDatabase; enrolment: NonNullable<VaultWorkerDeps["passkeyEnrolment"]> } {
+    const { enrollDatabase: database, passkeyEnrolment: enrolment } = deps;
+    if (!database || !enrolment) throw new CoreError("unsupported", "Passkey unlock is not configured in this build.");
+    return { database, enrolment };
+  }
+
+  function underWay(): PrfEnrollmentSteps {
+    if (!passkey) throw new EnrollError("expired");
+    return passkey;
+  }
+
   async function signInStatic(): Promise<SignInMachineStatic> {
     if (wasm.signInStatic === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
     return wasm.signInStatic();
@@ -104,6 +135,11 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     core = undefined;
     sync = undefined;
     rolledBack = false;
+    try {
+      endPasskey();
+    } catch {
+      /* the vault below is dropped either way */
+    }
     try {
       liveSync?.dispose();
       live?.dispose();
@@ -378,7 +414,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       bounded(password, LIMITS.passwordChars, "The password");
       const persisted = await (await theStore()).readVault();
       if (!persisted) throw new CoreError("invalid", "This browser holds no vault. Enroll first.");
-      const adapter = await wasm.openVault(persisted, password);
+      const adapter = await wasm.openVault(persisted, password, nowMs() / 1000);
       if (core) {
         adapter.dispose();
         return status();
@@ -424,6 +460,65 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       } finally {
         if (output instanceof Uint8Array) output.fill(0);
       }
+    },
+
+    async prf_begin() {
+      endPasskey();
+      const run = passkeyRun;
+      const adapter = requireCore();
+      const { database, enrolment } = passkeyConfig();
+      const db = await theStore();
+      const persisted = await db.readVault();
+      const { deviceKeys: syncDeviceKeys } = await db.readSync();
+      const device = await withEnrollStore(database, (s) => s.readDevice());
+      passkey ??= await enrolment.wasm.prfEnrollment();
+      // A lock, an abort or a newer begin during the reads ends this one.
+      if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+      if (run !== passkeyRun) throw new EnrollError("cancelled");
+      if (!persisted) throw new CoreError("invalid", "This browser holds no vault. Enroll first.");
+      const { rpName, userLabel } = enrolment;
+      const options = adapter.beginPasskeyUnlock(passkey, { persisted, device, syncDeviceKeys, rpName, userLabel }, nowMs());
+      // Drops the held key when the core's window ends, even if no further step arrives.
+      passkeyTimer = setTimeout(endPasskey, passkey.remainingMs(nowMs()));
+      return options;
+    },
+
+    async prf_register({ credentialId, output }) {
+      try {
+        requireCore();
+        return underWay().register(credentialId, output, nowMs());
+      } catch (error) {
+        endPasskey();
+        throw error;
+      } finally {
+        output.fill(0);
+      }
+    },
+
+    async prf_verify({ output }) {
+      try {
+        const adapter = requireCore();
+        const { database } = passkeyConfig();
+        let record: PrfRecord;
+        try {
+          record = underWay().verify(output, nowMs());
+        } finally {
+          endPasskey();
+        }
+        await withEnrollStore(database, async (s) => {
+          if ((await s.readRevoked()) !== undefined) throw new EnrollError("revoked");
+          if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+          await s.putPrf(record);
+        });
+        return { enabled: true };
+      } finally {
+        output.fill(0);
+      }
+    },
+
+    async prf_abort() {
+      endPasskey();
+      return { aborted: true };
     },
 
     async lock() {
@@ -742,6 +837,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   function describe(error: unknown): { code: string; message: string; field?: string } {
     if (error instanceof CoreError && error.field !== undefined) return { code: error.code, message: error.message, field: error.field };
     if (error instanceof CoreError || error instanceof StoreError || error instanceof EnrollStoreError) return { code: error.code, message: error.message };
+    if (error instanceof EnrollError) return { code: error.code, message: error.text ?? error.code };
     // Never forward an arbitrary message: it could carry vault content.
     return { code: "internal", message: "The vault worker could not complete that." };
   }

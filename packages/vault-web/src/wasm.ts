@@ -25,9 +25,11 @@ import {
   VAULT_FORMAT,
   type VaultMeta,
 } from "./types.js";
+import type { PrfCreateOptions } from "./enroll/protocol.js";
+import type { PrfEnrollmentSteps, PrfUnlockedInput } from "./enroll/wasm.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 14;
+export const WASM_ABI_VERSION = 15;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -89,7 +91,8 @@ export interface VaultCoreHandle {
 /** The static half of the `VaultCore` class: the two ways a core is made. */
 export interface VaultCoreStatic {
   create(password: string, kdfJson: string, deviceId: string, nowSeconds: number): { core: VaultCoreHandle; resultJson: string };
-  open(persistedJson: string, password: string): VaultCoreHandle;
+  /** `open`, keeping when the password was given: passkey unlock can be turned on just after it without asking again. */
+  openAt(persistedJson: string, password: string, nowSeconds: number): VaultCoreHandle;
   restoreBackup?(bytes: Uint8Array, password: string, deviceId: string, vaultPresent: boolean): { core: VaultCoreHandle; persisted: string; report: string };
 }
 
@@ -272,6 +275,8 @@ export interface VaultCoreAdapter {
   /** A password reset's new recovery code the person has not confirmed seeing. */
   unshownRecoveryCode(): string | undefined;
   recoveryCodeShown(): PersistDelta;
+  /** Start `steps` from this open vault. The core refuses `password_required` unless the password opened it just now. */
+  beginPasskeyUnlock(steps: PrfEnrollmentSteps, input: PrfUnlockedInput, nowMs: number): PrfCreateOptions;
   heapBytes(): number;
   dispose(): void;
 }
@@ -416,7 +421,8 @@ export interface ImportFileReport {
 /** The module-level operations, bound to one loader. */
 export interface VaultWasm {
   createVault(password: string, kdf: KdfParams, deviceId: string, nowSeconds: number): Promise<{ adapter: VaultCoreAdapter; result: CreateResult }>;
-  openVault(persisted: PersistedVault, password: string): Promise<VaultCoreAdapter>;
+  /** `nowSeconds` is when the password was given. */
+  openVault(persisted: PersistedVault, password: string, nowSeconds: number): Promise<VaultCoreAdapter>;
   /** A backup as a new vault. The core refuses when `vaultPresent`. */
   restoreBackup(bytes: Uint8Array, password: string, deviceId: string, vaultPresent: boolean): Promise<{ adapter: VaultCoreAdapter; persisted: Omit<PersistedVault, "queue">; report: RestoreReport }>;
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
@@ -546,6 +552,7 @@ function wrapSync(handle: VaultSyncHandle, core: VaultCoreHandle): SyncAdapter {
 function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
   const sync = wasm.VaultSync;
   return {
+    beginPasskeyUnlock: (steps, input, nowMs) => steps.beginUnlocked(core, input, nowMs),
     recoverySheet: async (machine) => guard(core, () => {
       const { recovery_sheet, recovery_sheet_pdf } = wasm;
       if (recovery_sheet === undefined || recovery_sheet_pdf === undefined) {
@@ -700,13 +707,13 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
         return coded(error);
       }
     },
-    async openVault(persisted, password) {
+    async openVault(persisted, password, nowSeconds) {
       const wasm = await bindings();
       try {
         if (persisted.meta.format !== VAULT_FORMAT) throw new CoreError("format", "The stored vault has an unknown format.");
         checkSize(persisted);
         assertKdfSupported(persisted.meta.kdf, wasm.kdf_capacity_kib());
-        return wrap(wasm.VaultCore.open(encodeForCore(persisted), password), wasm);
+        return wrap(wasm.VaultCore.openAt(encodeForCore(persisted), password, nowSeconds), wasm);
       } catch (error) {
         return coded(error);
       }
