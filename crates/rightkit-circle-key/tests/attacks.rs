@@ -223,21 +223,30 @@ fn one_session_can_be_removed_alone() {
 }
 
 #[test]
-fn an_older_removal_list_is_refused() {
+fn a_removed_id_stays_removed_whatever_list_comes_next() {
     let w = world();
     let (_, chain) = w.chain();
-    let old = w.removals(1, &[]);
-    let new = w.removals(2, &[&w.grant_id]);
     let mut checker = w.checker();
-    checker.apply_removals(&new).unwrap();
-    assert_eq!(checker.apply_removals(&old), Err(Refused::OldRemovals));
-    // Another list under the number already held is a fork, and the same one again is no change.
-    assert_eq!(
-        checker.apply_removals(&w.removals(2, &[])),
-        Err(Refused::OldRemovals)
-    );
-    checker.apply_removals(&new).unwrap();
+    checker
+        .apply_removals(&w.removals(5, &[&w.grant_id]))
+        .unwrap();
+    // An owner computer that had not heard of it signs a higher number, and an older list turns up.
+    let _ = checker.apply_removals(&w.removals(6, &[]));
+    let _ = checker.apply_removals(&w.removals(1, &[]));
     assert_eq!(checker.check(&chain, NOW), Err(Refused::Removed));
+}
+
+#[test]
+fn two_lists_with_one_number_both_count() {
+    let w = world();
+    let (first, one) = w.chain();
+    let (second, two) = w.chain();
+    let mut checker = w.checker();
+    for id in [session_id(first.public()), session_id(second.public())] {
+        checker.apply_removals(&w.removals(3, &[&id])).unwrap();
+    }
+    assert_eq!(checker.check(&one, NOW), Err(Refused::Removed));
+    assert_eq!(checker.check(&two, NOW), Err(Refused::Removed));
 }
 
 #[test]
@@ -250,4 +259,35 @@ fn only_an_owner_device_removes() {
     }
     .signed(&w.cloud);
     assert_eq!(w.checker().apply_removals(&forged), Err(Refused::NotOwner));
+}
+
+#[test]
+fn what_was_removed_survives_a_restart_and_is_forgotten_only_after_ninety_days() {
+    let w = world();
+    let (_, chain) = w.chain();
+    let mut checker = w.checker();
+    checker
+        .apply_removals(&w.removals(1, &[&w.grant_id]))
+        .unwrap();
+    let kept = checker.removed().clone();
+    let mut restarted = w.checker();
+    restarted.restore(&kept);
+    assert_eq!(restarted.check(&chain, NOW), Err(Refused::Removed));
+    restarted.forget(NOW + MAX_CLOUD_SECS, |_| false);
+    assert!(restarted.is_removed(&w.grant_id), "a grant may still live");
+    restarted.forget(NOW + MAX_CLOUD_SECS + 400, |id| id == w.grant_id);
+    assert!(restarted.is_removed(&w.grant_id), "the caller keeps it");
+    restarted.forget(NOW + MAX_CLOUD_SECS + 400, |_| false);
+    assert!(!restarted.is_removed(&w.grant_id));
+}
+
+#[test]
+fn a_list_that_a_later_one_covers_is_not_kept() {
+    let w = world();
+    let mut checker = w.checker();
+    checker.apply_removals(&w.removals(1, &["a"])).unwrap();
+    checker.apply_removals(&w.removals(2, &["a", "b"])).unwrap();
+    checker.apply_removals(&w.removals(3, &["c"])).unwrap();
+    assert_eq!(checker.removals().count(), 2);
+    assert!(!checker.apply_removals(&w.removals(1, &["a"])).unwrap());
 }

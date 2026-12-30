@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
-use rightkit_circle_key::{new_id, Chain, Checker, Keys, Sign, Signed, CLOCK_SKEW_SECS};
+use rightkit_circle_key::{new_id, Chain, Checker, Keys, Removed, Sign, Signed, CLOCK_SKEW_SECS};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout, Instant};
 use tokio_tungstenite::tungstenite::Message;
@@ -69,8 +69,8 @@ pub struct Trust {
     pub computers: Vec<Peer>,
     /// The Ed25519 keys of the owner's computers, which sign cloud keys.
     pub owners: Vec<[u8; 32]>,
-    /// The newest removal list held.
-    pub removals: Option<Signed>,
+    /// Everything removed, as the app kept it.
+    pub removed: Removed,
 }
 
 /// A message that was opened and whose sender was checked.
@@ -426,7 +426,12 @@ impl Running {
                 write(socket, &message).await
             }
             Command::Remove(list) => write(socket, &FromClient::Removals { list }).await,
-            Command::Trust(trust) => {
+            Command::Trust(mut trust) => {
+                // What was removed stays removed.
+                let mut union = Checker::new(Vec::new());
+                union.restore(&self.trust.removed);
+                union.restore(&trust.removed);
+                trust.removed = union.removed().clone();
                 self.trust = *trust;
                 Ok(())
             }
@@ -509,10 +514,7 @@ impl Running {
         let (sender_key, cloud) = match &envelope.chain {
             Some(chain) => {
                 let mut checker = Checker::new(self.trust.owners.clone());
-                if let Some(list) = &self.trust.removals {
-                    // A list from a computer that left the circle no longer counts.
-                    let _ = checker.apply_removals(list);
-                }
+                checker.restore(&self.trust.removed);
                 // As of when it was sent: it may have waited past the session's end.
                 let session = checker
                     .check(chain, envelope.sent_at)

@@ -1,6 +1,6 @@
 //! The rules.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::credential::{
     session_id, Chain, CloudGrant, Removals, SessionGrant, CHAT_SCOPE, CLOUD_FORMAT,
@@ -27,8 +27,6 @@ pub enum Refused {
     NotYetValid,
     Expired,
     Removed,
-    /// An older removal list, or a different one with a number already seen.
-    OldRemovals,
 }
 
 impl std::fmt::Display for Refused {
@@ -42,7 +40,6 @@ impl std::fmt::Display for Refused {
             Refused::NotYetValid => "the credential is not valid yet",
             Refused::Expired => "the credential has ended",
             Refused::Removed => "the key was removed",
-            Refused::OldRemovals => "the removal list is older than the one already held",
         })
     }
 }
@@ -59,13 +56,31 @@ pub struct Session {
     pub expires_at: u64,
 }
 
-/// The owner devices and the newest removal list seen. Keep [`Checker::removals`] across restarts and give it back
-/// with [`Checker::apply_removals`], or an old list would be accepted again.
+/// Removed ids, each with the time after which it may be forgotten.
+pub type Removed = BTreeMap<String, u64>;
+
+/// One list this checker still keeps as the signed proof of its ids.
+#[derive(Clone, Debug)]
+struct Kept {
+    signer: [u8; 32],
+    issued_at: u64,
+    ids: BTreeSet<String>,
+    signed: Signed,
+}
+
+/// The owner devices and every id any of their removal lists has named. An id once removed stays removed: a later
+/// list that lacks it changes nothing. Keep [`Checker::removed`] across restarts and give it back with
+/// [`Checker::restore`], or a removed key would be accepted again.
 #[derive(Clone, Debug, Default)]
 pub struct Checker {
     owners: Vec<[u8; 32]>,
-    held: Option<(u64, Signed)>,
-    removed: BTreeSet<String>,
+    lists: Vec<Kept>,
+    removed: Removed,
+}
+
+/// The time by which every grant that a list of `issued_at` can name has ended.
+fn forgettable(issued_at: u64) -> u64 {
+    issued_at.saturating_add(MAX_CLOUD_SECS + CLOCK_SKEW_SECS)
 }
 
 impl Checker {
@@ -77,16 +92,31 @@ impl Checker {
         }
     }
 
-    pub fn removals(&self) -> Option<&Signed> {
-        self.held.as_ref().map(|(_, doc)| doc)
+    /// The signed lists that together name what is removed, to pass on to other computers. A list is dropped when
+    /// a later one of the same signer names all its ids.
+    pub fn removals(&self) -> impl Iterator<Item = &Signed> {
+        self.lists.iter().map(|kept| &kept.signed)
+    }
+
+    /// Everything removed, to keep across a restart.
+    pub fn removed(&self) -> &Removed {
+        &self.removed
+    }
+
+    /// Adds what was kept. Never takes an id away.
+    pub fn restore(&mut self, removed: &Removed) {
+        for (id, until) in removed {
+            let held = self.removed.entry(id.clone()).or_default();
+            *held = (*held).max(*until);
+        }
     }
 
     pub fn is_removed(&self, id: &str) -> bool {
-        self.removed.contains(id)
+        self.removed.contains_key(id)
     }
 
-    /// Takes a newer removal list signed by an owner device. The same list again changes nothing.
-    pub fn apply_removals(&mut self, doc: &Signed) -> Result<(), Refused> {
+    /// Takes a removal list signed by an owner device, of any number. `true` when it said something new.
+    pub fn apply_removals(&mut self, doc: &Signed) -> Result<bool, Refused> {
         let signer = doc.verified(REMOVALS_FORMAT).ok_or(Refused::BadDocument)?;
         if !self.owners.contains(&signer) {
             return Err(Refused::NotOwner);
@@ -95,14 +125,37 @@ impl Checker {
         if list.removed.len() > MAX_REMOVED {
             return Err(Refused::BadDocument);
         }
-        match &self.held {
-            Some((seq, held)) if list.seq == *seq && held == doc => return Ok(()),
-            Some((seq, _)) if list.seq <= *seq => return Err(Refused::OldRemovals),
-            _ => {}
+        let until = forgettable(list.issued_at);
+        let mut new = false;
+        for id in &list.removed {
+            let held = self.removed.entry(id.clone()).or_default();
+            if *held < until {
+                *held = until;
+                new = true;
+            }
         }
-        self.removed = list.removed.into_iter().collect();
-        self.held = Some((list.seq, doc.clone()));
-        Ok(())
+        let kept = Kept {
+            signer,
+            issued_at: list.issued_at,
+            ids: list.removed.into_iter().collect(),
+            signed: doc.clone(),
+        };
+        let covers = |a: &Kept, b: &Kept| {
+            a.signer == b.signer && a.issued_at >= b.issued_at && a.ids.is_superset(&b.ids)
+        };
+        if !kept.ids.is_empty() && !self.lists.iter().any(|held| covers(held, &kept)) {
+            self.lists.retain(|held| !covers(&kept, held));
+            self.lists.push(kept);
+            new = true;
+        }
+        Ok(new)
+    }
+
+    /// Forgets ids whose grants must have ended by `now`, except those `keep` names.
+    pub fn forget(&mut self, now: u64, keep: impl Fn(&str) -> bool) {
+        self.removed.retain(|id, until| *until > now || keep(id));
+        self.lists
+            .retain(|kept| forgettable(kept.issued_at) > now || kept.ids.iter().any(|id| keep(id)));
     }
 
     /// Checks a session's credential at time `now`.
@@ -142,7 +195,7 @@ impl Checker {
         if now >= parent.expires_at || now >= child.expires_at {
             return Err(Refused::Expired);
         }
-        if self.removed.contains(&parent.id) || self.removed.contains(&child.id) {
+        if self.is_removed(&parent.id) || self.is_removed(&child.id) {
             return Err(Refused::Removed);
         }
         let keys = PublicKeys {

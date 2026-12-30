@@ -8,8 +8,8 @@
 //!
 //! A [`Checker`] accepts a [`Chain`] (cloud grant and session grant) only when the owner signed the parent, the parent's
 //! key signed the child, both are current, the child does not end after its parent, both are scope `chat`, and neither
-//! id is on the newest removal list it has seen. Removing the parent removes every child. A removal list older than the
-//! newest one seen is refused, so a server cannot bring a removed key back.
+//! id was on any removal list it has seen. Removing the parent removes every child. An id once removed stays removed,
+//! so an older list, or one from an owner device that had not heard of it, cannot bring a key back.
 //!
 //! A session's id is derived from its own keys, so a cloud key cannot sign a child under the address of another device.
 //! A child cannot sign a child: the checker takes exactly two levels, and the parent must be signed by an owner device.
@@ -22,7 +22,7 @@ mod credential;
 mod keys;
 mod signed;
 
-pub use checker::{Checker, Refused, Session, CLOCK_SKEW_SECS};
+pub use checker::{Checker, Refused, Removed, Session, CLOCK_SKEW_SECS};
 pub use credential::{
     session_id, Chain, CloudGrant, Removals, SessionGrant, CHAT_SCOPE, MAX_CLOUD_SECS, MAX_REMOVED,
     MAX_SESSION_SECS,

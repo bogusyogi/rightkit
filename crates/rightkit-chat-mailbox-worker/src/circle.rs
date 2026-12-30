@@ -24,6 +24,9 @@ pub trait Circle {
     /// The Ed25519 keys of the computers that may remove keys and sign cloud grants.
     fn owners(&self) -> Vec<[u8; 32]>;
 
+    /// Whether `address` is a computer of the circle.
+    fn is_computer(&self, address: &str) -> bool;
+
     /// Admits `who`, who proves its key by signing the mailbox's `host` and `nonce`.
     fn admit(
         &self,
@@ -67,6 +70,10 @@ fn proves(sign_key: &[u8; 32], host: &str, nonce: &str, address: &str, signature
 }
 
 impl Circle for FixedList {
+    fn is_computer(&self, address: &str) -> bool {
+        self.0.iter().any(|c| c.id == address)
+    }
+
     fn owners(&self) -> Vec<[u8; 32]> {
         self.0
             .iter()

@@ -275,11 +275,13 @@ fn a_cloud_session_chats_both_ways_and_is_cut_when_its_key_is_removed() {
     let (_, answer) = worker.sign_in_as(&cloud.session(3600), &session.keys);
     assert_eq!(refusal(answer).0, Reason::Removed);
 
-    // An older list does not bring it back, also after the mailbox slept.
-    owner_link.say(&FromClient::Removals {
-        list: removal(1, vec![], &owner.keys),
-    });
-    assert_eq!(refusal(owner_link.read()).0, Reason::NotAdmitted);
+    // A list that lacks it, older or newer, does not bring it back, also after the mailbox slept.
+    for seq in [1, 9] {
+        owner_link.say(&FromClient::Removals {
+            list: removal(seq, vec![], &owner.keys),
+        });
+        assert_eq!(owner_link.read(), FromMailbox::Removed {});
+    }
     worker.sleep();
     let (_, answer) = worker.sign_in_as(&session, &session.keys);
     assert_eq!(refusal(answer).0, Reason::Removed);

@@ -71,7 +71,7 @@ fn trust(computers: &[&Party], owner: &Party) -> Trust {
     Trust {
         computers: computers.iter().map(|p| peer(p)).collect(),
         owners: vec![owner.keys.sign_public()],
-        removals: None,
+        removed: Default::default(),
     }
 }
 

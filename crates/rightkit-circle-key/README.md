@@ -6,7 +6,7 @@ A key for cloud containers that allows chat between the owner's chats and nothin
 | --- | --- | --- | --- |
 | cloud grant | an owner device | id, scope `chat`, the cloud key | at most 90 days |
 | session grant | the cloud key | id, parent, scope `chat`, the session's own keys | at most 24 hours, never past the parent |
-| removal list | an owner device | a number that only goes up, and the removed ids | until a newer one |
+| removal list | an owner device | a number, the time and the removed ids | each id until 90 days after the list |
 
 ```rust,ignore
 // On the owner's computer, once: give `cloud` (two seeds) and `grant` to the cloud environment.
@@ -28,7 +28,7 @@ newtype. Feature `keys` (default) makes key pairs; without it the crate only che
   and each of them may only chat.
 - A removal list is only as fresh as the last one that reached the checker. A host can hold back a newer one; the
   24-hour end of a session and the parent's end bound that.
-- A checker that restarts must be given the list it held (`Checker::removals`), or an older one would be taken.
-- Two owner devices that sign a list with the same number make a fork: the second is refused and is signed again with
-  the next number.
+- What is removed is the union of every list seen. A list that lacks an earlier id, or two lists with one number,
+  are harmless. A checker that restarts must be given `Checker::removed` back with `Checker::restore`.
+- An id is forgotten only by `Checker::forget`, 90 days after the last list that named it.
 - The constructions here have had no outside cryptographic review.

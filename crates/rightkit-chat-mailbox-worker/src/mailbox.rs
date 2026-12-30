@@ -38,6 +38,12 @@ struct Row {
 }
 
 #[derive(Deserialize)]
+struct Gone {
+    id: String,
+    value: i64,
+}
+
+#[derive(Deserialize)]
 struct Held {
     envelope: String,
 }
@@ -237,16 +243,46 @@ impl Mailbox {
             vec![],
         )?;
         self.run(
-            "CREATE TABLE IF NOT EXISTS removals (one INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, until INTEGER NOT NULL)",
             vec![],
         )?;
-        let held: Vec<Text> = self.rows("SELECT value FROM removals", vec![])?;
-        if let Some(list) = held
-            .first()
-            .and_then(|row| serde_json::from_str::<Signed>(&row.value).ok())
-        {
-            // A list signed by a computer that has since left the circle no longer counts.
-            let _ = self.checker.borrow_mut().apply_removals(&list);
+        self.run(
+            "CREATE TABLE IF NOT EXISTS removal_lists (n INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+            vec![],
+        )?;
+        let removed: Vec<Gone> = self.rows("SELECT id, until AS value FROM removed", vec![])?;
+        let lists: Vec<Text> = self.rows("SELECT value FROM removal_lists ORDER BY n", vec![])?;
+        let mut checker = self.checker.borrow_mut();
+        // The ids count even when the computer that signed for them has left the circle.
+        checker.restore(
+            &removed
+                .into_iter()
+                .map(|g| (g.id, g.value as u64))
+                .collect(),
+        );
+        for row in lists {
+            if let Ok(list) = serde_json::from_str::<Signed>(&row.value) {
+                let _ = checker.apply_removals(&list);
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the union and the signed lists that prove it.
+    fn save_removals(&self) -> Result<()> {
+        let checker = self.checker.borrow();
+        for (id, until) in checker.removed() {
+            self.run(
+                "INSERT INTO removed (id, until) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET until = ?2",
+                vec![id.as_str().into(), (*until as i64).into()],
+            )?;
+        }
+        self.run("DELETE FROM removal_lists", vec![])?;
+        for list in checker.removals() {
+            self.run(
+                "INSERT INTO removal_lists (value) VALUES (?)",
+                vec![serde_json::to_string(list)?.into()],
+            )?;
         }
         Ok(())
     }
@@ -511,15 +547,12 @@ impl Mailbox {
     }
 
     fn remove(&self, socket: &WebSocket, list: &Signed) -> Result<()> {
-        if self.checker.borrow_mut().apply_removals(list).is_err() {
+        let applied = self.checker.borrow_mut().apply_removals(list);
+        if applied.is_err() {
             refuse(socket, Reason::NotAdmitted, None, None);
             return Ok(());
         }
-        let text = serde_json::to_string(list)?;
-        self.run(
-            "INSERT INTO removals (one, value) VALUES (1, ?1) ON CONFLICT(one) DO UPDATE SET value = ?1",
-            vec![text.into()],
-        )?;
+        self.save_removals()?;
         say(socket, &FromMailbox::Removed {});
         let now = now();
         for other in self.state.get_websockets() {
@@ -573,6 +606,16 @@ impl Mailbox {
             "DELETE FROM messages WHERE state != 'held' AND at <= ?",
             vec![oldest.into()],
         )?;
+        let circle = self.circle.as_ref();
+        let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
+        self.checker
+            .borrow_mut()
+            .forget(now, |id| circle.is_some_and(|c| c.is_computer(id)));
+        for id in ids {
+            if !self.checker.borrow().is_removed(&id) {
+                self.run("DELETE FROM removed WHERE id = ?", vec![id.into()])?;
+            }
+        }
         Ok(())
     }
 

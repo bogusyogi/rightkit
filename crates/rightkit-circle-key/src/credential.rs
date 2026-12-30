@@ -122,7 +122,8 @@ impl SessionGrant {
     }
 }
 
-/// The owner's list of removed ids. `seq` only goes up and the list is whole: each one replaces the last.
+/// A list of removed ids an owner device signs. What a checker holds is every id of every list, so `seq` only says
+/// which of one device's lists came later.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Removals {
