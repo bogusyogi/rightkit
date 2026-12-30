@@ -60,6 +60,10 @@ tokio = { version = "1", features = ["rt"] }
 # Reads the recovery sheet PDF back with a parser this crate did not write.
 lopdf = { version = "0.47", default-features = false }
 
+# The test server's SQLite: Windows has none of its own to link.
+[target.'cfg(windows)'.dev-dependencies]
+rightkit-db = { version = "0.5.14", path = "../rightkit-db", default-features = false, features = ["bundled"] }
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
