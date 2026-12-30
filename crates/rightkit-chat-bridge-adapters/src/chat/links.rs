@@ -466,6 +466,56 @@ pub fn post_traced_within(
     post_traced_inner(Some(store), link, env, Some(verdict))
 }
 
+/// The way to a linked computer after every direct one: the host app's store-and-forward mailbox.
+pub trait Mailbox: Send + Sync {
+    /// Leaves `env` for `link`'s computer and answers its receipt (`held`, or what the mailbox says).
+    /// `None` when the mailbox cannot be used for that computer: the direct failure then stands.
+    fn leave(&self, link: &Link, env: &Envelope) -> Option<Value>;
+}
+
+static MAILBOX: std::sync::RwLock<Option<std::sync::Arc<dyn Mailbox>>> =
+    std::sync::RwLock::new(None);
+
+/// Install the mailbox this process falls back to (replaces any earlier one).
+pub fn set_mailbox(mailbox: std::sync::Arc<dyn Mailbox>) {
+    if let Ok(mut slot) = MAILBOX.write() {
+        *slot = Some(mailbox);
+    }
+}
+
+/// What ssh says when it never reached the computer. A login or host key it refused is a refusal,
+/// never a reason to try another way.
+const SSH_UNREACHED: [&str; 4] = [
+    "ssh: connect to host",
+    "ssh: Could not resolve hostname",
+    "Connection timed out during banner exchange",
+    "couldn't run ssh",
+];
+
+/// `direct` is what the last direct way answered. It goes to the mailbox only when `unreached`:
+/// nothing was delivered and nothing was refused.
+fn or_mailbox(
+    link: &Link,
+    env: &Envelope,
+    direct: Result<Value, String>,
+    unreached: bool,
+    mut trace: PostTrace,
+) -> (Result<Value, String>, PostTrace) {
+    if unreached && direct.is_err() {
+        let mailbox = MAILBOX.read().ok().and_then(|slot| slot.clone());
+        if let Some(receipt) = mailbox.and_then(|mailbox| mailbox.leave(link, env)) {
+            trace.transport = "mailbox";
+            trace.fallback = true;
+            return (Ok(receipt), trace);
+        }
+    }
+    (direct, trace)
+}
+
+fn ssh_unreached(answer: &Result<Value, String>) -> bool {
+    matches!(answer, Err(why) if SSH_UNREACHED.iter().any(|sign| why.contains(sign)))
+}
+
 pub fn post_traced_inner(
     store: Option<&Store>,
     link: &Link,
@@ -480,7 +530,9 @@ pub fn post_traced_inner(
         if let Some(store) = store {
             super::receipts::note_outbound(store, env, link);
         }
-        return (post_ssh_traced(store, link, env, "transport.ssh"), trace);
+        let answer = post_ssh_traced(store, link, env, "transport.ssh");
+        let unreached = ssh_unreached(&answer);
+        return or_mailbox(link, env, answer, unreached, trace);
     }
     let mut trace = PostTrace {
         transport: "device link",
@@ -599,15 +651,14 @@ pub fn post_traced_inner(
                 Some((twin, sealed)) => {
                     trace.transport = "ssh";
                     trace.fallback = true;
-                    (
-                        post_ssh_traced(store, &twin, &sealed, "transport.ssh.fallback"),
-                        trace,
-                    )
+                    let answer = post_ssh_traced(store, &twin, &sealed, "transport.ssh.fallback");
+                    let unreached = ssh_unreached(&answer);
+                    or_mailbox(link, env, answer, unreached, trace)
                 }
-                None => (
-                    Err(format!("{} (device link): {failure}", link.device)),
-                    trace,
-                ),
+                None => {
+                    let why = format!("{} (device link): {failure}", link.device);
+                    or_mailbox(link, env, Err(why), true, trace)
+                }
             }
         }
     }
