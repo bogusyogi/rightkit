@@ -234,6 +234,9 @@ fn round(
             std::fs::remove_file(dir.join(id)).ok();
         }
     }
+    let bytes = serde_json::to_vec(&known).map_err(|e| e.to_string())?;
+    rightkit_fs::atomic::atomic_write_private(state, &bytes)
+        .map_err(|e| format!("the list of attached files could not be written: {e}"))?;
     let stored: BTreeSet<&String> = local
         .intersection(&remote)
         .filter(|id| !ended.contains(*id))
@@ -241,9 +244,6 @@ fn round(
     let stored = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
     rightkit_fs::atomic::atomic_write_private(&stored_path(vault_path), &stored)
         .map_err(|e| format!("the list of sent files could not be written: {e}"))?;
-    let bytes = serde_json::to_vec(&known).map_err(|e| e.to_string())?;
-    rightkit_fs::atomic::atomic_write_private(state, &bytes)
-        .map_err(|e| format!("the list of attached files could not be written: {e}"))?;
     let waiting = wanted
         .keys()
         .filter(|id| !local.contains(*id) || !remote.contains(*id))

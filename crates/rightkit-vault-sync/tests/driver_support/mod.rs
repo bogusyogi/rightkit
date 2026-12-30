@@ -755,7 +755,7 @@ pub fn join_as(approver: &Device, new: &Device) -> R {
         device.run(method, params)
     };
     let shown = step(
-        &new,
+        new,
         "vault.sync.join_offer",
         &here,
         "offer",
@@ -766,14 +766,14 @@ pub fn join_as(approver: &Device, new: &Device) -> R {
     assert_eq!(code["code"], shown["code"]);
     let draft = step(approver, approve, &there, "code", &shown["code"])?;
     step(
-        &new,
+        new,
         "vault.sync.join_confirm",
         &here,
         "code",
         &code["code"],
     )?;
     let signed = step(
-        &new,
+        new,
         "vault.sync.join_countersign",
         &here,
         "draft",
