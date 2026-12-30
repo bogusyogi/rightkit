@@ -1543,3 +1543,76 @@ fn two_devices_of_one_name_are_refused_not_guessed_between() {
         service.stop();
     }
 }
+
+// ---- 8. part of a name never picks a device nobody approved (#1007) ---------
+
+#[test]
+fn part_of_a_name_picks_only_an_approved_device() {
+    let _turn = lock(&crate::owner_standing_tests::SERVICES);
+    let scratch = Scratch::new();
+    let start = |folder: &str, identity: &str| {
+        let home = scratch.0.join(folder);
+        std::fs::create_dir_all(&home).expect("home");
+        let identity = Identity::generate(identity).expect("identity");
+        Service::start_loopback(config(&home, Policy::default()), identity, Arc::new(|_| {}))
+            .expect("starts")
+    };
+    let stranger = start("stranger", "stranger");
+    let a = start("a", "a");
+    lock(&a.inner.devices).push(Seen {
+        device: Device {
+            fingerprint: stranger.fingerprint(),
+            alias: "Desktop".into(),
+            device_model: None,
+            device_type: None,
+            ip: "127.0.0.1".into(),
+            port: stranger.bound_port(),
+            protocol: "https".into(),
+            px: false,
+        },
+        last_seen: Instant::now(),
+        misses: 0,
+    });
+    let row_state = |row_state: &str, trust: Value| {
+        let mut state = serde_json::to_value(a.snapshot()).expect("state");
+        state["devices"][0]["state"] = json!(row_state);
+        state["trust"] = json!({"defaultState": row_state, "devices": trust});
+        state
+    };
+    let find = |state: &Value, to: &str| crate::hub_client::find_target(state, to, "none");
+    let fp = stranger.fingerprint();
+
+    // Not approved: not by part of its name, also not when the default is Allow.
+    for unapproved in [
+        row_state("ask", json!([])),
+        row_state("allow", json!([])),
+        row_state("ask", json!([{"fingerprint": fp, "state": "ask"}])),
+    ] {
+        let refused = find(&unapproved, "desk").expect_err("a guess");
+        assert!(refused.contains("Desktop"), "{refused}");
+        assert_eq!(
+            find(&unapproved, "desktop").expect("full name").alias,
+            "Desktop"
+        );
+        assert_eq!(find(&unapproved, &fp).expect("its id").alias, "Desktop");
+    }
+    // Set to Allow by the owner.
+    let allowed = row_state("allow", json!([{"fingerprint": fp, "state": "allow"}]));
+    assert_eq!(find(&allowed, "desk").expect("approved").alias, "Desktop");
+
+    // A paired computer is approved by its pairing.
+    let paired = json!({"devices": [
+        {"alias": "Office PC", "fingerprint": "dev_1", "state": "ask"},
+    ]});
+    assert_eq!(find(&paired, "office").expect("paired").alias, "Office PC");
+
+    // An exact name goes before every partial one.
+    let both = json!({"devices": [
+        {"alias": "Desk Pro", "fingerprint": "dev_1", "state": "allow"},
+        {"alias": "Desk", "fingerprint": "ab", "state": "ask"},
+    ]});
+    assert_eq!(find(&both, "desk").expect("exact").alias, "Desk");
+    for service in [stranger, a] {
+        service.stop();
+    }
+}

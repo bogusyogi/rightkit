@@ -7,6 +7,7 @@
 - Fixed (bogusyogi/prana#1009): a command-line send waiting for its transfer took any new notice as its own result, so another send's failure answered for it. The hub now publishes why each request's send failed (`sendFailures`), and a reader of such a hub ignores the notice. A hub that publishes none is followed as before.
 - Fixed (bogusyogi/prana#1013): while a file arrived, an empty file already had its final name, and stayed if the receiver died. A file now takes its name only when it is whole; until then only hidden partial files exist. `MeshSink::finish_at` and `FileSink::finish_at` say where it went.
 - Fixed (bogusyogi/prana#1017): two files of one name picked from different folders made a paired computer refuse the whole send. Repeated names are numbered ("name (1).ext") before the list goes out.
+- Changed (bogusyogi/prana#1007): part of a name picks only a device the owner approved (paired, or set to Allow itself). Otherwise the send is refused and names it in full. A whole name or an id still picks any device.
 - Changed: `net`, `proto`, `discovery`, Bonjour, `identity_store`, `handoff` and `hub` moved to `rightkit-send-core` and are re-exported under the same paths; no change of behaviour.
 
 ## 0.6.3

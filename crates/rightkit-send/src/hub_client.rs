@@ -524,6 +524,48 @@ pub fn sendable_target(state: &Value, to: &str, none_nearby: &str) -> Result<Tar
 /// How the hub begins the message of a transfer whose outcome it cannot tell.
 pub const UNCERTAIN: &str = "Uncertain";
 
+/// Whether the owner approved this device: paired with it, or set to Allow for this device itself
+/// (a default of Allow is not that).
+#[cfg(feature = "transport")]
+fn approved(state: &Value, fingerprint: &str) -> bool {
+    let is = |row: &&Value| {
+        row["fingerprint"]
+            .as_str()
+            .is_some_and(|f| f.eq_ignore_ascii_case(fingerprint))
+    };
+    let row = state["devices"].as_array().and_then(|a| a.iter().find(is));
+    if fingerprint.starts_with("dev_") {
+        return row.is_some_and(|r| r["state"].as_str() != Some("deny"));
+    }
+    state["trust"]["devices"]
+        .as_array()
+        .and_then(|a| a.iter().find(is))
+        .is_some_and(|record| record["state"].as_str() == Some("allow"))
+}
+
+/// Refuses a name typed in part whose only match is a device the owner did not approve: it could
+/// be any device that calls itself something like the one meant.
+#[cfg(feature = "transport")]
+fn refuse_a_guess(state: &Value, devices: &[(String, String)], to: &str) -> Result<(), String> {
+    let wanted = to.to_lowercase();
+    if devices
+        .iter()
+        .any(|(name, id)| name.to_lowercase() == wanted || id.eq_ignore_ascii_case(to))
+    {
+        return Ok(());
+    }
+    let partial: Vec<&(String, String)> = devices
+        .iter()
+        .filter(|(name, _)| name.to_lowercase().contains(&wanted))
+        .collect();
+    match partial.as_slice() {
+        [(name, id)] if !approved(state, id) => Err(format!(
+            "No device is called \"{to}\". Type the full name of one you have not approved: {name}"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The device `to` names; `none_nearby` is the answer when there is none at all.
 #[cfg(feature = "transport")]
 pub fn find_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target, String> {
@@ -540,6 +582,7 @@ pub fn find_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target,
             )
         })
         .collect();
+    refuse_a_guess(state, &pairs, to)?;
     let index = rightkit_app_cli::devices::choose(&pairs, to, none_nearby)?;
     let (alias, fingerprint) = pairs[index].clone();
     Ok(Target {
