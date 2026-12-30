@@ -295,6 +295,7 @@ public final class VaultSessionLockController {
             return false
         }
         let generation = lockGeneration
+        let offs = offCount
         isAskingBiometry = true
         phase = .unlocking
         lastError = nil
@@ -333,8 +334,11 @@ public final class VaultSessionLockController {
             case .needsApp(.biometricsChanged):
                 lockGeneration &+= 1
                 wipeActiveRootKey()
-                phase = .biometricsInvalidated
-                lastError = "Biometrics changed. Re-enrol with your master password to re-enable biometric unlock."
+                // Turned off while the prompt was open: then nothing may store the key again.
+                phase = offCount == offs ? .biometricsInvalidated : .locked
+                lastError = offCount == offs
+                    ? "Biometrics changed. Re-enrol with your master password to re-enable biometric unlock."
+                    : "Unlock with your master password."
                 await enqueueSyncHostInvalidated().value
             case .needsApp(.notEnrolled):
                 lockGeneration &+= 1

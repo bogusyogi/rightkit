@@ -2999,6 +2999,25 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertEqual(keys.storeCount, 0)
     }
 
+    func testTurningOffWhileThePromptSeesAFaceChangeStoresNothing() async throws {
+        turnedOnBefore()
+        let gate = ReadGate()
+        keys.readGate = gate
+        keys.readFailure = .needsApp(.biometricsChanged)
+        let session = controller(try vault())
+        let unlocking = Task { await session.unlockWithBiometry(reason: "Unlock") }
+        await gate.reached()
+        try await session.turnOffDeviceUnlock()
+        await gate.open()
+        let unlocked = await unlocking.value
+        XCTAssertFalse(unlocked)
+        XCTAssertEqual(session.phase, .locked)
+        let open = await session.enrolWithPassphrase(password: "p")
+        XCTAssertTrue(open)
+        XCTAssertEqual(keys.storeCount, 0)
+        XCTAssertFalse(session.deviceUnlockIsOn)
+    }
+
     // MARK: A marked key is read by nobody
 
     private func marked() throws -> URL {
