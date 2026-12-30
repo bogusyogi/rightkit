@@ -26,9 +26,6 @@ pub struct Customer {
 /// Signed-in customers of one store.
 #[async_trait(?Send)]
 pub trait Sessions {
-    /// The store the customer ids belong to.
-    fn store(&self) -> &str;
-
     /// The customer a request's `Cookie` header is signed in as. `None` only when nobody is
     /// signed in; not knowing is an error.
     async fn customer(&self, cookie_header: &str) -> Result<Option<Customer>>;
@@ -107,10 +104,6 @@ fn session_cookie<'h>(header: &'h str, cookie: &str) -> Option<&'h str> {
 
 #[async_trait(?Send)]
 impl<O: Outbound> Sessions for SellRightSessions<O> {
-    fn store(&self) -> &str {
-        &self.store
-    }
-
     async fn customer(&self, cookie_header: &str) -> Result<Option<Customer>> {
         let Some(token) = session_cookie(cookie_header, self.cookie) else {
             return Ok(None);
