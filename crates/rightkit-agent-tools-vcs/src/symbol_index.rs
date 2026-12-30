@@ -33,10 +33,12 @@ const THREADS: usize = 4;
 
 use rightkit_agent_tools_fs_exec::file_stamp::{nanos, Stamp};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     stamp: Stamp,
     settled: bool,
     content: u64,
+    /// Sorted, each once.
     words: Box<[u32]>,
     defined: Option<Box<[u32]>>,
 }

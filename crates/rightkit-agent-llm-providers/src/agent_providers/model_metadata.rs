@@ -172,10 +172,12 @@ pub enum ModelMetadataError {
 const EMBEDDED_METADATA_TOML: &str = include_str!("../../assets/model-metadata.toml");
 
 /// Rows added to the embedded table when the host sets `extra_model_rows` (Claude 5.x models).
-const EXTRA_METADATA_TOML: &str = include_str!("../../assets/model-metadata-extra.toml");
+#[doc(hidden)]
+pub const EXTRA_METADATA_TOML: &str = include_str!("../../assets/model-metadata-extra.toml");
 
 /// Parse a `model-metadata.toml` document into a flat list of rows.
-pub(super) fn parse(toml_str: &str) -> Result<Vec<ModelCapability>, ModelMetadataError> {
+#[doc(hidden)]
+pub fn parse(toml_str: &str) -> Result<Vec<ModelCapability>, ModelMetadataError> {
     let parsed: ModelMetadataFile =
         toml::from_str(toml_str).map_err(|e| ModelMetadataError::Toml(e.to_string()))?;
     Ok(parsed.model)

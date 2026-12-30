@@ -970,6 +970,10 @@ fn is_call(rest: &[u8], len: usize) -> bool {
     if head == 0 || head >= len || rest[head] != b'(' || rest[0].is_ascii_digit() {
         return false;
     }
+    // A long mix of letters and digits before the `(` is a secret's, not a function's name.
+    if looks_random(&rest[..head]) {
+        return false;
+    }
     let after = &rest[head + 1..rest.len().min(head + 513)];
     let line = &after[..after
         .iter()
@@ -996,6 +1000,106 @@ fn is_call(rest: &[u8], len: usize) -> bool {
         }
     }
     false
+}
+
+/// Whether the value assigned to `name` is source code and not a literal: a call, an index, a
+/// generic type, a member of `self`, or the name itself. `rest` is the text from the value on.
+///
+/// Masked code cannot be edited: a model that sees `toc_tokens = [[CR_SECRET_ASSIGNED_1]]` where
+/// the file has `nest(tokens)` writes the placeholder back. Anything in doubt stays masked: a
+/// quote on the line, a name in capitals (`DB_PASSWORD=`), brackets that do not close or hold no
+/// letter, and a path that looks generated.
+pub fn is_code_expression(name: &str, rest: &str) -> bool {
+    let line = rest.lines().next().unwrap_or_default().trim_end();
+    if !name.bytes().any(|b| b.is_ascii_lowercase())
+        || line
+            .bytes()
+            .any(|b| matches!(b, b'"' | b'\'' | b'`' | b'\\'))
+    {
+        return false;
+    }
+    let path_len = line
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':'))
+        .count();
+    let (path, after) = line.split_at(path_len);
+    let starts_as_name = path
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
+    if !starts_as_name || path.len() > 64 || looks_random(path.as_bytes()) {
+        return false;
+    }
+    let last = name.rsplit(['.', ':']).next().unwrap_or(name);
+    if path == last && !after.starts_with(|c: char| !matches!(c, ' ' | ',' | ';' | ')')) {
+        return true;
+    }
+    match after.bytes().next() {
+        Some(open @ (b'(' | b'[' | b'<')) => {
+            let close = match open {
+                b'(' => ')',
+                b'[' => ']',
+                _ => '>',
+            };
+            after[1..].find(close).is_some_and(|end| {
+                let inner = &after[1..=end];
+                inner.is_empty() || inner.bytes().any(|b| b.is_ascii_alphabetic())
+            })
+        }
+        None | Some(b' ' | b',' | b';' | b')') => ["self.", "this.", "cls."]
+            .iter()
+            .any(|root| path.starts_with(root) && !path.bytes().any(|b| b.is_ascii_digit())),
+        _ => false,
+    }
+}
+
+/// Whether the text after a `name:` is the name's type and not its value: a type written as code
+/// writes one (`&PrivateKey`, `proc_macro2::TokenStream`), with code going on after it. A word
+/// that ends its line stays masked: `password: Sunflower` is a value in a settings file.
+pub fn is_type_annotation(rest: &str) -> bool {
+    let line = rest.lines().next().unwrap_or_default();
+    let mut ty = line.strip_prefix('&').unwrap_or(line);
+    if let Some((lifetime, after)) = ty.split_once(' ') {
+        if lifetime.len() > 1
+            && lifetime.starts_with('\'')
+            && lifetime[1..].bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            ty = after;
+        }
+    }
+    for word in ["mut ", "dyn ", "impl "] {
+        ty = ty.strip_prefix(word).unwrap_or(ty);
+    }
+    let len = ty
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':'))
+        .count();
+    let (path, after) = ty.split_at(len);
+    let name = path.rsplit("::").next().unwrap_or_default();
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.bytes().any(|b| b.is_ascii_lowercase())
+        && name.bytes().all(|b| b.is_ascii_alphabetic())
+        && !looks_random(name.as_bytes())
+        && after
+            .trim_start()
+            .starts_with([')', ',', ';', '{', '<', '>', '|', '='])
+}
+
+/// Whether an unquoted value is written as code after its name: see [`is_code_expression`] and
+/// [`is_type_annotation`]. Only the value's own line is read.
+fn is_written_as_code(name: &[u8], separator: &[u8], rest: &[u8]) -> bool {
+    let line = &rest[..rest
+        .iter()
+        .take(512)
+        .position(|b| matches!(b, b'\n' | b'\r'))
+        .unwrap_or(rest.len().min(512))];
+    let (Ok(name), Ok(line)) = (std::str::from_utf8(name), std::str::from_utf8(line)) else {
+        return false;
+    };
+    is_code_expression(name, line)
+        || (separator.contains(&b':')
+            && name.bytes().any(|b| b.is_ascii_lowercase())
+            && is_type_annotation(line))
 }
 
 type Accept<'a> = dyn Fn(&[u8], bool) -> bool + 'a;
@@ -1071,6 +1175,7 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
             && !value.eq_ignore_ascii_case(b"bearer")
             && !is_plain_value(word, value)
             && !is_code(&text[value_start..], value.len(), quoted)
+            && !(!quoted && is_written_as_code(word, &text[end..value_start], &text[value_start..]))
             && (strong || looks_random(value))
             && accept(value, quoted)
         {

@@ -47,7 +47,8 @@ const MAX_QUERY_BYTES: usize = 1024;
 
 /// The catalogue of one registry, described on first use: describing every tool takes milliseconds,
 /// a session's registry is assembled in several steps, and most sessions never search.
-pub(crate) type SearchCatalog = std::sync::Arc<std::sync::OnceLock<Vec<CapabilityDescriptor>>>;
+#[doc(hidden)]
+pub type SearchCatalog = std::sync::Arc<std::sync::OnceLock<Vec<CapabilityDescriptor>>>;
 
 pub struct ToolSearchTool {
     catalog: SearchCatalog,
@@ -85,7 +86,8 @@ impl ToolSearchTool {
     }
 
     /// A search over a catalogue its registry fills in before it hands the tool out.
-    pub(crate) fn over(catalog: SearchCatalog, detailed: bool) -> Self {
+    #[doc(hidden)]
+    pub fn over(catalog: SearchCatalog, detailed: bool) -> Self {
         Self { catalog, detailed }
     }
 

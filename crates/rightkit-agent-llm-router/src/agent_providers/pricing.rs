@@ -79,8 +79,7 @@ fn row_cost(row: &ModelCapability, usage: &Usage) -> Option<f64> {
 #[test]
 fn a_row_with_a_cache_price_prices_the_cache() {
     let rows: Vec<ModelCapability> =
-        super::model_metadata::parse(include_str!("../../assets/model-metadata-extra.toml"))
-            .unwrap();
+        super::model_metadata::parse(super::model_metadata::EXTRA_METADATA_TOML).unwrap();
     for row in rows
         .iter()
         .filter(|row| !row.slug.starts_with("anthropic/"))

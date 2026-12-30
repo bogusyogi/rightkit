@@ -983,7 +983,8 @@ fn drop_expired(map: &mut BackgroundMap) {
 
 /// Drop the results nobody collected within [`BACKGROUND_RETENTION`] and, when `session_id` was
 /// `deleted`, those of its finished sub-agents at once.
-pub(crate) fn release_background_results(session_id: &str, deleted: bool) {
+#[doc(hidden)]
+pub fn release_background_results(session_id: &str, deleted: bool) {
     let mut map = background_mailbox();
     drop_expired(&mut map);
     if deleted {

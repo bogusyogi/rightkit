@@ -291,7 +291,8 @@ impl HandoffController {
     }
 
     /// Drop the record of a session that left memory, unless its handoff is still going on.
-    pub(crate) fn clear_completed(session_id: &str) {
+    #[doc(hidden)]
+    pub fn clear_completed(session_id: &str) {
         lock_recover(registry(), "handoff").retain(|session, state| {
             session != session_id || state.phase != HandoffPhase::Completed
         });

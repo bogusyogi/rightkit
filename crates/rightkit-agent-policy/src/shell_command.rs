@@ -388,10 +388,16 @@ fn segment_asks_always(words: &[String], named: &dyn Fn(&str) -> bool, depth: us
         // They run what their arguments say.
         "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" | "csh" | "tcsh" | "eval" | "trap" => {
             let script = rest.join(" ");
+            // A credential file read inside the script is asked about like one read outside it.
+            let reads_withheld = |text: &str| {
+                try_parse_shell(text)
+                    .is_none_or(|tree| withheld_read_path(tree.root_node(), text).is_some())
+            };
             named(&script) && asks_even_when_sandboxed(&script, depth + 1)
-                || rest
-                    .iter()
-                    .any(|word| named(word) && asks_even_when_sandboxed(word, depth + 1))
+                || rest.iter().any(|word| {
+                    named(word) && asks_even_when_sandboxed(word, depth + 1)
+                        || (word.contains(char::is_whitespace) && reads_withheld(word))
+                })
         }
         "xargs" | "parallel" | "watch" | "script" | "nohup" | "setsid" | "expect" | "busybox"
         | "toybox" | "env" | "exec" | "builtin" | "command" | "alias" | "pwsh" | "powershell" => {
