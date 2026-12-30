@@ -808,22 +808,59 @@ fn a_locked_window_is_refused_every_command_while_the_extension_is_open() -> R {
     Ok(())
 }
 
-#[test]
-fn a_window_that_locks_while_the_server_changes_is_answered_with_the_new_one() -> R {
+/// Locks the window after a new server is saved and before sync serves the change: sync is held up in an earlier
+/// change while the later one waits its turn.
+fn lock_between_saving_and_serving(with_extension: bool) -> R {
     let server = MemServer::default();
     let first = first_device(&server)?;
-    let commands = Arc::clone(&first.commands);
+    if with_extension {
+        first.open_extension()?;
+    }
+    let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
     *held(&first.on_connect) = Some(Box::new(move || {
-        let sink: Sink = Arc::new(|_| {});
-        let _locked = commands.call("vault.lock", &json!({}), false, &sink);
+        let _told = entered_tx.send(());
+        let _waited = released.recv_timeout(std::time::Duration::from_secs(30));
     }));
-    let answer = first.run(
-        "vault.sync.configure",
-        json!({ "host": "other.example.com" }),
-    )?;
+    let configure = |host: &str| {
+        let commands = Arc::clone(&first.commands);
+        let params = json!({ "host": host });
+        std::thread::spawn(move || {
+            let sink: Sink = Arc::new(|_| {});
+            commands.call("vault.sync.configure", &params, false, &sink)
+        })
+    };
+    let earlier = configure("busy.example.com");
+    entered
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .map_err(|e| e.to_string())?;
+    let later = configure("other.example.com");
+    let settings = first.folder.join("data").join("sync").join("settings.json");
+    let saved = (0..300).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::read_to_string(&settings).is_ok_and(|text| text.contains("other.example.com"))
+    });
+    assert!(saved, "the later server was not saved");
+    first.run("vault.lock", json!({}))?;
+    release.send(()).map_err(|e| e.to_string())?;
+    let _ended = earlier.join().map_err(|_| "the earlier change panicked")?;
+    let answer = later
+        .join()
+        .map_err(|_| "the later change panicked")?
+        .map_err(|e| format!("configure: {} {}", e.code, e.message))?;
     assert_eq!(answer["host"], "other.example.com", "{answer}");
     assert_eq!(first.run("vault.status", json!({}))?["unlocked"], false);
     Ok(())
+}
+
+#[test]
+fn a_saved_server_is_answered_truthfully_after_a_window_lock_with_an_extension_open() -> R {
+    lock_between_saving_and_serving(true)
+}
+
+#[test]
+fn a_saved_server_is_answered_truthfully_after_a_window_lock_with_nothing_else_open() -> R {
+    lock_between_saving_and_serving(false)
 }
 
 /// Waits for the other device to see `title`, which only a running sync on the first can bring.
