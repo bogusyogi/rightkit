@@ -23,6 +23,7 @@ pub fn trust(list: &Circle, now_ms: i64, removed: Removed) -> Option<Trust> {
     let devices = list.devices(now_ms)?;
     Some(Trust {
         owners: devices.iter().map(|d| d.sign_key).collect(),
+        former: list.ever_sign_keys(),
         computers: devices
             .into_iter()
             .map(|d| Peer {

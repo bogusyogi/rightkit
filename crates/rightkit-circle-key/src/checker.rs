@@ -74,6 +74,8 @@ struct Kept {
 #[derive(Clone, Debug, Default)]
 pub struct Checker {
     owners: Vec<[u8; 32]>,
+    /// Devices that were on the list once: their removal lists still count, their grants do not.
+    former: Vec<[u8; 32]>,
     lists: Vec<Kept>,
     removed: Removed,
 }
@@ -95,6 +97,12 @@ impl Checker {
     /// The owner devices are now these. What is removed stays removed.
     pub fn set_owners(&mut self, owners: Vec<[u8; 32]>) {
         self.owners = owners;
+    }
+
+    /// The signing keys of every device that was ever on the list. A removal only takes access away, so a removal
+    /// list one of them signed is taken although the device has left. They own nothing else.
+    pub fn set_former(&mut self, former: Vec<[u8; 32]>) {
+        self.former = former;
     }
 
     /// The signed lists that together name what is removed, to pass on to other computers. A list is dropped when
@@ -125,7 +133,7 @@ impl Checker {
     /// gives: the clock of the device that signed it may be behind.
     pub fn apply_removals(&mut self, doc: &Signed, now: u64) -> Result<bool, Refused> {
         let signer = doc.verified(REMOVALS_FORMAT).ok_or(Refused::BadDocument)?;
-        if !self.owners.contains(&signer) {
+        if !self.owners.contains(&signer) && !self.former.contains(&signer) {
             return Err(Refused::NotOwner);
         }
         let list: Removals = read(&doc.body)?;

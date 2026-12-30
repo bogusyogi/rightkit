@@ -49,6 +49,15 @@ struct Envelope {
     body: String,
 }
 
+/// What the ledger says of a device in this session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grant {
+    Yes,
+    No,
+    /// No list has been read yet: nothing is ended for it.
+    Unknown,
+}
+
 #[durable_object]
 pub struct Room {
     state: State,
@@ -164,6 +173,10 @@ impl DurableObject for Room {
         socket: WebSocket,
         message: WebSocketIncomingMessage,
     ) -> Result<()> {
+        // A connection the server has closed may go on sending: nothing is done for it.
+        if !is_open(&socket) {
+            return Ok(());
+        }
         let Some(seat) = seat(&socket) else {
             close(&socket, CLOSE_POLICY, "invalid frame");
             return Ok(());
@@ -198,10 +211,21 @@ impl DurableObject for Room {
         } else {
             Some(seat.id.clone())
         };
-        if let Some(phone) = phone {
-            if !self.granted(&seat.computer, &phone).await? {
-                say(&socket, "not_granted");
+        // A sender no longer admitted loses its own connection; a computer's ends the session with it.
+        if self.granted(&seat.computer, &seat.id).await? == Grant::No {
+            say(&socket, "not_granted");
+            if seat.is_computer() {
                 return self.end().await;
+            }
+            close(&socket, CLOSE_POLICY, "not_granted");
+            return Ok(());
+        }
+        // Nothing is passed or kept for a phone that was removed, and the computer's session goes on.
+        if let Some(phone) = phone.filter(|_| seat.is_computer()) {
+            if self.granted(&seat.computer, &phone).await? == Grant::No {
+                self.close_device(&phone, "not_granted");
+                say(&socket, "not_granted");
+                return Ok(());
             }
         }
         match self.peer(&seat) {
@@ -253,8 +277,21 @@ impl Room {
         })
     }
 
-    async fn granted(&self, computer: &str, phone: &str) -> Result<bool> {
-        Ok(self.ask("granted", computer, phone).await? == 200)
+    async fn granted(&self, computer: &str, phone: &str) -> Result<Grant> {
+        Ok(match self.ask("granted", computer, phone).await? {
+            200 => Grant::Yes,
+            503 => Grant::Unknown,
+            _ => Grant::No,
+        })
+    }
+
+    fn close_device(&self, id: &str, reason: &str) {
+        for socket in self.state.get_websockets() {
+            if is_open(&socket) && seat(&socket).is_some_and(|seat| seat.id == id) {
+                say(&socket, reason);
+                close(&socket, CLOSE_POLICY, reason);
+            }
+        }
     }
 
     async fn ask(&self, what: &str, computer: &str, id: &str) -> Result<u16> {
@@ -331,7 +368,7 @@ impl Room {
             let Some(seat) = seat(&socket) else {
                 continue;
             };
-            if !self.granted(&seat.computer, &seat.id).await? {
+            if self.granted(&seat.computer, &seat.id).await? == Grant::No {
                 if seat.is_computer() {
                     self.end().await?;
                     return Ok(true);

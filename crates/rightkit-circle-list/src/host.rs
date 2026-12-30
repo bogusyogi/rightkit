@@ -15,6 +15,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::future::poll_fn;
+use std::task::{Poll, Waker};
 
 use rightkit_vault_sync::{DeviceId, RosterEntry};
 use serde::Deserialize;
@@ -96,12 +98,33 @@ struct Out {
     endpoint: String,
 }
 
+struct Reading<'a>(&'a Host);
+
+impl<'a> Reading<'a> {
+    fn start(host: &'a Host) -> Reading<'a> {
+        host.reading.set(true);
+        Reading(host)
+    }
+}
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        self.0.reading.set(false);
+        for waker in self.0.waiting.borrow_mut().drain(..) {
+            waker.wake();
+        }
+    }
+}
+
 /// One owner's circle in one Durable Object.
 pub struct Host {
     setup: Setup,
     env: Env,
     circle: RefCell<Circle>,
     read: Cell<i64>,
+    /// A read is under way; whoever else needs the list waits for it.
+    reading: Cell<bool>,
+    waiting: RefCell<Vec<Waker>>,
     /// The removed devices' endpoints as last known, for when no list can be read.
     out: RefCell<BTreeSet<String>>,
 }
@@ -137,6 +160,8 @@ impl Host {
             env,
             circle: RefCell::new(circle),
             read: Cell::new(0),
+            reading: Cell::new(false),
+            waiting: RefCell::default(),
             out: RefCell::new(out.into_iter().map(|row| row.endpoint).collect()),
         })
     }
@@ -165,9 +190,23 @@ impl Host {
     /// Reads the list again when the last read is at least `older_than` ms old. A read that fails, or a
     /// list that does not verify, leaves the list held before, which ages out.
     async fn refresh(&self, sql: &SqlStorage, now: i64, older_than: i64) -> Result<()> {
+        if self.reading.get() {
+            poll_fn(|context| {
+                if !self.reading.get() {
+                    return Poll::Ready(());
+                }
+                self.waiting.borrow_mut().push(context.waker().clone());
+                Poll::Pending
+            })
+            .await;
+            return Ok(());
+        }
         if now - self.read.get() < older_than {
             return Ok(());
         }
+        // Ended also when the request that reads is given up.
+        let _reading = Reading::start(self);
+        // Marked before it is done, so a list that cannot be read is not asked for again and again.
         self.read.set(now);
         let entries = match self.entries().await {
             Ok(entries) => entries,
@@ -192,6 +231,17 @@ impl Host {
             Err(error) => console_log!("circle: {error}"),
         }
         Ok(())
+    }
+
+    /// Has a list been read and taken since the object was made? Until then nothing is known: nobody new is
+    /// admitted, and nobody already there is ended or revoked for it.
+    pub fn has_list(&self) -> bool {
+        self.circle.borrow().has_list()
+    }
+
+    /// [`Circle::ever_sign_keys`] of the list held.
+    pub fn ever_sign_keys(&self) -> Vec<[u8; 32]> {
+        self.circle.borrow().ever_sign_keys()
     }
 
     /// Takes back the statements kept, each checked again against the list now held, the removed

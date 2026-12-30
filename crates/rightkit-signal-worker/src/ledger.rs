@@ -192,6 +192,10 @@ impl Ledger {
         };
         let time = now();
         let owner = self.is_owner(computer).await?;
+        // No list read yet: nobody new is let in, and nothing held is ended for it.
+        if self.unread() && !self.removed(computer) && !self.removed(id) {
+            return refused((503, "list_unavailable"));
+        }
         if self.circle.is_some() && (!owner || self.removed(id)) {
             self.sweep().await?;
         }
@@ -217,6 +221,13 @@ impl Ledger {
         Response::empty()
     }
 
+    /// A circle is set and its list has not been read since the object woke.
+    fn unread(&self) -> bool {
+        self.circle
+            .as_ref()
+            .is_some_and(|circle| !circle.has_list())
+    }
+
     /// Did a removed device name this id? A removal wins over any grant.
     fn removed(&self, id: &str) -> bool {
         self.circle
@@ -236,7 +247,11 @@ impl Ledger {
     async fn sweep(&self) -> Result<()> {
         let mut result = Ok(());
         for session in self.live_sessions()? {
-            if !self.is_owner(&session.computer).await? || self.removed(&session.phone) {
+            let owner = self.is_owner(&session.computer).await?;
+            let gone = (!owner && !self.unread())
+                || self.removed(&session.computer)
+                || self.removed(&session.phone);
+            if gone {
                 // One that fails is tried again in a minute, and does not keep the others alive.
                 result = result.and(self.revoke(&session.id).await.map(drop));
             }
