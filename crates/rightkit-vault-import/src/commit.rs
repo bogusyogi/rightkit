@@ -502,6 +502,20 @@ pub fn plan(vault: &Vault, batch: &ImportBatch, options: &CommitOptions) -> Resu
     Ok(plan_detailed(vault, batch, options)?.plan)
 }
 
+/// The items an import is compared with. What the reserved agent collection holds is not the owner's copy: it neither
+/// stands in for an imported item nor is told of in a plan.
+fn comparable(vault: &Vault) -> Result<Vec<ItemSummary>> {
+    let reserved: Vec<String> = vault
+        .collection_names()?
+        .into_iter()
+        .filter(|(_, name)| name == AGENT_COLLECTION)
+        .map(|(id, _)| id)
+        .collect();
+    let mut items = vault.list()?;
+    items.retain(|item| !reserved.contains(&item.collection));
+    Ok(items)
+}
+
 /// Like [`plan`], and also returns items that fail placement or metadata validation so callers can
 /// report them alongside the exact counts that [`commit`] will produce.
 pub fn plan_detailed(
@@ -513,7 +527,7 @@ pub fn plan_detailed(
     let default_id = resolve_collection(&collections, options.collection.as_deref())?;
     let mut known = CollectionIndex::from_collections(&collections);
     let mut index = Index::default();
-    for summary in vault.list()? {
+    for summary in comparable(vault)? {
         index.push(Entry::stored(&summary));
     }
     let mut detailed = DetailedPlan {
@@ -582,7 +596,7 @@ fn commit_items(
     let default_id = resolve_collection(&collections, options.collection.as_deref())?;
     let mut ids = CollectionIndex::from_collections(&collections);
     let mut index = Index::default();
-    for summary in vault.list()? {
+    for summary in comparable(vault)? {
         index.push(Entry::stored(&summary));
     }
     let mut outcome = CommitOutcome {

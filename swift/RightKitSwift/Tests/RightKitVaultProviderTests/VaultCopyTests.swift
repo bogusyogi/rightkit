@@ -57,6 +57,7 @@ private final class FakeLibrary: VaultCopyItemLibrary, @unchecked Sendable {
     func fillItems(_ vault: Int) throws -> Data { try reply("items") }
     func cardFill(_ vault: Int, recordID: String) throws -> Data { try reply("card") }
     func addressFill(_ vault: Int, recordID: String, addressID: String) throws -> Data { try reply("address") }
+    func vaultItems(path: String, key: Data, requestJSON: Data) throws -> Data { try reply("vaultItems") }
     func generatePassword(optionsJSON: String) throws -> Data {
         targets.append(optionsJSON)
         return try reply("generate")

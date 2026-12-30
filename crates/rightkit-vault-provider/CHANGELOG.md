@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- `items`: a phone can now work with every item as the web vault does. It can browse, read, save and edit, trash, restore and delete, import another app's export, score a password and check the whole vault. Only `reveal` answers a secret, and the reserved agent collection is never touched.
+- `purge_due` deletes for good what has been in the trash for its time; the host asks after a finished sync.
+
 ## 0.1.5
 
 - `signin::site_begin` and `site_finish`: level-1 sign-in at the site, in the person's own browser. An account without a vault is refused before a master password is asked for. `signin::current` gives each try of the master password a ticket of its own.

@@ -91,6 +91,12 @@ open class VaultProviderController: ASCredentialProviderViewController {
         onCancel()
     }
 
+    /// Says that the vault has nothing for `sites` (a login, or a one-time code). `onClose` ends the request. The default
+    /// ends it at once.
+    open func presentNoMatch(sites: [String], oneTimeCodesOnly: Bool, onClose: @escaping () -> Void) {
+        onClose()
+    }
+
     /// A new password, made by the vault core with no vault open. nil when the host cannot.
     open func generatePassword(rules: String?) -> String? { nil }
 
@@ -164,7 +170,10 @@ open class VaultProviderController: ASCredentialProviderViewController {
         let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
         run(stale: nil) { backend in
             let candidates = try await backend.passwordCandidates(forServiceURLs: urls)
-            guard !candidates.isEmpty else { throw ProviderError.recordNotFound }
+            guard !candidates.isEmpty else {
+                self.offerNothing(for: serviceIdentifiers, oneTimeCodesOnly: false)
+                return
+            }
             self.offerCandidates(candidates, serviceURLs: urls)
         }
     }
@@ -226,7 +235,10 @@ open class VaultProviderController: ASCredentialProviderViewController {
         let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
         run(stale: nil) { backend in
             let entries = try await backend.loginEntries(forServiceURLs: urls, codesOnly: true)
-            guard !entries.isEmpty else { throw ProviderError.recordNotFound }
+            guard !entries.isEmpty else {
+                self.offerNothing(for: serviceIdentifiers, oneTimeCodesOnly: true)
+                return
+            }
             self.presentEntries(entries, oneTimeCodesOnly: true, onSelect: { [weak self] entry, _ in
                 self?.completeCode(recordID: entry.recordID, serviceURL: entry.origin, stale: nil)
             }, onCancel: { [weak self] in self?.cancel(.userCanceled) })
@@ -491,6 +503,15 @@ open class VaultProviderController: ASCredentialProviderViewController {
             // A refusal, a verification that failed, an unreachable engine: the system gets a plain failure and no detail.
             cancel(.failed)
         }
+    }
+
+    private func offerNothing(for services: [ASCredentialServiceIdentifier], oneTimeCodesOnly: Bool) {
+        let sites = services.map { service in
+            service.type == .domain ? service.identifier : URL(string: service.identifier)?.host() ?? service.identifier
+        }
+        presentNoMatch(sites: sites, oneTimeCodesOnly: oneTimeCodesOnly, onClose: { [weak self] in
+            self?.cancel(.credentialIdentityNotFound)
+        })
     }
 
     private func offerCandidates(_ candidates: [PasswordIdentityRecord], serviceURLs: [String]) {

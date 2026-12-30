@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- **Breaking:** ABI 9. `rkvp_vault_items` (defined by `export_layout_abi!`) reads and changes every item of the vault.
+- Requires `rightkit-vault-provider` 0.2.0.
+
 ## 0.4.0
 
 - **Breaking:** ABI 8. A phone signs in at the site: `site_begin` and `site_finish` answer `signed_in`, which `sign_in` and `rkvp_join_begin` take in place of an email and a password. `sign_up` and `recover_bind_email` are gone: accounts are made and mended at the site.
