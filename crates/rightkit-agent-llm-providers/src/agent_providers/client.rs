@@ -976,11 +976,13 @@ pub struct OpenAiCompatClient {
 }
 
 /// Encrypted reasoning items of Responses turns, for replay with the turn's tool calls.
-pub(super) static CODEX_REASONING: crate::agent_providers::reasoning_store::ReasoningStore =
+#[doc(hidden)]
+pub static CODEX_REASONING: crate::agent_providers::reasoning_store::ReasoningStore =
     crate::agent_providers::reasoning_store::ReasoningStore::new("codex-reasoning");
 
 /// Key of one Responses turn: its first tool call id, else its answer text.
-pub(super) fn codex_reasoning_key(
+#[doc(hidden)]
+pub fn codex_reasoning_key(
     model: &str,
     first_call_id: Option<&str>,
     text: &str,
