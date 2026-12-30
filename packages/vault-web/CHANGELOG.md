@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+
+- Fixed: a refusal of the sign-in, sign-up and recovery steps came out as `internal`. The core's code is passed on now, among them `recovery_code_missing` and `recovery_codes_differ`.
+- `sign_in_prove` fails with why the master password step failed: `wrong_master_password`, `sign_in_ended`, `too_many_attempts`, `server_unreachable` or `server_refused`.
+- `SignUpView` has `errorCode` and `progress`, which the core already sent.
+
 ## 0.13.0
 
 - Breaking (`WASM_ABI_VERSION = 15`): needs `rightkit-vault-wasm` 0.11.0.

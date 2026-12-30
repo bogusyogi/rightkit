@@ -37,11 +37,18 @@ export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
 /** The most revisions a client opens. A larger vault is refused rather than half-loaded. */
 export const MAX_REVISIONS = 50_000;
 
-export type CoreErrorCode =
-  | "unlock_failed" | "stale_prf" | "unsupported" | "kdf_out_of_range" | "kdf_unsupported" | "format"
-  | "locked" | "unknown" | "invalid" | "conflict" | "memory" | "abi" | "internal"
-  | "pair_order" | "sign_in" | "throttled" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy"
-  | "field_invalid" | "vault_exists" | "backup_invalid" | "password_required";
+/** What the core's own refusals start with (`error.rs`). */
+const CORE_CODES = [
+  "unlock_failed", "stale_prf", "unsupported", "kdf_out_of_range", "kdf_unsupported", "format", "locked", "unknown", "invalid",
+  "conflict", "memory", "internal", "pair_mismatch", "pair_burned", "pair_order", "sign_in", "throttled", "expired",
+  "recovery_invalid", "recovery_code_missing", "recovery_codes_differ", "bundle_invalid", "roster_invalid", "rollback", "sync",
+  "folder_synced", "field_invalid", "vault_exists", "backup_invalid", "password_required",
+] as const;
+
+/** Why the master password step of a sign-in failed (`SignInMachine.failure`). */
+export type SignInFailure = "wrong_master_password" | "sign_in_ended" | "too_many_attempts" | "server_unreachable" | "server_refused";
+
+export type CoreErrorCode = (typeof CORE_CODES)[number] | "abi" | "busy" | SignInFailure;
 
 /** An error from the vault core or this boundary. The message is a fixed string; it never carries vault content. */
 export class CoreError extends Error {
@@ -456,6 +463,13 @@ export function assertKdfSupported(params: KdfParams, capacityKib: number): void
 }
 
 /** Map a thrown value to a `CoreError`. The core's errors arrive as `code: message`; a trap arrives as a RuntimeError. */
+/** The code of a refusal the core threw outside a guarded call, or nothing. Its text is not passed on. */
+export function refusalCode(error: unknown): CoreErrorCode | undefined {
+  if (error instanceof WebAssembly.RuntimeError) return "memory";
+  const code = error instanceof Error ? /^([a-z_]+):/.exec(error.message)?.[1] : undefined;
+  return CORE_CODES.find((known) => known === code);
+}
+
 export function coded(error: unknown): never {
   if (error instanceof CoreError) throw error;
   const text = error instanceof Error ? error.message : String(error);

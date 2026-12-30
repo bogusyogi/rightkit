@@ -12,7 +12,7 @@ const meta = (vaultId: string, file: string): VaultMeta => ({ format: VAULT_FORM
 const ENVELOPE = { n: "AAAA", c: "AAAA" };
 const PIN = { rootDevice: "dev_1", rosterSeq: 1, rosterHash: "ab".repeat(32), generation: 0 };
 
-async function harness(held: "vault_1" | "vault_2" | undefined, backend = new MemoryBackend()) {
+async function harness(held: "vault_1" | "vault_2" | undefined, backend = new MemoryBackend(), machines: { recovery?: object; signIn?: object } = {}) {
   if (held !== undefined) await backend.write([
     { op: "put", store: "meta", key: "vault", value: meta(held, "T0xE") },
     { op: "put", store: "sync", key: "syncState", value: "b2xk" },
@@ -25,10 +25,11 @@ async function harness(held: "vault_1" | "vault_2" | undefined, backend = new Me
     beginOpenWithCode: () => JSON.stringify({ done: false, request: { url: "https://w.example/rotate", bearer: null, body: "{}" } }),
     stepOpen: () => JSON.stringify({ done: true }),
     free: () => undefined,
+    ...machines.recovery,
   };
   const wasm = {
     recoveryMachine: async () => ({ instance: recovery, staticHandle: { cfConsent: () => JSON.stringify({ url: "u", tabKey: "k", sealed: "s" }), cfReturned: () => JSON.stringify({ url: "https://a.example/prove", bearer: null, body: "{}" }) } }),
-    signInMachine: async () => ({ sessionRequest: () => JSON.stringify({ url: "https://a.example/session", bearer: null, body: "{}", withSession: true }), sessionAnswer: () => JSON.stringify({ state: "with_vault", email: "a@example.com", syncAddress: "https://w.example" }), challengeRequest: () => JSON.stringify({ url: "https://w.example/challenge", bearer: "t", body: "{}" }), free: () => undefined }),
+    signInMachine: async () => ({ sessionRequest: () => JSON.stringify({ url: "https://a.example/session", bearer: null, body: "{}", withSession: true }), sessionAnswer: () => JSON.stringify({ state: "with_vault", email: "a@example.com", syncAddress: "https://w.example" }), challengeRequest: () => JSON.stringify({ url: "https://w.example/challenge", bearer: "t", body: "{}" }), free: () => undefined, ...machines.signIn }),
     takeSignedUp: async () => ({ adapter, meta: meta("vault_1", "TkVX"), deviceKeys: ENVELOPE, pin: PIN, address: "YWRkcmVzcw", newRecoveryCode: "RPR1-NEW" }),
   };
   const waiting = new Map<number, (reply: WorkerReply) => void>();
@@ -137,4 +138,30 @@ test("a vault removed in one tab is not written back by another", async () => {
   // The tab that removed it may start a new one.
   await here.apply(delta("TkVX"));
   assert.equal((await here.held())?.vaultId, "vault_1");
+});
+
+test("a refused recovery code reaches the page by its code, and nothing else of the error does", async () => {
+  for (const [thrown, code] of [
+    ["recovery_code_missing: no code in that text", "recovery_code_missing"],
+    ["recovery_codes_differ: two codes", "recovery_codes_differ"],
+    ["recovery_invalid: not this vault's", "recovery_invalid"],
+    ["made_up_code: something held", "internal"],
+    ["something held", "internal"],
+  ] as const) {
+    const { call } = await harness(undefined, new MemoryBackend(), { recovery: { beginOpenWithCode: () => { throw new Error(thrown); } } });
+    await call("recover_cf_consent", {});
+    const refused = await call("recover_complete", RESET);
+    assert.equal(!refused.ok && refused.code, code);
+    assert.ok(!refused.ok && !refused.message.includes("held") && !refused.message.includes("codes"), thrown);
+  }
+});
+
+test("a sign-in says why the master password step failed", async () => {
+  const refuses = { challengeAnswer: () => { throw new Error("sign_in: not accepted"); } };
+  for (const [failure, code] of [["wrong_master_password", "wrong_master_password"], ["server_unreachable", "server_unreachable"], [undefined, "sign_in"]] as const) {
+    const { call } = await harness(undefined, new MemoryBackend(), { signIn: { ...refuses, failure: () => failure } });
+    await call("sign_in_session", {});
+    const refused = await call("sign_in_prove", { password: "made up" });
+    assert.equal(!refused.ok && refused.code, code);
+  }
 });
