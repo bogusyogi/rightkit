@@ -367,6 +367,10 @@ fn a_server_that_is_silent_or_gone_has_its_own_code() -> TestRes {
         super::problem_code(Some("self_revoked"), 0),
         Some("device_removed")
     );
+    assert_eq!(
+        super::problem_code(Some("auth"), 0),
+        Some("storage_unavailable")
+    );
     assert_eq!(super::problem_code(Some("ok"), 0), None);
     Ok(())
 }

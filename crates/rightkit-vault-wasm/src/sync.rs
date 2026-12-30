@@ -675,7 +675,8 @@ fn problem_code(status: Option<&str>, heard: u16) -> Option<&'static str> {
         ("self_revoked", _) => Some("device_removed"),
         ("offline" | "backoff", _) => Some("storage_unavailable"),
         ("auth" | "server_refused", 404 | 410) => Some("storage_withdrawn"),
-        ("auth", NO_ANSWER | 408 | 429 | 500..=599) => Some("storage_unavailable"),
+        // `0`: an answer came, and it was not the server's.
+        ("auth", 0 | NO_ANSWER | 408 | 429 | 500..=599) => Some("storage_unavailable"),
         ("auth", _) => Some("device_refused"),
         _ => None,
     }

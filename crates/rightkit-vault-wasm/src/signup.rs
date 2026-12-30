@@ -148,7 +148,7 @@ pub struct View<'a> {
 pub struct Progress {
     /// `storage`, `service`, `cleanup` or `upload`.
     pub step: &'static str,
-    /// `running` or `done`.
+    /// `done`: only what is known to be finished is listed.
     pub state: &'static str,
 }
 
@@ -241,19 +241,19 @@ impl SignUp {
 
     fn progress(&self) -> Vec<Progress> {
         let upload = match self.cp.stage {
-            Stage::FirstSync => "running",
-            Stage::Done if self.uploaded => "done",
+            // Whether an upload is under way or stopped is the sync's to say.
+            Stage::FirstSync => None,
+            Stage::Done if self.uploaded => Some("upload"),
             _ => return Vec::new(),
         };
-        [
-            ("storage", "done"),
-            ("service", "done"),
-            ("cleanup", "done"),
-            ("upload", upload),
-        ]
-        .into_iter()
-        .map(|(step, state)| Progress { step, state })
-        .collect()
+        ["storage", "service", "cleanup"]
+            .into_iter()
+            .chain(upload)
+            .map(|step| Progress {
+                step,
+                state: "done",
+            })
+            .collect()
     }
 
     fn at(&mut self, stages: &[Stage]) -> Result<()> {
@@ -723,6 +723,7 @@ fn consent_reason(refusal: ConnectError, query: &str) -> &'static str {
     };
     match refusal {
         ConnectError::Refused if has("error=access_denied") => "consent_denied",
+        ConnectError::Refused if has("error=") => "cloudflare_unexpected",
         ConnectError::Refused => "consent_cancelled",
         _ if !has("state=") => "consent_cancelled",
         _ => "lost_place",

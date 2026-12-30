@@ -480,7 +480,10 @@ impl Core {
                 "That recovery code does not open this vault.",
             )
         };
-        let secret = pasted_code(&code)?;
+        let secret = pasted_code(&code).map_err(|e| match e.code() {
+            Code::RecoveryInvalid => refused(),
+            _ => e,
+        })?;
         drop(code);
         vault
             .unlock_with_recovery(secret.as_bytes(), &wrap)

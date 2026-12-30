@@ -133,6 +133,13 @@ fn the_recovery_code_sets_a_new_password_and_is_replaced() -> TestRes {
         code_of(Core::recover(&stored, other_code, secret(OTHER))),
         Some(Code::RecoveryInvalid)
     );
+    // A slip of the pen reads as a code that opens nothing, as it always did.
+    assert_eq!(
+        Core::recover(&stored, secret("RPR1-0123"), secret(OTHER))
+            .err()
+            .map(|e| e.message()),
+        Some("That recovery code does not open this vault.")
+    );
     let (recovered, next) = Core::recover(&stored, code.clone(), secret(OTHER))?;
     assert_ne!(*next, *code);
     assert!(recovered.list()?.contains("Acme"));

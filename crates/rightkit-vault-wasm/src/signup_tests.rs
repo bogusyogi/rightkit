@@ -401,6 +401,11 @@ fn a_refused_set_up_carries_a_code_beside_its_sentence() -> Result<()> {
     for (query, now, code) in [
         ("?error=access_denied&state=STATE", 200, "consent_denied"),
         ("?state=STATE", 200, "consent_cancelled"),
+        (
+            "?error=server_error&state=STATE",
+            200,
+            "cloudflare_unexpected",
+        ),
         ("?code=cf-code&state=another", 200, "lost_place"),
         ("?code=cf-code&state=STATE", u64::MAX, "too_slow"),
     ] {
@@ -466,11 +471,9 @@ fn progress_says_only_what_is_known() -> Result<()> {
         ("storage", "done"),
         ("service", "done"),
         ("cleanup", "done"),
-        ("upload", "running"),
     ];
     assert_eq!(said(&s), steps);
     s.first_sync_done()?;
-    steps.pop();
     steps.push(("upload", "done"));
     assert_eq!(said(&s), steps);
     Ok(())

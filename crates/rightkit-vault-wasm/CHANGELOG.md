@@ -3,7 +3,7 @@
 ## 0.9.0
 
 - Breaking (`ABI_VERSION = 13`): the additions below. Nothing was renamed or taken away, and every sentence is as it was.
-- The sign-up view has `errorCode` beside `error`, and `progress`: the steps known to be running or done.
+- The sign-up view has `errorCode` beside `error`, and `progress`: the steps known to be done.
 - `SignInMachine.failure()`: why the master password step failed.
 - `RecoveryMachine.passkeyEnrolled`: whether the server lists a recovery passkey.
 - A pass report has `problem_code`: `storage_withdrawn`, `storage_unavailable`, `device_removed` or `device_refused`.

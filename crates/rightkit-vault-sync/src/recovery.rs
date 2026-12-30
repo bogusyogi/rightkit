@@ -156,11 +156,17 @@ pub fn find_code(text: &str) -> core::result::Result<Zeroizing<String>, FindCode
     if text.len() > MAX_SHEET_BYTES {
         return Err(FindCodeError::Missing);
     }
-    let chars: Zeroizing<Vec<char>> = Zeroizing::new(text.chars().collect());
+    // Room for all of it at once: a vector that grows leaves copies behind.
+    let mut chars: Zeroizing<Vec<char>> = Zeroizing::new(Vec::with_capacity(text.len()));
+    chars.extend(text.chars());
     let mut found: Option<Zeroizing<String>> = None;
     let mut at = 0;
     while let Some(rest) = chars.get(at..).filter(|rest| !rest.is_empty()) {
-        let Some((code, taken)) = code_at(rest) else {
+        let inside_a_word = at
+            .checked_sub(1)
+            .and_then(|before| chars.get(before))
+            .is_some_and(char::is_ascii_alphanumeric);
+        let Some((code, taken)) = code_at(rest).filter(|_| !inside_a_word) else {
             at += 1;
             continue;
         };
@@ -333,6 +339,7 @@ mod tests {
             "",
             "Recovery sheet with the code torn off",
             "RPR1-0123-4567",
+            &format!("a word xx{SHEET_CODE}"),
         ] {
             assert_eq!(found(text), Err(FindCodeError::Missing), "{text}");
         }
