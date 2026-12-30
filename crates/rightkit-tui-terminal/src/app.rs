@@ -400,8 +400,7 @@ impl Surface {
             let (slide, left) = history::insert_reclaiming(
                 writer,
                 self.viewport,
-                self.screen_width,
-                self.screen_height,
+                ratatui::layout::Size::new(self.screen_width, self.screen_height),
                 lines,
                 wrap_policy,
                 cursor,

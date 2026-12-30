@@ -444,7 +444,6 @@ pub const ASSUMED_CONTEXT_WINDOW: u64 = 128_000;
 /// `lenient_model_lookup` and the model has no row, the context window the host's
 /// [`crate::agent_providers::host::set_context_window_resolver`] returns, or
 /// [`ASSUMED_CONTEXT_WINDOW`] (a tenth of it reserved).
-#[allow(clippy::result_large_err)]
 #[doc(hidden)]
 pub fn send_capacity_profile(
     model_id: &str,

@@ -143,20 +143,19 @@ fn move_to(writer: &mut impl Write, col: u16, row: u16) -> io::Result<()> {
 /// [`insert`] after `reclaim` blank rows were dropped from the screen's top: the first lines go
 /// into the rows that freed, just above the viewport, and only the rest scroll. Returns the slide
 /// and how many freed rows the lines did not fill.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "as `insert`, plus the reclaimed rows"
-)]
 pub fn insert_reclaiming(
     writer: &mut impl Write,
     viewport: Viewport,
-    screen_width: u16,
-    screen_height: u16,
+    screen: ratatui::layout::Size,
     lines: &[HyperlinkLine],
     wrap_policy: HistoryLineWrapPolicy,
     restore_cursor: (u16, u16),
     reclaim: u16,
 ) -> io::Result<(u16, u16)> {
+    let ratatui::layout::Size {
+        width: screen_width,
+        height: screen_height,
+    } = screen;
     if lines.is_empty() || viewport.top == 0 {
         return Ok((0, reclaim));
     }
@@ -169,9 +168,11 @@ pub fn insert_reclaiming(
         writer,
         viewport,
         screen_height,
-        &wrapped,
-        wrapped_rows as u16,
-        wrap_width,
+        Wrapped {
+            lines: &wrapped,
+            rows: wrapped_rows as u16,
+            width: wrap_width,
+        },
         restore_cursor,
         reclaim,
     );
@@ -236,9 +237,11 @@ pub fn insert(
             writer,
             viewport,
             screen_height,
-            &wrapped,
-            wrapped_lines,
-            wrap_width,
+            Wrapped {
+                lines: &wrapped,
+                rows: wrapped_lines,
+                width: wrap_width,
+            },
             restore_cursor,
             0,
         ),
@@ -263,17 +266,26 @@ pub fn insert(
 /// reverse-scrolled (`\x1bM`) -- pushing those rows into real scrollback and
 /// sliding the viewport down into the freed space. The lines are then printed
 /// into the region above the slid viewport.
-#[allow(clippy::too_many_arguments)]
+/// History lines wrapped for the screen: the rows they take and the width they were wrapped to.
+struct Wrapped<'a> {
+    lines: &'a [HyperlinkLine],
+    rows: u16,
+    width: usize,
+}
+
 fn insert_scroll_region(
     writer: &mut impl Write,
     viewport: Viewport,
     screen_height: u16,
-    wrapped: &[HyperlinkLine],
-    wrapped_lines: u16,
-    wrap_width: usize,
+    wrapped: Wrapped<'_>,
     restore_cursor: (u16, u16),
     reclaim: u16,
 ) -> io::Result<u16> {
+    let Wrapped {
+        lines: wrapped,
+        rows: wrapped_lines,
+        width: wrap_width,
+    } = wrapped;
     // Slide-down: free rows below the viewport become room for history.
     let free_below = screen_height.saturating_sub(viewport.bottom_exclusive());
     let slide = free_below.min(wrapped_lines);
@@ -757,8 +769,7 @@ mod tests {
         let (slid, left) = insert_reclaiming(
             &mut wire,
             vp,
-            40,
-            20,
+            ratatui::layout::Size::new(40, 20),
             &[hl("new1"), hl("new2")],
             HistoryLineWrapPolicy::PreWrap,
             (0, 14),

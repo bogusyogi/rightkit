@@ -1353,10 +1353,12 @@ pub(super) async fn run_vendor_turn(
         set_claude_effort(&mut spec.args, effort.as_deref());
     }
     let _bridge = match start_vendor_tool_bridge(
-        kind,
-        &workspace_path,
-        &session_id,
-        permission_mode,
+        VendorBridgeFor {
+            kind,
+            workspace: &workspace_path,
+            session_id: &session_id,
+            mode: permission_mode,
+        },
         &control,
         Some(events.clone()),
         &mut spec,
@@ -1460,18 +1462,28 @@ impl Drop for VendorToolBridge {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The CLI session a tool bridge serves.
+pub(super) struct VendorBridgeFor<'a> {
+    pub(super) kind: VendorCli,
+    pub(super) workspace: &'a std::path::Path,
+    pub(super) session_id: &'a str,
+    pub(super) mode: rightkit_agent_policy::PermissionMode,
+}
+
 pub(super) async fn start_vendor_tool_bridge(
-    kind: VendorCli,
-    workspace: &std::path::Path,
-    session_id: &str,
-    mode: rightkit_agent_policy::PermissionMode,
+    served: VendorBridgeFor<'_>,
     control: &std::sync::Arc<RunCancellation>,
     queue: Option<VendorEventQueue>,
     spec: &mut rightkit_agents::driver_host::LaunchSpec,
     // The run's spending limit: the CLI is given it too, and counts only what it spends itself.
     helpers_budget_usd: Option<f64>,
 ) -> Result<Option<VendorToolBridge>, String> {
+    let VendorBridgeFor {
+        kind,
+        workspace,
+        session_id,
+        mode,
+    } = served;
     if kind == VendorCli::Antigravity {
         // agy works with its own tools. A server in its user config has no session to serve.
         // The session is stored all the same: `--continue` goes on with a stored session.
@@ -1636,10 +1648,12 @@ pub(super) async fn run_vendor_turn_headless(
         set_claude_effort(&mut spec.args, args.effort.as_deref());
     }
     let _bridge = match start_vendor_tool_bridge(
-        kind,
-        &workspace_path,
-        &session_id,
-        permission_mode,
+        VendorBridgeFor {
+            kind,
+            workspace: &workspace_path,
+            session_id: &session_id,
+            mode: permission_mode,
+        },
         &control,
         None,
         &mut spec,

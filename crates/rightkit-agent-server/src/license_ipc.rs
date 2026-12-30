@@ -63,7 +63,6 @@ pub fn host_launch_license_service(
 /// owner identity (the daemon then accepts no delivery and stays Free). The returned [`Service`]
 /// keeps the endpoint `engine-license-<port>` published until it is dropped: hold it for the
 /// daemon's lifetime.
-#[allow(clippy::result_large_err)]
 pub fn host_license_service(
     gate: Arc<LicenseGate>,
     locators: &LicenseLocators,
