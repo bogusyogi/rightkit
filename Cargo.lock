@@ -12176,7 +12176,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-accounts"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-app-host",
@@ -12515,7 +12515,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-bot-messaging"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -12610,7 +12610,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12657,7 +12657,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -13698,7 +13698,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",
@@ -15147,7 +15147,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -16619,7 +16619,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -16817,7 +16817,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",

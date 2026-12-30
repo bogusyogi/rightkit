@@ -11,6 +11,7 @@ export type VaultCommand =
   | "vault.account.browser_open"
   | "vault.account.browser_cancel"
   | "vault.account.reset_page"
+  | "vault.sync.set_aside"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -146,6 +147,12 @@ export interface ItemUpdate extends Omit<ItemDraft, "id" | "secrets"> {
 export interface PasswordOptions { length?: number; lower?: boolean; upper?: boolean; digits?: boolean; symbols?: boolean }
 
 
+/** The vault of this device, moved aside: the folder it is in, and whether the server may lack something of it. */
+export interface SetAsideVault {
+  folder: string;
+  unsent: boolean;
+}
+
 /** The typed calls over an injected engine call. */
 export function createVaultClient(call: EngineCall<VaultCommand>) {
   const reveal = async (id: string, field: string): Promise<string> => (await call<{ value: string }>("vault.reveal", { id, field })).value;
@@ -159,6 +166,8 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     /** Listens on this computer for a sign-in at the site. `page` is to be opened in the person's own browser. */
     accountBrowserBegin: (isNew = false, forgot = false) =>
       call<{ page: string }>("vault.account.browser_begin", { ...(isNew ? { new: true } : {}), ...(forgot ? { forgot: true } : {}) }),
+    /** Moves the vault of this device aside so it can sign in again. Nothing is deleted; `createSetAside` asks first. */
+    setAside: () => call<SetAsideVault>("vault.sync.set_aside"),
     /** Where a forgotten master password is reset, to be opened in the person's own browser. */
     accountResetPage: () => call<{ page: string }>("vault.account.reset_page"),
     /** Waits until the person has signed in there. */

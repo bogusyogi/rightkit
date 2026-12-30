@@ -457,6 +457,7 @@ async fn proactive_reply_resumes_after_middle_chunk_rejection_without_skipping_b
             seq: 5,
             created_at: "t".into(),
             call: ToolCall {
+                extra_content: None,
                 id: "tc-chunk".into(),
                 name: "deploy".into(),
                 arguments_json: "{}".into(),

@@ -34,7 +34,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -57,6 +57,7 @@ use rightkit_password_vault::{RootKey, Vault};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+mod aside;
 mod backup;
 mod files;
 pub use crate::header;
@@ -206,6 +207,7 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.sync.sign_in_begin",
     "vault.sync.sign_in_finish",
     "vault.sync.take_header",
+    "vault.sync.set_aside",
 ];
 
 /// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
@@ -219,7 +221,8 @@ const WATCHING_METHODS: &[&str] = &[
 
 /// What a locked window may still ask while the extension holds the keys: what answers without the vault. Every other
 /// method of [`SYNC_METHODS`], one added later included, is refused: recovery and joining with `extension_open`, the
-/// rest as by a locked vault. With nothing open, each method answers as it always has, except [`SETTINGS_METHODS`].
+/// rest as by a locked vault. `vault.sync.set_aside` is answered before this list: it locks everything itself, and is
+/// for somebody who may not be able to unlock. With nothing open, each method answers as it always has, except [`SETTINGS_METHODS`].
 const LOCKED_WINDOW_METHODS: &[&str] = &[
     "vault.sync.status",
     "vault.backup.status",
@@ -556,6 +559,12 @@ pub struct SyncHost {
     boot_failed: AtomicBool,
     /// A scheduled backup is being made.
     backing_up: AtomicBool,
+    /// Held while the vault is moved aside, and while an interrupted move is finished.
+    moving: Mutex<()>,
+    /// The vault is leaving: no sync run starts.
+    leaving: AtomicBool,
+    /// Run once a move aside has taken the vault file.
+    gone: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl SyncHost {
@@ -577,7 +586,7 @@ impl SyncHost {
             (None, None) => off_status(false, "not_configured", "no sync server is configured"),
             (Some(_), None) => off_status(true, "locked", "sync runs while the vault is unlocked"),
         };
-        Arc::new(SyncHost {
+        let host = Arc::new(SyncHost {
             snapshot_path: config.vault_file.with_extension("rkpv.sync"),
             #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
             new_record_store: _new_record_store,
@@ -602,7 +611,20 @@ impl SyncHost {
             turn: Mutex::new(()),
             boot_failed: AtomicBool::new(false),
             backing_up: AtomicBool::new(false),
-        })
+            moving: Mutex::new(()),
+            leaving: AtomicBool::new(false),
+            gone: OnceLock::new(),
+        });
+        // A move aside that a crash cut short. It is tried again before anything that would make a vault here.
+        if aside::finish_pending(&host).is_err() {
+            (host.notice)("moving the old vault aside could not be finished");
+        }
+        host
+    }
+
+    /// What else holds a copy of the vault is told before `vault.sync.set_aside` answers. The first one given stays.
+    pub fn on_vault_gone(&self, gone: Arc<dyn Fn() + Send + Sync>) {
+        self.gone.get_or_init(|| gone);
     }
 
     /// Marker written before cross-store mutations during join or restore, and removed once
@@ -684,6 +706,7 @@ impl SyncHost {
     /// Never touches state when a vault file already exists. For a restore marker (or any
     /// unreadable marker), prior sync state is preserved aside rather than deleted.
     fn reconcile_interrupted_install(&self) -> JobResult<()> {
+        aside::finish_pending(self)?;
         if self.vault_path.exists() {
             return Ok(());
         }
@@ -1056,7 +1079,8 @@ impl SyncHost {
         let Ok(mut ctl) = host.ctl.lock() else {
             return;
         };
-        if ctl.is_some() {
+        // Read under `ctl`: a vault that is leaving either sees this run and stops it, or no run starts.
+        if ctl.is_some() || host.leaving.load(Ordering::SeqCst) {
             return;
         }
         let id = host.runs.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1472,6 +1496,14 @@ impl CommandSet for SyncCommands {
             if dry_run {
                 return Ok(json!({ "dry_run": true, "method": method }));
             }
+            // Not through `admit`: it takes the window's command set to lock every surface.
+            if method == "vault.sync.set_aside" {
+                return aside::set_aside(&self.host, || {
+                    self.inner
+                        .call("vault.lock", &json!({ "all": true }), false, emit)
+                        .map(|_| ())
+                });
+            }
             let result = SyncHost::window_call(&self.host, method, params);
             let polled = params.get("poll").and_then(Value::as_bool) == Some(true);
             if !polled && !WATCHING_METHODS.contains(&method) {
@@ -1487,6 +1519,10 @@ impl CommandSet for SyncCommands {
             return self.inner.call(method, params, dry_run, emit);
         }
         let item = params.get("id").and_then(Value::as_str);
+        // A new vault must not meet what an interrupted move left of the old one.
+        if method == "vault.create" {
+            aside::finish_pending(&self.host)?;
+        }
         match method {
             "vault.save" => {
                 let result = self.inner.call(method, params, dry_run, emit)?;
@@ -2642,54 +2678,5 @@ impl Actor {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "record-store"))]
-mod native_restore_stage_tests {
-    use super::*;
-    use rightkit_password_vault::KdfParams;
-
-    // rk-test: contract
-    #[test]
-    fn native_restore_is_invisible_until_publish_and_never_replaces_an_existing_file() {
-        struct Fixture(PathBuf);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let fixture = Fixture(
-            std::env::temp_dir().join(crate::random_id("rp-restore-stage-").expect("fixture id")),
-        );
-        std::fs::create_dir(&fixture.0).expect("synthetic root");
-        rightkit_fs::ensure_private_dir(&fixture.0).expect("private synthetic root");
-        let target = fixture.0.join("vault.rkpv");
-        let source =
-            Vault::create_in_memory("synthetic only words", "Personal", KdfParams::minimum())
-                .expect("source");
-        let sealed = source.to_bytes().expect("portable backup");
-
-        assert!(PreparedNativeVault::new(&target, b"invalid sealed input").is_err());
-        assert!(!target.exists());
-
-        let prepared = PreparedNativeVault::new(&target, &sealed).expect("native stage");
-        assert!(!target.exists());
-        std::fs::write(&target, b"concurrent synthetic winner").expect("other writer wins");
-        assert!(prepared.publish().is_err());
-        assert_eq!(
-            std::fs::read(&target).expect("preserved"),
-            b"concurrent synthetic winner"
-        );
-
-        let clean = fixture.0.join("other.vault");
-        let prepared = PreparedNativeVault::new(&clean, &sealed).expect("next stage");
-        prepared.publish().expect("publish");
-        assert!(std::fs::read(&clean)
-            .expect("native")
-            .starts_with(b"SQLite format 3\0"));
-        assert_eq!(
-            Vault::open(&clean)
-                .expect("reopen")
-                .to_bytes()
-                .expect("export"),
-            sealed
-        );
-    }
-}
+#[path = "../../tests/private/driver_native_restore.rs"]
+mod native_restore_stage_tests;

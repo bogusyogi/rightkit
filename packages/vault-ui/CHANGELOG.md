@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4
+
+- `createSetAside` and `useSetAside`: for a removed device or a restored vault, ask, move the vault aside, then the usual account form; `setAside` in the vault client. Needs `rightkit-vault-engine` 0.8.2.
+
 ## 0.6.3
 
 - Fixed: `recoveryReady` asked for a stored sync token, which a device that signed in at the site never has. A recovery code could not be made there.
