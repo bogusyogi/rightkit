@@ -11860,7 +11860,6 @@ version = "0.1.1"
 dependencies = [
  "async-trait",
  "bytes",
- "image",
  "libc 0.2.191",
  "regex",
  "rightkit-agent-config",
@@ -11874,7 +11873,6 @@ dependencies = [
  "rightkit-fs",
  "rightkit-http",
  "rightkit-mcp",
- "rightkit-pdf",
  "rightkit-sandbox",
  "serde",
  "serde_json",

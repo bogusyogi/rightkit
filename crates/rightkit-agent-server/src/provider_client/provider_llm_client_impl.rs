@@ -1,3 +1,4 @@
+use super::normalize_provider_stream::is_summary_request;
 use super::*;
 
 impl ProviderLlmClient {
@@ -502,6 +503,7 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
+            transcript_tally: Mutex::new(TranscriptToolTally::default()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -568,6 +570,7 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
+            transcript_tally: Mutex::new(TranscriptToolTally::default()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
