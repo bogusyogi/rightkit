@@ -184,7 +184,8 @@ impl SignUp {
         s.cp = cp;
         s.cp.stage = match s.cp.stage {
             Stage::MasterPassword | Stage::CreatingAccount => Stage::Account,
-            Stage::SignInAgain | Stage::ProvisionFailed => Stage::Connect,
+            // Also a tab that left for Cloudflare: it is back without an answer unless `returned` says otherwise.
+            Stage::SignInAgain | Stage::ProvisionFailed | Stage::Provisioning => Stage::Connect,
             other => other,
         };
         Ok(s)
@@ -422,7 +423,8 @@ impl SignUp {
     pub fn later(&mut self) -> Result<Effect> {
         self.at(&[Stage::Connect, Stage::SignInAgain, Stage::ProvisionFailed])?;
         self.cp.sheet = None;
-        self.cp.local_only = true;
+        // A vault that already has its home keeps it: only an upgrade was put off.
+        self.cp.local_only = self.cp.sync_worker.is_none();
         self.cp.stage = Stage::Done;
         self.account_password = None;
         Ok(Effect::ForgetRedirect)
@@ -537,7 +539,7 @@ impl SignUp {
         })
     }
 
-    /// The tab is back from Cloudflare with `query`. Needs no open vault.
+    /// The tab is back from Cloudflare with `query`, after a reload. Needs no open vault.
     pub fn returned(
         &mut self,
         query: &str,
@@ -545,7 +547,7 @@ impl SignUp {
         sealed: &str,
         now_seconds: u64,
     ) -> Result<Effect> {
-        self.at(&[Stage::Provisioning])?;
+        self.at(&[Stage::Provisioning, Stage::Connect])?;
         let failed = |s: &mut SignUp, message: &'static str| {
             s.refuse(Stage::ProvisionFailed, CoreError::invalid(message));
             Ok(Effect::ForgetRedirect)
@@ -578,6 +580,7 @@ impl SignUp {
             kdf: &self.cp.kdf,
         })?;
         drop(Zeroizing::new(record.level1_session));
+        self.cp.stage = Stage::Provisioning;
         Ok(Effect::Provision(request))
     }
 
