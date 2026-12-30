@@ -1,7 +1,7 @@
 //! The state and command files, and the files a transfer saved.
 
 use super::state::{self, State};
-use crate::hub_client::{COMMANDS_DIR, STATE_FILE};
+use super::{COMMANDS_DIR, STATE_FILE};
 use rightkit_child_process::reveal::{PathScope, open, reveal};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-pub(crate) const STATE_FILE: &str = "share-state.json";
-pub(crate) const COMMANDS_DIR: &str = "share-commands";
+pub(crate) use crate::hub::{COMMANDS_DIR, STATE_FILE};
+
 /// A state not rewritten for this long means the hub stopped.
 const STATE_FRESH_MS: u64 = 20_000;
 const POLL: Duration = Duration::from_millis(200);

@@ -15870,15 +15870,29 @@ name = "rightkit-send"
 version = "0.6.4"
 dependencies = [
  "libc 0.2.191",
- "rcgen",
  "rightkit-app-cli",
  "rightkit-child-process",
- "rightkit-credentials",
  "rightkit-device-link-core",
  "rightkit-fs",
+ "rightkit-send-core",
  "rightkit-signal",
  "rightkit-sys",
  "rightkit-wait",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "rightkit-send-core"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "rcgen",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-fs",
  "rustls",
  "serde",
  "serde_json",

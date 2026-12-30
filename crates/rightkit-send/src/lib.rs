@@ -15,24 +15,24 @@
 pub mod batch;
 #[cfg(feature = "transport")]
 #[cfg(all(feature = "bonjour", target_os = "macos"))]
-mod bonjour;
+use rightkit_send_core::bonjour;
 #[cfg(feature = "transport")]
 pub mod commands;
 #[cfg(feature = "transport")]
 #[cfg(all(feature = "multicast", not(target_os = "ios")))]
-pub mod discovery;
+pub use rightkit_send_core::discovery;
 #[cfg(feature = "transport")]
 mod error;
 #[cfg(feature = "transport")]
-pub mod handoff;
+pub use rightkit_send_core::handoff;
 #[cfg(feature = "transport")]
 pub mod headless;
 #[cfg(feature = "transport")]
 pub mod host_info;
-pub mod hub;
+pub use rightkit_send_core::hub;
 pub mod hub_client;
 #[cfg(feature = "transport")]
-pub mod identity_store;
+pub use rightkit_send_core::identity_store;
 #[cfg(feature = "transport")]
 pub mod inbound;
 #[cfg(feature = "transport")]
@@ -66,7 +66,7 @@ pub mod mesh_table;
 #[cfg(feature = "transport")]
 pub mod mesh_trust;
 #[cfg(feature = "transport")]
-pub mod net;
+pub use rightkit_send_core::net;
 #[cfg(all(test, feature = "transport"))]
 mod owner_standing_tests;
 #[cfg(feature = "transport")]
@@ -74,7 +74,7 @@ pub mod peer_gate;
 #[cfg(feature = "transport")]
 mod policy;
 #[cfg(feature = "transport")]
-pub mod proto;
+pub use rightkit_send_core::proto;
 #[cfg(feature = "transport")]
 pub mod quota;
 #[cfg(feature = "transport")]
