@@ -382,6 +382,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 | "/login/email"
                 | "/login/oauth"
                 | "/login/app"
+                | "/login/again"
                 | "/session"
                 | "/session/app"
                 | "/cf/provision"
@@ -431,6 +432,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             "/login/bind" => self.bind_login(&body, browser, &from, now).await,
             "/login/oauth" => self.login_oauth(&body, &from, now).await,
             "/login/app" => self.login_app(&body, &from, now).await,
+            "/login/again" => self.login_again(&body, &from, now).await,
             "/session" => self.session(browser, &from, now).await,
             "/session/app" => self.session_for_app(&body, browser, &from, now).await,
             "/cf/provision" => self.provision(&body, &from, now).await,
@@ -712,6 +714,39 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         self.signed_in(&account, now_ms)
     }
 
+    /// `POST /login/again`: another access ticket for a sign-in that is still current. A vault's Worker takes a ticket
+    /// once, so a person who mistyped the master password needs one more. The session is not spent and not renewed: its
+    /// own end stays the end.
+    async fn login_again(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+        self.sign_in_ceiling(from, now_ms).await?;
+        let ticket = self.current_ticket(
+            self.config.app.level1_session_domain,
+            text(body, "level1_session")?,
+            now_ms,
+        )?;
+        let account = self
+            .bound_account(&ticket, |account| session_origin(self.config.app, account))
+            .await?;
+        // The new ticket ends with the session.
+        let left = ticket.expires_at.saturating_sub(seconds(now_ms));
+        let (access_ticket, expires_at) = self.ticket(
+            self.config.app.access_ticket_domain,
+            &account.account_id,
+            account.sync_worker_url.as_deref().unwrap_or(""),
+            left.min(TICKET_MAX_LIFETIME_S),
+            now_ms,
+        )?;
+        let mut reply = json!({
+            "account_id": account.account_id,
+            "access_ticket": access_ticket,
+            "ticket_expires_at": expires_at,
+        });
+        if let (Some(url), Some(map)) = (&account.sync_worker_url, reply.as_object_mut()) {
+            map.insert("sync_worker_url".to_owned(), json!(url));
+        }
+        Ok((200, reply))
+    }
+
     /// Free a shop login for the vault moving to it: signing in once already made an account for
     /// it. Only an account without a vault is set aside.
     async fn set_aside_empty(&self, login_identity: &str, keeping: &str) -> Result<()> {
@@ -909,6 +944,20 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         now_ms: i64,
         bound_to: impl FnOnce(&Account) -> String,
     ) -> Result<Account> {
+        let ticket = self.current_ticket(domain, raw, now_ms)?;
+        let once = format!("t|{domain}|{}", HEXLOWER.encode(&ticket.ticket_id));
+        let until = i64::try_from(ticket.expires_at)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(1000)
+            .saturating_add(60_000);
+        if !self.store.insert_once(&once, until).await? {
+            return Err(ticket_refused());
+        }
+        self.bound_account(&ticket, bound_to).await
+    }
+
+    /// A ticket of `domain` this service signed and whose time has not passed.
+    fn current_ticket(&self, domain: &str, raw: &str, now_ms: i64) -> Result<Ticket> {
         let decoded = Ticket::decode(domain, raw).ok_or_else(ticket_refused)?;
         let key = SigningKey::from_bytes(&self.config.ticket_seed).verifying_key();
         key.verify_strict(
@@ -920,14 +969,15 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         if !ticket.is_current(seconds(now_ms)) {
             return Err(ticket_refused());
         }
-        let once = format!("t|{domain}|{}", HEXLOWER.encode(&ticket.ticket_id));
-        let until = i64::try_from(ticket.expires_at)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(1000)
-            .saturating_add(60_000);
-        if !self.store.insert_once(&once, until).await? {
-            return Err(ticket_refused());
-        }
+        Ok(ticket)
+    }
+
+    /// The account `ticket` names, if the ticket carries what `bound_to` says it must for it.
+    async fn bound_account(
+        &self,
+        ticket: &Ticket,
+        bound_to: impl FnOnce(&Account) -> String,
+    ) -> Result<Account> {
         let account = self
             .store
             .by_id(&ticket.account_id)

@@ -14,6 +14,7 @@ All are `POST` with a JSON body. Shop sign-in is below. Errors are `{"error":{"c
 | `/login/bind` | `{level1_session}` or `{recovery_session}`, with `{email, account_pw_verifier, totp_seed?}` or `{provider, id_token, nonce?}` | as `/login/email` |
 | `/session/app` | the cookie, and `{redirect_uri, code_challenge, state}` from the address of the page an app opened | `{return_to}`: where to send the browser. Only after the person pressed a button that names the app: anybody can make a link to that page. A redirect that is not the app's own is refused |
 | `/login/app` | `{code, code_verifier, redirect_uri}` | as `/login/email`. The code works once, for a minute, for the app that began |
+| `/login/again` | `{level1_session}` | as `/login/email`, without a new session. Another access ticket while the session is current; it is neither spent nor renewed, and the ticket ends with it |
 | `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
 | `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?}` |
 

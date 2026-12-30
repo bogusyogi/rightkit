@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- `signin::site_begin` and `site_finish`: level-1 sign-in at the site, in the person's own browser. An account without a vault is refused before a master password is asked for. `signin::current` gives each try of the master password a ticket of its own.
+- A wrong master password is the refusal `wrong_password`.
+- `pairing::PhoneJoin::begin_as`: a pairing for an account that is signed in already.
+
 ## 0.1.4
 
 - `pairing`: joining from an invitation, one implementation for iOS and Android. A refused step of an open pairing says which screen it is on.

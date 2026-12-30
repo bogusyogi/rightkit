@@ -25,14 +25,14 @@ fn ward_is_what_an_app_that_selects_none_gets_and_gives_the_released_bytes() -> 
         "94d1676a76952280e7a9958606c2f733763d0cac17fb390111a2dd8a6b912dd1"
     );
     let text = sheet()?.text();
-    assert!(text.starts_with("Ward recovery sheet\n\nAccount: ward-dev@example.com\nSign-in address: https://ward.orthiclabs.com/sign-in\n"));
+    assert!(text.starts_with("Ward recovery sheet\n\nAccount: ward-dev@example.com\nSign-in address: https://ward.orthiclabs.com/login\n"));
     let pdf: String = Sha256::digest(sheet()?.pdf().as_slice())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
     assert_eq!(
         pdf,
-        "b0771bfc8ca2438aa3f1638e86a1568ff5d3587f8e0792efed79f297362fb60f"
+        "fcda56169ddbefcfe21e1eb228df4ea0a578c51d6e7b70783e2b180f5bb5354c"
     );
     Ok(())
 }

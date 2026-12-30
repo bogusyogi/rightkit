@@ -1,5 +1,9 @@
 # RightKitSwift changelog
 
+## 0.20.0 - 2026-12-30
+
+- Breaking (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): vault provider ABI 8 (`rightkit-vault-provider-ffi` 0.4.0). A phone signs in at the site: `beginSiteSignIn`, `finishSiteSignIn`, then `openVault(_:masterPassword:)` or `pair(_:invitation:)` with the `VaultSignedIn`. `VaultAccountLogin`, `signUp`, `signIn` and `recoverBindEmail` are gone.
+
 ## 0.19.0 - 2026-12-30
 
 - Fixed: an app that links `RightKitVaultProvider` could not be built for release with Swift 6.4.4 (Xcode 27.3): the compiler refused its own output for `VaultSessionLockController.init`. Debug builds were fine. No change of behaviour, except that the key store is asked only when a vault copy is there, as before.

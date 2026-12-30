@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- `/login/again`: another access ticket for a sign-in that is still current, so a mistyped master password does not send the person back to the website.
+- Fixed: the name of the session cookie is compared by the browser's own rules.
+
 ## 0.6.0
 
 - `/session/app` and `/login/app`: a person signed in at the shop lets a desktop or phone app in. The code is for the app that began, for one use, for a minute.

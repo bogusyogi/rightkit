@@ -1638,6 +1638,78 @@ fn an_app_signs_in_through_the_browser_to_the_same_account() -> Outcome {
 }
 
 #[test]
+fn a_current_sign_in_gives_another_ticket_and_nothing_longer() -> Outcome {
+    let harness = Harness::new();
+    let person = "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b";
+    harness.world.shop.sign_in("tok1", person, "a@example.com");
+    let (_, first) = harness.session("sr_cust=tok1");
+    let session = json!({"level1_session": string(&first, "level1_session")?});
+    let (status, again) = harness.post("/login/again", &session);
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again.get("account_id"), first.get("account_id"));
+    assert_ne!(again.get("access_ticket"), first.get("access_ticket"));
+    assert!(again.get("level1_session").is_none(), "{again}");
+    assert_eq!(harness.post("/login/again", &session).0, 200, "not spent");
+    // The ticket itself is no session, and a session ends when it says.
+    let ticket = json!({"level1_session": string(&first, "access_ticket")?});
+    assert_eq!(harness.post("/login/again", &ticket).0, 401);
+    // A ticket given late ends with the session.
+    harness.now.set(harness.now.get() + 590_000);
+    let (_, late) = harness.post("/login/again", &session);
+    assert_eq!(
+        late.get("ticket_expires_at"),
+        first.get("session_expires_at")
+    );
+    harness.now.set(harness.now.get() + 11_000);
+    assert_eq!(harness.post("/login/again", &session).0, 401);
+    Ok(())
+}
+
+#[test]
+fn a_changed_sign_in_ends_the_sessions_before_it() -> Outcome {
+    let harness = Harness::new();
+    let email = |address: &str, password: &str| -> core::result::Result<Value, String> {
+        let verifier = account_pw_verifier(address, password).ok_or("verifier")?;
+        Ok(json!({"email": address, "account_pw_verifier": verifier}))
+    };
+    let first = email("a@example.com", "made up one")?;
+    harness.post("/signup/email", &first);
+    let (_, old) = harness.post("/login/email", &first);
+    let (_, other) = harness.post("/login/email", &first);
+    let old = json!({"level1_session": string(&old, "level1_session")?});
+    assert_eq!(harness.post("/login/again", &old).0, 200);
+    let mut changed = email("a@example.com", "made up two")?;
+    set(
+        &mut changed,
+        "level1_session",
+        json!(string(&other, "level1_session")?),
+    );
+    assert_eq!(harness.post("/login/bind", &changed).0, 200);
+    assert_eq!(harness.post("/login/again", &old).0, 401);
+    Ok(())
+}
+
+#[test]
+fn a_cookie_name_with_anything_added_is_another_cookie() -> Outcome {
+    let harness = Harness::new();
+    let person = "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b";
+    harness.world.shop.sign_in("tok1", person, "a@example.com");
+    for added in ['\u{a0}', '\u{85}', '\u{2000}', '\u{3000}', '\u{b}', '\u{c}'] {
+        for cookie in [
+            format!("{added}sr_cust=tok1"),
+            format!("sr_cust{added}=tok1"),
+            format!("sr_cust=tok1{added}"),
+        ] {
+            assert_eq!(harness.session(&cookie).0, 401, "{cookie:?}");
+        }
+    }
+    assert_eq!(harness.session("other=1; \tsr_cust=tok1 ").0, 200);
+    // Another site's cookie may hold anything; it signs nobody out.
+    assert_eq!(harness.session("x=\u{e9}\u{fffd}; sr_cust=tok1").0, 200);
+    Ok(())
+}
+
+#[test]
 fn a_code_for_an_app_goes_only_to_the_app_and_lives_a_minute() -> Outcome {
     let harness = Harness::new();
     let person = "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b";

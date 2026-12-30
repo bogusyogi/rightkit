@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::Failure;
-use crate::net::{host_of, Http};
+use crate::net::Http;
 use crate::status::Status;
 use crate::{phone, signin};
 
@@ -838,8 +838,18 @@ fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str, Failure> {
     ))
 }
 
+fn no_vault_at(path: &Path) -> Result<(), Failure> {
+    if path.exists() {
+        return Err(Failure::new(
+            "vault_exists",
+            "this device already holds a vault",
+        ));
+    }
+    Ok(())
+}
+
 impl PhoneJoin {
-    /// Signs in at level 1, reads the invitation and sends this device's request.
+    /// Signs in at level 1 with an email, then goes on as [`PhoneJoin::begin_as`].
     pub fn begin(
         http: &dyn Http,
         login: &signin::Login<'_>,
@@ -847,26 +857,29 @@ impl PhoneJoin {
         vault_path: &Path,
         state_path: &Path,
     ) -> Result<PhoneJoin, Failure> {
-        let deadline = Instant::now() + PAIRING_TTL;
-        if vault_path.exists() {
-            return Err(Failure::new(
-                "vault_exists",
-                "this device already holds a vault",
-            ));
-        }
+        no_vault_at(vault_path)?;
         let account = signin::log_in(http, login, None)?;
-        let origin = account
-            .worker_origin
-            .ok_or(Failure::new("not_found", "this account has no vault yet"))?;
-        let origin = origin.trim_end_matches('/').to_string();
-        host_of(&origin)?;
+        Self::begin_as(http, &account, invitation, vault_path, state_path)
+    }
+
+    /// Reads the invitation and sends this device's request, for an account that is signed in at level 1.
+    pub fn begin_as(
+        http: &dyn Http,
+        account: &signin::Account,
+        invitation: &str,
+        vault_path: &Path,
+        state_path: &Path,
+    ) -> Result<PhoneJoin, Failure> {
+        let deadline = Instant::now() + PAIRING_TTL;
+        no_vault_at(vault_path)?;
+        let origin = signin::worker(account)?.to_string();
         let asked = Zeroizing::new(json!({ "invitation": invitation }).to_string());
         let (pairing, reply) = Joiner::begin(&asked).map_err(refused)?;
         let begun = parsed(&reply)?;
         let mut join = PhoneJoin {
             pairing,
             origin,
-            account: account.account_id,
+            account: account.account_id.clone(),
             slot: field(&begun, "slot")?.to_string(),
             secret: Zeroizing::new(field(&begun, "invitation_secret")?.to_string()),
             seen: 0,

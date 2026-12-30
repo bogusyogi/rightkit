@@ -618,9 +618,28 @@ struct Cloud {
     recovery_wraps: Mutex<Vec<Value>>,
     public_key: Mutex<[u8; 32]>,
     sign_in_device: DeviceId,
+    /// Tickets given and tickets spent: the Worker takes each one once.
+    tickets: Mutex<(u32, Vec<String>)>,
 }
 
 impl Cloud {
+    fn new_ticket(&self) -> String {
+        let mut tickets = held(&self.tickets);
+        tickets.0 += 1;
+        format!("made-up-access-ticket-{}", tickets.0)
+    }
+
+    fn spend(&self, authorization: Option<&str>) -> bool {
+        let mut tickets = held(&self.tickets);
+        let ticket = authorization
+            .and_then(|a| a.strip_prefix("Bearer "))
+            .unwrap_or_default();
+        let given = (1..=tickets.0).any(|n| ticket == format!("made-up-access-ticket-{n}"));
+        let fresh = !tickets.1.iter().any(|spent| spent == ticket);
+        tickets.1.push(ticket.to_string());
+        given && fresh
+    }
+
     fn verify_roster_sig(&self, transcript: &[u8], sig_hex: &str) -> bool {
         let Some(sig) = rightkit_vault_sync::header::hex_decode(sig_hex)
             .and_then(|s| ed25519_dalek::Signature::from_slice(&s).ok())
@@ -678,14 +697,28 @@ impl crate::net::Http for Cloud {
         let ok = |value: Value| Ok((200, value));
         let path = url.strip_prefix(ORIGIN).unwrap_or(url);
         match (method, path) {
-            ("POST", _) if url.ends_with("/login/email") => ok(json!({
-                "account_id": self.account,
-                "sync_worker_url": ORIGIN,
-                "access_ticket": "made-up-access-ticket",
-                "ticket_expires_at": NOW + 600,
-                "level1_session": "made-up-level1-session",
-                "session_expires_at": NOW + 600,
-            })),
+            ("POST", _) if url.ends_with("/login/again") => {
+                if field("level1_session") != "made-up-level1-session" {
+                    return Ok((401, json!({"error": {"code": "ticket_refused"}})));
+                }
+                ok(json!({
+                    "account_id": self.account,
+                    "sync_worker_url": ORIGIN,
+                    "access_ticket": self.new_ticket(),
+                    "ticket_expires_at": NOW + 600,
+                }))
+            }
+            ("POST", _) if url.ends_with("/login/email") || url.ends_with("/login/app") => {
+                ok(json!({
+                    "account_id": self.account,
+                    "sync_worker_url": ORIGIN,
+                    "access_ticket": self.new_ticket(),
+                    "ticket_expires_at": NOW + 600,
+                    "level1_session": "made-up-level1-session",
+                    "session_expires_at": NOW + 600,
+                }))
+            }
+            ("POST", "/v2/auth/challenge") if !self.spend(authorization) => Ok((401, Value::Null)),
             ("POST", "/v2/auth/challenge") => {
                 let header = held(&self.header).clone();
                 ok(json!({
@@ -869,6 +902,7 @@ fn cloud(server: &MemServer, desktop: &mut Desktop) -> R<Cloud> {
         recovery_wraps: Mutex::new(vec![wrap_val]),
         public_key: Mutex::new(public_key),
         sign_in_device: sign_in.id().clone(),
+        tickets: Mutex::default(),
     })
 }
 
@@ -917,6 +951,36 @@ fn synced_titles(
 }
 
 #[test]
+fn a_website_sign_in_is_good_for_a_second_try_of_the_master_password() -> R {
+    use crate::signin;
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let cloud = cloud(&server, &mut desktop)?;
+    let phone = empty_phone()?;
+    let files = signin::Files {
+        vault: &phone.vault,
+        state: &phone.state,
+    };
+    let begun = signin::site_begin()?;
+    let state = begun.page.split_once("&state=").ok_or("no state")?.1;
+    let returned = format!("https://ward.orthiclabs.com/signed-in/app?code=made-up&state={state}");
+    let session = signin::site_finish(&cloud, &returned, &begun.pending)?;
+
+    let first = signin::current(&cloud, &session)?;
+    let wrong = signin::sign_in(&cloud, &first, "not the password at all", &files);
+    assert_eq!(wrong.err().map(|f| f.code), Some("wrong_password"));
+    // The server spent that ticket: the account of the first try opens nothing more.
+    assert!(signin::sign_in(&cloud, &first, PASSWORD, &files).is_err());
+    let second = signin::current(&cloud, &session)?;
+    signin::sign_in(&cloud, &second, PASSWORD, &files)?;
+    assert!(phone.vault.exists());
+
+    let ended = signin::current(&cloud, "a session that ended");
+    assert_eq!(ended.err().map(|f| f.code), Some("signed_out"));
+    Ok(())
+}
+
+#[test]
 fn the_master_password_gets_a_new_phone_in_and_a_wrong_one_does_not() -> R {
     let server = MemServer::default();
     let mut desktop = Desktop::new(&server)?;
@@ -928,9 +992,10 @@ fn the_master_password_gets_a_new_phone_in_and_a_wrong_one_does_not() -> R {
         state: &phone.state,
     };
     let wrong = crate::signin::sign_in(&cloud, &account, "not the password at all", &files);
-    assert_eq!(wrong.err().map(|f| f.code), Some("caller_refused"));
+    assert_eq!(wrong.err().map(|f| f.code), Some("wrong_password"));
     assert!(!phone.vault.exists());
 
+    let account = login(&cloud)?;
     let enrolled = crate::signin::sign_in(&cloud, &account, PASSWORD, &files)?;
     assert_eq!(
         synced_titles(&cloud, &phone, &enrolled)?,

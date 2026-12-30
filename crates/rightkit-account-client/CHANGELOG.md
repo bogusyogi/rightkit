@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- `AppProfile::sign_in_again_request`: another access ticket while a sign-in is current.
+- Fixed: `WARD.sign_in_address` is the page people sign in on, `https://ward.orthiclabs.com/login`.
+
 ## 0.1.4
 
 - `AppSignIn::state_for` and `AppSignIn::finish_with`, for a listener that checks the state itself.

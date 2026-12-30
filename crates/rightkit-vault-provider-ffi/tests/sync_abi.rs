@@ -79,9 +79,9 @@ fn take_json(out: &mut RkvpBuffer) -> Result<Value, Box<dyn std::error::Error>> 
 #[test]
 fn header_declares_the_abi_version_and_recovery_required_status() -> TestResult {
     assert_eq!(rkvp_abi_version(), ABI_VERSION);
-    assert_eq!(ABI_VERSION, 7);
+    assert_eq!(ABI_VERSION, 8);
     let header = include_str!("../include/rightkit_vault_provider_ffi.h");
-    assert!(header.contains("#define RKVP_ABI_VERSION 7\n"));
+    assert!(header.contains("#define RKVP_ABI_VERSION 8\n"));
     assert!(header.contains("RKVP_RECOVERY_REQUIRED = 13"));
     assert!(header.contains("rkvp_pair_join_begin"));
     assert!(header.contains("rkvp_recovery_prepare_enroll"));
