@@ -24,7 +24,7 @@ fn with_model_profile(
         .with_model_interface(model_interface)
 }
 
-pub(crate) fn model_interface_from_config(
+pub fn model_interface_from_config(
     config: rightkit_agent_config::ModelToolInterfaceConfig,
 ) -> rightkit_agent_coding_tools::ModelToolInterface {
     match config {
@@ -40,21 +40,20 @@ pub(crate) fn model_interface_from_config(
 /// Host-owned snapshot used by projection surfaces that only describe tools.
 /// Answered from the static capability table — no tool handler is
 /// constructed for a metadata query.
-pub(crate) fn default_tool_capabilities(
-) -> Vec<rightkit_agent_coding_tools::registry::ToolCapability> {
+pub fn default_tool_capabilities() -> Vec<rightkit_agent_coding_tools::registry::ToolCapability> {
     rightkit_agent_coding_tools::registry::default_tool_capabilities()
 }
 
 /// Inputs for [`build_session_tool_registry_for_plugins`].
-pub(crate) struct SessionToolRegistryRequest<'a> {
-    pub(crate) plugin_scope: (std::path::PathBuf, &'a [String]),
-    pub(crate) safe_mode: bool,
-    pub(crate) role_allowed_tools: Option<&'a Vec<String>>,
-    pub(crate) requested_allowed_tools: &'a [String],
-    pub(crate) requested_disallowed_tools: &'a [String],
-    pub(crate) lazy_tool_loading: bool,
-    pub(crate) model_interface: rightkit_agent_coding_tools::ModelToolInterface,
-    pub(crate) memory: Option<(
+pub struct SessionToolRegistryRequest<'a> {
+    pub plugin_scope: (std::path::PathBuf, &'a [String]),
+    pub safe_mode: bool,
+    pub role_allowed_tools: Option<&'a Vec<String>>,
+    pub requested_allowed_tools: &'a [String],
+    pub requested_disallowed_tools: &'a [String],
+    pub lazy_tool_loading: bool,
+    pub model_interface: rightkit_agent_coding_tools::ModelToolInterface,
+    pub memory: Option<(
         Arc<dyn rightkit_memory_client::backend::MemoryBackend>,
         &'a str,
     )>,
@@ -62,7 +61,7 @@ pub(crate) struct SessionToolRegistryRequest<'a> {
 
 /// Host composition owns executable session registries. API/config surfaces
 /// delegate here so they cannot construct a peer registry authority.
-pub(crate) fn build_session_tool_registry_for_plugins(
+pub fn build_session_tool_registry_for_plugins(
     request: SessionToolRegistryRequest<'_>,
 ) -> ToolRegistry {
     let SessionToolRegistryRequest {
@@ -76,7 +75,7 @@ pub(crate) fn build_session_tool_registry_for_plugins(
         memory,
     } = request;
     let (plugin_dir, enabled_plugins) = plugin_scope;
-    let filter = crate::api::effective_tool_filter(
+    let filter = effective_tool_filter(
         role_allowed_tools,
         requested_allowed_tools,
         requested_disallowed_tools,
@@ -204,7 +203,7 @@ pub(crate) fn build_session_tool_registry_for_plugins(
 /// qualified names, never withheld from the model's tool list. Safe mode registers none (it
 /// strips every MCP path); a `--tools` allow-list that names `mcp__` tools admits only those, and
 /// a deny removes the name, so a direct tool obeys the same filters `mcp_call` does.
-pub(crate) fn register_direct_mcp_tools(
+pub fn register_direct_mcp_tools(
     registry: &mut ToolRegistry,
     defs: &[rightkit_mcp::agent_mcp::McpToolDef],
     safe_mode: bool,
@@ -215,7 +214,7 @@ pub(crate) fn register_direct_mcp_tools(
     if safe_mode || defs.is_empty() {
         return;
     }
-    let allowed = crate::api::effective_tool_filter(
+    let allowed = effective_tool_filter(
         role_allowed_tools,
         requested_allowed_tools,
         requested_disallowed_tools,
@@ -259,7 +258,7 @@ pub(crate) fn register_direct_mcp_tools(
 /// names without making them eager: a registered non-eager tool whose `defer_schema_by_default()`
 /// is true stays out of the tools block until `tool_search` scopes it. Same filters as
 /// [`register_direct_mcp_tools`]; a name already registered (a `direct` tool) is never downgraded.
-pub(crate) fn register_deferred_mcp_tools(
+pub fn register_deferred_mcp_tools(
     registry: &mut ToolRegistry,
     defs: &[rightkit_mcp::agent_mcp::McpToolDef],
     safe_mode: bool,
@@ -270,7 +269,7 @@ pub(crate) fn register_deferred_mcp_tools(
     if safe_mode || defs.is_empty() {
         return;
     }
-    let allowed = crate::api::effective_tool_filter(
+    let allowed = effective_tool_filter(
         role_allowed_tools,
         requested_allowed_tools,
         requested_disallowed_tools,
@@ -623,4 +622,38 @@ mod read_only_ceiling_tests {
             "{coder:?}"
         );
     }
+}
+
+fn effective_tool_filter(
+    role_allowed_tools: Option<&Vec<String>>,
+    requested_allowed_tools: &[String],
+    requested_disallowed_tools: &[String],
+) -> Option<Vec<String>> {
+    let mut selected = if let Some(role_allowed) = role_allowed_tools {
+        role_allowed
+            .iter()
+            .filter(|tool| {
+                requested_allowed_tools.is_empty()
+                    || requested_allowed_tools
+                        .iter()
+                        .any(|allowed| allowed == *tool)
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    } else if !requested_allowed_tools.is_empty() {
+        requested_allowed_tools.to_vec()
+    } else {
+        return None;
+    };
+
+    if !requested_disallowed_tools.is_empty() {
+        selected.retain(|tool| {
+            !requested_disallowed_tools
+                .iter()
+                .any(|denied| denied == tool)
+        });
+    }
+    selected.sort();
+    selected.dedup();
+    Some(selected)
 }

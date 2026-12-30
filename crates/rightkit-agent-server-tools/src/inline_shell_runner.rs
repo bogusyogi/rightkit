@@ -52,7 +52,7 @@ impl ShellRunner for PolicyShellRunner {
 }
 
 /// The policy's verdict on one inline command and its reason, without running anything.
-pub(crate) fn verdict(
+pub fn verdict(
     mode: PermissionMode,
     trust: WorkspaceTrust,
     command: &str,
@@ -67,7 +67,7 @@ pub(crate) fn verdict(
 }
 
 /// Run one command that the policy (or the user, on a card) has already allowed.
-pub(crate) fn execute_shell(workspace: &std::path::Path, command: &str) -> ShellOutcome {
+pub fn execute_shell(workspace: &std::path::Path, command: &str) -> ShellOutcome {
     // Holds in every mode and after an approval, as in the shell tool.
     if let Some(reason) = rightkit_agent_policy::catastrophic_reason(command) {
         return ShellOutcome::Denied(format!("catastrophic command: {reason}"));
@@ -131,7 +131,7 @@ impl ShellRunner for UnattendedShellRunner {
 }
 
 /// Expand `!{cmd}` in a typed prompt of an unattended run (`-p`).
-pub(crate) fn expand_typed_prompt_unattended(
+pub fn expand_typed_prompt_unattended(
     prompt: &str,
     mode: PermissionMode,
     trust: WorkspaceTrust,
@@ -146,7 +146,7 @@ pub(crate) fn expand_typed_prompt_unattended(
 }
 
 /// Expand a custom command body under the live permission mode and trust.
-pub(crate) fn expand_custom_command(
+pub fn expand_custom_command(
     body: &str,
     mode: PermissionMode,
     trust: WorkspaceTrust,

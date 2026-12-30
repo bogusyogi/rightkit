@@ -504,6 +504,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-stores",
+      "capability": "agent-server-stores",
+      "summary": "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The daemon and CLI share path selection, file locking, damaged-file handling and typed rows. The caller opts in to environment-selected paths."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-supervision",
       "capability": "agent-server-supervision",
       "summary": "Agent daemon discovery, process ownership, lifecycle and client presence.",
@@ -511,6 +521,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "The CLI and service share a single daemon decision and shutdown deadline. Idle eviction remains with live session state."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-tools",
+      "capability": "agent-server-tools",
+      "summary": "Session tool catalogs, role profiles, local approval bindings and inline shell policy.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The same capability filters and tool catalog serve interactive and noninteractive sessions. The server owns routes, live sessions and command dispatch."
       ]
     },
     {

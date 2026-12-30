@@ -11705,7 +11705,9 @@ dependencies = [
  "rightkit-agent-server-host",
  "rightkit-agent-server-log",
  "rightkit-agent-server-provider",
+ "rightkit-agent-server-stores",
  "rightkit-agent-server-supervision",
+ "rightkit-agent-server-tools",
  "rightkit-agent-server-tui",
  "rightkit-agent-skills",
  "rightkit-agent-telemetry",
@@ -11928,6 +11930,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-server-stores"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-learning",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-contract",
+ "rightkit-evidence",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "rightkit-agent-server-supervision"
 version = "0.1.0"
 dependencies = [
@@ -11954,6 +11972,29 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-tools"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-skills",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-mcp",
+ "rightkit-memory-client",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
  "tracing",
 ]
 

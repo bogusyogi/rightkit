@@ -9,7 +9,7 @@ const PERMISSION_KEYS: [&str; 4] = ["mode", "deny-read-globs", "deny-write-globs
 
 /// What is wrong with the permission rules of the user's settings file and of the project's, one
 /// line a fault. Empty when every rule can be applied. A missing file has no fault.
-pub(crate) fn permission_rule_problems(workspace: &Path) -> Vec<String> {
+pub fn permission_rule_problems(workspace: &Path) -> Vec<String> {
     let mut files: Vec<(PathBuf, bool)> = Vec::new();
     if !rightkit_agent_config::cli_flags::ignore_user_config() {
         if let Some(root) = rightkit_agent_config::state_root() {

@@ -19,6 +19,7 @@ use std::path::{Path as FsPath, PathBuf};
 
 use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
 use crate::api_permissions::enforce_trusted_source_authority;
+pub(crate) use crate::api_stores::{load_spec_store, write_spec_store};
 
 pub(crate) fn spec_routes() -> Router<DaemonState> {
     Router::new()
@@ -38,28 +39,6 @@ pub(crate) fn spec_routes() -> Router<DaemonState> {
         .route("/specs/{id}/analyze", post(analyze_spec_handler))
         .route("/specs/{id}/implement", post(implement_spec_handler))
         .route("/specs/{id}/trace", get(get_spec_trace_handler))
-}
-
-/// The spec store at `path`: empty when the file is missing; a file that exists but does not parse is set
-/// aside once (`feature-specs.json.damaged-<unix>`) before the empty default is used, so the next save never
-/// replaces the only copy (storage rule 14).
-pub(crate) fn load_spec_store(path: &FsPath) -> rightkit_evidence::SpecStore {
-    crate::store_write::load_shared_store(path).unwrap_or_default()
-}
-
-pub(crate) fn write_spec_store(
-    path: &FsPath,
-    store: &rightkit_evidence::SpecStore,
-) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create spec store directory: {err}"))?;
-    }
-    // Several processes share the file: only what this process changed is applied to what is
-    // on disk, under the cross-process lock (`write_shared_store`).
-    crate::store_write::write_shared_store(path, "feature-specs", store)
-        .map_err(|err| format!("failed to write spec store: {err}"))?;
-    Ok(())
 }
 
 pub(crate) fn persist_spec_store(

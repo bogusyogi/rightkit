@@ -10,7 +10,7 @@ use serde_json::json;
 /// Pull-backed compression via engine's internal-only nested child, preserving
 /// EFF-001 admission and receipts without advertising it as a model tool.
 /// Caller identity comes from the session's attested context manager.
-pub(crate) struct CodeModeContextAdapter;
+pub struct CodeModeContextAdapter;
 
 impl ContextToolDispatcher for CodeModeContextAdapter {
     fn compress<'a>(

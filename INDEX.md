@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (371)
+## Rust crates (373)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -68,7 +68,9 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-host` | crates.io | 0.7.2 | none recorded | never published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | none recorded | never published | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-provider` | crates.io | 0.1.0 | none recorded | never published | agent-server-provider | Provider requests, inference routing, credential broker and background completions |
+| `rightkit-agent-server-stores` | crates.io | 0.1.0 | none recorded | never published | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
 | `rightkit-agent-server-supervision` | crates.io | 0.1.0 | none recorded | never published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
+| `rightkit-agent-server-tools` | crates.io | 0.1.0 | none recorded | never published | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
 | `rightkit-agent-server-tui` | crates.io | 0.1.0 | 0.0.1 | not yet published | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-skills` | crates.io | 0.3.0 | 0.3.0 | ok | agent-skills | Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects |
 | `rightkit-agent-syntax` | crates.io | 0.1.0 | 0.0.1 | not yet published | agent-syntax | Language selection and tree-sitter parsing shared by the agent coding tools. |

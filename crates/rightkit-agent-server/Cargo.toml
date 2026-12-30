@@ -22,7 +22,7 @@ default = ["state-store-env", "workflow-a2a-env"]
 # and `<PREFIX>_PEER_TEAM_STORE_ROOT` (still subject to the `state_store_paths_from_environment`
 # host option). Turn it off and the code that reads those variables, and their names, are not
 # compiled in: every store sits under the state root.
-state-store-env = []
+state-store-env = ["rightkit-agent-server-stores/state-store-env"]
 # The environment may configure a remote A2A workflow executor: `<PREFIX>_A2A_TRUST_ROOT_PUBKEY`,
 # `<PREFIX>_A2A_DESCRIPTOR_JSON` and `<PREFIX>_A2A_EXECUTOR_URL`. Turn it off and the reads, their
 # names, the trust-root verifier and the remote transport are not compiled in: workflows never
@@ -34,6 +34,8 @@ qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
+rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-driver = { version = "0.1.0", path = "../rightkit-agent-server-driver" }
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }

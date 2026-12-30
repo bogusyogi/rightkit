@@ -19,7 +19,7 @@ const MAX_HASHED_BYTES: u64 = 64 * 1024 * 1024;
 const RECORD_WAIT: Duration = Duration::from_secs(2);
 
 /// The code of a refusal, in the HTTP answer, the stored event and the waiting call's context.
-pub(crate) const FILE_CHANGED: &str = "approval_file_changed";
+pub const FILE_CHANGED: &str = "approval_file_changed";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Content {
@@ -180,7 +180,7 @@ fn bound_files(
 
 /// Record what the files of a card's call hold, as the card is shown. Does nothing for a call that
 /// names no files.
-pub(crate) async fn record(
+pub async fn record(
     session_id: &str,
     call_id: &str,
     workspace: &str,
@@ -198,17 +198,17 @@ pub(crate) async fn record(
 }
 
 /// The call was answered, or its wait ended.
-pub(crate) fn forget(session_id: &str, call_id: &str) {
+pub fn forget(session_id: &str, call_id: &str) {
     asked().remove(&key(session_id, call_id));
 }
 
-pub(crate) fn forget_session(session_id: &str) {
+pub fn forget_session(session_id: &str) {
     asked().retain(|(session, _), _| session != session_id);
 }
 
 /// Whether an approval given now still covers what the person was asked about. `Err` is the reason
 /// it does not, written for the person and for the model.
-pub(crate) async fn still_covers(
+pub async fn still_covers(
     session_id: &str,
     call_id: &str,
     workspace: &str,

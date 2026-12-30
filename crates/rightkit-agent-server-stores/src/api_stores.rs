@@ -11,7 +11,7 @@ fn host_state_file(name: &str) -> PathBuf {
 /// [`state_store_override`] answers `None` for every key. No `Debug` derive: it would compile the
 /// variant names into the binary.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StateStoreKey {
+pub enum StateStoreKey {
     Team,
     Message,
     Instincts,
@@ -45,7 +45,7 @@ impl StateStoreKey {
 /// move its state stores (`host_options::state_store_paths_from_environment`) and the variable
 /// is set. Feature `state-store-env` on.
 #[cfg(feature = "state-store-env")]
-pub(crate) fn state_store_override(key: StateStoreKey) -> Option<PathBuf> {
+pub fn state_store_override(key: StateStoreKey) -> Option<PathBuf> {
     if !crate::host_options::state_store_paths_from_environment() {
         return None;
     }
@@ -56,7 +56,7 @@ pub(crate) fn state_store_override(key: StateStoreKey) -> Option<PathBuf> {
 
 /// Feature `state-store-env` off: the environment is never read, whatever the host option says.
 #[cfg(not(feature = "state-store-env"))]
-pub(crate) fn state_store_override(key: StateStoreKey) -> Option<PathBuf> {
+pub fn state_store_override(key: StateStoreKey) -> Option<PathBuf> {
     match key {
         StateStoreKey::Team
         | StateStoreKey::Message
@@ -75,27 +75,27 @@ fn store_path(key: StateStoreKey, name: &str) -> PathBuf {
     state_store_override(key).unwrap_or_else(|| host_state_file(name))
 }
 
-pub(crate) fn default_team_store_path() -> PathBuf {
+pub fn default_team_store_path() -> PathBuf {
     store_path(StateStoreKey::Team, "teams.json")
 }
 
-pub(crate) fn default_message_store_path() -> PathBuf {
+pub fn default_message_store_path() -> PathBuf {
     store_path(StateStoreKey::Message, "messages.json")
 }
 
-pub(crate) fn default_instincts_store_path() -> PathBuf {
+pub fn default_instincts_store_path() -> PathBuf {
     store_path(StateStoreKey::Instincts, "instincts.json")
 }
 
-pub(crate) fn default_permission_rule_store_path() -> PathBuf {
+pub fn default_permission_rule_store_path() -> PathBuf {
     store_path(StateStoreKey::PermissionRule, "permission-rules.json")
 }
 
-pub(crate) fn default_permission_denial_store_path() -> PathBuf {
+pub fn default_permission_denial_store_path() -> PathBuf {
     store_path(StateStoreKey::PermissionDenial, "permission-denials.json")
 }
 
-pub(crate) fn default_workspace_trust_store_path() -> PathBuf {
+pub fn default_workspace_trust_store_path() -> PathBuf {
     store_path(StateStoreKey::WorkspaceTrust, "workspace-trust.json")
 }
 
@@ -111,7 +111,7 @@ pub(crate) fn default_workspace_trust_store_path() -> PathBuf {
 /// The workspace trust store file every reader uses: the override file when
 /// `state_store_paths_from_environment` is on and the variable is set, else
 /// `<state root>/workspace-trust.json` (`None` when there is no state root).
-pub(crate) fn workspace_trust_store_file() -> Option<PathBuf> {
+pub fn workspace_trust_store_file() -> Option<PathBuf> {
     state_store_override(StateStoreKey::WorkspaceTrust)
         .or_else(rightkit_agent_config::workspace_trust_store_file)
 }
@@ -120,11 +120,11 @@ pub(crate) fn workspace_trust_store_file() -> Option<PathBuf> {
 /// the text is judged: looking at such a folder would already contact that computer, so every route
 /// that takes a workspace root asks this before it touches the disk. Only Windows does that; on
 /// other systems such a text is a local path.
-pub(crate) fn is_unknown_network_root(root: &str) -> bool {
+pub fn is_unknown_network_root(root: &str) -> bool {
     let root = root.trim();
     cfg!(windows)
         && rightkit_agent_policy::names_other_computer(root)
-        && !is_workspace_registered(FsPath::new(&crate::api_permissions::strip_verbatim_prefix(
+        && !is_workspace_registered(FsPath::new(&strip_verbatim_prefix(
             &root.replace('/', "\\"),
         )))
 }
@@ -132,7 +132,7 @@ pub(crate) fn is_unknown_network_root(root: &str) -> bool {
 /// [`rightkit_agent_config::is_workspace_registered`] against the one trust store file: whether
 /// a trust decision (trusted or not) is recorded for the folder or an ancestor of it.
 #[cfg(feature = "state-store-env")]
-pub(crate) fn is_workspace_registered(workspace_root: &FsPath) -> bool {
+pub fn is_workspace_registered(workspace_root: &FsPath) -> bool {
     let Some(store) = state_store_override(StateStoreKey::WorkspaceTrust) else {
         return rightkit_agent_config::is_workspace_registered(workspace_root);
     };
@@ -161,7 +161,7 @@ pub(crate) fn is_workspace_registered(workspace_root: &FsPath) -> bool {
 /// Feature `state-store-env` off: there is no override file, so this is the configuration
 /// crate's own answer.
 #[cfg(not(feature = "state-store-env"))]
-pub(crate) fn is_workspace_registered(workspace_root: &FsPath) -> bool {
+pub fn is_workspace_registered(workspace_root: &FsPath) -> bool {
     rightkit_agent_config::is_workspace_registered(workspace_root)
 }
 
@@ -171,7 +171,7 @@ pub(crate) fn is_workspace_registered(workspace_root: &FsPath) -> bool {
 /// any thread. A host that installed a rule of its own keeps it. Exists only with feature
 /// `state-store-env`.
 #[cfg(feature = "state-store-env")]
-pub(crate) fn install_workspace_trust_rule() {
+pub fn install_workspace_trust_rule() {
     if state_store_override(StateStoreKey::WorkspaceTrust).is_some() {
         rightkit_agent_config::set_workspace_trust_rule(|root| {
             state_store_override(StateStoreKey::WorkspaceTrust).is_some_and(|store| {
@@ -198,7 +198,7 @@ pub struct PersistentPermissionRule {
 /// Why the persisted permission rules could not be loaded. A rule file that exists but cannot
 /// be read or parsed is never treated as an empty store: that would silently drop its denies.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PermissionRuleLoadError {
+pub enum PermissionRuleLoadError {
     Unreadable { path: PathBuf, detail: String },
     Corrupt { path: PathBuf, detail: String },
 }
@@ -223,21 +223,21 @@ impl std::fmt::Display for PermissionRuleLoadError {
 impl std::error::Error for PermissionRuleLoadError {}
 
 impl PermissionRuleLoadError {
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::Unreadable { .. } => "permission_rules_unreadable",
             Self::Corrupt { .. } => "permission_rules_corrupt",
         }
     }
 
-    pub(crate) fn path(&self) -> &FsPath {
+    pub fn path(&self) -> &FsPath {
         match self {
             Self::Unreadable { path, .. } | Self::Corrupt { path, .. } => path,
         }
     }
 
     /// Typed `loadError` object for API responses.
-    pub(crate) fn to_json(&self) -> serde_json::Value {
+    pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "code": self.code(),
             "message": self.to_string(),
@@ -246,7 +246,7 @@ impl PermissionRuleLoadError {
     }
 
     /// Human-readable degraded reason for status/health surfaces.
-    pub(crate) fn degraded_reason(&self) -> String {
+    pub fn degraded_reason(&self) -> String {
         format!(
             "permission rules unreadable: {}; all tools denied until repaired",
             self.path().display()
@@ -370,7 +370,7 @@ fn deny_all_permission_rule_store() -> PersistentPermissionRuleStore {
 /// Startup load. Fails closed: on a corrupt or unreadable file the error is logged and recorded
 /// (see [`permission_rule_store_load_error`]) and the returned store denies everything; the
 /// corrupt content is never replaced by an empty (allow-by-default) store.
-pub(crate) fn load_permission_rule_store(path: &FsPath) -> PersistentPermissionRuleStore {
+pub fn load_permission_rule_store(path: &FsPath) -> PersistentPermissionRuleStore {
     remember_store_file_stamp(path, store_file_stamp(path));
     match try_load_permission_rule_store(path) {
         Ok(store) => {
@@ -419,7 +419,7 @@ pub(crate) fn reload_permission_rule_store(
 ///
 /// The held store's mutex is kept for the whole check, as the writers keep it for their write,
 /// so a reload can never put an older file back over a newer write of this process.
-pub(crate) fn refresh_permission_rule_store(
+pub fn refresh_permission_rule_store(
     path: &FsPath,
     store: &std::sync::Mutex<PersistentPermissionRuleStore>,
 ) -> Option<PermissionRuleLoadError> {
@@ -438,7 +438,7 @@ pub(crate) fn refresh_permission_rule_store(
 
 /// Why [`update_permission_rule_store`] changed nothing.
 #[derive(Debug)]
-pub(crate) enum PermissionRuleUpdateError<E> {
+pub enum PermissionRuleUpdateError<E> {
     /// The change itself was refused (bad input, a rule that is no longer the one named).
     Rejected(E),
     /// The file could not be locked, read or written.
@@ -457,7 +457,7 @@ pub(crate) enum PermissionRuleUpdateError<E> {
 /// Whenever the file was read, the held store is brought up to date with it, also on a refusal,
 /// so the client's next listing shows what is really there. A failed write leaves the held store
 /// as it was. A file that fails to load is refused and never replaced.
-pub(crate) fn update_permission_rule_store<T, E>(
+pub fn update_permission_rule_store<T, E>(
     path: &FsPath,
     held: &std::sync::Mutex<PersistentPermissionRuleStore>,
     change: impl FnOnce(
@@ -506,7 +506,7 @@ pub(crate) fn update_permission_rule_store<T, E>(
 
 /// Writes a JSON store atomically (`rightkit-fs`: temp file, flush, rename; parents created), so a
 /// crash mid-write leaves the previous file instead of a truncated one.
-pub(crate) fn write_store_file(path: &FsPath, raw: &str) -> Result<(), String> {
+pub fn write_store_file(path: &FsPath, raw: &str) -> Result<(), String> {
     rightkit_fs::atomic_write_with(
         path,
         rightkit_fs::AtomicOptions {
@@ -518,7 +518,7 @@ pub(crate) fn write_store_file(path: &FsPath, raw: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-pub(crate) fn write_permission_rule_store(
+pub fn write_permission_rule_store(
     path: &FsPath,
     store: &PersistentPermissionRuleStore,
 ) -> Result<(), String> {
@@ -556,7 +556,7 @@ fn read_json_store<T: serde::de::DeserializeOwned>(path: &FsPath) -> Result<Opti
         .map_err(|error| format!("{} is corrupt: {error}", path.display()))
 }
 
-pub(crate) fn load_permission_denial_store(path: &FsPath) -> Vec<PermissionDenialRow> {
+pub fn load_permission_denial_store(path: &FsPath) -> Vec<PermissionDenialRow> {
     remember_store_file_stamp(path, store_file_stamp(path));
     match read_json_store(path) {
         Ok(rows) => rows.unwrap_or_default(),
@@ -583,7 +583,7 @@ fn keep_newest_rows<T>(rows: &mut Vec<T>) {
 /// rows other processes recorded are kept. The list as it now is on disk becomes the `held` one
 /// before the lock is released, so two threads of this process cannot leave the older list held.
 /// A corrupt file is an error and is never replaced (rule 10); `held` is then left as it was.
-pub(crate) fn append_permission_denial_row(
+pub fn append_permission_denial_row(
     path: &FsPath,
     held: &std::sync::Mutex<Vec<PermissionDenialRow>>,
     row: PermissionDenialRow,
@@ -636,7 +636,7 @@ fn refresh_held_store<T>(
 
 /// Brings the held denial rows up to date with rows other processes recorded
 /// (see [`refresh_held_store`]). A missing or unreadable file keeps the held rows.
-pub(crate) fn refresh_permission_denial_store(
+pub fn refresh_permission_denial_store(
     path: &FsPath,
     held: &std::sync::Mutex<Vec<PermissionDenialRow>>,
 ) {
@@ -645,7 +645,7 @@ pub(crate) fn refresh_permission_denial_store(
 
 /// Brings the held message history up to date with rows other processes recorded
 /// (see [`refresh_held_store`]).
-pub(crate) fn refresh_message_history_store(
+pub fn refresh_message_history_store(
     path: &FsPath,
     held: &std::sync::Mutex<Vec<MessageHistoryRow>>,
 ) {
@@ -654,7 +654,7 @@ pub(crate) fn refresh_message_history_store(
 
 /// Brings the held team presets up to date with teams other processes saved or removed
 /// (see [`refresh_held_store`]).
-pub(crate) fn refresh_team_store(
+pub fn refresh_team_store(
     path: &FsPath,
     held: &std::sync::Mutex<HashMap<String, rightkit_agent_coding_tools::TeamDefinition>>,
 ) {
@@ -689,7 +689,7 @@ fn read_again_on_error<T>(mut read: impl FnMut() -> Result<T, String>) -> Result
     result
 }
 
-pub(crate) fn load_workspace_trust_store(path: &FsPath) -> WorkspaceTrustStore {
+pub fn load_workspace_trust_store(path: &FsPath) -> WorkspaceTrustStore {
     match read_again_on_error(|| read_json_store::<WorkspaceTrustStore>(path)) {
         Ok(store) => {
             let mut store = store.unwrap_or_default();
@@ -712,7 +712,7 @@ pub(crate) fn load_workspace_trust_store(path: &FsPath) -> WorkspaceTrustStore {
 /// Records one trust decision with a read-modify-write of the file under a cross-process lock, so
 /// the daemon, the CLI and the TUI each keep the others' decisions (rule 12). A corrupt file is an
 /// error and is never replaced (rule 10). Returns the merged store as written.
-pub(crate) fn upsert_workspace_trust_record(
+pub fn upsert_workspace_trust_record(
     path: &FsPath,
     key: String,
     record: WorkspaceTrustRecord,
@@ -771,7 +771,7 @@ pub struct MessageHistoryRow {
 
 /// A missing file is an empty history. A file that exists but cannot be read or parsed is set
 /// aside and logged first (storage rule 14), so the empty history is never saved over it.
-pub(crate) fn load_message_history_store(path: &FsPath) -> Vec<MessageHistoryRow> {
+pub fn load_message_history_store(path: &FsPath) -> Vec<MessageHistoryRow> {
     crate::store_write::load_or_set_aside(path).unwrap_or_default()
 }
 
@@ -785,7 +785,7 @@ fn write_message_history_store(path: &FsPath, rows: &[MessageHistoryRow]) -> Res
 /// written atomically, so rows other processes recorded are kept. A damaged file is set aside
 /// first, as at load. The list as it now is on disk becomes the `held` one before the lock is
 /// released; on an error `held` is left as it was.
-pub(crate) fn append_message_history_row(
+pub fn append_message_history_row(
     path: &FsPath,
     held: &std::sync::Mutex<Vec<MessageHistoryRow>>,
     row: MessageHistoryRow,
@@ -805,7 +805,7 @@ pub(crate) fn append_message_history_row(
 /// the map is written atomically, so teams other processes saved are kept. A damaged file is set
 /// aside first, as at load. `change` returns whether to write. The map as it now is on disk
 /// becomes the `held` one before the lock is released; on an error `held` is left as it was.
-pub(crate) fn update_team_store(
+pub fn update_team_store(
     path: &FsPath,
     held: &std::sync::Mutex<HashMap<String, rightkit_agent_coding_tools::TeamDefinition>>,
     change: impl FnOnce(&mut HashMap<String, rightkit_agent_coding_tools::TeamDefinition>) -> bool,
@@ -824,7 +824,7 @@ pub(crate) fn update_team_store(
 /// set aside first (`crate::store_write::set_aside_damaged`), so the empty
 /// store the daemon starts with is never saved over the only copy of the team
 /// presets (orchestration rule 23, CR-46).
-pub(crate) fn load_team_store(
+pub fn load_team_store(
     path: &FsPath,
 ) -> HashMap<String, rightkit_agent_coding_tools::TeamDefinition> {
     crate::store_write::load_or_set_aside(path).unwrap_or_default()
@@ -857,4 +857,42 @@ mod trust_read_tests {
         });
         assert_eq!((always, reads), (Err("broken".to_string()), 3));
     }
+}
+
+/// `\\?\C:\x` -> `C:\x`, `\\?\UNC\host\share` -> `\\host\share` (what `canonicalize` returns on
+/// Windows); any other path is returned unchanged.
+pub fn strip_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// The spec store at `path`: empty when the file is missing; a file that exists but does not parse is set
+/// aside once (`feature-specs.json.damaged-<unix>`) before the empty default is used, so the next save never
+/// replaces the only copy (storage rule 14).
+pub fn load_spec_store(path: &FsPath) -> rightkit_evidence::SpecStore {
+    crate::store_write::load_shared_store(path).unwrap_or_default()
+}
+
+pub fn write_spec_store(path: &FsPath, store: &rightkit_evidence::SpecStore) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("failed to create spec store directory: {err}"))?;
+    }
+    // Several processes share the file: only what this process changed is applied to what is
+    // on disk, under the cross-process lock (`write_shared_store`).
+    crate::store_write::write_shared_store(path, "feature-specs", store)
+        .map_err(|err| format!("failed to write spec store: {err}"))?;
+    Ok(())
+}
+
+/// A missing file is an empty store; a file that does not parse is set aside (`<name>.damaged-<time>`) before the empty
+/// store is returned, so the next save cannot overwrite the only copy.
+pub fn load_skillopt_store(path: &FsPath) -> rightkit_agent_learning::SkillOptimizationStore {
+    crate::store_write::load_shared_store::<rightkit_agent_learning::SkillOptimizationStore>(path)
+        .unwrap_or_default()
 }

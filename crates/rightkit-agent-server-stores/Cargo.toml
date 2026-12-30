@@ -1,0 +1,29 @@
+[package]
+name = "rightkit-agent-server-stores"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_agent_server_stores"
+path = "src/lib.rs"
+
+[features]
+state-store-env = []
+
+[dependencies]
+rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-server-contract" }
+rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
+rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
+rightkit-agent-learning = { version = "0.2.0", path = "../rightkit-agent-learning" }
+rightkit-evidence = { version = "0.1.1", path = "../rightkit-evidence" }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tracing = { version = "0.1" }
