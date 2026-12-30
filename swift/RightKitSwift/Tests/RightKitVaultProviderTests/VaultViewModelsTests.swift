@@ -1345,7 +1345,7 @@ final class VaultViewModelsTests: XCTestCase {
             }
             XCTFail("expected replayed log page failure")
         } catch let error as ProviderError {
-            XCTAssertEqual(error, .needsApp(.vaultKeyMismatch))
+            XCTAssertEqual(error, .refused("the vault data cannot be read"))
         }
         XCTAssertFalse(transport.requests.contains(where: { $0.method == "POST" && $0.path == "/v2/sync/checkpoints" }))
         XCTAssertEqual(try deviceStore.loadDeviceState(account: "acct_sync")?.syncSnapshotJSON, #"{"applied":1}"#)
@@ -2336,7 +2336,9 @@ final class DeviceUnlockTests: XCTestCase {
         do {
             try await locked.turnOnDeviceUnlock(reason: "On")
             XCTFail("locked")
-        } catch {}
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .failed("unlock the vault first"))
+        }
         let session = await opened(url, verifier: FakeVerifier(failure: .userCancelled))
         do {
             try await session.turnOnDeviceUnlock(reason: "On")
@@ -2358,7 +2360,9 @@ final class DeviceUnlockTests: XCTestCase {
         do {
             try await turningOn.value
             XCTFail("the vault locked")
-        } catch {}
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .failed("the vault locked first"))
+        }
         XCTAssertFalse(keys.exists())
     }
 
@@ -2376,7 +2380,9 @@ final class DeviceUnlockTests: XCTestCase {
         do {
             try await turningOn.value
             XCTFail("the vault locked")
-        } catch {}
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .failed("the vault locked first"))
+        }
         XCTAssertEqual(keys.storeCount, 0)
         XCTAssertFalse(session.isUnlocked)
     }
@@ -2387,7 +2393,9 @@ final class DeviceUnlockTests: XCTestCase {
         do {
             try await session.turnOnDeviceUnlock(reason: "On")
             XCTFail("not stored")
-        } catch {}
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .unavailable)
+        }
         XCTAssertFalse(session.deviceUnlockIsOn)
     }
 
@@ -2561,6 +2569,51 @@ final class DeviceUnlockTests: XCTestCase {
         await answered(sheet, requests, try vault())
         try await Task.sleep(nanoseconds: 300_000_000)
         await expectWiped(sheet.used)
+    }
+
+    /// Runs a request that waits at a gate, ends it there, and lets it go on.
+    private func endedWhileWorking(_ finish: @escaping @MainActor (Sheet) throws -> ProviderRequests.Completion?) async throws -> Sheet {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        let gate = ReadGate()
+        var worked = false
+        requests.run(copyBackend(try vault()), stale: nil) { _ in
+            await gate.pass()
+            worked = true
+            return try finish(sheet)
+        }
+        await gate.reached()
+        requests.end()
+        await gate.open()
+        await eventually { worked }
+        await settle()
+        return sheet
+    }
+
+    func testARequestEndedWhileItWorksIsNotAnswered() async throws {
+        let sheet = try await endedWhileWorking { sheet in { sheet.answers.append("late") } }
+        XCTAssertEqual(sheet.answers, [])
+    }
+
+    func testARequestEndedWhileItWorksReportsNoFailure() async throws {
+        let sheet = try await endedWhileWorking { _ in throw ProviderError.unavailable }
+        XCTAssertEqual(sheet.failures, [])
+    }
+
+    func testTheUnusedTimeDoesNotEndARequestAtWork() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        requests.idleSeconds = 0.05
+        await answered(sheet, requests, try vault())
+        let gate = ReadGate()
+        requests.run(copyBackend(try vault()), stale: nil) { _ in
+            await gate.pass()
+            return { sheet.answers.append("done") }
+        }
+        await gate.reached()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        await gate.open()
+        await eventually { sheet.answers.last == "done" }
     }
 
     func testTheFifthWrongPasswordSendsThePersonToTheApp() async throws {
@@ -2829,7 +2882,9 @@ final class DeviceUnlockTests: XCTestCase {
         do {
             try await session.turnOnDeviceUnlock(reason: "On")
             XCTFail("not stored")
-        } catch {}
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .unavailable)
+        }
         XCTAssertFalse(keys.exists())
     }
 
@@ -2839,7 +2894,9 @@ final class DeviceUnlockTests: XCTestCase {
         do {
             try await session.turnOnDeviceUnlock(reason: "On")
             XCTFail("locked")
-        } catch {}
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .failed("unlock the vault first"))
+        }
         XCTAssertEqual(calls.count, 0)
     }
 

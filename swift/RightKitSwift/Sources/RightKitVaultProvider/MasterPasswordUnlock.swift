@@ -132,12 +132,17 @@ final class ProviderRequests {
             return
         }
         busy = true
+        // The key is in use: the unused time counts again when this request ends. It could otherwise end this one unanswered.
+        expiry?.cancel()
+        expiry = nil
         let started = ticket
         let verified = VerifiedBackend(session?.backend ?? backend)
         Task { @MainActor in
             do {
                 let completion = try await work(verified)
                 self.busy = false
+                // Ended meanwhile: cancelled or dismissed, so there is nobody to answer.
+                guard self.ticket == started else { return }
                 if let completion {
                     self.end()
                     await completion()
@@ -151,6 +156,7 @@ final class ProviderRequests {
                 self.ask(wrong: false, backend, stale: stale, work)
             } catch {
                 self.busy = false
+                guard self.ticket == started else { return }
                 self.end()
                 await self.failed(error, stale)
             }
