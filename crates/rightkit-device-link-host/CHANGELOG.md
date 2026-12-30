@@ -1,4 +1,8 @@
 # Changelog
+## 0.2.2
+
+- The signed access list has the same byte order whether or not the build turns on serde_json's `preserve_order`. Relays accept both orders.
+
 ## 0.2.1
 
 - Fixed (bogusyogi/prana#562): the sharing link asks a peer's hello again before a Send is refused on it.

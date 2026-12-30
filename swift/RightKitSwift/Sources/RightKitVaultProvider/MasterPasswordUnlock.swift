@@ -127,10 +127,8 @@ final class ProviderRequests {
     }
 
     func run(_ backend: CredentialBackend, stale: IdentityRecord?, _ work: @escaping Work) {
-        guard !busy else {
-            Task { await failed(ProviderError.failed("another request is running"), nil) }
-            return
-        }
+        // A second tap: the request that runs answers. Failing this one would end it a second time.
+        guard !busy else { return }
         busy = true
         // The key is in use: the unused time counts again when this request ends. It could otherwise end this one unanswered.
         expiry?.cancel()
@@ -140,13 +138,18 @@ final class ProviderRequests {
         Task { @MainActor in
             do {
                 let completion = try await work(verified)
-                self.busy = false
                 // Ended meanwhile: cancelled or dismissed, so there is nobody to answer.
-                guard self.ticket == started else { return }
+                guard self.ticket == started else {
+                    self.busy = false
+                    return
+                }
                 if let completion {
                     self.end()
+                    // Still busy while the system is answered, so that no second answer starts.
                     await completion()
+                    self.busy = false
                 } else {
+                    self.busy = false
                     self.restartExpiry()
                 }
             } catch ProviderError.needsApp(.deviceUnlockOff) where backend is any MasterPasswordBackend {

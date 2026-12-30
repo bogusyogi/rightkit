@@ -250,3 +250,19 @@ fn an_answer_full_of_unclosed_marks_does_not_hang() {
         assert!(took < Duration::from_secs(1), "{piece:?} took {took:?}");
     }
 }
+
+#[test]
+fn a_link_after_unfinished_ones_is_still_a_link() {
+    let far = format!("[x](https://a.example/{}", "a".repeat(5000));
+    for before in ["[a](", "[a](b [c](d ", "![a](", far.as_str()] {
+        let runs = inline(&format!(
+            "{before}[one](https://b.example) [two](https://c.example)"
+        ));
+        let links: Vec<_> = runs.iter().filter_map(|run| run.link.as_deref()).collect();
+        assert_eq!(
+            links,
+            ["https://b.example", "https://c.example"],
+            "{before:.20}"
+        );
+    }
+}

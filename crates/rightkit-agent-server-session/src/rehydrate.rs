@@ -293,9 +293,10 @@ impl ResumePoint {
 }
 
 /// Names the build and layout of a stored [`ResumeState`]. Another build may fold the same events into
-/// other messages, so its state is not used. Raise the number when the layout or the fold changes.
-pub fn resume_state_format() -> String {
-    format!("{}/3", env!("CARGO_PKG_VERSION"))
+/// other messages, so its state is not used. `server` is the version of the server crate, which the fold also
+/// depends on. Raise the number when the layout or the fold changes.
+pub fn resume_state_format(server: &str) -> String {
+    format!("{server}+{}/3", env!("CARGO_PKG_VERSION"))
 }
 
 /// What resume learns from one page-by-page read of a stored log before it
@@ -1385,5 +1386,15 @@ mod marked_message_tests {
         assert_eq!(marked_message(&messages, "2026-01-01T00:02:00Z"), Some(1));
         assert_eq!(marked_message(&messages, "2026-01-01T00:00:00Z"), Some(0));
         assert_eq!(marked_message(&messages, "2026-01-01T00:00:30Z"), None);
+    }
+}
+
+#[cfg(test)]
+mod resume_state_format_tests {
+    use super::resume_state_format;
+
+    #[test]
+    fn another_server_version_does_not_use_this_ones_state() {
+        assert_ne!(resume_state_format("0.7.1"), resume_state_format("0.7.2"));
     }
 }

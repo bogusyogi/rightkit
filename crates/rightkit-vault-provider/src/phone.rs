@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use rightkit_password_vault::{Vault, AGENT_COLLECTION};
+use rightkit_vault_sync::driver::unsent_in;
 use rightkit_vault_sync::header::Header;
 use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::mirror::{Door, Fail, Mirror};
@@ -150,32 +151,83 @@ pub(crate) fn write_new(
 }
 
 /// Removes everything this device's vault left on disk: the vault, its sync state, queued signals and the lock file.
-/// The keys are in the host's key store and the host removes them.
+/// The keys are in the host's key store and the host removes them. It does not ask what was sent ([`wipe_if_sent`]).
 pub fn wipe(vault_path: &Path, state_path: &Path) -> Result<(), Failure> {
+    let _write = hold_if_present(vault_path)?;
+    remove_files(vault_path, state_path)
+}
+
+/// [`wipe`], unless the server may lack something the vault holds: then nothing is removed and the answer is `false`.
+/// The question and the removal are one step under the write lock, so no write can come in between.
+pub fn wipe_if_sent(
+    vault_path: &Path,
+    state_path: &Path,
+    seeds: &[u8; 64],
+) -> Result<bool, Failure> {
+    let _write = hold_if_present(vault_path)?;
+    if vault_path.exists() {
+        let keys = device_keys(seeds)?;
+        // A vault that cannot be read cannot say what it holds.
+        let Ok(vault) = Vault::open(vault_path) else {
+            return Ok(false);
+        };
+        let state = std::fs::read(state_path).ok();
+        if unsent_in(
+            vault_path,
+            &vault,
+            state.as_deref(),
+            STATE_FORMAT,
+            Some(keys),
+        ) {
+            return Ok(false);
+        }
+    }
+    remove_files(vault_path, state_path)?;
+    Ok(true)
+}
+
+/// The write lock, where there is a folder to hold it in.
+fn hold_if_present(vault_path: &Path) -> Result<Option<filelock::WriteLock>, Failure> {
+    match vault_path.parent() {
+        Some(folder) if folder.exists() => filelock::hold(vault_path).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// The vault first: while it cannot be removed, nothing else is.
+fn remove_files(vault_path: &Path, state_path: &Path) -> Result<(), Failure> {
     let beside = |suffix: &str| {
         let mut name = vault_path.as_os_str().to_owned();
         name.push(suffix);
         PathBuf::from(name)
     };
-    let mut failed = false;
-    for path in [
-        vault_path.to_path_buf(),
+    let failed = || Failure::internal("the vault files could not all be removed");
+    let remove = |path: PathBuf| match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(failed()),
+    };
+    remove(vault_path.to_path_buf())?;
+    let rest = [
         state_path.to_path_buf(),
         beside(".signals"),
         beside(".lock"),
-    ] {
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => failed = true,
-        }
-    }
-    if failed {
-        return Err(Failure::internal(
-            "the vault files could not all be removed",
-        ));
+    ];
+    let left = rest.map(remove).into_iter().filter(Result::is_err).count();
+    if left > 0 {
+        return Err(failed());
     }
     Ok(())
+}
+
+/// Writes the sync state of a pass, unless the vault was removed while it ran.
+fn keep_state(vault_path: &Path, state_path: &Path, state: &[u8]) -> Result<(), Failure> {
+    let gone = || Failure::new("no_vault", "the vault was removed while it synced");
+    let _write = hold_if_present(vault_path)?;
+    if !vault_path.exists() {
+        return Err(gone());
+    }
+    replace(state_path, state)
 }
 
 /// Reaches the vault file for one step: lock, open, unlock, run, close.
@@ -294,7 +346,7 @@ pub fn sync(
     let state = mirror
         .save(STATE_FORMAT)
         .map_err(|_| Failure::internal("sync state"))?;
-    replace(state_path, &state)?;
+    keep_state(vault_path, state_path, &state)?;
     let mut status = mirror.status();
     if let (Some(map), Some(why)) = (status.as_object_mut(), header_problem) {
         map.insert("problem".to_string(), json!(why));

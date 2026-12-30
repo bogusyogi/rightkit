@@ -3,6 +3,7 @@
 ## 0.1.13
 
 - `offscreen-qa`: a window that is never shown now answers a posted pointer, so its hover and buttons work, and the newest frame of each overlay is written to the folder in `RIGHTKIT_OFFSCREEN_FRAMES`. Installed apps are unchanged.
+- An answer with thousands of unfinished links is read once instead of up to 4096 characters per link.
 
 ## 0.1.12
 
