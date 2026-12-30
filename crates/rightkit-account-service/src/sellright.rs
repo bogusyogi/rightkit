@@ -1,0 +1,141 @@
+//! Who a browser is, as the shop engine (SellRight) tells it. The browser holds the engine's
+//! session cookie; this service asks the engine whose it is and keeps only the customer id.
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use crate::error::{Error, Result};
+use crate::{HttpCall, Outbound};
+
+/// The engine's customer session cookie, the only one ever forwarded.
+const COOKIE: &str = "sr_cust";
+const MAX_COOKIE_BYTES: usize = 512;
+const MAX_REPLY_BYTES: usize = 16 * 1024;
+const TIMEOUT_MS: u64 = 5_000;
+const MAX_ID_BYTES: usize = 128;
+
+/// Signed-in customers of one store.
+#[async_trait(?Send)]
+pub trait Sessions {
+    /// The store the customer ids belong to.
+    fn store(&self) -> &str;
+
+    /// The customer a request's `Cookie` header is signed in as. `None` only when nobody is
+    /// signed in; not knowing is an error.
+    async fn customer(&self, cookie_header: &str) -> Result<Option<String>>;
+}
+
+/// [`Sessions`] answered by `GET {identity_origin}/v1/shop/auth/me`.
+pub struct SellRightSessions<O> {
+    outbound: O,
+    url: String,
+    store: String,
+    store_host: String,
+}
+
+impl<O: Outbound> SellRightSessions<O> {
+    /// `None` unless all three settings are present and well formed. `identity_origin` is an
+    /// `https` origin, or `http` on this machine. The store's slug and host are these settings
+    /// alone, never anything a caller sent.
+    pub fn new(outbound: O, identity_origin: &str, store: &str, store_host: &str) -> Option<Self> {
+        let origin = url::Url::parse(identity_origin).ok()?;
+        let local = matches!(origin.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+        let secure = origin.scheme() == "https" || (origin.scheme() == "http" && local);
+        let bare = origin.path() == "/"
+            && origin.query().is_none()
+            && origin.fragment().is_none()
+            && origin.username().is_empty()
+            && origin.password().is_none();
+        let slug = !store.is_empty()
+            && store.len() <= 64
+            && store
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+        let host = !store_host.is_empty()
+            && store_host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b));
+        (secure && bare && slug && host).then(|| Self {
+            outbound,
+            url: format!("{}/v1/shop/auth/me", origin.origin().ascii_serialization()),
+            store: store.to_owned(),
+            store_host: store_host.to_owned(),
+        })
+    }
+}
+
+/// The one session cookie of a `Cookie` header. Two different values are no credential: a cookie
+/// planted by another host of the same domain must not choose who is signed in.
+fn session_cookie(header: &str) -> Option<&str> {
+    let mut found = None;
+    for part in header.split(';') {
+        let Some((name, value)) = part.split_once('=') else {
+            continue;
+        };
+        if name.trim() != COOKIE {
+            continue;
+        }
+        let value = value.trim();
+        if found.is_some_and(|earlier| earlier != value) {
+            return None;
+        }
+        found = Some(value);
+    }
+    found.filter(|v| {
+        !v.is_empty() && v.len() <= MAX_COOKIE_BYTES && v.bytes().all(|b| b.is_ascii_graphic())
+    })
+}
+
+#[async_trait(?Send)]
+impl<O: Outbound> Sessions for SellRightSessions<O> {
+    fn store(&self) -> &str {
+        &self.store
+    }
+
+    async fn customer(&self, cookie_header: &str) -> Result<Option<String>> {
+        let Some(token) = session_cookie(cookie_header) else {
+            return Ok(None);
+        };
+        let call = HttpCall {
+            method: "GET",
+            url: self.url.clone(),
+            headers: vec![
+                ("accept", "application/json".to_owned()),
+                ("cookie", format!("{COOKIE}={token}")),
+                // The engine takes the slug first, then the forwarded host.
+                ("x-store-slug", self.store.clone()),
+                ("x-forwarded-host", self.store_host.clone()),
+            ],
+            body: None,
+        };
+        let reply = self
+            .outbound
+            .send_bounded(call, MAX_REPLY_BYTES, TIMEOUT_MS)
+            .await?;
+        match reply.status {
+            200 => {}
+            401 => return Ok(None),
+            _ => return Err(Error::upstream()),
+        }
+        let me: Value = serde_json::from_slice(&reply.body).map_err(|_| Error::upstream())?;
+        let id = me
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= MAX_ID_BYTES
+                    && id.bytes().all(|b| b.is_ascii_graphic())
+            })
+            .ok_or_else(Error::upstream)?;
+        // An address nobody has proven can be registered by anyone, and its owner later takes
+        // over the same customer id. No vault is tied to such an account.
+        if me.get("emailVerified").and_then(Value::as_bool) != Some(true) {
+            return Err(Error::new(
+                403,
+                "email_unverified",
+                "confirm your email address first",
+            ));
+        }
+        Ok(Some(id.to_owned()))
+    }
+}

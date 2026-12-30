@@ -1,4 +1,4 @@
-//! The five routes of contract C4.
+//! The routes of contract C4, and signing in with a shop session.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +17,7 @@ use crate::cloudflare::{self, Grant};
 use crate::error::{Error, Result};
 use crate::oidc::{self, OidcProvider};
 use crate::provision::{worker_vars, ProvisionRequest, Provisioner, CLEANUP_CRON, VAULT_APP};
+use crate::sellright::Sessions;
 use crate::store::{Account, AccountStore};
 use crate::totp;
 use crate::{HttpCall, Outbound};
@@ -55,6 +56,14 @@ pub struct AccountRequest<'a> {
     pub now_ms: i64,
 }
 
+/// What a browser sends along by itself, and where it says the request came from.
+#[derive(Clone, Copy, Default)]
+pub struct Browser<'a> {
+    pub origin: Option<&'a str>,
+    /// The whole `Cookie` header; only the session cookie leaves this service.
+    pub cookie: Option<&'a str>,
+}
+
 #[derive(Debug)]
 pub struct AccountResponse {
     pub status: u16,
@@ -67,6 +76,7 @@ pub struct AccountService<S, O, P> {
     outbound: O,
     provisioner: P,
     config: AccountConfig,
+    sessions: Option<Box<dyn Sessions>>,
 }
 
 type Body = Map<String, Value>;
@@ -227,7 +237,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             outbound,
             provisioner,
             config,
+            sessions: None,
         }
+    }
+
+    /// Accept the shop's signed-in customers, from [`AccountConfig::web_origin`] only.
+    pub fn with_sessions(mut self, sessions: Box<dyn Sessions>) -> Self {
+        self.sessions = Some(sessions);
+        self
     }
 
     pub fn store(&self) -> &S {
@@ -241,8 +258,18 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .to_bytes()
     }
 
+    /// A request without cookies, as the apps send it.
     pub async fn handle(&self, request: AccountRequest<'_>) -> AccountResponse {
-        match self.route(&request).await {
+        self.handle_browser(request, Browser::default()).await
+    }
+
+    /// A request with what the browser sent along.
+    pub async fn handle_browser(
+        &self,
+        request: AccountRequest<'_>,
+        browser: Browser<'_>,
+    ) -> AccountResponse {
+        match self.route(&request, browser).await {
             Ok((status, body)) => AccountResponse {
                 status,
                 body: body.to_string().into_bytes(),
@@ -258,7 +285,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         }
     }
 
-    async fn route(&self, request: &AccountRequest<'_>) -> Result<(u16, Value)> {
+    async fn route(
+        &self,
+        request: &AccountRequest<'_>,
+        browser: Browser<'_>,
+    ) -> Result<(u16, Value)> {
         let path = request.path.strip_prefix(API_PREFIX).ok_or(Error::new(
             404,
             "not_found",
@@ -270,6 +301,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 | "/login/bind"
                 | "/login/email"
                 | "/login/oauth"
+                | "/session"
                 | "/cf/provision"
                 | "/recover/cf-prove"
         ) {
@@ -278,7 +310,8 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         if request.method != "POST" {
             return Err(Error::new(405, "method_not_allowed", "use POST"));
         }
-        // No cookie is ever used; requiring JSON also keeps a plain cross-site form out.
+        // Requiring JSON keeps a plain cross-site form out. A route that uses the cookie also
+        // checks the origin.
         if !request
             .content_type
             .is_some_and(|t| t.starts_with("application/json"))
@@ -301,8 +334,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         match path {
             "/signup/email" => self.signup_email(&body, &from, now).await,
             "/login/email" => self.login_email(&body, &from, now).await,
-            "/login/bind" => self.bind_login(&body, &from, now).await,
+            "/login/bind" => self.bind_login(&body, browser, &from, now).await,
             "/login/oauth" => self.login_oauth(&body, &from, now).await,
+            "/session" => self.session(browser, &from, now).await,
             "/cf/provision" => self.provision(&body, &from, now).await,
             _ => self.recover(&body, &from, now).await,
         }
@@ -449,6 +483,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         // The token names nobody until it is verified, so only the shared ceilings apply.
         self.sign_in_ceiling(from, now_ms).await?;
         let login_identity = self.provider_identity(body, now_ms).await?;
+        self.sign_in_as(login_identity, now_ms).await
+    }
+
+    /// Sign in the account of a proven login, creating it on first sight.
+    async fn sign_in_as(&self, login_identity: String, now_ms: i64) -> Result<(u16, Value)> {
         if let Some(account) = self.store.by_login(&login_identity).await? {
             return self.signed_in(&account, now_ms);
         }
@@ -469,6 +508,57 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .await?
             .ok_or_else(Error::storage)?;
         self.signed_in(&account, now_ms)
+    }
+
+    /// The login of the shop customer this browser is signed in as. The id is the key, never the
+    /// address, which the customer can change. Every use of the cookie passes here.
+    async fn shop_identity(&self, browser: Browser<'_>) -> Result<String> {
+        let sessions = self.sessions.as_deref().ok_or(Error::new(
+            501,
+            "provider_not_available",
+            "that sign-in is not available",
+        ))?;
+        // `SameSite` lets other hosts of the same site send the cookie, so the origin decides.
+        if browser.origin != Some(self.config.web_origin.as_str()) {
+            return Err(Error::new(
+                403,
+                "origin_refused",
+                "sign in from the web app",
+            ));
+        }
+        let customer = sessions
+            .customer(browser.cookie.unwrap_or(""))
+            .await?
+            .ok_or(Error::new(401, "signed_out", "sign in first"))?;
+        Ok(format!("sellright:{}:{customer}", sessions.store()))
+    }
+
+    /// `POST /session`: the same answer as `/login/email`, for a signed-in shop customer.
+    async fn session(
+        &self,
+        browser: Browser<'_>,
+        from: &Caller,
+        now_ms: i64,
+    ) -> Result<(u16, Value)> {
+        self.sign_in_ceiling(from, now_ms).await?;
+        let login_identity = self.shop_identity(browser).await?;
+        self.sign_in_as(login_identity, now_ms).await
+    }
+
+    /// Free a shop login for the vault moving to it: signing in once already made an account for
+    /// it. Only an account without a vault is set aside.
+    async fn set_aside_empty(&self, login_identity: &str, keeping: &str) -> Result<()> {
+        let Some(mut other) = self.store.by_login(login_identity).await? else {
+            return Ok(());
+        };
+        if other.account_id == keeping || other.sync_worker_url.is_some() {
+            return Ok(());
+        }
+        other.login_identity = format!("retired:{}", other.account_id);
+        if !self.store.set_login(&other).await? {
+            return Err(Error::storage());
+        }
+        Ok(())
     }
 
     /// The login a provider's ID token names. A token is taken once.
@@ -514,7 +604,17 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     /// (`level1_session`, Contracts v1.3) or a Cloudflare recovery session (`recovery_session`,
     /// Contracts v1.4), both bound to [`ACCOUNT_SERVICE_ORIGIN`]. Worker-scoped tickets
     /// (`access_ticket`, `recovery_ticket`) are refused.
-    async fn bind_login(&self, body: &Body, from: &Caller, now_ms: i64) -> Result<(u16, Value)> {
+    ///
+    /// A `recovery_session` with no new login in the body moves the account to the signed-in shop
+    /// customer. A shop session alone never moves one: the `level1_session` it yields is refused
+    /// here for a shop account.
+    async fn bind_login(
+        &self,
+        body: &Body,
+        browser: Browser<'_>,
+        from: &Caller,
+        now_ms: i64,
+    ) -> Result<(u16, Value)> {
         // An address is known before any check; a provider's subject only after its token is.
         if let Some(email) = body
             .get("email")
@@ -537,8 +637,25 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             ),
             _ => return Err(Error::bad_request()),
         };
+        let new_login = [
+            "provider",
+            "id_token",
+            "email",
+            "account_pw_verifier",
+            "totp_seed",
+        ];
+        let to_shop = domain == RECOVERY_SESSION_DOMAIN
+            && !new_login.iter().any(|name| body.contains_key(*name));
         // The new login is checked before the ticket is spent.
-        let new = if body.contains_key("provider") {
+        let new = if to_shop {
+            Account {
+                account_id: String::new(),
+                login_identity: self.shop_identity(browser).await?,
+                sync_worker_url: None,
+                password_check: None,
+                totp_seed: None,
+            }
+        } else if body.contains_key("provider") {
             Account {
                 account_id: String::new(),
                 login_identity: self.provider_identity(body, now_ms).await?,
@@ -552,6 +669,17 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let mut account = self
             .ticket_account(domain, expected_origin, raw, now_ms)
             .await?;
+        if domain == LEVEL1_SESSION_DOMAIN && account.login_identity.starts_with("sellright:") {
+            return Err(Error::new(
+                403,
+                "recovery_required",
+                "prove the Cloudflare account to change this sign-in",
+            ));
+        }
+        if to_shop {
+            self.set_aside_empty(&new.login_identity, &account.account_id)
+                .await?;
+        }
         account.login_identity = new.login_identity;
         account.password_check = new.password_check;
         account.totp_seed = new.totp_seed;

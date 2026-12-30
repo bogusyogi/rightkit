@@ -4,7 +4,7 @@ The level-1 account service of a user-owned vault: who you are, and where your v
 
 ## Routes (`/api/account/v1`)
 
-All are `POST` with a JSON body. Errors are `{"error":{"code","message"}}`; `429` carries `Retry-After`.
+All are `POST` with a JSON body. Shop sign-in is below. Errors are `{"error":{"code","message"}}`; `429` carries `Retry-After`.
 
 | Route | Body | Returns |
 |---|---|---|
@@ -17,6 +17,21 @@ All are `POST` with a JSON body. Errors are `{"error":{"code","message"}}`; `429
 
 `/login/bind` **replaces** the account's login and authenticator; the old ones stop working. It is also how a forgotten account password is reset.
 
+### Shop sign-in
+
+A web app on the same host as a SellRight store (`/v1/*` is the store, `/api/account/v1/*` this service) signs people in there; sign-up, passwords, Google, Apple, passkeys and mail are the store's. The browser's `sr_cust` cookie reaches both.
+
+| Route | Body | Returns |
+|---|---|---|
+| `POST /session` | `{}` | as `/login/email` |
+| `POST /login/bind` | `{recovery_session}` alone | as `/login/email`; the vault account now belongs to the signed-in customer |
+
+Both need `Origin` equal to `WEB_ORIGIN`; a missing one is refused. The service sends the store only the `sr_cust` cookie, to `GET /v1/shop/auth/me`, with `x-store-slug` and `x-forwarded-host` taken from its own settings, never from the caller. The account is `sellright:<store>:<customer id>`, never the address. A customer whose address is unconfirmed is refused. A store that does not answer is `502`, not signed out.
+
+A lost sign-in is reset at the store. Moving a vault to another customer takes the Cloudflare proof; a shop session alone cannot, and `/login/bind` with its `level1_session` is refused for a shop account.
+
+Settings: `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `WEB_ORIGIN`. Without the first three the routes above answer `501 provider_not_available`. Codes: `signed_out`, `origin_refused`, `email_unverified`, `recovery_required`.
+
 ### Limits
 
 A network is an IPv4 address or an IPv6 /64. A successful request counts like any other and clears nothing. There is no limit on an account alone.
@@ -24,7 +39,7 @@ A network is an IPv4 address or an IPv6 /64. A successful request counts like an
 | Counted | Allowed a minute | Block |
 |---|---|---|
 | one network and one address, on `/login/email` and on `/login/bind` with an email | 5 | 60 s, doubling to an hour |
-| one network, all sign-in routes together (`/login/*`, `/cf/provision`, `/recover/cf-prove`) | 60 | 60 s |
+| one network, all sign-in routes together (`/login/*`, `/session`, `/cf/provision`, `/recover/cf-prove`) | 60 | 60 s |
 | one network, `/signup/email` | 20 | 60 s |
 | one IPv6 /48, sign-in routes and sign-up counted apart | 300 | 60 s |
 

@@ -32,6 +32,8 @@ mod oidc;
 #[cfg(feature = "service")]
 mod provision;
 #[cfg(feature = "service")]
+mod sellright;
+#[cfg(feature = "service")]
 mod service;
 #[cfg(feature = "service")]
 mod store;
@@ -53,8 +55,11 @@ pub use provision::{
     VAULT_APP,
 };
 #[cfg(feature = "service")]
+pub use sellright::{SellRightSessions, Sessions};
+#[cfg(feature = "service")]
 pub use service::{
-    AccountConfig, AccountRequest, AccountResponse, AccountService, API_PREFIX, MAX_BODY_BYTES,
+    AccountConfig, AccountRequest, AccountResponse, AccountService, Browser, API_PREFIX,
+    MAX_BODY_BYTES,
 };
 #[cfg(feature = "service")]
 pub use store::{sql, Account, AccountStore, MemoryAccountStore, SCHEMA_SQL};
@@ -83,4 +88,19 @@ pub struct HttpReply {
 #[async_trait(?Send)]
 pub trait Outbound {
     async fn send(&self, call: HttpCall) -> Result<HttpReply>;
+
+    /// [`Outbound::send`] for a call that must answer soon with little. A host reaching a real
+    /// network overrides this to stop reading at `max_bytes` and to give up after `timeout_ms`.
+    async fn send_bounded(
+        &self,
+        call: HttpCall,
+        max_bytes: usize,
+        _timeout_ms: u64,
+    ) -> Result<HttpReply> {
+        let reply = self.send(call).await?;
+        if reply.body.len() > max_bytes {
+            return Err(Error::upstream());
+        }
+        Ok(reply)
+    }
 }

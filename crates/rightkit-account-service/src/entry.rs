@@ -1,23 +1,28 @@
 //! Cloudflare Workers host: D1 (`DB`), `fetch` for outbound calls, secrets from the environment.
 //!
 //! Secrets: `TICKET_SIGNING_KEY` (64 hex). Vars: `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `WEB_ORIGIN`,
-//! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated).
+//! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated), and for shop sign-in
+//! `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`.
+
+use std::time::Duration;
 
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
+use futures_util::future::{select, Either};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::{
-    event, Context, D1Database, Date, Env, Fetch, Headers, Method, Request, RequestInit,
+    event, Context, D1Database, Date, Delay, Env, Fetch, Headers, Method, Request, RequestInit,
     RequestRedirect, Response, Result as WorkerResult, ScheduleContext, ScheduledEvent,
 };
 
 use crate::error::{Error, Result};
 use crate::store::{sql, Account, AccountStore};
 use crate::{
-    AccountConfig, AccountRequest, AccountService, BundleSource, CloudflareSetupProvisioner,
-    HttpCall, HttpReply, OidcProvider, Outbound, MAX_BODY_BYTES,
+    AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
+    CloudflareSetupProvisioner, HttpCall, HttpReply, OidcProvider, Outbound, SellRightSessions,
+    MAX_BODY_BYTES,
 };
 use rightkit_cloudflare_setup::{WorkerBundle, WorkerModulePart};
 
@@ -200,29 +205,68 @@ impl AccountStore for D1AccountStore {
 
 struct FetchOutbound;
 
+fn upstream<E>(_: E) -> Error {
+    Error::upstream()
+}
+
+async fn fetch_call(call: HttpCall) -> Result<Response> {
+    let headers = Headers::new();
+    for (name, value) in &call.headers {
+        headers.set(name, value).map_err(upstream)?;
+    }
+    let mut init = RequestInit::new();
+    // The set-up also uses PUT, PATCH and DELETE.
+    init.with_method(Method::from(call.method.to_owned()))
+        .with_headers(headers)
+        // A redirect would carry the token, code or cookie elsewhere.
+        .with_redirect(RequestRedirect::Manual);
+    if let Some(body) = call.body {
+        init.with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
+    }
+    let request = Request::new_with_init(&call.url, &init).map_err(upstream)?;
+    Fetch::Request(request).send().await.map_err(upstream)
+}
+
+/// The status, and the body of a `200` read no further than `max_bytes`.
+async fn fetch_capped(call: HttpCall, max_bytes: usize) -> Result<HttpReply> {
+    let mut response = fetch_call(call).await?;
+    let status = response.status_code();
+    let mut body = Vec::new();
+    if status == 200 {
+        let mut stream = response.stream().map_err(upstream)?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(upstream)?;
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(Error::upstream());
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+    Ok(HttpReply { status, body })
+}
+
 #[async_trait(?Send)]
 impl Outbound for FetchOutbound {
     async fn send(&self, call: HttpCall) -> Result<HttpReply> {
-        let upstream = |_| Error::upstream();
-        let headers = Headers::new();
-        for (name, value) in &call.headers {
-            headers.set(name, value).map_err(upstream)?;
-        }
-        let mut init = RequestInit::new();
-        // The set-up also uses PUT, PATCH and DELETE.
-        init.with_method(Method::from(call.method.to_owned()))
-            .with_headers(headers)
-            // A redirect would carry the token or code elsewhere.
-            .with_redirect(RequestRedirect::Manual);
-        if let Some(body) = call.body {
-            init.with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
-        }
-        let request = Request::new_with_init(&call.url, &init).map_err(upstream)?;
-        let mut response = Fetch::Request(request).send().await.map_err(upstream)?;
+        let mut response = fetch_call(call).await?;
         Ok(HttpReply {
             status: response.status_code(),
             body: response.bytes().await.map_err(upstream)?,
         })
+    }
+
+    async fn send_bounded(
+        &self,
+        call: HttpCall,
+        max_bytes: usize,
+        timeout_ms: u64,
+    ) -> Result<HttpReply> {
+        let answer = Box::pin(fetch_capped(call, max_bytes));
+        let timeout = Box::pin(Delay::from(Duration::from_millis(timeout_ms)));
+        match select(answer, timeout).await {
+            Either::Left((reply, _)) => reply,
+            Either::Right(_) => Err(Error::upstream()),
+        }
     }
 }
 
@@ -358,6 +402,8 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
     let path = req.url()?.path().to_owned();
     let content_type = req.headers().get("content-type")?;
     let client_ip = req.headers().get("cf-connecting-ip")?;
+    let origin = req.headers().get("origin")?;
+    let cookie = req.headers().get("cookie")?;
     // Read with a limit: a chunked request declares no length.
     let mut body = Vec::new();
     if method == "POST" {
@@ -371,7 +417,14 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
             }
         }
     }
-    let service = AccountService::new(
+    let setting = |name: &str| env.var(name).map(|v| v.to_string()).unwrap_or_default();
+    let sessions = SellRightSessions::new(
+        FetchOutbound,
+        &setting("IDENTITY_ORIGIN"),
+        &setting("IDENTITY_STORE"),
+        &setting("IDENTITY_STORE_HOST"),
+    );
+    let mut service = AccountService::new(
         D1AccountStore(env.d1("DB")?),
         FetchOutbound,
         CloudflareSetupProvisioner {
@@ -380,15 +433,24 @@ pub async fn fetch(mut req: Request, env: Env, _ctx: Context) -> WorkerResult<Re
         },
         config,
     );
+    if let Some(sessions) = sessions {
+        service = service.with_sessions(Box::new(sessions));
+    }
     let response = service
-        .handle(AccountRequest {
-            method,
-            path: &path,
-            content_type: content_type.as_deref(),
-            client_ip: client_ip.as_deref(),
-            body: &body,
-            now_ms: i64::try_from(Date::now().as_millis()).unwrap_or(0),
-        })
+        .handle_browser(
+            AccountRequest {
+                method,
+                path: &path,
+                content_type: content_type.as_deref(),
+                client_ip: client_ip.as_deref(),
+                body: &body,
+                now_ms: i64::try_from(Date::now().as_millis()).unwrap_or(0),
+            },
+            Browser {
+                origin: origin.as_deref(),
+                cookie: cookie.as_deref(),
+            },
+        )
         .await;
     respond(response.status, response.body, response.retry_after_s)
 }

@@ -37,3 +37,8 @@ CF_REDIRECT_URIS = "https://ward.orthiclabs.com/REPLACE_WITH_CONNECT_PATH"
 # Comma separated. Empty turns that sign-in off.
 GOOGLE_CLIENT_IDS = ""
 APPLE_CLIENT_IDS = ""
+# Shop sign-in (`/session`). All three, or it stays off. The engine's https origin, the store's
+# slug and the store's public host name.
+IDENTITY_ORIGIN = ""
+IDENTITY_STORE = ""
+IDENTITY_STORE_HOST = ""
