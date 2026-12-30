@@ -2,7 +2,7 @@
 
 ## 0.2.5
 
-- Items of the reserved agent collection no longer count as the owner's copy: they do not make an import skip a row, and a plan does not count them.
+- Items of the reserved agent collection no longer count as the owner's copy: they do not make an import skip a row, and a plan does not count them. An export leaves them out, and one made before is read without them (`notes` says how many).
 
 ## 0.2.4
 

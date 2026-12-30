@@ -754,6 +754,17 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertEqual(model.revealed["note"], "synthetic-note")
         XCTAssertTrue(library.itemsRequests.last?.contains(#""op":"reveal""#) == true)
 
+        // A write leaves nothing of the item that was open: it may no longer be what is stored.
+        library.itemsAnswer = #"{"items":["item_9"],"kept":0}"#
+        let purged = try await model.purgeDue()
+        XCTAssertEqual(purged.items, ["item_9"])
+        XCTAssertTrue(library.itemsRequests.last?.contains(#""op":"purge_due""#) == true)
+        XCTAssertTrue(model.revealed.isEmpty)
+        XCTAssertNil(model.detail)
+
+        library.itemsAnswer = #"{"id":"item_1","template":"note","title":"Example","kind":"note","username":null,"origins":[],"folder":"col_1","updated_at":1,"editable":true,"fields":[],"secrets":[]}"#
+        try await model.open("item_1")
+        XCTAssertNotNil(model.detail)
         await session.lock()
         XCTAssertTrue(model.revealed.isEmpty)
         XCTAssertNil(model.detail)

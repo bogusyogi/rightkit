@@ -1278,6 +1278,36 @@ mod tests {
     }
 
     #[test]
+    fn a_passkeys_key_is_neither_offered_nor_shown() -> TestResult {
+        let f = Fixture::new()?;
+        let id = {
+            let mut session = Session::open(&f.path(), &synthetic(), &f.key)?;
+            let folder = store::target_collection(&session.vault)?;
+            let imported = ItemDraft {
+                id: None,
+                collection: folder,
+                kind: ItemKind::Passkey,
+                title: "Example".to_string(),
+                username: None,
+                origins: Vec::new(),
+                fields: BTreeMap::from([("rp_id".to_string(), "example.com".to_string())]),
+                secrets: BTreeMap::from([(
+                    "private_key".to_string(),
+                    SecretString::new(made_up("key")),
+                )]),
+                meta: None,
+                keep_history: true,
+            };
+            session.vault.save(imported, NOW)?.id
+        };
+        let item = f.ask(json!({"op": "item", "id": id}))?;
+        assert_eq!(*at(&item, "/secrets"), json!([]));
+        let reveal = json!({"op": "reveal", "id": id, "field": "private_key"});
+        assert_eq!(f.code(reveal), Some("unsupported"));
+        Ok(())
+    }
+
+    #[test]
     fn only_what_is_overdue_in_the_trash_is_purged() -> TestResult {
         let f = Fixture::new()?;
         let id = f.login("Example")?;

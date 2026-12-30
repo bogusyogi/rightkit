@@ -14,7 +14,9 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rightkit_password_vault::attachment::FIELD_PREFIX;
-use rightkit_password_vault::{ItemKind, ItemMeta, KdfParams, SecretString, Vault};
+use rightkit_password_vault::{
+    ItemKind, ItemMeta, KdfParams, SecretString, Vault, AGENT_COLLECTION,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -77,7 +79,8 @@ pub struct NotCarried {
 }
 
 /// Read every item out of an unlocked vault, secrets included (one `reveal` per secret field). Earlier versions are
-/// not read; their count goes to `versions_left_out`. Attached files are named, not read. Fails with the vault's own error when it is locked.
+/// not read; their count goes to `versions_left_out`. Attached files are named, not read. What the reserved agent
+/// collection holds is the app's own record, not the owner's items: it stays in the vault. Fails with the vault's own error when it is locked.
 pub fn collect_from_vault(vault: &Vault) -> Result<Vec<ExportItem>> {
     let names: HashMap<String, String> = vault
         .collections()?
@@ -86,6 +89,10 @@ pub fn collect_from_vault(vault: &Vault) -> Result<Vec<ExportItem>> {
         .collect();
     let mut out = Vec::new();
     for summary in vault.list()? {
+        let collection = names.get(&summary.collection).cloned().unwrap_or_default();
+        if collection == AGENT_COLLECTION {
+            continue;
+        }
         let mut secrets = BTreeMap::new();
         let (files, fields): (Vec<String>, Vec<String>) = summary
             .secret_fields
@@ -97,7 +104,7 @@ pub fn collect_from_vault(vault: &Vault) -> Result<Vec<ExportItem>> {
         }
         let versions_left_out = vault.versions(&summary.id)?.len();
         out.push(ExportItem {
-            collection: names.get(&summary.collection).cloned().unwrap_or_default(),
+            collection,
             kind: summary.kind,
             title: summary.title,
             username: summary.username,
@@ -346,7 +353,13 @@ fn batch_from_plaintext(plaintext: &[u8], limits: &Limits) -> Result<ImportBatch
     for left in root.leftover("body key ") {
         c.note(format!("{left} is not read"));
     }
+    let mut agents = 0usize;
     for (n, item) in items.iter().enumerate() {
+        // Exports made before 0.2.5 carry the reserved agent collection. Its items never become the owner's.
+        if item.get("collection").and_then(Value::as_str) == Some(AGENT_COLLECTION) {
+            agents += 1;
+            continue;
+        }
         let record = format!("item {}", n + 1);
         let Some(mut w) = Walk::new(item) else {
             c.reject(
@@ -403,6 +416,11 @@ fn batch_from_plaintext(plaintext: &[u8], limits: &Limits) -> Result<ImportBatch
         }
         work.unmapped_all(w.leftover(""));
         c.accept(work)?;
+    }
+    if agents > 0 {
+        c.note(format!(
+            "{agents} items of the app's own agent records are not read"
+        ));
     }
     Ok(c.finish())
 }
@@ -643,6 +661,26 @@ mod tests {
         assert_eq!(pin.map(|f| f.id.as_str()), Some("pin_code"));
         assert_eq!(pin.map(|f| f.label.as_str()), Some("PIN"));
         assert_eq!(pin.map(|f| f.sensitive), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn the_agent_collection_neither_leaves_nor_comes_back() -> Result<()> {
+        let (mut vault, collection) = vault()?;
+        let hidden = vault.add_collection(AGENT_COLLECTION)?.id;
+        vault.save(draft(&collection, ItemKind::Login, "Mine"), 10)?;
+        vault.save(draft(&hidden, ItemKind::Note, "Agent record"), 10)?;
+        let mut items = collect_from_vault(&vault)?;
+        let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, ["Mine"]);
+        // An older export carried them: they are left in the file.
+        for item in &mut items {
+            item.collection = AGENT_COLLECTION.to_string();
+        }
+        let (sealed, _) = export_encrypted_reported(&items, PASSPHRASE, KdfParams::minimum())?;
+        let back = import_encrypted_export(&sealed, PASSPHRASE, &Limits::default())?;
+        assert!(back.items.is_empty());
+        assert_eq!(back.report.notes.len(), 1);
         Ok(())
     }
 
