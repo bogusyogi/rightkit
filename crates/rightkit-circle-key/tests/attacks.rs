@@ -203,7 +203,7 @@ fn removing_the_parent_removes_every_child() {
     let (_, second) = w.chain();
     let mut checker = w.checker();
     checker
-        .apply_removals(&w.removals(1, &[&w.grant_id]))
+        .apply_removals(&w.removals(1, &[&w.grant_id]), NOW)
         .unwrap();
     assert_eq!(checker.check(&first, NOW), Err(Refused::Removed));
     assert_eq!(checker.check(&second, NOW), Err(Refused::Removed));
@@ -216,7 +216,7 @@ fn one_session_can_be_removed_alone() {
     let (_, second) = w.chain();
     let mut checker = w.checker();
     checker
-        .apply_removals(&w.removals(1, &[&session_id(gone.public())]))
+        .apply_removals(&w.removals(1, &[&session_id(gone.public())]), NOW)
         .unwrap();
     assert_eq!(checker.check(&first, NOW), Err(Refused::Removed));
     assert!(checker.check(&second, NOW).is_ok());
@@ -228,11 +228,11 @@ fn a_removed_id_stays_removed_whatever_list_comes_next() {
     let (_, chain) = w.chain();
     let mut checker = w.checker();
     checker
-        .apply_removals(&w.removals(5, &[&w.grant_id]))
+        .apply_removals(&w.removals(5, &[&w.grant_id]), NOW)
         .unwrap();
     // An owner computer that had not heard of it signs a higher number, and an older list turns up.
-    let _ = checker.apply_removals(&w.removals(6, &[]));
-    let _ = checker.apply_removals(&w.removals(1, &[]));
+    let _ = checker.apply_removals(&w.removals(6, &[]), NOW);
+    let _ = checker.apply_removals(&w.removals(1, &[]), NOW);
     assert_eq!(checker.check(&chain, NOW), Err(Refused::Removed));
 }
 
@@ -243,7 +243,7 @@ fn two_lists_with_one_number_both_count() {
     let (second, two) = w.chain();
     let mut checker = w.checker();
     for id in [session_id(first.public()), session_id(second.public())] {
-        checker.apply_removals(&w.removals(3, &[&id])).unwrap();
+        checker.apply_removals(&w.removals(3, &[&id]), NOW).unwrap();
     }
     assert_eq!(checker.check(&one, NOW), Err(Refused::Removed));
     assert_eq!(checker.check(&two, NOW), Err(Refused::Removed));
@@ -258,7 +258,10 @@ fn only_an_owner_device_removes() {
         removed: vec![],
     }
     .signed(&w.cloud);
-    assert_eq!(w.checker().apply_removals(&forged), Err(Refused::NotOwner));
+    assert_eq!(
+        w.checker().apply_removals(&forged, NOW),
+        Err(Refused::NotOwner)
+    );
 }
 
 #[test]
@@ -267,7 +270,7 @@ fn what_was_removed_survives_a_restart_and_is_forgotten_only_after_ninety_days()
     let (_, chain) = w.chain();
     let mut checker = w.checker();
     checker
-        .apply_removals(&w.removals(1, &[&w.grant_id]))
+        .apply_removals(&w.removals(1, &[&w.grant_id]), NOW)
         .unwrap();
     let kept = checker.removed().clone();
     let mut restarted = w.checker();
@@ -285,11 +288,13 @@ fn what_was_removed_survives_a_restart_and_is_forgotten_only_after_ninety_days()
 fn a_list_that_a_later_one_covers_is_not_kept() {
     let w = world();
     let mut checker = w.checker();
-    checker.apply_removals(&w.removals(1, &["a"])).unwrap();
-    checker.apply_removals(&w.removals(2, &["a", "b"])).unwrap();
-    checker.apply_removals(&w.removals(3, &["c"])).unwrap();
+    checker.apply_removals(&w.removals(1, &["a"]), NOW).unwrap();
+    checker
+        .apply_removals(&w.removals(2, &["a", "b"]), NOW)
+        .unwrap();
+    checker.apply_removals(&w.removals(3, &["c"]), NOW).unwrap();
     assert_eq!(checker.removals().count(), 2);
-    assert!(!checker.apply_removals(&w.removals(1, &["a"])).unwrap());
+    assert!(!checker.apply_removals(&w.removals(1, &["a"]), NOW).unwrap());
 }
 
 #[test]
@@ -299,11 +304,32 @@ fn a_grant_stops_counting_when_its_owner_device_leaves_and_removals_stay() {
     let (gone, other) = w.chain();
     let mut checker = w.checker();
     checker
-        .apply_removals(&w.removals(1, &[&session_id(gone.public())]))
+        .apply_removals(&w.removals(1, &[&session_id(gone.public())]), NOW)
         .unwrap();
     checker.set_owners(vec![]);
     assert_eq!(checker.check(&chain, NOW), Err(Refused::NotOwner));
     checker.set_owners(vec![w.owner.sign_public()]);
     assert!(checker.check(&chain, NOW).is_ok());
     assert_eq!(checker.check(&other, NOW), Err(Refused::Removed));
+}
+
+#[test]
+fn a_removal_signed_with_a_clock_that_is_behind_lasts_as_long_as_the_key() {
+    let w = world();
+    let (_, chain) = w.chain();
+    let late = Removals {
+        seq: 1,
+        issued_at: NOW - 100 * 24 * 3600,
+        removed: vec![w.grant_id.clone()],
+    }
+    .signed(&w.owner);
+    let mut checker = w.checker();
+    assert!(checker.apply_removals(&late, NOW).unwrap());
+    checker.forget(NOW + 1, |_| false);
+    assert_eq!(checker.check(&chain, NOW), Err(Refused::Removed));
+    assert_eq!(checker.removals().count(), 1, "others still hear of it");
+    // Hearing the same list again does not make it last longer.
+    assert!(!checker.apply_removals(&late, NOW + 1000).unwrap());
+    checker.forget(NOW + MAX_CLOUD_SECS + 400, |_| false);
+    assert!(!checker.is_removed(&w.grant_id));
 }

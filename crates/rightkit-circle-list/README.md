@@ -15,6 +15,7 @@ let until = circle.admit(&endpoint, now);
 - The highest entry seen is pinned: a shorter list, or one that differs at that place, is refused and the list held stays.
 - The recovery code's entry and the sign-in entry are not devices and are never admitted.
 - A device's roster id is not an iroh endpoint id. The device binds its endpoint with a statement signed by its roster signing key; a higher number replaces a lower one; no device's signing key may be an endpoint.
+- Accepted limit: the device does not prove that it holds the endpoint's key. A false statement admits nobody else, because the relay asks for that key at sign-in; but a device that named a guest's endpoint and is then removed has that guest refused until an active device names the endpoint.
 - A list read more than `max_age_ms` ago admits nobody.
 - A removal wins over any other grant: an endpoint a removed device had named is refused, also where an access list would let it in, unless an active device names it now. This reaches only endpoints whose statement this Worker has taken.
 

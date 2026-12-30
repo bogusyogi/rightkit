@@ -532,7 +532,7 @@ impl Running {
     fn learn(&mut self, list: &Signed) {
         let mut checker = Checker::new(self.trust.owners.clone());
         checker.restore(&self.trust.removed);
-        if checker.apply_removals(list) == Ok(true) {
+        if checker.apply_removals(list, now()) == Ok(true) {
             self.trust.removed = checker.removed().clone();
             self.inbox.removals(&self.trust.removed);
         }
@@ -615,7 +615,7 @@ async fn read(socket: &mut Socket) -> Result<FromMailbox, String> {
         match socket.next().await {
             Some(Ok(Message::Text(text))) => {
                 return serde_json::from_str(text.as_str())
-                    .map_err(|_| "not a mailbox message".into())
+                    .map_err(|_| "not a mailbox message".into());
             }
             Some(Ok(Message::Close(_))) | None => return Err("closed".into()),
             Some(Ok(_)) => continue,
