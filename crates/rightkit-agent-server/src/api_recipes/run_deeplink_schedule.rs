@@ -1,4 +1,6 @@
-async fn render_recipe_handler(
+use super::*;
+
+pub(super) async fn render_recipe_handler(
     State(state): State<DaemonState>,
     Json(body): Json<RenderRecipeRequest>,
 ) -> Result<Json<RenderedRecipe>, RecipeApiError> {
@@ -8,7 +10,7 @@ async fn render_recipe_handler(
     Ok(Json(rendered))
 }
 
-async fn run_recipe_handler(
+pub(super) async fn run_recipe_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -129,7 +131,7 @@ async fn run_recipe_handler(
     Ok(Json(run))
 }
 
-fn recipe_run_artifact(
+pub(super) fn recipe_run_artifact(
     installed: &InstalledRecipe,
     rendered: &RenderedRecipe,
     run_id: &str,
@@ -162,14 +164,14 @@ fn recipe_run_artifact(
     }
 }
 
-async fn list_recipe_runs_handler(
+pub(super) async fn list_recipe_runs_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Json<Vec<RecipeRun>> {
     Json(lock_recover(&state.recipes, "state.recipes").runs(&id))
 }
 
-async fn create_recipe_deeplink_handler(
+pub(super) async fn create_recipe_deeplink_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     Json(body): Json<CreateRecipeDeeplinkRequest>,
@@ -191,7 +193,7 @@ async fn create_recipe_deeplink_handler(
     Ok(Json(link))
 }
 
-async fn parse_recipe_deeplink_handler(
+pub(super) async fn parse_recipe_deeplink_handler(
     State(state): State<DaemonState>,
     Json(body): Json<ParseRecipeDeeplinkRequest>,
 ) -> Result<Json<RecipeDeeplink>, RecipeApiError> {
@@ -208,7 +210,7 @@ async fn parse_recipe_deeplink_handler(
     Ok(Json(link))
 }
 
-async fn schedule_recipe_handler(
+pub(super) async fn schedule_recipe_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,

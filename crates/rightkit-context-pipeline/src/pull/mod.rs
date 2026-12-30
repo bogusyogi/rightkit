@@ -1,0 +1,60 @@
+pub mod cli;
+pub mod delivery_acknowledgement;
+pub mod delivery_state;
+pub mod federation;
+pub mod federation_sources;
+pub mod metrics;
+pub mod native_federation;
+pub mod placement;
+pub mod plain_search;
+
+// Reduction, selection, protected-span validation, spill, and recovery are
+// Pull-owned implementation modules. Files retain their historical location
+// until a source-compatible move can be made without changing the wire.
+#[path = "../push/api.rs"]
+pub mod api;
+#[path = "../push/ast.rs"]
+pub mod ast;
+#[path = "../push/compress.rs"]
+pub mod compress;
+#[path = "../push/compression_provider.rs"]
+pub mod compression_provider;
+#[path = "../push/delivery.rs"]
+pub mod delivery;
+#[path = "../push/egress.rs"]
+pub mod egress;
+#[path = "../push/fidelity.rs"]
+pub mod fidelity;
+#[path = "../push/packet_selection.rs"]
+pub mod packet_selection;
+#[path = "../push/prep.rs"]
+pub mod prep;
+#[path = "../push/recovery.rs"]
+pub mod recovery;
+#[path = "../push/secret_check.rs"]
+pub mod secret_check;
+#[path = "../push/selection.rs"]
+pub mod selection;
+#[path = "../push/skel.rs"]
+pub mod skel;
+#[path = "../push/telemetry.rs"]
+pub mod telemetry;
+#[path = "../push/truncate.rs"]
+pub mod truncate;
+
+pub use prep::{
+    prep_files_with_budget_and_policy, prep_files_with_policy, PrepPolicy, PushPolicy,
+    QueryAwarePolicy,
+};
+
+/// Pull is the only runtime namespace that exposes final evidence admission.
+/// The pure policy remains implemented by `cortex-core`; this is its single
+/// Membrane-owned public route.
+pub mod planner {
+    pub use rightkit_memory_core::planner::*;
+}
+
+/// Pull's stable operation identity, used by diagnostics and capability
+/// reports so every surface exposes the same six-axis vocabulary.
+pub const AXIS: &str = "pull";
+pub const OPERATION_NAMESPACE: &str = "membrane.pull";

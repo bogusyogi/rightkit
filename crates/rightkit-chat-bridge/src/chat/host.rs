@@ -2,13 +2,22 @@
 //! session-folder watch, the two-second tick, the control-request reader with stall replacement
 //! and panic containment, and the status object. The host supplies [`HostHooks`].
 
-use super::store::{SWITCHES, Switch};
-use super::{Store, deliver_claude, hub, roster};
-use rightkit_wait::{Replaceable, Wake, Watch};
-use serde_json::{Value, json};
+use super::Store;
+use super::deliver_claude;
+use super::hub;
+use super::roster;
+use super::store::SWITCHES;
+use super::store::Switch;
+use rightkit_wait::Replaceable;
+use rightkit_wait::Wake;
+use rightkit_wait::Watch;
+use serde_json::Value;
+use serde_json::json;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::Instant;
 
 /// What the loops ask of their host.
 pub trait HostHooks: Send + Sync + 'static {
@@ -36,6 +45,7 @@ const CONTROL_WATCH: Watch = Watch {
     full: rightkit_wait::named("share start_control full"),
     full_pause: Duration::from_secs(5),
 };
+
 const CONTROL_STAGES: [&str; 4] = [
     "open the store",
     "read the requests",

@@ -1,0 +1,28 @@
+[package]
+name = "rightkit-tui-composer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Multi-line prompt composer for terminal UIs: textarea, Vim keymap, history, drafts and completion popups"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "NOTICE", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_tui_composer"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-tui-terminal = { version = "0.1.0", path = "../rightkit-tui-terminal" }
+rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-widget-ref", "unstable-rendered-line-info", "unstable-backend-writer", "scrolling-regions"] }
+crossterm = { version = "0.29" }
+unicode-width = { version = "0.2" }
+unicode-segmentation = { version = "1" }
+textwrap = { version = "0.16" }
+tracing = { version = "0.1", features = ["log"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile = { version = "3" }

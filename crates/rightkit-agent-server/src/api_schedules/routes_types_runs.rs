@@ -1,30 +1,8 @@
-use axum::{
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::Json,
-    routing::{get, patch, post, put},
-    Router,
-};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path as FsPath, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use super::*;
 
-use rightkit_agent_engine_protocol::ScheduleRunState as StoredScheduleRunState;
-use rightkit_scheduler::store::{entry_of, set_entry, set_paused, ScheduleStore};
-
-use crate::api::{require_license_feature, DaemonState};
-use crate::api_permissions::enforce_trusted_source_authority;
-use crate::scheduler::{DeliveryTarget, ScheduleEntry};
-
-pub use super::{
-    BotProfileV1, BotTriggerBinding, BrowserPolicy, MisfirePolicy, ScheduleKind,
-    ScheduleLifecycleState,
-};
-
-static TRANSIENT_BOT_RUNS: OnceLock<Mutex<HashMap<String, (ScheduleEntry, BotProfileV1)>>> =
-    OnceLock::new();
+pub(super) static TRANSIENT_BOT_RUNS: OnceLock<
+    Mutex<HashMap<String, (ScheduleEntry, BotProfileV1)>>,
+> = OnceLock::new();
 
 pub(crate) fn register_transient_bot_run(entry: ScheduleEntry, profile: BotProfileV1) {
     TRANSIENT_BOT_RUNS
@@ -74,7 +52,7 @@ pub fn schedule_routes() -> Router<DaemonState> {
         .route("/bots/{id}/export", get(export_bot_handler))
 }
 
-async fn admit_schedule_event_handler(
+pub(super) async fn admit_schedule_event_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -196,7 +174,11 @@ pub struct ScheduleWorkspaceQuery {
     pub workspace_root: String,
 }
 
-fn preview_schedule(expr: &str, time_zone: &str, now_minute: i64) -> Result<Option<i64>, String> {
+pub(super) fn preview_schedule(
+    expr: &str,
+    time_zone: &str,
+    now_minute: i64,
+) -> Result<Option<i64>, String> {
     if let Some(raw) = expr.strip_prefix("once:") {
         return raw
             .parse::<i64>()
@@ -231,11 +213,11 @@ fn preview_schedule(expr: &str, time_zone: &str, now_minute: i64) -> Result<Opti
         .map(|value| value.map(|minute| minute * 60_000))
 }
 
-fn bot_definition_id(id: &str) -> String {
+pub(super) fn bot_definition_id(id: &str) -> String {
     format!("bot:{id}")
 }
 
-fn bot_content_hash(profile: &BotProfileV1) -> Result<String, StatusCode> {
+pub(super) fn bot_content_hash(profile: &BotProfileV1) -> Result<String, StatusCode> {
     let bytes = serde_json::to_vec(profile).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(format!(
         "sha256:{}",
@@ -243,7 +225,10 @@ fn bot_content_hash(profile: &BotProfileV1) -> Result<String, StatusCode> {
     ))
 }
 
-async fn read_bot_profile(state: &DaemonState, id: &str) -> Result<BotProfileV1, StatusCode> {
+pub(super) async fn read_bot_profile(
+    state: &DaemonState,
+    id: &str,
+) -> Result<BotProfileV1, StatusCode> {
     let storage = state
         .storage
         .as_ref()
@@ -264,7 +249,7 @@ async fn read_bot_profile(state: &DaemonState, id: &str) -> Result<BotProfileV1,
     serde_json::from_str(&version.definition_json).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn write_bot_profile(
+pub(super) async fn write_bot_profile(
     state: &DaemonState,
     profile: &BotProfileV1,
 ) -> Result<BotProfileV1, StatusCode> {
@@ -319,7 +304,9 @@ async fn write_bot_profile(
     Ok(persisted)
 }
 
-async fn list_bots_handler(State(state): State<DaemonState>) -> Result<Json<Value>, StatusCode> {
+pub(super) async fn list_bots_handler(
+    State(state): State<DaemonState>,
+) -> Result<Json<Value>, StatusCode> {
     let storage = state
         .storage
         .as_ref()
@@ -335,14 +322,14 @@ async fn list_bots_handler(State(state): State<DaemonState>) -> Result<Json<Valu
     Ok(Json(json!({"bots": rows})))
 }
 
-async fn show_bot_handler(
+pub(super) async fn show_bot_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<BotProfileV1>, StatusCode> {
     Ok(Json(read_bot_profile(&state, &id).await?))
 }
 
-async fn update_bot_handler(
+pub(super) async fn update_bot_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -364,7 +351,7 @@ async fn update_bot_handler(
     Ok(Json(persisted))
 }
 
-fn bot_profile_root(profile: &BotProfileV1, query: &ScheduleWorkspaceQuery) -> PathBuf {
+pub(super) fn bot_profile_root(profile: &BotProfileV1, query: &ScheduleWorkspaceQuery) -> PathBuf {
     if query.workspace_root.trim().is_empty() {
         profile
             .default_project
@@ -378,19 +365,22 @@ fn bot_profile_root(profile: &BotProfileV1, query: &ScheduleWorkspaceQuery) -> P
     }
 }
 
-fn bot_trigger_schedule_id(profile: &BotProfileV1, trigger: &BotTriggerBinding) -> String {
+pub(super) fn bot_trigger_schedule_id(
+    profile: &BotProfileV1,
+    trigger: &BotTriggerBinding,
+) -> String {
     let digest = rightkit_crypto::sha256(format!("{}:{}", profile.id, trigger.id).as_bytes());
     format!("bot-{}", &rightkit_crypto::hex_encode(&digest)[..24])
 }
 
-fn validate_bot_trigger_schedules(profile: &BotProfileV1) -> Result<(), StatusCode> {
+pub(super) fn validate_bot_trigger_schedules(profile: &BotProfileV1) -> Result<(), StatusCode> {
     for trigger in &profile.triggers {
         bot_trigger_spec(trigger)?;
     }
     Ok(())
 }
 
-fn bot_trigger_spec(
+pub(super) fn bot_trigger_spec(
     trigger: &BotTriggerBinding,
 ) -> Result<crate::scheduler::ScheduleSpec, StatusCode> {
     let expression = trigger
@@ -411,7 +401,7 @@ fn bot_trigger_spec(
     Ok(spec)
 }
 
-async fn remove_bot_trigger_schedules(
+pub(super) async fn remove_bot_trigger_schedules(
     state: &DaemonState,
     root: &FsPath,
     bot_id: &str,
@@ -438,7 +428,7 @@ async fn remove_bot_trigger_schedules(
 }
 
 /// The schedules made from the triggers of bot `bot_id`.
-fn bot_schedule_ids(records: &Map<String, Value>, bot_id: &str) -> Vec<String> {
+pub(super) fn bot_schedule_ids(records: &Map<String, Value>, bot_id: &str) -> Vec<String> {
     records
         .iter()
         .filter(|(_, record)| {
@@ -448,7 +438,7 @@ fn bot_schedule_ids(records: &Map<String, Value>, bot_id: &str) -> Vec<String> {
         .collect()
 }
 
-async fn sync_bot_trigger_schedules(
+pub(super) async fn sync_bot_trigger_schedules(
     state: &DaemonState,
     root: &FsPath,
     profile: &BotProfileV1,
@@ -538,7 +528,7 @@ async fn sync_bot_trigger_schedules(
     Ok(())
 }
 
-async fn create_bot_handler(
+pub(super) async fn create_bot_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -555,7 +545,7 @@ async fn create_bot_handler(
     Ok((StatusCode::CREATED, Json(persisted)))
 }
 
-async fn delete_bot_handler(
+pub(super) async fn delete_bot_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -591,7 +581,7 @@ async fn delete_bot_handler(
     Ok(Json(json!({"deleted": true, "id": id})))
 }
 
-async fn import_bot_handler(
+pub(super) async fn import_bot_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -624,7 +614,7 @@ async fn import_bot_handler(
     Ok((StatusCode::CREATED, Json(persisted)))
 }
 
-async fn export_bot_handler(
+pub(super) async fn export_bot_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -652,7 +642,7 @@ async fn export_bot_handler(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn run_bot_handler(
+pub(super) async fn run_bot_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -700,7 +690,7 @@ async fn run_bot_handler(
     ))
 }
 
-const MAX_SCHEDULE_ADMIN_AUDIT_EVENTS: usize = 500;
+pub(super) const MAX_SCHEDULE_ADMIN_AUDIT_EVENTS: usize = 500;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -723,7 +713,7 @@ pub struct StoredScheduleAdminAuditEvent {
     pub details: serde_json::Value,
 }
 
-async fn list_schedules_handler(
+pub(super) async fn list_schedules_handler(
     Query(q): Query<ScheduleWorkspaceQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let root = schedule_workspace_root(&q);
@@ -796,7 +786,7 @@ pub fn schedule_runs_for(
         .collect()
 }
 
-async fn schedule_runs_handler(
+pub(super) async fn schedule_runs_handler(
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -817,7 +807,7 @@ async fn schedule_runs_handler(
     })))
 }
 
-async fn schedule_admin_audit_handler(
+pub(super) async fn schedule_admin_audit_handler(
     Query(q): Query<ScheduleWorkspaceQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let root = schedule_workspace_root(&q);

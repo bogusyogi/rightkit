@@ -1,4 +1,6 @@
-fn normalize_mcp_channel_permissions(
+use super::*;
+
+pub(super) fn normalize_mcp_channel_permissions(
     permissions: Option<rightkit_mcp::agent_mcp::McpChannelPermissions>,
 ) -> Option<rightkit_mcp::agent_mcp::McpChannelPermissions> {
     let permissions = permissions?;
@@ -21,7 +23,7 @@ fn normalize_mcp_channel_permissions(
     })
 }
 
-async fn probe_mcp_server_handler(
+pub(super) async fn probe_mcp_server_handler(
     State(state): State<DaemonState>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,

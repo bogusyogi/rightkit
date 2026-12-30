@@ -62,13 +62,13 @@ const coversSchemas = (contract, generatedRoutes) => {
       "/bots", "/workspace/", "/delivery/", "/environments", "/attention/", "/cloud-workspaces", "/forges",
     ].some((prefix) => target.startsWith(prefix));
   };
-  const covered = (name, next) => {
-    const body = contract.match(new RegExp(`fn ${name}[^]*?\\n}\\s*\\nfn ${next}`))?.[0];
-    assert.ok(body, `expected ${name}() before ${next}()`);
+  const covered = (name) => {
+    const body = contract.match(new RegExp(`fn ${name}\\([^]*?\\n}\\n`))?.[0];
+    assert.ok(body, `expected ${name}()`);
     return new Set([...body.matchAll(/\("([a-z]+)",\s*"([^"]+)"\)/g)].map((match) => `${match[1].toUpperCase()} ${colon(match[2])}`));
   };
-  const responses = covered("openapi_response_schema", "openapi_path");
-  const requests = covered("openapi_request_schema", "openapi_response_schema");
+  const responses = covered("openapi_response_schema");
+  const requests = covered("openapi_request_schema");
   // The CLI provider responses are reached by a prefix guard into their own file.
   assert.match(contract, /cli_provider_response_schema\(method, path\)/);
   const cli = read(`${server}/src/api_contract/cli_provider_schemas.rs`);
@@ -161,7 +161,7 @@ const mirrorsSessionRows = (handler, daemonRow, types) => {
 };
 
 test("SessionRow mirrors the rows the daemon session list sends", () => {
-  const handler = read(`${server}/src/api_sessions/lifecycle.rs`);
+  const handler = read(`${server}/src/api_sessions/lifecycle/fork_session_request.rs`);
   const daemonRow = read(`${server}/src/api_session_config_messages_title.rs`);
   const types = read("src/lib/types/sessions-tools.ts");
   mirrorsSessionRows(handler, daemonRow, types);

@@ -5,8 +5,9 @@
 //!   <program> --principal <id> [--harness <name>] [--broker <state-dir>]
 //! ```
 //!
-//! It serves typed tools over stdio (stdout carries only the MCP protocol) and reads nothing from the environment. The
-//! host is the desktop engine installed beside the program. With the `broker` feature and a broker program named,
+//! It serves typed tools over stdio (stdout carries only the MCP protocol). The one thing it reads from the environment
+//! is the pairing's capability token, in [`TOKEN_ENV`], which it removes at once; a token on the command line is refused.
+//! The host is the desktop engine installed beside the program. With the `broker` feature and a broker program named,
 //! `--broker` takes the state directory of a workload machine's broker, and the host is that broker instead. Either way
 //! the OS must identify the executable installed beside the program before any byte is sent.
 
@@ -16,7 +17,11 @@ use std::sync::Arc;
 
 use rightkit_daemon::{executable_name, HostExpectation, Suite};
 
-use crate::{serve_stdio, AgentServerConfig, DaemonEngine, EngineOptions, SessionDeclaration};
+use zeroize::Zeroizing;
+
+use crate::{
+    serve_stdio, AgentServerConfig, DaemonEngine, EngineOptions, SessionDeclaration, TOKEN_ENV,
+};
 
 /// What one app's MCP server program is.
 pub struct Program<'a> {
@@ -75,15 +80,35 @@ fn host(program: &Program<'_>, state_dir: Option<&str>) -> Result<(Suite, String
     Ok((suite, executable_name(broker)))
 }
 
-fn serve(program: &Program<'_>, args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
+/// Whether `arg` is an attempt to pass the capability token on the command line.
+fn carries_token(arg: &str) -> bool {
+    arg.starts_with("--token") || arg.starts_with("--principal-token") || arg.starts_with("at_")
+}
+
+fn serve(
+    program: &Program<'_>,
+    args: impl IntoIterator<Item = OsString>,
+    token: Option<Zeroizing<String>>,
+) -> Result<(), String> {
     let mut args = args
         .into_iter()
         .map(|arg| arg.into_string().ok())
         .collect::<Option<Vec<String>>>()
         .ok_or_else(|| usage(program))?;
+    if args.iter().any(|arg| carries_token(arg)) {
+        return Err(format!(
+            "the capability token is read from {TOKEN_ENV}, never from the command line"
+        ));
+    }
     let state_dir =
         SessionDeclaration::take_flag(&mut args, "--broker").map_err(|_| usage(program))?;
-    let declaration = SessionDeclaration::from_args(&args).map_err(|_| usage(program))?;
+    let mut declaration = SessionDeclaration::from_args(&args).map_err(|_| usage(program))?;
+    if let Some(token) = token {
+        declaration = declaration.with_token(&token);
+        declaration
+            .check()
+            .map_err(|_| format!("{TOKEN_ENV} is not a capability token"))?;
+    }
     let (suite, host_file) = host(program, state_dir.as_deref())?;
     let expect = HostExpectation::sibling_executable(host_file)
         .map_err(|_| "the host executable could not be located".to_string())?;
@@ -100,7 +125,10 @@ fn serve(program: &Program<'_>, args: impl IntoIterator<Item = OsString>) -> Res
 /// Runs the server until its input ends, `args` being the words after the program name. Exits 0, or 2 with one line on
 /// stderr.
 pub fn run_program(program: &Program<'_>, args: impl IntoIterator<Item = OsString>) -> ExitCode {
-    match serve(program, args) {
+    // Read before anything else runs, and removed so nothing this process starts inherits it.
+    let token = std::env::var(TOKEN_ENV).ok().map(Zeroizing::new);
+    std::env::remove_var(TOKEN_ENV);
+    match serve(program, args, token) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // stderr only: stdout belongs to the MCP protocol.
@@ -162,9 +190,24 @@ mod tests {
     }
 
     #[test]
+    fn a_token_on_the_command_line_is_refused() {
+        for line in [
+            "--principal p --token at_00",
+            "--principal p --token=at_00",
+            "--principal p --principal-token at_00",
+            "--principal p --harness at_00",
+        ] {
+            let args = line.split_whitespace().map(OsString::from);
+            let refused = serve(&program(None), args, None).err().unwrap_or_default();
+            assert!(refused.contains(TOKEN_ENV), "{line}: {refused}");
+            assert!(!refused.contains("at_00"), "the refusal echoes the token");
+        }
+    }
+
+    #[test]
     fn a_command_line_without_a_principal_is_the_usage() {
         assert_eq!(
-            serve(&program(None), Vec::new()),
+            serve(&program(None), Vec::new(), None),
             Err("usage: tv-mcp --principal <id> [--harness <name>]".to_string())
         );
     }

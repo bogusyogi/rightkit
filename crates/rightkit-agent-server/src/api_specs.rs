@@ -128,26 +128,50 @@ pub(crate) fn build_basic_spec(
     Ok(spec)
 }
 
-include!("api_specs/types.rs");
+#[path = "api_specs/types.rs"]
+mod types;
+use types::*;
 
-include!("api_specs/openapi_components.rs");
+#[path = "api_specs/openapi_components.rs"]
+mod openapi_components;
+pub(crate) use openapi_components::*;
 
-include!("api_specs/schema_helpers.rs");
+#[path = "api_specs/schema_helpers.rs"]
+mod schema_helpers;
+use schema_helpers::*;
 
-include!("api_specs/handlers_core.rs");
+#[path = "api_specs/handlers_core.rs"]
+mod handlers_core;
+use handlers_core::*;
 
-include!("api_specs/handlers_review.rs");
+#[path = "api_specs/handlers_review.rs"]
+mod handlers_review;
+use handlers_review::*;
 
-include!("api_specs/planning.rs");
+#[path = "api_specs/planning.rs"]
+mod planning;
+use planning::*;
 
-include!("api_specs/evidence_live.rs");
+#[path = "api_specs/evidence_live.rs"]
+mod evidence_live;
+use evidence_live::*;
 
-include!("api_specs/evidence_tool_calls.rs");
+#[path = "api_specs/evidence_tool_calls.rs"]
+mod evidence_tool_calls;
+use evidence_tool_calls::*;
 
-include!("api_specs/evidence_tool_approvals.rs");
+#[path = "api_specs/evidence_tool_approvals.rs"]
+mod evidence_tool_approvals;
+use evidence_tool_approvals::*;
 
-include!("api_specs/evidence_protocol.rs");
+#[path = "api_specs/evidence_protocol.rs"]
+mod evidence_protocol;
+use evidence_protocol::*;
 
-include!("api_specs/utilities.rs");
+#[path = "api_specs/utilities.rs"]
+mod utilities;
+use utilities::*;
 
-include!("api_specs/error.rs");
+#[path = "api_specs/error.rs"]
+mod error;
+use error::*;

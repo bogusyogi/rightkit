@@ -104,7 +104,7 @@ if (process.platform !== "win32") {
     fs.mkdirSync(out);
     const result = await measureCrate({ crate: "rightkit-demo", profile: "dev", system: "linux", commit: "a".repeat(40), root: dir, out, cargo, width: 2 });
     const phases = [...new Set(result.rows.map((r) => r.phase))];
-    assert.deepEqual(phases, ["library-with-dependencies", "library-own", "dependencies (derived)", "clippy", "tests-build", "program alone", "side by side", "side by side (all together)"]);
+    assert.deepEqual(phases, ["library-with-dependencies", "library-own", "dependencies (derived)", "clippy", "tests-build", "doc-examples", "program alone", "side by side", "side by side (all together)"]);
     assert.ok(result.rows.filter((r) => r.phase === "program alone").every((r) => r.status === "pass"));
     assert.equal(result.red_only_together.length, 1, "exactly one of the two programs fails side by side");
     assert.ok(["alpha (test)", "beta (test)"].includes(result.red_only_together[0].program));

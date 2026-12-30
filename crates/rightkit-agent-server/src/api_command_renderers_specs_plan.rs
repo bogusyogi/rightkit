@@ -1,4 +1,10 @@
-fn command_spec_plan(state: &DaemonState, spec_id: &str, args: &[String]) -> CommandResult {
+use super::*;
+
+pub(super) fn command_spec_plan(
+    state: &DaemonState,
+    spec_id: &str,
+    args: &[String],
+) -> CommandResult {
     let (constraints, include_verification) = command_spec_plan_args(args);
     let (created_count, skipped_count, tasks_len, analysis, persist_result) = {
         let mut store = lock_recover(&state.specs, "state.specs");
@@ -59,7 +65,11 @@ fn command_spec_plan(state: &DaemonState, spec_id: &str, args: &[String]) -> Com
     ))
 }
 
-fn command_spec_checklist(state: &DaemonState, spec_id: &str, args: &[String]) -> CommandResult {
+pub(super) fn command_spec_checklist(
+    state: &DaemonState,
+    spec_id: &str,
+    args: &[String],
+) -> CommandResult {
     let focus = command_option_value(args, "--focus");
     let (ready, blocker_count, warning_count, findings, persist_result) = {
         let mut store = lock_recover(&state.specs, "state.specs");
@@ -130,7 +140,7 @@ fn command_spec_checklist(state: &DaemonState, spec_id: &str, args: &[String]) -
     command_ok(output)
 }
 
-async fn command_spec_implement(
+pub(super) async fn command_spec_implement(
     state: &DaemonState,
     spec_id: &str,
     args: &[String],

@@ -1,0 +1,30 @@
+[package]
+autotests = false
+autobins = false
+name = "rightkit-agent-server-contract"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_agent_server_contract"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
+rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
+rightkit-agent-learning = { version = "0.2.0", path = "../rightkit-agent-learning" }
+rightkit-agent-orchestration = { version = "0.4.0", path = "../rightkit-agent-orchestration" , features = ["coding", "coding-host"] }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", features = ["tokio"] }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_providers-os-keyring", "agent_providers-host-env", "agent_router", "agent_router-os-keyring"] }
+rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client", features = ["agent_host"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tracing = { version = "0.1" }

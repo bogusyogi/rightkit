@@ -1,4 +1,6 @@
-fn openapi_response_schema(method: &str, path: &str) -> Option<Value> {
+use super::*;
+
+pub(super) fn openapi_response_schema(method: &str, path: &str) -> Option<Value> {
     match (method, path) {
         ("get", "/commands") => Some(crate::api_commands::list_commands_response_schema()),
         // Linked Claude profile folders (api_accounts.rs). Rows never carry a secret.

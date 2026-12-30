@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- Internal: four command line tests moved out of the library source. No behaviour change.
+
 ## 0.4.9
 
 - **Fixed:** the speech detector loads on macOS again. Keyword spotting built the first ONNX session, so the detector was refused on every start: the opening two-second command probe, silence auto-stop and the silent-recording discard never ran.

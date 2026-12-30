@@ -1,3 +1,5 @@
+use super::*;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessRadarScheduleBody {
@@ -11,11 +13,13 @@ pub struct HarnessRadarScheduleBody {
     pub paused: bool,
 }
 
-async fn get_learning(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_learning(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.learning.proposals_json()))
 }
 
-async fn list_skillopt_runs(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn list_skillopt_runs(
+    State(state): State<DaemonState>,
+) -> Json<serde_json::Value> {
     let store = lock_recover(&state.skillopt_runs, "state.skillopt_runs");
     Json(serde_json::json!({
         "storePath": state.skillopt_store_path.as_ref().map(|path| path.display().to_string()),
@@ -23,7 +27,7 @@ async fn list_skillopt_runs(State(state): State<DaemonState>) -> Json<serde_json
     }))
 }
 
-async fn create_skillopt_run(
+pub(super) async fn create_skillopt_run(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<CreateSkillOptRunBody>,
@@ -54,7 +58,7 @@ async fn create_skillopt_run(
     Ok(Json(serde_json::to_value(run).unwrap()))
 }
 
-async fn get_skillopt_run(
+pub(super) async fn get_skillopt_run(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -66,7 +70,7 @@ async fn get_skillopt_run(
     })))
 }
 
-async fn resume_skillopt_run(
+pub(super) async fn resume_skillopt_run(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -97,7 +101,7 @@ async fn resume_skillopt_run(
     })))
 }
 
-async fn execute_skillopt_epoch(
+pub(super) async fn execute_skillopt_epoch(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -125,7 +129,7 @@ async fn execute_skillopt_epoch(
     })))
 }
 
-async fn propose_skillopt_candidate(
+pub(super) async fn propose_skillopt_candidate(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -144,7 +148,7 @@ async fn propose_skillopt_candidate(
     Ok(Json(serde_json::json!(result)))
 }
 
-async fn cancel_skillopt_run(
+pub(super) async fn cancel_skillopt_run(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -175,7 +179,7 @@ async fn cancel_skillopt_run(
     })))
 }
 
-async fn list_skillopt_run_history(
+pub(super) async fn list_skillopt_run_history(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -187,7 +191,7 @@ async fn list_skillopt_run_history(
     })))
 }
 
-async fn list_skillopt_rejected_edits(
+pub(super) async fn list_skillopt_rejected_edits(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -208,7 +212,7 @@ pub(crate) fn load_skillopt_store(
         .unwrap_or_default()
 }
 
-fn persist_skillopt_store(
+pub(super) fn persist_skillopt_store(
     state: &DaemonState,
     store: &rightkit_agent_learning::SkillOptimizationStore,
 ) -> Result<(), StatusCode> {

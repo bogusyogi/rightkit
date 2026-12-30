@@ -1,0 +1,54 @@
+[package]
+name = "rightkit-agent-tools-web-cloud"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The coding tools for the browser, web fetch and search, cloud providers and tunnels."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+keywords = ["agents", "coding", "tools", "sandbox"]
+categories = ["development-tools"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = []
+host = ["rightkit-agent-tool-spi/host", "rightkit-agent-tools-fs-exec/host", "rightkit-agent-tools-vcs/host", "rightkit-sandbox/pty", "dep:rightkit-browser", "os-keyring", "rightkit-agent-config/host-env", "rightkit-llm/agent_providers-host-env"]
+qualification = ["rightkit-agent-tool-spi/qualification", "rightkit-agent-tools-fs-exec/qualification", "rightkit-agent-tools-vcs/qualification"]
+test-support = ["rightkit-agent-tool-spi/test-support", "rightkit-agent-tools-fs-exec/test-support", "rightkit-agent-tools-vcs/test-support"]
+os-keyring = ["rightkit-agent-tool-spi/os-keyring", "rightkit-agent-tools-fs-exec/os-keyring", "rightkit-agent-tools-vcs/os-keyring", "rightkit-llm/agent_providers-os-keyring"]
+embeddings = ["rightkit-agent-tool-spi/embeddings", "rightkit-agent-tools-fs-exec/embeddings", "rightkit-agent-tools-vcs/embeddings"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { workspace = true }
+bytes = "1"
+rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
+rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources" }
+rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
+rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
+rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
+rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers"] }
+tracing = "0.1"
+rightkit-http = { version = "0.4.0", features = ["gzip", "untrusted", "async"], path = "../rightkit-http" }
+url = "2"
+async-trait = "0.1"
+futures = "0.3"
+tempfile = "3"
+scraper = "0.29"
+regex = "1"
+rightkit-browser = { version = "0.3.19", path = "../rightkit-browser", optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi" }
+rightkit-agent-tools-fs-exec = { version = "0.1.0", path = "../rightkit-agent-tools-fs-exec" }
+rightkit-agent-tools-vcs = { version = "0.1.0", path = "../rightkit-agent-tools-vcs" }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
+[target."cfg(windows)".dependencies]
+winapi = { version = "0.3", features = ["consoleapi", "handleapi", "processthreadsapi", "synchapi", "minwindef", "winbase", "winnt", "namedpipeapi", "wincontypes", "ntdef"] }
+windows = { workspace = true }

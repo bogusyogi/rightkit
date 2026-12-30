@@ -1,10 +1,12 @@
+use super::*;
+
 #[derive(Debug, Clone)]
-struct ToolCallEvidenceSeed {
-    tool_name: String,
-    args: serde_json::Value,
+pub(super) struct ToolCallEvidenceSeed {
+    pub(super) tool_name: String,
+    pub(super) args: serde_json::Value,
 }
 
-fn tool_result_spec_evidence(
+pub(super) fn tool_result_spec_evidence(
     session: &crate::api::LiveSession,
     spec: &FeatureSpec,
     tasks: &[FeatureTask],

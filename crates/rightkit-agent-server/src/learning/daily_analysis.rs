@@ -1,3 +1,5 @@
+use super::*;
+
 /// A daily background analysis task that feeds into the learning harness.
 pub fn spawn_daily_analyzer(state: std::sync::Arc<crate::api::DaemonState>) {
     tokio::spawn(async move {
@@ -10,7 +12,7 @@ pub fn spawn_daily_analyzer(state: std::sync::Arc<crate::api::DaemonState>) {
     });
 }
 
-async fn run_daily_analysis(state: &crate::api::DaemonState) {
+pub(super) async fn run_daily_analysis(state: &crate::api::DaemonState) {
     let started_at = crate::api::now_iso();
     let source = DaemonAnalyzerSource { state };
     let report = DailyAnalyzer::new().analyze(&source);
@@ -41,7 +43,7 @@ async fn run_daily_analysis(state: &crate::api::DaemonState) {
 /// a stable `daily-analyzer-<session>` id so re-running the analysis is
 /// idempotent. Pure over `(harness, report)` so it is unit-testable without a
 /// full `DaemonState`.
-fn mint_review_proposals(harness: &LearningHarness, report: &DailyReport) -> u64 {
+pub(super) fn mint_review_proposals(harness: &LearningHarness, report: &DailyReport) -> u64 {
     let mut minted = 0u64;
     for candidate in &report.review_candidates {
         let proposal = review_candidate_to_proposal(candidate);
@@ -54,7 +56,7 @@ fn mint_review_proposals(harness: &LearningHarness, report: &DailyReport) -> u64
     minted
 }
 
-fn review_candidate_to_proposal(candidate: &ReviewCandidate) -> Proposal {
+pub(super) fn review_candidate_to_proposal(candidate: &ReviewCandidate) -> Proposal {
     let kind = match candidate.suggested_proposal_kind.as_str() {
         "HarnessRule" => ProposalKind::HarnessRule,
         "Workflow" => ProposalKind::Workflow,

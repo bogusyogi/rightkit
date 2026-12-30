@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Split into `rightkit-context-store`, `-ledger`, `-pipeline` and `-signals`; this crate re-exports them under the same paths.
+- Breaking: `MemoryStore` checkpoint methods are now the `checkpoint::CheckpointStore` trait; import it to call them.
+- Breaking: public functions that took more than seven arguments take one `…Args` struct with the same names, for example `RecordReceiptArgs` and `SearchArgs`.
+- Breaking for dependents: needs `rightkit-repo-graph` 0.7 and `rightkit-context-federation` 0.5, and types of at least one of them are in the public API.
+
 ## 0.3.1
 
 - Fixed: a context pull kept its recovery store (`push-artifacts.sqlite`) in the repository it read, so the repository graph was stale right after the pull. The store is now under the state root. A handle from the old place is not found after the update; pull again.

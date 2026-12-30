@@ -1,4 +1,6 @@
-async fn deliver_telegram_chat_result(
+use super::*;
+
+pub(super) async fn deliver_telegram_chat_result(
     entry: &ScheduleEntry,
     session_id: &str,
     result_status: &str,
@@ -47,7 +49,7 @@ async fn deliver_telegram_chat_result(
     Ok(())
 }
 
-pub(super) fn telegram_chat_id(target: Option<&str>) -> Result<i64, String> {
+pub(in super::super) fn telegram_chat_id(target: Option<&str>) -> Result<i64, String> {
     let raw = target
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -56,7 +58,7 @@ pub(super) fn telegram_chat_id(target: Option<&str>) -> Result<i64, String> {
         .map_err(|_| "target chat id must be a numeric Telegram chat id".to_string())
 }
 
-fn resolve_configured_telegram_token() -> Option<String> {
+pub(super) fn resolve_configured_telegram_token() -> Option<String> {
     let env_vars = std::env::vars().collect::<HashMap<_, _>>();
     let loader = rightkit_agent_config::ConfigLoader::new();
     let config = loader.apply_env(loader.load_files_default(), &env_vars);
@@ -69,12 +71,12 @@ fn resolve_configured_telegram_token() -> Option<String> {
         .map(str::to_string)
 }
 
-fn telegram_api_base_url() -> Result<url::Url, String> {
+pub(super) fn telegram_api_base_url() -> Result<url::Url, String> {
     url::Url::parse("https://api.telegram.org")
         .map_err(|e| format!("invalid Telegram API base URL: {e}"))
 }
 
-fn telegram_schedule_message(
+pub(super) fn telegram_schedule_message(
     entry: &ScheduleEntry,
     session_id: &str,
     result_status: &str,
@@ -95,7 +97,7 @@ fn telegram_schedule_message(
     ))
 }
 
-pub(super) fn truncate_telegram_text(text: &str) -> String {
+pub(in super::super) fn truncate_telegram_text(text: &str) -> String {
     // Telegram's 4096 limit counts UTF-16 code units, not chars.
     const MAX_TELEGRAM_TEXT_UNITS: usize = 4096;
     const MARKER_BUDGET_UNITS: usize = 32;

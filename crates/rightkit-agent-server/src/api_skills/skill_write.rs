@@ -1,6 +1,12 @@
+use super::*;
+
 /// Create the skill file `<dir>/<slug>.md`. Any skill already there under that slug, a folder with a
 /// `SKILL.md` included, is the user's and answers 409; the same text again is no change.
-fn create_skill_file(dir: &FsPath, slug: &str, content: &str) -> Result<PathBuf, StatusCode> {
+pub(super) fn create_skill_file(
+    dir: &FsPath,
+    slug: &str,
+    content: &str,
+) -> Result<PathBuf, StatusCode> {
     use rightkit_fs::{AtomicOptions, AtomicWriteOptions, FsError, ReplaceMode};
     refuse_oversized_skill(content)?;
     refuse_skill_folder(dir, slug)?;
@@ -23,7 +29,7 @@ fn create_skill_file(dir: &FsPath, slug: &str, content: &str) -> Result<PathBuf,
 }
 
 /// A longer text would be written and then never read again: no request could show, change or delete it.
-fn refuse_oversized_skill(content: &str) -> Result<(), StatusCode> {
+pub(super) fn refuse_oversized_skill(content: &str) -> Result<(), StatusCode> {
     if content.len() > rightkit_agent_skills::registry_install::MAX_SKILL_SOURCE_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
@@ -31,7 +37,7 @@ fn refuse_oversized_skill(content: &str) -> Result<(), StatusCode> {
 }
 
 /// `<dir>/<slug>/SKILL.md` would be hidden by a `<dir>/<slug>.md` beside it.
-fn refuse_skill_folder(dir: &FsPath, slug: &str) -> Result<(), StatusCode> {
+pub(super) fn refuse_skill_folder(dir: &FsPath, slug: &str) -> Result<(), StatusCode> {
     match dir.join(slug).join("SKILL.md").symlink_metadata() {
         Ok(_) => Err(StatusCode::CONFLICT),
         Err(_) => Ok(()),
@@ -40,7 +46,9 @@ fn refuse_skill_folder(dir: &FsPath, slug: &str) -> Result<(), StatusCode> {
 
 /// Create, change and delete skills and their governance store one request at a time, across the
 /// host's processes. Not reentrant: a handler takes it once, before it reads what it will change.
-fn lock_skill_changes(dirs: &[PathBuf]) -> Result<rightkit_fs::lock::FileLock, StatusCode> {
+pub(super) fn lock_skill_changes(
+    dirs: &[PathBuf],
+) -> Result<rightkit_fs::lock::FileLock, StatusCode> {
     let path = skill_governance_store_path(dirs)?;
     crate::store_write::lock_store(&path, "skills").map_err(|error| {
         tracing::error!(%error, "skill request refused");
@@ -50,7 +58,11 @@ fn lock_skill_changes(dirs: &[PathBuf]) -> Result<rightkit_fs::lock::FileLock, S
 
 /// A new skill in `dir` would hide one of the user's own that another skill folder has under the
 /// same name. A skill the host bundles may be replaced by the user's.
-fn refuse_hiding_a_skill(dirs: &[PathBuf], dir: &FsPath, slug: &str) -> Result<(), StatusCode> {
+pub(super) fn refuse_hiding_a_skill(
+    dirs: &[PathBuf],
+    dir: &FsPath,
+    slug: &str,
+) -> Result<(), StatusCode> {
     if dir.join(format!("{slug}.md")).exists() {
         return Ok(());
     }
@@ -67,7 +79,7 @@ fn refuse_hiding_a_skill(dirs: &[PathBuf], dir: &FsPath, slug: &str) -> Result<(
 
 /// The text a quarantine of `slug` would replace: `None` when there is none, 409 when the store did
 /// not write it (or it cannot be read), so a skill the user made or edited is never replaced.
-fn replaceable_skill_text(
+pub(super) fn replaceable_skill_text(
     dir: &FsPath,
     slug: &str,
     store: &SkillGovernanceStore,
@@ -96,7 +108,7 @@ fn replaceable_skill_text(
 }
 
 /// A skill as the API answers it. `fingerprint` is the SHA-256 of `content`, as for a workspace file.
-fn skill_with_content_json(item: &SkillItem, content: &str) -> serde_json::Value {
+pub(super) fn skill_with_content_json(item: &SkillItem, content: &str) -> serde_json::Value {
     serde_json::json!({
         "skill": skill_item_json(item),
         "content": content,
@@ -104,7 +116,7 @@ fn skill_with_content_json(item: &SkillItem, content: &str) -> serde_json::Value
     })
 }
 
-fn skill_content_hash(content: &str) -> String {
+pub(super) fn skill_content_hash(content: &str) -> String {
     format!(
         "sha256:{}",
         rightkit_fs::digest::sha256_bytes(content.as_bytes())
@@ -114,7 +126,7 @@ fn skill_content_hash(content: &str) -> String {
 /// Materialize proposal `index` as a quarantined skill in `dir`. The replaced text goes into the
 /// version record, and the record is on disk before the file changes. The caller holds
 /// [`lock_skill_changes`].
-fn quarantine_proposal(
+pub(super) fn quarantine_proposal(
     dir: &FsPath,
     store_path: &FsPath,
     store: &mut SkillGovernanceStore,
@@ -173,7 +185,7 @@ fn quarantine_proposal(
 
 /// Write `content` where the skill's text is still `previous`, else 409. An editor does not take
 /// [`lock_skill_changes`], so the text is read again right before it is replaced.
-fn replace_skill_text(
+pub(super) fn replace_skill_text(
     dir: &FsPath,
     slug: &str,
     previous: Option<&str>,

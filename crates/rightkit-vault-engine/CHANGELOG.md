@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Requires `rightkit-vault-agent` 0.3.0 (hello needs a capability token), `rightkit-vault-workload` 0.2.0 and `rightkit-vault-native-host` 0.2.1.
+
 ## 0.5.2
 
 - Fixed: `ImportHost` exports (`vault.export.sealed`, `vault.export.open`) now publish with private `ReplaceMode::NoReplace` when `overwrite` is false and map `FsError::AlreadyExists` to `exists`, preventing races from replacing a concurrently created destination file.

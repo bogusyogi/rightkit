@@ -6,7 +6,7 @@ use rightkit_pdf::inspect::page_graph_from_bytes;
 use rightkit_pdf::merge::{merge_pdfs, select_pages};
 use rightkit_pdf::model::PdfFontResolver;
 use rightkit_pdf::organize::{delete_pages, rotate_pages, verify_structure};
-use rightkit_pdf::write::{Document, WriteError};
+use rightkit_pdf::write::{Document, TextLine, WriteError};
 use serde_json::{json, Value};
 
 use super::Ctx;
@@ -25,8 +25,18 @@ pub(super) fn sample_pdf(pages: &[&str]) -> Result<Vec<u8>, String> {
         let page = doc
             .add_page(612.0, 792.0)
             .map_err(|e| format!("add page: {e}"))?;
-        doc.draw_text(page, font_id, 18.0, 72.0, 700.0, None, text)
-            .map_err(|e| format!("draw {text:?}: {e}"))?;
+        doc.draw_text(
+            page,
+            font_id,
+            TextLine {
+                size_pt: 18.0,
+                x_pt: 72.0,
+                y_pt: 700.0,
+                rgb: None,
+                text,
+            },
+        )
+        .map_err(|e| format!("draw {text:?}: {e}"))?;
     }
     doc.try_finish().map_err(|e| format!("finish: {e}"))
 }
@@ -116,7 +126,17 @@ pub fn probe(ctx: &Ctx) -> Result<Value, String> {
         .add_font(font.bytes.to_vec(), font.face_index)
         .map_err(|e| e.to_string())?;
     let page = doc.add_page(612.0, 792.0).map_err(|e| e.to_string())?;
-    match doc.draw_text(page, font_id, 18.0, 72.0, 700.0, None, "\u{6f22}") {
+    match doc.draw_text(
+        page,
+        font_id,
+        TextLine {
+            size_pt: 18.0,
+            x_pt: 72.0,
+            y_pt: 700.0,
+            rgb: None,
+            text: "\u{6f22}",
+        },
+    ) {
         Err(WriteError::MissingGlyph('\u{6f22}')) => {}
         other => {
             return Err(format!(
@@ -141,7 +161,17 @@ pub fn probe(ctx: &Ctx) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     let pid = on_disk.add_page(612.0, 792.0).map_err(|e| e.to_string())?;
     on_disk
-        .draw_text(pid, fid, 18.0, 72.0, 700.0, None, first)
+        .draw_text(
+            pid,
+            fid,
+            TextLine {
+                size_pt: 18.0,
+                x_pt: 72.0,
+                y_pt: 700.0,
+                rgb: None,
+                text: first,
+            },
+        )
         .map_err(|e| e.to_string())?;
     on_disk
         .write_to(&path)

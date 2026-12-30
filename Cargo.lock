@@ -10746,12 +10746,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "regex-lite"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
-
-[[package]]
 name = "regex-syntax"
 version = "0.6.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10939,56 +10933,73 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-agent-coding-tools"
-version = "0.3.3"
+name = "rightkit-agent-coding-orchestrator"
+version = "0.1.0"
 dependencies = [
- "anyhow",
+ "async-trait",
+ "regex",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-tasks",
+ "rightkit-agent-telemetry",
+ "rightkit-cache",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-repo-graph",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+]
+
+[[package]]
+name = "rightkit-agent-coding-tools"
+version = "0.4.0"
+dependencies = [
  "async-trait",
  "bytes",
- "futures",
- "git2",
- "globset",
- "ignore",
- "image",
  "libc 0.2.191",
- "portable-pty",
- "regex",
  "rightkit-agent-config",
- "rightkit-agent-engine-history",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-runtime-resources",
- "rightkit-agent-host-traits",
  "rightkit-agent-plugins",
  "rightkit-agent-policy",
- "rightkit-agent-telemetry",
- "rightkit-browser",
- "rightkit-child-process",
+ "rightkit-agent-tool-spi",
+ "rightkit-agent-tools-fs-exec",
+ "rightkit-agent-tools-runtime-ext",
+ "rightkit-agent-tools-vcs",
+ "rightkit-agent-tools-web-cloud",
  "rightkit-crypto",
- "rightkit-daemon",
- "rightkit-db",
- "rightkit-embed",
  "rightkit-ffmpeg",
- "rightkit-fs",
- "rightkit-http",
- "rightkit-llm",
- "rightkit-mcp",
- "rightkit-ocr",
- "rightkit-pdf",
  "rightkit-sandbox",
- "rightkit-scheduler",
- "rightkit-search",
- "rightkit-time",
  "rquickjs",
- "scraper",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-compaction"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-fs",
+ "rightkit-mcp",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "url",
- "winapi",
- "windows 0.62.2",
 ]
 
 [[package]]
@@ -11043,8 +11054,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-driver-host"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-sandbox",
+ "rightkit-sidecar",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "rightkit-agent-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rightkit-agent-engine-core",
  "rightkit-agent-engine-protocol",
@@ -11121,11 +11155,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "futures",
  "rightkit-agent-coding-tools",
+ "rightkit-agent-compaction",
  "rightkit-agent-config",
  "rightkit-agent-engine-history",
  "rightkit-agent-engine-protocol",
@@ -11133,23 +11168,17 @@ dependencies = [
  "rightkit-agent-host-traits",
  "rightkit-agent-policy",
  "rightkit-agent-telemetry",
- "rightkit-cache",
- "rightkit-child-process",
- "rightkit-crypto",
+ "rightkit-agent-turn-recovery",
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-mcp",
  "rightkit-sandbox",
  "rquickjs",
- "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "toml 1.2.0+spec-1.1.0",
  "tracing",
- "url",
 ]
 
 [[package]]
@@ -11164,7 +11193,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-mobile-runtime"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "git2",
@@ -11287,6 +11316,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-llm-providers"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "bytes",
+ "futures",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-policy",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-logs",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tiktoken-rs",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+ "url",
+]
+
+[[package]]
+name = "rightkit-agent-llm-router"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "dirs",
+ "futures",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-llm-providers",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-oauth",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+ "url",
+]
+
+[[package]]
 name = "rightkit-agent-local-models"
 version = "0.1.8"
 dependencies = [
@@ -11297,21 +11376,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-resources",
+ "rightkit-credentials",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-llm",
+ "rightkit-mcp-core",
+ "rightkit-oauth",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "rightkit-agent-orchestration"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "hex",
  "regex",
+ "rightkit-agent-coding-orchestrator",
  "rightkit-agent-coding-tools",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-tasks",
- "rightkit-agent-host-traits",
+ "rightkit-agent-platform-assurance",
  "rightkit-agent-policy",
- "rightkit-agent-telemetry",
- "rightkit-cache",
  "rightkit-code-audit-provider-sdk",
- "rightkit-crypto",
  "rightkit-db",
  "rightkit-evidence-contracts",
  "rightkit-fs",
@@ -11326,7 +11427,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "toml 1.2.0+spec-1.1.0",
 ]
 
 [[package]]
@@ -11345,6 +11445,22 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tiktoken-rs",
+]
+
+[[package]]
+name = "rightkit-agent-platform-assurance"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hex",
+ "regex",
+ "rightkit-evidence-contracts",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -11397,7 +11513,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -11433,6 +11549,7 @@ dependencies = [
  "rightkit-agent-plugins",
  "rightkit-agent-policy",
  "rightkit-agent-recipes",
+ "rightkit-agent-server-contract",
  "rightkit-agent-skills",
  "rightkit-agent-telemetry",
  "rightkit-agent-tools",
@@ -11480,6 +11597,24 @@ dependencies = [
  "tracing",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-agent-server-contract"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-learning",
+ "rightkit-agent-orchestration",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-memory-client",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -11550,8 +11685,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-tool-spi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "image",
+ "libc 0.2.191",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-resources",
+ "rightkit-agent-policy",
+ "rightkit-child-process",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-mcp",
+ "rightkit-pdf",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-agent-tools"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -11573,6 +11736,145 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-tools-fs-exec"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "git2",
+ "ignore",
+ "image",
+ "libc 0.2.191",
+ "portable-pty",
+ "regex",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-history",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-resources",
+ "rightkit-agent-policy",
+ "rightkit-agent-tool-spi",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-pdf",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "winapi",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-agent-tools-runtime-ext"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "image",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-history",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-resources",
+ "rightkit-agent-host-traits",
+ "rightkit-agent-plugins",
+ "rightkit-agent-policy",
+ "rightkit-agent-telemetry",
+ "rightkit-agent-tool-spi",
+ "rightkit-agent-tools-fs-exec",
+ "rightkit-agent-tools-vcs",
+ "rightkit-agent-tools-web-cloud",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-mcp",
+ "rightkit-ocr",
+ "rightkit-sandbox",
+ "rightkit-scheduler",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-agent-tools-vcs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "futures",
+ "git2",
+ "globset",
+ "ignore",
+ "regex",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-history",
+ "rightkit-agent-policy",
+ "rightkit-agent-tool-spi",
+ "rightkit-agent-tools-fs-exec",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-sandbox",
+ "rightkit-search",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-agent-tools-web-cloud"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "image",
+ "libc 0.2.191",
+ "regex",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-resources",
+ "rightkit-agent-policy",
+ "rightkit-agent-tool-spi",
+ "rightkit-agent-tools-fs-exec",
+ "rightkit-agent-tools-vcs",
+ "rightkit-browser",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-llm",
+ "rightkit-sandbox",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "winapi",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-agent-transcript"
 version = "0.2.0"
 dependencies = [
@@ -11586,8 +11888,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-turn-recovery"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-compaction",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-middleware",
+ "rightkit-agent-host-traits",
+ "rightkit-agent-policy",
+ "rightkit-agent-telemetry",
+ "rightkit-cache",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-hooks",
+ "rightkit-mcp",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "rightkit-agents"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -11595,6 +11928,7 @@ dependencies = [
  "libc 0.2.191",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
+ "rightkit-agent-driver-host",
  "rightkit-agent-engine-protocol",
  "rightkit-child-process",
  "rightkit-crypto",
@@ -11603,7 +11937,6 @@ dependencies = [
  "rightkit-mcp",
  "rightkit-sandbox",
  "rightkit-sidecar",
- "rightkit-time",
  "serde",
  "serde_json",
  "tempfile",
@@ -11801,18 +12134,18 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "half",
  "hound",
  "libloading 0.9.0",
- "libm",
  "ndarray",
  "objc2",
  "objc2-core-ml",
  "objc2-foundation",
  "realfft",
  "rightkit-ffmpeg",
+ "rightkit-kws",
  "rightkit-onnx",
  "rightkit-transcript",
  "rightkit-vad",
@@ -11888,18 +12221,37 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.18"
+version = "0.7.19"
+dependencies = [
+ "rightkit-automation-core",
+ "rightkit-automation-desktop",
+ "rightkit-roots",
+ "rightkit-wait",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-automation-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "url",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-automation-desktop"
+version = "0.1.0"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "rightkit-automation-core",
  "rightkit-child-process",
- "rightkit-roots",
- "rightkit-wait",
  "serde_json",
- "url",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
@@ -12022,7 +12374,53 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.11"
+version = "0.3.12"
+dependencies = [
+ "libc 0.2.191",
+ "rightkit-ai-accounts",
+ "rightkit-app-host",
+ "rightkit-chat-bridge-adapters",
+ "rightkit-chat-bridge-core",
+ "rightkit-child-process",
+ "rightkit-device-link-types",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
+name = "rightkit-chat-bridge-adapters"
+version = "0.1.0"
+dependencies = [
+ "rightkit-ai-accounts",
+ "rightkit-app-host",
+ "rightkit-chat-bridge-core",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-device-link-types",
+ "rightkit-env",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-notifications",
+ "rightkit-time",
+ "rightkit-wait",
+ "ring",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-chat-bridge-core"
+version = "0.1.0"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12033,15 +12431,11 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-device-link-types",
- "rightkit-env",
- "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-logs",
- "rightkit-notifications",
  "rightkit-sidecar",
  "rightkit-time",
- "rightkit-wait",
  "ring",
  "ruzstd",
  "serde",
@@ -12106,7 +12500,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-commands"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "hex",
@@ -12128,7 +12522,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-engine"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "async-trait",
  "ed25519-dalek",
@@ -12143,6 +12537,8 @@ dependencies = [
  "rightkit-cache",
  "rightkit-child-process",
  "rightkit-code-audit-provider-sdk",
+ "rightkit-code-audit-providers-security",
+ "rightkit-code-audit-review-runtime",
  "rightkit-evidence-contracts",
  "rightkit-evidence-effects",
  "rightkit-evidence-report",
@@ -12181,6 +12577,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-code-audit-providers-security"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "regex",
+ "rightkit-evidence-contracts",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "toml 1.2.0+spec-1.1.0",
+]
+
+[[package]]
 name = "rightkit-code-audit-qualification"
 version = "0.2.0"
 dependencies = [
@@ -12193,6 +12603,19 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "walkdir",
+]
+
+[[package]]
+name = "rightkit-code-audit-review-runtime"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "hmac",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -12279,7 +12702,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "rightkit-child-process",
@@ -12314,7 +12737,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-federation"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "gix",
@@ -12330,6 +12753,75 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "rightkit-context-ledger"
+version = "0.1.0"
+dependencies = [
+ "comrak",
+ "flate2",
+ "getrandom 0.4.3",
+ "ignore",
+ "rightkit-agent-transcript",
+ "rightkit-child-process",
+ "rightkit-context-federation",
+ "rightkit-context-protocol",
+ "rightkit-context-provider-sdk",
+ "rightkit-context-store",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-memory-client",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-repo-graph",
+ "rightkit-search",
+ "rightkit-time",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokenizers",
+ "tokio",
+ "tokio-util",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-context-pipeline"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-adapt",
+ "rightkit-context-core",
+ "rightkit-context-federation",
+ "rightkit-context-ledger",
+ "rightkit-context-protocol",
+ "rightkit-context-provider-sdk",
+ "rightkit-context-store",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-models",
+ "rightkit-onnx",
+ "rightkit-repo-graph",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokenizers",
+ "tokio",
+ "tokio-util",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
 ]
 
 [[package]]
@@ -12357,7 +12849,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "clap",
  "comrak",
@@ -12370,8 +12862,12 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-context-core",
  "rightkit-context-federation",
+ "rightkit-context-ledger",
+ "rightkit-context-pipeline",
  "rightkit-context-protocol",
  "rightkit-context-provider-sdk",
+ "rightkit-context-signals",
+ "rightkit-context-store",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-daemon",
@@ -12408,6 +12904,61 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-typescript",
  "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-context-signals"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "comrak",
+ "rightkit-adapt",
+ "rightkit-agent-transcript",
+ "rightkit-child-process",
+ "rightkit-context-ledger",
+ "rightkit-context-pipeline",
+ "rightkit-context-protocol",
+ "rightkit-context-store",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-repo-graph",
+ "rightkit-sandbox",
+ "rightkit-time",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rightkit-context-store"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-adapt",
+ "rightkit-app-cli",
+ "rightkit-child-process",
+ "rightkit-context-federation",
+ "rightkit-context-protocol",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-embed",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-memory-core",
+ "rightkit-memory-store",
+ "rightkit-models",
+ "rightkit-repo-graph",
+ "rightkit-roots",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio-util",
 ]
 
 [[package]]
@@ -12492,28 +13043,43 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.15"
+version = "0.9.16"
 dependencies = [
- "core-foundation 0.10.1",
- "futures-util",
- "getrandom 0.4.3",
- "mdns-sd",
  "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon-lan",
  "rightkit-fs",
- "rightkit-http",
  "rightkit-logs",
  "rightkit-roots",
  "rightkit-sidecar",
  "rightkit-sys",
  "rightkit-system-monitor",
  "rightkit-wait",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-daemon-lan"
+version = "0.1.0"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-util",
+ "getrandom 0.4.3",
+ "mdns-sd",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-roots",
+ "rightkit-sidecar",
  "security-framework",
  "serde",
  "serde_json",
  "subtle",
- "sysinfo",
  "tempfile",
  "tokio",
  "url",
@@ -12524,7 +13090,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon-remote"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -12533,6 +13099,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hyper",
  "hyper-util",
+ "rcgen",
  "rightkit-child-process",
  "rightkit-contracts",
  "rightkit-daemon",
@@ -12749,7 +13316,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-ffi"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "rightkit-asr",
  "rightkit-dictation-core",
@@ -12763,7 +13330,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "cc",
  "half",
@@ -12835,7 +13402,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -12963,7 +13530,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -13000,7 +13567,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-document-workspace"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -13126,7 +13693,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-application"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "rightkit-agent-orchestration",
@@ -13143,7 +13710,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-commands"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "hex",
@@ -13300,7 +13867,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-github"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rightkit-agent-orchestration",
  "rightkit-child-process",
@@ -13538,16 +14105,15 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.8"
+version = "0.6.9"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
- "rightkit-crash",
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-disk-cleanup",
  "rightkit-fs",
- "rightkit-sidecar",
+ "rightkit-job-supervisor",
  "rightkit-system-monitor",
  "serde",
  "serde_json",
@@ -13555,7 +14121,32 @@ dependencies = [
  "tempfile",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "rightkit-job-supervisor"
+version = "0.1.0"
+dependencies = [
+ "rightkit-app-cli",
+ "rightkit-child-process",
+ "rightkit-crash",
+ "rightkit-daemon",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
+ "tempfile",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-kws"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rightkit-onnx",
+ "serde_json",
 ]
 
 [[package]]
@@ -13631,32 +14222,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
- "async-stream",
- "bytes",
- "dirs",
- "futures",
  "image",
- "rightkit-agent-config",
- "rightkit-agent-engine-protocol",
- "rightkit-agent-policy",
+ "rightkit-agent-llm-providers",
+ "rightkit-agent-llm-router",
  "rightkit-child-process",
- "rightkit-credentials",
- "rightkit-crypto",
- "rightkit-fs",
  "rightkit-http",
- "rightkit-logs",
- "rightkit-oauth",
- "rightkit-time",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tiktoken-rs",
- "tokio",
- "toml 1.2.0+spec-1.1.0",
- "url",
 ]
 
 [[package]]
@@ -13839,28 +14415,28 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
- "async-trait",
- "futures",
+ "rightkit-agent-mcp",
+ "rightkit-mcp-core",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "rightkit-mcp-core"
+version = "0.12.0"
+dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "http",
- "rightkit-agent-config",
- "rightkit-agent-engine-protocol",
- "rightkit-agent-engine-runtime-resources",
- "rightkit-credentials",
  "rightkit-fs",
  "rightkit-http",
- "rightkit-llm",
- "rightkit-oauth",
- "rightkit-sandbox",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
- "tracing",
  "ureq",
  "url",
 ]
@@ -13892,7 +14468,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -13909,27 +14485,20 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
- "image",
- "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-compose",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-db",
- "rightkit-device",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-job-queue",
- "rightkit-local-gen",
  "rightkit-logs",
- "rightkit-models",
- "rightkit-onnx",
- "rightkit-roots",
- "rightkit-search",
- "rightkit-spend",
- "rightkit-tts",
+ "rightkit-media-gen-core",
+ "rightkit-media-gen-local",
+ "rightkit-media-gen-providers",
  "serde",
  "serde_json",
  "time",
@@ -13964,6 +14533,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-media-gen-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-app-settings",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-device",
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-job-queue",
+ "rightkit-local-gen",
+ "rightkit-logs",
+ "rightkit-models",
+ "rightkit-onnx",
+ "rightkit-roots",
+ "rightkit-search",
+ "rightkit-spend",
+ "rightkit-tts",
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "rightkit-media-gen-local"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rightkit-child-process",
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-local-gen",
+ "rightkit-logs",
+ "rightkit-media-gen-core",
+ "rightkit-onnx",
+ "serde_json",
+ "time",
+ "uuid",
+]
+
+[[package]]
 name = "rightkit-media-gen-models"
 version = "0.2.0"
 dependencies = [
@@ -13972,6 +14585,18 @@ dependencies = [
  "rightkit-media-gen",
  "rightkit-models",
  "serde_json",
+]
+
+[[package]]
+name = "rightkit-media-gen-providers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-logs",
+ "rightkit-media-gen-core",
+ "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -14029,7 +14654,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -14330,7 +14955,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.13"
+version = "0.4.14"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -14388,12 +15013,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "block2",
- "fontdb 0.24.0",
- "getrandom 0.4.3",
  "image",
  "lopdf 0.47.0",
  "objc2",
@@ -14401,6 +15024,22 @@ dependencies = [
  "objc2-foundation",
  "objc2-pdf-kit",
  "pdf-extract",
+ "rightkit-pdf-core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "subsetter",
+ "thiserror 2.0.21",
+ "ttf-parser",
+]
+
+[[package]]
+name = "rightkit-pdf-core"
+version = "0.1.0"
+dependencies = [
+ "fontdb 0.24.0",
+ "getrandom 0.4.3",
+ "lopdf 0.47.0",
  "rightkit-fs",
  "serde",
  "serde_json",
@@ -14748,16 +15387,46 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
- "libc 0.2.191",
- "portable-pty",
  "rightkit-agent-engine-attention",
  "rightkit-agent-gateway",
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
  "rightkit-agent-tools",
  "rightkit-app-cli",
+ "rightkit-app-host",
+ "rightkit-automation",
+ "rightkit-chat-bridge",
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-device-link-core",
+ "rightkit-docs",
+ "rightkit-engine-host",
+ "rightkit-fs",
+ "rightkit-google-apis",
+ "rightkit-google-identity",
+ "rightkit-http",
+ "rightkit-job-queue",
+ "rightkit-mcp",
+ "rightkit-owner-approvals",
+ "rightkit-remote-gateway-tools",
+ "rightkit-sys",
+ "rightkit-system-monitor",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
+name = "rightkit-remote-gateway-tools"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "portable-pty",
+ "rightkit-agent-gateway",
  "rightkit-app-host",
  "rightkit-app-settings",
  "rightkit-approvals",
@@ -14769,20 +15438,11 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-device-link-core",
  "rightkit-device-link-types",
- "rightkit-docs",
- "rightkit-engine-host",
  "rightkit-fs",
- "rightkit-google-apis",
- "rightkit-google-identity",
- "rightkit-http",
- "rightkit-job-queue",
  "rightkit-logs",
- "rightkit-mcp",
  "rightkit-owner-approvals",
  "rightkit-profile",
- "rightkit-sys",
  "rightkit-system-monitor",
- "rightkit-time",
  "rightkit-wait",
  "serde",
  "serde_json",
@@ -14816,21 +15476,87 @@ dependencies = [
 
 [[package]]
 name = "rightkit-repo-graph"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-repo-graph-analysis",
+ "rightkit-repo-graph-grammars",
+ "rightkit-repo-graph-ops",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-store",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tree-sitter",
+ "tree-sitter-elisp",
+ "tree-sitter-embedded-template",
+ "tree-sitter-solidity",
+ "tree-sitter-tlaplus",
+]
+
+[[package]]
+name = "rightkit-repo-graph-analysis"
+version = "0.1.0"
+dependencies = [
  "ignore",
  "regex",
- "rightkit-child-process",
  "rightkit-context-core",
  "rightkit-context-protocol",
  "rightkit-db",
  "rightkit-embed",
- "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-onnx",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-store",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-repo-graph-grammars"
+version = "0.1.1"
+dependencies = [
+ "cc",
+ "tree-sitter",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "rightkit-repo-graph-ops"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-repo-graph-analysis",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-store",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "rightkit-repo-graph-parse"
+version = "0.1.0"
+dependencies = [
+ "arborium-rescript",
+ "ignore",
+ "regex",
+ "rightkit-fs",
  "rightkit-repo-graph-grammars",
+ "rightkit-repo-graph-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -14868,16 +15594,35 @@ dependencies = [
  "tree-sitter-yaml",
  "tree-sitter-zig",
  "unicode-normalization",
+]
+
+[[package]]
+name = "rightkit-repo-graph-store"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-repo-graph-parse",
+ "rightkit-repo-graph-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
  "xxhash-rust",
 ]
 
 [[package]]
-name = "rightkit-repo-graph-grammars"
-version = "0.1.1"
+name = "rightkit-repo-graph-types"
+version = "0.1.0"
 dependencies = [
- "cc",
- "tree-sitter",
- "tree-sitter-language",
+ "getrandom 0.4.3",
+ "ignore",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -15179,7 +15924,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-stream-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "fs4",
@@ -15187,6 +15932,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-sidecar",
  "serde_json",
  "tempfile",
@@ -15210,20 +15956,30 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "flate2",
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-sync-core",
+ "rightkit-sync-transcripts",
  "rightkit-time",
- "rightkit-transcript-library",
  "ring",
  "serde",
  "serde_json",
- "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sync-core"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -15251,6 +16007,20 @@ dependencies = [
  "tokio",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sync-transcripts"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-sync-core",
+ "rightkit-transcript-library",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -15284,11 +16054,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-tauri-daemon-bridge"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-license",
+ "rightkit-wait",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+]
+
+[[package]]
+name = "rightkit-tauri-domain-bridges"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "rightkit-agents",
+ "rightkit-daemon",
+ "rightkit-http",
+ "serde",
+ "serde_json",
+ "tauri",
+ "url",
+]
+
+[[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "block2",
- "futures-util",
  "image",
  "libc 0.2.191",
  "objc2",
@@ -15296,7 +16095,6 @@ dependencies = [
  "objc2-foundation",
  "rcgen",
  "reqwest",
- "rightkit-agents",
  "rightkit-app-settings",
  "rightkit-app-update",
  "rightkit-automation",
@@ -15326,6 +16124,9 @@ dependencies = [
  "rightkit-signal",
  "rightkit-speech-client",
  "rightkit-sys",
+ "rightkit-tauri-daemon-bridge",
+ "rightkit-tauri-domain-bridges",
+ "rightkit-tauri-updater",
  "rightkit-wait",
  "rustls",
  "serde",
@@ -15344,35 +16145,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-tauri-updater"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-updater",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-terminal-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crossterm",
  "diffy",
- "itertools 0.15.0",
- "libc 0.2.191",
- "pulldown-cmark",
  "ratatui",
- "regex",
- "regex-lite",
  "rightkit-child-process",
- "rightkit-crypto",
- "rightkit-fs",
- "rightkit-theme",
+ "rightkit-tui-composer",
+ "rightkit-tui-markdown",
+ "rightkit-tui-terminal",
  "serde_json",
- "supports-color",
- "syntect",
  "tempfile",
- "textwrap",
- "tokio",
- "tracing",
- "two-face 0.5.2+bat-0.26.1",
  "unicode-segmentation",
  "unicode-width",
- "url",
- "urlencoding",
  "vt100",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -15495,6 +16293,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-tui-composer"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "ratatui",
+ "rightkit-fs",
+ "rightkit-tui-terminal",
+ "serde_json",
+ "tempfile",
+ "textwrap",
+ "tracing",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
+name = "rightkit-tui-markdown"
+version = "0.1.0"
+dependencies = [
+ "itertools 0.15.0",
+ "pulldown-cmark",
+ "ratatui",
+ "regex",
+ "rightkit-theme",
+ "rightkit-tui-terminal",
+ "supports-color",
+ "syntect",
+ "tempfile",
+ "textwrap",
+ "tokio",
+ "tracing",
+ "two-face 0.5.2+bat-0.26.1",
+ "unicode-segmentation",
+ "unicode-width",
+ "url",
+]
+
+[[package]]
+name = "rightkit-tui-terminal"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "itertools 0.15.0",
+ "libc 0.2.191",
+ "pulldown-cmark",
+ "ratatui",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "serde_json",
+ "tempfile",
+ "textwrap",
+ "tokio",
+ "tracing",
+ "unicode-segmentation",
+ "unicode-width",
+ "url",
+ "vt100",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rightkit-typeset"
 version = "0.1.2"
 dependencies = [
@@ -15530,7 +16389,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-agent"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-password-vault",
@@ -15567,7 +16426,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "base64ct",
  "psl",
@@ -15629,7 +16488,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rightkit-daemon",
  "rightkit-mcp",
@@ -15637,17 +16496,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",
+ "security-framework",
  "serde",
  "serde_json",
  "windows-registry",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -15716,12 +16578,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "axum",
  "data-encoding",
- "ed25519-dalek",
  "hmac",
  "http",
  "p256",
@@ -15729,12 +16590,28 @@ dependencies = [
  "rightkit-http",
  "rightkit-sync",
  "rightkit-vault-sync",
+ "rightkit-vault-sync-server-core",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "rightkit-vault-sync-server-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "data-encoding",
+ "ed25519-dalek",
+ "hmac",
+ "p256",
+ "rightkit-vault-sync",
  "rsa",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -15775,7 +16652,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-workload"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

@@ -112,6 +112,7 @@ func newHub(t *testing.T) (*hub, *Service) {
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
 	return h, &Service{Client: server.Client(), GitHub: server.URL + "/", GH: h.gh, Wait: func(time.Duration) {},
+		Verify: func(*Plan) error { return nil }, // the fixtures are not signed
 		Token: func(name string) (string, error) {
 			return "", fmt.Errorf("a release on GitHub asked for the %s token", name)
 		}}

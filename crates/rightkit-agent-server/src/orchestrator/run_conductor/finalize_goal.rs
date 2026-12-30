@@ -1,10 +1,13 @@
+use super::*;
+
 /// Tools whose presence in a role's allow-list means the role can change the
 /// workspace.
-const MUTATING_ROLE_TOOLS: &[&str] = &["write_file", "apply_patch", "edit_file", "shell"];
+pub(super) const MUTATING_ROLE_TOOLS: &[&str] =
+    &["write_file", "apply_patch", "edit_file", "shell"];
 
 /// True when every task is assigned to a role that has no tool able to change
 /// the workspace, so the goal cannot leave typed mutation evidence by design.
-fn goal_tasks_are_read_only(
+pub(super) fn goal_tasks_are_read_only(
     registry: &rightkit_agent_orchestration::coding::registry::AgentRegistry,
     tasks: &[rightkit_agent_engine_protocol::TaskNode],
 ) -> bool {
@@ -13,7 +16,7 @@ fn goal_tasks_are_read_only(
 
 /// True when the task's role has no tool able to change the workspace. An
 /// unregistered role is treated as able to write.
-fn task_is_read_only(
+pub(super) fn task_is_read_only(
     registry: &rightkit_agent_orchestration::coding::registry::AgentRegistry,
     task: &rightkit_agent_engine_protocol::TaskNode,
 ) -> bool {
@@ -28,12 +31,13 @@ fn task_is_read_only(
 /// Tools that record typed workspace mutations (`ToolResult::with_mutations`).
 /// `shell` can change files but never records a typed mutation, so a role whose
 /// only writing tool is `shell` (signoff, verifier) cannot owe that evidence.
-const TYPED_MUTATION_TOOLS: &[&str] = &["write_file", "apply_patch", "edit_file", "multi_edit"];
+pub(super) const TYPED_MUTATION_TOOLS: &[&str] =
+    &["write_file", "apply_patch", "edit_file", "multi_edit"];
 
 /// True when the task's role holds a tool that records typed mutations, so a
 /// done-claim for it must be backed by its own evidence. An unregistered role
 /// is held to it (fail closed).
-fn task_owes_typed_mutations(
+pub(super) fn task_owes_typed_mutations(
     registry: &rightkit_agent_orchestration::coding::registry::AgentRegistry,
     task: &rightkit_agent_engine_protocol::TaskNode,
 ) -> bool {
@@ -49,7 +53,7 @@ fn task_owes_typed_mutations(
 /// typed mutations its workers recorded in `task_typed_evidence` (audit
 /// 2026-11-05 orchestration H2), and only a task whose role records typed
 /// mutations is held to the done-claim.
-fn itemize_task_evidence(
+pub(super) fn itemize_task_evidence(
     registry: &rightkit_agent_orchestration::coding::registry::AgentRegistry,
     tasks: &[rightkit_agent_engine_protocol::TaskNode],
     per_task: &std::collections::HashMap<String, u32>,
@@ -93,7 +97,7 @@ impl DaemonState {
     ///   running, conductor retries on the next turn.
     /// - `Refused { reason, .. }` → mapped_status = `Unmet`, session closes, typed
     ///   rejection on the live bus.
-    async fn finalize_goal(
+    pub(super) async fn finalize_goal(
         &self,
         session_id: &str,
         conduit: &rightkit_agent_engine_core::Conduit,
@@ -358,7 +362,7 @@ impl DaemonState {
 
 /// True when `phrase` occurs in `text` with no letter or digit touching either end, so a team
 /// named `ui` does not match "quiz" and `api` does not match "capital".
-fn contains_whole_phrase(text: &str, phrase: &str) -> bool {
+pub(super) fn contains_whole_phrase(text: &str, phrase: &str) -> bool {
     let mut from = 0;
     while let Some(found) = text[from..].find(phrase) {
         let start = from + found;

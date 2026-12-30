@@ -117,17 +117,40 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// What the broker tells its host while it runs. No event carries a secret or a token.
+/// What the broker tells its host while it runs. Only [`Event::AgentToken`] carries a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// An agent of the credential, and the id it must be started with.
     AgentReady { name: String, principal_id: String },
+    /// The capability token of a newly paired agent, which starts with it in `RIGHTKIT_VAULT_MCP_TOKEN`. Reported
+    /// once: the broker keeps only its digest. The host shows it to the operator and logs it nowhere.
+    AgentToken {
+        name: String,
+        principal_id: String,
+        token: AgentSecret,
+    },
     /// A job signed in for an agent.
     SignedIn { name: String, subject: String },
     /// A standing grant could not be renewed.
     RenewalFailed { name: String, reason: String },
     /// A file that holds shared credentials, or opens them, is still there.
     FileLeft { path: PathBuf, reason: String },
+}
+
+/// An agent's capability token. Its `Debug` form is redacted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentSecret(Zeroizing<String>);
+
+impl AgentSecret {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for AgentSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AgentSecret(<redacted>)")
+    }
 }
 
 /// Where the host receives [`Event`]s. Called on the broker's threads.
@@ -191,6 +214,15 @@ struct BrokerHook {
 }
 
 impl BrokerHook {
+    /// Binds one of the broker's own renewal connections. They are in this process, so they carry no agent token.
+    fn bind(&self, conn: u64, principal_id: &str) -> JobResult<()> {
+        let handle = lock(&self.handle)
+            .clone()
+            .ok_or_else(|| JobError::new("unavailable", "the vault is not attached"))?;
+        self.engine
+            .bind_in_process(&handle.access(), conn, principal_id)
+    }
+
     /// One agent-module call on the channel `caller` names.
     fn dispatch(&self, caller: &Caller<'_>, method: &str, params: &Value) -> JobResult<Value> {
         let handle = lock(&self.handle)
@@ -353,12 +385,13 @@ fn import_shares(
 }
 
 /// Pairs every agent the credential names. A principal of an earlier run (same name, still active) is updated in place, so
-/// its id, which the agent was started with, stays the same. Returns the principal ids in the credential's order.
+/// its id and token, which the agent was started with, stay the same. Returns, in the credential's order, each
+/// principal id and the token if this pairing issued one.
 fn pair_principals(
     commands: &VaultCommands,
     body: &Body,
     items: &BTreeMap<String, String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<(String, Option<AgentSecret>)>, String> {
     let existing = local(commands, "vault.agent.principals", json!({}))?;
     let known = existing
         .get("principals")
@@ -399,7 +432,9 @@ fn pair_principals(
         }
         let paired = local(commands, "vault.agent.pair", Value::Object(params))?;
         let id = text_of(&paired, "principal_id").ok_or("the pairing did not name the agent")?;
-        ids.push(id.to_string());
+        let token =
+            text_of(&paired, "principal_token").map(|t| AgentSecret(Zeroizing::new(t.to_string())));
+        ids.push((id.to_string(), token));
     }
     Ok(ids)
 }
@@ -485,7 +520,7 @@ impl Provision {
             conn,
             peer: &InternalPeer,
         };
-        let mut said_hello = false;
+        let mut bound = false;
         for alias in &spec.aliases {
             let wanted: Vec<_> = spec
                 .grants
@@ -502,11 +537,11 @@ impl Provision {
             if wanted.is_empty() || active >= wanted.len() {
                 continue;
             }
-            if !said_hello {
+            if !bound {
                 self.hook
-                    .dispatch(&caller, "vault.agent.hello", &json!({ "principal_id": id }))
-                    .map_err(|e| format!("hello: {}", e.code))?;
-                said_hello = true;
+                    .bind(conn, id)
+                    .map_err(|e| format!("bind: {}", e.code))?;
+                bound = true;
             }
             for grant in wanted {
                 let filed = self
@@ -836,13 +871,21 @@ pub fn start(options: Options) -> Result<Broker, Failure> {
     );
     open_vault(&commands, password.as_str())?;
     let items = import_shares(&commands, &keys, &body, &package)?;
-    let principal_ids = pair_principals(&commands, &body, &items)?;
-    for (spec, id) in body.principals.iter().zip(principal_ids.iter()) {
+    let paired = pair_principals(&commands, &body, &items)?;
+    for (spec, (id, token)) in body.principals.iter().zip(paired.iter()) {
         report(Event::AgentReady {
             name: spec.name.clone(),
             principal_id: id.clone(),
         });
+        if let Some(token) = token {
+            report(Event::AgentToken {
+                name: spec.name.clone(),
+                principal_id: id.clone(),
+                token: token.clone(),
+            });
+        }
     }
+    let principal_ids: Vec<String> = paired.into_iter().map(|(id, _)| id).collect();
     let identities = Identities::load(options.state.seen_tokens_file())?;
     let provision = Arc::new(Provision {
         commands: Arc::clone(&commands),

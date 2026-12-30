@@ -21,7 +21,8 @@
 //! - [`AgentClient`]: the thin SDK, the same tools called from a program over stdio.
 //!
 //! The session declares one principal ([`SessionDeclaration`]). It is a claim: the engine binds it
-//! to the connection's OS peer or refuses. No tool takes a principal, so an agent cannot name
+//! to the connection's OS peer and the capability token of
+//! that pairing, or refuses. No tool takes a principal, so an agent cannot name
 //! another, and an agent can never approve its own request.
 
 #![forbid(unsafe_code)]
@@ -45,4 +46,4 @@ pub use provider::VaultToolProvider;
 pub use schema::{validate_args, ToolCatalog, TOOL_NAMES};
 pub use sdk::{AgentClient, AuthRequest, BrowserLogin, ServiceCall, SshSign};
 pub use server::{build_host, serve_stdio, AgentServerConfig, MAX_FRAME_BYTES};
-pub use types::{ReceiptView, ServiceInfo, SessionDeclaration, ToolOutcome, ToolStatus};
+pub use types::{ReceiptView, ServiceInfo, SessionDeclaration, ToolOutcome, ToolStatus, TOKEN_ENV};

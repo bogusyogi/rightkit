@@ -1,4 +1,6 @@
-fn skill_fires_at_session_start(
+use super::*;
+
+pub(super) fn skill_fires_at_session_start(
     skill: &SkillItem,
     workspace_root: &str,
     role: Option<&str>,
@@ -18,7 +20,7 @@ fn skill_fires_at_session_start(
     rightkit_agent_skills::trigger::evaluate_trigger(trigger, &ctx).unwrap_or(false)
 }
 
-fn find_skill_item(dirs: &[PathBuf], slug: &str) -> Option<(SkillItem, String)> {
+pub(super) fn find_skill_item(dirs: &[PathBuf], slug: &str) -> Option<(SkillItem, String)> {
     let slug = normalize_skill_slug(slug)?;
     for dir in dirs {
         let file = dir.join(format!("{slug}.md"));
@@ -37,7 +39,10 @@ fn find_skill_item(dirs: &[PathBuf], slug: &str) -> Option<(SkillItem, String)> 
     None
 }
 
-fn ensure_skill_path_is_managed(dirs: &[PathBuf], path: &FsPath) -> Result<(), StatusCode> {
+pub(super) fn ensure_skill_path_is_managed(
+    dirs: &[PathBuf],
+    path: &FsPath,
+) -> Result<(), StatusCode> {
     let target = path
         .canonicalize()
         .or_else(|_| {
@@ -57,7 +62,7 @@ fn ensure_skill_path_is_managed(dirs: &[PathBuf], path: &FsPath) -> Result<(), S
     Err(StatusCode::BAD_REQUEST)
 }
 
-fn set_skill_enabled_in_content(content: &str, enabled: bool) -> String {
+pub(super) fn set_skill_enabled_in_content(content: &str, enabled: bool) -> String {
     set_skill_frontmatter_bool(content, "+++", "enabled", " = ", enabled)
         .or_else(|| set_skill_frontmatter_bool(content, "---", "enabled", ": ", enabled))
         .unwrap_or_else(|| {
@@ -69,7 +74,7 @@ fn set_skill_enabled_in_content(content: &str, enabled: bool) -> String {
         })
 }
 
-fn set_skill_lifecycle_in_content(content: &str, lifecycle: SkillLifecycle) -> String {
+pub(super) fn set_skill_lifecycle_in_content(content: &str, lifecycle: SkillLifecycle) -> String {
     let value = skill_lifecycle_value(lifecycle);
     set_skill_frontmatter_scalar(content, "+++", "lifecycle", " = ", &format!("\"{value}\""))
         .or_else(|| set_skill_frontmatter_scalar(content, "---", "lifecycle", ": ", value))
@@ -86,7 +91,7 @@ fn set_skill_lifecycle_in_content(content: &str, lifecycle: SkillLifecycle) -> S
         })
 }
 
-fn skill_lifecycle_value(lifecycle: SkillLifecycle) -> &'static str {
+pub(super) fn skill_lifecycle_value(lifecycle: SkillLifecycle) -> &'static str {
     match lifecycle {
         SkillLifecycle::Proposed => "proposed",
         SkillLifecycle::Quarantined => "quarantined",
@@ -97,7 +102,7 @@ fn skill_lifecycle_value(lifecycle: SkillLifecycle) -> &'static str {
     }
 }
 
-fn set_skill_frontmatter_bool(
+pub(super) fn set_skill_frontmatter_bool(
     content: &str,
     delimiter: &str,
     key: &str,
@@ -163,7 +168,7 @@ fn set_skill_frontmatter_bool(
     Some(out)
 }
 
-fn set_skill_frontmatter_scalar(
+pub(super) fn set_skill_frontmatter_scalar(
     content: &str,
     delimiter: &str,
     key: &str,
@@ -202,7 +207,7 @@ fn set_skill_frontmatter_scalar(
     Some(out)
 }
 
-fn load_skill_item(
+pub(super) fn load_skill_item(
     slug: &str,
     path: &FsPath,
     dir: &FsPath,

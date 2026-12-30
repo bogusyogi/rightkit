@@ -286,18 +286,106 @@ fn pair(h: &Harness, item_id: &str) -> TestResult<String> {
         h.owner("vault.agent.pair", pair_params(item_id, json!(USER), None)),
         "pair",
     )?;
+    remember_token(&answer);
     answer["principal_id"]
         .as_str()
         .map(str::to_string)
         .ok_or_else(|| "no principal id".to_string())
 }
 
+/// The capability token each pairing issued, by principal id (ids are random, so tests do not collide).
+static TOKENS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn remember_token(paired: &Value) {
+    if let (Some(id), Some(token)) = (
+        paired["principal_id"].as_str(),
+        paired["principal_token"].as_str(),
+    ) {
+        TOKENS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), token.to_string());
+    }
+}
+
+fn token_of(principal: &str) -> Option<String> {
+    TOKENS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(principal)
+        .cloned()
+}
+
 fn hello(h: &Harness, principal: &str) -> JobResult<Value> {
     h.agent(
         &Peer,
         "vault.agent.hello",
-        json!({ "principal_id": principal }),
+        json!({ "principal_id": principal, "principal_token": token_of(principal) }),
     )
+}
+
+#[test]
+fn hello_needs_the_token_of_that_principal() -> TestResult {
+    let path = temp_vault("capability-token");
+    let (_, kit) = check(
+        Vault::create(&path, PASSWORD, "Personal", kdf()),
+        "create vault",
+    )?;
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let transport = Arc::new(Counting::default());
+    let h = Harness::boot(&path, &kit.secret_key, &clock, &transport)?;
+    let item = h.add_credential()?;
+    let victim = pair(&h, &item)?;
+    let other = pair(&h, &item)?;
+    let say = |params: Value| h.agent(&Peer, "vault.agent.hello", params);
+
+    // Same program and OS user as the victim: only the token tells them apart.
+    let cases = [
+        (json!({ "principal_id": victim }), "token_required"),
+        (
+            json!({ "principal_id": victim, "principal_token": token_of(&other) }),
+            "denied",
+        ),
+        (
+            json!({ "principal_id": victim, "principal_token": "at_wrong" }),
+            "denied",
+        ),
+    ];
+    for (params, expected) in cases {
+        let code = code_of(say(params))?;
+        if code != expected {
+            return Err(format!("expected {expected}, got {code}"));
+        }
+        let code = code_of(h.agent(&Peer, "vault.agent.call", call_params(None)))?;
+        if code != "no_session" {
+            return Err(format!("a refused hello left a session: {code}"));
+        }
+    }
+    hello(&h, &victim).map_err(|e| format!("hello with the token: {}", e.code))?;
+
+    // Pairing again keeps the token; rotating replaces it.
+    let again = check(
+        h.owner(
+            "vault.agent.pair",
+            pair_params(&item, json!(USER), Some(&victim)),
+        ),
+        "pair again",
+    )?;
+    if !again["principal_token"].is_null() {
+        return Err("a token was issued twice".to_string());
+    }
+    let old = token_of(&victim);
+    let mut rotate = pair_params(&item, json!(USER), Some(&victim));
+    rotate["rotate_token"] = json!(true);
+    remember_token(&check(h.owner("vault.agent.pair", rotate), "rotate")?);
+    let code = code_of(say(
+        json!({ "principal_id": victim, "principal_token": old }),
+    ))?;
+    if code != "denied" {
+        return Err(format!("the old token still works: {code}"));
+    }
+    hello(&h, &victim).map_err(|e| format!("hello after rotation: {}", e.code))?;
+    Ok(())
 }
 
 fn call_params(key: Option<&str>) -> Value {
@@ -802,6 +890,49 @@ fn pairing_without_an_os_user_is_refused_and_a_stored_one_must_be_repaired() -> 
 }
 
 #[test]
+fn a_pairing_stored_without_a_token_refuses_hello_until_paired_again() -> TestResult {
+    let path = temp_vault("legacy-token");
+    let (_, kit) = check(
+        Vault::create(&path, PASSWORD, "Personal", kdf()),
+        "create vault",
+    )?;
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let transport = Arc::new(Counting::default());
+    let h = Harness::boot(&path, &kit.secret_key, &clock, &transport)?;
+    let item = h.add_credential()?;
+    let principal = pair(&h, &item)?;
+    rewrite_state(&h, |state| {
+        if let Some(p) = state["principals"][0].as_object_mut() {
+            p.remove("token_sha256");
+        }
+    })?;
+    drop(h);
+    let restarted = Harness::boot(&path, &kit.secret_key, &clock, &transport)?;
+    for params in [
+        json!({ "principal_id": principal }),
+        json!({ "principal_id": principal, "principal_token": token_of(&principal) }),
+    ] {
+        let code = code_of(restarted.agent(&Peer, "vault.agent.hello", params))?;
+        if code != "re_pair_required" {
+            return Err(format!("expected re_pair_required, got {code}"));
+        }
+    }
+    let repaired = check(
+        restarted.owner(
+            "vault.agent.pair",
+            pair_params(&item, json!(USER), Some(&principal)),
+        ),
+        "pair again",
+    )?;
+    if repaired["principal_token"].is_null() {
+        return Err("pairing again issued no token".to_string());
+    }
+    remember_token(&repaired);
+    hello(&restarted, &principal).map_err(|e| format!("hello after pairing: {}", e.code))?;
+    Ok(())
+}
+
+#[test]
 fn grant_list_gives_scope_uses_and_last_use_and_no_secret() -> TestResult {
     let path = temp_vault("grants");
     let (_, kit) = check(
@@ -917,6 +1048,7 @@ fn a_write_runs_once_for_the_exact_request_the_owner_saw() -> TestResult {
     pairing["aliases"][0]["alias"] = json!("orders");
     pairing["aliases"][0]["connector"] = json!("custom.acme");
     let paired = check(h.owner("vault.agent.pair", pairing), "pair")?;
+    remember_token(&paired);
     let principal = paired["principal_id"].as_str().unwrap_or_default();
     hello(&h, principal).map_err(|e| format!("hello: {}", e.code))?;
     let call = |note: &str| {

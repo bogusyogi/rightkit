@@ -1,4 +1,9 @@
 # Changelog
+## 0.3.12
+
+- Split the crate in three: `rightkit-chat-bridge-core`, `rightkit-chat-bridge-adapters` and this one, which re-exports both. Existing paths are unchanged. Items that were private to the lower two are now public.
+- Split the source files over 2,500 lines into submodules.
+
 ## 0.3.11
 - Fixed: `chat status` said "Codex hooks: installed" while Codex ran none of them. After a plugin is installed again Codex wants its hooks trusted again and leaves the recorded approvals as they were. `status` now compares Codex's own log and its chats' runs with the hook's last run, says the hooks are not running and names Codex's `/hooks`. It no longer advises a restart of the Codex app. `status --json`, `serve::ChatStatus` and `Host::state` carry `codexHookTrouble` (null while the hook runs), and a receipt for a message that Codex shows as a visible row says why. Additive: `chat::codex_health`.
 

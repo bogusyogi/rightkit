@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-stream-server"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Supervisor and lease client for an on-demand loopback stream-server sidecar, and the sidecar's torrent server behind a feature."
@@ -27,6 +27,7 @@ server = [
     "dep:librqbit",
     "dep:rightkit-crypto",
     "dep:rightkit-fs",
+    "dep:rightkit-http",
     "dep:tokio",
     "rightkit-sidecar/tokio",
 ]
@@ -42,6 +43,8 @@ fs4 = { version = "1.1.1", default-features = false, features = ["sync"], option
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"], optional = true }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs"], optional = true }
+# Tracker addresses are held to the public-web policy before the torrent sees them.
+rightkit-http = { version = "0.4.5", path = "../rightkit-http", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "sync", "time", "macros"], optional = true }
 
 [dev-dependencies]

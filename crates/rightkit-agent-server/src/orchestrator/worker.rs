@@ -1,9 +1,11 @@
-const CONDUCTOR_RUNTIME_MODEL_IDS: [&str; 3] =
+use super::*;
+
+pub(super) const CONDUCTOR_RUNTIME_MODEL_IDS: [&str; 3] =
     ["z-ai/glm-5.2", "moonshotai/kimi-k2.6", "minimax/minimax-m3"];
 
 // ponytail: fixed catalog budget; Codex renders its tool catalog at ~2% of
 // context — make this context-relative if the catalog ever outgrows it.
-const CATALOG_BUDGET_CHARS: usize = 4000;
+pub(super) const CATALOG_BUDGET_CHARS: usize = 4000;
 
 /// Precedence: the model the session was explicitly created with (any id) >
 /// a live session model the conductor runtime supports > the configured
@@ -11,7 +13,7 @@ const CATALOG_BUDGET_CHARS: usize = 4000;
 /// default) > the engine default. A non-explicit live model is only the
 /// workspace chat default, so it is trusted only when listed in
 /// `CONDUCTOR_RUNTIME_MODEL_IDS`.
-fn resolve_conductor_runtime_model(
+pub(super) fn resolve_conductor_runtime_model(
     explicit_session_model: Option<&str>,
     live_session_model: &str,
     configured_conductor_model: &str,
@@ -39,7 +41,7 @@ fn resolve_conductor_runtime_model(
 /// Add one attempt's typed-mutation count to the run's per-task evidence map
 /// that `finalize_goal` reads. Retries of one task accumulate; an attempt with
 /// no mutations still creates the entry so the task is itemized.
-fn record_task_typed_evidence(
+pub(super) fn record_task_typed_evidence(
     evidence: &std::sync::Mutex<std::collections::HashMap<String, u32>>,
     task_id: &str,
     typed_mutations: u32,
@@ -57,8 +59,8 @@ fn record_task_typed_evidence(
 /// the agent's model, persona, and tool ceiling, runs the agent loop on the
 /// task payload, and returns its final output.
 pub struct SpawnWorker {
-    state: DaemonState,
-    parent_session_id: String,
+    pub(super) state: DaemonState,
+    pub(super) parent_session_id: String,
 }
 
 #[async_trait]
@@ -213,7 +215,7 @@ pub(crate) fn subagent_error_kind(error: &str) -> SubagentErrorKind {
 /// Detect whether an agent's output transcript shows a meltdown-onset-point stall.
 /// Scans the output for repeating action patterns (tool calls, commands) that
 /// indicate the agent is looping.
-fn detect_mop_in_output(output: &str) -> bool {
+pub(super) fn detect_mop_in_output(output: &str) -> bool {
     use rightkit_agent_engine_core::mop::{signature, MopDetector};
 
     // Extract action-like patterns from the transcript: tool calls, bash commands, etc.

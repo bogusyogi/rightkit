@@ -30,24 +30,19 @@
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
-pub mod app;
+pub use rightkit_tui_composer::{command_effects, composer, layout_mode};
+pub use rightkit_tui_terminal::{app, component, nav, scheduler, terminal};
+
 pub mod bots_panel;
 pub mod browser_panel;
 pub mod ci_band;
-pub mod command_effects;
-pub mod component;
-pub mod composer;
 pub mod diff_review_pane;
 pub mod identity_strip;
 pub mod interject;
-pub mod layout_mode;
-pub mod nav;
 pub mod observability_pane;
 pub mod pty_attach;
 pub mod render;
 pub mod running_panel;
-pub mod scheduler;
-pub mod terminal;
 pub mod todo_overlay;
 pub mod transcript;
 pub mod user_shell;

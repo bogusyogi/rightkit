@@ -19,6 +19,12 @@ fn parse(grammar: impl Into<Language>, source: &str) -> tree_sitter::Tree {
 
 #[test]
 fn every_catalog_grammar_parses_representative_source_into_a_spanning_tree() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::every_catalog_grammar_parses_representative_source_into_a_spanning_tree"
+    )) {
+        return;
+    }
     let cases: [(&str, Language, &str, bool); 8] = [
         (
             "elisp",
@@ -93,6 +99,12 @@ fn every_catalog_grammar_parses_representative_source_into_a_spanning_tree() {
 
 #[test]
 fn one_parser_retargets_between_grammars_and_broken_source_yields_an_error_tree() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::one_parser_retargets_between_grammars_and_broken_source_yields_an_error_tree"
+    )) {
+        return;
+    }
     // The same parser can be retargeted between grammars without cross-talk.
     let language = Language::from(tree_sitter_solidity::LANGUAGE);
     let mut parser = Parser::new();

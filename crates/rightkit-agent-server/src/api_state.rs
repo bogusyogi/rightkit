@@ -3,13 +3,32 @@ use rightkit_agent_orchestration::coding::supervision::{
     exit_worktree, unsaved_work, GitOutput, GitWorktreeExecutor, WorktreeExit,
 };
 
-include!("api_state_types.rs");
-include!("api_state_subagents.rs");
-include!("api_state_impl_01.rs");
-include!("api_state_impl_02.rs");
-include!("api_state_impl_03.rs");
-include!("api_state_impl_04.rs");
-include!("api_state_impl_05.rs");
+pub use rightkit_agent_daemon::{DaemonSettingsStore, EngineConfig, LiveTurnHandle};
+use rightkit_hooks::agent_hooks::registry::{finish_capped, read_capped};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::os::windows::process::ExitStatusExt;
+
+#[path = "api_state_types.rs"]
+mod api_state_types;
+pub use api_state_types::*;
+#[path = "api_state_subagents.rs"]
+mod api_state_subagents;
+pub use api_state_subagents::*;
+#[path = "api_state_impl_01.rs"]
+mod api_state_impl_01;
+pub(crate) use api_state_impl_01::*;
+#[path = "api_state_impl_02.rs"]
+mod api_state_impl_02;
+#[path = "api_state_impl_03.rs"]
+mod api_state_impl_03;
+#[path = "api_state_impl_04.rs"]
+mod api_state_impl_04;
+pub(crate) use api_state_impl_04::*;
+#[path = "api_state_impl_05.rs"]
+mod api_state_impl_05;
+pub(crate) use api_state_impl_05::*;
 
 #[cfg(test)]
 mod route_match_tests {

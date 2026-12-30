@@ -1,19 +1,4 @@
-use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
-    response::Json,
-    routing::{get, post},
-    Router,
-};
-use rightkit_agent_coding_tools::registry::ToolRegistry;
-use rightkit_agent_engine_protocol::{ProtocolEvent, ToolCall, TranscriptMessage};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
-
-use crate::api::{lock_recover, DaemonState};
-use crate::api_permissions::enforce_trusted_source_authority;
-use crate::api_tool_schemas::schema_version;
+use super::*;
 
 pub(crate) fn persist_tool_invocation_event(
     store: &mut rightkit_agent_engine_storage::Storage,
@@ -227,73 +212,73 @@ pub(crate) fn tool_invocation_routes() -> Router<DaemonState> {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ToolInvocationRecord {
-    id: String,
-    session_id: String,
-    turn_id: String,
-    tool_name: String,
-    schema_version: String,
-    args_hash: String,
-    args_redacted_json: Value,
-    lifecycle_state: String,
-    policy_verdict_id: Option<String>,
-    approval_id: Option<String>,
-    process_id: Option<String>,
-    started_at: Option<String>,
-    completed_at: Option<String>,
-    output_hash: Option<String>,
-    artifact_ids: Vec<String>,
-    error_class: Option<String>,
+pub(super) struct ToolInvocationRecord {
+    pub(super) id: String,
+    pub(super) session_id: String,
+    pub(super) turn_id: String,
+    pub(super) tool_name: String,
+    pub(super) schema_version: String,
+    pub(super) args_hash: String,
+    pub(super) args_redacted_json: Value,
+    pub(super) lifecycle_state: String,
+    pub(super) policy_verdict_id: Option<String>,
+    pub(super) approval_id: Option<String>,
+    pub(super) process_id: Option<String>,
+    pub(super) started_at: Option<String>,
+    pub(super) completed_at: Option<String>,
+    pub(super) output_hash: Option<String>,
+    pub(super) artifact_ids: Vec<String>,
+    pub(super) error_class: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ToolInvocationEventRow {
-    invocation_id: String,
-    session_id: String,
-    seq: i64,
-    kind: String,
-    created_at: String,
-    payload_redacted_json: Value,
+pub(super) struct ToolInvocationEventRow {
+    pub(super) invocation_id: String,
+    pub(super) session_id: String,
+    pub(super) seq: i64,
+    pub(super) kind: String,
+    pub(super) created_at: String,
+    pub(super) payload_redacted_json: Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CancelToolInvocationResponse {
-    cancelled: bool,
-    tool_invocation_id: String,
-    session_id: String,
-    reason: Option<String>,
+pub(super) struct CancelToolInvocationResponse {
+    pub(super) cancelled: bool,
+    pub(super) tool_invocation_id: String,
+    pub(super) session_id: String,
+    pub(super) reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CancelToolInvocationBody {
+pub(super) struct CancelToolInvocationBody {
     #[serde(default)]
-    reason: Option<String>,
+    pub(super) reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
-struct InvocationBuilder {
-    id: String,
-    session_id: String,
-    tool_name: String,
-    schema_version: String,
-    args_hash: String,
-    args_redacted_json: Value,
-    lifecycle_state: String,
-    policy_verdict_id: Option<String>,
-    approval_id: Option<String>,
-    process_id: Option<String>,
-    started_at: Option<String>,
-    completed_at: Option<String>,
-    output_hash: Option<String>,
-    error_class: Option<String>,
-    events: Vec<ToolInvocationEventRow>,
+pub(super) struct InvocationBuilder {
+    pub(super) id: String,
+    pub(super) session_id: String,
+    pub(super) tool_name: String,
+    pub(super) schema_version: String,
+    pub(super) args_hash: String,
+    pub(super) args_redacted_json: Value,
+    pub(super) lifecycle_state: String,
+    pub(super) policy_verdict_id: Option<String>,
+    pub(super) approval_id: Option<String>,
+    pub(super) process_id: Option<String>,
+    pub(super) started_at: Option<String>,
+    pub(super) completed_at: Option<String>,
+    pub(super) output_hash: Option<String>,
+    pub(super) error_class: Option<String>,
+    pub(super) events: Vec<ToolInvocationEventRow>,
 }
 
 impl InvocationBuilder {
-    fn into_record(self) -> ToolInvocationRecord {
+    pub(super) fn into_record(self) -> ToolInvocationRecord {
         ToolInvocationRecord {
             id: self.id.clone(),
             session_id: self.session_id,

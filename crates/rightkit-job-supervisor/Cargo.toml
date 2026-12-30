@@ -1,0 +1,50 @@
+[package]
+name = "rightkit-job-supervisor"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Engine supervisor, client and stdio/CLI dispatcher of rightkit-job-queue, without a database."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["jobs", "sidecar", "supervisor", "cli"]
+categories = ["asynchronous"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+# Default is empty: `JobError`, `InlineCancelRegistry`, the activity registry and `lease`.
+default = []
+# Typed classification of database failures on `JobError` (gates `rightkit-db`).
+store = ["dep:rightkit-db"]
+protocol = ["dep:rightkit-sidecar"]
+serve = ["protocol"]
+input-file = ["serve", "dep:rightkit-fs"]
+doctor = ["dep:rightkit-child-process"]
+supervisor = ["protocol", "doctor", "dep:zeroize"]
+crash = ["supervisor", "dep:rightkit-crash"]
+# `From<JobError>` for the `rightkit-daemon` and `rightkit-app-cli` error types.
+daemon = ["dep:rightkit-daemon"]
+app-cli = ["dep:rightkit-app-cli"]
+# The C ABI a Swift host calls. The only `unsafe` beside the stdio takeover.
+ffi = ["supervisor", "daemon"]
+
+[dependencies]
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
+rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"], optional = true }
+rightkit-sidecar = { version = "0.3.3", path = "../rightkit-sidecar", optional = true }
+rightkit-child-process = { version = "0.5.11", path = "../rightkit-child-process", optional = true }
+rightkit-crash = { version = "0.4.0", path = "../rightkit-crash", default-features = false, optional = true }
+rightkit-daemon = { version = "0.9.14", path = "../rightkit-daemon", optional = true }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+zeroize = { version = "1.9", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+# The child program of the unit tests: a test target, so that `--tests` builds it.
+[[test]]
+name = "engine_fixture"
+path = "tests/support/engine_fixture.rs"
+harness = false

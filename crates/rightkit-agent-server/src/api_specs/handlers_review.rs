@@ -1,4 +1,6 @@
-async fn checklist_spec_handler(
+use super::*;
+
+pub(super) async fn checklist_spec_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -52,7 +54,7 @@ async fn checklist_spec_handler(
     }))
 }
 
-async fn analyze_spec_handler(
+pub(super) async fn analyze_spec_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -76,7 +78,7 @@ async fn analyze_spec_handler(
     Ok(Json(run))
 }
 
-async fn implement_spec_handler(
+pub(super) async fn implement_spec_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -176,7 +178,7 @@ async fn implement_spec_handler(
     }))
 }
 
-async fn get_spec_trace_handler(
+pub(super) async fn get_spec_trace_handler(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
 ) -> Result<Json<rightkit_evidence::SpecTrace>, SpecError> {

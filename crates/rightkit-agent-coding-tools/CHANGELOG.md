@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: BrowserStore holds type-erased sessions.
+- Requires `rightkit-pdf` 0.5.0.
+
+- Internal restructure, same public API: `include!` fragments are real modules and no source file exceeds 2,500 lines.
+
 ## 0.3.3
 
 - Security: `git2` 0.22 with libgit2 2.0 (RUSTSEC-2026-0706). Reading status or a diff still leaves the repository's index file alone, although libgit2 now refreshes it by default.

@@ -1,0 +1,2137 @@
+//! Low-level markdown event renderer for the TUI transcript.
+//!
+//! This module consumes `pulldown-cmark` events and emits styled `ratatui`
+//! lines, including table layout, task-list checkboxes, Mermaid previews, wrapping, and local file-link
+//! display. It is the final rendering stage used by higher-level helpers in
+//! `markdown.rs`. Launch-time `tui.rendering` preferences preserve disabled features as source.
+//!
+//! Local file-link parsing and display policy live in [`local_links`].
+//! List spacing stays a renderer policy: compact while streaming in an owned viewport, uniform
+//! after source-backed consolidation, and historical spacing for native scrollback.
+//!
+//! ## Table rendering pipeline
+//!
+//! When the parser emits `Tag::Table` .. `TagEnd::Table`, the writer
+//! accumulates header and body rows into a `TableState`, then hands it to
+//! `render_table_lines` which runs this pipeline:
+//!
+//! 1. **Filter spillover rows** -- heuristic extraction of rows that are
+//!    artifacts of pulldown-cmark's lenient parsing.
+//! 2. **Normalize column counts** -- pad or truncate so every row matches the
+//!    alignment count.
+//! 3. **Compute column widths** -- allocate widths with content-aware
+//!    priority and iterative shrinking.
+//! 4. **Choose presentation** -- render theme-accented row-separated columns
+//!    while values remain scannable, otherwise transpose body rows
+//!    into key/value records separated by muted rules.
+//! 5. **Append spillover** -- extracted spillover rows rendered as plain text
+//!    after the table.
+//!
+//! ## Width allocation
+//!
+//! Columns are classified as Narrative (long prose), TokenHeavy (paths, URLs,
+//! or hashes), or Compact (short values such as counts and status labels).
+//! Token-heavy columns give up excess width before narrative columns so an
+//! oversized path does not collapse readable prose; compact values are
+//! preserved last. When compact values split, token-heavy values collapse into
+//! unusably short chunks, expansive cells form tall narrow strips across enough
+//! body rows, or even 3-char-wide columns cannot fit, body rows render as
+//! key/value records.
+//!
+//! Inline code and local file paths share the active syntax theme's raw-markup foreground.
+
+use crate::terminal::hyperlinks::HyperlinkLine;
+use crate::terminal::hyperlinks::remap_wrapped_line;
+use crate::terminal::hyperlinks::web_destination;
+use crate::terminal::line_utils::line_to_static;
+use crate::transcript::highlight::current_syntax_theme;
+use crate::transcript::highlight::foreground_style_for_scopes;
+use crate::transcript::highlight::foreground_style_for_scopes_with_theme;
+use crate::transcript::highlight::highlight_code_to_lines;
+use crate::transcript::markdown_text_merge::DecodedTextMerge;
+use crate::transcript::style::accent_color;
+use crate::transcript::style::table_separator_style;
+use crate::transcript::width::char_width;
+use crate::transcript::width::display_width;
+use crate::transcript::wrapping::RtOptions;
+use crate::transcript::wrapping::word_wrap_line;
+use pulldown_cmark::Alignment;
+use pulldown_cmark::CodeBlockKind;
+use pulldown_cmark::CowStr;
+use pulldown_cmark::Event;
+use pulldown_cmark::HeadingLevel;
+use pulldown_cmark::Options;
+use pulldown_cmark::Parser;
+use pulldown_cmark::Tag;
+use pulldown_cmark::TagEnd;
+use ratatui::style::Style;
+use ratatui::text::Line;
+use ratatui::text::Span;
+use std::ops::Range;
+use std::path::Path;
+use std::path::PathBuf;
+
+mod inline_directives;
+mod list_spacing;
+mod local_links;
+mod math;
+mod mermaid;
+pub mod preferences;
+mod source_tables;
+mod streaming;
+mod table_key_value;
+mod table_layout;
+mod task_lists;
+mod web_links;
+
+use inline_directives::InlineDirectives;
+pub use list_spacing::ListSpacing;
+use list_spacing::UniformList;
+use local_links::is_local_path_like_link;
+use local_links::render_local_link_target;
+use local_links::should_render_local_link_label;
+pub use streaming::render_streaming_markdown_lines_with_width_and_cwd;
+pub use web_links::hide_web_link_destination;
+use web_links::style_bare_web_urls;
+
+const TABLE_COLUMN_GAP: usize = 2;
+const TABLE_CELL_PADDING: usize = 1;
+const TABLE_HEADER_SEPARATOR_CHAR: char = '━';
+const TABLE_BODY_SEPARATOR_CHAR: char = '─';
+
+struct MarkdownStyles {
+    h1: Style,
+    h2: Style,
+    h3: Style,
+    h4: Style,
+    h5: Style,
+    h6: Style,
+    code: Style,
+    emphasis: Style,
+    strong: Style,
+    strikethrough: Style,
+    ordered_list_marker: Style,
+    unordered_list_marker: Style,
+    link: Style,
+    blockquote: Style,
+}
+
+impl Default for MarkdownStyles {
+    fn default() -> Self {
+        Self::for_theme(&crate::transcript::highlight::current_syntax_theme())
+    }
+}
+
+impl MarkdownStyles {
+    fn for_theme(theme: &syntect::highlighting::Theme) -> Self {
+        Self {
+            h1: Style::new().bold().underlined(),
+            h2: Style::new().bold(),
+            h3: Style::new().bold().italic(),
+            h4: Style::new().italic(),
+            h5: Style::new().italic(),
+            h6: Style::new().italic(),
+            code: foreground_style_for_scopes_with_theme(
+                theme,
+                &[
+                    "markup.inline.raw.string.markdown",
+                    "markup.raw.inline.markdown",
+                ],
+            )
+            .unwrap_or_else(|| Style::new().fg(accent_color())),
+            emphasis: Style::new().italic(),
+            strong: Style::new().bold(),
+            strikethrough: Style::new().crossed_out(),
+            ordered_list_marker: Style::new().light_blue(),
+            unordered_list_marker: Style::new(),
+            link: Style::new().fg(accent_color()).underlined(),
+            blockquote: Style::new().green(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct IndentContext {
+    prefix: Vec<Span<'static>>,
+    marker: Option<Vec<Span<'static>>>,
+    copy_marker: String,
+    is_list: bool,
+}
+
+impl IndentContext {
+    fn new(prefix: Vec<Span<'static>>, marker: Option<Vec<Span<'static>>>, is_list: bool) -> Self {
+        // Keep the canonical marker separate from depth-dependent display padding.
+        let copy_marker = marker
+            .iter()
+            .flatten()
+            .map(|span| span.content.as_ref())
+            .collect::<String>()
+            .trim_start()
+            .replace('•', "-");
+        Self {
+            prefix,
+            marker,
+            copy_marker,
+            is_list,
+        }
+    }
+}
+
+/// Styled content of a single cell in the table being parsed.
+///
+/// A cell can contain multiple lines (hard breaks inside the cell) and rich inline spans (bold,
+/// code, links).  The `plain_text()` projection is used for column-width measurement; the styled
+/// `lines` are used for final rendering.
+#[derive(Clone, Debug, Default)]
+struct TableCell {
+    lines: Vec<HyperlinkLine>,
+    copies: Vec<crate::transcript::markdown_copy::CopyLine>,
+}
+
+// TableCell mutators inlined — called per-span during table event parsing.
+impl TableCell {
+    #[inline]
+    fn ensure_line(&mut self) {
+        if self.lines.is_empty() {
+            self.lines.push(HyperlinkLine::new(Line::default()));
+            self.copies.push(Default::default());
+        }
+    }
+
+    fn push_annotated(
+        &mut self,
+        mut appended: HyperlinkLine,
+        inline: &[crate::transcript::markdown_copy::Inline],
+    ) {
+        self.ensure_line();
+        if let Some(copy) = self.copies.last_mut() {
+            copy.push(
+                appended
+                    .line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.len())
+                    .sum(),
+                inline,
+            );
+        }
+        if let Some(line) = self.lines.last_mut() {
+            let shift = line.width();
+            line.line.spans.append(&mut appended.line.spans);
+            line.hyperlinks
+                .extend(appended.hyperlinks.into_iter().map(|mut link| {
+                    link.columns = link.columns.start + shift..link.columns.end + shift;
+                    link
+                }));
+        }
+    }
+
+    #[inline]
+    fn hard_break(&mut self) {
+        self.lines.push(HyperlinkLine::new(Line::default()));
+        self.copies.push(Default::default());
+    }
+
+    fn plain_text(&self) -> String {
+        use std::fmt::Write;
+        let mut buf = String::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            if i > 0 {
+                buf.push(' ');
+            }
+            for span in &line.line.spans {
+                let _ = write!(buf, "{}", span.content);
+            }
+        }
+        buf
+    }
+}
+
+/// Accumulates pulldown-cmark table events into a structured representation.
+///
+/// `TableState` is created on `Tag::Table` and consumed on `TagEnd::Table`. Between those events,
+/// the Writer delegates cell content (text, code, html, breaks) into the `current_cell`, which is
+/// flushed into `current_row` on `TagEnd::TableCell`, then into `header`/`rows` on row/head end
+/// events.
+#[derive(Debug)]
+struct TableBodyRow {
+    cells: Vec<TableCell>,
+    has_table_pipe_syntax: bool,
+}
+
+#[derive(Debug)]
+struct TableState {
+    alignments: Vec<Alignment>,
+    header: Option<Vec<TableCell>>,
+    rows: Vec<TableBodyRow>,
+    current_row: Option<Vec<TableCell>>,
+    current_row_has_table_pipe_syntax: bool,
+    current_cell: Option<TableCell>,
+    in_header: bool,
+}
+
+impl TableState {
+    fn new(alignments: Vec<Alignment>) -> Self {
+        Self {
+            alignments,
+            header: None,
+            rows: Vec::new(),
+            current_row: None,
+            current_row_has_table_pipe_syntax: false,
+            current_cell: None,
+            in_header: false,
+        }
+    }
+}
+
+/// Rendered table output split by wrapping behavior.
+///
+/// `table_lines` are prewrapped aligned rows or key/value records, except
+/// header-only tables may retain pipe fallback rows for normal wrapping.
+/// `spillover_lines` are prose rows extracted from parser artifacts and should
+/// be routed through normal wrapping.
+struct RenderedTableLines {
+    table_lines: Vec<HyperlinkLine>,
+    table_lines_prewrapped: bool,
+    spillover_lines: Vec<HyperlinkLine>,
+}
+
+/// Classification of a table column for width-allocation priority.
+///
+/// Token-heavy columns such as paths and URLs are allowed to wrap before prose becomes unreadable.
+/// Compact columns such as counts or status words resist wrapping so their values stay scannable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TableColumnKind {
+    /// Long-form prose content (>= 4 avg words/cell or >= 28 avg char width).
+    Narrative,
+    /// Content dominated by long tokens, such as paths, URLs, and hashes.
+    TokenHeavy,
+    /// Short values, such as counts and status labels, that should resist wrapping.
+    Compact,
+}
+
+/// Per-column statistics used to drive the width-allocation algorithm.
+///
+/// Collected in a single pass over the header and body rows before any
+/// shrinking decisions are made.
+#[derive(Clone, Debug)]
+struct TableColumnMetrics {
+    /// Widest cell content (display width) across header and all body rows.
+    max_width: usize,
+    /// Display width of the longest whitespace-delimited token in the header.
+    header_token_width: usize,
+    /// Display width of the longest whitespace-delimited token across body rows.
+    body_token_width: usize,
+    /// Classification derived from body token density and average cell content.
+    kind: TableColumnKind,
+}
+
+/// Keep destinations visible by default, including for callers that discard hyperlink metadata.
+/// Semantic output paths supply their hidden-destination policy explicitly.
+pub fn render_markdown_lines_with_width_and_cwd(
+    input: &str,
+    width: Option<usize>,
+    cwd: Option<&Path>,
+) -> Vec<HyperlinkLine> {
+    render_markdown_lines_with_width_cwd_and_hidden_link_destinations(
+        input,
+        width,
+        cwd,
+        &never_hide_link_destination,
+    )
+}
+
+fn never_hide_link_destination(_: &str) -> bool {
+    false
+}
+
+pub fn render_markdown_lines_with_width_cwd_and_hidden_link_destinations(
+    input: &str,
+    width: Option<usize>,
+    cwd: Option<&Path>,
+    is_hidden_link_destination: &dyn Fn(&str) -> bool,
+) -> Vec<HyperlinkLine> {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TABLES);
+    options.set(Options::ENABLE_TASKLISTS, preferences::current().lists);
+    let math = math::MathMarkdown::new(input, options, width);
+    let parser = DecodedTextMerge::new(source_tables::preserve(
+        input,
+        math.events(Parser::new_ext(&math.markdown, options).into_offset_iter()),
+    ));
+    let mut w = Writer::new(input, width, cwd, is_hidden_link_destination);
+    // Drop the consumed parser before the rendering state, including on unwind.
+    let mut parser = parser;
+    w.run(&mut parser);
+    w.text
+}
+
+#[derive(Clone, Debug)]
+struct LinkState {
+    destination: String,
+    show_destination: bool,
+    style_label: bool,
+    has_visible_label: bool,
+    /// Pre-rendered display text for local file links.
+    ///
+    /// When this is present, label spans are buffered until the link closes so path-like labels
+    /// can collapse to this canonical target without losing descriptive labels.
+    local_target_display: Option<String>,
+    local_label_spans: Vec<Span<'static>>,
+    local_label_inline: Vec<Vec<crate::transcript::markdown_copy::Inline>>,
+}
+
+fn should_render_link_destination(dest_url: &str) -> bool {
+    !is_local_path_like_link(dest_url)
+}
+
+/// Stateful pulldown-cmark event consumer that builds styled `ratatui` output.
+///
+/// Tracks inline style nesting, indent/blockquote context, list numbering,
+/// and an optional `TableState` for accumulating table events.  The
+/// `wrap_width` field enables width-aware line wrapping and table column
+/// allocation; when `None`, lines keep their intrinsic width.
+/// Layout state is independent of the parser so rendering routines are compiled
+/// once; event traversal remains statically dispatched over each iterator.
+struct Writer<'a, 'policy> {
+    input: &'a str,
+    text: Vec<HyperlinkLine>,
+    styles: MarkdownStyles,
+    inline_styles: Vec<Style>,
+    copy_inline: Vec<crate::transcript::markdown_copy::Inline>,
+    copy_line: crate::transcript::markdown_copy::CopyLine,
+    indent_stack: Vec<IndentContext>,
+    list_indices: Vec<Option<u64>>,
+    list_needs_blank_before_next_item: Vec<bool>,
+    list_item_start_line_counts: Vec<usize>,
+    list_spacing: ListSpacing,
+    uniform_lists: Vec<UniformList>,
+    link: Option<LinkState>,
+    needs_newline: bool,
+    pending_marker_line: bool,
+    last_task_marker_end: usize,
+    in_paragraph: bool,
+    in_code_block: bool,
+    code_block_lang: Option<String>,
+    code_block_buffer: String,
+    code_block_content_end: usize,
+    wrap_width: Option<usize>,
+    cwd: Option<PathBuf>,
+    is_hidden_link_destination: &'policy dyn Fn(&str) -> bool,
+    line_ends_with_local_link_target: bool,
+    pending_local_link_soft_break: bool,
+    current_line_content: Option<HyperlinkLine>,
+    current_initial_indent: Vec<Span<'static>>,
+    current_subsequent_indent: Vec<Span<'static>>,
+    current_line_style: Style,
+    current_line_in_code_block: bool,
+    table_state: Option<TableState>,
+}
+
+impl<'a, 'policy> Writer<'a, 'policy> {
+    fn new(
+        input: &'a str,
+        wrap_width: Option<usize>,
+        cwd: Option<&Path>,
+        is_hidden_link_destination: &'policy dyn Fn(&str) -> bool,
+    ) -> Self {
+        Self {
+            input,
+            text: Vec::new(),
+            styles: MarkdownStyles::default(),
+            inline_styles: Vec::new(),
+            copy_inline: Vec::new(),
+            copy_line: Default::default(),
+            indent_stack: Vec::new(),
+            list_indices: Vec::new(),
+            list_needs_blank_before_next_item: Vec::new(),
+            list_item_start_line_counts: Vec::new(),
+            list_spacing: ListSpacing::default(),
+            uniform_lists: Vec::new(),
+            link: None,
+            needs_newline: false,
+            pending_marker_line: false,
+            last_task_marker_end: 0,
+            in_paragraph: false,
+            in_code_block: false,
+            code_block_lang: None,
+            code_block_buffer: String::new(),
+            code_block_content_end: 0,
+            wrap_width,
+            cwd: cwd.map(Path::to_path_buf),
+            is_hidden_link_destination,
+            line_ends_with_local_link_target: false,
+            pending_local_link_soft_break: false,
+            current_line_content: None,
+            current_initial_indent: Vec::new(),
+            current_subsequent_indent: Vec::new(),
+            current_line_style: Style::default(),
+            current_line_in_code_block: false,
+            table_state: None,
+        }
+    }
+
+    fn run<I>(&mut self, iter: &mut I)
+    where
+        I: Iterator<Item = (Event<'a>, Range<usize>)>,
+    {
+        while let Some((ev, range)) = iter.next() {
+            self.handle_event(ev, range, iter);
+        }
+        self.flush_current_line();
+    }
+
+    fn handle_event<I>(&mut self, event: Event<'a>, range: Range<usize>, iter: &mut I)
+    where
+        I: Iterator<Item = (Event<'a>, Range<usize>)>,
+    {
+        self.prepare_for_event(&event);
+        let copy_inline = crate::transcript::markdown_copy::Inline::from_event(&event);
+        if let Some(inline) = &copy_inline {
+            self.copy_inline.push(inline.clone());
+        }
+        let close_inline = matches!(
+            event,
+            Event::Code(_)
+                | Event::End(
+                    TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link
+                )
+        );
+        match event {
+            Event::Start(tag) => self.start_tag(tag, range, iter),
+            Event::End(tag) => self.end_tag(tag, range),
+            Event::Text(text) => {
+                if self.in_code_block {
+                    self.code_block_content_end = range.end;
+                }
+                self.text(text);
+            }
+            Event::Code(code) => self.code(code),
+            // Math events are only emitted with ENABLE_MATH, which is not set; render as text.
+            Event::InlineMath(text) | Event::DisplayMath(text) => self.text(text),
+            Event::SoftBreak => self.soft_break(),
+            Event::HardBreak => self.hard_break(),
+            Event::Rule => {
+                self.flush_current_line();
+                if !self.text.is_empty() {
+                    self.push_blank_line();
+                }
+                self.push_line(Line::from("———"));
+                self.copy_line.rule = true;
+                self.needs_newline = true;
+            }
+            Event::Html(html) => self.html(html, /*inline*/ false),
+            Event::InlineHtml(html) => self.html(html, /*inline*/ true),
+            Event::FootnoteReference(_) => {}
+            Event::TaskListMarker(checked) => {
+                // The parser can emit a recovered empty item's marker in a later paragraph.
+                if range.start >= self.last_task_marker_end {
+                    self.last_task_marker_end = range.end;
+                    self.task_list_marker(checked);
+                    if self.current_line_content.is_none() {
+                        self.push_line(Line::default());
+                    }
+                }
+            }
+        }
+        if close_inline {
+            self.copy_inline.pop();
+        }
+    }
+
+    fn prepare_for_event(&mut self, event: &Event<'a>) {
+        if !self.pending_local_link_soft_break {
+            return;
+        }
+
+        // Local file links render from the destination at `TagEnd::Link`, so a Markdown soft break
+        // immediately before a descriptive `: ...` should stay inline instead of splitting the
+        // list item across two lines.
+        if matches!(event, Event::Text(text) if text.trim_start().starts_with(':')) {
+            self.pending_local_link_soft_break = false;
+            return;
+        }
+
+        self.pending_local_link_soft_break = false;
+        self.push_line(Line::default());
+    }
+
+    fn start_tag<I>(&mut self, tag: Tag<'a>, range: Range<usize>, iter: &mut I)
+    where
+        I: Iterator<Item = (Event<'a>, Range<usize>)>,
+    {
+        match tag {
+            Tag::Paragraph => self.start_paragraph(),
+            Tag::Heading { level, .. } => self.start_heading(level),
+            Tag::BlockQuote(_) => self.start_blockquote(),
+            Tag::CodeBlock(kind) => {
+                self.code_block_content_end = range.end;
+                let indent = match kind {
+                    CodeBlockKind::Fenced(_) => None,
+                    CodeBlockKind::Indented => Some(Span::from(" ".repeat(4))),
+                };
+                let lang = match kind {
+                    CodeBlockKind::Fenced(lang) => Some(lang.to_string()),
+                    CodeBlockKind::Indented => None,
+                };
+                self.start_codeblock(lang, indent)
+            }
+            Tag::List(start) => {
+                if self.pending_marker_line
+                    && self.input[..range.start]
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|line| line.trim_matches(['>', ' ', '\t']).is_empty())
+                {
+                    self.push_line(Line::default());
+                }
+                self.start_list(start);
+            }
+            Tag::Item => {
+                self.start_item();
+                if let Some((next, next_range)) = iter.next() {
+                    // Recover markers consumed without an event before block content or empty items.
+                    let content_start = if matches!(next, Event::End(TagEnd::Item)) {
+                        range.end
+                    } else {
+                        next_range.start
+                    };
+                    if preferences::current().lists
+                        && let Some(prefix) = self.input.get(range.start..content_start)
+                        && let Some(prefix) = prefix.lines().next()
+                        && let Some((_, marker)) = prefix.trim().split_once(char::is_whitespace)
+                        && let Some(checked) = match marker.trim() {
+                            "[ ]" => Some(false),
+                            "[x]" | "[X]" => Some(true),
+                            _ => None,
+                        }
+                    {
+                        self.last_task_marker_end = content_start;
+                        self.task_list_marker(checked);
+                        if matches!(
+                            next,
+                            Event::Start(Tag::List(_) | Tag::HtmlBlock)
+                                | Event::End(TagEnd::Item)
+                                | Event::Rule
+                        ) {
+                            self.push_line(Line::default());
+                        }
+                    }
+                    self.handle_event(next, next_range, iter);
+                }
+            }
+            Tag::Emphasis => self.push_inline_style(self.styles.emphasis),
+            Tag::Strong => self.push_inline_style(self.styles.strong),
+            Tag::Strikethrough => self.push_inline_style(self.styles.strikethrough),
+            Tag::Link { dest_url, .. } => self.push_link(dest_url.to_string()),
+            Tag::Table(alignments) => self.start_table(alignments),
+            Tag::TableHead => self.start_table_head(),
+            Tag::TableRow => self.start_table_row(range),
+            Tag::TableCell => self.start_table_cell(),
+            Tag::HtmlBlock
+            | Tag::FootnoteDefinition(_)
+            | Tag::Image { .. }
+            | Tag::MetadataBlock(_)
+            | Tag::DefinitionList
+            | Tag::DefinitionListTitle
+            | Tag::DefinitionListDefinition
+            | Tag::Superscript
+            | Tag::Subscript => {}
+        }
+    }
+
+    fn end_tag(&mut self, tag: TagEnd, range: Range<usize>) {
+        match tag {
+            TagEnd::Paragraph => {
+                // At a streaming EOF, the parser omits a trailing hard-break event. Retain it
+                // before this line is committed and a later delta supplies the next line.
+                self.copy_line.hard_break |= self
+                    .input
+                    .get(..range.end)
+                    .is_some_and(|prefix| prefix.ends_with("  \n") || prefix.ends_with("  \r\n"));
+                self.end_paragraph();
+            }
+            TagEnd::Heading(_) => self.end_heading(),
+            TagEnd::BlockQuote(_) => self.end_blockquote(),
+            TagEnd::CodeBlock => self.end_codeblock(range),
+            TagEnd::List(_) => self.end_list(),
+            TagEnd::Item => {
+                if self.pending_marker_line {
+                    self.push_line(Line::default());
+                }
+                self.flush_current_line();
+                let start_line_count = self.list_item_start_line_counts.pop().unwrap_or_default();
+                if let Some(list) = self.uniform_lists.last_mut() {
+                    let rows = &self.text[start_line_count..];
+                    list.multiline |= rows.len() > 1
+                        || (rows.len() == 1
+                            && self.wrap_width.is_some_and(|width| rows[0].width() > width));
+                }
+                if self.text.len().saturating_sub(start_line_count) > 1
+                    && let Some(needs_blank) = self.list_needs_blank_before_next_item.last_mut()
+                {
+                    *needs_blank = true;
+                }
+                self.indent_stack.pop();
+                self.pending_marker_line = false;
+            }
+            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => self.pop_inline_style(),
+            TagEnd::Link => self.pop_link(),
+            TagEnd::Table => self.end_table(),
+            TagEnd::TableHead => self.end_table_head(),
+            TagEnd::TableRow => self.end_table_row(),
+            TagEnd::TableCell => self.end_table_cell(),
+            TagEnd::HtmlBlock
+            | TagEnd::FootnoteDefinition
+            | TagEnd::Image
+            | TagEnd::MetadataBlock(_)
+            | TagEnd::DefinitionList
+            | TagEnd::DefinitionListTitle
+            | TagEnd::DefinitionListDefinition
+            | TagEnd::Superscript
+            | TagEnd::Subscript => {}
+        }
+    }
+
+    fn start_paragraph(&mut self) {
+        if self.in_table_cell() {
+            return;
+        }
+        if self.needs_newline {
+            self.push_blank_line();
+        }
+        self.push_line(Line::default());
+        self.needs_newline = false;
+        self.in_paragraph = true;
+    }
+
+    fn end_paragraph(&mut self) {
+        if self.in_table_cell() {
+            return;
+        }
+        self.needs_newline = true;
+        self.in_paragraph = false;
+        self.pending_marker_line = false;
+    }
+
+    fn start_heading(&mut self, level: HeadingLevel) {
+        if self.in_table_cell() {
+            return;
+        }
+        if self.needs_newline {
+            self.push_line(Line::default());
+            self.needs_newline = false;
+        }
+        let heading_style = match level {
+            HeadingLevel::H1 => self.styles.h1,
+            HeadingLevel::H2 => self.styles.h2,
+            HeadingLevel::H3 => self.styles.h3,
+            HeadingLevel::H4 => self.styles.h4,
+            HeadingLevel::H5 => self.styles.h5,
+            HeadingLevel::H6 => self.styles.h6,
+        };
+        let content = format!("{} ", "#".repeat(level as usize));
+        let heading = content.len();
+        self.push_line(Line::from(vec![Span::styled(content, heading_style)]));
+        self.copy_line.heading = heading;
+        self.push_inline_style(heading_style);
+        self.needs_newline = false;
+    }
+
+    fn end_heading(&mut self) {
+        if self.in_table_cell() {
+            return;
+        }
+        self.needs_newline = true;
+        self.pop_inline_style();
+    }
+
+    fn start_blockquote(&mut self) {
+        if self.in_table_cell() {
+            return;
+        }
+        if self.needs_newline {
+            self.push_blank_line();
+            self.needs_newline = false;
+        }
+        self.indent_stack.push(IndentContext::new(
+            vec![Span::from("> ")],
+            /*marker*/ None,
+            /*is_list*/ false,
+        ));
+    }
+
+    fn end_blockquote(&mut self) {
+        if self.in_table_cell() {
+            return;
+        }
+        self.indent_stack.pop();
+        self.needs_newline = true;
+    }
+
+    fn text(&mut self, text: CowStr<'a>) {
+        if self.collecting_local_link_label() {
+            let style = self.inline_styles.last().copied().unwrap_or_default();
+            for (index, line) in text.lines().enumerate() {
+                if index > 0 {
+                    self.push_local_link_label_break();
+                }
+                self.push_local_link_label_span(Span::styled(line.to_string(), style));
+            }
+            return;
+        }
+        self.line_ends_with_local_link_target = false;
+        if self.in_table_cell() {
+            self.push_text_to_table_cell(&text);
+            return;
+        }
+
+        if self.pending_marker_line {
+            self.push_line(Line::default());
+        }
+        self.pending_marker_line = false;
+
+        // When inside a fenced code block with a known language, accumulate
+        // text into the buffer for batch highlighting in end_codeblock().
+        // Append verbatim — pulldown-cmark text events already contain the
+        // original line breaks, so inserting separators would double them.
+        if self.in_code_block && self.code_block_lang.is_some() {
+            self.code_block_buffer.push_str(&text);
+            return;
+        }
+
+        if self.in_code_block && !self.needs_newline {
+            let has_content = self
+                .current_line_content
+                .as_ref()
+                .map(|line| !line.line.spans.is_empty())
+                .unwrap_or_else(|| {
+                    self.text
+                        .last()
+                        .map(|line| !line.line.spans.is_empty())
+                        .unwrap_or(false)
+                });
+            if has_content {
+                self.push_line(Line::default());
+            }
+        }
+        for (i, line) in text.lines().enumerate() {
+            if self.needs_newline {
+                self.push_line(Line::default());
+                self.needs_newline = false;
+            }
+            if i > 0 {
+                self.push_line(Line::default());
+            }
+            let content = line.to_string();
+            let style = self.inline_styles.last().copied().unwrap_or_default();
+            self.push_text_spans(&content, style);
+        }
+        self.needs_newline = false;
+    }
+
+    fn code(&mut self, code: CowStr<'a>) {
+        if self.collecting_local_link_label() {
+            self.push_local_link_label_span(Span::from(code.into_string()).style(self.styles.code));
+            return;
+        }
+        self.line_ends_with_local_link_target = false;
+        if self.in_table_cell() {
+            self.push_span_to_table_cell(Span::from(code.into_string()).style(self.styles.code));
+            return;
+        }
+
+        if self.pending_marker_line {
+            self.push_line(Line::default());
+            self.pending_marker_line = false;
+        }
+        let span = Span::from(code.into_string()).style(self.styles.code);
+        self.push_span(span);
+    }
+
+    fn html(&mut self, html: CowStr<'a>, inline: bool) {
+        if self.collecting_local_link_label() {
+            let style = self.inline_styles.last().copied().unwrap_or_default();
+            for (index, line) in html.lines().enumerate() {
+                if index > 0 {
+                    self.push_local_link_label_break();
+                }
+                self.push_local_link_label_span(Span::styled(line.to_string(), style));
+            }
+            if !inline {
+                self.push_local_link_label_break();
+            }
+            return;
+        }
+        self.line_ends_with_local_link_target = false;
+        if self.in_table_cell() {
+            let style = self.inline_styles.last().copied().unwrap_or_default();
+            for (i, line) in html.lines().enumerate() {
+                if i > 0 {
+                    self.push_table_cell_hard_break();
+                }
+                self.push_span_to_table_cell(Span::styled(line.to_string(), style));
+            }
+            if !inline {
+                self.push_table_cell_hard_break();
+            }
+            return;
+        }
+        self.pending_marker_line = false;
+        for (i, line) in html.lines().enumerate() {
+            if self.needs_newline {
+                self.push_line(Line::default());
+                self.needs_newline = false;
+            }
+            if i > 0 {
+                self.push_line(Line::default());
+            }
+            let style = self.inline_styles.last().copied().unwrap_or_default();
+            self.push_span(Span::styled(line.to_string(), style));
+        }
+        self.needs_newline = !inline;
+    }
+
+    fn hard_break(&mut self) {
+        if self.collecting_local_link_label() {
+            self.push_local_link_label_break();
+            return;
+        }
+        self.line_ends_with_local_link_target = false;
+        if self.in_table_cell() {
+            self.push_table_cell_hard_break();
+            return;
+        }
+        self.copy_line.hard_break = true;
+        self.push_line(Line::default());
+    }
+
+    fn soft_break(&mut self) {
+        if self.collecting_local_link_label() {
+            self.push_local_link_label_break();
+            return;
+        }
+        if self.in_table_cell() {
+            let style = self.inline_styles.last().copied().unwrap_or_default();
+            self.push_span_to_table_cell(Span::styled(" ".to_string(), style));
+            return;
+        }
+        if self.line_ends_with_local_link_target {
+            self.pending_local_link_soft_break = true;
+            self.line_ends_with_local_link_target = false;
+            return;
+        }
+        self.line_ends_with_local_link_target = false;
+        self.push_line(Line::default());
+    }
+
+    fn start_list(&mut self, index: Option<u64>) {
+        if self.list_indices.is_empty() && self.needs_newline {
+            self.push_line(Line::default());
+        }
+        self.list_indices.push(index);
+        self.list_needs_blank_before_next_item.push(false);
+        if self.list_spacing == ListSpacing::Uniform {
+            self.uniform_lists.push(UniformList::default());
+        }
+    }
+
+    fn end_list(&mut self) {
+        self.flush_current_line();
+        if let Some(list) = self.uniform_lists.pop() {
+            list.finish(&mut self.text);
+        }
+        self.list_indices.pop();
+        self.list_needs_blank_before_next_item.pop();
+        self.needs_newline = true;
+    }
+
+    fn start_item(&mut self) {
+        let after_multiline = self
+            .list_needs_blank_before_next_item
+            .last_mut()
+            .map(std::mem::take)
+            .unwrap_or(/*default*/ false);
+        self.flush_current_line();
+        let separate = match self.list_spacing {
+            ListSpacing::AfterMultiline => after_multiline,
+            ListSpacing::Uniform => self.uniform_lists.last().is_some_and(|list| list.has_item),
+        };
+        if separate {
+            let index = self.text.len();
+            self.push_blank_line();
+            if let Some(line) = self.text.get_mut(index) {
+                let mut source = line.source.clone().unwrap_or_else(|| {
+                    crate::terminal::hyperlinks::LogicalLineSource::from_line(&line.line)
+                });
+                let mut copy = crate::transcript::markdown_copy::CopyLine::default();
+                copy.omit = true;
+                source.copy = Some(std::sync::Arc::new(copy));
+                line.source = Some(source);
+            }
+            if self.text.len() > index
+                && let Some(list) = self.uniform_lists.last_mut()
+            {
+                list.separators.push(index);
+            }
+        }
+        if let Some(list) = self.uniform_lists.last_mut() {
+            list.has_item = true;
+        }
+        self.list_item_start_line_counts.push(self.text.len());
+        self.pending_marker_line = true;
+        let depth = self.list_indices.len();
+        let is_ordered = self
+            .list_indices
+            .last()
+            .map(Option::is_some)
+            .unwrap_or(false);
+        let width = depth * 4 - 3;
+        let marker = if let Some(last_index) = self.list_indices.last_mut() {
+            match last_index {
+                None => Some(vec![Span::styled(
+                    " ".repeat(width - 1)
+                        + if preferences::current().lists {
+                            "• "
+                        } else {
+                            "- "
+                        },
+                    self.styles.unordered_list_marker,
+                )]),
+                Some(index) => {
+                    *index += 1;
+                    Some(vec![Span::styled(
+                        format!("{:width$}. ", *index - 1),
+                        self.styles.ordered_list_marker,
+                    )])
+                }
+            }
+        } else {
+            None
+        };
+        let indent_prefix = if depth == 0 {
+            Vec::new()
+        } else {
+            let indent_len = if is_ordered { width + 2 } else { width + 1 };
+            vec![Span::from(" ".repeat(indent_len))]
+        };
+        self.indent_stack.push(IndentContext::new(
+            indent_prefix,
+            marker,
+            /*is_list*/ true,
+        ));
+        self.needs_newline = false;
+    }
+
+    fn start_codeblock(&mut self, lang: Option<String>, indent: Option<Span<'static>>) {
+        self.flush_current_line();
+        let first_item_block = self.pending_marker_line
+            && self
+                .indent_stack
+                .last()
+                .is_some_and(|context| context.is_list);
+        if !self.text.is_empty()
+            && (self.list_spacing == ListSpacing::AfterMultiline || !first_item_block)
+        {
+            self.push_blank_line();
+        }
+        self.in_code_block = true;
+
+        // Extract the language token from the info string.  CommonMark info
+        // strings can contain metadata after the language, separated by commas,
+        // spaces, or other delimiters (e.g. "rust,no_run", "rust title=demo").
+        // Take only the first token so the syntax lookup succeeds.
+        let lang = lang
+            .as_deref()
+            .and_then(|s| s.split([',', ' ', '\t']).next())
+            .filter(|s| !s.is_empty())
+            .map(std::string::ToString::to_string);
+        self.code_block_lang = lang;
+        self.code_block_buffer.clear();
+
+        self.indent_stack.push(IndentContext::new(
+            vec![indent.unwrap_or_default()],
+            /*marker*/ None,
+            /*is_list*/ false,
+        ));
+        self.needs_newline = true;
+    }
+
+    fn end_codeblock(&mut self, range: Range<usize>) {
+        // Completed Mermaid fences can replace source with a diagram; other blocks keep highlighting.
+        if let Some(lang) = self.code_block_lang.take() {
+            let code = std::mem::take(&mut self.code_block_buffer);
+            if !code.is_empty() {
+                let diagram = if preferences::current().mermaid
+                    && lang == "mermaid"
+                    && mermaid::has_closing_fence(self.input, range, self.code_block_content_end)
+                {
+                    let indent =
+                        Self::spans_display_width(&self.prefix_spans(self.pending_marker_line));
+                    Some(mermaid::render(
+                        &code,
+                        self.wrap_width.map(|width| width.saturating_sub(indent)),
+                        &current_syntax_theme(),
+                    ))
+                } else {
+                    None
+                };
+                let highlighted = match diagram {
+                    Some(diagram) => diagram,
+                    None => highlight_code_to_lines(&code, &lang),
+                };
+                for hl_line in highlighted {
+                    self.push_line(Line::default());
+                    for span in hl_line.spans {
+                        self.push_span(span);
+                    }
+                }
+            }
+        }
+
+        self.needs_newline = true;
+        self.in_code_block = false;
+        self.indent_stack.pop();
+    }
+
+    fn start_table(&mut self, alignments: Vec<Alignment>) {
+        self.flush_current_line();
+        if self.needs_newline {
+            self.push_blank_line();
+            self.needs_newline = false;
+        }
+        self.table_state = Some(TableState::new(alignments));
+    }
+
+    fn end_table(&mut self) {
+        let Some(table_state) = self.table_state.take() else {
+            return;
+        };
+
+        let table: std::sync::Arc<[&str]> = table_state
+            .alignments
+            .iter()
+            .map(|alignment| match alignment {
+                Alignment::None => "---",
+                Alignment::Left => ":---",
+                Alignment::Center => ":---:",
+                Alignment::Right => "---:",
+            })
+            .collect();
+        let RenderedTableLines {
+            table_lines,
+            table_lines_prewrapped,
+            spillover_lines,
+        } = self.render_table_lines(table_state, &table);
+        let mut pending_marker_line = self.pending_marker_line;
+        for mut line in table_lines {
+            if line
+                .source
+                .as_ref()
+                .and_then(|source| source.copy.as_ref())
+                .is_none()
+            {
+                crate::transcript::markdown_copy::table::attach(
+                    &mut line,
+                    Some(crate::transcript::markdown_copy::table::TableLine::empty(
+                        &table,
+                    )),
+                );
+            }
+            if table_lines_prewrapped {
+                self.push_prewrapped_line(line, pending_marker_line);
+            } else {
+                let table = line
+                    .source
+                    .as_ref()
+                    .and_then(|source| source.copy.as_ref())
+                    .and_then(|copy| copy.table.clone());
+                self.push_hyperlink_line(line);
+                self.copy_line.table = table;
+                self.flush_current_line();
+            }
+            pending_marker_line = false;
+        }
+        self.pending_marker_line = false;
+        for spillover_line in spillover_lines {
+            self.push_hyperlink_line(spillover_line);
+            self.flush_current_line();
+        }
+        self.needs_newline = true;
+    }
+
+    fn start_table_head(&mut self) {
+        if let Some(table_state) = self.table_state.as_mut() {
+            table_state.in_header = true;
+            table_state.current_row = Some(Vec::new());
+        }
+    }
+
+    fn end_table_head(&mut self) {
+        let Some(table_state) = self.table_state.as_mut() else {
+            return;
+        };
+        if let Some(current_cell) = table_state.current_cell.take() {
+            table_state
+                .current_row
+                .get_or_insert_with(Vec::new)
+                .push(current_cell);
+        }
+        if let Some(row) = table_state.current_row.take() {
+            table_state.header = Some(row);
+        }
+        table_state.in_header = false;
+    }
+
+    fn start_table_row(&mut self, source_range: Range<usize>) {
+        let has_table_pipe_syntax = self.has_table_row_boundary_pipe(source_range);
+        if let Some(table_state) = self.table_state.as_mut() {
+            table_state.current_row = Some(Vec::new());
+            table_state.current_row_has_table_pipe_syntax = has_table_pipe_syntax;
+        }
+    }
+
+    fn has_table_row_boundary_pipe(&self, source_range: Range<usize>) -> bool {
+        let Some(source) = self.input.get(source_range) else {
+            return false;
+        };
+        let source = source.trim();
+        source.starts_with('|') || source.ends_with('|')
+    }
+
+    fn end_table_row(&mut self) {
+        let Some(table_state) = self.table_state.as_mut() else {
+            return;
+        };
+
+        if let Some(current_cell) = table_state.current_cell.take() {
+            table_state
+                .current_row
+                .get_or_insert_with(Vec::new)
+                .push(current_cell);
+        }
+
+        let Some(row) = table_state.current_row.take() else {
+            return;
+        };
+
+        if table_state.in_header {
+            table_state.header = Some(row);
+        } else {
+            table_state.rows.push(TableBodyRow {
+                cells: row,
+                has_table_pipe_syntax: table_state.current_row_has_table_pipe_syntax,
+            });
+        }
+        table_state.current_row_has_table_pipe_syntax = false;
+    }
+
+    fn start_table_cell(&mut self) {
+        if let Some(table_state) = self.table_state.as_mut() {
+            table_state.current_cell = Some(TableCell::default());
+        }
+    }
+
+    fn end_table_cell(&mut self) {
+        let Some(table_state) = self.table_state.as_mut() else {
+            return;
+        };
+
+        if let Some(cell) = table_state.current_cell.take() {
+            table_state
+                .current_row
+                .get_or_insert_with(Vec::new)
+                .push(cell);
+        }
+    }
+
+    fn in_table_cell(&self) -> bool {
+        self.table_state
+            .as_ref()
+            .and_then(|table_state| table_state.current_cell.as_ref())
+            .is_some()
+    }
+
+    fn push_span_to_table_cell(&mut self, span: Span<'static>) {
+        let span = self.style_link_label(span);
+        let mut annotated = HyperlinkLine::new(Line::default());
+        annotated.push_span(
+            span,
+            self.link.as_ref().map(|link| link.destination.as_str()),
+        );
+        if let Some(table_state) = self.table_state.as_mut()
+            && let Some(cell) = table_state.current_cell.as_mut()
+        {
+            cell.push_annotated(annotated, &self.copy_inline);
+        }
+    }
+
+    fn push_table_cell_hard_break(&mut self) {
+        if let Some(table_state) = self.table_state.as_mut()
+            && let Some(cell) = table_state.current_cell.as_mut()
+        {
+            cell.hard_break();
+        }
+    }
+
+    fn push_text_to_table_cell(&mut self, text: &str) {
+        let style = self.inline_styles.last().copied().unwrap_or_default();
+        for (i, line) in text.lines().enumerate() {
+            if i > 0 {
+                self.push_table_cell_hard_break();
+            }
+            self.push_text_spans_to_table_cell(line, style);
+        }
+    }
+
+    fn push_text_spans_to_table_cell(&mut self, text: &str, style: Style) {
+        let span = self.style_link_label(Span::styled(text.to_string(), style));
+        let destination = self
+            .link
+            .as_ref()
+            .and_then(|link| web_destination(&link.destination));
+        let mut annotated = if let Some(destination) = destination {
+            let mut annotated = HyperlinkLine::new(Line::default());
+            annotated.push_span(span, Some(&destination));
+            annotated
+        } else if self.link.is_some() || self.in_code_block {
+            HyperlinkLine::new(Line::from(span))
+        } else {
+            style_bare_web_urls(span, self.styles.link)
+        };
+        if let Some(table_state) = self.table_state.as_mut()
+            && let Some(cell) = table_state.current_cell.as_mut()
+        {
+            cell.push_annotated(std::mem::take(&mut annotated), &self.copy_inline);
+        }
+    }
+
+    fn push_inline_style(&mut self, style: Style) {
+        let current = self.inline_styles.last().copied().unwrap_or_default();
+        let merged = current.patch(style);
+        self.inline_styles.push(merged);
+    }
+
+    fn pop_inline_style(&mut self) {
+        self.inline_styles.pop();
+    }
+
+    fn style_link_label(&mut self, mut span: Span<'static>) -> Span<'static> {
+        if let Some(link) = self.link.as_mut()
+            && web_destination(&link.destination).is_some()
+        {
+            link.has_visible_label |=
+                !span.content.trim().is_empty() && display_width(&span.content) > 0;
+            span.style = span.style.patch(self.styles.link);
+        }
+        span
+    }
+
+    fn push_link(&mut self, dest_url: String) {
+        let style_label = (self.is_hidden_link_destination)(&dest_url);
+        if style_label {
+            self.push_inline_style(self.styles.link);
+        }
+        let show_destination = !style_label && should_render_link_destination(&dest_url);
+        self.link = Some(LinkState {
+            show_destination,
+            style_label,
+            has_visible_label: false,
+            local_target_display: if is_local_path_like_link(&dest_url) {
+                render_local_link_target(&dest_url, self.cwd.as_deref())
+            } else {
+                None
+            },
+            local_label_spans: Vec::new(),
+            local_label_inline: Vec::new(),
+            destination: dest_url,
+        });
+    }
+
+    fn pop_link(&mut self) {
+        if let Some(link) = self.link.take() {
+            if link.style_label {
+                self.pop_inline_style();
+            }
+            if link.show_destination
+                || (!link.has_visible_label && web_destination(&link.destination).is_some())
+            {
+                // Link destinations are rendered as " (url)" suffixes. When parsing table cells,
+                // append the suffix into the active cell buffer rather than the outer paragraph
+                // line to avoid detached url lines.
+                if self.in_table_cell() {
+                    self.push_span_to_table_cell(" (".into());
+                    let mut destination = HyperlinkLine::new(Line::default());
+                    destination.push_span(
+                        Span::styled(link.destination.clone(), self.styles.link),
+                        web_destination(&link.destination).as_deref(),
+                    );
+                    if let Some(table_state) = self.table_state.as_mut()
+                        && let Some(cell) = table_state.current_cell.as_mut()
+                    {
+                        cell.push_annotated(destination, &self.copy_inline);
+                    }
+                    self.push_span_to_table_cell(")".into());
+                } else {
+                    self.push_span(" (".into());
+                    let mut destination = HyperlinkLine::new(Line::default());
+                    destination.push_span(
+                        Span::styled(link.destination.clone(), self.styles.link),
+                        web_destination(&link.destination).as_deref(),
+                    );
+                    self.push_annotated(destination);
+                    self.push_span(")".into());
+                }
+            } else if let Some(local_target_display) = link.local_target_display {
+                let local_label_text = link
+                    .local_label_spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>();
+                let show_label =
+                    should_render_local_link_label(&local_label_text, &link.destination);
+                let style = self
+                    .inline_styles
+                    .last()
+                    .copied()
+                    .unwrap_or_default()
+                    .patch(self.styles.code);
+                let span = Span::styled(local_target_display, style);
+                if self.in_table_cell() {
+                    if show_label {
+                        for (label_span, inline) in link
+                            .local_label_spans
+                            .into_iter()
+                            .zip(link.local_label_inline)
+                        {
+                            let previous = std::mem::replace(&mut self.copy_inline, inline);
+                            self.push_span_to_table_cell(label_span);
+                            self.copy_inline = previous;
+                        }
+                        self.push_span_to_table_cell(" (".into());
+                    }
+                    self.copy_inline
+                        .push(crate::transcript::markdown_copy::Inline::Literal);
+                    self.push_span_to_table_cell(span);
+                    self.copy_inline.pop();
+                    if show_label {
+                        self.push_span_to_table_cell(")".into());
+                    }
+                } else {
+                    if self.pending_marker_line {
+                        self.push_line(Line::default());
+                    }
+                    if show_label {
+                        for (label_span, inline) in link
+                            .local_label_spans
+                            .into_iter()
+                            .zip(link.local_label_inline)
+                        {
+                            let previous = std::mem::replace(&mut self.copy_inline, inline);
+                            self.push_span(label_span);
+                            self.copy_inline = previous;
+                        }
+                        self.push_span(" (".into());
+                    }
+                    self.copy_inline
+                        .push(crate::transcript::markdown_copy::Inline::Literal);
+                    self.push_span(span);
+                    self.copy_inline.pop();
+                    if show_label {
+                        self.push_span(")".into());
+                    }
+                    self.line_ends_with_local_link_target = true;
+                }
+            }
+        }
+    }
+
+    fn collecting_local_link_label(&self) -> bool {
+        self.link
+            .as_ref()
+            .and_then(|link| link.local_target_display.as_ref())
+            .is_some()
+    }
+
+    fn push_local_link_label_span(&mut self, span: Span<'static>) {
+        if let Some(link) = self.link.as_mut() {
+            link.local_label_spans.push(span);
+            link.local_label_inline.push(
+                self.copy_inline[..self
+                    .copy_inline
+                    .len()
+                    .min(crate::transcript::markdown_copy::MAX_COPY_DEPTH)]
+                    .to_vec(),
+            );
+        }
+    }
+
+    fn push_local_link_label_break(&mut self) {
+        let needs_space = self
+            .link
+            .as_ref()
+            .and_then(|link| link.local_label_spans.last())
+            .and_then(|span| span.content.chars().last())
+            .is_some_and(|character| !character.is_whitespace());
+        if needs_space {
+            self.push_local_link_label_span(" ".into());
+        }
+    }
+
+    fn flush_current_line(&mut self) {
+        if let Some(mut line) = self.current_line_content.take() {
+            let style = self.current_line_style;
+            let mut source = crate::terminal::hyperlinks::LogicalLineSource::from_line(&line.line);
+            source.copy = Some(std::sync::Arc::new(std::mem::take(&mut self.copy_line)));
+            // NB we don't wrap code in code blocks, in order to preserve whitespace for copy/paste.
+            if !self.current_line_in_code_block
+                && let Some(width) = self.wrap_width
+            {
+                line.source = Some(source);
+                let opts = RtOptions::new(width)
+                    .initial_indent(self.current_initial_indent.clone().into())
+                    .subsequent_indent(self.current_subsequent_indent.clone().into());
+                for wrapped in crate::terminal::hyperlinks::adaptive_wrap_hyperlink_lines(
+                    std::slice::from_ref(&line),
+                    opts,
+                ) {
+                    self.push_output_line(wrapped.style(style));
+                }
+            } else {
+                let mut spans = self.current_initial_indent.clone();
+                source.prefix_bytes = spans.iter().map(|span| span.content.len()).sum();
+                source.continuation_indent = self.current_subsequent_indent.clone().into();
+                line.source = Some(source);
+                let shift = Self::spans_display_width(&spans);
+                spans.append(&mut line.line.spans);
+                for hyperlink in &mut line.hyperlinks {
+                    hyperlink.columns =
+                        hyperlink.columns.start + shift..hyperlink.columns.end + shift;
+                }
+                line.line = Line::from_iter(spans);
+                self.push_output_line(line.style(style));
+            }
+            self.current_initial_indent.clear();
+            self.current_subsequent_indent.clear();
+            self.current_line_in_code_block = false;
+            self.line_ends_with_local_link_target = false;
+        }
+    }
+
+    /// Push a line that has already been laid out at the correct width, skipping
+    /// word wrapping.
+    ///
+    /// Table lines are pre-formatted with exact column widths and separators.
+    /// Passing them through `word_wrap_line` would break the layout at
+    /// arbitrary positions. This method prepends the indent/blockquote prefix
+    /// and pushes directly to `self.text`.
+    fn is_blockquote_active(&self) -> bool {
+        self.indent_stack
+            .iter()
+            .any(|ctx| ctx.prefix.iter().any(|p| p.content.contains('>')))
+    }
+
+    fn push_prewrapped_line(&mut self, mut line: HyperlinkLine, pending_marker_line: bool) {
+        self.flush_current_line();
+        let blockquote_active = self.is_blockquote_active();
+        let style = if blockquote_active {
+            self.styles.blockquote.patch(line.line.style)
+        } else {
+            line.line.style
+        };
+
+        let mut spans = self.prefix_spans(pending_marker_line);
+        let mut source = crate::terminal::hyperlinks::LogicalLineSource::from_line(&line.line);
+        let mut copy = line
+            .source
+            .as_ref()
+            .and_then(|source| source.copy.as_deref())
+            .cloned()
+            .unwrap_or_default();
+        copy.prefix = self.copy_prefix(pending_marker_line);
+        copy.continuation = self.copy_prefix(/*pending_marker_line*/ false);
+        copy.item_prefix = self.copy_prefix(/*pending_marker_line*/ true);
+        source.copy = Some(std::sync::Arc::new(copy));
+        source.prefix_bytes = spans.iter().map(|span| span.content.len()).sum();
+        source.continuation_indent = self.prefix_spans(/*pending_marker_line*/ false).into();
+        line.source = Some(source);
+        let shift = Self::spans_display_width(&spans);
+        spans.append(&mut line.line.spans);
+        for hyperlink in &mut line.hyperlinks {
+            hyperlink.columns = hyperlink.columns.start + shift..hyperlink.columns.end + shift;
+        }
+        line.line = Line::from(spans);
+        self.push_output_line(line.style(style));
+    }
+
+    fn push_line(&mut self, line: Line<'static>) {
+        self.flush_current_line();
+        let blockquote_active = self.is_blockquote_active();
+        let style = if blockquote_active {
+            self.styles.blockquote
+        } else {
+            line.style
+        };
+        let was_pending = self.pending_marker_line;
+
+        self.current_initial_indent = self.prefix_spans(was_pending);
+        self.current_subsequent_indent = self.prefix_spans(/*pending_marker_line*/ false);
+        self.current_line_style = style;
+        self.copy_line = crate::transcript::markdown_copy::CopyLine::default();
+        self.copy_line.prefix = self.copy_prefix(was_pending);
+        self.copy_line.continuation = self.copy_prefix(/*pending_marker_line*/ false);
+        self.copy_line.item_prefix = self.copy_prefix(/*pending_marker_line*/ true);
+        self.copy_line.code = self.in_code_block;
+        // Heading markers are already visible; retain them as Markdown syntax.
+        self.copy_line
+            .push(line.spans.iter().map(|span| span.content.len()).sum(), &[]);
+        self.current_line_content = Some(HyperlinkLine::new(line));
+        self.current_line_in_code_block = self.in_code_block;
+        self.line_ends_with_local_link_target = false;
+
+        self.pending_marker_line = false;
+    }
+
+    fn push_hyperlink_line(&mut self, line: HyperlinkLine) {
+        let hyperlinks = line.hyperlinks;
+        self.push_line(line.line);
+        if let Some(current) = self.current_line_content.as_mut() {
+            current.hyperlinks = hyperlinks;
+        }
+    }
+
+    fn push_span(&mut self, span: Span<'static>) {
+        let span = self.style_link_label(span);
+        if self.current_line_content.is_none() {
+            self.push_line(Line::default());
+        }
+        if let Some(line) = self.current_line_content.as_mut() {
+            self.copy_line.push(span.content.len(), &self.copy_inline);
+            line.push_span(
+                span,
+                self.link.as_ref().map(|link| link.destination.as_str()),
+            );
+        }
+    }
+
+    fn push_annotated(&mut self, mut appended: HyperlinkLine) {
+        if self.current_line_content.is_none() {
+            self.push_line(Line::default());
+        }
+        if let Some(line) = self.current_line_content.as_mut() {
+            self.copy_line.push(
+                appended
+                    .line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.len())
+                    .sum(),
+                &self.copy_inline,
+            );
+            let shift = line.width();
+            line.line.spans.append(&mut appended.line.spans);
+            line.hyperlinks
+                .extend(appended.hyperlinks.into_iter().map(|mut link| {
+                    link.columns = link.columns.start + shift..link.columns.end + shift;
+                    link
+                }));
+        }
+    }
+
+    fn push_text_spans(&mut self, text: &str, style: Style) {
+        let span = self.style_link_label(Span::styled(text.to_string(), style));
+        let destination = self
+            .link
+            .as_ref()
+            .and_then(|link| web_destination(&link.destination));
+        let annotated = if let Some(destination) = destination {
+            let mut annotated = HyperlinkLine::new(Line::default());
+            annotated.push_span(span, Some(&destination));
+            annotated
+        } else if self.link.is_some() || self.in_code_block {
+            HyperlinkLine::new(Line::from(span))
+        } else {
+            style_bare_web_urls(span, self.styles.link)
+        };
+        self.push_annotated(annotated);
+    }
+
+    fn push_blank_line(&mut self) {
+        self.flush_current_line();
+        if self.indent_stack.iter().all(|ctx| ctx.is_list) {
+            self.push_output_line(HyperlinkLine::new(Line::default()));
+        } else {
+            self.push_line(Line::default());
+            self.flush_current_line();
+        }
+    }
+
+    fn push_output_line(&mut self, line: HyperlinkLine) {
+        self.text.push(line);
+    }
+
+    // Markdown needs relative container indentation, not the display's fixed-depth padding.
+    fn copy_prefix(&self, pending_marker_line: bool) -> String {
+        // Code's display padding is not a Markdown container. Keep only the innermost semantic
+        // containers so lazy continuation lines cannot each retain an arbitrarily deep prefix.
+        let containers =
+            &self.indent_stack[..self.indent_stack.len() - usize::from(self.in_code_block)];
+        let containers = &containers[containers
+            .len()
+            .saturating_sub(crate::transcript::markdown_copy::MAX_COPY_DEPTH)..];
+        let last_list = containers.iter().rposition(|context| context.is_list);
+        let mut prefix = String::new();
+        for (index, context) in containers.iter().enumerate() {
+            if context.is_list {
+                let marker = &context.copy_marker;
+                let width = marker.find('[').unwrap_or(marker.len());
+                if pending_marker_line && Some(index) == last_list {
+                    prefix.push_str(marker);
+                } else {
+                    prefix.extend(std::iter::repeat_n(' ', width));
+                }
+            } else {
+                prefix.extend(context.prefix.iter().map(|span| span.content.as_ref()));
+            }
+        }
+        prefix
+    }
+
+    fn prefix_spans(&self, pending_marker_line: bool) -> Vec<Span<'static>> {
+        let mut prefix: Vec<Span<'static>> = Vec::new();
+        let last_marker_index = if pending_marker_line {
+            self.indent_stack
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(i, ctx)| if ctx.marker.is_some() { Some(i) } else { None })
+        } else {
+            None
+        };
+        let last_list_index = self.indent_stack.iter().rposition(|ctx| ctx.is_list);
+
+        for (i, ctx) in self.indent_stack.iter().enumerate() {
+            if pending_marker_line {
+                if Some(i) == last_marker_index
+                    && let Some(marker) = &ctx.marker
+                {
+                    prefix.extend(marker.iter().cloned());
+                    continue;
+                }
+                if ctx.is_list && last_marker_index.is_some_and(|idx| idx > i) {
+                    continue;
+                }
+            } else if ctx.is_list && Some(i) != last_list_index {
+                continue;
+            }
+            prefix.extend(ctx.prefix.iter().cloned());
+        }
+
+        self.cap_prefix_width(prefix)
+    }
+
+    /// Keep the indent of a deeply nested block from using up the row (#534). A list nested twelve deep asks for
+    /// 46 columns of indent; on a 40-column terminal that leaves no room, and the text was drawn one character per
+    /// row. Once the prefix is wider than half the wrap width, leading spaces are taken off its spans until it
+    /// fits, so deeper levels stop moving right and the marker row and its continuation rows stay aligned (both go
+    /// through here). Markers, quote bars and other visible characters are never removed. Without a wrap width
+    /// nothing is capped.
+    fn cap_prefix_width(&self, mut prefix: Vec<Span<'static>>) -> Vec<Span<'static>> {
+        let Some(width) = self.wrap_width else {
+            return prefix;
+        };
+        let mut excess = Self::spans_display_width(&prefix).saturating_sub(width / 2);
+        for span in &mut prefix {
+            if excess == 0 {
+                break;
+            }
+            let cut = span
+                .content
+                .bytes()
+                .take_while(|byte| *byte == b' ')
+                .count()
+                .min(excess);
+            if cut > 0 {
+                span.content = span.content[cut..].to_string().into();
+                excess -= cut;
+            }
+        }
+        prefix
+    }
+}
+
+#[cfg(test)]
+mod file_citations_tests;
+
+#[cfg(test)]
+mod followups_tests;
+#[cfg(test)]
+mod list_spacing_tests;
+#[cfg(test)]
+mod task_list_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::text::Text;
+
+    fn render_markdown_text_with_width(input: &str, width: Option<usize>) -> Text<'static> {
+        Text::from(
+            render_markdown_lines_with_width_and_cwd(input, width, /*cwd*/ None)
+                .into_iter()
+                .map(|line| line.line)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn render_markdown_text(input: &str) -> Text<'static> {
+        render_markdown_text_with_width(input, /*width*/ None)
+    }
+
+    fn lines_to_strings(text: &Text<'_>) -> Vec<String> {
+        text.lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.clone())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wraps_plain_text_when_width_provided() {
+        let markdown = "This is a simple sentence that should wrap.";
+        let rendered = render_markdown_text_with_width(markdown, Some(16));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "This is a simple".to_string(),
+                "sentence that".to_string(),
+                "should wrap.".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_list_items_preserving_indent() {
+        let markdown = "- first second third fourth";
+        let rendered = render_markdown_text_with_width(markdown, Some(14));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec!["• first second".to_string(), "  third fourth".to_string(),]
+        );
+    }
+
+    #[test]
+    fn wraps_nested_lists() {
+        let markdown =
+            "- outer item with several words to wrap\n  - inner item that also needs wrapping";
+        let rendered = render_markdown_text_with_width(markdown, Some(20));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "• outer item with".to_string(),
+                "  several words to".to_string(),
+                "  wrap".to_string(),
+                "    • inner item".to_string(),
+                "      that also".to_string(),
+                "      needs wrapping".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_ordered_lists() {
+        let markdown = "1. ordered item contains many words for wrapping";
+        let rendered = render_markdown_text_with_width(markdown, Some(18));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "1. ordered item".to_string(),
+                "   contains many".to_string(),
+                "   words for".to_string(),
+                "   wrapping".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_blockquotes() {
+        let markdown = "> block quote with **content** that should wrap nicely";
+        let rendered =
+            render_markdown_lines_with_width_and_cwd(markdown, Some(22), /*cwd*/ None);
+        let lines: Vec<_> = rendered.iter().map(|line| line.line.to_string()).collect();
+        assert_eq!(
+            lines,
+            vec![
+                "> block quote with".to_string(),
+                "> content that should".to_string(),
+                "> wrap nicely".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_blockquotes_inside_lists() {
+        let markdown = "- list item\n  > block quote inside list that wraps";
+        let rendered = render_markdown_text_with_width(markdown, Some(24));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "• list item".to_string(),
+                "  > block quote inside".to_string(),
+                "  > list that wraps".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn wraps_list_items_containing_blockquotes() {
+        let markdown = "1. item with quote\n   > quoted text that should wrap";
+        let rendered = render_markdown_text_with_width(markdown, Some(24));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec![
+                "1. item with quote".to_string(),
+                "   > quoted text that".to_string(),
+                "   > should wrap".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn does_not_wrap_code_blocks() {
+        let markdown = "````\nfn main() { println!(\"hi from a long line\"); }\n````";
+        let rendered = render_markdown_text_with_width(markdown, Some(10));
+        let lines = lines_to_strings(&rendered);
+        assert_eq!(
+            lines,
+            vec!["fn main() { println!(\"hi from a long line\"); }".to_string(),]
+        );
+    }
+
+    #[test]
+    fn does_not_split_long_url_like_token_without_scheme() {
+        let url_like =
+            "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
+        let rendered = render_markdown_text_with_width(url_like, Some(24));
+        let lines = lines_to_strings(&rendered);
+
+        assert_eq!(
+            lines.iter().filter(|line| line.contains(url_like)).count(),
+            1,
+            "expected full URL-like token in one rendered line, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn crlf_code_block_no_extra_blank_lines() {
+        // pulldown-cmark can split CRLF code blocks into multiple Text events.
+        // The buffer must concatenate them verbatim — no inserted separators.
+        let markdown = "```rust\r\nfn main() {}\r\n    line2\r\n```\r\n";
+        let rendered = render_markdown_text(markdown);
+        let lines = lines_to_strings(&rendered);
+        // Should be exactly two code lines; no spurious blank line between them.
+        assert_eq!(
+            lines,
+            vec!["fn main() {}".to_string(), "    line2".to_string()],
+            "CRLF code block should not produce extra blank lines: {lines:?}"
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // Type alias for calling private associated functions on Writer.
+    // ---------------------------------------------------------------
+    type W<'a> = Writer<'a, 'a>;
+
+    /// Build a single-line `TableCell` from plain text.
+    fn make_cell(text: &str) -> TableCell {
+        let mut cell = TableCell::default();
+        cell.push_annotated(Line::from(text.to_string()).into(), &[]);
+        cell
+    }
+
+    fn make_body_row(cells: Vec<TableCell>, has_table_pipe_syntax: bool) -> TableBodyRow {
+        TableBodyRow {
+            cells,
+            has_table_pipe_syntax,
+        }
+    }
+
+    // ===== Column-metrics unit tests =====
+
+    #[test]
+    fn column_widths_bulk_shrink_large_token_heavy_column() {
+        let metrics = [
+            TableColumnMetrics {
+                max_width: 1_000_000,
+                header_token_width: 4,
+                body_token_width: 1_000_000,
+                kind: TableColumnKind::TokenHeavy,
+            },
+            TableColumnMetrics {
+                max_width: 8,
+                header_token_width: 5,
+                body_token_width: 8,
+                kind: TableColumnKind::Compact,
+            },
+        ];
+
+        assert_eq!(
+            W::compute_column_widths(&metrics, /*available_width*/ Some(24)),
+            Some(vec![16, 8])
+        );
+    }
+
+    // ===== Spillover-detection unit tests =====
+
+    #[test]
+    fn spillover_detects_single_cell_row() {
+        let row = make_body_row(
+            vec![make_cell("some trailing text")],
+            /*has_table_pipe_syntax*/ false,
+        );
+        assert!(W::is_spillover_row(&row, /*next_row*/ None));
+    }
+
+    #[test]
+    fn spillover_keeps_single_cell_row_with_table_pipe_syntax() {
+        let row = make_body_row(
+            vec![make_cell("some sparse value")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&row, /*next_row*/ None));
+    }
+
+    #[test]
+    fn spillover_detects_label_followed_by_html() {
+        // cell 0 = "HTML block:" and next_row cell 0 = "<div>x</div>"
+        let row = make_body_row(
+            vec![make_cell("HTML block:"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ false,
+        );
+        let next = make_body_row(
+            vec![make_cell("<div>x</div>"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ false,
+        );
+        assert!(W::is_spillover_row(&row, Some(&next)));
+    }
+
+    #[test]
+    fn spillover_keeps_html_labels_with_table_pipe_syntax() {
+        let label = make_body_row(
+            vec![make_cell("Raw HTML:"), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&label, /*next_row*/ None));
+        let next = make_body_row(
+            vec![make_cell("<div>x</div>"), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&label, Some(&next)));
+    }
+
+    #[test]
+    fn spillover_keeps_label_when_next_is_not_html() {
+        // cell 0 = "Status:" and next_row cell 0 = "ok" → not spillover (not HTML)
+        let row = make_body_row(
+            vec![make_cell("Status:"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        let next = make_body_row(
+            vec![make_cell("ok"), make_cell(""), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&row, Some(&next)));
+    }
+
+    #[test]
+    fn wrapped_table_url_fragments_keep_complete_web_destination() {
+        let destination = "https://example.com/a/very/long/path/to/a/table/artifact";
+        let markdown = format!("| Item | URL |\n| --- | --- |\n| report | {destination} |\n");
+        let lines = render_markdown_lines_with_width_and_cwd(
+            &markdown,
+            /*width*/ Some(32),
+            /*cwd*/ None,
+        );
+        let linked_rows = lines
+            .iter()
+            .filter(|line| !line.hyperlinks.is_empty())
+            .collect::<Vec<_>>();
+
+        assert!(
+            linked_rows.len() > 1,
+            "expected a URL wrapped across table rows"
+        );
+        assert!(linked_rows.iter().all(|line| {
+            line.hyperlinks
+                .iter()
+                .all(|link| link.destination == destination)
+        }));
+    }
+
+    #[test]
+    fn key_value_table_keeps_web_annotations() {
+        let destination = "https://example.com/a/very/long/path";
+        let markdown = format!(
+            "| c1 | c2 | c3 | c4 | c5 | c6 |\n| --- | --- | --- | --- | --- | --- |\n| {destination} | 2 | 3 | 4 | 5 | 6 |\n"
+        );
+        let lines = render_markdown_lines_with_width_and_cwd(
+            &markdown,
+            /*width*/ Some(20),
+            /*cwd*/ None,
+        );
+        let destinations = lines
+            .iter()
+            .flat_map(|line| line.hyperlinks.iter().map(|link| link.destination.as_str()))
+            .collect::<Vec<_>>();
+
+        assert!(!destinations.is_empty());
+        assert!(destinations.iter().all(|link| *link == destination));
+    }
+
+    #[test]
+    fn does_not_annotate_code_or_non_web_markdown_links() {
+        let markdown = "`https://example.com/inline`\n\n```text\nhttps://example.com/block\n```\n\n[mail](mailto:test@example.com)\n\n[https://example.com/label](mailto:test@example.com)\n\n| Target |\n| --- |\n| [https://example.com/table-label](mailto:test@example.com) |";
+        let lines = render_markdown_lines_with_width_and_cwd(
+            markdown,
+            /*width*/ Some(80),
+            /*cwd*/ None,
+        );
+
+        assert!(lines.iter().all(|line| line.hyperlinks.is_empty()));
+    }
+
+    #[test]
+    fn pipe_table_fallback_keeps_web_annotations() {
+        let destination = "https://example.com/a/long/path";
+        let target = "https://target.example/path";
+        let code_url = "https://code.example/not-a-link";
+        let markdown = format!(
+            "| URL | Code | Label |\n| --- | --- | --- |\n| {destination} | `{code_url}` | [https://shown.example]({target}) |\n"
+        );
+        let lines = render_markdown_lines_with_width_and_cwd(
+            &markdown,
+            /*width*/ Some(5),
+            /*cwd*/ None,
+        );
+        let destinations = lines
+            .iter()
+            .flat_map(|line| line.hyperlinks.iter().map(|link| link.destination.as_str()))
+            .collect::<Vec<_>>();
+
+        assert!(destinations.contains(&destination));
+        assert!(destinations.contains(&target));
+        assert!(!destinations.contains(&code_url));
+        assert!(!destinations.contains(&"https://shown.example"));
+    }
+}

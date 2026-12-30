@@ -338,7 +338,9 @@ the compiler errors and the failed tests.
 - Name only the crates you changed. GitHub runs about 20 machines at once for the whole account.
 - Fix the crate the others depend on first; a crate whose dependency does not compile fails with the dependency's error.
 - Cancel your own run when you push a newer commit: `gh run cancel <id> -R bogusyogi/rightkit`.
-- Use `system=windows` or `system=macos` only for code that is specific to that system.
+- Linux compiles no Windows or macOS code. If you moved or changed code under `cfg(windows)` or `cfg(target_os = "macos")`, also run the
+  loop with `system=windows` or `system=macos` for that crate and the crates that use it, before you report it green: on 30 December 2026
+  a split that passed on Linux did not compile on Windows. Skip those systems for a crate without such code.
 - A green loop shows that the crate compiles and its tests pass. It is no Gate pass and no publish check: the merger runs `gate` once on
   the finished batch.
 

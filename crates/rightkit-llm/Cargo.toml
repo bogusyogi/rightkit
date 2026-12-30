@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-llm"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Brand-neutral BYOK LLM clients: Anthropic Messages and OpenAI-compatible chat, streaming, tool use, route failover with circuit breaker, pricing, and prompt-cache discipline, plus an opt-in provider for installed command-line assistants."
@@ -14,45 +14,30 @@ include = ["src/**", "assets/**", "fixtures/**", "README.md", "CHANGELOG.md", "L
 [features]
 default = []
 # Provider that drives an installed, signed-in CLI assistant as a bounded child process.
-cli = ["dep:rightkit-child-process"]
-agent_providers-os-keyring = ["agent_providers", "dep:rightkit-credentials", "rightkit-oauth/secrets"]
-agent_providers-host-env = ["agent_providers", "rightkit-agent-config/host-env"]
-agent_providers-replay-record = ["agent_providers", "agent_providers-host-env"]
+cli = ["dep:rightkit-child-process", "rightkit-agent-llm-providers/cli"]
+agent_providers-os-keyring = ["agent_providers", "rightkit-agent-llm-providers/agent_providers-os-keyring", "rightkit-agent-llm-router/agent_providers-os-keyring"]
+agent_providers-host-env = ["agent_providers", "rightkit-agent-llm-providers/agent_providers-host-env", "rightkit-agent-llm-router/agent_providers-host-env"]
+agent_providers-replay-record = ["agent_providers", "agent_providers-host-env", "rightkit-agent-llm-providers/agent_providers-replay-record"]
 tokens = ["dep:tiktoken-rs"]
 # `provider_image::scale_image_to_max_edge`: scale a PNG or JPEG to a provider's longest-edge limit.
 provider-image = ["dep:image"]
-agent_providers = ["dep:rightkit-logs", "dep:rightkit-agent-engine-protocol", "dep:rightkit-agent-policy", "dep:rightkit-agent-config", "dep:thiserror", "dep:tokio", "dep:futures", "dep:rightkit-oauth", "rightkit-http/untrusted", "rightkit-http/async", "dep:rightkit-crypto", "dep:rightkit-fs", "dep:rightkit-time", "dep:url", "dep:bytes", "dep:async-stream", "dep:toml", "dep:dirs", "dep:tiktoken-rs"]
+agent_providers = ["rightkit-agent-llm-providers/agent_providers", "dep:rightkit-agent-llm-router"]
 agent_router-os-keyring = ["agent_router", "agent_providers-os-keyring"]
-agent_router = ["agent_providers", "dep:thiserror", "dep:toml"]
+agent_router = ["agent_providers", "rightkit-agent-llm-router/agent_router"]
 
 [dependencies]
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", features = ["gzip"] }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-rightkit-logs = {version = "0.4.0", default-features = false, features = ["tracing"], path = "../rightkit-logs", optional = true}
-rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-engine-protocol", optional = true}
-rightkit-agent-policy = {version = "0.2.6", path = "../rightkit-agent-policy", optional = true}
-rightkit-agent-config = { version = "0.2.1", path = "../rightkit-agent-config", optional = true }
-thiserror = {version = "2", optional = true}
-tokio = { workspace = true, optional = true }
-futures = {version = "0.3", optional = true}
-rightkit-credentials = {version = "0.5.0", path = "../rightkit-credentials", optional = true}
-rightkit-oauth = {version = "0.11.2", default-features = false, path = "../rightkit-oauth", optional = true}
-rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto", optional = true}
-rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs", optional = true}
-rightkit-time = {version = "0.1.1", path = "../rightkit-time", optional = true}
-url = {version = "2", optional = true}
-bytes = {version = "1", optional = true}
-async-stream = {version = "0.3", optional = true}
-toml = {version = "1.1", optional = true}
-dirs = {version = "7", optional = true}
+rightkit-agent-llm-providers = { version = "0.1.0", path = "../rightkit-agent-llm-providers" }
+rightkit-agent-llm-router = { version = "0.1.0", path = "../rightkit-agent-llm-router", optional = true }
 tiktoken-rs = {version = "0.12", optional = true}
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "thread-spawn: one provider-stream thread per failover attempt (failover.rs) and per-CLI-call stdin writer and pipe reader threads (provider/cli.rs), each ends when the stream, pipe or child ends and is bounded by the policy timeouts; no listener, timer or resident model; on non-Linux Unix the child runs under a /bin/sh supervisor whose watcher polls once a second and exits with the child (reviewed 2026-10-16); resident-static: health.rs keeps one mutex-protected LRU registry with 256 fixed slots and at most 32 KiB of Box<str> route names, at most one exact-length allocation per occupied slot; inline mutex/slot storage is compile-time limited to 32 KiB; insertions evict oldest entries before allocating and oversized names are ignored, so retention cannot grow with route churn and no background work runs (reviewed 2026-10-18)"
+continuous_reason = "thread-spawn: one provider-stream thread per failover attempt (failover.rs) and per-CLI-call stdin writer and pipe reader threads (provider/cli.rs), each ends when the stream, pipe or child ends and is bounded by the policy timeouts; no listener, timer or resident model; on non-Linux Unix the child runs under a /bin/sh supervisor whose watcher polls once a second and exits with the child (reviewed 2026-10-16)"
 
 # One Cargo workspace and lock per crate (rightkit#1285).
 

@@ -14,17 +14,14 @@
 //! - `codex` (feature `codex`): Codex `app-server` JSON-RPC client over stdio.
 //! - `session` (feature `session`): `Session` over either backend.
 
-pub mod discovery;
-pub mod event;
-pub mod rate_limit;
 pub mod tasks;
 
-#[cfg(feature = "claude")]
-pub mod claude;
-#[cfg(feature = "claude")]
-pub mod claude_sessions;
+pub use rightkit_agent_driver_host::{discovery, event, rate_limit};
+
 #[cfg(feature = "codex")]
-pub mod codex;
+pub use rightkit_agent_driver_host::codex;
+#[cfg(feature = "claude")]
+pub use rightkit_agent_driver_host::{claude, claude_sessions};
 
 #[cfg(feature = "agent_acp")]
 pub mod agent_acp;

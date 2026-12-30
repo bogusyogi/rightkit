@@ -9,8 +9,8 @@
 //!   stream can no longer be trusted to be on a frame boundary.
 //! * [`identity`]: who started the host. The browser names the calling extension in the command line (Chromium: its
 //!   origin; Firefox: its id). That is checked against the allowlist in the host manifests next to the executable.
-//!   The command line is an assertion by whoever launched the process, not a credential: the allowlist keeps a
-//!   misconfigured browser or another extension out, and the vault's real gate is the engine (see the README).
+//!   The command line is an assertion by whoever launched the process, not a credential, so before any frame is read
+//!   the parent process must be a signed (on Linux, system-installed) browser of the family it claims (see the README).
 //! * [`protocol`]: the requests. `hello`, `status`, `matches`, `fill`, `capture` and `lockdown`, nothing else. There
 //!   is no method that lists the vault, reveals by id, saves, deletes, locks or unlocks. `lockdown` asks the engine,
 //!   on a service the host manifests name, whether an agent session is active, and answers locked when it cannot know.
@@ -27,8 +27,8 @@
 //!
 //! **What an error says.** Every error is one of the fixed codes of [`protocol::Code`]. Nothing the engine said, and
 //! nothing about which item exists, is echoed.
-#![forbid(unsafe_code)]
 
+mod browser_parent;
 #[cfg(feature = "commands")]
 pub mod commands;
 pub mod frame;
@@ -114,6 +114,8 @@ fn run(profile: &HostProfile<'_>) -> Result<(), (u8, String)> {
     let allowlist =
         load_allowlist(&manifests, profile.host_name).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
     let caller = admit(&args, &allowlist).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
+    // The command line is only a claim: the process that started the host must be a browser of that family.
+    browser_parent::verify(caller.browser).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
     // `rightkit_lockdown` in the manifests names the engine's browser service; absent, the host answers every
     // lockdown as locked.
     let lockdown =

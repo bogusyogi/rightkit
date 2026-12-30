@@ -134,6 +134,9 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
     // the test programs: Cargo names them in its JSON; Gate starts them, not Cargo
     const built = await phase("tests-build", ["test", "-p", crate, "--no-run", "--message-format=json", ...flags]);
     row(p, "tests-build", "", built.wall, built.cpu, built.status);
+    // the examples in the documentation: Gate runs them and "--no-run" above skips them
+    const examples = await phase("doc-examples", ["test", "-p", crate, "--doc", ...flags]);
+    row(p, "doc-examples", "", examples.wall, examples.cpu, examples.status);
     const programs = fs.readFileSync(built.files.out, "utf8").split("\n").flatMap((line) => {
       const m = line.trim().startsWith("{") ? JSON.parse(line) : null;
       return m?.reason === "compiler-artifact" && m.profile?.test && m.executable ? [{ name: `${m.target.name} (${m.target.kind[0]})`, exe: m.executable }] : [];

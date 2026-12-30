@@ -15,39 +15,58 @@ macro_rules! stderr_line {
     }};
 }
 
-pub mod analysis_scope;
-pub mod answer_label;
-pub mod api;
 pub mod cli;
-pub mod contracts;
-pub mod doc_claims;
-pub mod doc_truth;
 pub mod engine;
-pub mod export;
-pub mod findings;
-mod framework_refresh;
-pub mod freshness;
-pub mod graph;
-pub mod graph_dir;
-pub mod hook;
-pub mod html_map;
-pub mod hybrid_task;
-pub mod identity;
-pub mod index;
 mod indexed_read;
-pub mod memory;
-pub mod migrations;
-pub mod model;
-pub mod query;
-mod refresh_progress;
 mod refresh_view;
-pub mod security;
 pub mod service;
-pub mod skeletonization;
-pub mod skeletonization_extended;
-pub mod store;
 pub mod text_verbs;
 pub mod watch;
+
+// Modules that live in the sibling crates, at the paths they have always had here.
+use rightkit_repo_graph_analysis::framework_refresh;
+pub use rightkit_repo_graph_analysis::{
+    analytics, architecture_model, architecture_views, ast_structural_search, bm25_index,
+    change_impact, contract_registry, conventions, dependency_dag, doc_claims, entry_points,
+    export, file_structure, findings, hybrid_task, lib_application_snapshots,
+    lib_findings_specifier, lib_redaction, liveness, neighborhood, orientation_projection,
+    orientation_sections, process_projection, query, reanchor, recall_circuit,
+    signature_projection, surface_hash, test_recommendation, token_budget, traversal_cursor,
+    traverse_store,
+};
+pub use rightkit_repo_graph_ops::{
+    affected_tests, agent_line, base_snapshot, bootstrap, certificate, certificate_issuer,
+    change_baseline, change_delivery, comment_claims, conformance_verifier, delivery_event,
+    diagnostic_problem, diagnostic_store, doc_truth, edge_metrics, embeddings_gate,
+    freshness_observation, git_source_observation, head_move, hook, html_map, incremental_phase2,
+    lib_application_document_truth, lib_application_errors, lib_generated_docs,
+    lib_operations_doctor, lib_operations_repair, lib_operations_support_bundle,
+    lib_rules_baseline, lib_rules_evaluate, lib_rules_exceptions, lib_rules_parser, live_overlay,
+    one_shot_check, orientation_evidence, outcome_suite, publication_policy, rank5_edges,
+    receiver_binding, reconcile_policy, run_ledger, scip_index, sensor_adapters, sensor_key,
+    sensor_scheduler, shared_regression, staged_refresh, store_ops, suppression_detect,
+    work_condition, work_store,
+};
+use rightkit_repo_graph_ops::{iso_time, refresh_progress};
+use rightkit_repo_graph_parse::denied;
+pub use rightkit_repo_graph_parse::{
+    framework_intelligence, graph, lib_cli_languages, module_resolution, portable_identity,
+    providers, resolver_order, schema_extractors, skeletonization, skeletonization_extended,
+    static_provider, structural_intelligence,
+};
+use rightkit_repo_graph_store::engine_support;
+pub use rightkit_repo_graph_store::{
+    answer_label, answer_verify, delta_store, dirty_files, freshness, freshness_receipt, graph_dir,
+    index, inventory_check, memory, merkle_ledger, migrations, ref_rows, store, store_delta,
+};
+use rightkit_repo_graph_types::git_command;
+pub use rightkit_repo_graph_types::{
+    api, confidence_tiers, contracts, evidence_authority, identity, model, security,
+};
+pub mod analysis_scope {
+    pub use rightkit_repo_graph_store::scope_report::scope_value;
+    pub use rightkit_repo_graph_types::analysis_scope::*;
+}
 
 pub use api::{
     BlueprintApi, BlueprintBounds, BlueprintError, BlueprintOperation, BlueprintRequest,
@@ -96,127 +115,11 @@ pub fn lifecycle_state_for_error(error: &str) -> LifecycleState {
     LifecycleState::TransportUnavailable
 }
 
-pub mod dependency_dag;
-
-pub mod merkle_ledger;
-
-pub mod bm25_index;
-
-pub mod entry_points;
-
-pub mod freshness_receipt;
-
-pub mod delta_store;
-pub mod static_provider;
-
-pub mod contract_registry;
-pub mod conventions;
-pub mod evidence_authority;
-pub mod liveness;
-
-pub mod architecture_model;
-pub mod framework_intelligence;
-mod git_command;
-pub mod git_source_observation;
-
-pub mod bootstrap;
-pub mod confidence_tiers;
-pub mod store_delta;
-
-pub mod lib_redaction;
-pub mod module_resolution;
-pub mod recall_circuit;
-
-pub mod lib_operations_doctor;
-pub mod lib_operations_repair;
-pub mod lib_operations_support_bundle;
-pub mod lib_rules_evaluate;
-pub mod lib_rules_parser;
-
-pub mod analytics;
-pub mod change_impact;
-pub mod lib_application_document_truth;
-pub mod lib_application_errors;
 pub mod lib_application_federate;
-pub mod lib_application_snapshots;
-pub mod lib_findings_specifier;
-pub mod lib_generated_docs;
-pub mod orientation_projection;
-pub mod orientation_sections;
-pub mod process_projection;
-pub mod reanchor;
-pub mod signature_projection;
-pub mod test_recommendation;
 
-pub mod ast_structural_search;
-pub mod portable_identity;
-pub mod schema_extractors;
-pub mod structural_intelligence;
-pub mod token_budget;
-
-pub mod providers;
-
-pub mod architecture_views;
-pub mod freshness_observation;
-pub mod lib_cli_languages;
 pub mod lib_cli_rules;
-mod qa_env;
 
-pub mod comment_claims;
-pub mod conformance_verifier;
-pub mod diagnostic_problem;
-pub mod diagnostic_store;
-pub mod dirty_files;
 pub mod freshness_barrier;
 pub mod graph_views;
 pub mod hygiene;
-pub mod incremental_phase2;
-mod iso_time;
-pub mod lib_rules_baseline;
-pub mod lib_rules_exceptions;
-pub mod live_overlay;
-pub mod neighborhood;
-pub mod one_shot_check;
-pub mod orientation_evidence;
-pub mod publication_policy;
-pub mod run_ledger;
 pub mod scope_grant;
-pub mod sensor_adapters;
-pub mod sensor_key;
-pub mod sensor_scheduler;
-pub mod store_ops;
-pub mod traversal_cursor;
-pub mod traverse_store;
-
-// Blueprint package 02 (incremental proof).
-pub mod answer_verify;
-pub mod certificate;
-pub mod file_structure;
-pub mod head_move;
-pub mod inventory_check;
-pub mod reconcile_policy;
-pub mod ref_rows;
-pub mod resolver_order;
-pub mod staged_refresh;
-pub mod surface_hash;
-
-// Blueprint package 05 (diagnostic delivery).
-pub mod agent_line;
-pub mod change_baseline;
-pub mod change_delivery;
-pub mod delivery_event;
-pub mod shared_regression;
-pub mod suppression_detect;
-pub mod work_condition;
-pub mod work_store;
-
-// Blueprint package 07 (precise overlay, certificates, tests, gates).
-pub mod affected_tests;
-pub mod base_snapshot;
-pub mod certificate_issuer;
-pub mod edge_metrics;
-pub mod embeddings_gate;
-pub mod outcome_suite;
-pub mod rank5_edges;
-pub mod receiver_binding;
-pub mod scip_index;

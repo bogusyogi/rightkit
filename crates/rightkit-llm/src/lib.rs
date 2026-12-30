@@ -28,33 +28,30 @@
 //!   uses `rightkit-credentials` through the `SecretStore` trait.
 
 #[cfg(feature = "agent_providers")]
-pub mod agent_providers;
+pub use rightkit_agent_llm_router::agent_providers;
 #[cfg(feature = "agent_router")]
-pub mod agent_router;
+pub use rightkit_agent_llm_router::agent_router;
+
+pub use rightkit_agent_llm_providers::{
+    breaker, error, health, image, pricing, raw, reassembler, types,
+};
+
 pub mod anthropic;
 pub mod attempt;
-pub mod breaker;
 pub mod cache;
 pub mod catalogue;
 pub mod credentials;
-pub mod error;
 pub mod failover;
 pub mod generation;
-pub mod health;
-pub mod image;
 pub mod model_profile;
 pub mod openai;
 pub mod presets;
-pub mod pricing;
 pub mod provider;
 #[cfg(feature = "provider-image")]
 pub mod provider_image;
-pub mod raw;
-pub mod reassembler;
 #[cfg(feature = "tokens")]
 pub mod tokens;
 pub mod tools;
-pub mod types;
 
 pub use crate::image::{Frame, ImageSource};
 pub use attempt::{separate_budget_retry, AttemptNotice, SubmissionReceipt};

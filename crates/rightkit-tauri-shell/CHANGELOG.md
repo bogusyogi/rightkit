@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+
+- Requires `rightkit-pdf` 0.5.0.
+- Background update checks, the daemon bridge modules and the Agent Room and CLI account commands moved to `rightkit-tauri-updater`, `rightkit-tauri-daemon-bridge` and `rightkit-tauri-domain-bridges`. Every path, macro and feature name is re-exported here; apps change nothing.
+
 ## 0.10.0
 
 - Breaking: needs tauri 2.13. An app that patches `tauri-runtime-wry` moves that pin to `trw-2.14.0-rk1` in the same change.

@@ -4,27 +4,25 @@
 // clients: session ownership, event durability, approvals, steering, and
 // interruption stay in the daemon.
 
-use futures_util::{Stream, StreamExt};
-use serde_json::{json, Value};
-use std::pin::Pin;
+use super::*;
 
 /// Boxed decoded-event stream backing [`DaemonEventStream`]. In production this is
 /// `rightkit_http`'s `SseStream` (WHATWG framing, byte-exact UTF-8, bounded lines and
 /// events, `EofPolicy::Deliver` so a final frame the daemon closes right after is not
 /// lost); tests feed it from a hand-built decoder.
-type DaemonSseStream =
+pub(super) type DaemonSseStream =
     Pin<Box<dyn Stream<Item = Result<rightkit_http::SseEvent, rightkit_http::HttpError>> + Send>>;
 
 /// CR-04 bound: a single SSE line or event may never grow the client's buffer past
 /// this many bytes. Generous enough for a large tool-result payload in one frame, but
 /// finite: an unbounded buffer on a malformed or hostile stream is an unbounded-memory
 /// bug, not resilience.
-const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 /// Parsed view over the daemon's SSE session stream. Framing is `rightkit_http`'s
 /// decoder; this type only turns each event's `data` into JSON.
 pub(crate) struct DaemonEventStream {
-    body: DaemonSseStream,
+    pub(super) body: DaemonSseStream,
 }
 
 impl DaemonEventStream {
@@ -54,17 +52,17 @@ impl DaemonEventStream {
 }
 
 pub(crate) struct DaemonSessionClient {
-    base_url: String,
-    token: String,
-    http: rightkit_http::AsyncClient,
+    pub(super) base_url: String,
+    pub(super) token: String,
+    pub(super) http: rightkit_http::AsyncClient,
 }
 
-type DaemonVerb = rightkit_http::Method;
+pub(super) type DaemonVerb = rightkit_http::Method;
 
 /// JSON body on a request. Serializing a `serde_json::Value` or a derived
 /// `Serialize` struct cannot fail; a failure would send the request bodiless and
 /// be rejected by the daemon.
-fn with_json_body(
+pub(super) fn with_json_body(
     request: rightkit_http::Request,
     body: &impl serde::Serialize,
 ) -> rightkit_http::Request {
@@ -89,13 +87,13 @@ impl DaemonSessionClient {
     }
 
     /// Daemon request for `path` (relative to the base URL), bearer token attached.
-    fn req(&self, method: DaemonVerb, path: &str) -> rightkit_http::Request {
+    pub(super) fn req(&self, method: DaemonVerb, path: &str) -> rightkit_http::Request {
         rightkit_http::Request::new(method, format!("{}{}", self.base_url, path))
             .bearer(&self.token)
     }
 
     /// [`Self::req`] with a JSON body.
-    fn req_json(
+    pub(super) fn req_json(
         &self,
         method: DaemonVerb,
         path: &str,
@@ -104,7 +102,7 @@ impl DaemonSessionClient {
         with_json_body(self.req(method, path), body)
     }
 
-    async fn send(
+    pub(super) async fn send(
         &self,
         request: rightkit_http::Request,
     ) -> Result<rightkit_http::Response, rightkit_http::HttpError> {
@@ -242,7 +240,7 @@ impl DaemonSessionClient {
         Err(parse_redo_refusal(status, &body))
     }
 
-    fn session_path(session_id: &str, suffix: &str) -> String {
+    pub(super) fn session_path(session_id: &str, suffix: &str) -> String {
         format!("/sessions/{}{}", url_encode_component(session_id), suffix)
     }
 
@@ -293,7 +291,7 @@ impl DaemonSessionClient {
         ))
     }
 
-    async fn session_snapshot(&self, session_id: &str) -> Result<Option<Value>, String> {
+    pub(super) async fn session_snapshot(&self, session_id: &str) -> Result<Option<Value>, String> {
         let response = self
             .send(self.req(DaemonVerb::Get, "/sessions?includeSubagents=true"))
             .await
@@ -414,7 +412,7 @@ impl DaemonSessionClient {
         }
     }
 
-    async fn events_history_after(
+    pub(super) async fn events_history_after(
         &self,
         session_id: &str,
         after: i64,
@@ -671,7 +669,12 @@ impl DaemonSessionClient {
             .map_err(|error| format!("goal {op}: {error}"))
     }
 
-    async fn post_empty(&self, session_id: &str, suffix: &str, action: &str) -> Result<(), String> {
+    pub(super) async fn post_empty(
+        &self,
+        session_id: &str,
+        suffix: &str,
+        action: &str,
+    ) -> Result<(), String> {
         let response = self
             .send(self.req(DaemonVerb::Post, &Self::session_path(session_id, suffix)))
             .await
@@ -1139,7 +1142,7 @@ impl DaemonSessionClient {
     }
 }
 
-fn session_conflict_preserves_safe_mode(requested: &Value, existing: &Value) -> bool {
+pub(super) fn session_conflict_preserves_safe_mode(requested: &Value, existing: &Value) -> bool {
     !requested
         .get("safeMode")
         .and_then(Value::as_bool)
@@ -1152,13 +1155,17 @@ fn session_conflict_preserves_safe_mode(requested: &Value, existing: &Value) -> 
 
 /// The daemon resolves paths against its own cwd, so CLI-relative paths cross
 /// the boundary absolute.
-fn absolutize_cli_path(path: &str) -> String {
+pub(super) fn absolutize_cli_path(path: &str) -> String {
     std::path::absolute(path)
         .map(|absolute| absolute.display().to_string())
         .unwrap_or_else(|_| path.to_string())
 }
 
-fn daemon_session_create_body(args: &RunArgs, session_id: &str, workspace_root: &str) -> Value {
+pub(super) fn daemon_session_create_body(
+    args: &RunArgs,
+    session_id: &str,
+    workspace_root: &str,
+) -> Value {
     // A headless run tells the session nobody is attached (after the user's own appended text).
     let append_system_prompt = if args.unattended {
         Some(match args.append_system_prompt.as_deref() {
@@ -1236,7 +1243,7 @@ fn daemon_session_create_body(args: &RunArgs, session_id: &str, workspace_root: 
     body
 }
 
-fn daemon_event_seq(event: &Value) -> i64 {
+pub(super) fn daemon_event_seq(event: &Value) -> i64 {
     event.get("seq").and_then(Value::as_i64).unwrap_or(0)
 }
 
@@ -1245,7 +1252,7 @@ fn daemon_event_seq(event: &Value) -> i64 {
 /// deliberately (preserve-list item 4): `daemon_event_is_terminal` and
 /// `daemon_event_seq` operate on the raw payload so a per-event parse
 /// failure (item 2) never blocks terminal/cursor tracking.
-fn daemon_event_kind(event: &Value) -> Option<&str> {
+pub(super) fn daemon_event_kind(event: &Value) -> Option<&str> {
     event
         .get("$kind")
         .and_then(Value::as_str)
@@ -1253,7 +1260,7 @@ fn daemon_event_kind(event: &Value) -> Option<&str> {
 }
 
 // A turn ends on `sessionTurnFinished` (issue 450), never on a completion.
-fn daemon_event_is_terminal(event: &Value) -> bool {
+pub(super) fn daemon_event_is_terminal(event: &Value) -> bool {
     matches!(
         daemon_event_kind(event),
         Some(

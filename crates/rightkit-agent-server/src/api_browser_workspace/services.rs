@@ -49,6 +49,13 @@ use super::types::{
 /// depending on `rightkit_agent_coding_tools` directly.
 pub use rightkit_agent_coding_tools::browser::BrowserSession;
 
+/// A shared store holds its sessions type-erased; this is the browser session an entry holds.
+pub(super) fn browser_session_of(
+    entry: &Arc<dyn std::any::Any + Send + Sync>,
+) -> Option<Arc<BrowserSession>> {
+    Arc::clone(entry).downcast::<BrowserSession>().ok()
+}
+
 /// Injection seam the route handlers call. Agent 4 implements this against
 /// `LiveSession` and the central `PermissionEngine`. Every method is invoked
 /// while the appropriate session-scoped mutex is held by the fragment; the
@@ -350,7 +357,7 @@ impl DaemonBrowserWorkspaceServices {
             .lock()
             .await
             .get(browser_session_id)
-            .cloned()
+            .and_then(browser_session_of)
             .ok_or_else(|| format!("{BROWSER_SESSION_NOT_FOUND}{browser_session_id}"))?;
         Ok(browser)
     }
@@ -457,7 +464,12 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
         // take-control is involved) is what the agent path actually checks.
         if let Some(store) = self.browser_store(session_id) {
             set_store_paused(&store, paused);
-            let browsers: Vec<_> = store.lock().await.values().cloned().collect();
+            let browsers: Vec<_> = store
+                .lock()
+                .await
+                .values()
+                .filter_map(browser_session_of)
+                .collect();
             for browser in browsers {
                 browser.set_operator_paused(paused);
             }
@@ -582,6 +594,7 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
             .lock()
             .await
             .remove(browser_session_id)
+            .and_then(|entry| browser_session_of(&entry))
             .ok_or_else(|| format!("{BROWSER_SESSION_NOT_FOUND}{browser_session_id}"))?;
         browser.shutdown().await;
         Ok(())
@@ -600,7 +613,7 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
             .lock()
             .await
             .get(browser_session_id)
-            .cloned()
+            .and_then(browser_session_of)
             .ok_or_else(|| format!("{BROWSER_SESSION_NOT_FOUND}{browser_session_id}"))?;
         browser.navigate_with_observation(url).await
     }
@@ -638,7 +651,12 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
         let store = self
             .browser_store(session_id)
             .ok_or_else(|| format!("session not found: {session_id}"))?;
-        let browsers: Vec<_> = store.lock().await.values().cloned().collect();
+        let browsers: Vec<_> = store
+            .lock()
+            .await
+            .values()
+            .filter_map(browser_session_of)
+            .collect();
         for browser in browsers {
             browser
                 .set_viewport(
@@ -655,7 +673,12 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
         let store = self
             .browser_store(session_id)
             .ok_or_else(|| format!("session not found: {session_id}"))?;
-        let browsers: Vec<_> = store.lock().await.values().cloned().collect();
+        let browsers: Vec<_> = store
+            .lock()
+            .await
+            .values()
+            .filter_map(browser_session_of)
+            .collect();
         for browser in browsers {
             browser.set_zoom(zoom).await?;
         }

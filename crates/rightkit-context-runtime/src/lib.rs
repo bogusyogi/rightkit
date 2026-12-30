@@ -12,61 +12,54 @@ macro_rules! stderr_line {
         let _ = writeln!(std::io::stderr(), $($arg)*);
     }};
 }
-
-pub mod adapt;
-pub mod adapt_efficiency;
-pub mod authorization;
-pub mod background_review;
-pub mod background_review_input;
-pub mod blueprint_delivery;
-pub mod blueprint_documents;
-mod blueprint_one_shot;
-pub mod blueprint_reads;
-pub mod blueprint_wire;
-pub mod cache_prefix;
-pub mod catalog;
-pub mod checkpoint;
+pub use rightkit_context_ledger::authorization;
+pub use rightkit_context_ledger::catalog;
+pub use rightkit_context_ledger::checkpoint;
+pub use rightkit_context_pipeline::cache_prefix;
+pub use rightkit_context_signals::adapt;
+pub use rightkit_context_signals::adapt_efficiency;
+pub use rightkit_context_signals::background_review;
+pub use rightkit_context_signals::background_review_input;
+pub use rightkit_context_signals::blueprint_delivery;
+pub use rightkit_context_signals::blueprint_documents;
+pub use rightkit_context_signals::blueprint_reads;
+pub use rightkit_context_signals::blueprint_wire;
 pub mod cli;
-pub mod code_batch;
+pub use rightkit_context_pipeline::code_batch;
 pub mod cortex_key;
-pub mod cortex_lifecycle;
-pub mod digest;
+pub use rightkit_context_ledger::cortex_lifecycle;
+pub use rightkit_context_store::digest;
 pub mod doctor;
-pub mod feedback;
-pub mod freshness;
-pub mod graph_health;
+pub use rightkit_context_signals::freshness;
+pub use rightkit_context_signals::graph_health;
+pub use rightkit_context_store::feedback;
 pub mod hook;
 pub mod installation_manifest;
-pub mod ledger;
-pub mod lifecycle_log;
-pub mod markdown;
-pub mod memory_provenance;
+pub use rightkit_context_ledger::ledger;
+pub use rightkit_context_store::lifecycle_log;
+pub use rightkit_context_store::markdown;
+pub use rightkit_context_store::memory_provenance;
 pub mod memory_provider;
-pub mod memory_review;
-mod outside_path;
-pub mod paths;
-pub mod provenance;
-pub mod pull;
-pub mod qa_env;
+use rightkit_context_ledger::outside_path;
+pub use rightkit_context_ledger::provenance;
+pub use rightkit_context_pipeline::pull;
+pub use rightkit_context_signals::memory_review;
+pub use rightkit_context_store::paths;
+pub use rightkit_context_store::qa_env;
 pub mod receipt;
-pub mod release_identity;
-pub mod resident_model;
-pub mod review_guard;
+pub use rightkit_context_store::release_identity;
+pub use rightkit_context_store::resident_model;
+pub use rightkit_context_store::review_guard;
 pub mod run_history;
 pub mod runtime_receipt;
 pub mod scratchpad;
-pub mod sensor_compile_control;
-pub mod sensor_hub;
-mod sensor_lsp;
-pub mod sensor_one_shot;
-pub mod sensor_parse;
-mod sensor_program;
-pub mod sensor_supervisor;
+pub use rightkit_context_signals::sensor_compile_control;
+pub use rightkit_context_signals::sensor_hub;
+pub use rightkit_context_signals::sensor_one_shot;
+pub use rightkit_context_signals::sensor_parse;
+pub use rightkit_context_signals::sensor_supervisor;
 pub mod serve;
 pub mod service;
-pub mod source_resolution;
-pub mod store;
-pub mod wake;
 pub use provenance::{
     capture_working_tree, observe, record_provenance, ProvenanceError, ProvenanceRowV1,
     WorkingTreeSnapshotV1, PROVENANCE_ROW_SCHEMA_VERSION, WORKING_TREE_SNAPSHOT_SCHEMA_VERSION,
@@ -74,6 +67,9 @@ pub use provenance::{
 /// Legacy source-compatible alias for reduction APIs now owned by Pull.
 #[doc(hidden)]
 pub use pull as push;
+pub use rightkit_context_pipeline::source_resolution;
+pub use rightkit_context_store::store;
+pub use rightkit_context_store::wake;
 pub use rightkit_memory_store::db::{record_observable_event, StoreError};
 pub use rightkit_memory_store::{context_telemetry, installation_identity, memdb, scope, time};
 
@@ -96,6 +92,8 @@ pub use checkpoint::{
     CheckpointError, CheckpointSourceRefV1, CheckpointSourceResolutionV1, CheckpointV1,
 };
 pub use paths::{cache_root, PRODUCT_DIR_NAME};
+pub use rightkit_context_signals::adapt_observations;
+pub use rightkit_context_signals::adapt_service;
 pub use rightkit_memory_store::MemDb;
 pub use rightkit_memory_store::{
     TemporalFact, TemporalFactQuery, TemporalFactReceipt, TemporalFactStore, TemporalTransition,
@@ -109,7 +107,3 @@ pub use store::{
     MemoryLifecycleKind, MemoryLifecycleOperation, MemoryLifecycleOperationV1,
     MemoryLifecycleReceiptV1, MemoryPriorityError, MemoryStore, RecallResult, VerifiedMemoryActor,
 };
-
-pub mod adapt_service;
-
-pub mod adapt_observations;

@@ -1,0 +1,29 @@
+[package]
+name = "rightkit-repo-graph-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Persistence layer of the repository code graph: SQLite store, migrations, deltas, freshness and graph directories."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_repo_graph_store"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-repo-graph-types = { version = "0.1.0", path = "../rightkit-repo-graph-types" }
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", default-features = false }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
+rightkit-fs = { version = "0.5.9", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+thiserror = { version = "2" }
+regex = { version = "1" }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
+
+[dev-dependencies]
+rightkit-repo-graph-parse = { version = "0.1.0", path = "../rightkit-repo-graph-parse", features = ["grammars-all"] }

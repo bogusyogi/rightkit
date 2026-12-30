@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.14
+
+- The embedded catalog lists the crates split out of `rightkit-agent-coding-tools`.
+- Catalog: the crates split out of rightkit-job-queue, rightkit-automation, rightkit-asr, rightkit-sync, rightkit-remote-gateway, rightkit-mcp, rightkit-terminal-ui, rightkit-vault-sync-server, rightkit-daemon, rightkit-llm, rightkit-chat-bridge, rightkit-pdf and rightkit-agent-orchestration, rightkit-media-gen, rightkit-agent-engine-core, rightkit-tauri-shell, rightkit-repo-graph, rightkit-agent-server, rightkit-agent-coding-tools rightkit-agents, rightkit-context-runtime rightkit-context. (bogusyogi/rightkit#2960)
+- Catalog: added the `code-audit-providers-security` unit.
+- Catalog: added the `code-audit-review-runtime` unit.
+
 ## 0.4.13
 
 - Added `tests/fixtures/appkit-autorelease/**` to package `include` so packaged unit tests carry the fixtures embedded by `src/autorelease.rs`.

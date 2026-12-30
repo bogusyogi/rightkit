@@ -16,6 +16,12 @@ fn slot(megabytes: u64, idle_seconds: u64) -> CacheSlot {
 
 #[test]
 fn the_budget_is_bytes_below_the_engine_cap() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::the_budget_is_bytes_below_the_engine_cap"
+    )) {
+        return;
+    }
     const { assert!(GENERATION_CACHE_BYTE_BUDGET < 1024 * MIB) };
     let old_row_cap = cache_slot_bytes(300_000);
     assert!(old_row_cap > 1024 * MIB, "{old_row_cap}");
@@ -24,6 +30,12 @@ fn the_budget_is_bytes_below_the_engine_cap() {
 
 #[test]
 fn a_generation_over_the_budget_is_not_retained() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_generation_over_the_budget_is_not_retained"
+    )) {
+        return;
+    }
     assert!(cache_admits(
         GENERATION_CACHE_BYTE_BUDGET,
         GENERATION_CACHE_BYTE_BUDGET
@@ -36,6 +48,12 @@ fn a_generation_over_the_budget_is_not_retained() {
 
 #[test]
 fn idle_slots_go_after_the_time_to_idle() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::idle_slots_go_after_the_time_to_idle"
+    )) {
+        return;
+    }
     let idle = GENERATION_CACHE_IDLE.as_secs();
     let slots = [slot(10, idle - 1), slot(10, idle), slot(10, idle + 60)];
     assert_eq!(
@@ -46,6 +64,12 @@ fn idle_slots_go_after_the_time_to_idle() {
 
 #[test]
 fn over_budget_drops_the_least_recently_used_first() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::over_budget_drops_the_least_recently_used_first"
+    )) {
+        return;
+    }
     let slots = [slot(100, 5), slot(100, 50), slot(100, 20)];
     let budget = 250 * MIB;
     assert_eq!(
@@ -61,12 +85,24 @@ fn over_budget_drops_the_least_recently_used_first() {
 
 #[test]
 fn within_budget_and_fresh_keeps_everything() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::within_budget_and_fresh_keeps_everything"
+    )) {
+        return;
+    }
     let slots = [slot(100, 1), slot(100, 2)];
     assert!(cache_evictions(&slots, 256 * MIB, GENERATION_CACHE_IDLE).is_empty());
 }
 
 #[test]
 fn idle_slots_do_not_count_against_the_budget_twice() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::idle_slots_do_not_count_against_the_budget_twice"
+    )) {
+        return;
+    }
     let slots = [slot(200, 500), slot(200, 1)];
     assert_eq!(
         cache_evictions(&slots, 256 * MIB, GENERATION_CACHE_IDLE),
@@ -76,6 +112,12 @@ fn idle_slots_do_not_count_against_the_budget_twice() {
 
 #[test]
 fn a_held_over_budget_copy_is_waited_for_and_released_the_moment_it_drops() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_held_over_budget_copy_is_waited_for_and_released_the_moment_it_drops"
+    )) {
+        return;
+    }
     use rightkit_repo_graph::memory::{
         full_graph_guard, over_budget_copies_held, register_over_budget_copy, try_full_graph_guard,
         wait_over_budget_copies_released, without_copy_wait,
@@ -155,6 +197,12 @@ fn a_held_over_budget_copy_is_waited_for_and_released_the_moment_it_drops() {
 
 #[test]
 fn a_whole_graph_read_admitted_cannot_by_itself_pass_the_membrane_cap() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_whole_graph_read_admitted_cannot_by_itself_pass_the_membrane_cap"
+    )) {
+        return;
+    }
     use rightkit_repo_graph::memory::{
         estimated_graph_bytes, MAX_WHOLE_GRAPH_READ_ROWS, MEMBRANE_FOOTPRINT_CAP_BYTES,
     };

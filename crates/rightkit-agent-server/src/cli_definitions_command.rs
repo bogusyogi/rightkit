@@ -1,5 +1,7 @@
+use super::*;
+
 #[path = "cli_definitions_command_run.rs"]
-mod cli_definitions_command_run;
+pub(super) mod cli_definitions_command_run;
 
 #[derive(Parser, Debug)]
 // `disable_help_subcommand` is required: `Command::Help` below is an explicit

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-coding-tools"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`."
@@ -9,77 +9,39 @@ repository = "https://github.com/bogusyogi/rightkit"
 readme = "README.md"
 keywords = ["agents", "coding", "tools", "sandbox"]
 categories = ["development-tools"]
-include = ["src/**", "licenses/**", "assets/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "licenses/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [features]
 default = []
-# The OS credential store for the MCP and provider secrets. Off by default; a host without one (an iOS app) leaves it out.
-os-keyring = ["rightkit-mcp/agent_mcp-os-keyring", "rightkit-llm/agent_providers-os-keyring"]
-# The host-process tools: browser, OCR, media, plugins, PTY (`portable-pty` and `rightkit-sandbox/pty`, which links `rightkit-pty`), OS keyring (`os-keyring`) and host-environment overrides. Was `rightkit-agent-tools` `coding_tools-host`.
-host = ["code-mode", "rightkit-sandbox/pty", "dep:rightkit-browser", "dep:rightkit-ocr", "dep:rightkit-ffmpeg", "dep:rightkit-agent-plugins", "dep:portable-pty", "os-keyring", "rightkit-agent-config/host-env", "rightkit-mcp/agent_mcp-host-env", "rightkit-llm/agent_providers-host-env"]
-# The QuickJS code-mode tool. Was `coding_tools-code-mode`.
+os-keyring = ["rightkit-agent-tool-spi/os-keyring", "rightkit-agent-tools-fs-exec/os-keyring", "rightkit-agent-tools-vcs/os-keyring", "rightkit-agent-tools-web-cloud/os-keyring", "rightkit-agent-tools-runtime-ext/os-keyring"]
+host = ["rightkit-agent-tool-spi/host", "rightkit-agent-tools-fs-exec/host", "rightkit-agent-tools-vcs/host", "rightkit-agent-tools-web-cloud/host", "rightkit-agent-tools-runtime-ext/host", "code-mode", "rightkit-sandbox/pty", "dep:rightkit-ffmpeg", "dep:rightkit-agent-plugins", "os-keyring", "rightkit-agent-config/host-env"]
 code-mode = ["dep:rquickjs"]
-# Local embedding inference. Was `coding_tools-embeddings`.
-embeddings = ["rightkit-embed/inference"]
-# Test doubles for dependents' tests. Was `coding_tools-test-support`.
-test-support = []
-# Crash-window fault points for a host's qualification runs (`file_service`, with `host`). Never in a release build.
-qualification = []
+embeddings = ["rightkit-agent-tool-spi/embeddings", "rightkit-agent-tools-fs-exec/embeddings", "rightkit-agent-tools-vcs/embeddings", "rightkit-agent-tools-web-cloud/embeddings", "rightkit-agent-tools-runtime-ext/embeddings"]
+test-support = ["rightkit-agent-tool-spi/test-support", "rightkit-agent-tools-fs-exec/test-support", "rightkit-agent-tools-vcs/test-support", "rightkit-agent-tools-web-cloud/test-support", "rightkit-agent-tools-runtime-ext/test-support"]
+qualification = ["rightkit-agent-tool-spi/qualification", "rightkit-agent-tools-fs-exec/qualification", "rightkit-agent-tools-vcs/qualification", "rightkit-agent-tools-web-cloud/qualification", "rightkit-agent-tools-runtime-ext/qualification"]
 
 [dependencies]
-rightkit-daemon = { version = "0.9.0", path = "../rightkit-daemon" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { workspace = true }
 bytes = "1"
-rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
-anyhow = "1"
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
-rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
 rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources" }
-rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
-rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
-rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp"] }
-rightkit-agent-engine-history = { version = "0.1.7", path = "../rightkit-agent-engine-history" }
-rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host-traits" }
-# `execution` (the launch-adapter types `ToolContext` carries) in every build; the PTY half (`pty`, which links `rightkit-pty`) only under `host`.
-rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
-# The `search` tool's workspace grep (host option `search_workspace_grep`).
-rightkit-search = { version = "0.4.6", path = "../rightkit-search", default-features = false, features = ["workspace-grep"] }
-rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers"] }
-rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-telemetry" }
-thiserror = "2"
 tracing = "0.1"
-rightkit-http = { version = "0.4.0", features = ["gzip", "untrusted", "async"], path = "../rightkit-http" }
-url = "2"
 async-trait = "0.1"
-rightkit-embed = { version = "0.7.0", default-features = false, features = ["vector"], path = "../rightkit-embed" }
-rightkit-child-process = { version = "0.5.22", features = ["tokio"], path = "../rightkit-child-process" }
-futures = "0.3"
 tempfile = "3"
-scraper = "0.29"
-git2 = { version = "0.22.0", default-features = false, features = ["vendored-libgit2"] }
-ignore = "0.4"
-globset = "0.4"
-regex = "1"
-rightkit-pdf = { version = "0.4.0", path = "../rightkit-pdf", default-features = false }
-rightkit-browser = { version = "0.3.19", path = "../rightkit-browser", optional = true }
-rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", default-features = false, features = ["native"], optional = true }
 rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", features = ["agent_media"], optional = true }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins", optional = true }
-portable-pty = { version = "0.9", optional = true }
-# PNG and JPEG decode for the bounded image downscale (`tool_options::images_downscaled`), in every build.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rquickjs = { version = "=0.15.0", features = ["futures"], optional = true }
+rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
+rightkit-agent-tool-spi = { version = "0.1.0", path = "../rightkit-agent-tool-spi" }
+rightkit-agent-tools-fs-exec = { version = "0.1.0", path = "../rightkit-agent-tools-fs-exec" }
+rightkit-agent-tools-vcs = { version = "0.1.0", path = "../rightkit-agent-tools-vcs" }
+rightkit-agent-tools-web-cloud = { version = "0.1.0", path = "../rightkit-agent-tools-web-cloud" }
+rightkit-agent-tools-runtime-ext = { version = "0.1.0", path = "../rightkit-agent-tools-runtime-ext" }
 
-# One Cargo workspace and lock per crate (rightkit#1285).
 [target."cfg(unix)".dependencies]
 libc = "0.2"
-
-[target."cfg(windows)".dependencies]
-rightkit-daemon = { version = "0.9.0", default-features = false, features = ["local"], path = "../rightkit-daemon" }
-winapi = { version = "0.3", features = ["consoleapi", "handleapi", "processthreadsapi", "synchapi", "minwindef", "winbase", "winnt", "namedpipeapi", "wincontypes", "ntdef"] }
-windows = { workspace = true }

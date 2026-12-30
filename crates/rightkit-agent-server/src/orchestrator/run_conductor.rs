@@ -1,3 +1,5 @@
+use super::*;
+
 /// Build what the user actually reads when a conductor run finishes.
 ///
 /// A run's real product is the agents' work — an audit report, a review, a
@@ -6,7 +8,7 @@
 /// else. This folds each successful agent's output into the message, longest
 /// first (the substantive deliverable, rather than a one-line signoff), with a
 /// per-agent cap so one verbose worker can't bury the rest.
-fn compose_run_report(
+pub(super) fn compose_run_report(
     summary: &str,
     results: &[rightkit_agent_orchestration::coding::WorkerResult],
 ) -> String {
@@ -47,25 +49,26 @@ fn compose_run_report(
 
 /// Budget (tokens) for the conductor's one `context pull`: the planner prompt
 /// takes the text whole, so the pull is capped well below any model window.
-const CONDUCTOR_CONTEXT_PULL_BUDGET: usize = 4_000;
+pub(super) const CONDUCTOR_CONTEXT_PULL_BUDGET: usize = 4_000;
 
 /// Deadline for the conductor's `context pull`; a slow pull degrades to
 /// "context off" and never holds the run.
-const CONDUCTOR_CONTEXT_PULL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+pub(super) const CONDUCTOR_CONTEXT_PULL_DEADLINE: std::time::Duration =
+    std::time::Duration::from_secs(10);
 
 /// What the conductor's one `context pull` produced: the text for the planner
 /// (`None` when there is none) and, when there is none, the reason the run
 /// report states (orchestration rules 36 and 47, context rule 42).
 #[derive(Debug, PartialEq, Eq)]
-struct ConductorMemory {
-    text: Option<String>,
-    off_reason: Option<String>,
+pub(super) struct ConductorMemory {
+    pub(super) text: Option<String>,
+    pub(super) off_reason: Option<String>,
 }
 
 /// Turn a `context pull` result into the conductor's memory text or its
 /// "context off" reason. Pure so the Pulse-absent and Pulse-present paths are
 /// tested without a binary.
-fn conductor_memory_from_pull(
+pub(super) fn conductor_memory_from_pull(
     pull: Result<rightkit_memory_client::membrane::ContextPull, String>,
 ) -> ConductorMemory {
     match pull {
@@ -97,7 +100,7 @@ fn conductor_memory_from_pull(
 /// The conductor asks Membrane the way a turn does: one `context pull` for the
 /// goal in the session workspace (orchestration rule 36; no host-side
 /// retrieval exists on this path).
-async fn pull_conductor_memory(workspace_root: &str, goal: &str) -> ConductorMemory {
+pub(super) async fn pull_conductor_memory(workspace_root: &str, goal: &str) -> ConductorMemory {
     let root = std::path::Path::new(workspace_root.trim());
     let context =
         rightkit_memory_client::backend::CallContext::after(CONDUCTOR_CONTEXT_PULL_DEADLINE);
@@ -117,7 +120,7 @@ async fn pull_conductor_memory(workspace_root: &str, goal: &str) -> ConductorMem
 /// Add the one-line "context off" note to a run report when the conductor's
 /// memory was unavailable (orchestration rule 47, CR-19: a turn with no
 /// context binding runs visibly degraded, with the reason).
-fn report_with_memory_note(report: String, memory_error: Option<&str>) -> String {
+pub(super) fn report_with_memory_note(report: String, memory_error: Option<&str>) -> String {
     match memory_error {
         None => report,
         Some(reason) => {
@@ -720,7 +723,7 @@ impl DaemonState {
 /// task id such as `t2` inherited an exhausted unbacked-attempt counter from
 /// an earlier, different request. A retry of the same request keeps its key,
 /// so the cap still applies across retries.
-fn conductor_goal_key(persistent_goal: Option<&str>, run_goal: &str) -> String {
+pub(super) fn conductor_goal_key(persistent_goal: Option<&str>, run_goal: &str) -> String {
     let run_goal = run_goal.trim();
     match persistent_goal
         .map(str::trim)

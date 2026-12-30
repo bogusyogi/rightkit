@@ -31,6 +31,8 @@ const RESTART_WAIT: Duration = Duration::from_secs(20);
 const OPEN_WAIT: Duration = Duration::from_secs(120);
 const ORDER_WAIT: Duration = Duration::from_secs(60);
 const READY_WAIT: Duration = Duration::from_secs(20);
+/// How long an app may take to say that no restore is pending, before a session is opened.
+const ASK_WAIT: Duration = Duration::from_secs(20);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// Each further wait for an app that did not quit when asked, or has no window to ask.
 const FORCE_GRACE: Duration = Duration::from_secs(2);
@@ -425,6 +427,18 @@ fn launch(
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             let _ = std::fs::remove_file(&token_file);
+            // An app the system kills at its start, such as one macOS refuses for its signature, could not restore either, and
+            // its session could never be closed. Only then is it asked here: the question ends a restart that a session of
+            // another suite folder waits for.
+            if flag == SESSION_FLAG
+                && killed(status)
+                && matches!(ask_restore(suite, exe, Some(ASK_WAIT)), Ok((_, None, _)))
+            {
+                clear_session(dir)?;
+                return Err(failed(format!(
+                    "the dev app cannot run: it ended with {status} and gave no answer to {RESTORE_FLAG}; no session is recorded"
+                )));
+            }
             let restore = "run `right-ctl qa close` to restore and clear the session";
             return Err(failed(format!(
                 "the dev app exited with {status} before its door opened ({}); {restore}",
@@ -551,6 +565,22 @@ fn restart(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     )
 }
 
+/// Whether the system ended the app: a signal, or on Windows an error status, which reads as a negative code.
+fn killed(status: std::process::ExitStatus) -> bool {
+    status.code().is_none_or(|code| code < 0)
+}
+
+fn clear_session(dir: &Path) -> Result<(), ToolError> {
+    for name in ["session.json", "launch.token"] {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(failed(format!("cannot clear {name}: {e}"))),
+        }
+    }
+    Ok(())
+}
+
 fn last_json(text: &str) -> Option<Value> {
     text.lines()
         .rev()
@@ -572,6 +602,51 @@ fn terminal_cleanup(report: &Value) -> bool {
         }
 }
 
+/// What the dev app says of its last session: how it ended, its report and its error output. It changes no data itself: a restore
+/// that is pending belongs to the app's guard, which this waits for: at most `limit`, or a session of another suite folder
+/// would keep it waiting for ever.
+fn ask_restore(
+    suite: &Suite,
+    exe: &Path,
+    limit: Option<Duration>,
+) -> Result<(std::process::ExitStatus, Option<Value>, String), ToolError> {
+    let cannot_ask =
+        |e: std::io::Error| failed(format!("cannot ask the dev app for its restore: {e}"));
+    let mut restore = Command::new(exe);
+    // A value left in the caller's shell must not make a shared session answer as an isolated one.
+    restore.env_remove("RIGHTKIT_SUITE_ROOT");
+    if let Some(root) = private_suite(suite)? {
+        restore.env("RIGHTKIT_SUITE_ROOT", root);
+    }
+    let mut asked = restore
+        .arg(RESTORE_FLAG)
+        .env_remove(TOKEN_ENV)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .no_window()
+        .spawn()
+        .map_err(cannot_ask)?;
+    if let Some(limit) = limit {
+        let deadline = Instant::now() + limit;
+        while asked.try_wait().map_err(cannot_ask)?.is_none() {
+            if Instant::now() >= deadline {
+                let _ = asked.kill();
+                let _ = asked.wait();
+                return Err(failed(format!(
+                    "the dev app did not answer {RESTORE_FLAG} in {} s; another session of it may be open",
+                    limit.as_secs()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let output = asked.wait_with_output().map_err(cannot_ask)?;
+    let report = last_json(&String::from_utf8_lossy(&output.stdout));
+    let printed = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Ok((output.status, report, printed))
+}
+
 fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     let dir = session_dir(suite, &req.app)?;
     let _alone = alone(&dir)?;
@@ -579,26 +654,13 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     // A failure to list them must not keep the app running and its data away; it is reported after the restore.
     let listed = session.note_helpers(&dir);
     session.stop()?;
-    let mut restore = Command::new(&session.exe);
-    // A value left in the caller's shell must not make a shared session answer as an isolated one.
-    restore.env_remove("RIGHTKIT_SUITE_ROOT");
-    if let Some(root) = private_suite(suite)? {
-        restore.env("RIGHTKIT_SUITE_ROOT", root);
-    }
-    let output = restore
-        .arg(RESTORE_FLAG)
-        .env_remove(TOKEN_ENV)
-        .stdin(Stdio::null())
-        .no_window()
-        .output()
-        .map_err(|e| failed(format!("cannot start the restore: {e}")))?;
-    let report = last_json(&String::from_utf8_lossy(&output.stdout)).unwrap_or_else(
-        || json!({"verified": false, "error": String::from_utf8_lossy(&output.stderr).trim()}),
-    );
-    if !output.status.success() || !terminal_cleanup(&report) {
-        return Err(failed(
-            "the session has no verified snapshot or terminal isolation declaration",
-        ));
+    let (status, report, printed) = ask_restore(suite, &session.exe, None)?;
+    let report = report.unwrap_or_else(|| json!({"verified": false, "error": printed}));
+    if !status.success() || !terminal_cleanup(&report) {
+        let why = report["error"].as_str().unwrap_or("it gave no reason");
+        return Err(failed(format!(
+            "the session has no verified snapshot or terminal isolation declaration ({status}): {why}"
+        )));
     }
     // Asked only now: the app's own restore guard is one of its processes and ends with the restore.
     listed?;
@@ -609,15 +671,9 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
             alive.join(", ")
         )));
     }
-    for name in ["session.json", "launch.token"] {
-        match std::fs::remove_file(dir.join(name)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(failed(format!("cannot clear {name}: {e}"))),
-        }
-    }
+    clear_session(&dir)?;
     Ok(
-        json!({"closed": true, "helpers_stopped": true, "log": dir.join("app.log"), "restore": report}),
+        json!({"closed": true, "helpers_stopped": true, "helpers": session.helpers.len(), "log": dir.join("app.log"), "restore": report}),
     )
 }
 
@@ -774,8 +830,13 @@ mod tests {
             "{}",
             again.message
         );
-        let refused = run(&suite, &args("close --app heardright"), || None);
-        assert!(refused.is_err(), "{refused:?}");
+        script(r#"{"verified":false,"error":"the restore guard stopped"}"#);
+        let refused = run(&suite, &args("close --app heardright"), || None).unwrap_err();
+        assert!(
+            refused.message.contains("the restore guard stopped"),
+            "{}",
+            refused.message
+        );
         for invalid in [
             r#"{"verified":true}"#,
             r#"{"verified":true,"mode":"isolated","restore_required":false,"pending":false}"#,
@@ -789,6 +850,62 @@ mod tests {
         assert!(closed.is_ok(), "{closed:?}");
         let twice = run(&suite, &args("close --app heardright"), || None);
         assert!(twice.is_err(), "{twice:?}");
+    }
+
+    /// The question would end a restart that a session of another suite folder waits for.
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_refuses_to_start_is_not_asked_for_its_restore() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let suite = Suite::at(root.clone()).unwrap();
+        let (exe, asked) = (root.join("dev-app"), root.join("asked"));
+        let body = format!(
+            "#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then touch '{}'; exit 1; fi\nexit 3\n",
+            asked.display()
+        );
+        write_script(&exe, &body);
+        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        assert!(run(&suite, &open, || None).is_err());
+        assert!(!asked.exists());
+        let dir = session_dir(&suite, "heardright").unwrap();
+        assert!(read_session(&dir).unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_that_cannot_run_leaves_no_session_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let suite = Suite::at(root.clone()).unwrap();
+        let exe = root.join("dev-app");
+        let open = args(&format!("open --app heardright --exe {}", exe.display()));
+        // It lives long enough to be identified first.
+        write_script(&exe, "#!/bin/sh\nsleep 0.3\nkill -9 $$\n");
+        let refused = run(&suite, &open, || None).unwrap_err();
+        assert!(
+            refused.message.contains("cannot run"),
+            "{}",
+            refused.message
+        );
+        let dir = session_dir(&suite, "heardright").unwrap();
+        assert!(read_session(&dir).unwrap().is_none());
+        write_script(&exe, "#!/bin/sh\nexec sleep 5\n");
+        let waited = ask_restore(&suite, &exe, Some(Duration::from_millis(200))).unwrap_err();
+        assert!(
+            waited.message.contains("did not answer"),
+            "{}",
+            waited.message
+        );
+        // An app that runs and refuses is another case: it may have begun a session, so that stays until close.
+        write_script(
+            &exe,
+            "#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then echo '{\"pending\":true,\"verified\":false}'; exit 1; fi\nexit 3\n",
+        );
+        assert!(run(&suite, &open, || None).is_err());
+        assert!(read_session(&dir).unwrap().is_some());
+        assert!(run(&suite, &args("close --app heardright"), || None).is_err());
+        assert!(read_session(&dir).unwrap().is_some());
     }
 
     #[test]

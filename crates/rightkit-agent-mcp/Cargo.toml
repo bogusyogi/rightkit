@@ -1,0 +1,40 @@
+[package]
+name = "rightkit-agent-mcp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Agent-side MCP client layer: configured servers, shared transports, OAuth sign-in, trust gate and server mode. Apps use it through rightkit-mcp with feature agent_mcp."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["mcp", "agent", "tools", "json-rpc"]
+categories = ["development-tools"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[package.metadata.rightkit]
+
+[dependencies]
+rightkit-mcp-core = { version = "0.12.0", path = "../rightkit-mcp-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+url = "2"
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, features = ["gzip", "untrusted", "async"] }
+tokio = { workspace = true, features = ["full"] }
+thiserror = {version = "2"}
+async-trait = {version = "0.1"}
+futures = {version = "0.3"}
+tracing = {version = "0.1"}
+rightkit-credentials = {version = "0.5.0", path = "../rightkit-credentials", optional = true}
+rightkit-oauth = {version = "0.11.0", default-features = false, path = "../rightkit-oauth", optional = true}
+rightkit-agent-engine-runtime-resources = {version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources"}
+rightkit-sandbox = {version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"]}
+rightkit-agent-engine-protocol = {version = ">=0.4.0, <0.6.0", path = "../rightkit-agent-engine-protocol"}
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
+rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers"] }
+
+[features]
+default = []
+advanced-http = ["rightkit-mcp-core/advanced-http"]
+agent_mcp-os-keyring = ["dep:rightkit-credentials", "dep:rightkit-oauth", "rightkit-llm/agent_providers-os-keyring"]
+agent_mcp-host-env = ["rightkit-agent-config/host-env"]

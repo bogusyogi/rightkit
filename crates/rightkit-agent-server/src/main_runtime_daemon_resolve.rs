@@ -1,5 +1,7 @@
 // ── Daemon client helpers ─────────────────────────────────────────────────────
 
+use super::*;
+
 /// Machine-readable daemon state used by `{app} status`.
 ///
 /// `Stopped` means no daemon could be resolved. `Unreachable` means a configured
@@ -14,7 +16,7 @@ pub(crate) enum DaemonMachineStatus {
 }
 
 impl DaemonMachineStatus {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Healthy => "healthy",
             Self::Degraded => "degraded",
@@ -24,7 +26,7 @@ impl DaemonMachineStatus {
     }
 }
 
-enum DaemonResolution {
+pub(super) enum DaemonResolution {
     Resolved((String, String)),
     Stopped,
     Unreachable { base_url: String, error: String },
@@ -55,7 +57,7 @@ pub(crate) fn resolve_daemon_quick() -> Option<(String, String)> {
 }
 
 /// `patient`: the second health attempt waits [`BUSY_DAEMON_HEALTH_TIMEOUT`] instead of 500 ms.
-fn resolve_daemon_state(patient: bool) -> DaemonResolution {
+pub(super) fn resolve_daemon_state(patient: bool) -> DaemonResolution {
     let (url, tok) = if crate::host_options::daemon_endpoint_from_environment() {
         (
             std::env::var(rightkit_agent_config::env_name("DAEMON_URL")).ok(),
@@ -68,7 +70,7 @@ fn resolve_daemon_state(patient: bool) -> DaemonResolution {
     resolve_daemon_state_from_sources(url, tok, state_dir.as_deref(), patient)
 }
 
-fn resolve_daemon_state_from_sources(
+pub(super) fn resolve_daemon_state_from_sources(
     url: Option<String>,
     tok: Option<String>,
     state_dir: Option<&str>,
@@ -135,7 +137,7 @@ pub(crate) const BUSY_DAEMON_HEALTH_TIMEOUT: std::time::Duration =
 /// `rightkit_http::Client` owns no async runtime, so there is nothing to drop inside
 /// an async context. A quick attempt first, then one more: patient
 /// ([`BUSY_DAEMON_HEALTH_TIMEOUT`]) when `patient`, else another 500 ms.
-fn blocking_health_reachable_repeated(base_url: &str, patient: bool) -> bool {
+pub(super) fn blocking_health_reachable_repeated(base_url: &str, patient: bool) -> bool {
     let second_budget = if patient {
         BUSY_DAEMON_HEALTH_TIMEOUT
     } else {
@@ -167,7 +169,7 @@ fn blocking_health_reachable_repeated(base_url: &str, patient: bool) -> bool {
     )
 }
 
-fn repeated_health_probe(
+pub(super) fn repeated_health_probe(
     first: impl FnOnce() -> bool,
     between_attempts: impl FnOnce(),
     second: impl FnOnce() -> bool,
@@ -181,7 +183,7 @@ fn repeated_health_probe(
 
 /// Whether `pid` names a process that started within two seconds of `boot_epoch_ms`
 /// (the epoch the daemon recorded for itself). RightKit owns the host start-time reads.
-fn process_matches_start(pid: u32, boot_epoch_ms: u128) -> bool {
+pub(super) fn process_matches_start(pid: u32, boot_epoch_ms: u128) -> bool {
     let (Some(pid), Ok(recorded_ms)) =
         (std::num::NonZeroU32::new(pid), u64::try_from(boot_epoch_ms))
     else {

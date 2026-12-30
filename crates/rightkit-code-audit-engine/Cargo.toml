@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-code-audit-engine"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Repository code audit engine: native providers, DAG and scheduler, evidence issuers, findings history and review runtime"
@@ -18,6 +18,8 @@ regex = { version = "1.13.1" }
 async-trait = { version = "0.1.92" }
 rightkit-evidence-contracts = { version = "0.1.0", path = "../rightkit-evidence-contracts" }
 rightkit-evidence-report = { version = "0.1.0", path = "../rightkit-evidence-report" }
+rightkit-code-audit-review-runtime = { version = "0.1.0", path = "../rightkit-code-audit-review-runtime" }
+rightkit-code-audit-providers-security = { version = "0.1.0", path = "../rightkit-code-audit-providers-security" }
 rightkit-code-audit-provider-sdk = { version = "0.1.0", path = "../rightkit-code-audit-provider-sdk" }
 rightkit-evidence-effects = { version = "0.1.5", path = "../rightkit-evidence-effects" }
 hmac = { version = "0.13.0" }

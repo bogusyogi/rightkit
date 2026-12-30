@@ -130,17 +130,7 @@ fn wrap_line(line: &Line<'static>, width: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// Clip a line to `width` columns, appending `…` when it does not fit.
-///
-/// Donor lineage: `line_truncation::truncate_line_with_ellipsis_if_overflow`
-/// and `history_cell::activity_preview::clipped_line` — clip at the display
-/// boundary so a visible row never exceeds the column budget.
-pub fn clipped_line(line: Line<'static>, width: u16) -> Line<'static> {
-    crate::composer::line_truncation::truncate_line_with_ellipsis_if_overflow(
-        line,
-        usize::from(width.max(1)),
-    )
-}
+pub use crate::transcript::line_truncation::clipped_line;
 
 /// Prefix each line of `lines` — `initial_prefix` on the first line,
 /// `subsequent_prefix` on every line after — without changing their styles.

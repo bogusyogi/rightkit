@@ -1,6 +1,14 @@
-include!("openapi_components_learning.rs");
-include!("openapi_components_skillopt.rs");
-include!("openapi_components_observability.rs");
+use super::*;
+
+#[path = "openapi_components_learning.rs"]
+mod openapi_components_learning;
+pub(super) use openapi_components_learning::*;
+#[path = "openapi_components_skillopt.rs"]
+mod openapi_components_skillopt;
+pub(super) use openapi_components_skillopt::*;
+#[path = "openapi_components_observability.rs"]
+mod openapi_components_observability;
+pub(super) use openapi_components_observability::*;
 
 pub(crate) fn runtime_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
@@ -9,11 +17,11 @@ pub(crate) fn runtime_openapi_components() -> Map<String, Value> {
     insert_runtime_observability_openapi_components(&mut schemas);
     schemas
 }
-fn runtime_schema_ref(name: &str) -> Value {
+pub(super) fn runtime_schema_ref(name: &str) -> Value {
     json!({"$ref": format!("#/components/schemas/{name}")})
 }
 
-fn adapt_manifest_request_schema(adjudicate: bool) -> Value {
+pub(super) fn adapt_manifest_request_schema(adjudicate: bool) -> Value {
     let mut properties = json!({
         "manifest": {"type":"null"},
         "manifestValue": {"type":"null"},

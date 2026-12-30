@@ -1,4 +1,10 @@
-async fn daemon_logs_until_terminal(base_url: &str, token: &str, session_id: &str) -> i32 {
+use super::*;
+
+pub(super) async fn daemon_logs_until_terminal(
+    base_url: &str,
+    token: &str,
+    session_id: &str,
+) -> i32 {
     use futures_util::StreamExt as _;
     let client = match rightkit_agent_daemon::http_client::daemon_client(base_url) {
         Ok(c) => c,
@@ -43,7 +49,7 @@ async fn daemon_logs_until_terminal(base_url: &str, token: &str, session_id: &st
     1
 }
 
-async fn daemon_kill(session_id: &str) -> i32 {
+pub(super) async fn daemon_kill(session_id: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -84,7 +90,7 @@ async fn daemon_kill(session_id: &str) -> i32 {
 /// `{app} queue SESSION --message TEXT [--resume]`: put one message on the
 /// session's steering queue (`POST /sessions/{id}/steer` with `action: enqueue`).
 /// The daemon delivers it after the running turn; the call returns at once.
-async fn daemon_queue(session_id: &str, message: &str, resume: bool) -> i32 {
+pub(super) async fn daemon_queue(session_id: &str, message: &str, resume: bool) -> i32 {
     if message.trim().is_empty() {
         eprintln!(
             "`{app} queue` needs a non-empty --message",
@@ -156,7 +162,7 @@ async fn daemon_queue(session_id: &str, message: &str, resume: bool) -> i32 {
 }
 
 /// What a refused `queue` call means, in words.
-fn queue_refusal(status: u16, session_id: &str) -> String {
+pub(super) fn queue_refusal(status: u16, session_id: &str) -> String {
     match status {
         404 => format!(
             "Session {session_id} is not live in the daemon; pass --resume to wake a dormant session first."
@@ -166,7 +172,7 @@ fn queue_refusal(status: u16, session_id: &str) -> String {
     }
 }
 
-async fn daemon_handoff(session_id: &str) -> i32 {
+pub(super) async fn daemon_handoff(session_id: &str) -> i32 {
     match fetch_daemon_handoff(session_id).await {
         Ok(payload) => {
             print_handoff_payload(&payload);
@@ -176,7 +182,7 @@ async fn daemon_handoff(session_id: &str) -> i32 {
     }
 }
 
-async fn daemon_app_open(session_id: &str) -> i32 {
+pub(super) async fn daemon_app_open(session_id: &str) -> i32 {
     match fetch_daemon_handoff(session_id).await {
         Ok(_) => {}
         Err(message) => return daemon_error_exit(false, &message),
@@ -207,22 +213,22 @@ async fn daemon_app_open(session_id: &str) -> i32 {
     }
 }
 
-fn print_handoff_payload(payload: &serde_json::Value) {
+pub(super) fn print_handoff_payload(payload: &serde_json::Value) {
     println!("{}", render_handoff_payload(payload));
 }
 
-fn render_handoff_payload(payload: &serde_json::Value) -> String {
+pub(super) fn render_handoff_payload(payload: &serde_json::Value) -> String {
     serde_json::to_string_pretty(payload).unwrap_or_default()
 }
 
-fn render_app_open_handoff_hint(session_id: &str) -> String {
+pub(super) fn render_app_open_handoff_hint(session_id: &str) -> String {
     format!(
         "For machine handoff JSON, run `{app} app handoff` with session ID: {session_id}",
         app = crate::host_identity::app()
     )
 }
 
-async fn fetch_daemon_handoff(session_id: &str) -> Result<serde_json::Value, String> {
+pub(super) async fn fetch_daemon_handoff(session_id: &str) -> Result<serde_json::Value, String> {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -254,7 +260,7 @@ async fn fetch_daemon_handoff(session_id: &str) -> Result<serde_json::Value, Str
     }
 }
 
-fn session_deeplink_url(session_id: &str) -> String {
+pub(super) fn session_deeplink_url(session_id: &str) -> String {
     format!(
         "{app}://sessions/{}",
         percent_encode_path_segment(session_id),
@@ -262,7 +268,7 @@ fn session_deeplink_url(session_id: &str) -> String {
     )
 }
 
-fn percent_encode_path_segment(value: &str) -> String {
+pub(super) fn percent_encode_path_segment(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {

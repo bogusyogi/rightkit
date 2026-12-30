@@ -1,7 +1,7 @@
 //! Task seed ranking without model files, downloads or the production embed worker.
 use rightkit_db::rusqlite;
 use rightkit_repo_graph::hybrid_task::{
-    document_prompt, fuse_task_ranks, query_prompt, symbol_units, vector_cache_key,
+    document_prompt, fuse_task_ranks, query_prompt, symbol_units, vector_cache_key, DenseBounds,
     DenseOmissionReason, DenseTaskIndex, DenseTaskResult, TaskEmbedder,
 };
 use rightkit_repo_graph::{
@@ -166,6 +166,12 @@ fn recall(generation: &GraphGeneration, dense: DenseTaskResult) -> Value {
 
 #[test]
 fn rrf_shared_support_beats_single_lane_first_place() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::rrf_shared_support_beats_single_lane_first_place"
+    )) {
+        return;
+    }
     let bm25 = vec!["lexical".into(), "shared".into(), "third".into()];
     let dense = vec!["semantic".into(), "shared".into(), "third".into()];
     assert_eq!(
@@ -178,6 +184,12 @@ fn rrf_shared_support_beats_single_lane_first_place() {
 
 #[test]
 fn prompt_cache_key_is_stable_and_binds_model_title_and_body() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::prompt_cache_key_is_stable_and_binds_model_title_and_body"
+    )) {
+        return;
+    }
     let prompt = document_prompt("src/lib.rs", "function payment_total\nsettle();");
     assert_eq!(
         prompt,
@@ -203,6 +215,12 @@ fn prompt_cache_key_is_stable_and_binds_model_title_and_body() {
 
 #[test]
 fn symbol_units_deduplicate_spans_prefer_qualified_names_and_skip_domains() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::symbol_units_deduplicate_spans_prefer_qualified_names_and_skip_domains"
+    )) {
+        return;
+    }
     let (_root, generation, _conn) = fixture();
     let units = symbol_units(&generation, deadline(), &CancellationToken::new()).unwrap();
     assert_eq!(units.len(), 3);
@@ -219,6 +237,12 @@ fn symbol_units_deduplicate_spans_prefer_qualified_names_and_skip_domains() {
 
 #[test]
 fn incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission"
+    )) {
+        return;
+    }
     let (_root, generation, conn) = fixture();
     let fake = FakeEmbedder {
         calls: AtomicUsize::new(0),
@@ -229,9 +253,11 @@ fn incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission() {
         &generation,
         Some(&fake),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert_eq!(result.units, 3);
     assert_eq!(result.embedded, 1);
@@ -258,9 +284,11 @@ fn incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission() {
         &generation,
         Some(&resumed),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(complete.omissions.is_empty());
     assert_eq!(complete.embedded, 3);
@@ -273,15 +301,23 @@ fn incomplete_coverage_never_ranks_dense_and_recall_emits_typed_omission() {
 
 #[test]
 fn missing_embedder_falls_back_without_loading_or_downloading_model() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::missing_embedder_falls_back_without_loading_or_downloading_model"
+    )) {
+        return;
+    }
     let (_root, generation, conn) = fixture();
     let result = DenseTaskIndex::default().run(
         &conn,
         &generation,
         None,
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(has_omission(&result, DenseOmissionReason::DenseUnavailable));
     assert!(has_omission(
@@ -299,6 +335,12 @@ fn missing_embedder_falls_back_without_loading_or_downloading_model() {
 
 #[test]
 fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::vectors_survive_generation_replacement_and_in_memory_cache_reuse"
+    )) {
+        return;
+    }
     let (_root, mut generation, mut conn) = fixture();
     let fake = FakeEmbedder::complete();
     let mut index = DenseTaskIndex::default();
@@ -307,9 +349,11 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
         &generation,
         Some(&fake),
         None,
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(result.omissions.is_empty());
     assert_eq!(fake.calls.load(Ordering::SeqCst), 3);
@@ -323,9 +367,11 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
         &generation,
         Some(&fake),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(result.omissions.is_empty());
     assert_eq!(
@@ -338,9 +384,11 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
         &generation,
         Some(&fake),
         Some("payment amount"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(result.omissions.is_empty());
     assert_eq!(fake.calls.load(Ordering::SeqCst), 5);
@@ -350,6 +398,12 @@ fn vectors_survive_generation_replacement_and_in_memory_cache_reuse() {
 
 #[test]
 fn generation_mismatch_and_expired_deadline_fail_closed_without_inference() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::generation_mismatch_and_expired_deadline_fail_closed_without_inference"
+    )) {
+        return;
+    }
     let (_root, mut generation, conn) = fixture();
     let fake = FakeEmbedder::complete();
     let expired = DenseTaskIndex::default().run(
@@ -357,9 +411,11 @@ fn generation_mismatch_and_expired_deadline_fail_closed_without_inference() {
         &generation,
         Some(&fake),
         Some("payment"),
-        8,
-        Instant::now(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: Instant::now(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(has_omission(
         &expired,
@@ -371,9 +427,11 @@ fn generation_mismatch_and_expired_deadline_fail_closed_without_inference() {
         &generation,
         Some(&fake),
         Some("payment"),
-        8,
-        deadline(),
-        &CancellationToken::new(),
+        DenseBounds {
+            limit: 8,
+            deadline: deadline(),
+            cancellation: &CancellationToken::new(),
+        },
     );
     assert!(has_omission(
         &mismatch,
@@ -384,6 +442,12 @@ fn generation_mismatch_and_expired_deadline_fail_closed_without_inference() {
 
 #[test]
 fn fresh_store_has_content_addressed_task_seed_vectors() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::fresh_store_has_content_addressed_task_seed_vectors"
+    )) {
+        return;
+    }
     let conn = store::open_store(None).unwrap();
     conn.execute(
         "INSERT INTO task_seed_vectors VALUES(?1,?2,?3,?4)",
@@ -400,6 +464,12 @@ fn fresh_store_has_content_addressed_task_seed_vectors() {
 
 #[test]
 fn units_cap_body_lines_and_characters_using_benchmark_slices() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::units_cap_body_lines_and_characters_using_benchmark_slices"
+    )) {
+        return;
+    }
     let (root, mut generation, _conn) = fixture();
     let body = (0..50)
         .map(|n| format!("line{n}"))

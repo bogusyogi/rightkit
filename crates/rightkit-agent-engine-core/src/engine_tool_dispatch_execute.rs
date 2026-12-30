@@ -7,9 +7,7 @@ use super::*;
 // bare `mod repeat_detector;` would resolve relative to a nonexistent
 // `engine_tool_dispatch_execute/` subdirectory. The explicit path points
 // straight at the sibling file in `crates/engine/src/`.
-#[path = "repeat_detector.rs"]
-mod repeat_detector;
-use repeat_detector::RepeatDetector;
+use rightkit_agent_turn_recovery::repeat_detector::RepeatDetector;
 
 struct SessionCredentialRequester {
     session_id: String,

@@ -1,4 +1,8 @@
-fn insert_runtime_observability_openapi_components(schemas: &mut Map<String, Value>) {
+use super::*;
+
+pub(in super::super) fn insert_runtime_observability_openapi_components(
+    schemas: &mut Map<String, Value>,
+) {
     schemas.insert(
         "RuntimeRoleMetric".to_string(),
         json!({

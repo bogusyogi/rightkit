@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,11 +29,16 @@ func Run(limit time.Duration, name string, args ...string) (string, error) {
 }
 
 func RunIn(folder string, limit time.Duration, name string, args ...string) (string, error) {
+	return RunEnv(folder, os.Environ(), limit, name, args...)
+}
+
+// RunEnv is RunIn for a command that gets only env.
+func RunEnv(folder string, env []string, limit time.Duration, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir = folder
-	command.Env = append(os.Environ(), "COPYFILE_DISABLE=1")
+	command.Env = append(slices.Clone(env), "COPYFILE_DISABLE=1")
 	command.WaitDelay = 5 * time.Second
 	var out, problem bytes.Buffer
 	command.Stdout, command.Stderr = &out, &problem

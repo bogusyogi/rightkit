@@ -1,3 +1,5 @@
+use super::*;
+
 pub(crate) fn schedules_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
 
@@ -460,7 +462,7 @@ pub(crate) fn schedules_openapi_components() -> Map<String, Value> {
     schemas
 }
 
-fn schedule_write_properties(include_id: bool) -> Map<String, Value> {
+pub(super) fn schedule_write_properties(include_id: bool) -> Map<String, Value> {
     let mut properties = Map::new();
     if include_id {
         properties.insert("id".to_string(), json!({"type": "string"}));

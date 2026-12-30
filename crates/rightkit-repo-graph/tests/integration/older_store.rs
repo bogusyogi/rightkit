@@ -5,6 +5,12 @@ use rightkit_repo_graph::store::{open_store, read_named_snapshots, restore_named
 
 #[test]
 fn a_schema_3_store_keeps_its_named_snapshots_for_the_rebuild() {
+    if !crate::alone(concat!(
+        module_path!(),
+        "::a_schema_3_store_keeps_its_named_snapshots_for_the_rebuild"
+    )) {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("rk-older-store-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");

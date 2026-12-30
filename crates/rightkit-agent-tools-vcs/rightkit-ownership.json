@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-tools-vcs",
+  "capabilities": [
+    {
+      "capability": "agent-tools-vcs",
+      "summary": "The coding tools for git, GitHub, worktrees, workspace checkpoints and workspace search.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Split out of rightkit-agent-coding-tools to hold the Gate crate size limit."
+      ]
+    }
+  ]
+}

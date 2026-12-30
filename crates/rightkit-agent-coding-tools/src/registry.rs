@@ -6,6 +6,9 @@
 // builtin factory table, `lazy_loading` the deferred-promotion machinery,
 // `catalog_generation` the snapshot/generation tracker, and
 // `recommendation` the toolset-size advisory.
+pub use crate::capability::{
+    capability_schema_digest, enum_for_strict_validators, CapabilityDescriptor,
+};
 
 mod catalog_generation;
 mod lazy_loading;
