@@ -506,7 +506,8 @@ const MAX_LINE_MOVES: usize = 64;
 /// One line edit: lines `start..=end` (1-based; `end == start - 1` for an insertion) of the version
 /// `before` became `count` lines in the version `after`.
 #[derive(Debug, Clone)]
-pub(crate) struct LineMove {
+#[doc(hidden)]
+pub struct LineMove {
     pub before: String,
     pub after: String,
     pub start: usize,
@@ -592,7 +593,8 @@ impl FileService {
 
     /// Note that the session was shown the 0-based lines `start..end` of the content with this
     /// digest. Lines of any other content of the path are forgotten.
-    pub(crate) fn record_seen_lines(
+    #[doc(hidden)]
+    pub fn record_seen_lines(
         &self,
         path: &Path,
         content_digest: [u8; 32],
@@ -617,7 +619,8 @@ impl FileService {
     }
 
     /// Note a line edit of this session: the file went from tag `made.before` to `made.after`.
-    pub(crate) fn note_line_move(&self, path: &Path, made: LineMove) {
+    #[doc(hidden)]
+    pub fn note_line_move(&self, path: &Path, made: LineMove) {
         let Ok(mut moves) = self.line_moves.lock() else {
             return;
         };
@@ -635,7 +638,8 @@ impl FileService {
     /// Where the 1-based lines `start..=end` of the version `tag` stand in the version `current`,
     /// when only this session's own line edits lie between the two and none of them touched those
     /// lines. `None` in every other case: the tag is then stale.
-    pub(crate) fn moved_lines(
+    #[doc(hidden)]
+    pub fn moved_lines(
         &self,
         path: &Path,
         tag: &str,
@@ -660,7 +664,8 @@ impl FileService {
     }
 
     /// Whether the session was shown all of the 0-based lines `start..end` of exactly this content.
-    pub(crate) fn has_seen_lines(
+    #[doc(hidden)]
+    pub fn has_seen_lines(
         &self,
         path: &Path,
         content_digest: &[u8; 32],
@@ -753,7 +758,8 @@ impl FileService {
     /// Write a line-addressed edit computed from `before`, the content at `observed`. The write is
     /// refused if the file is no longer at that revision. As with the other edits, a complete read
     /// stays a complete read.
-    pub(crate) fn write_line_edit(
+    #[doc(hidden)]
+    pub fn write_line_edit(
         &self,
         path: &Path,
         observed: &FileRevision,

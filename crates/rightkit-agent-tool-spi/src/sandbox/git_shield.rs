@@ -36,7 +36,8 @@ struct Mount {
 }
 
 /// The mounts for one command, prepared in the parent.
-pub(crate) struct GitShield {
+#[doc(hidden)]
+pub struct GitShield {
     folder: CString,
     mounts: Vec<Mount>,
     user_map: Vec<u8>,
@@ -46,7 +47,7 @@ pub(crate) struct GitShield {
 impl GitShield {
     /// `None` when `workspace` holds no repository of its own (a linked worktree's `.git` file names
     /// a place the sandbox does not let it write) or this system allows no such namespace.
-    pub(crate) fn for_workspace(workspace: &Path) -> Option<Self> {
+    pub fn for_workspace(workspace: &Path) -> Option<Self> {
         let workspace = workspace.canonicalize().ok()?;
         let dot_git = workspace.join(".git");
         let is_folder =
@@ -88,7 +89,7 @@ impl GitShield {
     /// `SandboxConfig::confine`. A failure there fails the launch. Branch tracking is written to the
     /// config, so it is turned off for the command: `git switch -c x origin/x` makes the branch
     /// without it instead of failing.
-    pub(crate) fn install(self, command: &mut std::process::Command) {
+    pub fn install(self, command: &mut std::process::Command) {
         let own = |name: &str| {
             command
                 .get_envs()
@@ -228,7 +229,8 @@ fn namespaces_work() -> bool {
 }
 
 /// What the model is told next to the error of a refused write.
-pub(crate) fn refusal_note(output: &str) -> Option<&'static str> {
+#[doc(hidden)]
+pub fn refusal_note(output: &str) -> Option<&'static str> {
     let refused =
         output.contains("Read-only file system") || output.contains("Device or resource busy");
     (refused && output.contains(".git")).then_some(

@@ -893,7 +893,8 @@ pub const DELTA_FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 /// Background reader that forwards coalesced chunks to the context's live
 /// output notifier while accumulating a bounded copy for the final tool result.
 /// Aborted on drop so an early return (timeout/cancel) never leaks the task.
-struct StreamDrain(
+#[doc(hidden)]
+pub struct StreamDrain(
     tokio::task::JoinHandle<Vec<u8>>,
     std::sync::Arc<tokio::sync::Notify>,
 );
@@ -1119,7 +1120,7 @@ impl StreamDrain {
     }
 
     /// Stop reading: [`finish`](Self::finish) then returns what was read so far.
-    fn give_up(&self) {
+    pub(super) fn give_up(&self) {
         self.1.notify_one();
     }
 
@@ -2380,7 +2381,7 @@ pub fn linux_withheld_reads(workspace_root: &Path) -> Vec<std::path::PathBuf> {
 /// `workspace_root`. Nothing happens without a repository there, or where the system allows no
 /// mount namespace to an ordinary user. Call it before the sandbox is put on `command`.
 #[cfg(target_os = "linux")]
-fn shield_git(command: &mut std::process::Command, workspace_root: &Path) {
+pub(super) fn shield_git(command: &mut std::process::Command, workspace_root: &Path) {
     if !crate::harness_options::git_refuse() {
         return;
     }

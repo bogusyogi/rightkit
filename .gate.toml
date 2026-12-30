@@ -257,6 +257,9 @@ features = "host"
 [workspace.rightkit-agent-tool-spi]
 features = "host"
 
+[workspace.rightkit-agent-tools-fs]
+features = "host"
+
 [workspace.rightkit-agent-tools-fs-exec]
 features = "host"
 

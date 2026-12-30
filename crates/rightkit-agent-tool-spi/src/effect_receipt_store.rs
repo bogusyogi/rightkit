@@ -355,7 +355,8 @@ pub async fn unknown_outcomes(session_id: &str) -> Vec<EffectReceipt> {
 
 /// Drop the ledger of a session that left memory. The stored receipts stay and are read again when
 /// the session comes back. Without a durable sink the ledger is the only copy, so it stays.
-pub(crate) fn release_session_ledger(session_id: &str) {
+#[doc(hidden)]
+pub fn release_session_ledger(session_id: &str) {
     let mut ledgers = registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

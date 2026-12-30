@@ -387,7 +387,8 @@ fn classify_command(command: &str) -> Option<CommandKind> {
 
 /// Whether the rule of this command rewrites lines rather than dropping them: `git status` or
 /// `git log` run alone. In a compound command the other parts' output is not theirs to rewrite.
-pub(crate) fn rewrites_output(command: &str) -> bool {
+#[doc(hidden)]
+pub fn rewrites_output(command: &str) -> bool {
     matches!(
         command_segments(command).as_slice(),
         [only] if matches!(
@@ -399,7 +400,8 @@ pub(crate) fn rewrites_output(command: &str) -> bool {
 
 /// The lines a known command prints only to show progress; `None` for a command without a rule.
 /// Unlike [`reduce_output`] this does not depend on [`set_command_aware_rules`].
-pub(crate) fn progress_noise(command: &str) -> Option<fn(&str) -> bool> {
+#[doc(hidden)]
+pub fn progress_noise(command: &str) -> Option<fn(&str) -> bool> {
     Some(match classify_command(command)? {
         CommandKind::Cargo => cargo_noise,
         CommandKind::Pytest => pytest_noise,
@@ -421,7 +423,8 @@ pub(crate) fn progress_noise(command: &str) -> Option<fn(&str) -> bool> {
 /// `FAILED` or `panicked` is never dropped. The process exit status is not part of the text; the
 /// caller reports it. The handle of the full output is appended by the caller whenever a rule
 /// dropped or collapsed anything.
-pub(crate) fn apply_command_rule(s: &str, command: &str) -> String {
+#[doc(hidden)]
+pub fn apply_command_rule(s: &str, command: &str) -> String {
     let lower = command.to_ascii_lowercase();
     if argv0(command) == "git" && lower.contains(" status") {
         return git_status_reduce(s);
@@ -836,7 +839,8 @@ pub fn mask_secrets(s: &str) -> String {
 
 /// Whether `value` holds a credential of a known shape: a vendor token, an authorization header, a
 /// private key or a URL with a password. A URL with a user name alone does not count.
-pub(crate) fn holds_known_credential(value: &str) -> bool {
+#[doc(hidden)]
+pub fn holds_known_credential(value: &str) -> bool {
     let url_password = value.split("://").skip(1).any(|rest| {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
         authority

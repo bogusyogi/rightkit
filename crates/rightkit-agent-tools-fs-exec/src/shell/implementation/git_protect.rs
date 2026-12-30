@@ -186,7 +186,7 @@ impl GitPlaces {
                 .unwrap_or_else(|_| workspace.to_path_buf());
             protected.retain(|path| {
                 let parent = path.parent().and_then(|parent| parent.canonicalize().ok());
-                parent.is_some_and(|parent| crate::read_file::path_is_within(&parent, &root))
+                parent.is_some_and(|parent| crate::path_access::path_is_within(&parent, &root))
             });
         }
         protected.sort();
@@ -357,7 +357,7 @@ fn names_git_configuration(command: &str) -> bool {
         .any(|name| command.contains(name))
 }
 
-async fn execute_shell_git_guarded(
+pub(super) async fn execute_shell_git_guarded(
     args: Value,
     ctx: &ToolContext,
     flavor: ShellFlavor,

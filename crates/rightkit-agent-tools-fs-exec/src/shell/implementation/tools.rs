@@ -395,7 +395,11 @@ pub async fn execute_shell(args: Value, ctx: &ToolContext, flavor: ShellFlavor) 
     result
 }
 
-async fn execute_shell_recorded(args: Value, ctx: &ToolContext, flavor: ShellFlavor) -> ToolResult {
+pub(super) async fn execute_shell_recorded(
+    args: Value,
+    ctx: &ToolContext,
+    flavor: ShellFlavor,
+) -> ToolResult {
     if shell_change_diff() {
         execute_shell_tracked(args, ctx, flavor).await
     } else {
@@ -809,7 +813,7 @@ pub async fn execute_shell_unguarded(
         match args.get("workdir") {
             None | Some(Value::Null) => None,
             Some(Value::String(dir)) if !dir.trim().is_empty() => {
-                match crate::read_file::resolve_in_workspace(dir, &ctx.workspace_root) {
+                match crate::path_access::resolve_in_workspace(dir, &ctx.workspace_root) {
                     Ok(path) if path.is_dir() => Some(path),
                     Ok(_) => {
                         return ToolResult::error(format!(
@@ -957,15 +961,14 @@ pub async fn execute_shell_unguarded(
                 // With `set_shell_background_follows_session` the command gets the session's
                 // network decision and counts against the session's process limit.
                 let spawned = if shell_background_follows_session() {
-                    crate::background_shell::spawn_background_for_session(
+                    crate::background_shell::spawn_background_for_session_as(
                         cmd.clone(),
                         &ctx.workspace_root,
                         &ctx.session_id,
                         store,
                         ctx.cancel_rx.clone(),
                         execution_target_from_context(ctx),
-                        background_network_allowed(ctx),
-                        !runs_unconfined(ctx),
+                        (background_network_allowed(ctx), !runs_unconfined(ctx)),
                     )
                 } else {
                     crate::background_shell::spawn_background_with_target(
@@ -1621,9 +1624,17 @@ pub mod shell_restored_tests {
             only_progress: false,
         };
         let note = omission_note(&view, full.len(), &spill);
-        assert!(note.starts_with("[3999 of 4000 lines omitted: the output was 20000 bytes"), "{note}");
+        assert!(
+            note.starts_with("[3999 of 4000 lines omitted: the output was 20000 bytes"),
+            "{note}"
+        );
         assert!(note.contains("Run a narrower command"), "{note}");
-        assert!(note.ends_with(&format!("stored at shell-output/{name} if one range of it is needed.]\n")), "{note}");
+        assert!(
+            note.ends_with(&format!(
+                "stored at shell-output/{name} if one range of it is needed.]\n"
+            )),
+            "{note}"
+        );
         let passing = crate::output_diagnostics::View {
             text: "step\n".into(),
             omitted: 3999,

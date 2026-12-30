@@ -58,11 +58,7 @@ impl Installation {
 
 /// `config` with read and execute on the Rust toolchain in use, cargo's `bin` folder and the
 /// unpacked registry sources, and read on the registry's archives and index.
-pub fn grant(
-    config: SandboxConfig,
-    workspace_root: &Path,
-    home: Option<&Path>,
-) -> SandboxConfig {
+pub fn grant(config: SandboxConfig, workspace_root: &Path, home: Option<&Path>) -> SandboxConfig {
     let grants = grants(workspace_root, &Installation::of_this_process(home));
     let config = grants
         .exec

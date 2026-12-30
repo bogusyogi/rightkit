@@ -224,7 +224,7 @@ pub async fn execute(args: &Value, ctx: &ToolContext) -> ToolResult {
     };
     let (path, verdict) = match crate::edit_file::authorize_edit(path_str, ctx) {
         Ok(authorized) => authorized,
-        Err(refusal) => return refusal,
+        Err(refusal) => return *refusal,
     };
     if verdict.decision == PermissionDecision::Ask {
         return ToolResult::error(format!(

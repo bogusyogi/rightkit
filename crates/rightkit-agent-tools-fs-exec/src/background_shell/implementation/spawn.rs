@@ -311,8 +311,7 @@ pub fn spawn_background_with_target(
 /// `network_allowed` is the session's effective sandbox network decision
 /// (`!effective_sandbox_tier(root, Some(mode)).denies_network()`, see
 /// `shell::background_network_allowed`), so a backgrounded command gets the same network access as
-/// the same command in the foreground; Bypass ("Full access") is honoured on every OS. `confined`
-/// is `false` when that command would run without the OS sandbox.
+/// the same command in the foreground; Bypass ("Full access") is honoured on every OS.
 ///
 /// `session_id` names the session that asked, so its background commands count against the
 /// per-session limit of the resource profile as well as the host-wide one. Empty means no
@@ -325,7 +324,28 @@ pub fn spawn_background_for_session(
     cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
     execution_target: BgExecutionTarget,
     network_allowed: bool,
-    confined: bool,
+) -> Result<String, crate::process_resource_authority::ProcessAdmissionError> {
+    spawn_background_for_session_as(
+        command,
+        workspace_root,
+        session_id,
+        store,
+        cancel_rx,
+        execution_target,
+        (network_allowed, true),
+    )
+}
+
+/// [`spawn_background_for_session`] for a command that may run unconfined: `confined` is `false`
+/// when the same command in the foreground would run without the OS sandbox.
+pub(crate) fn spawn_background_for_session_as(
+    command: String,
+    workspace_root: &Path,
+    session_id: &str,
+    store: &BgStore,
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+    execution_target: BgExecutionTarget,
+    (network_allowed, confined): (bool, bool),
 ) -> Result<String, crate::process_resource_authority::ProcessAdmissionError> {
     let (program, flag) = crate::shell::platform_shell();
     spawn_background_program_with_kind_and_target_using(

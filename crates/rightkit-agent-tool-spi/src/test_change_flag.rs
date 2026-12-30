@@ -538,12 +538,7 @@ pub fn content_before_removal(path: &Path) -> Option<String> {
 
 /// Add a review note to an edit's result when the edit made existing tests weaker. `before` is
 /// `None` for a file that was not there, `after` is `None` for one that is gone.
-pub fn annotate(
-    message: &mut String,
-    path: &Path,
-    before: Option<&str>,
-    after: Option<&str>,
-) {
+pub fn annotate(message: &mut String, path: &Path, before: Option<&str>, after: Option<&str>) {
     if !crate::harness_options::test_flag() {
         return;
     }

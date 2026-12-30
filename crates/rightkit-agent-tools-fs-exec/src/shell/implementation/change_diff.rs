@@ -155,7 +155,7 @@ impl WorkspaceManifest {
         let taken = std::time::SystemTime::now();
         let walker = ignore::WalkBuilder::new(workspace)
             .hidden(false)
-            .require_git(crate::search::in_git(workspace))
+            .require_git(crate::path_access::in_git(workspace))
             .follow_links(false)
             .filter_entry(|entry| {
                 let name = entry.file_name().to_str();
@@ -655,7 +655,8 @@ fn turn_running(session_id: &str) -> TurnRunning {
 
 /// Drop what a session that left memory keeps here. A command of it that is still running stays
 /// tracked, and so do the names a later rewind reports, unless the session is `deleted`.
-pub(crate) fn release_file_tracking(session_id: &str, deleted: bool) {
+#[doc(hidden)]
+pub fn release_file_tracking(session_id: &str, deleted: bool) {
     remembered().retain(|(session, _)| session != session_id);
     #[cfg(feature = "host")]
     {

@@ -11874,6 +11874,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-tools-fs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "git2",
+ "image",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-history",
+ "rightkit-agent-policy",
+ "rightkit-agent-tool-spi",
+ "rightkit-crypto",
+ "rightkit-pdf",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-agent-tools-fs-exec"
 version = "0.1.1"
 dependencies = [
@@ -11882,7 +11903,6 @@ dependencies = [
  "bytes",
  "git2",
  "ignore",
- "image",
  "libc 0.2.191",
  "portable-pty",
  "regex",
@@ -11892,11 +11912,11 @@ dependencies = [
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-policy",
  "rightkit-agent-tool-spi",
+ "rightkit-agent-tools-fs",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-llm",
- "rightkit-pdf",
  "rightkit-sandbox",
  "serde",
  "serde_json",

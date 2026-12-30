@@ -25,6 +25,13 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Whether `root` is in a git checkout. There a walk requires git, so that the ignore files above
+/// the checkout do not count: a sub-agent's checkout is in a folder that is ignored as a whole.
+#[doc(hidden)]
+pub fn in_git(root: &Path) -> bool {
+    root.ancestors().any(|folder| folder.join(".git").exists())
+}
+
 /// Compare filesystem scopes component-wise, treating Windows canonical
 /// drive/UNC prefixes as the same paths as their ordinary spellings.
 /// Physical symlink/junction containment is checked separately below.
@@ -172,7 +179,8 @@ pub fn resolve_in_workspace(path_str: &str, workspace_root: &Path) -> Result<Pat
 /// Where a file tool may go: the workspace, and as far as the session's own shell goes. In
 /// `Bypass` nothing holds the shell to the workspace. In `AutoSafe` it writes to the temporary
 /// directory, so what it left there may be read. The deny globs apply on top.
-pub(crate) fn resolve_for(
+#[doc(hidden)]
+pub fn resolve_for(
     path_str: &str,
     ctx: &crate::ToolContext,
     access: PathAccess,
@@ -375,26 +383,6 @@ pub fn read_text_line(reader: &mut impl BufRead) -> std::io::Result<Option<(Stri
 
 pub const MAX_TEXT_LINE_SCALARS: usize = 2_000;
 
-#[cfg(test)]
-pub mod empty_root_tests {
-    use super::*;
-    use tempfile::tempdir;
-
-    #[test]
-    fn resolve_in_workspace_rejects_empty_root() {
-        // An empty workspace root must fail closed — otherwise a relative path
-        // resolves against the daemon's cwd and the escape check is bypassed.
-        let err = resolve_in_workspace("sample.rs", Path::new(""))
-            .expect_err("empty workspace root must be rejected");
-        assert!(err.contains("no workspace root"), "{err}");
-
-        // A real root still resolves a relative path inside it.
-        let dir = tempdir().unwrap();
-        let ok = resolve_in_workspace("sample.rs", dir.path()).expect("real root resolves");
-        assert!(ok.starts_with(dir.path()));
-    }
-}
-
 /// The short version tag of a file's content. A line edit resolves it to the full digest of the
 /// revision this session read, so its length is not what an edit's safety rests on.
 pub fn version_tag(content_digest: &[u8; 32]) -> String {
@@ -415,4 +403,24 @@ pub fn read_advice(text: String) -> String {
         " or use fresh HashLine anchors",
         " or edit with an exact old_string",
     )
+}
+
+#[cfg(test)]
+pub mod empty_root_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn resolve_in_workspace_rejects_empty_root() {
+        // An empty workspace root must fail closed — otherwise a relative path
+        // resolves against the daemon's cwd and the escape check is bypassed.
+        let err = resolve_in_workspace("sample.rs", Path::new(""))
+            .expect_err("empty workspace root must be rejected");
+        assert!(err.contains("no workspace root"), "{err}");
+
+        // A real root still resolves a relative path inside it.
+        let dir = tempdir().unwrap();
+        let ok = resolve_in_workspace("sample.rs", dir.path()).expect("real root resolves");
+        assert!(ok.starts_with(dir.path()));
+    }
 }

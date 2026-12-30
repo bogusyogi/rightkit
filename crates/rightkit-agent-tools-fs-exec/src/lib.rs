@@ -20,46 +20,41 @@ macro_rules! host_option {
     };
 }
 
-pub mod apply_patch;
+pub use rightkit_agent_tools_fs::{
+    apply_patch, edit_file, edit_helpers, line_edit, multi_edit, undo_edit, write_file,
+};
 #[cfg(feature = "host")]
 pub mod background_shell;
 #[cfg(feature = "host")]
 pub mod check_runner;
-pub mod edit_file;
-pub mod edit_helpers;
 #[cfg(feature = "host")]
 pub mod command_leftovers;
 #[cfg(feature = "host")]
 pub mod edited_format;
 pub mod exec;
 pub mod file_stamp;
-pub mod line_edit;
+mod file_tool_host;
 #[cfg(all(feature = "host", target_os = "linux"))]
 pub mod linux_reads;
 #[cfg(feature = "host")]
-pub mod output_diagnostics;
-#[cfg(all(feature = "host", target_os = "linux"))]
-pub mod rust_build_grants;
-#[cfg(feature = "host")]
-pub mod secret_env;
-#[cfg(feature = "host")]
 pub mod managed_pty;
-pub mod multi_edit;
+#[cfg(feature = "host")]
+pub mod output_diagnostics;
 #[cfg(feature = "host")]
 pub mod process_launch;
 pub mod read_file;
 pub mod repository_root;
 #[cfg(feature = "host")]
 pub mod rich_parser_worker;
+#[cfg(all(feature = "host", target_os = "linux"))]
+pub mod rust_build_grants;
+#[cfg(feature = "host")]
+pub mod secret_env;
 #[cfg(feature = "host")]
 pub mod shell;
-pub mod undo_edit;
-pub mod write_file;
 
 pub(crate) use rightkit_agent_tool_spi::{
-    context, durable_write, effect_receipt_store, file_service, harness_options, host_names, lock_recover,
-    lsp_notify, observed_version, output_compaction, path_access, syntax, test_change_flag, tool_options,
-    tool_trait,
+    context, harness_options, host_names, lock_recover, output_compaction, path_access, tool_trait,
 };
 #[cfg(feature = "host")]
 pub(crate) use rightkit_agent_tool_spi::{

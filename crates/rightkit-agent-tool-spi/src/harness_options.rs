@@ -16,7 +16,7 @@ macro_rules! harness_option {
 
         /// Whether the option of the same name is on (see its setter).
         pub fn $getter() -> bool {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 if test_switches::is_forced_on(stringify!($getter)) {
                     return true;
@@ -131,7 +131,8 @@ pub fn reads_show_tag() -> bool {
 }
 
 /// Per-thread overrides: the process-wide value is read once, so a test cannot change it.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
 pub mod test_switches {
     use std::cell::RefCell;
 
