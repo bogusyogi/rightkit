@@ -65,10 +65,10 @@ pub(crate) use rightkit_agent_turn_recovery::stall_strategy;
 pub use rightkit_agent_turn_recovery::tool_await;
 pub(crate) use rightkit_agent_turn_recovery::tool_dispatch_plumbing;
 pub mod harness_options;
-mod loop_tree;
+pub(crate) use rightkit_agent_turn_recovery::loop_tree;
 pub(crate) use rightkit_agent_compaction::message_meter;
-mod own_files;
-mod priced_compaction;
+pub(crate) use rightkit_agent_turn_recovery::own_files;
+pub(crate) use rightkit_agent_compaction::priced_compaction;
 #[cfg(feature = "qualification")]
 pub mod qualification_trace {
     pub use crate::tool_dispatch_plumbing::{EffectAdmissionStage, EffectAdmissionTrace};
@@ -99,7 +99,7 @@ pub use rightkit_agent_compaction::usage;
 pub(crate) use rightkit_agent_turn_recovery::tool_policy;
 pub(crate) use rightkit_agent_turn_recovery::transcript_plumbing;
 pub use rightkit_agent_turn_recovery::verify_fanout;
-mod warm_cache;
+pub(crate) use rightkit_agent_compaction::warm_cache;
 
 /// How the goal reminder the engine appends to each request starts. A reader looking for the
 /// person's own latest message (the context envelope's task text) skips a turn that starts so.

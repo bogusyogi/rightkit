@@ -96,8 +96,7 @@ mod engine_loop_dispatch;
 mod engine_loop_max_iterations;
 #[path = "engine_loop_tool_activity.rs"]
 mod engine_loop_tool_activity;
-#[path = "iteration_budget.rs"]
-pub(crate) mod iteration_budget;
+pub(crate) use rightkit_agent_turn_recovery::iteration_budget;
 pub(crate) use rightkit_agent_turn_recovery::loop_detector_config;
 #[path = "engine_session_controls.rs"]
 mod session_controls;

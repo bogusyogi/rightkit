@@ -20,7 +20,7 @@ const CLOCK_LAG: Duration = Duration::from_millis(10);
 const MAX_ENTRIES: usize = 2_000;
 
 #[derive(Default)]
-pub(crate) struct OwnFiles {
+pub struct OwnFiles {
     /// When the session's calls ran, oldest first, joined where they meet.
     calls: Mutex<Vec<(SystemTime, SystemTime)>>,
     /// What git listed as untracked or ignored before the first call; `None` outside git.
@@ -69,7 +69,7 @@ fn untracked(root: &Path) -> Option<HashSet<PathBuf>> {
 impl OwnFiles {
     /// Reads what is there, on a thread of its own: the model's first answer takes longer. A later
     /// run of the session does nothing.
-    pub(crate) fn start(&self, root: &Path) -> Option<std::thread::JoinHandle<()>> {
+    pub fn start(&self, root: &Path) -> Option<std::thread::JoinHandle<()>> {
         if self.before.get().is_some() {
             return None;
         }
@@ -83,7 +83,7 @@ impl OwnFiles {
     }
 
     /// A call begins; hand the answer to [`Self::ran`].
-    pub(crate) fn begin(&self) -> SystemTime {
+    pub fn begin(&self) -> SystemTime {
         if self.before.get().is_none() {
             self.late.store(true, Ordering::Relaxed);
         }
@@ -91,7 +91,7 @@ impl OwnFiles {
     }
 
     /// Notes that a call of the session ran from `begun` until now.
-    pub(crate) fn ran(&self, begun: SystemTime) {
+    pub fn ran(&self, begun: SystemTime) {
         let begun = begun - CLOCK_LAG;
         let ended = SystemTime::now();
         let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
@@ -119,7 +119,7 @@ impl OwnFiles {
 
     /// Whether every one of `targets` is a file, or with `folders` also a folder, that the session
     /// made, here or in the temporary folder. A target that does not exist is nothing to lose.
-    pub(crate) fn all_own(&self, root: &Path, targets: &[PathBuf], folders: bool) -> bool {
+    pub fn all_own(&self, root: &Path, targets: &[PathBuf], folders: bool) -> bool {
         let Some(Some(before)) = self.before.get() else {
             return false;
         };
@@ -259,15 +259,15 @@ fn made_by_mktemp(word: &str, command: &str) -> bool {
 }
 
 /// The `rm` and `rmdir` steps of a command, and the command with each of them replaced by `true`.
-pub(crate) struct Cleanup {
-    pub(crate) targets: Vec<PathBuf>,
-    pub(crate) folders: bool,
-    pub(crate) rest: String,
+pub struct Cleanup {
+    pub targets: Vec<PathBuf>,
+    pub folders: bool,
+    pub rest: String,
 }
 
 /// Reads the deletions of `command`, run in `folder`. `None` when there are none, or when one is
 /// written in any way but plain names: the ordinary judgement then stands.
-pub(crate) fn cleanup_of(command: &str, folder: &Path) -> Option<Cleanup> {
+pub fn cleanup_of(command: &str, folder: &Path) -> Option<Cleanup> {
     let plain = |word: &str| {
         word.bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"/._+-@%,=".contains(&byte))

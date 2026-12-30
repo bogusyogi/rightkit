@@ -16,12 +16,18 @@ pub mod file_collision;
 pub mod goal_continuation;
 pub mod goal_state;
 pub mod guardian;
+#[doc(hidden)]
+pub mod iteration_budget;
 pub mod kinds;
 pub mod lineage_budget;
 pub mod loop_detector_config;
+#[doc(hidden)]
+pub mod loop_tree;
 pub mod mop;
 pub mod mutation_diagnostics;
 pub mod overflow_recovery;
+#[doc(hidden)]
+pub mod own_files;
 pub mod post_edit;
 pub mod post_edit_diagnostics;
 pub mod post_turn_gate;

@@ -34,7 +34,7 @@ fn pings_worth(prices: &ModelPrices, tokens: u64) -> u32 {
 
 /// The cached history of a chat that waits for its person.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct WarmCache {
+pub struct WarmCache {
     used: Instant,
     used_at: SystemTime,
     tokens: u64,
@@ -44,7 +44,7 @@ pub(crate) struct WarmCache {
 impl WarmCache {
     /// `None` when the history is not worth keeping. `used` is the start of the request that last
     /// read or wrote it.
-    pub(crate) fn new(
+    pub fn new(
         used: (Instant, SystemTime),
         tokens: u64,
         prices: &ModelPrices,
@@ -58,18 +58,19 @@ impl WarmCache {
         })
     }
 
-    pub(crate) fn due_in(&self) -> Duration {
-        after().saturating_sub(self.used.elapsed())
+    /// `after_secs` is the host's own interval, if it set one.
+    pub fn due_in(&self, after_secs: Option<u64>) -> Duration {
+        after(after_secs).saturating_sub(self.used.elapsed())
     }
 
     /// The clock that runs while the machine sleeps decides.
-    pub(crate) fn is_gone(&self) -> bool {
+    pub fn is_gone(&self) -> bool {
         self.used_at.elapsed().unwrap_or_default() >= GONE
     }
 
     /// After a ping that began at `used` and read `read` tokens. `None` ends the pings: the history
     /// was not read as it was kept, or they have cost their share.
-    pub(crate) fn pinged(self, used: (Instant, SystemTime), read: u64) -> Option<Self> {
+    pub fn pinged(self, used: (Instant, SystemTime), read: u64) -> Option<Self> {
         let pings_left = self.pings_left - 1;
         (pings_left > 0 && read * 10 >= self.tokens * 9).then_some(Self {
             used: used.0,
@@ -80,8 +81,8 @@ impl WarmCache {
     }
 }
 
-fn after() -> Duration {
-    crate::harness_options::keep_warm_after().map_or(AFTER, Duration::from_secs)
+fn after(after_secs: Option<u64>) -> Duration {
+    after_secs.map_or(AFTER, Duration::from_secs)
 }
 
 #[cfg(test)]
