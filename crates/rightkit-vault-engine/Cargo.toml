@@ -56,7 +56,7 @@ rightkit-vault-connectors = { version = "0.2.1", path = "../rightkit-vault-conne
 rightkit-vault-native-host = { version = "0.3.1", path = "../rightkit-vault-native-host", features = ["commands"], optional = true }
 rightkit-vault-sync = { version = "0.3.4", path = "../rightkit-vault-sync", features = ["driver"], optional = true }
 rightkit-vault-workload = { version = "0.3.0", path = "../rightkit-vault-workload", features = ["owner"], optional = true }
-rightkit-password-vault = { version = "0.4.3", path = "../rightkit-password-vault", features = ["engine", "broker", "root-key"] }
+rightkit-password-vault = { version = "0.4.4", path = "../rightkit-password-vault", features = ["engine", "broker", "root-key"] }
 rightkit-vault-import = { version = "0.2.4", path = "../rightkit-vault-import" }
 rightkit-vault-health = { version = "0.2.1", path = "../rightkit-vault-health", features = ["pwned-http"] }
 rightkit-passkeys = { version = "0.2.7", path = "../rightkit-passkeys" }
@@ -77,7 +77,7 @@ zeroize = "1.9"
 
 [dev-dependencies]
 rightkit-vault-native-host = { version = "0.3.1", path = "../rightkit-vault-native-host" }
-rightkit-password-vault = { version = "0.4.3", path = "../rightkit-password-vault", features = ["test-vaults"] }
+rightkit-password-vault = { version = "0.4.4", path = "../rightkit-password-vault", features = ["test-vaults"] }
 
 [package.metadata.rightkit]
 continuous = true

@@ -459,7 +459,7 @@ impl VaultCommands {
             .owner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .from_extension(now());
+            .extension_waits(now());
         let mut surfaces = state(&self.surfaces);
         let waiting = surfaces.waiting(now_at);
         let locked = !surfaces.admits(None, now_at);

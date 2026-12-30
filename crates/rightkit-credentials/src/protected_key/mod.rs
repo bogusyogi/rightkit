@@ -216,22 +216,6 @@ pub fn fingerprint() -> Fingerprint {
     }
 }
 
-#[cfg(test)]
-mod fingerprint_tests {
-    use super::*;
-
-    #[test]
-    fn a_reader_that_is_only_away_is_not_a_missing_one() {
-        assert_eq!(fingerprint_of(None, true), Fingerprint::Usable);
-        for (code, reader) in [(-7, true), (-12, false), (-6, false)] {
-            assert_eq!(fingerprint_of(Some(code), reader), Fingerprint::Absent);
-        }
-        for (code, reader) in [(-6, true), (-13, true), (-8, true), (-5, false)] {
-            assert_eq!(fingerprint_of(Some(code), reader), Fingerprint::NotNow);
-        }
-    }
-}
-
 /// Whether Windows Hello can make and use key credentials on this computer (the probe `create` makes
 /// first, without making anything). Always `false` on other platforms, where the question is asked by
 /// calling [`ProtectedKey::create`] and reading its typed error. Never prompts.
@@ -430,4 +414,20 @@ pub fn unseal_with_store(
     )
     .map(Secret::from_bytes)
     .map_err(|_| ProtectedKeyError::BadBlob)
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn a_reader_that_is_only_away_is_not_a_missing_one() {
+        assert_eq!(fingerprint_of(None, true), Fingerprint::Usable);
+        for (code, reader) in [(-7, true), (-12, false), (-6, false)] {
+            assert_eq!(fingerprint_of(Some(code), reader), Fingerprint::Absent);
+        }
+        for (code, reader) in [(-6, true), (-13, true), (-8, true), (-5, false)] {
+            assert_eq!(fingerprint_of(Some(code), reader), Fingerprint::NotNow);
+        }
+    }
 }

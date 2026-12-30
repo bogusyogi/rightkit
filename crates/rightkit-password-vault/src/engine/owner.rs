@@ -90,7 +90,7 @@ impl Requests {
     }
 
     /// What the extension is waiting on the person for.
-    pub(super) fn from_extension(&mut self, now: u64) -> Vec<FromExtension> {
+    pub(super) fn extension_waits(&mut self, now: u64) -> Vec<FromExtension> {
         self.drop_expired(now);
         self.0
             .iter()

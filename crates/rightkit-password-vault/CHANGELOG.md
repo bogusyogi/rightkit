@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.3
+## 0.4.4
 
 - `VaultHandle::as_engine` for the engine's own work, refused only when no surface is open; `vault.extension.decide` for what an open extension waits for while the window is locked.
 - The window's `vault.status` has `extension_open`.
@@ -10,6 +10,9 @@
 - The window locks after 30 minutes unused (was 5). An extension session has no timer and ends about 3 minutes after its browser stops asking. `Broker::lock_for_sleep` is for a locked or sleeping computer.
 - `vault.keep_unlocked` and `vault.keep_unlocked.set`: one setting for each surface, off by default. `vault.status` has `keep_unlocked`.
 - Device unlock on a Mac with no usable fingerprint uses the login password. `device_unlock` has `method`; `device::enrolled_method`.
+
+## 0.4.3
+
 - `template::first_unfit` names the first changed value that does not fit its field.
 - Private keys of SSH keys, servers, certificates and wallets are multiline fields: an editor that gave them one line joined their lines.
 - `Vault::rename_collection`. The new name is not sent to devices that already hold the collection.
