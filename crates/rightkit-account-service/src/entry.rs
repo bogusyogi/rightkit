@@ -4,20 +4,22 @@
 //! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated), and for shop sign-in
 //! `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE`.
 
+use std::future::Future;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
-use futures_util::future::{select, Either};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use wasm_bindgen::JsValue;
 use worker::{
-    event, Context, D1Database, Date, Delay, Env, Fetch, Headers, Method, Request, RequestInit,
-    RequestRedirect, Response, Result as WorkerResult, ScheduleContext, ScheduledEvent,
+    event, AbortController, AbortSignal, Context, D1Database, Date, Delay, Env, Fetch, Headers,
+    Method, Request, RequestInit, RequestRedirect, Response, Result as WorkerResult,
+    ScheduleContext, ScheduledEvent,
 };
 
 use crate::error::{Error, Result};
+use crate::limit::within;
 use crate::store::{sql, Account, AccountStore};
 use crate::{
     cors_headers, AccountConfig, AccountRequest, AccountService, Browser, BundleSource,
@@ -209,11 +211,28 @@ impl AccountStore for D1AccountStore {
 
 struct FetchOutbound;
 
+/// Long enough to upload the vault Worker; a call that stalls must not hold a set-up open.
+const CALL_TIMEOUT_MS: u64 = 30_000;
+
+/// Make a call with the signal it gets, and cancel it once it fails or `timeout_ms` has passed.
+async fn cancelled_after<T, F: Future<Output = Result<T>>>(
+    timeout_ms: u64,
+    call: impl FnOnce(AbortSignal) -> F,
+) -> Result<T> {
+    let controller = AbortController::default();
+    let limit = Delay::from(Duration::from_millis(timeout_ms));
+    let answer = within(call(controller.signal()), limit).await;
+    if answer.is_err() {
+        controller.abort();
+    }
+    answer
+}
+
 fn upstream<E>(_: E) -> Error {
     Error::upstream()
 }
 
-async fn fetch_call(call: HttpCall) -> Result<Response> {
+async fn fetch_call(call: HttpCall, signal: &AbortSignal) -> Result<Response> {
     let headers = Headers::new();
     for (name, value) in &call.headers {
         headers.set(name, value).map_err(upstream)?;
@@ -228,12 +247,15 @@ async fn fetch_call(call: HttpCall) -> Result<Response> {
         init.with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
     }
     let request = Request::new_with_init(&call.url, &init).map_err(upstream)?;
-    Fetch::Request(request).send().await.map_err(upstream)
+    Fetch::Request(request)
+        .send_with_signal(signal)
+        .await
+        .map_err(upstream)
 }
 
 /// The status, and the body of a `200` read no further than `max_bytes`.
-async fn fetch_capped(call: HttpCall, max_bytes: usize) -> Result<HttpReply> {
-    let mut response = fetch_call(call).await?;
+async fn fetch_capped(call: HttpCall, max_bytes: usize, signal: AbortSignal) -> Result<HttpReply> {
+    let mut response = fetch_call(call, &signal).await?;
     let status = response.status_code();
     let mut body = Vec::new();
     if status == 200 {
@@ -252,11 +274,14 @@ async fn fetch_capped(call: HttpCall, max_bytes: usize) -> Result<HttpReply> {
 #[async_trait(?Send)]
 impl Outbound for FetchOutbound {
     async fn send(&self, call: HttpCall) -> Result<HttpReply> {
-        let mut response = fetch_call(call).await?;
-        Ok(HttpReply {
-            status: response.status_code(),
-            body: response.bytes().await.map_err(upstream)?,
+        cancelled_after(CALL_TIMEOUT_MS, |signal| async move {
+            let mut response = fetch_call(call, &signal).await?;
+            Ok(HttpReply {
+                status: response.status_code(),
+                body: response.bytes().await.map_err(upstream)?,
+            })
         })
+        .await
     }
 
     async fn send_bounded(
@@ -265,12 +290,7 @@ impl Outbound for FetchOutbound {
         max_bytes: usize,
         timeout_ms: u64,
     ) -> Result<HttpReply> {
-        let answer = Box::pin(fetch_capped(call, max_bytes));
-        let timeout = Box::pin(Delay::from(Duration::from_millis(timeout_ms)));
-        match select(answer, timeout).await {
-            Either::Left((reply, _)) => reply,
-            Either::Right(_) => Err(Error::upstream()),
-        }
+        cancelled_after(timeout_ms, |signal| fetch_capped(call, max_bytes, signal)).await
     }
 }
 

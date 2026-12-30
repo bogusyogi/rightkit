@@ -27,6 +27,11 @@ pub use rightkit_account_client as client;
 mod cloudflare;
 #[cfg(feature = "service")]
 mod error;
+#[cfg(any(
+    all(feature = "service", test),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+mod limit;
 #[cfg(feature = "service")]
 mod oidc;
 #[cfg(feature = "service")]
