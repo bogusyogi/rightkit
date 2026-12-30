@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { builtSources, changedSince, cratesOf, featureList, finished, freshen, loop, run, selection, testPrograms, told, writeList } from "./crate-loop.mjs";
+import { builtSources, changedSince, cratesOf, featureList, finished, freshen, loop, prune, run, selection, testPrograms, told, usedUnits, writeList } from "./crate-loop.mjs";
 
 const root = path.resolve("/w");
 const pkg = (name, ...deps) => ({ name, id: `id-${name}`, manifest_path: path.join(root, "crates", name, "Cargo.toml"), dependencies: deps.map((d) => ({ name: d })) });
@@ -126,4 +126,21 @@ test("a build from another branch's file takes that file from every other list",
   assert.deepEqual(lists, { one: { "crates/d/src/lib.rs": "1" }, two: branch });
   for (let n = 0; n < 20; n++) writeList(target, `k${n}`, branch, branch);
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(target, "crate-loop-sources.json"), "utf8"))).length, 12);
+});
+
+test("what no unit of the run is leaves the kept build, in both of Cargo's layouts", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-loop-prune-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const A = "aaaaaaaaaaaaaaaa", B = "bbbbbbbbbbbbbbbb", C = "cccccccccccccccc", D = "dddddddddddddddd";
+  const files = [`deps/liba-${A}.rlib`, `deps/a-${A}.d`, `deps/libb-${B}.rmeta`, `.fingerprint/a-${A}/lib-a`, `.fingerprint/b-${B}/lib-b`, `build/a-${C}/out/x`, `build/b-${B}/out/x`, `build/pkg/${D}/out/x`, `build/pkg/${B}/out/x`, "deps/plain.txt"];
+  for (const file of files) { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), ""); }
+  const lines = [
+    { reason: "compiler-artifact", fresh: true, filenames: [`/t/debug/deps/liba-${A}.rlib`], executable: null },
+    { reason: "build-script-executed", out_dir: `C:\\t\\debug\\build\\a-${C}\\out` },
+    { reason: "compiler-artifact", filenames: [`/t/debug/build/pkg/${D}/out/pkg.rlib`] },
+  ].map((l) => JSON.stringify(l));
+  const used = usedUnits(["   Compiling b", ...lines].join("\n"));
+  assert.deepEqual([...used].sort(), [A, C, D]);
+  prune(dir, used);
+  assert.deepEqual(files.filter((f) => fs.existsSync(path.join(dir, f))), files.filter((f) => !f.includes(B)));
 });

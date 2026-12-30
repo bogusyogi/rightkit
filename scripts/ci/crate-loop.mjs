@@ -65,6 +65,33 @@ export function writeList(target, key, files, now) {
   fs.writeFileSync(path.join(target, SOURCES), JSON.stringify(Object.fromEntries([...still, [key, files]])));
 }
 
+const HASH = /[-/\\\\]([0-9a-f]{16})(?=[./\\\\"]|$)/g;
+
+/** The units a run used, by the 16-digit hash in the paths that Cargo's JSON names: compiled now or found fresh. */
+export function usedUnits(text) {
+  const used = new Set();
+  for (const line of text.split("\n")) if (line.startsWith("{")) for (const m of line.matchAll(HASH)) used.add(m[1]);
+  return used;
+}
+
+/** Takes out of the profile folder what no unit of this run is: a kept build that began as another list's would carry that one's
+ * files for ever, and GitHub keeps 10 GB in all. Too much taken only means that it compiles again. Returns the entries removed. */
+export function prune(profile, used) {
+  let removed = 0;
+  const drop = (entry) => { fs.rmSync(entry, { recursive: true, force: true }); removed++; };
+  const list = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []);
+  for (const folder of ["deps", "build", ".fingerprint"]) {
+    for (const entry of list(path.join(profile, folder))) {
+      const full = path.join(profile, folder, entry.name);
+      const hash = /-([0-9a-f]{16})(?:\.|$)/.exec(entry.name)?.[1];
+      if (hash) { if (!used.has(hash)) drop(full); continue; }
+      // Cargo's newer layout: build/<package>/<hash>.
+      if (entry.isDirectory()) for (const unit of list(full)) if (/^[0-9a-f]{16}$/.test(unit.name) && !used.has(unit.name)) drop(path.join(full, unit.name));
+    }
+  }
+  return removed;
+}
+
 /** Cargo goes by a file's time, and a checkout gives every file the time of now. Each file that is what it was at the kept build gets
  * an old time back; the rest stay new. Without a kept list nothing is touched and everything builds. */
 export function freshen(root, target, key) {
@@ -191,9 +218,10 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
   const built = does("tests") ? await step("tests-build", ["build", "--locked", "--tests", "--keep-going", json, ...named]) : "";
   const linted = does("lint") ? await step("clippy", ["clippy", "--locked", "--all-targets", "--no-deps", "--keep-going", json, ...named, "--", "-D", "warnings"]) : "";
   const now = tracked(root);
-  const keep = (told, logs) => writeList(target, key, builtSources(kept, now, finished(told, logs, metadata.packages), metadata.packages, root), now);
+  const keep = (json, logs) => writeList(target, key, builtSources(kept, now, finished(json, logs, metadata.packages), metadata.packages, root), now);
   if (part !== "docs") keep(built || linted, linted);
 
+  let spoken = built + linted;
   const programs = testPrograms(built, metadata.packages);
   const started = performance.now(), queue = [...programs], results = [];
   await Promise.all(Array.from({ length: Math.min(lanes, programs.length) }, async () => {
@@ -215,7 +243,10 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
   if (does("docs")) {
     const examples = await step("doc-examples", ["test", "--locked", "--doc", "--no-fail-fast", json, ...named]);
     if (part === "docs") keep(examples, "");
+    spoken += `\n${examples}`;
   }
+  // After a failed build the units behind it are not named, so nothing is taken then.
+  if (steps.every((s) => s.name === "tests" || s.code === 0)) console.log(`${prune(path.join(target, "debug"), usedUnits(spoken))} files of other builds left out of the kept one`);
   const result = { schema: "rightkit.crate-loop/1", part, crates, steps, programs: results.sort((a, b) => b.seconds - a.seconds) };
   fs.writeFileSync(path.join(out, "crate-loop.json"), `${JSON.stringify(result, null, 2)}\n`);
   return { result, failed };
