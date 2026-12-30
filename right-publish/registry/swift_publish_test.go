@@ -60,7 +60,7 @@ func TestNothingIsTaggedWhenAGuardOrAStepFails(t *testing.T) {
 		"a failed step":     {nil, func(*swiftBench) error { return errors.New("one test failed") }, "one test failed"},
 		"a file changed":    {nil, func(b *swiftBench) error { b.write("swift/RightKitSwift/Sources/A/a.swift", "let a = 2\n"); return nil }, "after the builds and tests: the checkout has changes"},
 		"another commit":    {nil, func(b *swiftBench) error { b.git("commit", "-q", "--allow-empty", "-m", "x"); return nil }, "after the builds and tests: the checkout is not the requested commit"},
-		"no approval":       {func(b *swiftBench) { b.approve() }, nil, "no reviewer's approval"},
+		"no approval":       {func(b *swiftBench) { other := b.approval(); other["version"] = "0.8.0"; b.approve(other) }, nil, "no reviewer's approval"},
 		"not a Mac":         {func(b *swiftBench) { b.System = "linux" }, nil, "on a Mac"},
 		"the tag was taken": {func(b *swiftBench) { b.git("push", "-q", "origin", "HEAD:refs/tags/0.9.0") }, nil, "already exists on origin"},
 	} {
