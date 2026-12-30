@@ -368,8 +368,9 @@ test("an unchecked breach is not a problem and a found one is", () => {
 
 test("recovery follows the engine's offer and refuses a number that is not whole", () => {
   const status = { configured: true, token_present: false, state: "active", offer: null } as RecoveryStatus;
-  assert.equal(recoveryReady(status), false);
-  assert.equal(recoveryReady({ ...status, token_present: true }), true);
+  assert.equal(recoveryReady({ ...status, configured: true, token_present: false }), true, "a device signs in with its own key");
+  assert.equal(recoveryReady({ ...status, configured: false, token_present: true }), false, "a token without a server leads nowhere");
+  assert.equal(recoveryReady(undefined), false);
   assert.equal(recoveryAction(status), "rotate");
   assert.equal(recoveryAction({ ...status, state: "not_set", offer: "setup" }), "setup");
   assert.deepEqual(parseBackupForm({ folder: "/b", everyHours: "1.5", keep: "" }), { error: "every_hours" });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Fixed: `recoveryReady` asked for a stored sync token, which a device that signed in at the site never has. A recovery code could not be made there.
+
 ## 0.6.2
 
 - `useAccountForm` serves the lock screen for a forgotten master password: `resetPassword`, the `reset` step and `haveNewPassword`; `accountResetPage` in the client. Needs `rightkit-vault-engine` 0.8.1.
