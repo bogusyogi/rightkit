@@ -32,7 +32,7 @@ fn a_removal_list_with_too_many_ids_is_refused_whole() {
         removed,
     };
     assert_eq!(
-        checker.apply_removals(&list.signed(&owner)),
+        checker.apply_removals(&list.signed(&owner), NOW),
         Err(Refused::BadDocument)
     );
     assert!(checker.removed().is_empty());
@@ -53,9 +53,9 @@ fn a_removal_signed_by_a_device_that_has_left_still_counts() {
     .signed(&left);
 
     let mut checker = Checker::new(vec![stays.sign_public()]);
-    assert_eq!(checker.apply_removals(&list), Err(Refused::NotOwner));
+    assert_eq!(checker.apply_removals(&list, NOW), Err(Refused::NotOwner));
     checker.set_former(vec![left.sign_public()]);
-    assert_eq!(checker.apply_removals(&list), Ok(true));
+    assert_eq!(checker.apply_removals(&list, NOW), Ok(true));
     assert_eq!(checker.check(&chain, NOW), Err(Refused::Removed));
     // It grants nothing: a key it signs is no owner's.
     let other = CloudGrant::issue(&left, &cloud.sign_public(), new_id().unwrap(), NOW, 3600);
