@@ -6,9 +6,7 @@ import path from "node:path";
 const RUNNER = "scripts/regression/check-case.mjs";
 
 /** Failures known to be back, each with who fixes it. An entry whose check passes again must be removed. */
-export const KNOWN_OPEN = Object.freeze({
-  R14: "rightkit-account-service calls Cloudflare without a time limit (bogusyogi/rightkit#2960)",
-});
+export const KNOWN_OPEN = Object.freeze({});
 
 const runCase = (root, id) => {
   const run = spawnSync(process.execPath, [path.join(root, RUNNER), id], { cwd: root, encoding: "utf8", timeout: 30_000 });
