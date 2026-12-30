@@ -538,10 +538,12 @@ impl ReplyHub {
         };
         // A chat's notice about a message the host app posted to it ("expired" with the detail
         // "refused" is how Claude spells a refusal).
-        if frame["type"] == "control" && frame["action"] == "peer_message_status" {
-            if let (Some(id), Some(status)) =
-                (frame["orig_msg_id"].as_str(), frame["status"].as_str())
-            {
+        let hold = frame["action"] == "peer_message_hold";
+        if frame["type"] == "control" && (hold || frame["action"] == "peer_message_status") {
+            if let (Some(id), Some(status)) = (
+                frame["orig_msg_id"].as_str(),
+                frame["status"].as_str().or(hold.then_some("held")),
+            ) {
                 let status = if status == "expired" && frame["status_detail"] == "refused" {
                     "refused"
                 } else {

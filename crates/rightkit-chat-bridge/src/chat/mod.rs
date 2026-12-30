@@ -103,8 +103,14 @@ mod notify_tests;
 #[cfg(test)]
 mod forged_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+mod offline_reply_tests;
+
 #[cfg(test)]
 mod retry_push_tests;
+
+#[cfg(all(test, unix))]
+mod late_receipt_tests;
 
 #[allow(clippy::too_many_arguments)]
 pub fn send_with_files_traced(

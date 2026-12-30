@@ -1,4 +1,15 @@
 # Changelog
+## 0.3.13
+
+- Fixed (bogusyogi/prana#905): the `peers` column now reads `wakes when idle`, `read at its next turn`, `held for its user's approval` or `not reachable: <why>` for a live chat.
+- Fixed (bogusyogi/prana#793, #2469): on Linux, `chat reply` to a Claude chat that had exited was refused with `no chat matches`, because the sender's process start was never compared and so never recorded.
+- Fixed: a message held for a stopped chat was lost when the resumed chat could not be pushed to: it was reported `held` and written to no inbox.
+- Changed: while a hub runs, a reply to an exited chat is held and handed over once when the chat with that session id is resumed, like a post for a stopped chat (dropped after 24 hours with an `expired` receipt). With no hub it is kept in that chat's inbox, as before.
+- Fixed: a chat listed `live` was refused as `stale_recipient` once it had been idle 6 hours. A live chat is now never stale. On Linux a Claude chat whose process has the recorded start is now listed `live` (it was always `unknown`), and one whose pid belongs to another process is no longer listed (bogusyogi/prana#905).
+- Fixed: after `/clear` (a new session id in the same process) a chat could not be reached by the id it had before, and was listed nowhere while its registry file did not name it. The same process (pid and start time, never the title) keeps its earlier ids and names, which count only when no chat has that id or name now; a message sent in the gap is `held` and handed over once, or refused if the chat ends first. Additive: `chat::continuity`, `former` on roster entries and peer rows. Public structs `RosterEntry`, `Peer` and `stopped::Held` gain a field.
+- Fixed: a slow delivery of a received message left the sender with `unknown` although this computer had it (bogusyogi/prana#437). The hub now answers `queued` at the verdict wait for every kind of chat, a repeat of a still-running delivery is `queued`, and the end is sent as a receipt update: `delivered`, or the new `sent`, `held` or `refused`. A held message is no longer reported `delivered`. A sender on an older version stores neither new update and shows nothing; the receiver drops them after that one answer. A `queued` message that only waits in a hook inbox is reported `held`, not `delivered`.
+- Fixed: a hub that died while handing a held message to a chat that had `/clear`ed recovered it only under the old session id, which nothing reads (bogusyogi/prana#905).
+
 ## 0.3.12
 
 - Split the crate in three: `rightkit-chat-bridge-core`, `rightkit-chat-bridge-adapters` and this one, which re-exports both. Existing paths are unchanged. Items that were private to the lower two are now public.
