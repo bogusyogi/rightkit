@@ -51,6 +51,8 @@ pub struct AppProfile {
     pub service_silent: &'static str,
     pub cannot_set_up: &'static str,
     pub import_unreadable: &'static str,
+    /// The Cloudflare account already holds a vault other than the recorded one.
+    pub another_vault: &'static str,
 
     /// The sync Worker, its database, bucket and ownership tag in the user's Cloudflare account.
     pub worker_name: &'static str,
@@ -90,6 +92,7 @@ pub const WARD: AppProfile = AppProfile {
     service_silent: "Ward's account service did not answer. Try again.",
     cannot_set_up: "Ward's service cannot set up Cloudflare yet.",
     import_unreadable: "Ward cannot read that kind of export.",
+    another_vault: "that Cloudflare account already has another Ward vault",
     worker_name: "ward-vault",
     owner_tag: "ward-vault",
     database_name: "ward-vault-db",
@@ -127,6 +130,7 @@ pub const PRANA: AppProfile = AppProfile {
     service_silent: "Prana's account service did not answer. Try again.",
     cannot_set_up: "Prana's service cannot set up Cloudflare yet.",
     import_unreadable: "Prana cannot read that kind of export.",
+    another_vault: "that Cloudflare account already has another Prana vault",
     worker_name: "prana-sync",
     owner_tag: "prana-sync",
     database_name: "prana-sync-db",

@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.1
+## 0.2.0
 
-- `CloudflareSetupProvisioner::for_app` installs another app's vault Worker. `service.rs` still serves Ward only.
+- Breaking: `AccountConfig::app` and `ProvisionRequest::app` name the app served (`WARD` or `PRANA`). Tickets, password checks, the vault claim and the Cloudflare names all come from it, and one app's sessions are refused by another's service. The Worker host requires the `APP_PROFILE` setting. `VAULT_APP` is gone.
 
 ## 0.1.0
 

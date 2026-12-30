@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use rightkit_account_client::{AppProfile, WARD};
+use rightkit_account_client::AppProfile;
 use rightkit_cloudflare_setup::{
     apply_over, D1BindingSpec, R2BindingSpec, Reply, Secret, SecretPolicy, SecretSource,
     SecretSpec, SetupPlan, WorkerBundle, WorkerSpec,
@@ -12,13 +12,13 @@ use rightkit_cloudflare_setup::{
 use crate::error::{Error, Result};
 use crate::{HttpCall, Outbound};
 
-/// The app id the vault Worker is claimed under.
-pub const VAULT_APP: &str = WARD.id;
 /// Daily clean-up of expired pairing slots, challenges and throttle rows (S11).
 pub const CLEANUP_CRON: &str = "17 3 * * *";
 
 /// One set-up or upgrade of a user's vault Worker.
 pub struct ProvisionRequest {
+    /// Whose vault: the Worker, its database, bucket and settings are named for it.
+    pub app: &'static AppProfile,
     /// File path to SHA-256 hex of the Worker bundle the client expects to be installed.
     pub bundle_hashes: BTreeMap<String, String>,
     /// Plain-text bindings.
@@ -48,32 +48,9 @@ pub struct CloudflareSetupProvisioner<O, B> {
     pub bundles: B,
 }
 
-/// [`CloudflareSetupProvisioner`] under another app's names.
-pub struct AppProvisioner<O, B> {
-    app: &'static AppProfile,
-    inner: CloudflareSetupProvisioner<O, B>,
-}
-
-impl<O, B> CloudflareSetupProvisioner<O, B> {
-    /// Install `app`'s vault Worker; without this call it is Ward's.
-    pub fn for_app(self, app: &'static AppProfile) -> AppProvisioner<O, B> {
-        AppProvisioner { app, inner: self }
-    }
-}
-
-/// The request's vars, naming `app`. Ward's are passed on unchanged.
-fn app_vars(app: &AppProfile, vars: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let mut vars = vars.clone();
-    if app.id != WARD.id {
-        for name in ["ALLOWED_APPS", "RECOVERY_APP", "APP_PROFILE"] {
-            vars.insert(name.to_owned(), app.id.to_owned());
-        }
-    }
-    vars
-}
-
 /// The plan for one vault. The client's hashes must be those of `bundle`.
-fn plan(app: &AppProfile, bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
+fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
+    let app = request.app;
     let ours = bundle.parts.len() == request.bundle_hashes.len()
         && bundle
             .parts
@@ -105,7 +82,7 @@ fn plan(app: &AppProfile, bundle: WorkerBundle, request: &ProvisionRequest) -> R
             }],
             durable_objects: Vec::new(),
             durable_object_migrations: Vec::new(),
-            vars: app_vars(app, &request.vars),
+            vars: request.vars.clone(),
             secrets: vec![SecretSpec {
                 name: "ENROLMENT_CLAIM_SECRET".to_owned(),
                 source: SecretSource::Provided(Secret::new(request.claim_secret.clone())),
@@ -121,16 +98,8 @@ fn plan(app: &AppProfile, bundle: WorkerBundle, request: &ProvisionRequest) -> R
 #[async_trait(?Send)]
 impl<O: Outbound, B: BundleSource> Provisioner for CloudflareSetupProvisioner<O, B> {
     async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
-        let plan = plan(&WARD, self.bundles.load().await?, request)?;
+        let plan = plan(self.bundles.load().await?, request)?;
         apply(&self.outbound, plan, access_token, request.now_ms).await
-    }
-}
-
-#[async_trait(?Send)]
-impl<O: Outbound, B: BundleSource> Provisioner for AppProvisioner<O, B> {
-    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
-        let plan = plan(self.app, self.inner.bundles.load().await?, request)?;
-        apply(&self.inner.outbound, plan, access_token, request.now_ms).await
     }
 }
 
@@ -173,14 +142,16 @@ async fn apply<O: Outbound>(
 
 /// The vars of a single-owner vault Worker sized for the free plan.
 pub(crate) fn worker_vars(
+    app: &AppProfile,
     ticket_public_key_hex: &str,
     web_origin: &str,
 ) -> BTreeMap<String, String> {
     [
         ("DEPLOYMENT_MODE", "single-owner"),
         ("CF_PLAN", "free"),
-        ("ALLOWED_APPS", VAULT_APP),
-        ("RECOVERY_APP", VAULT_APP),
+        ("APP_PROFILE", app.id),
+        ("ALLOWED_APPS", app.id),
+        ("RECOVERY_APP", app.id),
         ("MAX_SAVE_RECORDS", "35"),
         ("RATE_LIMIT_PER_MINUTE", "1200"),
         ("ACCOUNT_STORAGE_CAP_BYTES", "262144000"),
@@ -196,6 +167,7 @@ pub(crate) fn worker_vars(
 
 #[cfg(test)]
 mod tests {
+    use rightkit_account_client::{PRANA, WARD};
     use rightkit_cloudflare_setup::{sha256_hex, WorkerModulePart};
 
     use super::*;
@@ -215,14 +187,15 @@ mod tests {
                 sha256: hash.clone(),
             }],
         };
-        let mut request = ProvisionRequest {
-            bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash)]),
-            vars: worker_vars(&"ab".repeat(32), "https://ward.example.com"),
+        let request = |app: &'static AppProfile| ProvisionRequest {
+            app,
+            bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash.clone())]),
+            vars: worker_vars(app, &"ab".repeat(32), "https://ward.example.com"),
             claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),
             crons: vec![CLEANUP_CRON.to_owned()],
             now_ms: 0,
         };
-        let made = plan(&WARD, bundle.clone(), &request)?;
+        let made = plan(bundle.clone(), &request(&WARD))?;
         assert!(made.validate().is_ok());
         // Ward's names are the released ones; Prana's share none with them.
         let names = |plan: &SetupPlan| {
@@ -243,21 +216,23 @@ mod tests {
             "ward-vault-blobs",
         ];
         assert_eq!(names(&made), ward);
-        assert!(made.workers.iter().all(|w| w.vars == request.vars));
-        let prana = plan(&rightkit_account_client::PRANA, bundle.clone(), &request)?;
+        let prana = plan(bundle.clone(), &request(&PRANA))?;
         assert!(prana.validate().is_ok());
         assert!(names(&prana).iter().all(|n| !ward.contains(&n.as_str())));
-        assert!(prana.workers.iter().all(|w| {
-            ["ALLOWED_APPS", "RECOVERY_APP", "APP_PROFILE"]
-                .iter()
-                .all(|k| w.vars.get(*k).is_some_and(|v| v == "prana"))
-        }));
+        for (plan, id) in [(&made, "ward"), (&prana, "prana")] {
+            assert!(plan.workers.iter().all(|w| {
+                ["ALLOWED_APPS", "RECOVERY_APP", "APP_PROFILE"]
+                    .iter()
+                    .all(|k| w.vars.get(*k).is_some_and(|v| v == id))
+            }));
+        }
         assert!(made.workers.iter().all(|w| w.crons == [CLEANUP_CRON]));
 
-        request
+        let mut other = request(&WARD);
+        other
             .bundle_hashes
             .insert("index.js".to_owned(), "00".repeat(32));
-        assert!(plan(&WARD, bundle, &request).is_err_and(|e| e.code == "bundle_mismatch"));
+        assert!(plan(bundle, &other).is_err_and(|e| e.code == "bundle_mismatch"));
         Ok(())
     }
 }

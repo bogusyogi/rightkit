@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
 use ed25519_dalek::{Signer, SigningKey};
+use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::client::{self, account_pw_verifier};
 use rightkit_account_service::{
     totp_code, Account, AccountConfig, AccountRequest, AccountService, AccountStore, Browser,
@@ -285,6 +286,10 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::for_app(&WARD)
+    }
+
+    fn for_app(app: &'static AppProfile) -> Self {
         let world = World::default();
         let crons = Rc::new(RefCell::new(Vec::new()));
         let provisioner = FakeProvisioner {
@@ -293,6 +298,7 @@ impl Harness {
             crons: crons.clone(),
         };
         let config = AccountConfig {
+            app,
             ticket_seed: [5; 32],
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
@@ -1252,6 +1258,7 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
         }),
     };
     let request = ProvisionRequest {
+        app: &WARD,
         bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash)]),
         vars: BTreeMap::from([("DEPLOYMENT_MODE".to_owned(), "single-owner".to_owned())]),
         claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),
@@ -1268,6 +1275,51 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
         "PUT /accounts/0123456789abcdef0123456789abcdef/workers/scripts/ward-vault/schedules",
     ] {
         assert!(made.iter().any(|m| m == expected), "{expected} in {made:?}");
+    }
+    Ok(())
+}
+
+/// Both services sign with the same key here, so only the app's own texts tell them apart.
+#[test]
+fn each_app_opens_its_own_vault_and_refuses_the_others_session() -> Outcome {
+    let made = |app: &'static AppProfile| -> core::result::Result<_, Box<dyn std::error::Error>> {
+        let harness = Harness::for_app(app);
+        let (status, body) = harness.post("/signup/email", &login_body("person@example.com"));
+        assert_eq!(status, 200, "{body}");
+        let account_id = string(&body, "account_id")?;
+        let (status, body) = harness.post("/login/email", &login_body("person@example.com"));
+        assert_eq!(status, 200, "{body}");
+        Ok((harness, account_id, string(&body, "level1_session")?))
+    };
+    let (ward, ward_id, ward_session) = made(&WARD)?;
+    let (prana, prana_id, prana_session) = made(&PRANA)?;
+    let issued = Ticket::decode(PRANA.level1_session_domain, &prana_session)
+        .ok_or("not a session of its app")?;
+    assert_eq!(issued.ticket.worker_origin, PRANA.account_origin);
+    assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &prana_session).is_none());
+
+    for (harness, session, id) in [
+        (&ward, &prana_session, &prana_id),
+        (&prana, &ward_session, &ward_id),
+    ] {
+        let (status, body) = harness.post("/cf/provision", &provision_body(session, id)?);
+        assert_eq!((status, code(&body)), (401, "ticket_refused"), "{body}");
+    }
+    for (harness, session, id, domain) in [
+        (&ward, &ward_session, &ward_id, WARD.access_ticket_domain),
+        (
+            &prana,
+            &prana_session,
+            &prana_id,
+            PRANA.access_ticket_domain,
+        ),
+    ] {
+        // The claim is answered by the real vault, set up for that app.
+        let (status, body) = harness.post("/cf/provision", &provision_body(session, id)?);
+        assert_eq!(status, 200, "{body}");
+        let (status, body) = harness.post("/login/email", &login_body("person@example.com"));
+        assert_eq!(status, 200, "{body}");
+        assert!(Ticket::decode(domain, &string(&body, "access_ticket")?).is_some());
     }
     Ok(())
 }
@@ -1524,6 +1576,7 @@ fn shop_sign_in_needs_all_its_settings() {
             crons: Rc::default(),
         },
         AccountConfig {
+            app: &WARD,
             ticket_seed: [5; 32],
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![],

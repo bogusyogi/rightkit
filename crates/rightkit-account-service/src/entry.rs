@@ -1,6 +1,6 @@
 //! Cloudflare Workers host: D1 (`DB`), `fetch` for outbound calls, secrets from the environment.
 //!
-//! Secrets: `TICKET_SIGNING_KEY` (64 hex). Vars: `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `WEB_ORIGIN`,
+//! Secrets: `TICKET_SIGNING_KEY` (64 hex). Vars: `APP_PROFILE` (`ward` or `prana`), `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `WEB_ORIGIN`,
 //! `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS` (lists are comma separated), and for shop sign-in
 //! `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE`.
 
@@ -24,6 +24,7 @@ use crate::{
     CloudflareSetupProvisioner, HttpCall, HttpReply, OidcProvider, Outbound, SellRightSessions,
     MAX_BODY_BYTES,
 };
+use rightkit_account_client::AppProfile;
 use rightkit_cloudflare_setup::{WorkerBundle, WorkerModulePart};
 
 fn storage<E>(_: E) -> Error {
@@ -353,6 +354,7 @@ fn config(env: &Env) -> Result<AccountConfig> {
             .ok_or_else(missing)
     };
     Ok(AccountConfig {
+        app: AppProfile::by_id(&one("APP_PROFILE")?).ok_or_else(missing)?,
         ticket_seed,
         cf_client_id: one("CF_CLIENT_ID")?,
         cf_redirect_uris: list(env, "CF_REDIRECT_URIS"),

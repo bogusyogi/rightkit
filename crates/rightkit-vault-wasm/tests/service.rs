@@ -235,6 +235,7 @@ impl Harness {
             crons: crons.clone(),
         };
         let config = AccountConfig {
+            app: &rightkit_account_client::WARD,
             ticket_seed: [5; 32],
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],

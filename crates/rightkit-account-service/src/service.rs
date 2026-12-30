@@ -5,10 +5,8 @@ use std::collections::BTreeMap;
 use data_encoding::HEXLOWER;
 use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, KeyInit, Mac};
-use rightkit_vault_sync_server::{
-    Ticket, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN, LEVEL1_SESSION_DOMAIN,
-    RECOVERY_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
-};
+use rightkit_account_client::AppProfile;
+use rightkit_vault_sync_server::{Ticket, TICKET_MAX_LIFETIME_S};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -16,7 +14,7 @@ use crate::client::normalize_email;
 use crate::cloudflare::{self, Grant};
 use crate::error::{Error, Result};
 use crate::oidc::{self, OidcProvider};
-use crate::provision::{worker_vars, ProvisionRequest, Provisioner, CLEANUP_CRON, VAULT_APP};
+use crate::provision::{worker_vars, ProvisionRequest, Provisioner, CLEANUP_CRON};
 use crate::sellright::Sessions;
 use crate::store::{Account, AccountStore};
 use crate::totp;
@@ -36,6 +34,8 @@ const SIGN_UP_PER_NETWORK: i64 = 20;
 const PER_SITE: i64 = 300;
 
 pub struct AccountConfig {
+    /// The app this service signs in for. Its tickets and password checks are no use to another app.
+    pub app: &'static AppProfile,
     /// Ed25519 seed the tickets are signed with.
     pub ticket_seed: [u8; 32],
     /// The registered Cloudflare OAuth client.
@@ -182,24 +182,24 @@ fn digest_hex(parts: &[&[u8]]) -> String {
     HEXLOWER.encode(&hasher.finalize())
 }
 
-fn password_mac(salt: &[u8], verifier: &[u8; 32]) -> Result<Vec<u8>> {
+fn password_mac(app: &AppProfile, salt: &[u8], verifier: &[u8; 32]) -> Result<Vec<u8>> {
     let mut mac = Hmac::<Sha256>::new_from_slice(salt).map_err(|_| Error::storage())?;
-    mac.update(b"ward-l1-password-check/v1");
+    mac.update(app.password_check_domain.as_bytes());
     mac.update(verifier);
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-fn new_password_check(verifier: &[u8; 32]) -> Result<String> {
+fn new_password_check(app: &AppProfile, verifier: &[u8; 32]) -> Result<String> {
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt).map_err(|_| Error::storage())?;
     Ok(format!(
         "{}${}",
         HEXLOWER.encode(&salt),
-        HEXLOWER.encode(&password_mac(&salt, verifier)?)
+        HEXLOWER.encode(&password_mac(app, &salt, verifier)?)
     ))
 }
 
-fn password_matches(check: Option<&str>, verifier: &[u8; 32]) -> bool {
+fn password_matches(app: &AppProfile, check: Option<&str>, verifier: &[u8; 32]) -> bool {
     // An unknown login does the same work against a value nothing matches.
     let (salt, expected) = check
         .and_then(|c| c.split_once('$'))
@@ -210,7 +210,7 @@ fn password_matches(check: Option<&str>, verifier: &[u8; 32]) -> bool {
     ) else {
         return false;
     };
-    let Ok(actual) = password_mac(&salt, verifier) else {
+    let Ok(actual) = password_mac(app, &salt, verifier) else {
         return false;
     };
     actual.len() == expected.len()
@@ -416,7 +416,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         // Successful sign-ups count too: this bounds how fast one network creates accounts.
         self.ceiling("signup", from, SIGN_UP_PER_NETWORK, now_ms)
             .await?;
-        let account = email_account(body, HEXLOWER.encode(&random_id()?))?;
+        let account = email_account(self.config.app, body, HEXLOWER.encode(&random_id()?))?;
         if !self.store.create(&account).await? {
             return Err(Error::new(
                 409,
@@ -448,12 +448,16 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
 
     fn signed_in(&self, account: &Account, now_ms: i64) -> Result<(u16, Value)> {
         let origin = account.sync_worker_url.as_deref().unwrap_or("");
-        let (access_ticket, expires_at) =
-            self.ticket(ACCESS_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
-        let (level1_session, session_expires_at) = self.ticket(
-            LEVEL1_SESSION_DOMAIN,
+        let (access_ticket, expires_at) = self.ticket(
+            self.config.app.access_ticket_domain,
             &account.account_id,
-            ACCOUNT_SERVICE_ORIGIN,
+            origin,
+            now_ms,
+        )?;
+        let (level1_session, session_expires_at) = self.ticket(
+            self.config.app.level1_session_domain,
+            &account.account_id,
+            self.config.app.account_origin,
             now_ms,
         )?;
         let mut reply = json!({
@@ -478,7 +482,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         self.sign_in_ceiling(from, now_ms).await?;
         let account = self.store.by_login(&identity).await?;
         let check = account.as_ref().and_then(|a| a.password_check.as_deref());
-        if !password_matches(check, &verifier) {
+        if !password_matches(self.config.app, check, &verifier) {
             return Err(login_refused());
         }
         let account = account.ok_or_else(login_refused)?;
@@ -623,7 +627,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
 
     /// `POST /login/bind`: replace how an account signs in, on a current level-1 session
     /// (`level1_session`, Contracts v1.3) or a Cloudflare recovery session (`recovery_session`,
-    /// Contracts v1.4), both bound to [`ACCOUNT_SERVICE_ORIGIN`]. Worker-scoped tickets
+    /// Contracts v1.4), both bound to [`AppProfile::account_origin`]. Worker-scoped tickets
     /// (`access_ticket`, `recovery_ticket`) are refused.
     ///
     /// A `recovery_session` with no new login in the body moves the account to the signed-in shop
@@ -650,10 +654,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             optional(body, "level1_session")?,
             optional(body, "recovery_session")?,
         ) {
-            (Some(ticket), None) => (LEVEL1_SESSION_DOMAIN, Some(ACCOUNT_SERVICE_ORIGIN), ticket),
+            (Some(ticket), None) => (
+                self.config.app.level1_session_domain,
+                Some(self.config.app.account_origin),
+                ticket,
+            ),
             (None, Some(ticket)) => (
-                RECOVERY_SESSION_DOMAIN,
-                Some(ACCOUNT_SERVICE_ORIGIN),
+                self.config.app.recovery_session_domain,
+                Some(self.config.app.account_origin),
                 ticket,
             ),
             _ => return Err(Error::bad_request()),
@@ -665,7 +673,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             "account_pw_verifier",
             "totp_seed",
         ];
-        let to_shop = domain == RECOVERY_SESSION_DOMAIN
+        let to_shop = domain == self.config.app.recovery_session_domain
             && !new_login.iter().any(|name| body.contains_key(*name));
         // The new login is checked before the ticket is spent.
         let new = if to_shop {
@@ -685,12 +693,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                 totp_seed: None,
             }
         } else {
-            email_account(body, String::new())?
+            email_account(self.config.app, body, String::new())?
         };
         let mut account = self
             .ticket_account(domain, expected_origin, raw, now_ms)
             .await?;
-        if domain == LEVEL1_SESSION_DOMAIN && account.login_identity.starts_with("sellright:") {
+        if domain == self.config.app.level1_session_domain
+            && account.login_identity.starts_with("sellright:")
+        {
             return Err(Error::new(
                 403,
                 "recovery_required",
@@ -780,8 +790,8 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         self.sign_in_ceiling(from, now_ms).await?;
         let account = self
             .ticket_account(
-                LEVEL1_SESSION_DOMAIN,
-                Some(ACCOUNT_SERVICE_ORIGIN),
+                self.config.app.level1_session_domain,
+                Some(self.config.app.account_origin),
                 text(body, "level1_session")?,
                 now_ms,
             )
@@ -792,7 +802,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .and_then(|v| serde_json::from_value(v).ok())
             .filter(|m: &BTreeMap<String, String>| !m.is_empty())
             .ok_or_else(Error::bad_request)?;
-        let claim = owner_claim(body, &account.account_id)?;
+        let claim = owner_claim(self.config.app, body, &account.account_id)?;
         let grant = self.grant(body).await?;
 
         // From here the permission is revoked whatever happens.
@@ -817,7 +827,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let claim_secret = cloudflare::random_secret()?;
         let request = ProvisionRequest {
             bundle_hashes,
+            app: self.config.app,
             vars: worker_vars(
+                self.config.app,
                 &HEXLOWER.encode(&self.ticket_public_key()),
                 &self.config.web_origin,
             ),
@@ -892,7 +904,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
                     return Err(Error::new(
                         409,
                         "vault_taken",
-                        "that Cloudflare account already has another Ward vault",
+                        self.config.app.another_vault,
                     ));
                 }
                 Ok(reply) if reply.status < 500 && reply.status != 404 => break,
@@ -909,7 +921,12 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     /// Whether the Worker at `url` was claimed by `account_id`: it gives a challenge only for a
     /// ticket naming its owner (`409` when the owner has no proof key yet).
     async fn owns_vault(&self, account_id: &str, url: &str, now_ms: i64) -> Result<bool> {
-        let (ticket, _) = self.ticket(ACCESS_TICKET_DOMAIN, account_id, url, now_ms)?;
+        let (ticket, _) = self.ticket(
+            self.config.app.access_ticket_domain,
+            account_id,
+            url,
+            now_ms,
+        )?;
         let reply = self
             .outbound
             .send(HttpCall {
@@ -964,14 +981,14 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
     }
 
     /// Contracts v1.4 `/recover/cf-prove` response: always issues `recovery_session` bound to
-    /// [`ACCOUNT_SERVICE_ORIGIN`] (for `/login/bind` only); when the account has a provisioned
+    /// [`AppProfile::account_origin`] (for `/login/bind` only); when the account has a provisioned
     /// sync Worker, also issues Worker-bound `recovery_ticket`, `access_ticket`, and `sync_worker_url`.
     /// Never issues `level1_session`.
     fn recovery_reply(&self, account: &Account, now_ms: i64) -> Result<(u16, Value)> {
         let (recovery_session, session_expires_at) = self.ticket(
-            RECOVERY_SESSION_DOMAIN,
+            self.config.app.recovery_session_domain,
             &account.account_id,
-            ACCOUNT_SERVICE_ORIGIN,
+            self.config.app.account_origin,
             now_ms,
         )?;
         let mut reply = json!({
@@ -983,10 +1000,18 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             account.sync_worker_url.as_deref().filter(|u| !u.is_empty()),
             reply.as_object_mut(),
         ) {
-            let (recovery_ticket, ticket_expires_at) =
-                self.ticket(RECOVERY_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
-            let (access_ticket, _) =
-                self.ticket(ACCESS_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
+            let (recovery_ticket, ticket_expires_at) = self.ticket(
+                self.config.app.recovery_ticket_domain,
+                &account.account_id,
+                origin,
+                now_ms,
+            )?;
+            let (access_ticket, _) = self.ticket(
+                self.config.app.access_ticket_domain,
+                &account.account_id,
+                origin,
+                now_ms,
+            )?;
             map.insert("sync_worker_url".to_owned(), json!(origin));
             map.insert("recovery_ticket".to_owned(), json!(recovery_ticket));
             map.insert("access_ticket".to_owned(), json!(access_ticket));
@@ -998,7 +1023,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
 
 /// The `/v2/owner/claim` body: the client's root entry with the proof key, salt and cost the
 /// request carries (contracts 1.1).
-fn owner_claim(body: &Body, account_id: &str) -> Result<Value> {
+fn owner_claim(app: &AppProfile, body: &Body, account_id: &str) -> Result<Value> {
     let public_key = text(body, "public_key")?;
     bytes32(public_key)?;
     let salt = text(body, "salt")?;
@@ -1012,14 +1037,14 @@ fn owner_claim(body: &Body, account_id: &str) -> Result<Value> {
         .filter(|e| e.get("account").and_then(Value::as_str) == Some(account_id))
         .ok_or_else(Error::bad_request)?;
     Ok(json!({
-        "app": VAULT_APP,
+        "app": app.id,
         "entry": entry,
         "worker_auth": {"public_key": public_key, "salt": salt, "kdf": kdf},
     }))
 }
 
 /// An account that signs in with the address, verifier and optional authenticator in `body`.
-fn email_account(body: &Body, account_id: String) -> Result<Account> {
+fn email_account(app: &AppProfile, body: &Body, account_id: String) -> Result<Account> {
     let email = email_of(body)?;
     let verifier = bytes32(text(body, "account_pw_verifier")?)?;
     let totp_seed = match optional(body, "totp_seed")? {
@@ -1033,7 +1058,7 @@ fn email_account(body: &Body, account_id: String) -> Result<Account> {
         account_id,
         login_identity: format!("email:{email}"),
         sync_worker_url: None,
-        password_check: Some(new_password_check(&verifier)?),
+        password_check: Some(new_password_check(app, &verifier)?),
         totp_seed,
     })
 }
@@ -1044,6 +1069,7 @@ mod tests {
     use crate::provision::ProvisionRequest;
     use crate::store::MemoryAccountStore;
     use crate::HttpReply;
+    use rightkit_account_client::WARD;
 
     struct NoOutbound;
 
@@ -1070,6 +1096,7 @@ mod tests {
             NoOutbound,
             NoProvisioner,
             AccountConfig {
+                app: &WARD,
                 ticket_seed: [7; 32],
                 cf_client_id: "cf".into(),
                 cf_redirect_uris: vec![],
@@ -1096,10 +1123,10 @@ mod tests {
             .get("recovery_session")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let decoded = Ticket::decode(RECOVERY_SESSION_DOMAIN, session);
+        let decoded = Ticket::decode(WARD.recovery_session_domain, session);
         assert_eq!(
             decoded.as_ref().map(|d| d.ticket.worker_origin.as_str()),
-            Some(ACCOUNT_SERVICE_ORIGIN)
+            Some(WARD.account_origin)
         );
         assert!(body.get("recovery_ticket").is_none());
         assert!(body.get("access_ticket").is_none());
