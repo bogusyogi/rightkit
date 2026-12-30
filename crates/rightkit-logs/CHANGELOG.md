@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.12
+
+- Security: `secrets` leaves a value readable as code only behind a plain `=` or `:` with spaces.
+
 ## 0.4.11
 
 - Security: under a secret name, `secrets` leaves code readable where it used to mask it: a type after `name:` that code goes on after (`private_key: &PrivateKey)`), a member of `self` (`token: self.current_token,`), the name itself or an index. A call whose name is a long mix of letters and digits is masked again (`token=aB3dE5…(x)`). New: `is_code_expression`, `is_type_annotation`.
