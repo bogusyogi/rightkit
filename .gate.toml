@@ -752,7 +752,13 @@ build = [
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/qa-journeys", outputs = ["bin/qa-journeys{exe}"] },
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/qa-journeys", outputs = ["bin/qa-journeys{exe}"] },
 ]
-tests = ["go vet ./...", "go test ./...", "go test -count=1 ./uichecks"]
+tests = [
+  "go vet ./...",
+  # The Windows half compiles here too, so a Mac does not pass what the Dell cannot build.
+  { systems = ["macos", "linux"], cmd = "GOOS=windows GOARCH=amd64 go vet ./..." },
+  "go test ./...",
+  "go test -count=1 ./uichecks",
+]
 
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"
