@@ -19,6 +19,7 @@ pub fn placeholder(label: &str, alias: &str) -> Peer {
         wake: String::new(),
         account: String::new(),
         capability: None,
+        former: Vec::new(),
     }
 }
 

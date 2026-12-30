@@ -150,7 +150,11 @@ pub fn claim_wake_marker(marker: &Path, now: u64) -> Option<bool> {
 /// The Codex CLI's abilities: the first candidate (at most `MAX_PROBED` are probed) that
 /// supports `queue --thread`; when none does, the newest candidate's probe.
 pub fn codex_capability() -> CodexCapability {
-    let candidates = codex_candidates();
+    capability_among(&codex_candidates())
+}
+
+/// [`codex_capability`] of these programs, best guess first.
+pub fn capability_among(candidates: &[PathBuf]) -> CodexCapability {
     let mut first: Option<CodexCapability> = None;
     for binary in candidates.iter().take(MAX_PROBED) {
         let found = cached_probe(binary);

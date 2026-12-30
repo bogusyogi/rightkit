@@ -13,6 +13,7 @@
 //! on Linux a live Claude terminal chat with a messaging socket stays listed however old (see
 //! `listed_entrypoint`); it is then a stale recipient, sent to only with `--even-if-stale`.
 
+use super::continuity;
 use super::deliver_codex::find_thread_by_id;
 use super::deliver_codex::list_threads;
 use super::deliver_codex::terminal_session_threads;
@@ -196,6 +197,19 @@ pub fn local_session_by_id(store: &Store, id: &str) -> Option<LocalSession> {
     let alive = live_pids();
     let terminal = store.terminal_chats();
     let now_ms = super::envelope::now_ms();
+    // A session id seen before `/clear`, or a chat between sessions: the Claude registry files
+    // and what is remembered of their processes answer for it.
+    if continuity::remembers(store, id) {
+        let mut sessions = claude_sessions_all(&alive, terminal);
+        with_continuity(store, &mut sessions);
+        let found = sessions
+            .iter()
+            .position(|s| s.id == id)
+            .or_else(|| sessions.iter().position(|s| continuity::was(s, id)));
+        if let Some(at) = found {
+            return Some(sessions.swap_remove(at));
+        }
+    }
     if let Some(session) = registered_claude(id, &alive, terminal, now_ms) {
         return Some(session);
     }
@@ -329,6 +343,32 @@ pub fn local_session_by_id_within(
     found
 }
 
+/// Note each running Claude chat's `crossSessionInbound` setting when it holds or refuses, so
+/// the listing can say so before anything is sent.
+fn with_inbound(sessions: &mut [LocalSession]) {
+    use super::claude_inbound::{Inbound, of_session};
+    for session in sessions
+        .iter_mut()
+        .filter(|s| s.kind == "claude" && s.liveness == "live")
+    {
+        let inbound = of_session(session);
+        if matches!(inbound, Inbound::Hold | Inbound::Refuse)
+            && let Some(raw) = session.raw.as_object_mut()
+        {
+            raw.insert("crossSessionInbound".to_string(), inbound.as_str().into());
+        }
+    }
+}
+
+/// `continuity::annotate` over this computer's Claude session folders.
+fn with_continuity(store: &Store, sessions: &mut Vec<LocalSession>) {
+    let dirs: Vec<std::path::PathBuf> = super::deliver_claude::sessions_dirs()
+        .into_iter()
+        .map(|(dir, _)| dir)
+        .collect();
+    continuity::annotate(store, sessions, &dirs, super::envelope::now_ms());
+}
+
 /// `local_sessions_in` for this computer's real folders, plus the most recent
 /// Codex threads from `~/.codex/session_index.jsonl`.
 pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
@@ -338,6 +378,7 @@ pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
     let alive_ms = began.elapsed();
     let claude = claude_sessions_all(&alive, store.terminal_chats());
     let mut sessions = with_registered(store, claude, &alive);
+    with_continuity(store, &mut sessions);
     let claude_ms = began.elapsed();
     add_idle_desktop(&mut sessions, store.claude_profiles());
     let desktop_ms = began.elapsed();
@@ -347,9 +388,11 @@ pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
         store.terminal_chats(),
     );
     let codex_ms = began.elapsed();
+    continuity::drop_superseded(&mut sessions);
     add_hook_harness_sessions(&mut sessions, store, store.terminal_chats());
     let harness_ms = began.elapsed();
     super::antigravity::add_sessions(&mut sessions, store.terminal_chats());
+    with_inbound(&mut sessions);
     let total = began.elapsed();
     let lock_wait = take_lock_wait();
     if total >= SLOW_SWEEP {
@@ -379,6 +422,7 @@ pub fn local_sessions_with_terminal(store: &Store) -> Vec<LocalSession> {
     let alive = live_pids();
     let claude = claude_sessions_all(&alive, true);
     let mut sessions = with_registered(store, claude, &alive);
+    with_continuity(store, &mut sessions);
     add_codex_threads(&mut sessions, list_threads(CODEX_THREAD_LIMIT), true);
     add_hook_harness_sessions(&mut sessions, store, true);
     super::antigravity::add_sessions(&mut sessions, true);
