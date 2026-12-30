@@ -16,8 +16,8 @@ use super::net::{self, Request, Wire};
 use super::proto::{self, DeviceInfo, FileMeta, PrepareUploadRequest, PrepareUploadResponse};
 use super::trust::{PROOF_CERTIFICATE, normalize};
 use super::{
-    Config, Event, Incoming, IncomingFile, Inner, Pending, Session, SessionFile, Transfer,
-    TrustState, lock, now_ms,
+    Config, Event, Incoming, IncomingFile, Inner, Pending, Session, SessionFile, Standing,
+    Transfer, TrustState, lock, now_ms,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -34,6 +34,63 @@ type Answer = (u16, Option<Vec<u8>>);
 /// Limits and folder names come from `Config::policy`; this is the only timing
 /// constant that is not a host choice.
 const SESSION_IDLE: Duration = Duration::from_secs(120);
+
+/// How long a file may arrive before the owner's records are asked again.
+const RECHECK: Duration = Duration::from_millis(250);
+
+/// How long the owner's records may stay unreadable before that counts as a refusal. A file that
+/// is being replaced or scanned cannot be read for a moment.
+const UNKNOWN_GRACE: Duration = Duration::from_secs(2);
+
+/// The host's answer, asked again for [`UNKNOWN_GRACE`] while it cannot be read.
+fn settled_standing(inner: &Inner, fingerprint: &str) -> Standing {
+    let since = Instant::now();
+    loop {
+        let standing = (inner.standing)(fingerprint);
+        if standing != Standing::Unknown
+            || since.elapsed() >= UNKNOWN_GRACE
+            || inner.stop.load(Ordering::Relaxed)
+        {
+            return standing;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Whether the device may not send now: set to Deny in the trust store, or refused by the host's
+/// own records, or those stay unreadable.
+fn refused(inner: &Inner, fingerprint: &str) -> bool {
+    inner.trust_state(fingerprint) == TrustState::Deny
+        || settled_standing(inner, fingerprint) != Standing::Clear
+}
+
+/// Take back what a device has waiting or in flight: its cards are declined and its transfers
+/// cancelled.
+pub(crate) fn withdraw(inner: &Inner, fingerprint: &str) {
+    let fingerprint = normalize(fingerprint);
+    let waiting: Vec<Arc<Pending>> = lock(&inner.pending)
+        .values()
+        .filter(|p| p.incoming.fingerprint == fingerprint)
+        .cloned()
+        .collect();
+    for p in waiting {
+        *lock(&p.decision) = Some(false);
+        p.changed.notify_all();
+    }
+    let ended: Vec<String> = {
+        let mut sessions = lock(&inner.sessions);
+        sessions
+            .extract_if(|_, s| s.peer_fingerprint == fingerprint)
+            .map(|(_, session)| {
+                session.cancel.store(true, Ordering::Relaxed);
+                session.transfer_id
+            })
+            .collect()
+    };
+    for transfer_id in ended {
+        inner.end_transfer(&transfer_id, "cancelled", None);
+    }
+}
 
 impl Session {
     /// No byte is arriving and none did for a while: the sender went away.
@@ -226,7 +283,7 @@ fn prepare_upload(
         let known = certified && store.owner_knows(&claimed);
         (state, store.certificate_proven(&claimed), known)
     };
-    if state == TrustState::Deny {
+    if state == TrustState::Deny || settled_standing(inner, &claimed) != Standing::Clear {
         inner.emit(Event::Changed);
         return message(403, "Rejected");
     }
@@ -358,10 +415,10 @@ fn prepare_upload(
         lock(&inner.pending).remove(&request_id);
         inner.emit(Event::IncomingResolved(request_id.clone()));
         // A device denied while its request waited stays denied.
-        answer == Some(true) && inner.trust_state(&claimed) != TrustState::Deny
+        answer == Some(true)
     };
     // Deny set while the callback or the card was waiting wins, before any token.
-    if !accepted || inner.trust_state(&claimed) == TrustState::Deny {
+    if !accepted || refused(inner, &claimed) {
         return message(403, "Rejected");
     }
 
@@ -461,6 +518,7 @@ struct Claimed {
     transfer_id: String,
     save_dir: PathBuf,
     proven: bool,
+    peer: String,
 }
 
 fn upload(
@@ -493,6 +551,7 @@ fn upload(
                             transfer_id: session.transfer_id.clone(),
                             save_dir: session.save_dir.clone(),
                             proven: session.proven,
+                            peer: session.peer_fingerprint.clone(),
                         }))
                     }
                 }
@@ -515,6 +574,13 @@ fn upload(
     };
 
     let _arriving = Arriving { inner, session_id };
+
+    // Before each file: a device denied or removed since its offer gets no more in.
+    if refused(inner, &claimed.peer) {
+        discard(reader, request);
+        withdraw(inner, &claimed.peer);
+        return message(403, "Rejected");
+    }
 
     let parts = proto::sanitize_relative(&claimed.meta.file_name);
     let final_path = match proto::reserve_unique(&claimed.save_dir, &parts) {
@@ -556,9 +622,30 @@ fn upload(
     let display_name = parts.join("/");
     let mut hasher = claimed.meta.sha256.as_ref().map(|_| Sha256::new());
     let allowed = claimed.meta.size.saturating_add(1024 * 1024);
+    let mut asked = Instant::now();
+    let mut unreadable_since: Option<Instant> = None;
+    let mut withdrawn = false;
     let streamed = net::read_body(reader, &request.headers, allowed, &mut |chunk| {
         if claimed.cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        if asked.elapsed() >= RECHECK {
+            asked = Instant::now();
+            // A refusal stops the file at once; an unreadable answer only when it lasts.
+            let stop = match (inner.standing)(&claimed.peer) {
+                Standing::Clear => {
+                    unreadable_since = None;
+                    false
+                }
+                Standing::Refused => true,
+                Standing::Unknown => {
+                    unreadable_since.get_or_insert(asked).elapsed() >= UNKNOWN_GRACE
+                }
+            };
+            if stop || inner.trust_state(&claimed.peer) == TrustState::Deny {
+                withdrawn = true;
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refused"));
+            }
         }
         out.write_all(chunk)?;
         if let Some(h) = hasher.as_mut() {
@@ -572,6 +659,12 @@ fn upload(
     });
     let flushed = out.flush();
     drop(out);
+    if withdrawn {
+        let _ = std::fs::remove_file(&part_path);
+        let _ = std::fs::remove_file(&final_path);
+        withdraw(inner, &claimed.peer);
+        return message(403, "Rejected");
+    }
 
     // `Some(None)` is a cancel: the files go, and no failure is reported.
     let cancelled = claimed.cancel.load(Ordering::Relaxed);
@@ -609,6 +702,14 @@ fn upload(
             );
             return message(422, "Checksum mismatch");
         }
+    }
+    // Asked once more before the file takes its name: a denial that came with the last bytes, or
+    // while the sender was quiet, leaves no file that looks finished.
+    if refused(inner, &claimed.peer) {
+        let _ = std::fs::remove_file(&part_path);
+        let _ = std::fs::remove_file(&final_path);
+        withdraw(inner, &claimed.peer);
+        return message(403, "Rejected");
     }
     if let Err(e) = std::fs::rename(&part_path, &final_path) {
         let _ = std::fs::remove_file(&part_path);

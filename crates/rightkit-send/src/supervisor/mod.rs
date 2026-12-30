@@ -14,7 +14,7 @@ use crate::handoff::{self, BundleFailure, EntryNames};
 use crate::job_queue::{JobQueue, QueueHooks, Refused};
 use crate::mesh::{self, Mesh, MeshHost};
 use crate::mesh_host::{HostBase, LanSide};
-use crate::{Config, Event, Service, Transfer, TrustState, ZeroizingIdentity};
+use crate::{Config, Event, Service, Standing, Transfer, TrustState, ZeroizingIdentity};
 use rightkit_wait::Wake;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -94,6 +94,13 @@ pub trait ShareHost: Send + Sync + 'static {
     fn chat_state(&self) -> Value;
     /// The control signal fired.
     fn control_requested(&self);
+    /// Whether the host's own records let the local-network device with this certificate
+    /// fingerprint send now. The service asks at every offer, before every file and while one
+    /// arrives, so a device denied or removed is stopped at once. The default has no say.
+    fn lan_standing(&self, fingerprint: &str) -> Standing {
+        let _ = fingerprint;
+        Standing::Clear
+    }
 }
 
 /// The supervisor. One per process: its methods take `&'static self` because they start threads.

@@ -108,6 +108,24 @@ impl From<TrustSubject> for String {
     }
 }
 
+/// What the owner of a device's trust says about it at this moment. A host that keeps trust of its
+/// own beside this store (paired devices, say) answers through [`StandingCheck`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// No objection: the trust store's own decision applies.
+    Clear,
+    /// The owner denied or removed the device.
+    Refused,
+    /// The owner's records could not be read. Asked again for a short time, then treated as
+    /// refused.
+    Unknown,
+}
+
+/// The host's answer for a device's certificate fingerprint (lowercase). Asked when an offer comes
+/// in, before each file is accepted, and while a file arrives, so it must answer from what is
+/// true now and be cheap enough to ask a few times a second.
+pub type StandingCheck = std::sync::Arc<dyn Fn(&str) -> Standing + Send + Sync>;
+
 /// What a request from a proven peer is subject to, from its trust state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {
