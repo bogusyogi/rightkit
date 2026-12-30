@@ -173,7 +173,7 @@ fn a_phone_is_refused_without_a_grant_or_a_computer() {
 }
 
 #[test]
-fn envelopes_wait_for_the_phone_pass_both_ways_and_a_removal_ends_the_session() {
+fn envelopes_wait_for_the_phone_pass_both_ways_and_a_removal_ends_only_that_phone() {
     let signal = signal();
     let (phone, second) = (Device::new(), Device::new());
     signal.grant(&phone, true);
@@ -200,7 +200,10 @@ fn envelopes_wait_for_the_phone_pass_both_ways_and_a_removal_ends_the_session() 
     signal.grant(&phone, false);
     back.send(Message::binary(vec![5])).unwrap();
     assert_eq!(next(&mut back), Message::text("not_granted"));
-    assert!(matches!(next(&mut computer), Message::Close(_)));
+    assert!(matches!(next(&mut back), Message::Close(_)));
+    // The phone's removal ends the phone's connection and not the computer's.
+    computer.send(Message::binary(vec![6])).unwrap();
+    assert_eq!(next(&mut computer), Message::text("not_granted"));
 }
 
 #[test]

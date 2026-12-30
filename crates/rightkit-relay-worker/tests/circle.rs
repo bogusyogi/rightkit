@@ -61,15 +61,34 @@ fn said(lines: &mut Lines<BufReader<ChildStdout>>, words: &str) -> String {
 
 impl Relay {
     fn start(owner: &Owner, owners: &str) -> Relay {
+        let mut relay = Relay::start_with(owner, owners, false);
+        relay.list(&owner.list);
+        relay
+    }
+
+    /// A relay with no list yet, beside the sync Worker when `sync` is set.
+    fn start_with(owner: &Owner, owners: &str, sync: bool) -> Relay {
         let vars = serde_json::json!({
             "OWNERS": owners,
             "MONTHLY_GB": "50",
             "CIRCLE_ROOT": owner.first.id().as_str(),
             "CIRCLE_ACCOUNT": ACCOUNT,
             "CIRCLE_APP": APP,
+            "WITH_SYNC": sync,
         })
         .to_string();
+        // The runtime keeps the object's storage under TMPDIR, which the test gives to this process alone.
+        let scratch = std::env::temp_dir().join(format!(
+            "rk-relay-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&scratch).unwrap();
         let mut child = Command::new("node")
+            .env("TMPDIR", &scratch)
             .args(["tests/serve-circle.mjs", &vars])
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .stdin(Stdio::piped())
@@ -80,14 +99,12 @@ impl Relay {
         let orders = child.stdin.take().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let ready = said(&mut lines, "Ready on http://");
-        let mut relay = Relay {
+        Relay {
             child,
             orders,
             lines,
             host: ready.trim().trim_end_matches('/').to_owned(),
-        };
-        relay.list(&owner.list);
-        relay
+        }
     }
 
     fn order(&mut self, line: &str, answer: &str) {
@@ -164,6 +181,19 @@ impl Relay {
 
     /// The answer to a sign-in with `endpoint`'s key, and the connection.
     fn join(&self, endpoint: &Endpoint) -> (Vec<u8>, WebSocket<TcpStream>) {
+        let mut socket = self.knock(endpoint);
+        (read(&mut socket), socket)
+    }
+
+    /// A connection that has sent its sign-in and not read the answer.
+    fn knock(&self, endpoint: &Endpoint) -> WebSocket<TcpStream> {
+        let mut socket = self.socket();
+        self.prove(&mut socket, endpoint);
+        socket
+    }
+
+    /// A connection with its challenge still unread.
+    fn socket(&self) -> WebSocket<TcpStream> {
         let mut request = format!("ws://{}/relay", self.host)
             .into_client_request()
             .unwrap();
@@ -172,8 +202,11 @@ impl Relay {
             .insert("sec-websocket-protocol", "iroh-relay-v2".parse().unwrap());
         let stream = TcpStream::connect(&self.host).unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
-        let (mut socket, _) = tungstenite::client(request, stream).unwrap();
-        let challenge = read(&mut socket);
+        tungstenite::client(request, stream).unwrap().0
+    }
+
+    fn prove(&self, socket: &mut WebSocket<TcpStream>, endpoint: &Endpoint) {
+        let challenge = read(socket);
         let message = blake3::derive_key(
             "iroh-relay handshake v1 challenge signature",
             &challenge[1..],
@@ -183,7 +216,6 @@ impl Relay {
         auth.push(64);
         auth.extend(endpoint.0.sign(&message).to_bytes());
         socket.send(Message::binary(auth)).unwrap();
-        (read(&mut socket), socket)
     }
 
     fn admitted(&self, endpoint: &Endpoint) -> bool {
@@ -295,5 +327,176 @@ fn a_removed_device_stays_out_even_with_an_access_grant_and_after_a_restart() {
         "after a restart with no list to read"
     );
     assert!(!relay.admitted(&earlier));
+    assert!(
+        !relay.admitted(&guest),
+        "with no list to read, a grant lets nobody in"
+    );
+}
+
+/// One datagram from whoever `from` is to `to`.
+fn datagram(to: &Endpoint, text: &str) -> Message {
+    let mut frame = vec![4];
+    frame.extend(to.key());
+    frame.push(0);
+    frame.extend(text.as_bytes());
+    Message::binary(frame)
+}
+
+/// The datagram text that reaches `socket` within a short while.
+fn arrives(socket: &mut WebSocket<TcpStream>) -> Option<String> {
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    loop {
+        match socket.read() {
+            Ok(Message::Binary(bytes)) if bytes.first() == Some(&6) => {
+                return Some(String::from_utf8_lossy(&bytes[34..]).into_owned())
+            }
+            Ok(_) => continue,
+            Err(_) => return None,
+        }
+    }
+}
+
+#[test]
+fn a_removed_device_that_ignores_the_close_is_served_no_more() {
+    let mut owner = owner();
+    let (stays, goes) = (Endpoint::new(), Endpoint::new());
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &stays, 1).0, 200);
+    assert_eq!(relay.bind(&owner.second, &goes, 1).0, 200);
+    let (answer, mut receiver) = relay.join(&stays);
+    assert_eq!(answer[0], 2);
+    let (answer, mut removed) = relay.join(&goes);
+    assert_eq!(answer[0], 2);
+    removed.send(datagram(&stays, "before")).unwrap();
+    assert_eq!(arrives(&mut receiver).as_deref(), Some("before"));
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    relay.list(&owner.list);
+    sleep(Duration::from_secs(21));
+    // A statement has the list read again and the refused closed. The removed device never reads its close.
+    assert_eq!(relay.bind(&owner.first, &stays, 2).0, 200);
+    removed.send(datagram(&stays, "after")).unwrap();
+    assert_eq!(arrives(&mut receiver), None);
+    // Nor after the object slept and found its connections again.
+    relay.order("sleep Relay relay", "Asleep");
+    removed.send(datagram(&stays, "later")).unwrap();
+    assert_eq!(arrives(&mut receiver), None);
+}
+
+#[test]
+fn a_grant_counts_only_while_the_device_that_signed_it_is_admitted() {
+    let mut owner = owner();
+    let (first, second, guest) = (Endpoint::new(), Endpoint::new(), Endpoint::new());
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &first, 1).0, 200);
+    assert_eq!(relay.bind(&owner.second, &second, 1).0, 200);
+    relay.grant(&second, &[&guest]);
     assert!(relay.admitted(&guest));
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    relay.list(&owner.list);
+    sleep(Duration::from_secs(21));
+    assert!(!relay.admitted(&guest), "its signer is removed");
+    relay.grant(&first, &[&guest]);
+    assert!(relay.admitted(&guest), "granted again by an owner");
+}
+
+#[test]
+fn a_list_rolled_back_is_refused_after_a_restart_too() {
+    let mut owner = owner();
+    let (endpoint, other) = (Endpoint::new(), Endpoint::new());
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.second, &endpoint, 1).0, 200);
+    assert!(relay.admitted(&endpoint));
+    let before = owner.list.clone();
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    relay.list(&owner.list);
+    sleep(Duration::from_secs(21));
+    assert!(!relay.admitted(&endpoint));
+
+    // The database goes back to the list without the removal, and the object forgets all but its storage.
+    relay.list(&before);
+    relay.order("sleep Relay relay", "Asleep");
+    assert_eq!(relay.bind(&owner.second, &other, 2).0, 403);
+    assert!(!relay.admitted(&endpoint));
+}
+
+#[test]
+fn a_failing_write_does_not_stop_the_check_that_closes_a_removed_device() {
+    let mut owner = owner();
+    let (stays, goes) = (Endpoint::new(), Endpoint::new());
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &stays, 1).0, 200);
+    assert_eq!(relay.bind(&owner.second, &goes, 1).0, 200);
+    let (_, mut receiver) = relay.join(&stays);
+    let (_, mut removed) = relay.join(&goes);
+    // The month's count can no longer be written, and there is something to write.
+    relay.order("sql DROP TABLE usage", "Ran");
+    removed.send(datagram(&stays, "counted")).unwrap();
+    assert!(arrives(&mut receiver).is_some());
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    relay.list(&owner.list);
+    // Pings keep the object awake: asleep, it would forget what it had still to write.
+    removed
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let started = std::time::Instant::now();
+    loop {
+        match removed.read() {
+            Ok(Message::Close(_)) => break,
+            Ok(_) => continue,
+            Err(_) => {
+                assert!(
+                    started.elapsed() < CHECK_WAIT,
+                    "the relay closes the removed device's connection"
+                );
+                let ping = [9, 1, 2, 3, 4, 5, 6, 7, 8];
+                receiver.send(Message::binary(ping.to_vec())).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn devices_that_sign_in_while_the_list_is_first_read_wait_for_it() {
+    let owner = owner();
+    let (first, second) = (Endpoint::new(), Endpoint::new());
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &first, 1).0, 200);
+    assert_eq!(relay.bind(&owner.second, &second, 1).0, 200);
+    for round in 0..5 {
+        relay.order("sleep Relay relay", "Asleep");
+        // Both challenges are answered before either answer is read: one sign-in meets the other's read.
+        let mut one = relay.socket();
+        let mut two = relay.socket();
+        relay.prove(&mut one, &first);
+        relay.prove(&mut two, &second);
+        assert_eq!(read(&mut one)[0], 2, "round {round}");
+        assert_eq!(read(&mut two)[0], 2, "round {round}");
+    }
+}
+
+/// Needs `rightkit-vault-sync-worker` built beside this Worker.
+#[test]
+fn an_entry_the_sync_worker_stored_itself_is_read_as_it_is() {
+    let owner = owner();
+    let mut relay = Relay::start_with(&owner, "", true);
+    let claim = serde_json::json!({
+        "app": APP,
+        "entry": RosterEntry::bootstrap(ACCOUNT, &owner.first),
+        "worker_auth": {
+            "public_key": hex::encode(Endpoint::new().key()),
+            "salt": "ab".repeat(16),
+            "kdf": {"memory_kib": 65536, "iterations": 3, "lanes": 4},
+        },
+    });
+    relay.order(&format!("claim {claim}"), "Claimed 201");
+    let endpoint = Endpoint::new();
+    let (status, answer) = relay.bind(&owner.first, &endpoint, 1);
+    assert_eq!(status, 200, "{answer}");
+    assert!(relay.admitted(&endpoint));
 }

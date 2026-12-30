@@ -1,0 +1,29 @@
+# The real sync Worker beside the relay, for the tests only: it writes the list into the database the relay reads.
+# Build it first into ../../rightkit-vault-sync-worker/build.
+name = "sync-worker-circle"
+main = "../../rightkit-vault-sync-worker/build/index.js"
+compatibility_date = "2026-04-01"
+
+[[d1_databases]]
+binding = "DB_0"
+database_name = "circle-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../rightkit-vault-sync-worker/migrations"
+
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "circle-test-blobs"
+
+[vars]
+DEPLOYMENT_MODE = "single-owner"
+CF_PLAN = "free"
+MAX_SAVE_RECORDS = "35"
+ALLOWED_APPS = "app_test"
+RECOVERY_APP = "app_test"
+WEB_ORIGINS = "https://vault.test"
+RATE_LIMIT_PER_MINUTE = "1200"
+ACCOUNT_STORAGE_CAP_BYTES = "262144000"
+FILE_STORAGE_CAP_BYTES = "1073741824"
+BLOB_SPILL_BYTES = "65536"
+SYNC_JWT_SECRET = "2222222222222222222222222222222222222222222222222222222222222222"
+ENROLMENT_CLAIM_SECRET = "3333333333333333333333333333333333333333333333333333333333333333"
