@@ -57,8 +57,8 @@ pub(crate) fn serve_chat(
         ));
     }
     chat_enabled(p)?;
-    let rule =
-        policy::authorize(record, now_ms()).map_err(|why| HostError::new("not_granted", why))?;
+    let rule = policy::authorize_chat(record, now_ms())
+        .map_err(|why| HostError::new("not_granted", why))?;
     if method == "chat.trace" && !policy::is_owner_role(record, rule, MemberRole::Computer) {
         return Err(HostError::new(
             "not_granted",
@@ -69,13 +69,7 @@ pub(crate) fn serve_chat(
     let params = params_of(request, &empty);
     let store = rightkit_chat_bridge::chat::store::Store::open_default()
         .map_err(|e| HostError::retry("chat_unavailable", e.to_string()))?;
-    let caller = chat_mesh::Caller {
-        device_id: record.device.device_id.clone(),
-        name: device_name(&record.device),
-        // A computer the owner signed in on is the owner's own, for chat.
-        owner: rule == "owner" || rule == "listed",
-        role: record.member_role(),
-    };
+    let caller = chat_caller(record, rule);
     if let Some(answer) = rightkit_chat_bridge::chat::cross_user::forward(&caller, method, params)
         .map_err(|e| HostError::new("chat_bridge_unavailable", e))?
     {
@@ -83,6 +77,17 @@ pub(crate) fn serve_chat(
     }
     chat_mesh::serve(&store, &caller, method, params)
         .map_err(|refusal| HostError::new(refusal.code, refusal.message))
+}
+
+/// Who chat is told the caller is.
+fn chat_caller(record: &PairedDevice, rule: &str) -> chat_mesh::Caller {
+    chat_mesh::Caller {
+        device_id: record.device.device_id.clone(),
+        name: device_name(&record.device),
+        // Never for a computer that is only on the account's list: it chats as itself.
+        owner: rule == "owner",
+        role: record.member_role(),
+    }
 }
 
 pub(crate) fn serve_usage(p: &Ports, record: &PairedDevice) -> Result<Value, HostError> {
@@ -635,4 +640,27 @@ pub(crate) fn chat_call(p: &Arc<Ports>, params: &Value) -> Result<Value, HostErr
     Ok(chat_mesh::relay_reply(chat_peer_call(
         p, device_id, method, &inner,
     )))
+}
+
+#[cfg(test)]
+mod listed_caller_tests {
+    use rightkit_mesh::devicelink::PairedDevice;
+    use serde_json::json;
+
+    use super::chat_caller;
+
+    /// A computer that is only on the account's list chats as itself: its claims are not the owner's, so what it
+    /// says the user typed, its permission mode and its proof of the sending chat are not believed.
+    #[test]
+    fn a_listed_computer_is_never_the_owner_to_chat() {
+        let record: PairedDevice = serde_json::from_value(json!({
+            "schema_version": 1, "pairing_id": "account-list:x", "public_key": "00",
+            "device": {"schema_version": 1, "device_id": "d1", "platform": "windows"},
+            "paired_at_ms": 1, "revision": 1, "state": {"state": "active"}, "grants": [],
+            "grants_expire_at_ms": 9, "manage_peers": false, "introduced_by": "account-list",
+        }))
+        .expect("a registry record");
+        assert!(!chat_caller(&record, "listed").owner);
+        assert!(chat_caller(&record, "owner").owner);
+    }
 }

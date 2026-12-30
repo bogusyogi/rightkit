@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-device-link-host"
-version = "0.2.0"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "The host of a device link: pairing, paired devices, the device circle, the mesh, the phone door, the mailbox and relay admission as one service. The app supplies names, words, settings and its own work."
@@ -21,7 +21,10 @@ sync = ["rightkit-agent-task-journal/mesh-sync", "rightkit-mesh/circle-keys"]
 [dependencies]
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
 rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", features = ["link-replay"] }
-rightkit-chat-bridge = { version = "0.3.0", path = "../rightkit-chat-bridge" }
+# 0.3.14: `MeshChat::relayed`.
+rightkit-chat-bridge = { version = "0.3.14", path = "../rightkit-chat-bridge" }
+# 0.2.3: `authorize_chat`, `is_listed`.
+rightkit-device-link-core = { version = "0.2.3", path = "../rightkit-device-link-core" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-daemon = { version = "0.9.14", path = "../rightkit-daemon", default-features = false }
 rightkit-engine-host = { version = "0.2.3", path = "../rightkit-engine-host" }

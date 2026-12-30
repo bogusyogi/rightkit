@@ -211,11 +211,12 @@ impl Circle {
         )
     }
 
-    /// The device whose endpoint `endpoint` is, by the statements taken.
+    /// The active device whose endpoint `endpoint` is, by the statements taken. Never a removed one.
     pub fn device_of(&self, endpoint: &str) -> Option<DeviceId> {
+        let roster = &self.list.as_ref()?.roster;
         self.endpoints
             .values()
-            .find(|s| s.endpoint == endpoint)
+            .find(|s| s.endpoint == endpoint && Self::device_key(roster, &s.device).is_some())
             .map(|s| s.device.clone())
     }
 

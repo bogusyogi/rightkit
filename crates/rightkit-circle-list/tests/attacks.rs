@@ -224,3 +224,27 @@ fn a_removed_device_is_still_named_among_those_that_were_ever_on_the_list() {
         .iter()
         .all(|d| d.sign_key != second));
 }
+
+/// A device that has been removed is no longer whose an endpoint is: what an active device grants is not filed under
+/// a stolen one that named its endpoint.
+#[test]
+fn a_removed_device_is_no_endpoints_device() {
+    // Either of the two may be first in the list's order, so both are tried.
+    for stolen_is_second in [true, false] {
+        let mut owner = owner();
+        let third = keys();
+        append(&mut owner.list, Action::Enroll, &owner.first, &third);
+        let (stolen, admin) = if stolen_is_second {
+            (&owner.second, &third)
+        } else {
+            (&third, &owner.second)
+        };
+        let mut circle = circle(&owner);
+        circle.bind(&statement(stolen, 9, 1)).unwrap();
+        circle.bind(&statement(admin, 9, 1)).unwrap();
+        append(&mut owner.list, Action::Revoke, &owner.first, stolen);
+        circle.update(&owner.list, NOW).unwrap();
+        let holder = circle.device_of(&hex::encode([9; 32]));
+        assert_eq!(holder.as_ref(), Some(admin.id()), "{stolen_is_second}");
+    }
+}

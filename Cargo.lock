@@ -12571,6 +12571,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-chat-mailbox"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hex",
+ "hpke",
+ "rightkit-circle-key",
+ "rightkit-circle-list",
+ "rightkit-vault-sync",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
+]
+
+[[package]]
+name = "rightkit-chat-mailbox-worker"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "rcgen",
+ "rightkit-chat-mailbox",
+ "rightkit-circle-key",
+ "rightkit-circle-list",
+ "rightkit-vault-sync",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tungstenite 0.29.0",
+ "wasm-bindgen",
+ "worker",
+]
+
+[[package]]
 name = "rightkit-child-process"
 version = "0.5.23"
 dependencies = [
@@ -12579,6 +12623,34 @@ dependencies = [
  "tokio",
  "windows 0.62.2",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-circle-key"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "hex",
+ "hpke",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "rightkit-circle-list"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "hex",
+ "rightkit-vault-sync",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "worker",
 ]
 
 [[package]]
@@ -13299,7 +13371,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-device-link-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "libc 0.2.191",
  "rightkit-agent-task-contract",
@@ -13323,13 +13395,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
  "rightkit-chat-bridge",
  "rightkit-crypto",
  "rightkit-daemon",
+ "rightkit-device-link-core",
  "rightkit-engine-host",
  "rightkit-env",
  "rightkit-fs",
@@ -15082,7 +15155,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.15"
+version = "0.4.16"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -15437,12 +15510,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-relay-worker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hex",
+ "rightkit-circle-list",
+ "rightkit-vault-sync",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -15932,11 +16007,13 @@ version = "0.1.1"
 
 [[package]]
 name = "rightkit-signal-worker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hex",
+ "rightkit-circle-list",
+ "rightkit-vault-sync",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -19769,6 +19846,18 @@ dependencies = [
  "pin-project-lite",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite 0.29.0",
 ]
 
 [[package]]

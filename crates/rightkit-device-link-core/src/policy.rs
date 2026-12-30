@@ -210,15 +210,32 @@ pub fn authorize(record: &PairedDevice, now_ms: u64) -> Result<&'static str, Str
     if unexpired && record.grants.contains(&EffectClass::Reversible) {
         return Ok("grant");
     }
-    // On the owner's signed device list and nothing more: chat, and no method that asks for an owner computer.
-    if record.introduced_by.as_deref() == Some(LISTED_BY) && !record.admit_denied {
-        return Ok("listed");
-    }
     Err(
         "this computer does not take chat from that device: it is not one the owner check \
          admitted and holds no reversible grant (the app's device settings)"
             .to_string(),
     )
+}
+
+/// Whether `record` stands for a device of the account's list.
+pub fn is_listed(record: &PairedDevice) -> bool {
+    record.introduced_by.as_deref() == Some(LISTED_BY)
+}
+
+/// [`authorize`] for chat, the one thing a device that is only on the account's list may do: `Ok("listed")` for it
+/// while its lease (`grants_expire_at_ms`, renewed by each good read of the list) runs. `authorize` itself refuses
+/// such a device, so a caller that takes any `Ok` for the owner or a grant holder never sees it.
+pub fn authorize_chat(record: &PairedDevice, now_ms: u64) -> Result<&'static str, String> {
+    authorize(record, now_ms).or_else(|why| {
+        let leased = record
+            .grants_expire_at_ms
+            .is_some_and(|until| until > now_ms);
+        if record.is_active() && is_listed(record) && !record.admit_denied && leased {
+            Ok("listed")
+        } else {
+            Err(why)
+        }
+    })
 }
 
 // ---- the owner's phone --------------------------------------------------------------------------------------
@@ -308,19 +325,30 @@ mod listed_tests {
     }
 
     #[test]
-    fn a_device_of_the_account_list_may_chat_and_is_not_an_owner_computer() {
-        let record = listed(json!({}));
-        assert_eq!(authorize(&record, 10), Ok("listed"));
-        // No owner-only method is opened by it: files, terminal and screen stay with their own yes.
-        assert!(!is_owner_paired(&record));
-        assert!(!is_owner_role(&record, "listed", MemberRole::Computer));
+    fn a_listed_device_may_chat_while_its_lease_runs_and_is_refused_everywhere_else() {
+        let record = listed(json!({"grants_expire_at_ms": 100}));
+        assert_eq!(authorize_chat(&record, 10), Ok("listed"));
+        // A caller that takes any `Ok` of `authorize` for the owner or a grant holder gets none.
+        assert!(authorize(&record, 10).is_err());
+        assert!(is_listed(&record) && !is_owner_paired(&record));
+        // The lease ran out, or there is none: nothing tells that the list still holds it.
+        assert!(authorize_chat(&record, 100).is_err());
+        assert!(authorize_chat(&listed(json!({})), 10).is_err());
     }
 
     #[test]
     fn a_listed_device_that_was_removed_or_denied_is_out() {
-        let revoked = listed(json!({"state": {"state": "revoked", "at_ms": 2, "by": "x"}}));
-        assert!(authorize(&revoked, 10).is_err());
-        assert!(authorize(&listed(json!({"admit_denied": true})), 10).is_err());
-        assert!(authorize(&listed(json!({"introduced_by": "a-device"})), 10).is_err());
+        let lease = json!({"grants_expire_at_ms": 100});
+        let with = |more: serde_json::Value| {
+            let mut all = lease.clone();
+            for (key, value) in more.as_object().cloned().unwrap_or_default() {
+                all[key] = value;
+            }
+            listed(all)
+        };
+        let revoked = with(json!({"state": {"state": "revoked", "at_ms": 2, "by": "x"}}));
+        assert!(authorize_chat(&revoked, 10).is_err());
+        assert!(authorize_chat(&with(json!({"admit_denied": true})), 10).is_err());
+        assert!(authorize_chat(&with(json!({"introduced_by": "a-device"})), 10).is_err());
     }
 }

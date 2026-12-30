@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::circle_records;
 use crate::consts::{CORE_RETRY, LAN_ADDRS_MAX, MESH_DIAL_WAIT, MESH_LINE_MAX, PEER_RETRY};
+use crate::doors::{Door, Gated, ListedHidden, ListedOut};
 use crate::error::HostError;
 use crate::inbound::LinkService;
 use crate::log;
@@ -229,23 +230,30 @@ impl Shared {
             trust: trust.clone(),
             keys: keys.clone(),
             budget_path: self.p.root.join("mesh-budget.json"),
-            records: circle_records::records(&self.p, &trust),
+            records: circle_records::records(&self.p, &trust).map(|records| {
+                let store = self.registry_store();
+                Arc::new(ListedOut { store, records }) as _
+            }),
             bulk: Some(Arc::new(ShareBulk { p: self.p.clone() })),
-            services: vec![
+            // Each behind its door (doors.rs): a new service needs one.
+            services: [
                 (
                     self.p.names.alpn_pair,
+                    Door::Pair,
                     Arc::new(PairService {
                         slot: self.mesh_pair.clone(),
                     }) as Arc<dyn StreamService>,
                 ),
                 (
                     self.p.names.alpn_link,
+                    Door::Link,
                     Arc::new(LinkService {
                         inbound: core.inbound.clone(),
                     }) as Arc<dyn StreamService>,
                 ),
                 (
                     self.p.names.alpn_small,
+                    Door::Small,
                     Arc::new(SmallService {
                         trust: trust.clone(),
                         store: self.registry_store(),
@@ -254,6 +262,7 @@ impl Shared {
                 ),
                 (
                     self.p.names.alpn_phone,
+                    Door::Phone,
                     Arc::new(PhoneService {
                         store: self.registry_store(),
                         p: self.p.clone(),
@@ -261,6 +270,7 @@ impl Shared {
                 ),
                 (
                     self.p.names.alpn_ssh,
+                    Door::Ssh,
                     Arc::new(SshService {
                         trust: trust.clone(),
                         p: self.p.clone(),
@@ -268,6 +278,7 @@ impl Shared {
                 ),
                 (
                     self.p.names.alpn_owner_run,
+                    Door::OwnerRun,
                     Arc::new(OwnerRunService {
                         shared: self.this.clone(),
                         trust: trust.clone(),
@@ -276,11 +287,23 @@ impl Shared {
                 ),
                 (
                     relay_admit::ALPN,
+                    Door::RelayEnrol,
                     Arc::new(RelayEnrolService {
                         shared: self.this.clone(),
                     }) as Arc<dyn StreamService>,
                 ),
-            ],
+            ]
+            .into_iter()
+            .map(|(alpn, door, service)| {
+                let store = self.registry_store();
+                let service = Arc::new(Gated {
+                    door,
+                    store,
+                    service,
+                });
+                (alpn, service as Arc<dyn StreamService>)
+            })
+            .collect(),
             open_alpns: vec![self.p.names.alpn_pair, relay_admit::ALPN],
             guest_alpns: vec![
                 self.p.names.alpn_link,
@@ -349,9 +372,15 @@ impl Shared {
             mailbox,
         });
         drop(slot);
-        self.p
-            .mail
-            .start(mesh.clone(), trust.clone(), keys, &self.p.root);
+        self.p.mail.start(
+            mesh.clone(),
+            Arc::new(ListedHidden {
+                store: self.registry_store(),
+                trust: trust.clone(),
+            }),
+            keys,
+            &self.p.root,
+        );
         *lock(&self.mail_due) = Instant::now();
         self.p.live.set_trust(Some(trust.clone()));
         self.p.share.set_link(Some(Arc::new(HostLink {

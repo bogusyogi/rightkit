@@ -358,6 +358,17 @@ impl BulkReceiver for ShareBulk {
     }
 
     fn begin_typed(&self, from: &PeerInfo, offer: &Offer) -> Result<Begin, Refusal> {
+        let store = RegistryStore::new(self.p.registry_path());
+        if crate::doors::turned_away(
+            &store,
+            &rightkit_fs::digest::hex(&from.endpoint),
+            crate::doors::Door::Files,
+        ) {
+            return Err(Refusal {
+                code: RefusalCode::Declined,
+                message: "A computer of your account's list may only chat.".to_string(),
+            });
+        }
         let kind = match offer.kind {
             Kind::ClipboardImage => MeshKind::ClipboardImage,
             _ => MeshKind::File,

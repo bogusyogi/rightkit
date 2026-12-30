@@ -10,6 +10,7 @@ mod circle_revoke;
 mod consts;
 mod delivery;
 mod devices;
+mod doors;
 mod engine_calls;
 mod error;
 mod google_carry;

@@ -198,6 +198,17 @@ impl PhoneService {
         request: &Value,
     ) -> Result<Value, HostError> {
         let p = &self.p;
+        // Before anything else: a computer that is only on the list chats, whatever it says it is.
+        if crate::doors::refuses_method(record, method) {
+            audit(
+                "link.peer_refused",
+                json!({ "door": "phone", "reason": "listed_only" }),
+            );
+            return Err(HostError::new(
+                "forbidden",
+                "a computer of your account's list may only chat",
+            ));
+        }
         let guest = record.is_guest();
         if guest && (method.starts_with("admin.") || method.starts_with("approvals.")) {
             audit(
