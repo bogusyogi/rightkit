@@ -215,6 +215,16 @@ features = "selfhost,rightkit-db/bundled"
 [workspace.rightkit-circle-list]
 features = "worker"
 
+# The chat mailbox Worker, built, packed and tested as the relay Worker is.
+[workspace.rightkit-chat-mailbox-worker]
+systems = ["macos", "linux"]
+extra_reads = ["crates/rightkit-vault-sync-worker/scripts", "crates/rightkit-vault-sync-worker/migrations", "crates/rightkit-circle-list/tests/support"]
+extra_build = [
+  { cmd = "cargo build --locked --release -p rightkit-chat-mailbox-worker --lib --target wasm32-unknown-unknown --config \"target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$CARGO_HOME=/cargo']\"", outputs = ["wasm32-unknown-unknown/release/rightkit_chat_mailbox_worker.wasm"] },
+  { cmd = "node crates/rightkit-vault-sync-worker/scripts/package-worker.mjs --wasm \"$GATE_TARGET_DIR/wasm32-unknown-unknown/release/rightkit_chat_mailbox_worker.wasm\" --out crates/rightkit-chat-mailbox-worker/build" },
+]
+setup = [{ cmd = "pnpm --dir crates/rightkit-chat-mailbox-worker install --frozen-lockfile --ignore-scripts --offline", reads = ["crates/rightkit-chat-mailbox-worker/package.json", "crates/rightkit-chat-mailbox-worker/pnpm-lock.yaml", "crates/rightkit-chat-mailbox-worker/pnpm-workspace.yaml"] }]
+
 # Feature `circle` is the identity and trust a computer makes from the signed device list.
 [workspace.rightkit-chat-mailbox]
 features = "circle"
