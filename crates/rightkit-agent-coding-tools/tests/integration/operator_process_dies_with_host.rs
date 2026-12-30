@@ -86,6 +86,8 @@ fn kill_the_host_and_expect_no_job(channel: &str, tag: String) {
         std::thread::sleep(Duration::from_millis(50));
     }
     let running = jobs(&tag).len();
+    // The terminal's watch learns of a job at its next look, every 250 ms (`tie_session_to_parent`).
+    std::thread::sleep(Duration::from_millis(750));
     // `Child::kill` is SIGKILL: the host gets no chance to clean up.
     host.kill().expect("kill the host");
     let _ = host.wait();
