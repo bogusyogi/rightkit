@@ -893,7 +893,8 @@ pub const DELTA_FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 /// Background reader that forwards coalesced chunks to the context's live
 /// output notifier while accumulating a bounded copy for the final tool result.
 /// Aborted on drop so an early return (timeout/cancel) never leaks the task.
-pub(super) struct StreamDrain(
+#[doc(hidden)]
+pub struct StreamDrain(
     tokio::task::JoinHandle<Vec<u8>>,
     std::sync::Arc<tokio::sync::Notify>,
 );
@@ -1119,7 +1120,7 @@ impl StreamDrain {
     }
 
     /// Stop reading: [`finish`](Self::finish) then returns what was read so far.
-    fn give_up(&self) {
+    pub(super) fn give_up(&self) {
         self.1.notify_one();
     }
 

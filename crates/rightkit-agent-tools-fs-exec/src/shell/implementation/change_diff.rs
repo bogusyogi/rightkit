@@ -655,7 +655,8 @@ fn turn_running(session_id: &str) -> TurnRunning {
 
 /// Drop what a session that left memory keeps here. A command of it that is still running stays
 /// tracked, and so do the names a later rewind reports, unless the session is `deleted`.
-pub(crate) fn release_file_tracking(session_id: &str, deleted: bool) {
+#[doc(hidden)]
+pub fn release_file_tracking(session_id: &str, deleted: bool) {
     remembered().retain(|(session, _)| session != session_id);
     #[cfg(feature = "host")]
     {

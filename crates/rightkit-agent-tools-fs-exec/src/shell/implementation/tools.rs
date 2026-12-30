@@ -961,15 +961,14 @@ pub async fn execute_shell_unguarded(
                 // With `set_shell_background_follows_session` the command gets the session's
                 // network decision and counts against the session's process limit.
                 let spawned = if shell_background_follows_session() {
-                    crate::background_shell::spawn_background_for_session(
+                    crate::background_shell::spawn_background_for_session_as(
                         cmd.clone(),
                         &ctx.workspace_root,
                         &ctx.session_id,
                         store,
                         ctx.cancel_rx.clone(),
                         execution_target_from_context(ctx),
-                        background_network_allowed(ctx),
-                        !runs_unconfined(ctx),
+                        (background_network_allowed(ctx), !runs_unconfined(ctx)),
                     )
                 } else {
                     crate::background_shell::spawn_background_with_target(
