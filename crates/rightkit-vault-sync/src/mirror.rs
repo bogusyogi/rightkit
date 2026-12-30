@@ -619,6 +619,15 @@ impl Mirror {
         }
     }
 
+    /// A device that held the root key was revoked here, so the root key is due. A collection remembers only the last
+    /// revocation it owes a key for: this record keeps an earlier member's from being lost behind a later sign-in
+    /// device's.
+    pub(crate) fn owe_root_rotation<D: Door>(&mut self, door: &mut D) -> Result<(), Fail> {
+        door.with(|v| Ok(v.set_local_record(ROOT_ROTATION_OWED, Some(b"1"))?))?;
+        self.root_rotation_owed = true;
+        Ok(())
+    }
+
     /// The revoker rotates: every collection that owes a new epoch because of a revocation this device made gets
     /// one in the vault, and the client wraps it to the devices that remain.
     pub(crate) fn rotations<D: Door>(&mut self, door: &mut D) -> Result<usize, Fail> {

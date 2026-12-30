@@ -246,10 +246,10 @@ fn browser() -> TestRes<Browser> {
         field(&claim, "deviceKeys")?.to_string(),
         field(&claim, "pin")?.to_string(),
     );
-    let kdf = persisted.pointer("/meta/kdf").ok_or("no kdf")?;
+    let cost = |name: &str| persisted.pointer(&format!("/meta/kdf/{name}")).cloned();
     let auth = (
         persisted.pointer("/meta/saltHex").ok_or("no salt")?.clone(),
-        json!({ "memory_kib": kdf["memoryKib"], "iterations": kdf["iterations"], "lanes": kdf["lanes"] }),
+        json!({ "memory_kib": cost("memoryKib"), "iterations": cost("iterations"), "lanes": cost("lanes") }),
     );
     let net = Net(RefCell::new(Worker {
         account: ACCOUNT.to_string(),
@@ -410,7 +410,7 @@ fn a_lost_answer_and_a_reload_are_finished_by_the_next_pass() -> TestRes {
 fn a_pass_that_fails_after_the_change_still_returns_what_to_store() -> TestRes {
     let mut b = browser()?;
     let mut pin: Value = serde_json::from_str(&b.records.2)?;
-    pin["rosterHash"] = json!("00".repeat(32));
+    *pin.get_mut("rosterHash").ok_or("no hash")? = json!("00".repeat(32));
     b.records.2 = pin.to_string();
     let mut sync = b.open(None)?;
     b.change(&mut sync)?;

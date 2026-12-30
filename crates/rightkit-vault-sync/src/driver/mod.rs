@@ -2224,6 +2224,11 @@ impl Actor {
         }
         self.mirror.client.revoke(&target).map_err(sync_refusal)?;
         self.mirror.unsaved = true;
+        if member {
+            self.mirror
+                .owe_root_rotation(&mut self.handle)
+                .map_err(Fail::into_job)?;
+        }
         // The sign-in device is made from the root the removed device holds. It ends before any new key is wrapped;
         // the pass below enrolls one made from the new root.
         for sign_in in sign_ins {

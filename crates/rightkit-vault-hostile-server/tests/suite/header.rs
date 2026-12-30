@@ -77,8 +77,9 @@ fn an_older_header_is_never_taken() -> Result<()> {
     let found = b.sync.sync_header(&mut b.vault, Some(&one))?;
     assert!(!found.adopted);
     assert!(b.opens_with(NEW) && !b.opens_with(OLD));
-    // And it puts the current one back over the old.
-    assert!(found.publish.is_some_and(|r| r.version > two.version));
+    // And it puts the current one back over the old, at the version it has: a higher one would let a device the
+    // server kept in the dark pass its own old header off as new.
+    assert!(found.publish.is_some_and(|r| r.version == two.version));
     Ok(())
 }
 

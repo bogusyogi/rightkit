@@ -161,6 +161,19 @@ enum Change {
     Failed(CoreError),
 }
 
+/// `report` with `fields` set.
+fn with_fields(
+    report: &str,
+    fields: impl IntoIterator<Item = (&'static str, Value)>,
+) -> Result<String> {
+    let mut report: serde_json::Map<String, Value> =
+        serde_json::from_str(report).map_err(|_| CoreError::internal())?;
+    for (name, value) in fields {
+        report.insert(name.to_string(), value);
+    }
+    json_text(&Value::Object(report))
+}
+
 // ---- sync ---------------------------------------------------------------------------------------------------------
 
 /// This browser's sync. Holds the device's keys while the vault is open; drop it with the `Core`.
@@ -453,11 +466,8 @@ impl WebSync {
 
     /// The report of a step that is to be stored before the next one runs.
     fn step(&self, core: &mut Core) -> Result<String> {
-        let mut report: Value =
-            serde_json::from_str(&self.report(core)?).map_err(|_| CoreError::internal())?;
-        report["roster"] = Value::Null;
-        report["more"] = json!(true);
-        json_text(&report)
+        let report = self.report(core)?;
+        with_fields(&report, [("roster", Value::Null), ("more", json!(true))])
     }
 
     /// The password is the new one: publish it. A failing pass must not discard the vault that says so.
@@ -467,14 +477,12 @@ impl WebSync {
             Ok(report) => (report, true),
             Err(_) => (self.report(core)?, false),
         };
-        let mut report: Value =
-            serde_json::from_str(&report).map_err(|_| CoreError::internal())?;
-        if !passed {
-            report["roster"] = Value::Null;
-        }
-        report["password_changed"] = json!(true);
-        report["sync_owed"] = json!(!(passed && self.ok()));
-        json_text(&report)
+        let changed = [
+            ("password_changed", json!(true)),
+            ("sync_owed", json!(!(passed && self.ok()))),
+        ];
+        let no_roster = (!passed).then_some(("roster", Value::Null));
+        with_fields(&report, changed.into_iter().chain(no_roster))
     }
 
     /// `POST /v2/auth/challenge` with this browser's session. `None`: no answer.
