@@ -379,9 +379,8 @@ pub fn login_update_candidate(
     let _write = filelock::hold(vault_path)?;
     let session = Session::open(vault_path, layout, root_key)?;
     let found = logins::update_candidate(&session.vault, layout, &target, username)?;
-    let found = found.map(|item| {
-        json!({ "id": item.id, "title": item.title, "revision": item.revision })
-    });
+    let found =
+        found.map(|item| json!({ "id": item.id, "title": item.title, "revision": item.revision }));
     Ok(json!({ "match": found }))
 }
 
@@ -812,7 +811,15 @@ mod tests {
             login_update_candidate(&path, &layout, &key, target, user)
                 .map(|v| v.get("match").cloned().unwrap_or_default())
         };
-        let saved = save_login(&path, &layout, &key, WEB, "Site", "person", &saved_password())?;
+        let saved = save_login(
+            &path,
+            &layout,
+            &key,
+            WEB,
+            "Site",
+            "person",
+            &saved_password(),
+        )?;
         let id = text_of(&saved, "id")?;
 
         let found = offered(WEB, "person")?;
@@ -846,14 +853,38 @@ mod tests {
             assert_eq!(kept.expose(), saved_password());
         }
         // The same offer does not serve twice.
-        let again = update_login(&path, &layout, &key, WEB, chosen, "person", &saved_password());
+        let again = update_login(
+            &path,
+            &layout,
+            &key,
+            WEB,
+            chosen,
+            "person",
+            &saved_password(),
+        );
         assert_eq!(again.err().map(|f| f.code), Some("item_changed"));
 
         // Two logins of the same user name: no offer, and no update of either.
-        save_login(&path, &layout, &key, WEB, "Second", "person", &saved_password())?;
+        save_login(
+            &path,
+            &layout,
+            &key,
+            WEB,
+            "Second",
+            "person",
+            &saved_password(),
+        )?;
         assert!(offered(WEB, "person")?.is_null());
         let chosen = (id.as_str(), revision + 1);
-        let ambiguous = update_login(&path, &layout, &key, WEB, chosen, "person", &saved_password());
+        let ambiguous = update_login(
+            &path,
+            &layout,
+            &key,
+            WEB,
+            chosen,
+            "person",
+            &saved_password(),
+        );
         assert_eq!(ambiguous.err().map(|f| f.code), Some("item_changed"));
         assert_eq!(secret_of(&dir, &key, &id)?, password());
         Ok(())
