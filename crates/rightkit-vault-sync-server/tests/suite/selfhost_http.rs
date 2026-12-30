@@ -1,16 +1,5 @@
 //! End-to-end real HTTP loopback integration tests for the native self-host server (`selfhost` feature).
 
-#![cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing
-)]
-
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;

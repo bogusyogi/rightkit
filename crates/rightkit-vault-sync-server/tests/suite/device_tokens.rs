@@ -1,9 +1,6 @@
 //! The device sign-in of `rightkit-vault-sync` (`sync-store`) and the record store of `rightkit-sync` against the native
 //! server: the first device claims it, a second one is enrolled by pairing, a revoked one is turned away.
 
-#![cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
-#![forbid(unsafe_code)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;

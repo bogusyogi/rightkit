@@ -16,7 +16,7 @@ const ORIGIN: &str = "https://sync.example.test";
 const SALT: [u8; 16] = [3; 16];
 const NONCE: [u8; 16] = [9; 16];
 const EXPIRES: u64 = 1_800_000_060;
-const VECTORS: &str = include_str!("../../rightkit-password-vault/tests/vectors/ward-v3.json");
+const VECTORS: &str = include_str!("../../../rightkit-password-vault/tests/vectors/ward-v3.json");
 
 fn transcript() -> Vec<u8> {
     worker_auth_transcript(ACCOUNT, ORIGIN, "prove", &NONCE, EXPIRES)

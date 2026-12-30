@@ -1,8 +1,6 @@
 //! Forged tombstones, substituted keys and replayed enrolments.
 
-mod common;
-
-use common::{first, join, keys, sync, ACCOUNT, COLLECTION};
+use crate::common::{first, join, keys, sync, ACCOUNT, COLLECTION};
 use rightkit_vault_hostile_server::HostileServer;
 use rightkit_vault_sync::{
     enroll_with_sign_in, sign_in_device_keys, Error, NewDeviceSession, OpDraft, OpKind,

@@ -77,14 +77,6 @@ zeroize = "1.9"
 rightkit-vault-native-host = { version = "0.3.0", path = "../rightkit-vault-native-host" }
 rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["test-vaults"] }
 
-[[test]]
-name = "browser"
-required-features = ["assembly"]
-
 [package.metadata.rightkit]
 continuous = true
 continuous_reason = "`autofill_copy` keeps one thread that looks at the vault every 5 s, on macOS, for an app that names an App Group; `ssh::SshHost` keeps one reconcile thread, woken by the host and at most every 3 s, and one accept thread for each paired agent while the vault is unlocked; `SiblingService` serves until it is shut down; `session` keeps one thread that waits on a channel for sleep, screen lock and user switch, and the OS power registration, for the life of the process."
-
-[[test]]
-name = "account"
-required-features = ["assembly"]

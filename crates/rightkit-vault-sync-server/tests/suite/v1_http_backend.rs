@@ -1,17 +1,6 @@
 //! Real two-device `rightkit-sync` `HttpBackend` integration test over loopback HTTP
 //! against the native Rust `rightkit-vault-sync-server` (`selfhost` feature).
 
-#![cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::indexing_slicing
-)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};

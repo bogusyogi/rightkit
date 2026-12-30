@@ -6,9 +6,6 @@
 //!    held key yields ZERO vault header, ZERO roster, ZERO key wraps, and CANNOT rotate
 //!    `worker_auth_pk` or access legacy `/v2/recovery/*` routes.
 
-#![cfg(not(target_arch = "wasm32"))]
-#![forbid(unsafe_code)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

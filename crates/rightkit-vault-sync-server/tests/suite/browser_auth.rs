@@ -1,8 +1,5 @@
 //! Contracts C2 and C3 on the Worker, and log compaction (S12), driven through the HTTP surface.
 
-#![cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
-#![forbid(unsafe_code)]
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 

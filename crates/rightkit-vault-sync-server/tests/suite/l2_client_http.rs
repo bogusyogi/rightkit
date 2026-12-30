@@ -2,9 +2,6 @@
 //! client publishes the sign-in device and its key wraps, and its proof, header, enrolment and
 //! rotate code makes every request.
 
-#![cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
-#![forbid(unsafe_code)]
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

@@ -1,8 +1,6 @@
 //! Rollback, fork, hidden items and replay.
 
-mod common;
-
-use common::{first, join, keys, sync, ACCOUNT, COLLECTION};
+use crate::common::{self, first, join, keys, sync, ACCOUNT, COLLECTION};
 use rightkit_vault_hostile_server::HostileServer;
 use rightkit_vault_sync::{Config, Error, Result, SyncClient};
 

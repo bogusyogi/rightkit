@@ -1,9 +1,7 @@
 //! The vault header another device wrote (a new password, a new root key) arrives through the server. It can hold a
 //! record back, offer an old one, or write its own. Real devices and vaults; made-up data only.
 
-mod common;
-
-use common::{first, join, keys, sync, ACCOUNT};
+use crate::common::{first, join, keys, sync, ACCOUNT};
 use rightkit_password_vault::{KdfParams, Vault};
 use rightkit_vault_hostile_server::HostileServer;
 use rightkit_vault_sync::header_sync::{published, SignedHeader};
