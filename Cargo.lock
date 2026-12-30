@@ -12579,6 +12579,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-circle-list"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "hex",
+ "rightkit-vault-sync",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "worker",
+]
+
+[[package]]
 name = "rightkit-clipboard"
 version = "0.1.3"
 dependencies = [

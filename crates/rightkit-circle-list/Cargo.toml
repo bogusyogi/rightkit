@@ -1,0 +1,32 @@
+[package]
+name = "rightkit-circle-list"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Reads the owner's signed device roster and answers whether an iroh endpoint is one of the owner's active devices, and until when that may be believed."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+keywords = ["roster", "iroh", "ed25519", "admission", "e2ee"]
+categories = ["authentication", "cryptography"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+# `host::Host`: the same list inside a Cloudflare Durable Object, read from the owner's D1.
+worker = ["dep:worker"]
+
+[dependencies]
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
+ed25519-dalek = "3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+worker = { version = "0.10.0", features = ["d1"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "a pure check over data the caller gives it, with the clock passed in; feature `worker` runs only on a Durable Object's requests and alarms."
