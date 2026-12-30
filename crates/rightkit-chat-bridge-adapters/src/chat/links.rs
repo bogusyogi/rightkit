@@ -492,6 +492,30 @@ const SSH_UNREACHED: [&str; 4] = [
     "couldn't run ssh",
 ];
 
+/// Over a relay the device link goes through the owner's Cloudflare, so a configured ssh goes first. `Err` when ssh
+/// never reached the computer, and the relay is next.
+fn ssh_before_relay(
+    store: Option<&Store>,
+    link: &Link,
+    env: &Envelope,
+) -> Option<(Result<Value, String>, PostTrace)> {
+    let store = store?;
+    if !super::mesh::relayed(link) {
+        return None;
+    }
+    let twin = twin_of(store, link)?;
+    let sealed = super::seal(store, &twin, env.clone());
+    let answer = post_ssh_traced(Some(store), &twin, &sealed, "transport.ssh.first");
+    if ssh_unreached(&answer) {
+        return None;
+    }
+    let trace = PostTrace {
+        transport: "ssh",
+        ..PostTrace::default()
+    };
+    Some((answer, trace))
+}
+
 /// `direct` is what the last direct way answered. It goes to the mailbox only when `unreached`:
 /// nothing was delivered and nothing was refused.
 fn or_mailbox(
@@ -543,6 +567,12 @@ pub fn post_traced_inner(
     // ssh; a refusal is terminal; a request that may have arrived is retried once (below).
     if let Some(store) = store {
         super::receipts::note_outbound(store, env, link);
+    }
+    let tried_ssh = super::mesh::relayed(link) && store.and_then(|s| twin_of(s, link)).is_some();
+    if tried_ssh {
+        if let Some(answered) = ssh_before_relay(store, link, env) {
+            return answered;
+        }
     }
     let params = deliver_params(env, verdict);
     let span = store.map(|store| super::trace::start(store, &env.id, "transport.mesh"));
@@ -641,7 +671,7 @@ pub fn post_traced_inner(
         }
         Err(failure) => {
             trace.mesh_error = Some(failure.code.clone());
-            match store.and_then(|store| {
+            match store.filter(|_| !tried_ssh).and_then(|store| {
                 twin_of(store, link).map(|twin| {
                     // The ssh link's own receiver id and chat key sign the envelope.
                     let sealed = super::seal(store, &twin, env.clone());
