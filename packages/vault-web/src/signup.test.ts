@@ -35,7 +35,7 @@ test("recoverOpenVault only pumps Rust-driven beginOpen/stepOpen requests withou
       return JSON.stringify({ done: true });
     },
   } as unknown as RecoveryMachineHandle;
-  await recoverOpenVault(machine, "code", "RPR1-TEST", "new-master-pass", async (url, body, bearer) => {
+  await recoverOpenVault(machine, { method: "code", secret: "RPR1-TEST" }, "new-master-pass",async (url, body, bearer) => {
     log.push(["http", url, body, bearer]);
     return { status: 200, body: `ans-${steps}` };
   });

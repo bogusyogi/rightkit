@@ -91,7 +91,8 @@ export interface PasswordOptions {
 
 /**
  * The stored vault: `file` is the whole sealed format 3 file (base64), with its manifest and integrity value. The other
- * fields repeat what is public in it. `recoveryWrap` is the root key wrapped for the printed recovery code.
+ * fields repeat what is public in it. `recoveryWrap` is the root key wrapped for the printed recovery code,
+ * `passkeyWrap` for the recovery passkey.
  */
 export interface VaultMeta {
   readonly format: string;
@@ -102,6 +103,7 @@ export interface VaultMeta {
   readonly deviceId: string;
   readonly file: string;
   readonly recoveryWrap?: string;
+  readonly passkeyWrap?: string;
 }
 
 /** Ceiling on the base64 text of the stored vault file. */
@@ -192,10 +194,10 @@ function isKdf(v: unknown): v is KdfParams {
 }
 
 export function isVaultMeta(v: unknown): v is VaultMeta {
-  return isRecord(v) && hasOnly(v, ["format", "suite", "vaultId", "kdf", "saltHex", "deviceId", "file", "recoveryWrap"]) &&
+  return isRecord(v) && hasOnly(v, ["format", "suite", "vaultId", "kdf", "saltHex", "deviceId", "file", "recoveryWrap", "passkeyWrap"]) &&
     typeof v["format"] === "string" && isSafeCount(v["suite"]) && isId(v["vaultId"]) && isId(v["deviceId"]) && isKdf(v["kdf"]) &&
     isHex(v["saltHex"]) && typeof v["file"] === "string" && v["file"].length <= MAX_FILE_CHARS && /^[A-Za-z0-9+/]+={0,2}$/.test(v["file"]) &&
-    (v["recoveryWrap"] === undefined || (typeof v["recoveryWrap"] === "string" && v["recoveryWrap"].length <= 4096));
+    ["recoveryWrap", "passkeyWrap"].every((k) => v[k] === undefined || (typeof v[k] === "string" && v[k].length <= 4096));
 }
 
 export function isStoredCollection(v: unknown): v is StoredCollection {

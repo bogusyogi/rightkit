@@ -14,6 +14,7 @@ import type { ViewGuard } from "./records.js";
 import { classifyRecoveryRefusal, createBackupExport, createEmergencyKit, createAccessCode, createRestore, type BackupExportOptions, type EmergencyKitOptions, type AccessCodeOptions, type RestoreOptions } from "./recoveryController.js";
 import { createRecoveryCodes, type RecoveryCodesOptions } from "./recoveryCodesController.js";
 import type { PollHost } from "./requestQueue.js";
+import { createSyncClient } from "./sync.js";
 import { createSyncConflicts, createSyncDevices, createSyncSettings, createSyncStatus, type SyncConflictsOptions, type SyncDevicesOptions, type SyncSettingsOptions, type SyncStatusOptions } from "./syncController.js";
 import { createTravelPanel, type TravelPanelOptions } from "./travelController.js";
 import { createAccountDefaults, createDeviceUnlock, createPasswordChange, deviceUnlockAction, type AccountDefaultsOptions, type DeviceUnlockOptions, type PasswordChangeOptions } from "./vaultSettingsController.js";
@@ -86,9 +87,21 @@ test("resolving keeps the picked head and revoking reports the rotated keys, the
     sync: { devicesOrOff: async () => "off", revoke: async () => ({ rotated_collections: 2 }) },
     guard, words: { failed: "failed" }, pollMs: 1, host: idle,
   }));
-  await devices.revoke({ id: "d" });
+  await devices.revoke({ id: "d" }, "typed");
   assert.deepEqual(calls, ["resolve i r", "conflicts"]);
   assert.deepEqual([devices.get().rotated, devices.get().off, devices.get().loaded, devices.get().list.length], [2, true, true, 0]);
+});
+
+test("removing a device always sends the password, and the engine's words for a missing one are shown", async () => {
+  const sent: unknown[] = [];
+  const client = createSyncClient(async (method: string, params?: unknown) => {
+    sent.push([method, params]);
+    throw new EngineError("password_required", "Enter your master password to remove this device.");
+  });
+  const devices = createSyncDevices(options<SyncDevicesOptions>({ sync: client, guard, words: { failed: "failed" }, host: idle }));
+  await devices.revoke({ id: "d" }, "");
+  assert.deepEqual(sent, [["vault.sync.revoke", { device: "d", password: "" }]]);
+  assert.equal(devices.get().notice, "Enter your master password to remove this device.");
 });
 
 test("join and pairing are ready only when the step's fields are filled", () => {

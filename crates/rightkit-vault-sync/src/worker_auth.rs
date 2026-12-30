@@ -165,6 +165,28 @@ pub fn registration(vault: &Vault) -> Result<Value> {
     }))
 }
 
+/// The one rule for a rotate whose pending change is still in `vault`: the salt a fresh challenge names decides, never
+/// a refusal by itself, which can be the answer to a repeat of a request that was applied. `challenge` is `None` when
+/// the Worker did not answer. `refused`: the request was answered with a refusal, so it cannot arrive later. `now` is
+/// this device's clock in seconds. The answer is [`Vault::settle_password_change`]'s.
+pub fn settle_rotate(
+    vault: &mut Vault,
+    challenge: Option<&[u8]>,
+    refused: bool,
+    now: u64,
+) -> Result<Option<bool>> {
+    let Some(challenge) = challenge.and_then(|body| Challenge::parse(body).ok()) else {
+        return Ok(None);
+    };
+    let now = if refused { u64::MAX } else { now };
+    vault
+        .settle_password_change(&hex_encode(&challenge.salt), now)
+        .map_err(|_| Error::Invalid {
+            what: "password change",
+            reason: "could not be written",
+        })
+}
+
 /// The answer to a recovery ticket alone: the wraps and a nonce, and nothing of the vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryChallenge {

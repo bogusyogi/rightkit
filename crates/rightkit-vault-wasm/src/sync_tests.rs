@@ -32,6 +32,14 @@ struct Worker {
     wraps: Vec<Value>,
     /// Refuse every device sign-in.
     refuse: bool,
+    /// The salt and cost of the sign-in key the Worker holds.
+    auth: (Value, Value),
+    /// A rotate is applied, its answer is lost and the Worker says nothing more about passwords.
+    lose_rotate: bool,
+    silent_auth: bool,
+    /// A rotate is applied and then refused.
+    refuse_applied: bool,
+    rotates: usize,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -80,7 +88,24 @@ impl Worker {
                 json!({ "token": "synthetic", "expiresIn": 600 })
             });
         }
+        if path == "/v2/auth/rotate" {
+            self.rotates += 1;
+            self.auth = (body.get("salt")?.clone(), body.get("kdf")?.clone());
+            if self.lose_rotate {
+                self.silent_auth = true;
+            }
+            return Some(json!({}));
+        }
         call.bearer?;
+        if path == "/v2/auth/challenge" {
+            if self.silent_auth {
+                return None;
+            }
+            return Some(json!({
+                "salt": self.auth.0, "kdf": self.auth.1,
+                "nonce": "07".repeat(16), "expires_at": 4_000_000_000_u64,
+            }));
+        }
         Some(match (call.post, path) {
             (false, "/v2/sync/roster") => {
                 json!({ "entries": self.roster.iter().skip(number("after")).collect::<Vec<_>>() })
@@ -176,6 +201,11 @@ struct Net(RefCell<Worker>);
 impl Net {
     fn send(&self, call: Call<'_>) -> Option<Reply> {
         let answer = self.0.borrow_mut().answer(&call);
+        if call.path == "/v2/auth/rotate" && self.0.borrow().lose_rotate {
+            return None;
+        }
+        let answer =
+            answer.filter(|_| call.path != "/v2/auth/rotate" || !self.0.borrow().refuse_applied);
         Some(Reply {
             status: if answer.is_some() { 200 } else { 401 },
             body: answer.map_or_else(Vec::new, |v| v.to_string().into_bytes()),
@@ -220,8 +250,14 @@ fn browser() -> TestRes<Browser> {
         field(&claim, "deviceKeys")?.to_string(),
         field(&claim, "pin")?.to_string(),
     );
+    let cost = |name: &str| persisted.pointer(&format!("/meta/kdf/{name}")).cloned();
+    let auth = (
+        persisted.pointer("/meta/saltHex").ok_or("no salt")?.clone(),
+        json!({ "memory_kib": cost("memoryKib"), "iterations": cost("iterations"), "lanes": cost("lanes") }),
+    );
     let net = Net(RefCell::new(Worker {
         account: ACCOUNT.to_string(),
+        auth,
         roster: vec![entry],
         ..Worker::default()
     }));
@@ -311,6 +347,94 @@ fn a_first_sync_runs_both_passes_and_says_whether_everything_was_sent() -> TestR
     let net = &b.net;
     let (_, sent) = sync.first_sync(&mut b.core, &|call| net.send(call), NOW)?;
     assert!(!sent);
+    Ok(())
+}
+
+const NEW: &str = "violet anchor pudding 41";
+
+impl Browser {
+    /// One step of a password change: what the worker would store.
+    fn change(&mut self, sync: &mut WebSync) -> TestRes<Value> {
+        let net = &self.net;
+        let report = sync.change_password(
+            &mut self.core,
+            Zeroizing::new(PASSWORD.into()),
+            Zeroizing::new(NEW.into()),
+            &|call| net.send(call),
+            NOW,
+        )?;
+        Ok(serde_json::from_str(&report)?)
+    }
+}
+
+/// What a reload would open from the storage `report` asked for.
+fn reload(report: &Value, password: &str) -> TestRes<Core> {
+    let persisted = field(report, "persisted")?.to_string();
+    Ok(Core::open(&persisted, Zeroizing::new(password.into()))?)
+}
+
+#[test]
+fn the_change_is_in_storage_before_the_worker_is_told() -> TestRes {
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    let first = b.change(&mut sync)?;
+    assert_eq!(first.get("more"), Some(&json!(true)));
+    assert_eq!(b.net.0.borrow().rotates, 0);
+    assert!(reload(&first, PASSWORD).is_ok() && reload(&first, NEW).is_ok());
+
+    let second = b.change(&mut sync)?;
+    assert_eq!(b.net.0.borrow().rotates, 1);
+    assert_eq!(second.get("password_changed"), Some(&json!(true)));
+    assert!(reload(&second, NEW).is_ok() && reload(&second, PASSWORD).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_lost_answer_and_a_reload_are_finished_by_the_next_pass() -> TestRes {
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    let stored = b.change(&mut sync)?;
+    b.net.0.borrow_mut().lose_rotate = true;
+    assert!(b.change(&mut sync).is_err());
+
+    {
+        let mut worker = b.net.0.borrow_mut();
+        worker.lose_rotate = false;
+        worker.silent_auth = false;
+    }
+    assert!(reload(&stored, PASSWORD).is_ok());
+    b.core = reload(&stored, NEW)?;
+    let mut sync = b.open(None)?;
+    let report = b.pass(&mut sync, NOW + 1000.0)?;
+    assert!(reload(&report, NEW).is_ok() && reload(&report, PASSWORD).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_refusal_of_a_rotate_the_worker_took_commits_it() -> TestRes {
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    b.change(&mut sync)?;
+    b.net.0.borrow_mut().refuse_applied = true;
+    let report = b.change(&mut sync)?;
+    assert_eq!(report.get("password_changed"), Some(&json!(true)));
+    assert!(reload(&report, NEW).is_ok() && reload(&report, PASSWORD).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_pass_that_fails_after_the_change_still_returns_what_to_store() -> TestRes {
+    let mut b = browser()?;
+    let mut pin: Value = serde_json::from_str(&b.records.2)?;
+    *pin.get_mut("rosterHash").ok_or("no hash")? = json!("00".repeat(32));
+    b.records.2 = pin.to_string();
+    let mut sync = b.open(None)?;
+    b.change(&mut sync)?;
+    let report = b.change(&mut sync)?;
+    assert_eq!(report.get("password_changed"), Some(&json!(true)));
+    assert_eq!(report.get("sync_owed"), Some(&json!(true)));
+    assert_eq!(report.get("roster"), Some(&Value::Null));
+    assert!(reload(&report, NEW).is_ok() && reload(&report, PASSWORD).is_err());
     Ok(())
 }
 

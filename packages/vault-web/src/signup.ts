@@ -126,7 +126,6 @@ export async function driveSignUp(machine: SignUpMachineHandle, action: SignUpAc
 /** The generated `SignInMachine` (`signin.rs`). Each request is `{ url, bearer, body }` as JSON. */
 export interface SignInMachineHandle {
   accountRequest(email: string, password: string, totp: string): string;
-  oauthRequest?(provider: string, idToken: string, nonce: string | undefined): string;
   bindEmailRequest?(email: string, password: string, totpSeed: string | undefined): string;
   accountAnswer(status: number, body: string): string;
   challengeRequest(): string;
@@ -142,7 +141,15 @@ export interface SignInMachineHandle {
 export interface SignInMachineStatic {
   new (): SignInMachineHandle;
   accountRequest?(email: string, password: string, totp: string): string;
-  oauthRequest?(provider: string, idToken: string, nonce: string | undefined): string;
+  providerBegin?(provider: string, clientId: string, redirectUri: string): string;
+  providerReturned?(callback: string, tabKey: string, sealed: string): string;
+}
+
+/** Keep `tabKey` for this tab and `sealed` in the browser, then go to `url` in this tab. */
+export interface ProviderRedirect {
+  readonly url: string;
+  readonly tabKey: string;
+  readonly sealed: string;
 }
 
 /** The generated `RecoveryMachine` (`recovery.rs`, Contracts 1.2 + 1.4 + R9). */
@@ -153,7 +160,7 @@ export interface RecoveryMachineHandle {
   bindEmailRequest(email: string, password: string, totpSeed: string | undefined): string;
   bindAnswer(status: number, body: string): string;
   beginOpenWithCode(recoveryCode: string, newPassword: string): string;
-  beginOpenWithPrf(prfHex: string, newPassword: string): string;
+  beginOpenWithPrf(output: Uint8Array, newPassword: string): string;
   stepOpen(status: number, body: string): string;
   takeVault(): { core: unknown; persisted: string; deviceKeys: string; pin: string; address: string; newRecoveryCode: string } | undefined;
   free(): void;
@@ -176,18 +183,23 @@ export async function signInAccount(machine: SignInMachineHandle, email: string,
   return JSON.parse(machine.accountAnswer(answer.status, answer.body)) as { syncAddress: string | null };
 }
 
-/** Level 1 via Google/Apple OAuth: finds the vault's address. */
-export async function signInOAuth(
+/** "Continue with Google / Apple": the core makes the address, the state and the nonce. */
+export function signInProviderBegin(staticHandle: SignInMachineStatic, provider: string, clientId: string, redirectUri: string): ProviderRedirect {
+  if (staticHandle.providerBegin === undefined) throw new Error("abi: The vault core and this web build do not match.");
+  return JSON.parse(staticHandle.providerBegin(provider, clientId, redirectUri)) as ProviderRedirect;
+}
+
+/** The provider's answer: the core checks it and builds the sign-in request; finds the vault's address. */
+export async function signInProviderReturned(
   machine: SignInMachineHandle,
-  staticHandle: SignInMachineStatic | undefined,
-  provider: string,
-  idToken: string,
-  nonce: string | undefined,
+  staticHandle: SignInMachineStatic,
+  callback: string,
+  tabKey: string,
+  sealed: string,
   http: AccountHttp,
 ): Promise<{ syncAddress: string | null }> {
-  const make = staticHandle?.oauthRequest ?? machine.oauthRequest;
-  if (make === undefined) throw new Error("abi: The vault core and this web build do not match.");
-  const answer = await post(make(provider, idToken, nonce), http);
+  if (staticHandle.providerReturned === undefined) throw new Error("abi: The vault core and this web build do not match.");
+  const answer = await post(staticHandle.providerReturned(callback, tabKey, sealed), http);
   return JSON.parse(machine.accountAnswer(answer.status, answer.body)) as { syncAddress: string | null };
 }
 
@@ -230,11 +242,15 @@ export async function recoverBindEmail(
   return JSON.parse(machine.bindAnswer(answer.status, answer.body)) as { syncAddress: string | null };
 }
 
+/** What is held when the master password is forgotten: the printed code, or the recovery passkey's PRF output. */
+export type RecoveryUnlock =
+  | { readonly method: "code"; readonly secret: string }
+  | { readonly method: "prf"; readonly output: Uint8Array };
+
 /** R9 + Contracts 1.2/1.4 recovery: Rust drives every Worker step; TypeScript only sends the request it is handed. */
 export async function recoverOpenVault(
   machine: RecoveryMachineHandle,
-  method: "code" | "prf",
-  secret: string,
+  unlock: RecoveryUnlock,
   newPassword: string,
   http: AccountHttp,
 ): Promise<void> {
@@ -242,9 +258,9 @@ export async function recoverOpenVault(
     readonly done: boolean;
     readonly request?: { readonly url: string; readonly bearer: string | null; readonly body: string };
   }
-  const initial = method === "prf"
-    ? machine.beginOpenWithPrf(secret, newPassword)
-    : machine.beginOpenWithCode(secret, newPassword);
+  const initial = unlock.method === "prf"
+    ? machine.beginOpenWithPrf(unlock.output, newPassword)
+    : machine.beginOpenWithCode(unlock.secret, newPassword);
   let step = JSON.parse(initial) as Step;
   while (!step.done && step.request !== undefined) {
     const answer = await http(step.request.url, step.request.body, step.request.bearer ?? undefined);

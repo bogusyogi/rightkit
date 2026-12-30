@@ -134,7 +134,7 @@ impl PasskeyHost {
             LIST => list(vault, params),
             ALL => all(vault, params),
             CREATE => create(vault, params, now, backed_up),
-            GET => get(vault, params, now),
+            GET => get(vault, params, now, backed_up),
             _ => Err(refuse("unknown_method", "unknown method")),
         })?;
         if method == CREATE
@@ -524,7 +524,7 @@ fn create(vault: &mut Vault, params: &Value, now: u64, backed_up: bool) -> JobRe
 
 /// `vault.passkey.get`: `{credential_id, authenticator_data, signature, user_handle, client_extension_results}`.
 /// The core checks the caller, the RP ID against the credential's own and the allow list again, whatever the provider's chooser did.
-fn get(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
+fn get(vault: &mut Vault, params: &Value, now: u64, backed_up: bool) -> JobResult<Value> {
     require_verification(params)?;
     let rp = rp_id(params)?;
     let hash = hash32(params, "client_data_hash")?;
@@ -546,6 +546,8 @@ fn get(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
         extensions,
     };
     let ctx = context(rp, hash, pk::UserProof::Verification);
+    // Computed per assertion: a flag change alone is not written, but goes with any write made below.
+    entry.credential.refresh_backup_state(backed_up);
     let assertion = pk::get(&options, &ctx, &mut entry.credential).map_err(passkey_error)?;
     let large_blob_written = assertion
         .client_extension_results
@@ -695,6 +697,7 @@ mod tests {
                 "extensions": { "largeBlob": { "write": "bWFkZS11cA" } },
             }),
             2,
+            false,
         )
         .unwrap_or_default();
         assert_eq!(
@@ -711,6 +714,7 @@ mod tests {
                 "extensions": { "prf": { "eval": { "first": "c2FsdA" } }, "largeBlob": { "read": true } },
             }),
             3,
+            false,
         )
         .unwrap_or_default();
         assert_eq!(
@@ -753,6 +757,81 @@ mod tests {
                 .map(|e| e.code.to_string()),
             Some("unknown_method".to_string())
         );
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+    }
+
+    #[test]
+    fn an_assertion_reports_the_current_backup_state_and_never_lowers_it() {
+        use rightkit_password_vault::KdfParams;
+
+        let dir = std::env::temp_dir().join(format!("rk-passkeys-bs-{}", std::process::id()));
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let Ok(mut vault) = Vault::create(
+            &dir.join("vault"),
+            "made-up test passphrase 41",
+            "Personal",
+            KdfParams::minimum(),
+        ) else {
+            unreachable!("a made-up vault is created")
+        };
+        // The BE (0x08) and BS (0x10) bits of an answer.
+        let backup_bits = |answer: &Value| {
+            answer["authenticator_data"]
+                .as_str()
+                .and_then(|s| Base64UrlUnpadded::decode_vec(s).ok())
+                .and_then(|data| data.get(32).map(|flags| flags & 0x18))
+        };
+        let hash = Base64UrlUnpadded::encode_string(&[5u8; 32]);
+        let ask = |vault: &mut Vault, id: &str, backed_up: bool| {
+            get(
+                vault,
+                &json!({ "rp_id": "example.com", "user_proof": "verification",
+                    "client_data_hash": hash, "credential_id": id }),
+                2,
+                backed_up,
+            )
+            .unwrap_or_default()
+        };
+        let register = |vault: &mut Vault, user: &str, backed_up: bool| {
+            create(
+                vault,
+                &json!({ "rp_id": "example.com", "user_proof": "verification",
+                    "client_data_hash": hash, "user": { "id": user, "name": "u@example.com" }, "algorithms": [-7] }),
+                1,
+                backed_up,
+            )
+            .unwrap_or_default()
+        };
+
+        let made = register(&mut vault, "AQID", false);
+        assert_eq!(backup_bits(&made), Some(0x08));
+        let id = made["credential_id"].as_str().unwrap_or_default();
+        assert_eq!(backup_bits(&ask(&mut vault, id, false)), Some(0x08));
+        assert_eq!(backup_bits(&ask(&mut vault, id, true)), Some(0x18));
+
+        let made = register(&mut vault, "BAUG", true);
+        let id = made["credential_id"].as_str().unwrap_or_default();
+        assert_eq!(backup_bits(&ask(&mut vault, id, false)), Some(0x18));
+
+        let options = pk::CreationOptions {
+            rp_id: Some("example.com".to_string()),
+            user_handle: vec![7, 8, 9],
+            user_name: "u@example.com".to_string(),
+            user_display_name: String::new(),
+            algorithms: Vec::new(),
+            exclude_credentials: Vec::new(),
+            user_verification: pk::UserVerification::Required,
+            backup: pk::Backup::DeviceBound,
+            extensions: pk::CreationExtensions::default(),
+        };
+        let ctx = context("example.com", [0u8; 32], pk::UserProof::Verification);
+        let Ok(bound) = pk::create(&options, &ctx, &[]) else {
+            unreachable!("a device-bound credential is created")
+        };
+        assert!(store_new(&mut vault, &bound.credential, 1).is_ok());
+        let id = Base64UrlUnpadded::encode_string(bound.credential.credential_id());
+        assert_eq!(backup_bits(&ask(&mut vault, &id, true)), Some(0));
         let _removed = std::fs::remove_dir_all(&dir).is_ok();
     }
 }

@@ -5,12 +5,12 @@
 //  - Revocation is believed only from the signed roster. A server saying "revoked" causes a re-read, never a wipe.
 //  - A passkey record is made only from a vault just opened with the master password, and stored only after two ceremonies.
 import { CiphertextStore, type StoreBackend } from "../store.js";
-import type { Envelope, PersistedVault } from "../types.js";
-import { type EnrollCopy, EnrollError, enrollCoded } from "./errors.js";
+import type { PersistedVault } from "../types.js";
+import { type EnrollCopy, EnrollError } from "./errors.js";
 import { type EnrollDatabase, EnrollStoreError, EnrollStore, finishRevocationWipe, withEnrollStore } from "./store.js";
-import { ENROLL_LIMITS, b64url, hex, prfContextOf, type DeviceRecord, type PrfRecord, type RosterPin } from "./types.js";
+import { ENROLL_LIMITS, type DeviceRecord, type RosterPin } from "./types.js";
 import type { EnrollCommandMap, EnrollCommandName, EnrollReply, EnrollRequest, EnrollStatus, PrfCreateOptions } from "./protocol.js";
-import type { EnrollCoreHandle, EnrollWasm } from "./wasm.js";
+import type { EnrollWasm, PrfEnrollmentSteps } from "./wasm.js";
 
 /** The part of a dedicated worker's global scope this file uses. */
 export interface EnrollWorkerScope {
@@ -32,30 +32,14 @@ export interface EnrollWorkerDeps {
   readonly copy: EnrollCopy;
 }
 
-type PrfEnrollmentSlot = {
-  stage: string;
-  core?: EnrollCoreHandle;
-  persisted?: PersistedVault;
-  account?: string;
-  deviceId?: string;
-  deviceKeys?: Envelope;
-  prfSalt?: string;
-  kdfSalt?: string;
-  credentialId?: string;
-  envelope?: Envelope;
-  canary?: Envelope;
-  deadline: number;
-  timer?: ReturnType<typeof setTimeout>;
-};
-
 const nowSeconds = () => Math.floor(Date.now() / 1000);
-const randomBytes = (n: number): Uint8Array => crypto.getRandomValues(new Uint8Array(n));
 
 /** Start serving enrollment commands. Posts `{ enrollReady: true }` once every handler is installed. */
 export function startEnrollWorker(deps: EnrollWorkerDeps): void {
   const { scope, wasm, copy } = deps;
-  // Session state. All of it is memory only and dies with the worker.
-  const prf: PrfEnrollmentSlot = { stage: "idle", deadline: 0 };
+  // The passkey enrolment is the core's (`prf_enroll.rs`). It and this timer are memory only and die with the worker.
+  let prf: PrfEnrollmentSteps | undefined;
+  let prfTimer: ReturnType<typeof setTimeout> | undefined;
 
   // The vault package's store, opened once per worker and reused by every command. A failed open is not kept, so the next
   // call retries.
@@ -77,12 +61,9 @@ export function startEnrollWorker(deps: EnrollWorkerDeps): void {
   }
 
   function resetPrf(): void {
-    if (prf.timer !== undefined) clearTimeout(prf.timer);
-    try { prf.core?.free(); } catch { /* freed */ }
-    delete prf.core; delete prf.persisted; delete prf.account; delete prf.deviceId; delete prf.deviceKeys; delete prf.prfSalt;
-    delete prf.kdfSalt; delete prf.credentialId; delete prf.envelope; delete prf.canary; delete prf.timer;
-    prf.stage = "idle";
-    prf.deadline = 0;
+    if (prfTimer !== undefined) clearTimeout(prfTimer);
+    prfTimer = undefined;
+    prf?.reset();
   }
 
   // Commands run one at a time.
@@ -162,64 +143,32 @@ export function startEnrollWorker(deps: EnrollWorkerDeps): void {
   // Passkey (WebAuthn PRF) remembered browser
   // -------------------------------------------------------------------------------------------------------------
 
-  function prfAlive(stage: string): void {
-    if (prf.stage !== stage || !prf.core || Date.now() > prf.deadline) {
-      resetPrf();
-      throw new EnrollError("expired");
-    }
-  }
-
   async function prfBegin({ password }: { password: string }): Promise<PrfCreateOptions> {
     resetPrf();
-    if (password.length === 0 || password.length > 1024) throw new EnrollError("invalid");
-    const persisted: PersistedVault | undefined = await (await packageStore()).readVault();
+    const vault = await packageStore();
+    const persisted: PersistedVault | undefined = await vault.readVault();
     if (!persisted) throw new EnrollError("invalid", copy.noVault);
     const device = await withEnroll((s) => s.readDevice());
-    const vaultSync = await (await packageStore()).readSync();
-    // Validation gate: a core is opened with the master password, here, now. A PRF record can be built from no other
-    // starting point, and the core refuses `sealForPrf` on a core that was not opened this way.
-    const core = await wasm.openCoreForPrf(persisted, password);
-    prf.core = core;
-    prf.persisted = persisted;
-    prf.account = persisted.meta.vaultId;
-    prf.deviceId = persisted.meta.deviceId;
-    if (device && device.account === persisted.meta.vaultId && device.deviceId === persisted.meta.deviceId) {
-      prf.deviceKeys = device.keys;
-    } else if (vaultSync.deviceKeys) {
-      // A browser that made its vault holds its sealed device keys in the vault store's sync records.
-      prf.deviceKeys = vaultSync.deviceKeys;
-    }
-    prf.prfSalt = hex(randomBytes(32));
-    prf.kdfSalt = hex(randomBytes(32));
-    prf.deadline = Date.now() + ENROLL_LIMITS.prfWindowMs;
-    prf.timer = setTimeout(resetPrf, ENROLL_LIMITS.prfWindowMs);
-    prf.stage = "begun";
-    return {
-      rpName: deps.passkey.rpName,
-      userId: b64url(randomBytes(16)),
-      userName: `${deps.passkey.userLabel} ${persisted.meta.deviceId.slice(0, 12)}`,
-      challenge: b64url(randomBytes(32)),
-      prfSalt: prf.prfSalt,
-    };
+    const { deviceKeys: syncDeviceKeys } = await vault.readSync();
+    prf ??= await wasm.prfEnrollment();
+    const options = prf.begin({ persisted, password, device, syncDeviceKeys, rpName: deps.passkey.rpName, userLabel: deps.passkey.userLabel }, Date.now());
+    // Drops the held keys when the core's window ends, even if no further step arrives.
+    prfTimer = setTimeout(resetPrf, prf.remainingMs(Date.now()));
+    return options;
+  }
+
+  /** The enrolment under way. The core decides whether the step asked of it is allowed. */
+  function underWay(): PrfEnrollmentSteps {
+    if (!prf) throw new EnrollError("expired");
+    return prf;
   }
 
   async function prfRegister({ credentialId, output }: { credentialId: string; output: Uint8Array }): Promise<{ verifyChallenge: string }> {
     try {
-      prfAlive("begun");
-      if (!/^[A-Za-z0-9_-]{1,1024}$/.test(credentialId) || !(output instanceof Uint8Array)) throw new EnrollError("invalid");
-      const { core, account, deviceId, kdfSalt } = prf;
-      if (!core || !account || !deviceId || !kdfSalt) throw new EnrollError("expired");
-      // Each use of the output gets its own copy; every copy is zeroed by the call that consumed it.
-      const vaultCtx = prfContextOf(account, deviceId, credentialId, "vault");
-      const canaryCtx = prfContextOf(account, deviceId, credentialId, "canary");
-      prf.envelope = wasm.sealVaultForPrf(core, output.slice(), vaultCtx, kdfSalt, prf.deviceKeys);
-      prf.canary = wasm.sealCanary(output.slice(), canaryCtx, kdfSalt);
-      prf.credentialId = credentialId;
-      prf.stage = "registered";
-      return { verifyChallenge: b64url(randomBytes(32)) };
+      return underWay().register(credentialId, output, Date.now());
     } catch (error) {
       resetPrf();
-      return enrollCoded(error);
+      throw error;
     } finally {
       output.fill(0);
     }
@@ -227,24 +176,11 @@ export function startEnrollWorker(deps: EnrollWorkerDeps): void {
 
   async function prfVerify({ output }: { output: Uint8Array }): Promise<{ enabled: true }> {
     try {
-      prfAlive("registered");
-      const { account, deviceId, kdfSalt, prfSalt, credentialId, envelope, canary, persisted } = prf;
-      if (!account || !deviceId || !kdfSalt || !prfSalt || !credentialId || !envelope || !canary || !persisted || !(output instanceof Uint8Array)) throw new EnrollError("expired");
-      // A second, fresh ceremony must reproduce the same PRF output. Two proofs before anything is stored:
-      //  1. the canary sealed under the first output opens under this one;
-      //  2. the real envelope opens the stored vault under this one.
-      const canaryOk = wasm.openCanary(output.slice(), prfContextOf(account, deviceId, credentialId, "canary"), kdfSalt, canary);
-      if (!canaryOk) throw new EnrollError("unsupported");
-      const vaultOk = await wasm.trialOpenWithPrf(persisted, output.slice(), prfContextOf(account, deviceId, credentialId, "vault"), kdfSalt, envelope);
-      if (!vaultOk) throw new EnrollError("unsupported");
-      const record: PrfRecord = { version: 1, account, deviceId, credentialId, prfSalt, kdfSalt, envelope, createdAt: nowSeconds() };
+      const record = underWay().verify(output, Date.now());
       await withEnroll((s) => s.putPrf(record));
-      resetPrf();
       return { enabled: true };
-    } catch (error) {
-      resetPrf(); // nothing is stored on any failure; the record exists only after both proofs
-      return enrollCoded(error);
     } finally {
+      resetPrf(); // nothing is stored on any failure; the record exists only after both proofs
       output.fill(0);
     }
   }

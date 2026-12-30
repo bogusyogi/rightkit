@@ -360,7 +360,8 @@ public final class VaultSessionLockController {
             return lockGeneration == generation && isUnlocked
         } catch {
             guard lockGeneration == generation else { return false }
-            phase = wasInvalidated ? .biometricsInvalidated : .locked
+            // With no key stored there is nothing for an unlock screen to read.
+            phase = wasInvalidated ? .biometricsInvalidated : rootKeys.exists() ? .locked : .unpaired
             lastError = "That password did not unlock the vault."
             return false
         }
