@@ -34,6 +34,7 @@ fn hostile(port: u16) -> String {
           if (navigator.mediaDevices) mic = await ask(navigator.mediaDevices.getUserMedia({{audio: true}}).then(() => 'granted', (e) => e.name));
           document.title = 'asked notes=' + notes + ' mic=' + mic;
           window.open('/bounce', 'w', 'width=300,height=200');
+          if (navigator.userAgent.includes('Windows')) window.open('/selfclose', 's', 'width=200,height=200');
           setTimeout(() => {{ location.href = 'http://localhost:{port}/out-page'; }}, 2500);
         }})()</script>"
     )
@@ -59,6 +60,7 @@ fn answer(mut stream: TcpStream, port: u16, asked: &Log) -> std::io::Result<()> 
     let (status, body) = match path.as_str() {
         "/" => ("200 OK", hostile(port)),
         "/stay" => ("200 OK", STAY.into()),
+        "/selfclose" => ("200 OK", "<script>window.close()</script>".into()),
         "/bounce" | "/redirecting" => ("302 Found", String::new()),
         _ => ("200 OK", "<title>OUTSIDE</title>".into()),
     };
@@ -237,6 +239,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             at.starts_with("http://127.0.0.1")
                         },
+                    ),
+                    // It can only be gone by closing its window: the page itself asks to close.
+                    (
+                        "a popup closed itself",
+                        mac || asked.iter().any(|p| p == "/selfclose"),
                     ),
                     ("no popup stayed open", popups == 0),
                     (
