@@ -213,7 +213,6 @@ public final class VaultPhoneSync {
             defer { request.resetBytes(in: 0..<request.count) }
             let sent = request
             let library = self.library
-            let locks = session.lockCount
             var reply = try await session.withActiveRootKey(countsAsActivity: false) { key in
                 let owned = key.withUnsafeBytes { Data($0) }
                 return try await Task.detached {
@@ -247,7 +246,7 @@ public final class VaultPhoneSync {
             // Another device rotated the root key: the old one no longer opens this vault.
             if let text = status.rootKey, var key = Data(base64Encoded: text) {
                 defer { key.resetBytes(in: 0..<key.count) }
-                try await session.adoptRotatedRootKey(key, ifNotLockedSince: locks)
+                try await session.adoptRotatedRootKey(key)
                 guard current else { return .notSent }
             }
             state = status.code == "ok"

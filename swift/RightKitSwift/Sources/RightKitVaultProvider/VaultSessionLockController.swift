@@ -452,13 +452,11 @@ public final class VaultSessionLockController {
         try await adoptInstalledVault(rootKey: rootKey, restore: false)
     }
 
-    /// Counts the locks. A caller that waits for something reads it before and passes it to `adoptRotatedRootKey`.
-    var lockCount: UInt64 { lockGeneration }
-
-    /// Takes the root key another device rotated, which a sync pass brought. A session that was locked since `count`
-    /// was read stays locked: only the key stored for Face ID or Touch ID is replaced, or it would open nothing.
-    func adoptRotatedRootKey(_ rootKey: Data, ifNotLockedSince count: UInt64) async throws {
-        if lockGeneration == count, isUnlocked { return try await adoptInstalledVault(rootKey: rootKey) }
+    /// Takes the root key another device rotated, which a sync pass brought. A session locked meanwhile stays locked:
+    /// only the key stored for Face ID or Touch ID is replaced, or it would open nothing. One that the person has
+    /// unlocked again takes the key, or it would go on with one that opens nothing.
+    func adoptRotatedRootKey(_ rootKey: Data) async throws {
+        if isUnlocked { return try await adoptInstalledVault(rootKey: rootKey) }
         guard let key = WipedKey(rootKey) else { return }
         try await inOrder { try self.renewStoredKey(key.bytes, restore: false) }
     }

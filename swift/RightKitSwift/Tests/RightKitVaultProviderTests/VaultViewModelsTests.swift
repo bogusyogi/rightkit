@@ -3417,6 +3417,31 @@ final class VaultPhoneFaultTests: XCTestCase {
         XCTAssertEqual(keys.storedKey, fresh, "Face ID would open nothing with the old key")
     }
 
+    func testASessionUnlockedAgainDuringAPassTakesTheNewRootKey() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        // Face ID is on: a key is stored, and it is the old one.
+        try keys.store(Data(repeating: 3, count: 32))
+        let fresh = Data(repeating: 9, count: 32)
+        let rotated = fresh.base64EncodedString()
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"root_key_b64":"\#(rotated)"}"#
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextSync = gate
+        let pass = Task { await phone.sync() }
+        await eventually { library.syncHeld }
+        await session.lock()
+        let opened = await session.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(opened && session.isUnlocked)
+        gate.signal()
+        await pass.value
+        XCTAssertTrue(session.isUnlocked)
+        let held = try await session.withActiveRootKey { $0 }
+        XCTAssertEqual(held, fresh)
+        XCTAssertEqual(keys.storedKey, fresh, "Face ID would open nothing with the old key")
+    }
+
     func testAFailedSetUpKeepsTheAccountUntilItsKeysAreCleared() async throws {
         let url = try vaultFile()
         let phone = makePhone(url, makeSession(url), try ownDefaults())
