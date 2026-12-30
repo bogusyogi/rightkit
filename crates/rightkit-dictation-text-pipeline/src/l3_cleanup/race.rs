@@ -50,7 +50,7 @@ pub(crate) fn first_accepted(
                 }
             }
             Err(RecvTimeoutError::Timeout) if asked == 1 => {}
-            Err(_) => return Err("timeout"),
+            Err(_) => return Err(last_error),
         }
         if asked == 1 {
             ask(1, limit.saturating_sub(started.elapsed()), send.clone());
