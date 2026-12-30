@@ -6,8 +6,8 @@ import type { EngineCall } from "./engine.js";
 
 /** The commands this client sends. */
 export type VaultCommand =
-  | "vault.account.create"
-  | "vault.account.sign_in"
+  | "vault.account.browser_begin"
+  | "vault.account.browser_finish"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -107,8 +107,6 @@ export interface ItemUpdate extends Omit<ItemDraft, "id" | "secrets"> {
 
 export interface PasswordOptions { length?: number; lower?: boolean; upper?: boolean; digits?: boolean; symbols?: boolean }
 
-/** What the two account calls take. The engine refuses an account password equal to the master password. */
-export interface AccountEntry { email: string; account_password: string; password: string; totp_code?: string }
 
 /** The typed calls over an injected engine call. */
 export function createVaultClient(call: EngineCall<VaultCommand>) {
@@ -120,10 +118,10 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     /** `accountId` is the level-1 account the vault belongs to (contract C1): sign up first, then create. */
     create: (accountId: string, password: string, collection?: string) =>
       call<{ account: string }>("vault.create", collection ? { account_id: accountId, password, collection } : { account_id: accountId, password }),
-    /** Signs up with the account service and makes this device's vault for that account. */
-    accountCreate: (entry: AccountEntry) => call<{ account: string }>("vault.account.create", { ...entry }),
-    /** Brings an existing vault to this device with the account and the master password. It is left locked. */
-    accountSignIn: (entry: AccountEntry) => call<{ account: string }>("vault.account.sign_in", { ...entry }),
+    /** Listens on this computer for a sign-in at the site. `page` is to be opened in the person's own browser. */
+    accountBrowserBegin: () => call<{ page: string }>("vault.account.browser_begin"),
+    /** Waits for that sign-in and brings the account's vault to this device. It is left locked. */
+    accountBrowserFinish: (password: string) => call<{ account: string }>("vault.account.browser_finish", { password }),
     unlock: (password: string) => call<VaultStatus>("vault.unlock", { password }),
     unlockDevice: () => call<VaultStatus>("vault.unlock_device"),
     enrollDevice: () => call<VaultStatus>("vault.enroll_device"),

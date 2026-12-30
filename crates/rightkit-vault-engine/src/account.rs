@@ -4,6 +4,8 @@
 //! ```text
 //! vault.account.create  {email, account_password, password, collection?} -> {account}
 //! vault.account.sign_in {email, account_password, password, totp_code?}   -> {signed_in, account, device_id}
+//! vault.account.browser_begin  {}         -> {page}
+//! vault.account.browser_finish {password} -> {signed_in, account, device_id}
 //! ```
 //!
 //! The account is signed up first, because its id is the vault's account id; then the vault is created with the master
@@ -11,14 +13,21 @@
 //! the verifier `rightkit-account-service` makes. When the address already has an account (an earlier try that stopped
 //! between the two steps), the account password signs in to it and the vault is made for it.
 //!
+//! A person whose account is the site's own signs in through their browser: the window opens `page` there, and
+//! `browser_finish` waits until the browser comes back to this computer, then opens the vault with the master password.
+//! The vault is made at the site, so an account without one is told so (`no_vault`).
+//!
 //! Signing in proves the master password to the person's own sync server (C2), takes the vault header and device list
 //! from it, has `vault.sync.sign_in` write the vault and enrol this computer, and points sync there. The routes and
 //! bodies are those of `rightkit-vault-sync`'s `account_device` module, the reference for them.
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rightkit_account_client::{self as client, ClientError, Request, Transport};
-use rightkit_http::{Client, ClientConfig, Request as HttpRequest};
+use rightkit_account_client::{
+    self as client, AppSignIn, ClientError, Request, SignedIn, Transport, WARD,
+};
+use rightkit_http::{CancelToken, Client, ClientConfig, Request as HttpRequest};
+use rightkit_oauth::callback::{CallbackListener, CallbackOptions};
 use rightkit_password_vault::engine::{CommandSet, JobResult, Sink};
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, WorkerTarget};
 use serde_json::{json, Value};
@@ -29,7 +38,16 @@ use crate::{invalid, refuse};
 
 pub const ACCOUNT_CREATE: &str = "vault.account.create";
 pub const ACCOUNT_SIGN_IN: &str = "vault.account.sign_in";
-pub const METHODS: &[&str] = &[ACCOUNT_CREATE, ACCOUNT_SIGN_IN];
+pub const ACCOUNT_BROWSER_BEGIN: &str = "vault.account.browser_begin";
+pub const ACCOUNT_BROWSER_FINISH: &str = "vault.account.browser_finish";
+pub const METHODS: &[&str] = &[
+    ACCOUNT_CREATE,
+    ACCOUNT_SIGN_IN,
+    ACCOUNT_BROWSER_BEGIN,
+    ACCOUNT_BROWSER_FINISH,
+];
+/// How long the person may take in the browser.
+const BROWSER_WAIT: Duration = Duration::from_secs(10 * 60);
 
 const HOST: &str = "ward.orthiclabs.com";
 const WAIT: Duration = Duration::from_secs(30);
@@ -107,11 +125,24 @@ fn host_of(url: &str) -> Option<&str> {
 pub struct AccountCommands<T> {
     inner: Arc<dyn CommandSet>,
     transport: T,
+    browser: Mutex<InBrowser>,
+}
+
+/// A sign-in in the browser: begun and not yet waited for, or being waited for.
+#[derive(Default)]
+struct InBrowser {
+    begun: Option<(CallbackListener, AppSignIn)>,
+    /// Ends the wait of the latest sign-in when another begins.
+    cancel: CancelToken,
 }
 
 impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
     pub fn new(inner: Arc<dyn CommandSet>, transport: T) -> Self {
-        Self { inner, transport }
+        Self {
+            inner,
+            transport,
+            browser: Mutex::default(),
+        }
     }
 
     fn create(&self, params: &Value, dry_run: bool, emit: &Sink) -> JobResult<Value> {
@@ -120,10 +151,7 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             return Ok(json!({ "account": null }));
         }
         // A vault that is already here must not leave an account with nothing behind it.
-        let status = self.inner.call("vault.status", &json!({}), false, emit)?;
-        if status.get("exists").and_then(Value::as_bool) != Some(false) {
-            return Err(refuse("exists", "this device already has a vault"));
-        }
+        self.needs_no_vault(emit)?;
         let account_id = match client::sign_up(&self.transport, email, account_password) {
             Err(ClientError::AccountExists) => {
                 client::sign_in(&self.transport, email, account_password, None)
@@ -167,12 +195,79 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
         if dry_run {
             return Ok(json!({ "signed_in": false }));
         }
-        let status = self.inner.call("vault.status", &json!({}), false, emit)?;
-        if status.get("exists").and_then(Value::as_bool) != Some(false) {
-            return Err(refuse("exists", "this device already has a vault"));
-        }
+        self.needs_no_vault(emit)?;
         let signed = client::sign_in(&self.transport, email, account_password, code)
             .map_err(|error| refuse(error.code(), "the account service did not sign you in"))?;
+        self.open_vault(&signed, password, emit)
+    }
+
+    fn needs_no_vault(&self, emit: &Sink) -> JobResult<()> {
+        let status = self.inner.call("vault.status", &json!({}), false, emit)?;
+        if status.get("exists").and_then(Value::as_bool) == Some(false) {
+            Ok(())
+        } else {
+            Err(refuse("exists", "this device already has a vault"))
+        }
+    }
+
+    /// Starts to listen on this computer and answers the page to open in the person's own browser.
+    fn browser_begin(&self, dry_run: bool, emit: &Sink) -> JobResult<Value> {
+        if dry_run {
+            return Ok(json!({ "page": null }));
+        }
+        self.needs_no_vault(emit)?;
+        let failed = || refuse("browser", "this computer could not wait for the browser");
+        let mut random = [0u8; 64];
+        getrandom::fill(&mut random).map_err(|_| failed())?;
+        let options = CallbackOptions {
+            path: "/signed-in".into(),
+            ..CallbackOptions::default()
+        };
+        let listener =
+            CallbackListener::bind(AppSignIn::state_for(&random), options).map_err(|_| failed())?;
+        let sign_in = AppSignIn::on_a_computer(&WARD, listener.port(), &random);
+        let page = sign_in.page();
+        let mut browser = self.browser.lock().map_err(|_| failed())?;
+        browser.cancel.cancel();
+        *browser = InBrowser {
+            begun: Some((listener, sign_in)),
+            cancel: CancelToken::default(),
+        };
+        Ok(json!({ "page": page }))
+    }
+
+    /// Waits for the browser to come back, then opens the account's vault with the master password.
+    fn browser_finish(&self, params: &Value, dry_run: bool, emit: &Sink) -> JobResult<Value> {
+        let password = params
+            .get("password")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| invalid("`password` must be text"))?;
+        if dry_run {
+            return Ok(json!({ "signed_in": false }));
+        }
+        self.needs_no_vault(emit)?;
+        let ended = || refuse("browser", "the sign-in in the browser did not finish");
+        let (begun, cancel) = {
+            let mut browser = self.browser.lock().map_err(|_| ended())?;
+            (browser.begun.take(), browser.cancel.clone())
+        };
+        let (listener, sign_in) = begun.ok_or_else(ended)?;
+        let code = listener
+            .wait(BROWSER_WAIT, Some(&cancel))
+            .map_err(|_| ended())?;
+        let request = sign_in.finish_with(code.expose());
+        let (status, body) = self
+            .transport
+            .post(&request)
+            .map_err(|_| refuse("offline", "the account service did not answer"))?;
+        let signed = client::read_sign_in(status, &body)
+            .map_err(|error| refuse(error.code(), "the account service did not sign you in"))?;
+        self.open_vault(&signed, password, emit)
+    }
+
+    /// Proves the master password to the person's own sync server and brings the vault here.
+    fn open_vault(&self, signed: &SignedIn, password: &str, emit: &Sink) -> JobResult<Value> {
         let origin = signed
             .sync_worker_url
             .as_deref()
@@ -290,6 +385,8 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
         match method {
             ACCOUNT_CREATE => return self.create(params, dry_run, emit),
             ACCOUNT_SIGN_IN => return self.sign_in(params, dry_run, emit),
+            ACCOUNT_BROWSER_BEGIN => return self.browser_begin(dry_run, emit),
+            ACCOUNT_BROWSER_FINISH => return self.browser_finish(params, dry_run, emit),
             _ => {}
         }
         self.inner.call(method, params, dry_run, emit)
@@ -306,6 +403,8 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
         match method {
             ACCOUNT_CREATE => return self.create(params, dry_run, emit),
             ACCOUNT_SIGN_IN => return self.sign_in(params, dry_run, emit),
+            ACCOUNT_BROWSER_BEGIN => return self.browser_begin(dry_run, emit),
+            ACCOUNT_BROWSER_FINISH => return self.browser_finish(params, dry_run, emit),
             _ => {}
         }
         self.inner.call_conn(conn, method, params, dry_run, emit)
@@ -316,6 +415,9 @@ impl<T: Transport + Worker + Send + Sync> CommandSet for AccountCommands<T> {
     }
 
     fn shutdown(&self) {
+        if let Ok(browser) = self.browser.lock() {
+            browser.cancel.cancel();
+        }
         self.inner.shutdown();
     }
 }

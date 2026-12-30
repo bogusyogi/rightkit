@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- `AppSignIn::state_for` and `AppSignIn::finish_with`, for a listener that checks the state itself.
+
 ## 0.1.3
 
 - `AppSignIn`: a desktop or phone app signs in through the person's own browser. `AppProfile` has `app_return` and `app_sign_in_domain`.

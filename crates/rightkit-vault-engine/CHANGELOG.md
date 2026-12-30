@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- `vault.account.browser_begin` and `vault.account.browser_finish`: a person whose account is the site's signs in through their browser.
+
 ## 0.6.0
 
 - Follows the passkey backup state while the AutoFill copy is served.

@@ -37,6 +37,11 @@ impl AppSignIn {
         }
     }
 
+    /// The state a sign-in made from `random` expects back, for a listener that has to know it before it has a port.
+    pub fn state_for(random: &[u8; 64]) -> String {
+        BASE64URL_NOPAD.encode(random.split_at(32).1)
+    }
+
     /// The page to open in the person's own browser, never in a window of the app.
     pub fn page(&self) -> String {
         let challenge = BASE64URL_NOPAD.encode(&Sha256::digest(self.verifier.as_bytes()));
@@ -73,16 +78,21 @@ impl AppSignIn {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         });
         match (code, state) {
-            (Some(code), Some(state)) if state == self.state => Ok(Request {
-                url: format!("{}/login/app", self.app.login_base),
-                body: json!({
-                    "code": code,
-                    "code_verifier": self.verifier,
-                    "redirect_uri": self.redirect,
-                })
-                .to_string(),
-            }),
+            (Some(code), Some(state)) if state == self.state => Ok(self.finish_with(code)),
             _ => Err(ClientError::InvalidInput),
+        }
+    }
+
+    /// As [`Self::finish`], for a listener that took the address apart and checked the state itself.
+    pub fn finish_with(&self, code: &str) -> Request {
+        Request {
+            url: format!("{}/login/app", self.app.login_base),
+            body: json!({
+                "code": code,
+                "code_verifier": self.verifier,
+                "redirect_uri": self.redirect,
+            })
+            .to_string(),
         }
     }
 }
@@ -105,6 +115,7 @@ mod tests {
         assert!(page.starts_with("https://ward.orthiclabs.com/sign-in/app?redirect_uri=http%3A%2F%2F127.0.0.1%3A50123%2Fsigned-in&code_challenge="));
         assert!(page.ends_with(&state) && !page.contains(&secret));
 
+        assert_eq!(AppSignIn::state_for(&random), state);
         let good = format!("http://127.0.0.1:50123/signed-in?code=abc-_1&state={state}");
         let request = begin().finish(&good);
         assert!(request.is_ok_and(|r| r.url.ends_with("/login/app") && r.body.contains("abc-_1")));
