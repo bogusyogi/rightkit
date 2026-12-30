@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.12
+
+- **Fixed:** the search for the spoken "zephyr stop" or "zephyr send" in the audio gets up to 3 seconds instead of 400 ms. The short limit ended 10 of 27 searches on a busy Windows laptop, so a misheard command such as "is for send" stayed at the end of the text. Most searches still take 100 to 500 ms.
+
 ## 0.4.11
 
 - **Fixed:** a dictation ended by a confirmed "zephyr stop" or "zephyr send" is always pasted, and "send" always presses Enter, as in October. When the command's words were not found in the text, or finding them ran out of its 400 ms, the dictation went to History only, with nothing pasted or copied. In the field that was about one in six voice-stopped dictations.
