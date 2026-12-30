@@ -46,6 +46,8 @@ pub struct AccountConfig {
     pub cf_redirect_uris: Vec<String>,
     /// The web app's origin, the only one a vault Worker lets a browser call it from.
     pub web_origin: String,
+    /// People sign in at the site and nowhere else: the routes for an address and password or a provider are closed.
+    pub site_sign_in_only: bool,
     pub providers: Vec<OidcProvider>,
 }
 
@@ -271,6 +273,22 @@ fn random_id() -> Result<[u8; 16]> {
     Ok(bytes)
 }
 
+fn sign_in_closed() -> Error {
+    Error::new(
+        501,
+        "provider_not_available",
+        "that sign-in is not available",
+    )
+}
+
+fn not_the_owner() -> Error {
+    Error::new(
+        403,
+        "not_the_owner",
+        "sign in to Cloudflare as the owner of the account",
+    )
+}
+
 fn login_refused() -> Error {
     Error::new(401, "login_refused", "sign-in failed")
 }
@@ -380,6 +398,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         }
         if request.method != "POST" {
             return Err(Error::new(405, "method_not_allowed", "use POST"));
+        }
+        if self.config.site_sign_in_only
+            && matches!(path, "/signup/email" | "/login/email" | "/login/oauth")
+        {
+            return Err(sign_in_closed());
         }
         // Requiring JSON keeps a plain cross-site form out. A route that uses the cookie also
         // checks the origin.
@@ -787,6 +810,9 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         ];
         let to_shop = domain == self.config.app.recovery_session_domain
             && !new_login.iter().any(|name| body.contains_key(*name));
+        if self.config.site_sign_in_only && !to_shop {
+            return Err(sign_in_closed());
+        }
         // The new login is checked before the ticket is spent.
         let new = if to_shop {
             Account {
@@ -964,12 +990,19 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             crons: vec![CLEANUP_CRON.to_owned()],
             now_ms,
         };
-        let url = https_origin(
-            &self
-                .provisioner
-                .provision(&grant.access_token, &request)
-                .await?,
-        )?;
+        // Only an account's owner can prove a vault later, so nobody else sets one up in it.
+        let owned = cloudflare::owned_accounts(&self.outbound, grant).await?;
+        if owned.is_empty() {
+            return Err(not_the_owner());
+        }
+        let installed = self
+            .provisioner
+            .provision(&grant.access_token, &request)
+            .await?;
+        if !owned.contains(&installed.cloudflare_account) {
+            return Err(not_the_owner());
+        }
+        let url = https_origin(&installed.url)?;
         // A vault already recorded stays where it is: a stolen login cannot point it elsewhere.
         if account
             .sync_worker_url
@@ -988,7 +1021,11 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             self.claim(&account.account_id, &url, &claim_secret, &claim, now_ms)
                 .await?;
         }
-        if !self.store.set_worker_url(&account.account_id, &url).await? {
+        if !self
+            .store
+            .set_worker(&account.account_id, &url, &installed.cloudflare_account)
+            .await?
+        {
             return Err(Error::new(
                 409,
                 "vault_exists",
@@ -1076,14 +1113,17 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         self.sign_in_ceiling(from, now_ms).await?;
         let wanted = optional(body, "account_id")?;
         let grant = self.grant(body).await?;
-        let origins = cloudflare::worker_origins(&self.outbound, &grant).await;
+        let owned = cloudflare::owned_workers(&self.outbound, &grant).await;
         let revoked = cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await;
         revoked?;
-        let origins = origins?;
+        let owned = owned?;
 
         let mut found = Vec::new();
-        for origin in &origins {
-            found.extend(self.store.by_worker_url(origin).await?);
+        for worker in &owned {
+            let at = self
+                .store
+                .by_worker(&worker.origin, &worker.cloudflare_account);
+            found.extend(at.await?);
         }
         if let Some(wanted) = wanted {
             found.retain(|a| a.account_id == wanted);
@@ -1232,6 +1272,7 @@ mod tests {
                 cf_client_id: "cf".into(),
                 cf_redirect_uris: vec![],
                 web_origin: "https://web.example".into(),
+                site_sign_in_only: false,
                 providers: vec![],
             },
         );

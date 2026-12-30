@@ -76,6 +76,8 @@ Error codes a client acts on: `account_exists`, `login_refused`, `totp_required`
 
 The Worker host (`wrangler.toml`) uses D1, `fetch`, and an R2 bucket bound as `BUNDLE` holding the `dist` of `@rightkit/cloudflare-workers`, version 0.2.0 or newer, as published: `manifest.json` and the folders beside it. It installs `vault-sync`; the package's other Workers may stay, and are not used.
 
+Only the owner of a Cloudflare account (`Super Administrator - All Privileges` in `/memberships`) sets a vault up in it or proves it: another member is refused with `not_the_owner` or `not_proven`. The service keeps the id of the Cloudflare account with the vault's address, and takes a proof only from that account.
+
 The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through the host's outbound calls.
 
 ## Not yet proven on a real Cloudflare account
@@ -94,6 +96,8 @@ The OAuth scope names, the revoke endpoint, Worker-to-Worker claim over `workers
 | `BUNDLE_DIR` | the `dist` folder of `@rightkit/cloudflare-workers`, as for `BUNDLE` above |
 | `CLIENT_IP_HEADER` | required: the header the web server sets to the caller's address. A request without exactly one address in it is refused; the request limits rest on it |
 | `WEB_ORIGIN`, `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE` | as for the Worker host |
+
+`SITE_SIGN_IN_ONLY=yes` closes the routes for an address and password or a provider, for an app whose people sign in at its site.
 
 No setting is a secret. `GET /healthz` answers `{"ok":true}`; do not publish it. The program logs no request, address, cookie or token.
 

@@ -101,10 +101,14 @@ impl D1AccountStore {
     }
 
     async fn select(&self, column: &str, value: &str) -> Result<Vec<Account>> {
+        self.rows(&sql::select_by(column), &[text(value)]).await
+    }
+
+    async fn rows(&self, query: &str, values: &[JsValue]) -> Result<Vec<Account>> {
         let rows: Vec<AccountRow> = self
             .0
-            .prepare(sql::select_by(column))
-            .bind(&[text(value)])
+            .prepare(query)
+            .bind(values)
             .map_err(storage)?
             .all()
             .await
@@ -149,8 +153,9 @@ impl AccountStore for D1AccountStore {
             .next())
     }
 
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
-        self.select("sync_worker_url", url).await
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>> {
+        self.rows(sql::SELECT_WORKER, &[text(url), text(cloudflare_account)])
+            .await
     }
 
     async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
@@ -172,9 +177,17 @@ impl AccountStore for D1AccountStore {
         Ok(written.is_some())
     }
 
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool> {
         let written: Option<serde_json::Value> = self
-            .first(sql::SET_WORKER_URL, &[text(account_id), text(url)])
+            .first(
+                sql::SET_WORKER,
+                &[text(account_id), text(url), text(cloudflare_account)],
+            )
             .await?;
         Ok(written.is_some())
     }
@@ -357,6 +370,7 @@ fn config(env: &Env) -> Result<AccountConfig> {
         cf_client_id: one("CF_CLIENT_ID")?,
         cf_redirect_uris: list(env, "CF_REDIRECT_URIS"),
         web_origin: one("WEB_ORIGIN")?,
+        site_sign_in_only: one("SITE_SIGN_IN_ONLY").is_ok_and(|v| v == "yes"),
         providers: vec![
             OidcProvider::google(list(env, "GOOGLE_CLIENT_IDS")),
             OidcProvider::apple(list(env, "APPLE_CLIENT_IDS")),

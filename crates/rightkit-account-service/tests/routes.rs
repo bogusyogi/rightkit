@@ -18,9 +18,9 @@ use rightkit_account_client::{AppProfile, PRANA, WARD};
 use rightkit_account_service::client::{self, account_pw_verifier};
 use rightkit_account_service::{
     totp_code, Account, AccountConfig, AccountRequest, AccountService, AccountStore, Browser,
-    Error, HttpCall, HttpReply, MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest,
-    Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL, CF_TOKEN_URL,
-    CLEANUP_CRON,
+    Error, HttpCall, HttpReply, Installed, MemoryAccountStore, OidcProvider, Outbound,
+    ProvisionRequest, Provisioner, Result, SellRightSessions, Sessions, CF_API_BASE, CF_REVOKE_URL,
+    CF_TOKEN_URL, CLEANUP_CRON,
 };
 use rightkit_account_service::{BundleSource, CloudflareSetupProvisioner};
 use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
@@ -66,6 +66,9 @@ struct World {
     lose_claim_reply: Rc<Cell<bool>>,
     jwks: Rc<RefCell<Value>>,
     shop: Rc<Shop>,
+    /// The person's role in their Cloudflare account, and which account that is; the owner of `cfaccount1` when unset.
+    role: Rc<Cell<Option<&'static str>>>,
+    cloudflare: Rc<Cell<Option<&'static str>>>,
 }
 
 const SHOP_ME: &str = "https://shop.example.com/v1/shop/auth/me";
@@ -165,7 +168,16 @@ impl Outbound for World {
         }
         if let Some(path) = call.url.strip_prefix(CF_API_BASE) {
             let result = match path {
-                "/accounts?per_page=50" => json!([{"id": "cfaccount1"}]),
+                "/memberships?status=accepted&per_page=50" => {
+                    let role = self
+                        .role
+                        .get()
+                        .unwrap_or("Super Administrator - All Privileges");
+                    json!([{"status": "accepted", "account": {"id": self.cloudflare.get().unwrap_or("cfaccount1")},
+                        "roles": [role]}])
+                }
+                "/accounts/cfaccount2/workers/subdomain" => json!({"subdomain": "someone"}),
+                "/accounts/cfaccount2/workers/scripts" => json!([{"id": "ward-vault"}]),
                 "/accounts/cfaccount1/workers/subdomain" => json!({"subdomain": "someone"}),
                 "/accounts/cfaccount1/workers/scripts" => json!([{"id": "ward-vault"}]),
                 _ => return reply(404, json!({})),
@@ -256,7 +268,7 @@ struct FakeProvisioner {
 
 #[async_trait(?Send)]
 impl Provisioner for FakeProvisioner {
-    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
+    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<Installed> {
         assert_eq!(access_token, "made-up-token");
         assert!(request.claim_secret.len() >= 32);
         *self.crons.borrow_mut() = request.crons.clone();
@@ -273,7 +285,10 @@ impl Provisioner for FakeProvisioner {
         // An upload replaces the code and settings and keeps the database.
         let store = SqliteSyncStore::open(self.database.0.join("vault.db"))?;
         *self.vault.borrow_mut() = Some(Rc::new(SyncService::new(store, config)));
-        Ok(format!("{WORKER_URL}/"))
+        Ok(Installed {
+            url: format!("{WORKER_URL}/"),
+            cloudflare_account: "cfaccount1".to_owned(),
+        })
     }
 }
 
@@ -303,6 +318,7 @@ impl Harness {
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
             web_origin: "https://ward.example.com".to_owned(),
+            site_sign_in_only: false,
             providers: vec![OidcProvider::google(vec![
                 "made-up-google-client".to_owned()
             ])],
@@ -604,6 +620,48 @@ fn the_permission_is_revoked_when_set_up_fails_and_a_vault_is_never_moved() -> O
         &provision_body(&ticket("b@example.com")?, &first)?,
     );
     assert_eq!(status, 400);
+    Ok(())
+}
+
+#[test]
+fn only_the_owner_of_the_same_cloudflare_account_proves_or_sets_up_a_vault() -> Outcome {
+    let harness = Harness::new();
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
+    let (_, body) = harness.post("/signup/email", &login_body("a@example.com"));
+    let account_id = string(&body, "account_id")?;
+    let set_up = || -> core::result::Result<(u16, Value), Box<dyn std::error::Error>> {
+        let (_, body) = harness.post("/login/email", &login_body("a@example.com"));
+        let session = string(&body, "level1_session")?;
+        Ok(harness.post("/cf/provision", &provision_body(&session, &account_id)?))
+    };
+    harness.world.role.set(Some("Workers Platform Admin"));
+    let (status, body) = set_up()?;
+    assert_eq!((status, code(&body)), (403, "not_the_owner"), "{body}");
+    assert!(
+        harness.world.vault.borrow().is_none(),
+        "nothing was installed"
+    );
+
+    harness.world.role.set(None);
+    assert_eq!(set_up()?.0, 200);
+    for role in [
+        "Administrator",
+        "Administrator Read Only",
+        "Workers Platform (Read-only)",
+        "",
+    ] {
+        harness.world.role.set(Some(role));
+        let (status, body) = harness.post("/recover/cf-prove", &prove);
+        assert_eq!((status, code(&body)), (403, "not_proven"), "{role}");
+    }
+    // The owner of another Cloudflare account that has the vault's address now.
+    harness.world.role.set(None);
+    harness.world.cloudflare.set(Some("cfaccount2"));
+    let (status, body) = harness.post("/recover/cf-prove", &prove);
+    assert_eq!((status, code(&body)), (403, "not_proven"), "{body}");
+    harness.world.cloudflare.set(None);
+    assert_eq!(harness.post("/recover/cf-prove", &prove).0, 200);
     Ok(())
 }
 
@@ -1193,6 +1251,9 @@ impl Outbound for CloudflareApi {
         let base = "/accounts/0123456789abcdef0123456789abcdef";
         let script = format!("{base}/workers/scripts/ward-vault");
         match (call.method, path) {
+            ("GET", "/memberships") => envelope(json!([{"status": "accepted",
+                "account": {"id": "0123456789abcdef0123456789abcdef"},
+                "roles": ["Super Administrator - All Privileges"]}])),
             ("GET", "/accounts") => {
                 envelope(json!([{"id": "0123456789abcdef0123456789abcdef", "name": "made up"}]))
             }
@@ -1743,7 +1804,7 @@ fn a_login_is_replaced_only_while_it_is_the_one_read() -> Outcome {
     assert!(!run(store.set_login(&was, &second))?);
     assert_eq!(run(store.by_id("acct_1"))?.as_ref(), Some(&first));
     // A vault recorded meanwhile also counts as a change.
-    assert!(run(store.set_worker_url("acct_1", WORKER_URL))?);
+    assert!(run(store.set_worker("acct_1", WORKER_URL, "cfaccount1"))?);
     assert!(!run(store.set_login(&first, &second))?);
     Ok(())
 }
@@ -1765,8 +1826,8 @@ impl AccountStore for Overtaken {
     async fn by_id(&self, account_id: &str) -> Result<Option<Account>> {
         self.inner.by_id(account_id).await
     }
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
-        self.inner.by_worker_url(url).await
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>> {
+        self.inner.by_worker(url, cloudflare_account).await
     }
     async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
         let first = self.by.borrow_mut().take();
@@ -1776,8 +1837,15 @@ impl AccountStore for Overtaken {
         }
         self.inner.set_login(was, account).await
     }
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
-        self.inner.set_worker_url(account_id, url).await
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool> {
+        self.inner
+            .set_worker(account_id, url, cloudflare_account)
+            .await
     }
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
         self.inner.insert_once(id, expires_at_ms).await
@@ -1820,6 +1888,7 @@ fn of_two_sign_in_changes_at_once_the_second_is_told_to_sign_in_again() -> Outco
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![REDIRECT.to_owned()],
             web_origin: "https://ward.example.com".to_owned(),
+            site_sign_in_only: false,
             providers: Vec::new(),
         },
     );
@@ -1877,6 +1946,7 @@ fn shop_sign_in_needs_all_its_settings() {
             cf_client_id: "made-up-client".to_owned(),
             cf_redirect_uris: vec![],
             web_origin: WEB.to_owned(),
+            site_sign_in_only: false,
             providers: vec![],
         },
     );

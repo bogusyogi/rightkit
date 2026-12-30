@@ -14,6 +14,8 @@ pub const CF_REVOKE_URL: &str = "https://dash.cloudflare.com/oauth2/revoke";
 pub const CF_API_BASE: &str = "https://api.cloudflare.com/client/v4";
 /// Accounts and scripts examined for one recovery proof.
 const MAX_ACCOUNTS: usize = 10;
+/// Cloudflare's name for the role of an account's owner.
+const OWNER_ROLE: &str = "Super Administrator - All Privileges";
 
 /// The permission of one consent. Lives in memory for one request.
 pub(crate) struct Grant {
@@ -127,17 +129,47 @@ fn segment(raw: &str) -> Option<&str> {
     .then_some(raw)
 }
 
-/// The `workers.dev` origin of every Worker the consenting user can see.
-pub(crate) async fn worker_origins<O: Outbound>(
+/// A Worker of the consenting user, and the Cloudflare account it is in.
+pub(crate) struct OwnedWorker {
+    pub origin: String,
+    pub cloudflare_account: String,
+}
+
+/// The Cloudflare accounts the consenting user owns. Whoever is only a member of an account, with whatever other rights,
+/// does not speak for the vault in it. A membership that does not name its role counts as none.
+pub(crate) async fn owned_accounts<O: Outbound>(
     outbound: &O,
     grant: &Grant,
 ) -> Result<Vec<String>> {
-    let accounts = api_get(outbound, grant, "/accounts?per_page=50").await?;
-    let mut origins = Vec::new();
-    for account in accounts.as_array().into_iter().flatten().take(MAX_ACCOUNTS) {
-        let Some(id) = account.get("id").and_then(Value::as_str).and_then(segment) else {
-            continue;
-        };
+    let memberships = api_get(outbound, grant, "/memberships?status=accepted&per_page=50").await?;
+    let owns = |membership: &Value| {
+        membership.get("status").and_then(Value::as_str) == Some("accepted")
+            && membership
+                .get("roles")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|role| role == OWNER_ROLE)
+    };
+    Ok(memberships
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| owns(m))
+        .filter_map(|m| m.pointer("/account/id")?.as_str().and_then(segment))
+        .take(MAX_ACCOUNTS)
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Every Worker in the accounts the consenting user owns, by its `workers.dev` origin.
+pub(crate) async fn owned_workers<O: Outbound>(
+    outbound: &O,
+    grant: &Grant,
+) -> Result<Vec<OwnedWorker>> {
+    let mut owned = Vec::new();
+    for id in owned_accounts(outbound, grant).await? {
         let subdomain = api_get(
             outbound,
             grant,
@@ -154,12 +186,14 @@ pub(crate) async fn worker_origins<O: Outbound>(
         let scripts = api_get(outbound, grant, &format!("/accounts/{id}/workers/scripts")).await?;
         for script in scripts.as_array().into_iter().flatten() {
             if let Some(name) = script.get("id").and_then(Value::as_str).and_then(segment) {
-                origins
-                    .push(format!("https://{name}.{subdomain}.workers.dev").to_ascii_lowercase());
+                owned.push(OwnedWorker {
+                    origin: format!("https://{name}.{subdomain}.workers.dev").to_ascii_lowercase(),
+                    cloudflare_account: id.clone(),
+                });
             }
         }
     }
-    Ok(origins)
+    Ok(owned)
 }
 
 /// A PKCE verifier is 43 to 128 unreserved characters.

@@ -1,9 +1,11 @@
--- What the service keeps about a person (contract C4): a login and a vault address, and for the email
--- route a check value and an optional authenticator seed. Nothing sealed, no key, no Cloudflare token.
+-- What the service keeps about a person (contract C4): a login, a vault address and the id of the
+-- Cloudflare account it is in, and for the email route a check value and an optional authenticator seed. Nothing sealed, no key, no Cloudflare token.
 CREATE TABLE IF NOT EXISTS accounts (
   account_id      TEXT NOT NULL PRIMARY KEY,
   login_identity  TEXT NOT NULL UNIQUE,
   sync_worker_url TEXT,
+  -- The Cloudflare account the vault was set up in, by its id: only its owner can prove the vault.
+  cloudflare_account TEXT,
   password_check  TEXT,
   totp_seed       TEXT
 );
