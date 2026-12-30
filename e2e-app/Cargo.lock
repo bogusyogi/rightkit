@@ -6598,7 +6598,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-overlay-win"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "rightkit-overlay",
  "rightkit-wait",

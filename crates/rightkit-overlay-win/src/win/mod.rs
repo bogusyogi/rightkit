@@ -18,6 +18,8 @@
 pub(crate) mod gdi;
 
 mod backdrop;
+#[cfg(feature = "offscreen-qa")]
+mod offscreen;
 
 use std::cell::{Cell, RefCell};
 use std::mem::size_of;
@@ -48,11 +50,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_ESCAPE, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
-    IsWindow, KillTimer, LoadCursorW, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    TranslateMessage, UnregisterClassW, GWLP_USERDATA, HWND_TOP, IDC_ARROW, MA_NOACTIVATE, MSG,
-    PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_APP, WM_CANCELMODE,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowLongPtrW, IsWindow,
+    KillTimer, LoadCursorW, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, TranslateMessage,
+    UnregisterClassW, GWLP_USERDATA, HWND_TOP, IDC_ARROW, MA_NOACTIVATE, MSG, PM_REMOVE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WM_APP, WM_CANCELMODE,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_MOUSEMOVE, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE,
@@ -185,6 +187,9 @@ struct State {
     events: EventQueue,
     tracking_leave: bool,
     pressed: Option<u32>,
+    /// The pointer of an offscreen QA window, in screen pixels: where the last posted move put it.
+    #[cfg(feature = "offscreen-qa")]
+    posted_pointer: Option<(i32, i32)>,
     /// The session is locked or disconnected: nothing is shown, so animation frames are not
     /// painted until it is back.
     session_locked: bool,
@@ -395,6 +400,8 @@ impl Owner {
                     events: EventQueue::default(),
                     tracking_leave: false,
                     pressed: None,
+                    #[cfg(feature = "offscreen-qa")]
+                    posted_pointer: None,
                     session_locked: false,
                 }),
                 session_registered,
@@ -688,6 +695,14 @@ impl Owner {
             window_w,
             window_h,
         ) {
+            #[cfg(feature = "offscreen-qa")]
+            offscreen::keep_frame(
+                self.config.name,
+                surface.pixels_mut(),
+                stride,
+                window_w,
+                window_h,
+            );
             present(
                 self.hwnd,
                 &surface,
@@ -741,6 +756,8 @@ impl Owner {
         };
         let stride = surface.width;
         if copy_rows(surface.pixels_mut(), stride, pixels, w, h) {
+            #[cfg(feature = "offscreen-qa")]
+            offscreen::keep_frame(self.config.name, surface.pixels_mut(), stride, w, h);
             present(
                 self.hwnd,
                 &surface,
@@ -928,16 +945,29 @@ impl Owner {
                 _ => return Sample::outside(),
             }
         };
-        let mut point = POINT { x: 0, y: 0 };
-        // SAFETY: GetCursorPos writes one POINT.
-        if unsafe { GetCursorPos(&mut point) } == 0 {
+        let Some(point) = self.pointer() else {
             return Sample::outside();
-        }
+        };
         let (x, y) = (point.x - placement.device.x, point.y - placement.device.y);
         if x < 0 || y < 0 || x >= placement.device.width || y >= placement.device.height {
             return Sample::outside();
         }
         self.sample_client(x, y)
+    }
+
+    #[cfg(not(feature = "offscreen-qa"))]
+    fn pointer(&self) -> Option<POINT> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: GetCursorPos writes one POINT.
+        (unsafe { GetCursorPos(&mut point) } != 0).then_some(point)
+    }
+
+    /// The person's own pointer is never over a window that is not shown, so it does not count here.
+    #[cfg(feature = "offscreen-qa")]
+    fn pointer(&self) -> Option<POINT> {
+        let (x, y) = self.state.borrow().posted_pointer?;
+        Some(POINT { x, y })
     }
 
     /// Re-reads the pointer after the window, its regions or its visibility changed under it.
@@ -1002,7 +1032,15 @@ impl Owner {
 
     fn on_mouse_move(&self, lparam: LPARAM) {
         let (x, y) = lparam_point(lparam);
-        let need_tracking = !self.state.borrow().tracking_leave;
+        #[cfg(feature = "offscreen-qa")]
+        {
+            let mut state = self.state.borrow_mut();
+            state.posted_pointer = state
+                .placement
+                .map(|placement| (placement.device.x + x, placement.device.y + y));
+        }
+        // Windows would say at once that the person's pointer is elsewhere.
+        let need_tracking = !cfg!(feature = "offscreen-qa") && !self.state.borrow().tracking_leave;
         if need_tracking {
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
