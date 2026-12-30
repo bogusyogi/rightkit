@@ -1491,8 +1491,8 @@
       "registry": "swift",
       "name": "RightKitSwift",
       "version": "0.23.0",
-      "sha256": "e06591d168a930564689515a1caafb2f6e8c28a221c14cf777c8d8a7f6078b46",
-      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of main..ef4ebfadef in two rounds: PASS, nothing blocking. Open, not blocking: a Face ID read in flight while a pass brings a rotated key can leave the session with the old key until the next lock; a request made while the password sheet is busy is not ended. The reviewer compiled nothing: right-publish swift publish builds and tests the commit.",
+      "sha256": "1d1b699e2635008c4e4258fbe94cabe64ee2baf8e0298ef0aa62c9841a2b5879",
+      "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of main..ef4ebfadef in two rounds: PASS, nothing blocking. Since then only the README's version pin changed (0.22.0 to 0.23.0). Open, not blocking: a Face ID read in flight while a pass brings a rotated key can leave the session with the old key until the next lock; a request made while the password sheet is busy is not ended. The reviewer compiled nothing: right-publish swift publish builds and tests the commit.",
       "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3858#issuecomment-8238022164"
     }
   ]
