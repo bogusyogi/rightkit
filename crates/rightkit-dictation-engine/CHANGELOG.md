@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New example `command_cut_replay`: the cut and the alignment it replaces on the same recordings.
+
 ## 0.4.2
 
 - Requires rightkit-dictation-runtime 0.4.9, which loads the macOS speech detector again. The example uses its public setup call. (bogusyogi/rightkit#3725)

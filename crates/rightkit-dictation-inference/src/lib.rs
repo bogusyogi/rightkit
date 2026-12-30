@@ -36,6 +36,7 @@ pub mod av_decode;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod calibration;
 // Platform-neutral transcript cleanup; `asr::runtime` names its `Alignment` on every target.
+pub mod command_cut;
 pub mod control_cleanup;
 #[cfg(target_os = "macos")]
 pub mod coreml;

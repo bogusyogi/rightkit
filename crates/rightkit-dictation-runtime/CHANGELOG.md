@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A voice stop no longer runs the speech model a second time to find the command. The cut uses `command_cut`, so the 400 ms limit is gone.
+
 ## 0.4.11
 
 - **Fixed:** a dictation ended by a confirmed "zephyr stop" or "zephyr send" is always pasted, and "send" always presses Enter, as in October. When the command's words were not found in the text, or finding them ran out of its 400 ms, the dictation went to History only, with nothing pasted or copied. In the field that was about one in six voice-stopped dictations.
