@@ -15,7 +15,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
-use std::future::poll_fn;
+use std::future::{poll_fn, Future};
 use std::task::{Poll, Waker};
 
 use rightkit_vault_sync::{DeviceId, RosterEntry};
@@ -30,6 +30,8 @@ const REFRESH_MS: i64 = 20_000;
 /// The least time between two reads, however many devices ask about ones the list does not hold.
 const MIN_REFRESH_MS: i64 = 5_000;
 const DEFAULT_MAX_AGE_SECONDS: i64 = 900;
+/// The longest one read of the list may take: a read that never settles would hold back every check.
+const READ_MS: u64 = 10_000;
 /// Entries a list may hold.
 const MAX_ENTRIES: usize = 4096;
 pub const MAX_STATEMENT_BYTES: usize = 1024;
@@ -86,6 +88,7 @@ struct Row {
 struct PinRow {
     seq: i64,
     hash: String,
+    read_at: i64,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +99,19 @@ struct Kept {
 #[derive(Deserialize)]
 struct Out {
     endpoint: String,
+}
+
+/// What `work` answers, or `None` when `timer` ends first.
+async fn within<T>(work: impl Future<Output = T>, timer: impl Future<Output = ()>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    let mut timer = std::pin::pin!(timer);
+    poll_fn(|context| {
+        if let Poll::Ready(value) = work.as_mut().poll(context) {
+            return Poll::Ready(Some(value));
+        }
+        timer.as_mut().poll(context).map(|()| None)
+    })
+    .await
 }
 
 struct Reading<'a>(&'a Host);
@@ -122,6 +138,8 @@ pub struct Host {
     env: Env,
     circle: RefCell<Circle>,
     read: Cell<i64>,
+    /// When a list was last read and taken, kept with the pin: by this object or one before it.
+    taken: Cell<i64>,
     /// A read is under way; whoever else needs the list waits for it.
     reading: Cell<bool>,
     waiting: RefCell<Vec<Waker>>,
@@ -131,7 +149,17 @@ pub struct Host {
 
 impl Host {
     pub fn new(setup: Setup, env: Env, sql: &SqlStorage) -> Result<Host> {
-        sql.exec("CREATE TABLE IF NOT EXISTS circle_pin (root TEXT PRIMARY KEY, seq INTEGER NOT NULL, hash TEXT NOT NULL)", None)?;
+        sql.exec("CREATE TABLE IF NOT EXISTS circle_pin (root TEXT PRIMARY KEY, seq INTEGER NOT NULL, hash TEXT NOT NULL, read_at INTEGER NOT NULL DEFAULT 0)", None)?;
+        // A table made before the time was kept.
+        if sql
+            .exec("SELECT read_at FROM circle_pin LIMIT 0", None)
+            .is_err()
+        {
+            sql.exec(
+                "ALTER TABLE circle_pin ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0",
+                None,
+            )?;
+        }
         sql.exec("CREATE TABLE IF NOT EXISTS circle_endpoint (root TEXT NOT NULL, device TEXT NOT NULL, endpoint TEXT NOT NULL, statement TEXT NOT NULL, PRIMARY KEY (root, device, endpoint))", None)?;
         sql.exec("CREATE TABLE IF NOT EXISTS circle_removed (root TEXT NOT NULL, endpoint TEXT NOT NULL, PRIMARY KEY (root, endpoint))", None)?;
         let out: Vec<Out> = sql
@@ -142,7 +170,7 @@ impl Host {
             .to_array()?;
         let pins: Vec<PinRow> = sql
             .exec(
-                "SELECT seq, hash FROM circle_pin WHERE root = ?",
+                "SELECT seq, hash, read_at FROM circle_pin WHERE root = ?",
                 Some(vec![setup.root.as_str().into()]),
             )?
             .to_array()?;
@@ -154,12 +182,14 @@ impl Host {
                 hash,
             })
         });
+        let taken = pins.first().map_or(0, |row| row.read_at);
         let circle = Circle::new(&setup.account, setup.root.clone(), setup.max_age_ms, pin);
         Ok(Host {
             setup,
             env,
             circle: RefCell::new(circle),
             read: Cell::new(0),
+            taken: Cell::new(taken),
             reading: Cell::new(false),
             waiting: RefCell::default(),
             out: RefCell::new(out.into_iter().map(|row| row.endpoint).collect()),
@@ -208,7 +238,12 @@ impl Host {
         let _reading = Reading::start(self);
         // Marked before it is done, so a list that cannot be read is not asked for again and again.
         self.read.set(now);
-        let entries = match self.entries().await {
+        let timer = worker::Delay::from(std::time::Duration::from_millis(READ_MS));
+        let read = match within(self.entries(), timer).await {
+            Some(read) => read,
+            None => Err(worker::Error::RustError("no answer in time".into())),
+        };
+        let entries = match read {
             Ok(entries) => entries,
             Err(error) => {
                 console_log!("circle: the list could not be read: {error}");
@@ -218,12 +253,14 @@ impl Host {
         let taken = self.circle.borrow_mut().update(&entries, now);
         match taken {
             Ok(pin) => {
+                self.taken.set(now);
                 sql.exec(
-                    "INSERT OR REPLACE INTO circle_pin (root, seq, hash) VALUES (?, ?, ?)",
+                    "INSERT OR REPLACE INTO circle_pin (root, seq, hash, read_at) VALUES (?, ?, ?, ?)",
                     Some(vec![
                         self.setup.root.as_str().into(),
                         (pin.seq as i64).into(),
                         hex::encode(pin.hash).into(),
+                        now.into(),
                     ]),
                 )?;
                 self.restore(sql)?;
@@ -237,6 +274,28 @@ impl Host {
     /// admitted, and nobody already there is ended or revoked for it.
     pub fn has_list(&self) -> bool {
         self.circle.borrow().has_list()
+    }
+
+    /// No list has been read since the object woke, and one was taken no longer ago than a list may be old: what
+    /// is already let in may stay a while. After that, and with no list ever taken, nothing does.
+    pub fn unread_but_recent(&self, now: i64) -> bool {
+        !self.has_list() && now <= self.taken.get().saturating_add(self.setup.max_age_ms)
+    }
+
+    /// [`Circle::device_of`] of the list held.
+    pub fn device_of(&self, endpoint: &str) -> Option<DeviceId> {
+        self.circle.borrow().device_of(endpoint)
+    }
+
+    /// [`Circle::is_removed_device`] of the list held.
+    pub fn is_removed_device(&self, device: &str) -> bool {
+        DeviceId::parse(device).is_ok_and(|device| self.circle.borrow().is_removed_device(&device))
+    }
+
+    /// Is `device` an active device of a list that can be vouched for?
+    pub async fn has_device(&self, sql: &SqlStorage, device: &str, now: i64) -> Result<bool> {
+        let devices = self.devices(sql, now, Some(device)).await?;
+        Ok(devices.is_some_and(|devices| devices.iter().any(|d| d.id.as_str() == device)))
     }
 
     /// [`Circle::ever_sign_keys`] of the list held.
@@ -359,5 +418,26 @@ impl Host {
             self.keep_removed(sql)?;
         }
         Ok(taken)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::{pending, ready, Future};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use super::within;
+
+    /// One poll settles everything here: nothing waits for anything real.
+    fn poll<T>(work: impl Future<Output = T>) -> Poll<T> {
+        pin!(work).poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[test]
+    fn a_read_that_never_settles_is_given_up_when_the_timer_ends() {
+        assert_eq!(poll(within(pending::<u8>(), ready(()))), Poll::Ready(None));
+        assert_eq!(poll(within(ready(7), pending())), Poll::Ready(Some(7)));
+        assert_eq!(poll(within(pending::<u8>(), pending())), Poll::Pending);
     }
 }

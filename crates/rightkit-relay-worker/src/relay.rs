@@ -143,7 +143,13 @@ impl DurableObject for Relay {
         let Some(version) = wire::pick_version(&offered.unwrap_or_default()) else {
             return Response::error("unsupported relay protocol", 400);
         };
-        let sockets = self.state.get_websockets();
+        // One the relay has closed is still listed and holds no place.
+        let sockets: Vec<WebSocket> = self
+            .state
+            .get_websockets()
+            .into_iter()
+            .filter(is_open)
+            .collect();
         let signed_in = |socket: &&WebSocket| seat(socket).is_some_and(|seat| seat.id.is_some());
         let waiting = sockets.len() - sockets.iter().filter(signed_in).count();
         if sockets.len() >= MAX_SOCKETS || waiting >= MAX_WAITING {
@@ -344,7 +350,19 @@ impl Relay {
         // With a circle a grant counts only while the device that signed it is admitted.
         match (&self.circle, &row.signer) {
             (None, _) => Ok(true),
-            (Some(_), Some(signer)) => self.owner(signer, now).await,
+            (Some(circle), Some(signer)) => {
+                let admitted = circle
+                    .has_device(&self.state.storage().sql(), signer, now)
+                    .await?;
+                // Seen removed, its grants are over for good.
+                if circle.is_removed_device(signer) {
+                    self.run(
+                        "UPDATE access SET allowed = 0 WHERE signer = ?",
+                        vec![signer.as_str().into()],
+                    )?;
+                }
+                Ok(admitted)
+            }
             (Some(_), None) => Ok(false),
         }
     }
@@ -401,9 +419,15 @@ impl Relay {
             Ok(changes) => changes,
             Err(no) => return refused(no),
         };
+        // Kept by the device and not by its endpoint, which may change.
+        let grantor = self
+            .circle
+            .as_ref()
+            .and_then(|circle| circle.device_of(&key))
+            .map_or_else(|| key.clone(), |device| device.as_str().to_owned());
         self.state
             .storage()
-            .transaction_sync(|| changes.iter().try_for_each(|one| self.apply(one, &key)))?;
+            .transaction_sync(|| changes.iter().try_for_each(|one| self.apply(one, &grantor)))?;
         self.live.borrow_mut().admitted.clear();
         let closed = self.close_refused(now).await?;
         Response::from_json(&Applied {
@@ -454,8 +478,10 @@ impl Relay {
         // A grant as new as the one held takes over its signer, so another owner can vouch for it again.
         self.run(
             "INSERT INTO access (id, at, until, allowed, signer) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(id) DO UPDATE SET at = ?2, until = ?3, allowed = ?4, signer = ?5
-             WHERE ?2 > at OR (?2 = at AND ?4 <= allowed)",
+             ON CONFLICT(id) DO UPDATE SET at = ?2, signer = ?5,
+               allowed = CASE WHEN ?2 = at THEN MIN(?4, allowed) ELSE ?4 END,
+               until = CASE WHEN ?2 = at THEN NULLIF(MIN(COALESCE(?3, 9223372036854775807), COALESCE(until, 9223372036854775807)), 9223372036854775807) ELSE ?3 END
+             WHERE ?2 >= at",
             vec![
                 one.id.as_str().into(),
                 one.at.into(),
@@ -471,14 +497,7 @@ impl Relay {
         let reason = match seat(socket) {
             Some(Seat { id: Some(id), .. }) if self.allows(&id, now).await? => return Ok(false),
             // No list has been read yet: nothing is known against a device no removal has named.
-            Some(Seat { id: Some(id), .. })
-                if self
-                    .circle
-                    .as_ref()
-                    .is_some_and(|circle| !circle.has_list() && !circle.removed(&id)) =>
-            {
-                return Ok(false)
-            }
+            Some(Seat { id: Some(id), .. }) if self.kept_unread(&id, now)? => return Ok(false),
             Some(Seat {
                 id: None, since, ..
             }) if now - since < SIGN_IN_MS => return Ok(false),
@@ -488,6 +507,26 @@ impl Relay {
         close(socket, reason);
         self.leave(socket);
         Ok(true)
+    }
+
+    /// No list since the object woke: what was let in stays while the last list taken is young enough, unless a
+    /// removal names it or its own grant has ended or says no.
+    fn kept_unread(&self, id: &str, now: i64) -> Result<bool> {
+        let Some(circle) = &self.circle else {
+            return Ok(false);
+        };
+        if !circle.unread_but_recent(now) || circle.removed(id) {
+            return Ok(false);
+        }
+        let rows: Vec<Entry> = self
+            .run(
+                "SELECT until, allowed, signer FROM access WHERE id = ?",
+                vec![id.into()],
+            )?
+            .to_array()?;
+        Ok(rows
+            .first()
+            .is_none_or(|row| row.allowed == 1 && row.until.is_none_or(|until| until > now)))
     }
 
     async fn sign_in(&self, socket: &WebSocket, seat: Seat, bytes: &[u8]) -> Result<()> {

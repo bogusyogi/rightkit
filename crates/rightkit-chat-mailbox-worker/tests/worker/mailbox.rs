@@ -532,3 +532,22 @@ fn at_most_a_mebibyte_waits_on_the_receiver_and_order_is_kept() {
     expected.push(last);
     assert_eq!(all, expected);
 }
+
+#[test]
+fn a_cloud_session_may_not_send_a_removal_list() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    let cloud = Cloud::new(&owner, 3600);
+    let session = cloud.session(3600);
+    let mut link = worker.connect(&session);
+    // An owner's own list, passed on by a session.
+    link.say(&FromClient::Removals {
+        list: Removals {
+            seq: 1,
+            issued_at: now(),
+            removed: vec![new_id().unwrap()],
+        }
+        .signed(&owner.keys),
+    });
+    assert_eq!(refusal(link.read()).0, Reason::NotAdmitted);
+}

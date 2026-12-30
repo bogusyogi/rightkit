@@ -62,3 +62,32 @@ fn a_removal_signed_by_a_device_that_has_left_still_counts() {
     let chain = Chain::issue(&cloud, &other, session.public(), NOW, 600).unwrap();
     assert_eq!(checker.check(&chain, NOW), Err(Refused::NotOwner));
 }
+
+/// A device that has left may still take cloud keys and sessions away, and never a computer that is on the list.
+#[test]
+fn a_departed_device_removes_no_computer() {
+    let (left, stays) = (keys(), keys());
+    let computer = "c".repeat(32);
+    let grant = new_id().unwrap();
+    let list = Removals {
+        seq: 1,
+        issued_at: NOW,
+        removed: vec![computer.clone(), grant.clone()],
+    }
+    .signed(&left);
+    let mut checker = Checker::new(vec![stays.sign_public()]);
+    checker.set_former(vec![left.sign_public()]);
+    checker.set_computers(vec![computer.clone()]);
+    assert_eq!(checker.apply_removals(&list, NOW), Ok(true));
+    assert!(checker.is_removed(&grant));
+    assert!(!checker.is_removed(&computer));
+    // A device still on the list may remove a computer.
+    let list = Removals {
+        seq: 1,
+        issued_at: NOW,
+        removed: vec![computer.clone()],
+    }
+    .signed(&stays);
+    assert_eq!(checker.apply_removals(&list, NOW), Ok(true));
+    assert!(checker.is_removed(&computer));
+}

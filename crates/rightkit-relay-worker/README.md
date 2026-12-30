@@ -30,6 +30,8 @@ For each device the latest `at` wins, and a refusal wins a tie, so replaying an 
 
 `rightkit-circle-list` holds the rules. The list is the account's device roster, read from the D1 database of the owner's sync Worker, which is bound here read-only as `CIRCLE_DB`; the chain is verified here. Set `CIRCLE_ROOT` (the first device), `CIRCLE_ACCOUNT` and `CIRCLE_APP`; `CIRCLE_MAX_AGE_SECONDS` (900) is how long a list may be believed after it was last read. A setting that is missing refuses everybody, never a return to `OWNERS`.
 
+With a circle, an access entry counts only while the device that signed it is on the list, and ends for good once that device is removed. A device that names a new endpoint keeps the entries it signed. Entries made before the circle was turned on, or before the signer was kept, have no device behind them: give them again. A change as new as the one held makes nothing longer.
+
 A device names its endpoint once with `POST /circle` (`EndpointStatement`, signed by its roster key); a higher number replaces it. The endpoint key is never the roster key. The list is read again after 20 seconds and on each check of the open connections (once a minute), so a removed device loses its connection within about a minute.
 
 ## Limits

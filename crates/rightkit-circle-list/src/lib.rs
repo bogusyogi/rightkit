@@ -211,6 +211,23 @@ impl Circle {
         )
     }
 
+    /// The device whose endpoint `endpoint` is, by the statements taken.
+    pub fn device_of(&self, endpoint: &str) -> Option<DeviceId> {
+        self.endpoints
+            .values()
+            .find(|s| s.endpoint == endpoint)
+            .map(|s| s.device.clone())
+    }
+
+    /// Has `device` been removed from the list held?
+    pub fn is_removed_device(&self, device: &DeviceId) -> bool {
+        self.list.as_ref().is_some_and(|list| {
+            list.roster
+                .device(device)
+                .is_some_and(|record| record.revoked.is_some())
+        })
+    }
+
     /// The signing keys of every device that was ever on the list, those removed since included. For what only takes
     /// access away, which stays good after its signer has left. Empty before a list has been read.
     pub fn ever_sign_keys(&self) -> Vec<[u8; 32]> {

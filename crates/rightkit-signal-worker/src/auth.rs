@@ -122,7 +122,8 @@ pub struct Grant {
 }
 
 impl Grant {
-    /// The latest change wins, and on a tie the one that gives less, so an old one changes nothing.
+    /// The latest change wins, so an old one changes nothing. One as new as the one held makes nothing longer or
+    /// wider: of each part the lesser stays.
     pub fn after(old: Option<Grant>, new: &Change) -> Grant {
         let new = Grant {
             at: new.at,
@@ -131,12 +132,16 @@ impl Grant {
             turn: new.turn.into(),
         };
         match old {
-            Some(old)
-                if old.at > new.at
-                    || (old.at == new.at && (old.allowed, old.turn) <= (new.allowed, new.turn)) =>
-            {
-                old
-            }
+            Some(old) if old.at > new.at => old,
+            Some(old) if old.at == new.at => Grant {
+                at: new.at,
+                until: match (old.until, new.until) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                },
+                allowed: old.allowed.min(new.allowed),
+                turn: old.turn.min(new.turn),
+            },
             _ => new,
         }
     }
@@ -205,5 +210,25 @@ mod tests {
         assert!(!Grant::after(Some(removed), &change(5, true, true)).lets_in(9));
         let granted = Grant::after(Some(removed), &change(6, true, false));
         assert!(granted.lets_in(9) && !granted.lets_relay(9));
+    }
+
+    #[test]
+    fn a_change_as_new_as_the_one_held_makes_nothing_longer() {
+        let change = |until| Change {
+            id: String::new(),
+            at: 5,
+            until,
+            allowed: true,
+            turn: true,
+        };
+        for (first, second) in [
+            (Some(8), None),
+            (None, Some(8)),
+            (Some(8), Some(20)),
+            (Some(20), Some(8)),
+        ] {
+            let held = Grant::after(Some(Grant::after(None, &change(first))), &change(second));
+            assert_eq!(held.until, Some(8), "{first:?} then {second:?}");
+        }
     }
 }

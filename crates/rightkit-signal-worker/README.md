@@ -17,7 +17,7 @@ Sealed signaling between one owner's computers and the phones they granted, as a
 
 Every route takes `x-signal-key` (the device id), `x-signal-at` (now, in ms; 5 minutes of slack) and `x-signal-signature`: Ed25519 in hex over `rightkit-signal-v1`, the address's host, the method, the path, the time and the SHA-256 of the body in hex, joined by line feeds. A WebSocket upgrade signs `GET` and an empty body.
 
-Owner computers are the active devices of the account's signed list once `CIRCLE_ROOT` is set, as in `rightkit-relay-worker`: the device names the signing key it uses here with `POST /circle` (an `EndpointStatement` of `rightkit-circle-list`), and `OWNERS` then counts for nothing. A removed computer's session ends within about a minute and its relay credentials are revoked. Until then, owner computers are the ids in `OWNERS`; with none set the Worker refuses everybody. `POST /access` takes 1 to 256 of `{"id", "at", "until", "allowed", "turn"}`: the latest `at` wins, a refusal wins a tie and entries are never deleted.
+Owner computers are the active devices of the account's signed list once `CIRCLE_ROOT` is set, as in `rightkit-relay-worker`: the device names the signing key it uses here with `POST /circle` (an `EndpointStatement` of `rightkit-circle-list`), and `OWNERS` then counts for nothing. A removed computer's session ends within about a minute and its relay credentials are revoked. Until then, owner computers are the ids in `OWNERS`; with none set the Worker refuses everybody. `POST /access` takes 1 to 256 of `{"id", "at", "until", "allowed", "turn"}`: the latest `at` wins, of two with the same `at` the one that gives less wins in each part, the earlier end too, and entries are never deleted.
 
 ## A session
 

@@ -388,6 +388,10 @@ impl DurableObject for Mailbox {
             } => self.confirm(&socket, &member, &from, &id, signature)?,
             FromClient::Later { from, id } => self.later(&socket, &member, &from, &id)?,
             FromClient::Status { id } => self.status(&socket, &member, &id)?,
+            // A cloud session takes nothing away, also with a list an owner signed.
+            FromClient::Removals { .. } if member.cloud => {
+                refuse(&socket, Reason::NotAdmitted, None, None)
+            }
             FromClient::Removals { list } => self.remove(&socket, &list)?,
             FromClient::Reject { from, id, reason } => {
                 self.reject(&socket, &member, &from, &id, reason)?
@@ -472,6 +476,13 @@ impl Mailbox {
             let mut checker = self.checker.borrow_mut();
             checker.set_owners(circle.owners());
             checker.set_former(circle.former());
+            checker.set_computers(
+                devices
+                    .iter()
+                    .flatten()
+                    .map(|device| device.id.to_string())
+                    .collect(),
+            );
         }
         *self.circle.borrow_mut() = circle;
         *self.listed.borrow_mut() = read;

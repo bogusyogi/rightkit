@@ -76,6 +76,8 @@ pub struct Checker {
     owners: Vec<[u8; 32]>,
     /// Devices that were on the list once: their removal lists still count, their grants do not.
     former: Vec<[u8; 32]>,
+    /// The ids of the computers on the list now, which only a device that is still on it may remove.
+    computers: BTreeSet<String>,
     lists: Vec<Kept>,
     removed: Removed,
 }
@@ -103,6 +105,11 @@ impl Checker {
     /// list one of them signed is taken although the device has left. They own nothing else.
     pub fn set_former(&mut self, former: Vec<[u8; 32]>) {
         self.former = former;
+    }
+
+    /// The computers on the list are now these.
+    pub fn set_computers(&mut self, computers: Vec<String>) {
+        self.computers = computers.into_iter().collect();
     }
 
     /// The signed lists that together name what is removed, to pass on to other computers. A list is dropped when
@@ -133,7 +140,8 @@ impl Checker {
     /// gives: the clock of the device that signed it may be behind.
     pub fn apply_removals(&mut self, doc: &Signed, now: u64) -> Result<bool, Refused> {
         let signer = doc.verified(REMOVALS_FORMAT).ok_or(Refused::BadDocument)?;
-        if !self.owners.contains(&signer) && !self.former.contains(&signer) {
+        let owner = self.owners.contains(&signer);
+        if !owner && !self.former.contains(&signer) {
             return Err(Refused::NotOwner);
         }
         let list: Removals = read(&doc.body)?;
@@ -143,6 +151,10 @@ impl Checker {
         let until = forgettable(list.issued_at);
         let mut new = false;
         for id in &list.removed {
+            // A device that has left takes cloud keys and sessions away, never a computer that is on the list.
+            if !owner && self.computers.contains(id) {
+                continue;
+            }
             let held = self.removed.entry(id.clone()).or_insert_with(|| {
                 new = true;
                 forgettable(now)

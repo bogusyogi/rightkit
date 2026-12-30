@@ -68,7 +68,13 @@ impl Relay {
 
     /// A relay with no list yet, beside the sync Worker when `sync` is set.
     fn start_with(owner: &Owner, owners: &str, sync: bool) -> Relay {
+        Relay::start_set(owner, owners, sync, "")
+    }
+
+    /// As [`Relay::start_with`], with `CIRCLE_MAX_AGE_SECONDS` set to `age` when it is not empty.
+    fn start_set(owner: &Owner, owners: &str, sync: bool, age: &str) -> Relay {
         let vars = serde_json::json!({
+            "CIRCLE_MAX_AGE_SECONDS": age,
             "OWNERS": owners,
             "MONTHLY_GB": "50",
             "CIRCLE_ROOT": owner.first.id().as_str(),
@@ -116,13 +122,15 @@ impl Relay {
 
     /// `owner` lets `endpoints` use the relay, in the signed access list.
     fn grant(&self, owner: &Endpoint, endpoints: &[&Endpoint]) {
-        let at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
+        let at = now_ms();
+        self.change(owner, endpoints, at, None);
+    }
+
+    /// `owner` signs a change to the access list: `endpoints` allowed until `until`, as of `at`.
+    fn change(&self, owner: &Endpoint, endpoints: &[&Endpoint], at: i64, until: Option<i64>) {
         let changes: Vec<_> = endpoints
             .iter()
-            .map(|e| serde_json::json!({ "id": hex::encode(e.key()), "at": at, "until": null, "allowed": true }))
+            .map(|e| serde_json::json!({ "id": hex::encode(e.key()), "at": at, "until": until, "allowed": true }))
             .collect();
         let body = serde_json::to_string(&changes).unwrap();
         let digest = hex::encode(Sha256::digest(&body));
@@ -225,6 +233,30 @@ impl Relay {
         while socket.read().is_ok() {}
         admitted
     }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// The reason the relay closes `socket` with, within `wait`.
+fn closed_within(socket: &mut WebSocket<TcpStream>, wait: Duration) -> Option<String> {
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let end = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < end {
+        match socket.read() {
+            Ok(Message::Close(frame)) => return Some(frame.unwrap().reason.to_string()),
+            Ok(_) | Err(tungstenite::Error::Io(_)) => {}
+            Err(_) => return Some(String::new()),
+        }
+    }
+    None
 }
 
 fn read(socket: &mut WebSocket<TcpStream>) -> Vec<u8> {
@@ -498,5 +530,82 @@ fn an_entry_the_sync_worker_stored_itself_is_read_as_it_is() {
     let endpoint = Endpoint::new();
     let (status, answer) = relay.bind(&owner.first, &endpoint, 1);
     assert_eq!(status, 200, "{answer}");
+    assert!(relay.admitted(&endpoint));
+}
+
+#[test]
+fn without_a_list_a_connection_is_kept_no_longer_than_the_list_may_be_old() {
+    let owner = owner();
+    let endpoint = Endpoint::new();
+    let mut relay = Relay::start_set(&owner, "", false, "5");
+    relay.list(&owner.list);
+    assert_eq!(relay.bind(&owner.second, &endpoint, 1).0, 200);
+    let (answer, mut socket) = relay.join(&endpoint);
+    assert_eq!(answer[0], 2);
+    relay.order("break", "Broken");
+    relay.order("sleep Relay relay", "Asleep");
+    assert_eq!(
+        closed_within(&mut socket, CHECK_WAIT).as_deref(),
+        Some("access removed")
+    );
+}
+
+#[test]
+fn a_grant_that_has_ended_ends_the_connection_also_without_a_list() {
+    let owner = owner();
+    let (admin, guest) = (Endpoint::new(), Endpoint::new());
+    let mut relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &admin, 1).0, 200);
+    relay.change(&admin, &[&guest], now_ms(), Some(now_ms() + 8_000));
+    let (answer, mut socket) = relay.join(&guest);
+    assert_eq!(answer[0], 2);
+    relay.order("break", "Broken");
+    relay.order("sleep Relay relay", "Asleep");
+    assert_eq!(
+        closed_within(&mut socket, CHECK_WAIT).as_deref(),
+        Some("access removed")
+    );
+}
+
+#[test]
+fn a_device_that_names_a_new_endpoint_keeps_the_grants_it_signed() {
+    let owner = owner();
+    let (before, after, guest) = (Endpoint::new(), Endpoint::new(), Endpoint::new());
+    let relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.second, &before, 1).0, 200);
+    relay.grant(&before, &[&guest]);
+    assert!(relay.admitted(&guest));
+    assert_eq!(relay.bind(&owner.second, &after, 2).0, 200);
+    sleep(Duration::from_secs(6));
+    assert!(relay.admitted(&guest));
+}
+
+#[test]
+fn a_change_as_new_as_the_one_held_makes_nothing_longer() {
+    let owner = owner();
+    let (admin, guest) = (Endpoint::new(), Endpoint::new());
+    let relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.first, &admin, 1).0, 200);
+    let at = now_ms();
+    relay.change(&admin, &[&guest], at, Some(now_ms() + 4_000));
+    relay.change(&admin, &[&guest], at, None);
+    sleep(Duration::from_secs(5));
+    assert!(!relay.admitted(&guest), "the shorter end wins");
+}
+
+#[test]
+fn connections_the_relay_closed_do_not_fill_the_places_for_signing_in() {
+    let owner = owner();
+    let endpoint = Endpoint::new();
+    let relay = Relay::start(&owner, "");
+    assert_eq!(relay.bind(&owner.second, &endpoint, 1).0, 200);
+    let _dead: Vec<_> = (0..32)
+        .map(|_| {
+            let mut socket = relay.socket();
+            socket.send(Message::text("not a sign-in")).unwrap();
+            socket
+        })
+        .collect();
+    sleep(Duration::from_secs(1));
     assert!(relay.admitted(&endpoint));
 }

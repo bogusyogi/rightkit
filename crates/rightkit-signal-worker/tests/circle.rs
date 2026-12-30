@@ -98,7 +98,13 @@ fn said(lines: &Receiver<String>, words: &str, wait: Duration) -> Option<String>
 
 impl Server {
     fn start(owner: &Owner, owners: &str) -> Server {
+        Server::start_set(owner, owners, "")
+    }
+
+    /// As [`Server::start`], with `CIRCLE_MAX_AGE_SECONDS` set to `age` when it is not empty.
+    fn start_set(owner: &Owner, owners: &str, age: &str) -> Server {
         let vars = json!({
+            "CIRCLE_MAX_AGE_SECONDS": age,
             "OWNERS": owners,
             "MONTHLY_GB": "50",
             "CIRCLE_ROOT": owner.first.id().as_str(),
@@ -448,4 +454,38 @@ fn a_grant_of_a_removed_computer_lets_no_phone_in() {
     server.list(&owner.list);
     sleep(Duration::from_secs(21)); // past the age at which the list is read again
     assert_eq!(server.join(&computer, &phone).err(), Some(403));
+}
+
+#[test]
+fn without_a_list_a_session_is_kept_no_longer_than_the_list_may_be_old() {
+    let owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start_set(&owner, "", "5");
+    server.list(&owner.list);
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    let mut host = server.room(&computer).expect("the computer joins");
+    let _guest = server.join(&computer, &phone).expect("the phone joins");
+    server.order("break", "Broken");
+    server.order("sleep Ledger ledger", "Asleep");
+    closed(&mut host);
+}
+
+#[test]
+fn a_grant_that_has_ended_ends_the_phones_connection_also_without_a_list() {
+    let owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    let body = json!([{ "id": phone.id(), "at": now(), "until": now() + 8_000,
+        "allowed": true, "turn": false }])
+    .to_string();
+    let headers = computer.headers(&server.host, "POST", "/access", body.as_bytes());
+    assert_eq!(server.send("/access", &headers, &body).0, 200);
+    let mut host = server.room(&computer).expect("the computer joins");
+    let mut guest = server.join(&computer, &phone).expect("the phone joins");
+    server.order("break", "Broken");
+    server.order("sleep Ledger ledger", "Asleep");
+    closed(&mut guest);
+    still_open(&mut host, Duration::from_secs(2));
 }

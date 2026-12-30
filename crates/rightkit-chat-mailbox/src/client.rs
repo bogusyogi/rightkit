@@ -617,6 +617,13 @@ impl Running {
     fn learn(&mut self, list: &Signed) {
         let mut checker = Checker::new(self.trust.owners.clone());
         checker.set_former(self.trust.former.clone());
+        checker.set_computers(
+            self.trust
+                .computers
+                .iter()
+                .map(|peer| peer.address.clone())
+                .collect(),
+        );
         checker.restore(&self.trust.removed);
         if checker.apply_removals(list, now()) == Ok(true) {
             self.trust.removed = checker.removed().clone();

@@ -192,8 +192,16 @@ impl Ledger {
         };
         let time = now();
         let owner = self.is_owner(computer).await?;
-        // No list read yet: nobody new is let in, and nothing held is ended for it.
-        if self.unread() && !self.removed(computer) && !self.removed(id) {
+        // No list read since waking: nobody new is let in, and what was stays while the last list taken is young
+        // enough and the phone's own grant still stands.
+        if self.recently_unread(time)
+            && !self.removed(computer)
+            && !self.removed(id)
+            && (id == computer
+                || self
+                    .grant(computer, id)?
+                    .is_some_and(|grant| grant.lets_in(time)))
+        {
             return refused((503, "list_unavailable"));
         }
         if self.circle.is_some() && (!owner || self.removed(id)) {
@@ -221,11 +229,11 @@ impl Ledger {
         Response::empty()
     }
 
-    /// A circle is set and its list has not been read since the object woke.
-    fn unread(&self) -> bool {
+    /// A circle is set, its list has not been read since the object woke, and the last one taken is not too old.
+    fn recently_unread(&self, now: i64) -> bool {
         self.circle
             .as_ref()
-            .is_some_and(|circle| !circle.has_list())
+            .is_some_and(|circle| circle.unread_but_recent(now))
     }
 
     /// Did a removed device name this id? A removal wins over any grant.
@@ -248,7 +256,7 @@ impl Ledger {
         let mut result = Ok(());
         for session in self.live_sessions()? {
             let owner = self.is_owner(&session.computer).await?;
-            let gone = (!owner && !self.unread())
+            let gone = (!owner && !self.recently_unread(now()))
                 || self.removed(&session.computer)
                 || self.removed(&session.phone);
             if gone {

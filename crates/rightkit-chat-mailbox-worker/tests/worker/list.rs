@@ -404,3 +404,24 @@ fn l6_while_the_list_cannot_be_read_nothing_is_forgotten() {
         "kept"
     );
 }
+
+#[test]
+fn a_departed_device_cannot_remove_a_computer() {
+    let (first, second) = (computer(), computer());
+    let mut entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[]);
+    append(&mut entries, Action::Revoke, &first.device, &second.device);
+    worker.list(&entries);
+    let mut owner: Link = worker.connect(&first.party);
+    owner.say(&FromClient::Removals {
+        list: Removals {
+            seq: 1,
+            issued_at: now_ms() as u64 / 1000,
+            removed: vec![first.party.address.clone()],
+        }
+        .signed(&second.party.keys),
+    });
+    assert!(matches!(owner.read(), FromMailbox::Removed { .. }));
+    drop(owner);
+    let _again = worker.connect(&first.party);
+}
