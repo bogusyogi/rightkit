@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rightkit_password_vault::engine::{
-    AgentHook, Caller, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    AgentHook, Caller, CommandSet, DeviceKeyStore, JobError, JobResult, Sink, VaultAccess,
     VaultCommands,
 };
 use rightkit_password_vault::KdfParams;
@@ -23,7 +23,7 @@ const SECRET: &str = "SYNTHETIC_CANARY_123";
 #[derive(Default)]
 struct MemKeys(Mutex<Option<Zeroizing<Vec<u8>>>>);
 
-impl SecretKeyStore for MemKeys {
+impl DeviceKeyStore for MemKeys {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         Ok(self
             .0
@@ -87,11 +87,7 @@ impl App {
         let import = ImportHost::new(&data, "Example Vault", changed);
         let spy = Spy::default();
         let health = Arc::new(HealthHost::with_checker(Box::new(spy.clone())));
-        let kdf = KdfParams {
-            memory_kib: 19 * 1024,
-            iterations: 2,
-            lanes: 1,
-        };
+        let kdf = KdfParams::minimum();
         let keys = Box::new(MemKeys::default());
         let agents = hook(health.clone(), hook(import.clone(), Arc::new(NoAgents)));
         let vault: Arc<dyn CommandSet> =
@@ -103,7 +99,10 @@ impl App {
             spy,
             changes,
         };
-        app.run("vault.create", json!({ "password": PASSWORD }))?;
+        app.run(
+            "vault.create",
+            json!({ "account_id": "made-up-account", "password": PASSWORD }),
+        )?;
         Ok(app)
     }
 

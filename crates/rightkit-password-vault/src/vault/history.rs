@@ -470,8 +470,7 @@ mod tests {
     use super::*;
 
     fn vault() -> Result<(Vault, String)> {
-        let (vault, _) =
-            Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+        let vault = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         Ok((vault, collection))
     }
@@ -493,11 +492,10 @@ mod tests {
 
     #[test]
     fn two_edits_between_syncs_replace_the_other_devices_revision() -> Result<()> {
-        let (mut here, kit) =
-            Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+        let mut here = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = here.collections()?.remove(0).id;
         let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
-        there.unlock("correct horse", &kit.secret_key)?;
+        there.unlock("correct horse")?;
         let item = here.save(login(&collection, "first"), 1)?.id;
         let shared = here.primary_revision(&item)?;
         let first = here.export_revision(&item, &shared)?;

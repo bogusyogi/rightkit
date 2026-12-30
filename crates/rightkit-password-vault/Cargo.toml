@@ -1,9 +1,9 @@
 [package]
 name = "rightkit-password-vault"
-version = "0.3.7"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
-description = "Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
+description = "Local encrypted credential vault for Right Suite apps: master password unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
@@ -13,6 +13,9 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 default = []
+# The constructors that make a random account id (`Vault::create`, `create_in_memory`, `create_record_store`). For tests
+# only: no shipped build enables it, because a product vault takes the level-1 account id (contract C1).
+test-vaults = []
 # Opt-in native trial reader. No caller uses it and the existing vault stays authoritative.
 selected-read = []
 # Native SQLite container for existing sealed records. Hosts choose their SQLite linker backend.
@@ -51,6 +54,8 @@ sha1 = "0.11"
 sha2 = "0.11"
 hkdf = "0.13"
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+# The Worker proof key (contract C2) is derived from the master password beside the vault opening key.
+ed25519-dalek = "3"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 # STREAM over that cipher, for files sealed in chunks.
 aead-stream = { version = "0.6", features = ["alloc"] }
@@ -61,6 +66,9 @@ serde_json = "1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-db = { version = "0.5.14", path = "../rightkit-db", default-features = false, optional = true }
+
+[dev-dependencies]
+rightkit-password-vault = { path = ".", features = ["test-vaults"] }
 
 [package.metadata.rightkit]
 continuous = true

@@ -1,5 +1,6 @@
 package com.orthiclabs.rightkit.android.unlock
 
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -28,6 +29,40 @@ class DeviceUnlockKeyTest {
             DeviceUnlockKey.wiping(key) { throw IllegalStateException("stopped") }
         }
         assertTrue(key.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun aBiometricOnlyKeyNeedsItsOwnAuthenticationEveryTime() {
+        for (sdk in listOf(28, 30, 35)) {
+            val policy = unlockPolicy(sdk, allowDeviceCredential = false)
+            assertEquals(UnlockPolicy(perUse = true, deviceCredential = false), policy)
+            assertEquals(BiometricManager.Authenticators.BIOMETRIC_STRONG, promptAuthenticators(policy))
+        }
+    }
+
+    @Test
+    fun fromAndroid11TheScreenLockWorksWithAPerUseKey() {
+        val policy = unlockPolicy(30, allowDeviceCredential = true)
+        assertEquals(UnlockPolicy(perUse = true, deviceCredential = true), policy)
+        assertEquals(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            promptAuthenticators(policy),
+        )
+    }
+
+    @Test
+    fun beforeAndroid11TheScreenLockNeedsATimeBoundKey() {
+        val policy = unlockPolicy(29, allowDeviceCredential = true)
+        assertEquals(UnlockPolicy(perUse = false, deviceCredential = true), policy)
+        assertEquals(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            promptAuthenticators(policy),
+        )
+    }
+
+    @Test
+    fun noScreenLockIsUnavailable() {
+        assertEquals(UnlockFailure.UNAVAILABLE, failureForPromptError(BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL))
     }
 
     @Test

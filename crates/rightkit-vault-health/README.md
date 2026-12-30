@@ -34,6 +34,14 @@ let next = report.items.iter().map(|h| advise(h, &[])).collect::<Vec<_>>();
 
 Off by default. The engine owns the switch: it passes a `BreachChecker` or none. `DisabledBreachChecker` refuses every query, so no network code runs. `BreachScanner` hashes with SHA-1, passes only the first 5 hex characters to the checker, matches the 35-character suffix locally, ignores padding entries (count 0), and caches ranges in memory only (bounded, never persisted). With feature `pwned-http`, `PwnedPasswords` sends `GET https://api.pwnedpasswords.com/range/{prefix}` with `Add-Padding: true` and nothing else about the password or the item, through a `rightkit-http` first-party client pinned to that host (HTTPS only, public addresses, no proxy, no redirect, no retry).
 
+## Check-up screen
+
+`check_up(&report, &inputs)` gives the screen as data: sections in the order to draw them, each with its item ids, and `breach: not_checked | partial | checked`. Only `checked` allows "nothing was found". The surface supplies every word.
+
+## E-mail breach watch
+
+Off unless the owner supplies their own Have I Been Pwned key (a plan with k-anonymity search). `check_email(address, &checker)` trims and lower-cases the address, hashes it with SHA-1, sends the first 6 hex characters and matches the rest locally; entries for other addresses are dropped at once and nothing is cached.
+
 ## Engine methods
 
 `rightkit-vault-engine` (module `health`) serves these to the window: `vault.health.report {old_after_days?}` without network, `vault.health.breach_check {old_after_days?, confirm: true}` with `breached` filled, and `vault.health.dev_files {folders, confirm: true}`. No answer holds a password, a hash or a hash prefix.

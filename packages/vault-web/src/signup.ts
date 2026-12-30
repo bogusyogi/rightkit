@@ -1,0 +1,288 @@
+// Sign-up as the page sees it. The order, every refusal and every request body are the wasm package's `SignUpMachine`
+// (`signup.rs`); this file passes actions in, carries the requests it asks for and hands the answers back.
+
+export interface SignUpView {
+  readonly stage:
+    | "account" | "master_password" | "creating_account" | "recovery_sheet" | "connect"
+    | "sign_in_again" | "provisioning" | "provision_failed" | "first_sync" | "done";
+  readonly step: 1 | 2 | 3;
+  readonly email: string;
+  readonly syncAddress: string | null;
+  readonly localOnly: boolean;
+  readonly error: string | null;
+  readonly keysHeld: boolean;
+}
+
+export type SignUpAction =
+  | { readonly kind: "view" }
+  | { readonly kind: "account"; readonly email: string; readonly password: string }
+  | { readonly kind: "master_password"; readonly password: string }
+  | { readonly kind: "sheet_saved" }
+  | { readonly kind: "later" }
+  | { readonly kind: "connect" }
+  | { readonly kind: "sign_in_again"; readonly password: string; readonly totp: string }
+  | { readonly kind: "returned"; readonly query: string; readonly tabKey: string; readonly sealed: string }
+  /** The vault is open and has an address: the worker syncs it, then says so. */
+  | { readonly kind: "first_sync" }
+  | { readonly kind: "leave" }
+  | { readonly kind: "turn_on_sync" }
+  | { readonly kind: "upgrade_worker" };
+
+export interface SignUpReply {
+  readonly view: SignUpView;
+  /** Store this; give it back as `checkpoint` after a reload. */
+  readonly checkpoint: string | null;
+  /** Keep `tabKey` for this tab and `sealed` in the browser, then go to `url` in this tab. */
+  readonly redirect?: { readonly url: string; readonly tabKey: string; readonly sealed: string };
+  readonly forgetRedirect: boolean;
+}
+
+/** The generated `SignUpMachine`. Every method answers `{ view, effect, checkpoint }` as JSON. */
+export interface SignUpMachineHandle {
+  view(): string;
+  account(email: string, password: string): string;
+  masterPassword(password: string): string;
+  signupAnswer(status: number, body: string): string;
+  sheetSaved(): string;
+  later(): string;
+  connect(): string;
+  signInAgain(password: string, totp: string): string;
+  signInAnswer(status: number, body: string): string;
+  returned(query: string, tabKey: string, sealed: string, nowSeconds: number): string;
+  provisionAnswer(status: number, body: string): string;
+  syncAddress(core: unknown): string;
+  firstSync(core: unknown, sync: unknown, fetch: unknown, nowMs: number): string;
+  /** The person left the last screen. */
+  leave(): string;
+  turnOnSync(): string;
+  upgradeWorker?(): string;
+  /** The vault sign-up just made, once. */
+  takeVault(): { core: unknown; persisted: string; deviceKeys: string; pin: string } | undefined;
+  /** The unsaved recovery code, readable only with the vault it was made with. */
+  recoveryCode(core: unknown): string;
+  free(): void;
+}
+
+export interface SignUpMachineStatic {
+  new (clientId: string, redirectUri: string, workerHashesJson: string, checkpoint: string | undefined): SignUpMachineHandle;
+}
+
+/** One POST. Status 0 means there was no answer. */
+export type AccountHttp = (url: string, body: string, bearer?: string) => Promise<{ status: number; body: string }>;
+
+export const accountHttp: AccountHttp = async (url, body, bearer) => {
+  try {
+    const answer = await fetch(url, { // An empty body is a read.
+    method: body === "" ? "GET" : "POST",
+    headers: { ...(body === "" ? {} : { "Content-Type": "application/json" }), ...(bearer === undefined ? {} : { Authorization: `Bearer ${bearer}` }) },
+    ...(body === "" ? {} : { body }), credentials: "omit", redirect: "error" });
+    return { status: answer.status, body: await answer.text() };
+  } catch {
+    return { status: 0, body: "" };
+  }
+};
+
+interface Answer {
+  view: SignUpView;
+  checkpoint: string | null;
+  effect: { kind: string; url?: string; body?: string; tabKey?: string; sealed?: string };
+}
+
+export async function driveSignUp(machine: SignUpMachineHandle, action: SignUpAction, http: AccountHttp, nowSeconds: () => number): Promise<SignUpReply> {
+  let raw: string;
+  switch (action.kind) {
+    case "view": raw = machine.view(); break;
+    case "account": raw = machine.account(action.email, action.password); break;
+    case "master_password": raw = machine.masterPassword(action.password); break;
+    case "sheet_saved": raw = machine.sheetSaved(); break;
+    case "later": raw = machine.later(); break;
+    case "connect": raw = machine.connect(); break;
+    case "sign_in_again": raw = machine.signInAgain(action.password, action.totp); break;
+    case "returned": raw = machine.returned(action.query, action.tabKey, action.sealed, nowSeconds()); break;
+    // The worker runs the sync; here the page only asks where things stand.
+    case "first_sync": raw = machine.view(); break;
+    case "leave": raw = machine.leave(); break;
+    case "turn_on_sync": raw = machine.turnOnSync(); break;
+    case "upgrade_worker": raw = machine.upgradeWorker ? machine.upgradeWorker() : machine.connect(); break;
+  }
+  let forgetRedirect = false;
+  for (;;) {
+    const { view, checkpoint, effect } = JSON.parse(raw) as Answer;
+    forgetRedirect ||= effect.kind === "forget_redirect";
+    if (effect.kind === "sign_up" || effect.kind === "sign_in" || effect.kind === "provision") {
+      const answer = await http(effect.url ?? "", effect.body ?? "");
+      raw = effect.kind === "sign_up" ? machine.signupAnswer(answer.status, answer.body)
+        : effect.kind === "sign_in" ? machine.signInAnswer(answer.status, answer.body)
+        : machine.provisionAnswer(answer.status, answer.body);
+      continue;
+    }
+    return {
+      view,
+      checkpoint,
+      forgetRedirect,
+      ...(effect.kind === "redirect" ? { redirect: { url: effect.url ?? "", tabKey: effect.tabKey ?? "", sealed: effect.sealed ?? "" } } : {}),
+    };
+  }
+}
+
+/** The generated `SignInMachine` (`signin.rs`). Each request is `{ url, bearer, body }` as JSON. */
+export interface SignInMachineHandle {
+  accountRequest(email: string, password: string, totp: string): string;
+  oauthRequest?(provider: string, idToken: string, nonce: string | undefined): string;
+  bindEmailRequest?(email: string, password: string, totpSeed: string | undefined): string;
+  accountAnswer(status: number, body: string): string;
+  challengeRequest(): string;
+  challengeAnswer(status: number, body: string, master: string): string;
+  proveAnswer(status: number, body: string): void;
+  headerRequest(): string;
+  headerAnswer(status: number, body: string, master: string): string;
+  enrollAnswer(status: number): void;
+  takeVault(): { core: unknown; persisted: string; deviceKeys: string; pin: string; address: string } | undefined;
+  free(): void;
+}
+
+export interface SignInMachineStatic {
+  new (): SignInMachineHandle;
+  accountRequest?(email: string, password: string, totp: string): string;
+  oauthRequest?(provider: string, idToken: string, nonce: string | undefined): string;
+}
+
+/** The generated `RecoveryMachine` (`recovery.rs`, Contracts 1.2 + R9). */
+export interface RecoveryMachineHandle {
+  cfAnswer(status: number, body: string): void;
+  accountAnswer(status: number, body: string): string;
+  bindEmailRequest(email: string, password: string, totpSeed: string | undefined): string;
+  bindAnswer(status: number, body: string): string;
+  headerChallengeRequest(): string;
+  headerChallengeAnswerWithCode(status: number, body: string, recoveryCode: string): string;
+  headerChallengeAnswerWithPrf(status: number, body: string, prfHex: string): string;
+  recoverAnswer(status: number, body: string, newPassword: string): string;
+  rotateAnswer(status: number): string;
+  enrollChallengeAnswer(status: number, body: string): string;
+  enrollProveAnswer(status: number, body: string): string;
+  enrollAnswer(status: number): void;
+  takeVault(): { core: unknown; persisted: string; deviceKeys: string; pin: string; address: string; newRecoveryCode: string } | undefined;
+  free(): void;
+}
+
+export interface RecoveryMachineStatic {
+  new (): RecoveryMachineHandle;
+  cfConsent(cloudflareClientId: string, redirectUri: string): string;
+  cfReturned(query: string, tabKey: string, sealed: string, redirectUri: string): string;
+}
+
+async function post(request: string, http: AccountHttp): Promise<{ status: number; body: string }> {
+  const { url, bearer, body } = JSON.parse(request) as { url: string; bearer: string | null; body: string };
+  return http(url, body, bearer ?? undefined);
+}
+
+/** Level 1: finds the vault's address. */
+export async function signInAccount(machine: SignInMachineHandle, email: string, password: string, totp: string, http: AccountHttp): Promise<{ syncAddress: string | null }> {
+  const answer = await post(machine.accountRequest(email, password, totp), http);
+  return JSON.parse(machine.accountAnswer(answer.status, answer.body)) as { syncAddress: string | null };
+}
+
+/** Level 1 via Google/Apple OAuth: finds the vault's address. */
+export async function signInOAuth(
+  machine: SignInMachineHandle,
+  staticHandle: SignInMachineStatic | undefined,
+  provider: string,
+  idToken: string,
+  nonce: string | undefined,
+  http: AccountHttp,
+): Promise<{ syncAddress: string | null }> {
+  const make = staticHandle?.oauthRequest ?? machine.oauthRequest;
+  if (make === undefined) throw new Error("abi: The vault core and this web build do not match.");
+  const answer = await post(make(provider, idToken, nonce), http);
+  return JSON.parse(machine.accountAnswer(answer.status, answer.body)) as { syncAddress: string | null };
+}
+
+/** Level 1 email + password rebind using an active level-1 session. */
+export async function signInBindEmail(
+  machine: SignInMachineHandle,
+  email: string,
+  password: string,
+  totpSeed: string | undefined,
+  http: AccountHttp,
+): Promise<{ syncAddress: string | null }> {
+  if (machine.bindEmailRequest === undefined) throw new Error("abi: The vault core and this web build do not match.");
+  const answer = await post(machine.bindEmailRequest(email, password, totpSeed), http);
+  return JSON.parse(machine.accountAnswer(answer.status, answer.body)) as { syncAddress: string | null };
+}
+
+/** R9 recovery: prove Cloudflare ownership to obtain a recovery ticket. */
+export async function recoverCfReturned(
+  staticHandle: RecoveryMachineStatic,
+  machine: RecoveryMachineHandle,
+  query: string,
+  tabKey: string,
+  sealed: string,
+  redirectUri: string,
+  http: AccountHttp,
+): Promise<void> {
+  const answer = await post(staticHandle.cfReturned(query, tabKey, sealed, redirectUri), http);
+  machine.cfAnswer(answer.status, answer.body);
+}
+
+/** R9 recovery: rebind email/password login under the recovery ticket. */
+export async function recoverBindEmail(
+  machine: RecoveryMachineHandle,
+  email: string,
+  password: string,
+  totpSeed: string | undefined,
+  http: AccountHttp,
+): Promise<{ syncAddress: string | null }> {
+  const answer = await post(machine.bindEmailRequest(email, password, totpSeed), http);
+  return JSON.parse(machine.bindAnswer(answer.status, answer.body)) as { syncAddress: string | null };
+}
+
+/** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, and enroll this browser. */
+export async function recoverOpenVault(
+  machine: RecoveryMachineHandle,
+  method: "code" | "prf",
+  secret: string,
+  newPassword: string,
+  http: AccountHttp,
+): Promise<void> {
+  const headerChallenge = await post(machine.headerChallengeRequest(), http);
+  const recoverReq = method === "prf"
+    ? machine.headerChallengeAnswerWithPrf(headerChallenge.status, headerChallenge.body, secret)
+    : machine.headerChallengeAnswerWithCode(headerChallenge.status, headerChallenge.body, secret);
+  const recovered = await post(recoverReq, http);
+  const rotateReq = machine.recoverAnswer(recovered.status, recovered.body, newPassword);
+  const rotated = await post(rotateReq, http);
+  const enrollChallengeReq = machine.rotateAnswer(rotated.status);
+  const enrollChallenge = await post(enrollChallengeReq, http);
+  const enrollProveReq = machine.enrollChallengeAnswer(enrollChallenge.status, enrollChallenge.body);
+  const enrollProved = await post(enrollProveReq, http);
+  const enrollReq = machine.enrollProveAnswer(enrollProved.status, enrollProved.body);
+  const enrolled = await post(enrollReq, http);
+  machine.enrollAnswer(enrolled.status);
+}
+
+/** Level 2: proves the master password to the vault's server. */
+export async function signInProve(machine: SignInMachineHandle, master: string, http: AccountHttp): Promise<void> {
+  const challenge = await post(machine.challengeRequest(), http);
+  const proof = machine.challengeAnswer(challenge.status, challenge.body, master);
+  const answer = await post(proof, http);
+  machine.proveAnswer(answer.status, answer.body);
+}
+
+/** Level 2, after the proof: opens the vault from the server's header and adds this browser to the device list. */
+export async function signInJoin(machine: SignInMachineHandle, master: string, http: AccountHttp): Promise<void> {
+  const header = await post(machine.headerRequest(), http);
+  const enroll = await post(machine.headerAnswer(header.status, header.body, master), http);
+  machine.enrollAnswer(enroll.status);
+}
+
+/** The generated recovery sheet calls (`sheet.rs`). */
+export interface RecoverySheetBindings {
+  recovery_sheet(email: string, code: string): { text: string };
+  recovery_sheet_pdf(email: string, code: string): Uint8Array<ArrayBuffer>;
+}
+
+export interface RecoverySheetData {
+  readonly code: string;
+  readonly text: string;
+  readonly pdf: Uint8Array<ArrayBuffer>;
+}

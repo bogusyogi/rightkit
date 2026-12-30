@@ -23,6 +23,8 @@ use crate::{
 const RECONCILE_EVERY: u32 = 10;
 /// Exports that could not be queued yet. Past this the oldest is dropped (a reconcile exports the head again).
 const MAX_DEFERRED: usize = 512;
+/// The vault's local record that says a revocation this device made still owes a root key rotation.
+const ROOT_ROTATION_OWED: &str = "root-rotation-owed";
 
 /// Reaches the unlocked vault for one step at a time, so a lock is never held across a request.
 pub trait Door {
@@ -43,6 +45,7 @@ pub(crate) fn load_error(code: &str, message: impl Into<String>) -> LoadError {
 }
 
 pub struct Mirror {
+    root_rotation_owed: bool,
     pub(crate) client: SyncClient,
     /// The name of a collection that never leaves this device.
     reserved: Option<&'static str>,
@@ -67,6 +70,7 @@ pub struct Mirror {
 impl Mirror {
     pub fn new(client: SyncClient, reserved: Option<&'static str>) -> Mirror {
         Mirror {
+            root_rotation_owed: false,
             client,
             reserved,
             registered: BTreeSet::new(),
@@ -234,6 +238,9 @@ impl Mirror {
             "delete_conflicts": delete_conflicts,
             "refused_ops": self.client.refused_from_log(),
             "rotation_owed": self.client.rotation_demands().len(),
+            // A revocation whose root key rotation waits for the master password (the vault was opened another way).
+            // Writes go on; the window asks the person to unlock with the password.
+            "root_rotation_owed": self.root_rotation_owed,
             "active_devices": self.client.roster().active_ids().len(),
             "deferred_exports": self.deferred.len(),
             "diverged_exports": self.diverged.len(),
@@ -622,24 +629,50 @@ impl Mirror {
             .into_iter()
             .filter(|d| d.revoked_by == me)
             .collect();
-        let mut done = 0;
-        for demand in owed {
-            let fresh = door.with(|v| {
+        // Only a device that held the root key makes it due. A replaced recovery code or sign-in device did not, and
+        // rotating for one would break the new one, which is made from the root.
+        let roster = self.client.roster();
+        let mine = owed
+            .iter()
+            .any(|d| !roster.is_recovery(&d.revoked) && !roster.is_sign_in(&d.revoked));
+        let registered: Vec<String> = self.client.key_book().collections();
+        let mut waiting = false;
+        let fresh = door.with(|v| {
+            if mine {
+                v.set_local_record(ROOT_ROTATION_OWED, Some(b"1"))?;
+            }
+            // The revoked device holds the root key too. Rotating it moves every collection to a new epoch, and needs
+            // the password's keys: without them the collections rotate now and the root at the next password unlock.
+            let mut fresh = Vec::new();
+            if v.local_record(ROOT_ROTATION_OWED)?.is_some() && v.master_keys().is_some() {
+                for (collection, epoch) in v.rotate_root()?.epochs {
+                    if registered.contains(&collection) {
+                        fresh.push(v.export_collection_key(&collection, epoch)?);
+                    }
+                }
+                v.set_local_record(ROOT_ROTATION_OWED, None)?;
+                return Ok(fresh);
+            }
+            waiting = v.local_record(ROOT_ROTATION_OWED)?.is_some();
+            for demand in &owed {
                 // Already past the epoch the revoked device holds (a reconcile will load it).
                 match v.collection_epoch(&demand.collection) {
                     Ok(epoch) if epoch <= demand.from_epoch => {}
-                    Ok(_) | Err(VaultError::Unknown(_)) => return Ok(None),
+                    Ok(_) | Err(VaultError::Unknown(_)) => continue,
                     Err(e) => return Err(e.into()),
                 }
                 let epoch = v.rotate_collection(&demand.collection)?;
-                Ok(Some(v.export_collection_key(&demand.collection, epoch)?))
-            })?;
-            if let Some(key) = fresh {
-                self.client
-                    .rotate_collection_at(&demand.collection, key.epoch(), key.expose())?;
-                self.unsaved = true;
-                done += 1;
+                fresh.push(v.export_collection_key(&demand.collection, epoch)?);
             }
+            Ok(fresh)
+        })?;
+        self.root_rotation_owed = waiting;
+        let mut done = 0;
+        for key in fresh {
+            self.client
+                .rotate_collection_at(key.collection(), key.epoch(), key.expose())?;
+            self.unsaved = true;
+            done += 1;
         }
         Ok(done)
     }
@@ -694,6 +727,8 @@ impl Mirror {
                     return None;
                 }
                 match op.kind {
+                    // Superseded rows emptied by server compaction carry no ciphertext to import.
+                    OpKind::Put if op.ciphertext.is_empty() => return None,
                     OpKind::Put if map.vault_revision(&op.revision).is_some() => return None,
                     OpKind::Delete if !self.is_clean_delete(&op) => return None,
                     _ => {}
@@ -1198,13 +1233,8 @@ mod tests {
 
     #[test]
     fn a_deleted_moved_item_is_deleted_first_where_it_last_was() -> TestRes {
-        let kdf = KdfParams {
-            memory_kib: 19 * 1024,
-            iterations: 2,
-            lanes: 1,
-        };
-        let (mut vault, _kit) =
-            Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
+        let kdf = KdfParams::minimum();
+        let mut vault = Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
         vault.add_collection("Work")?;
         let mut ids: Vec<String> = vault.collections()?.into_iter().map(|c| c.id).collect();
         // Deletes are found in id order: the item moves to the later id, so the old place is found first.
@@ -1246,13 +1276,8 @@ mod tests {
     #[test]
     fn a_revision_a_reconcile_already_queued_is_not_held_back() -> TestRes {
         let keys = DeviceKeys::generate()?;
-        let kdf = KdfParams {
-            memory_kib: 19 * 1024,
-            iterations: 2,
-            lanes: 1,
-        };
-        let (mut vault, _kit) =
-            Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
+        let kdf = KdfParams::minimum();
+        let mut vault = Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
         let collection = vault
             .collections()?
             .first()
@@ -1296,6 +1321,50 @@ mod tests {
         }
         assert!(mirror.deferred.is_empty() && mirror.problem.is_none());
         assert_eq!(mirror.client.pending_ops().len(), 2);
+        Ok(())
+    }
+
+    /// A revocation on a vault opened without the password: the root key cannot rotate yet, the status says so, and
+    /// the next password unlock does it.
+    #[test]
+    fn a_root_rotation_that_waits_for_the_password_is_reported() -> TestRes {
+        let account = "acct_owed_1";
+        let mut client =
+            SyncClient::create(account, DeviceKeys::generate()?, SyncConfig::default())?;
+        let second = DeviceKeys::generate()?;
+        let entry = crate::recovery_device::enrollment(
+            client.roster(),
+            client.device_keys(),
+            &second,
+            (0, crate::ZERO_HASH),
+            crate::PairingProof {
+                nonce_new: [1; 16],
+                nonce_approver: [2; 16],
+            },
+        );
+        client.finish_enrollment(entry.clone(), entry.subject_signature.clone())?;
+        let mut vault = Vault::create_in_memory_for_account(
+            account,
+            "made up words for a test",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let mut mirror = Mirror::new(client, None);
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        let root = vault.export_root_key()?;
+        let before = *root.expose();
+        vault.lock();
+        vault.unlock_with_root_key(root)?;
+
+        mirror.client.revoke(second.id())?;
+        mirror.rotations(&mut vault).map_err(|_| "rotations")?;
+        assert_eq!(mirror.status()["root_rotation_owed"], true);
+        assert_eq!(*vault.export_root_key()?.expose(), before);
+
+        vault.confirm_password("made up words for a test")?;
+        mirror.rotations(&mut vault).map_err(|_| "rotations")?;
+        assert_eq!(mirror.status()["root_rotation_owed"], false);
+        assert_ne!(*vault.export_root_key()?.expose(), before);
         Ok(())
     }
 }

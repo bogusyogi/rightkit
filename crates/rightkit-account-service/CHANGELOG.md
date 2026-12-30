@@ -1,0 +1,6 @@
+# Changelog
+
+## 0.1.0
+
+- Contracts 1.1: `client` feature with `account_pw_verifier`; hex only; `/cf/provision` takes `public_key`, `salt`, `kdf`; `/login/bind`; the Worker host runs the set-up with `apply_over`.
+- First version: email, Google and Apple sign-in; access and recovery tickets; Cloudflare provisioning seam and ownership proof.

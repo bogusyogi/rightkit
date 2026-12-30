@@ -67,6 +67,8 @@ pub struct Principal {
     pub iat: i64,
     pub device: Option<DeviceId>,
     pub erase: bool,
+    /// Minted for a master-password proof: may read sealed data and nothing else.
+    pub proof: bool,
 }
 
 impl Principal {
@@ -82,7 +84,7 @@ impl Principal {
     /// fast external clock cannot survive the erase.
     pub const fn erase_cutoff_ms(&self) -> i64 {
         let iat_ms = self.iat.saturating_mul(1000);
-        if self.device.is_some() {
+        if self.device.is_some() || self.proof {
             iat_ms
         } else {
             iat_ms.saturating_sub(CLOCK_SKEW_S.saturating_mul(1000))
@@ -233,15 +235,17 @@ pub fn authenticate(
     }
 
     if let Some(act) = claims.act.as_deref() {
-        if act != "erase" || claims.dev.is_some() {
+        if !matches!(act, "erase" | "proof") || claims.dev.is_some() {
             return Err(unauthorized("invalid_token", "bad action"));
         }
+        let erase = act == "erase";
         return Ok(Principal {
             app: claims.app,
             account: claims.sub,
             iat: claims.iat,
             device: None,
-            erase: true,
+            erase,
+            proof: !erase,
         });
     }
 
@@ -258,6 +262,7 @@ pub fn authenticate(
         iat: claims.iat,
         device,
         erase: false,
+        proof: false,
     })
 }
 
@@ -322,6 +327,22 @@ pub fn address_key(client_ip: Option<&str>) -> String {
     HEXLOWER.encode(prefix)
 }
 
+/// Mint the read-only session a verified master-password proof gets (`POST /v2/auth/prove`).
+pub fn mint_proof_token(secret: &str, app: &str, account: &str, now_secs: i64) -> Result<String> {
+    sign_token(
+        secret,
+        &serde_json::json!({
+            "sub": account,
+            "app": app,
+            "aud": AUDIENCE,
+            "scp": SCOPE,
+            "act": "proof",
+            "iat": now_secs,
+            "exp": now_secs.saturating_add(DEVICE_SESSION_TTL_S),
+        }),
+    )
+}
+
 /// Mint a device-bound HS256 sync JWT (`POST /v2/device/session` / `POST /v2/owner/claim`).
 pub fn mint_device_token(
     secret: &str,
@@ -330,6 +351,21 @@ pub fn mint_device_token(
     device: &DeviceId,
     now_secs: i64,
 ) -> Result<String> {
+    sign_token(
+        secret,
+        &serde_json::json!({
+            "sub": account,
+            "app": app,
+            "aud": AUDIENCE,
+            "scp": SCOPE,
+            "dev": device.as_str(),
+            "iat": now_secs,
+            "exp": now_secs.saturating_add(DEVICE_SESSION_TTL_S),
+        }),
+    )
+}
+
+fn sign_token(secret: &str, claims: &serde_json::Value) -> Result<String> {
     if secret.is_empty() {
         return Err(ServerError::Encoding(
             "SYNC_JWT_SECRET is not configured".to_owned(),
@@ -337,16 +373,7 @@ pub fn mint_device_token(
     }
     let head_json = serde_json::to_vec(&serde_json::json!({ "alg": "HS256", "typ": "JWT" }))
         .map_err(|e| ServerError::Encoding(e.to_string()))?;
-    let body_json = serde_json::to_vec(&serde_json::json!({
-        "sub": account,
-        "app": app,
-        "aud": AUDIENCE,
-        "scp": SCOPE,
-        "dev": device.as_str(),
-        "iat": now_secs,
-        "exp": now_secs.saturating_add(DEVICE_SESSION_TTL_S),
-    }))
-    .map_err(|e| ServerError::Encoding(e.to_string()))?;
+    let body_json = serde_json::to_vec(claims).map_err(|e| ServerError::Encoding(e.to_string()))?;
     let h = BASE64URL_NOPAD.encode(&head_json);
     let p = BASE64URL_NOPAD.encode(&body_json);
     let input = format!("{h}.{p}");

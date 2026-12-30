@@ -192,13 +192,13 @@ mod tests {
 
     const PASSWORD: &str = "correct horse";
 
-    fn vault() -> Result<(Vault, crate::EmergencyKit)> {
+    fn vault() -> Result<Vault> {
         Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())
     }
 
     #[test]
     fn remembers_newest_first_and_reveals_by_id() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         let first = remember(
             &mut vault,
             GeneratedKind::Password,
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn the_list_survives_a_lock_and_an_unlock() -> Result<()> {
-        let (mut vault, kit) = vault()?;
+        let mut vault = vault()?;
         let id = remember(
             &mut vault,
             GeneratedKind::Username,
@@ -233,7 +233,7 @@ mod tests {
             1_000,
         )?;
         let mut reopened = Vault::open_from_bytes(&vault.to_bytes()?)?;
-        reopened.unlock(PASSWORD, &kit.secret_key)?;
+        reopened.unlock(PASSWORD)?;
         assert_eq!(list(&mut reopened, 1_001)?.len(), 1);
         assert_eq!(reveal(&mut reopened, &id, 1_001)?.expose(), "kept.name");
         Ok(())
@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn keeps_at_most_fifty_and_drops_the_oldest() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         for n in 0..=MAX_KEPT {
             remember(
                 &mut vault,
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn drops_values_after_thirty_days_from_the_record_itself() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         let id = remember(
             &mut vault,
             GeneratedKind::Username,
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn refuses_empty_and_oversized_values() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         assert!(remember(
             &mut vault,
             GeneratedKind::Password,
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_record_is_an_error_not_an_empty_list() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         let garbage: &[u8] = b"not a list";
         vault.set_local_record(RECORD, Some(garbage))?;
         assert!(list(&mut vault, 1).is_err());
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn forget_removes_one_and_clear_removes_all() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         let first = remember(
             &mut vault,
             GeneratedKind::Password,
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_value_does_not_print() -> Result<()> {
-        let (mut vault, _) = vault()?;
+        let mut vault = vault()?;
         let id = remember(
             &mut vault,
             GeneratedKind::Password,

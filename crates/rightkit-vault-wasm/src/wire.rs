@@ -26,44 +26,22 @@ pub struct KdfWire {
     pub lanes: u32,
 }
 
+/// The stored vault's header record. `file` is the whole sealed format 3 file (`Vault::to_bytes`): its suite id,
+/// manifest and integrity value travel with it and are checked on every unlock. The other fields repeat what is public in
+/// it, for the checks made before the file is parsed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MetaWire {
     pub format: String,
+    pub suite: u16,
     pub vault_id: String,
     pub kdf: KdfWire,
     pub salt_hex: String,
-    pub root_key: EnvelopeWire,
     pub device_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EpochKeyWire {
-    pub epoch: u64,
-    pub key: EnvelopeWire,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CollectionWire {
-    pub id: String,
-    pub epoch: u64,
-    pub key: EnvelopeWire,
-    pub old_keys: Vec<EpochKeyWire>,
-    pub name: EnvelopeWire,
-}
-
-/// A vault header as the sealed enrollment bundle carries it: `MetaWire` without the device id (the device that joins
-/// adds its own).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HeaderWire {
-    pub format: String,
-    pub vault_id: String,
-    pub kdf: KdfWire,
-    pub salt_hex: String,
-    pub root_key: EnvelopeWire,
+    pub file: Bytes,
+    /// The root key wrapped for the printed recovery code (`Vault::recovery_wrap`), as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_wrap: Option<String>,
 }
 
 /// Bytes inside JSON. Written as standard base64 text (about 1.33 times the size; a number array would be four times).
@@ -96,49 +74,44 @@ impl<'de> Deserialize<'de> for Bytes {
     }
 }
 
-/// One stored revision: the envelope bytes are `RevisionEnvelope::to_bytes`, ciphertext only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RevisionWire {
-    pub revision_id: String,
-    pub item_id: String,
-    pub collection_id: String,
-    pub epoch: u64,
-    pub tombstone: bool,
-    pub parents: Vec<String>,
-    pub bytes: Bytes,
-}
-
+/// The stored vault: the header record holds everything. The three lists are the browser store's older shape and are
+/// always empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PersistedWire {
     pub meta: MetaWire,
-    pub collections: Vec<CollectionWire>,
-    pub revisions: Vec<RevisionWire>,
-    /// The queued sync operations. Absent in a store written before the queue was kept, which opens with none.
     #[serde(default)]
-    pub queue: Vec<PendingOpWire>,
+    pub collections: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub revisions: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub queue: Vec<serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PendingOpWire {
-    pub op_id: String,
-    pub revision_id: String,
-    pub attempts: u32,
-    pub created_at: u64,
-}
-
-/// What a write changed, to be applied in one storage transaction. `meta` is never present: a write changes no header.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+/// What a write changed, for one storage transaction: the header record, which is the whole vault. The empty lists
+/// keep the store's write shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeltaWire {
-    pub put_collections: Vec<CollectionWire>,
-    pub put_revisions: Vec<RevisionWire>,
-    pub delete_revision_ids: Vec<String>,
-    pub enqueue: Vec<PendingOpWire>,
-    /// Operation ids that left the queue (acknowledged). Only `acknowledge` sets it.
-    pub dequeue: Vec<String>,
+    pub meta: MetaWire,
+    pub put_collections: [(); 0],
+    pub put_revisions: [(); 0],
+    pub delete_revision_ids: [(); 0],
+    pub enqueue: [(); 0],
+    pub dequeue: [(); 0],
+}
+
+impl DeltaWire {
+    pub fn replacing(meta: MetaWire) -> DeltaWire {
+        DeltaWire {
+            meta,
+            put_collections: [],
+            put_revisions: [],
+            delete_revision_ids: [],
+            enqueue: [],
+            dequeue: [],
+        }
+    }
 }
 
 /// The non-secret view of an item. `revision` is the id of the head revision the item reads through.
@@ -269,73 +242,22 @@ pub struct OptionsWire {
     pub symbols: Option<bool>,
 }
 
-// ---- the vault's own file shape, only as far as the header and the collections go ---------------------------------
+// ---- the vault's own file, only as far as its public fields go ----------------------------------------------------
 
 /// The vault file's Argon2id cost (snake_case, as the vault writes it).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 pub struct FileKdf {
     pub memory_kib: u32,
     pub iterations: u32,
     pub lanes: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FileEpochKey {
-    pub epoch: u64,
-    pub key: EnvelopeWire,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FileCollection {
-    pub id: String,
-    pub epoch: u64,
-    pub key: EnvelopeWire,
-    pub name: EnvelopeWire,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub old_keys: Vec<FileEpochKey>,
-}
-
-/// A vault file with no items: header and collections. `open` builds one from the browser's records, then replays the
-/// stored revisions through the vault's verified import. `items` is only ever empty here.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FileSkeleton {
+/// What can be read of a sealed file without its key.
+#[derive(Deserialize)]
+pub struct FileProbe {
     pub format: String,
+    pub suite: u16,
     pub account: String,
     pub kdf: FileKdf,
     pub salt: String,
-    pub root_key: EnvelopeWire,
-    pub collections: Vec<FileCollection>,
-    pub items: Vec<serde_json::Value>,
-}
-
-/// The collections of a vault file and the ids of its items.
-#[derive(Deserialize)]
-pub struct FileFront {
-    pub collections: Vec<FileCollection>,
-    pub items: Vec<FileItemId>,
-}
-
-#[derive(Deserialize)]
-pub struct FileItemId {
-    pub id: String,
-}
-
-/// Just the KDF cost of a vault file, to check it fits before any work is done.
-#[derive(Deserialize)]
-pub struct FileKdfProbe {
-    pub kdf: FileKdf,
-}
-
-/// The header of a vault file: the cost, the salt and the wrapped Account Root Key.
-#[derive(Deserialize)]
-pub struct FileHeaderProbe {
-    pub kdf: FileKdf,
-    pub salt: String,
-    pub root_key: EnvelopeWire,
-}
-
-/// Just the time of a revision envelope (`RevisionEnvelope` has no accessor for it).
-#[derive(Deserialize)]
-pub struct EnvelopeTime {
-    pub updated_at: u64,
 }

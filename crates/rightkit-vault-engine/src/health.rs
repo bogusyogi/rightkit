@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use rightkit_password_vault::engine::{JobResult, VaultHandle};
 use rightkit_password_vault::Vault;
+use rightkit_vault_health::check_up;
 use rightkit_vault_health::pwned::PwnedPasswords;
 use rightkit_vault_health::{
     advise, analyze_with, apply_breach_check, scan, BreachChecker, BreachScanner, Consent,
@@ -114,6 +115,11 @@ fn answer(report: &HealthReport, inputs: &[HealthInput]) -> JobResult<Value> {
                 row.insert("advice".into(), advice.map_err(unreadable)?);
             }
         }
+    }
+    // The check-up screen, laid out here so a surface only draws it.
+    let screen = serde_json::to_value(check_up(report, inputs)).map_err(unreadable)?;
+    if let Some(map) = value.as_object_mut() {
+        map.insert("checkup".into(), screen);
     }
     Ok(value)
 }

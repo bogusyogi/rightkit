@@ -183,7 +183,11 @@ pub fn new_login_draft(
     password: &str,
 ) -> Result<ItemDraft, Failure> {
     let scope = scope(target)?;
-    let title = title.trim();
+    // A save sheet that names no title takes the site's name.
+    let title = match (title.trim(), &scope) {
+        ("", Scope::Web { origin }) => origin.trim_start_matches("https://"),
+        (given, _) => given,
+    };
     if title.is_empty()
         || title.len() > MAX_TITLE
         || username.len() > MAX_USERNAME
@@ -383,7 +387,7 @@ mod tests {
         // Synthetic secrets made at run time, so no secret literal sits in the source.
         let vault_password = ["synthetic", "vault", "1"].join("-");
         let login_password = ["synthetic", "pass", "2"].join("-");
-        let (vault, _kit) = Vault::create_in_memory(
+        let vault = Vault::create_in_memory(
             &vault_password,
             "Personal",
             rightkit_password_vault::KdfParams::minimum(),

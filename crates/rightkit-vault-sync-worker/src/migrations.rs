@@ -32,6 +32,18 @@ pub const EMBEDDED_MIGRATIONS: &[(&str, &str)] = &[
         "0008_file_tombstones.sql",
         include_str!("../migrations/0008_file_tombstones.sql"),
     ),
+    (
+        "0009_worker_auth.sql",
+        include_str!("../migrations/0009_worker_auth.sql"),
+    ),
+    (
+        "0010_log_compaction.sql",
+        include_str!("../migrations/0010_log_compaction.sql"),
+    ),
+    (
+        "0011_vault_header.sql",
+        include_str!("../migrations/0011_vault_header.sql"),
+    ),
 ];
 
 #[cfg(test)]
@@ -39,9 +51,32 @@ mod tests {
     use super::*;
     use rightkit_vault_sync_server::split_sql_statements;
 
+    /// The SQLite backend creates these tables from the server crate's text.
+    #[test]
+    fn auth_and_compaction_migrations_match_the_server_schema() {
+        let find = |id: &str| {
+            EMBEDDED_MIGRATIONS
+                .iter()
+                .find(|(name, _)| *name == id)
+                .map(|(_, sql)| *sql)
+        };
+        assert_eq!(
+            find("0009_worker_auth.sql"),
+            Some(rightkit_vault_sync_server::worker_auth::sql::SCHEMA)
+        );
+        assert_eq!(
+            find("0011_vault_header.sql"),
+            Some(rightkit_vault_sync_server::worker_auth::sql::HEADER_SCHEMA)
+        );
+        assert_eq!(
+            find("0010_log_compaction.sql"),
+            Some(rightkit_vault_sync_server::compaction::sql::SCHEMA)
+        );
+    }
+
     #[test]
     fn all_embedded_migrations_split_cleanly_including_triggers() {
-        assert_eq!(EMBEDDED_MIGRATIONS.len(), 8);
+        assert_eq!(EMBEDDED_MIGRATIONS.len(), 11);
         for &(id, sql) in EMBEDDED_MIGRATIONS {
             let stmts = split_sql_statements(sql);
             assert!(!stmts.is_empty(), "migration {id} yielded zero statements");

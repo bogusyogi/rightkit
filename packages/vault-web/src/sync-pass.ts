@@ -54,6 +54,8 @@ export interface SyncPassState {
   readonly busy: boolean;
   /** What the last pass meant. Undefined while one runs, before the first, and after one that threw. */
   readonly outcome: SyncOutcome | undefined;
+  /** A revoked device still holds the root key: its replacement waits for the master password. */
+  readonly rotationOwed: boolean;
   /** The wording for a pass that threw, else empty. */
   readonly error: string;
 }
@@ -82,11 +84,15 @@ function passOf(source: { readonly call: VaultSession["call"] } | Pick<SyncPassS
 }
 
 export function createSyncPass(options: SyncPassOptions): SyncPass {
-  const store = createStore<SyncPassState>({ busy: false, outcome: undefined, error: "" });
+  const store = createStore<SyncPassState>({ busy: false, outcome: undefined, rotationOwed: false, error: "" });
   const steps: SyncPassSteps = {
     revocation: options.revocation,
     lock: (why) => options.lock(why),
-    pass: passOf(options),
+    pass: async () => {
+      const result = await passOf(options)();
+      store.set({ rotationOwed: result.status["root_rotation_owed"] === true });
+      return result;
+    },
   };
   return {
     getState: store.getState,

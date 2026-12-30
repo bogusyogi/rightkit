@@ -170,19 +170,15 @@ public struct VaultCopyFFI: VaultCopyItemLibrary, IndexedChooserLibrary, VaultCo
     }
 
     /// Enrols this device from the host app: unwraps the 32-byte Account Root Key once using
-    /// password + printed Secret Key (`rkvp_vault_enrol`). Never call from an AutoFill extension.
-    public func enrol(path: String, password: String, secretKey: String) throws -> Data {
+    /// the master password (`rkvp_vault_enrol`). Never call from an AutoFill extension.
+    public func enrol(path: String, password: String) throws -> Data {
         try checkABI()
-        guard [path, password, secretKey].allSatisfy({ !$0.utf8.contains(0) }) else {
+        guard [path, password].allSatisfy({ !$0.utf8.contains(0) }) else {
             throw ProviderError.failed("invalid enrolment argument")
         }
         return try answer { out in
             path.withCString { path in
-                password.withCString { password in
-                    secretKey.withCString { secretKey in
-                        rkvp_vault_enrol(path, password, secretKey, &out)
-                    }
-                }
+                password.withCString { rkvp_vault_enrol(path, $0, &out) }
             }
         }
     }
@@ -204,3 +200,114 @@ public struct VaultCopyFFI: VaultCopyItemLibrary, IndexedChooserLibrary, VaultCo
     }
 }
 
+
+/// The phone's own vault: the calls of `rightkit-vault-provider`'s `phone` and `signals` modules.
+extension VaultCopyFFI: PhoneVaultLibrary {
+    public func oneTimeCode(_ vault: OpaquePointer, recordID: String, serviceURL: String) throws -> Data {
+        try answer { out in
+            recordID.withCString { record in
+                serviceURL.withCString { rkvp_one_time_code(vault, record, $0, &out) }
+            }
+        }
+    }
+
+    public func loginEntries(_ vault: OpaquePointer, requestJSON: String) throws -> Data {
+        try answer { out in requestJSON.withCString { rkvp_login_entries(vault, $0, &out) } }
+    }
+
+    public func phoneAccount(requestJSON: Data) throws -> Data {
+        try checkABI()
+        return try answer { out in Self.withText(requestJSON) { rkvp_phone_account($0, &out) } }
+    }
+
+    public func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data) {
+        try checkABI()
+        var handle: OpaquePointer?
+        let reply = try answer { out in Self.withText(requestJSON) { rkvp_join_begin($0, &handle, &out) } }
+        return (handle, reply)
+    }
+
+    public func joinStep(_ join: OpaquePointer, code: String?) throws -> Data {
+        try answer { out in
+            guard let code else { return rkvp_join_step(join, nil, &out) }
+            return code.withCString { rkvp_join_step(join, $0, &out) }
+        }
+    }
+
+    public func joinClose(_ join: OpaquePointer) {
+        rkvp_join_close(join)
+    }
+
+    /// The vault core's idle and background rule.
+    public static func mustLock(now: Date, lastActivity: Date, backgroundedAt: Date?) -> Bool {
+        rkvp_must_lock(UInt64(max(0, now.timeIntervalSince1970)), UInt64(max(0, lastActivity.timeIntervalSince1970)),
+                       backgroundedAt.map { Int64($0.timeIntervalSince1970) } ?? -1) == 1
+    }
+
+    public func registerPasskey(path: String, key: Data, requestJSON: String, userVerified: Bool) throws -> Data {
+        try answer { out in
+            path.withCString { path in
+                key.withUnsafeBytes { raw in
+                    requestJSON.withCString { request in
+                        rkvp_passkey_register(path, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, request,
+                                              userVerified ? 1 : 0, &out)
+                    }
+                }
+            }
+        }
+    }
+
+    public func queueSignal(vaultPath: String, signalJSON: String) throws {
+        try checkABI()
+        let code = vaultPath.withCString { path in
+            signalJSON.withCString { rkvp_signal_queue(path, $0) }
+        }
+        guard code == 0 else { throw ProviderError.failed("the signal was not kept (\(code))") }
+    }
+
+    public func applySignals(vaultPath: String, key: Data) throws -> Data {
+        try answer { out in
+            vaultPath.withCString { path in
+                key.withUnsafeBytes { raw in
+                    rkvp_signals_apply(path, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+                }
+            }
+        }
+    }
+
+    public func unlockHeader(requestJSON: Data) throws -> Data {
+        try checkABI()
+        return try answer { out in
+            Self.withText(requestJSON) { rkvp_unlock_header($0, &out) }
+        }
+    }
+
+    public func installPhoneVault(requestJSON: Data, key: Data) throws {
+        try checkABI()
+        let code = Self.withText(requestJSON) { request in
+            key.withUnsafeBytes { raw in
+                rkvp_phone_install(request, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+            }
+        }
+        guard code == 0 else { throw ProviderError.failed("the vault was not installed (\(code))") }
+    }
+
+    public func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
+        try checkABI()
+        return try answer { out in
+            Self.withText(requestJSON) { request in
+                key.withUnsafeBytes { raw in
+                    rkvp_phone_sync(request, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+                }
+            }
+        }
+    }
+
+    /// `data` as a NUL-terminated C string, in a copy that is zeroed afterwards.
+    private static func withText<T>(_ data: Data, _ body: (UnsafePointer<CChar>) -> T) -> T {
+        var text = [CChar](repeating: 0, count: data.count + 1)
+        text.withUnsafeMutableBytes { _ = data.copyBytes(to: $0) }
+        defer { text.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        return text.withUnsafeBufferPointer { body($0.baseAddress!) }
+    }
+}

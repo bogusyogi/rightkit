@@ -6,6 +6,8 @@
 //!
 //! ```text
 //! vault.passkey.status  {}                                      -> {unlocked}
+//! vault.passkey.unlock  {}                                      -> {unlocked}   the OS verifies the person
+//! vault.passkey.all     {limit?}                                -> {passkeys: [{rp_id, credential_id, user_handle, user_name, user_display_name}]}
 //! vault.passkey.list    {rp_id, allow?, limit?}                 -> {candidates: [{credential_id, user_name, user_display_name}]}
 //! vault.passkey.create  {rp_id, client_data_hash, user: {id, name?, display_name?}, algorithms, exclude?, user_proof}
 //!                                                               -> {credential_id, authenticator_data}
@@ -22,13 +24,13 @@
 //! * The relying party is checked as a host name (no address, no single label, no public suffix). That the calling site or
 //!   app may use it is the OS's check: the request carries no origin.
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_daemon::{Service, Suite};
 use rightkit_passkeys as pk;
 use rightkit_password_vault::engine::{
-    JobError, JobResult, VaultAccess, VaultHandle, AGENT_COLLECTION,
+    CommandSet, JobError, JobResult, Sink, VaultAccess, VaultHandle, AGENT_COLLECTION,
 };
 use rightkit_password_vault::{ItemDraft, ItemKind, ItemSummary, SecretString, Vault};
 use serde_json::{json, Value};
@@ -42,7 +44,13 @@ pub const STATUS: &str = "vault.passkey.status";
 pub const LIST: &str = "vault.passkey.list";
 pub const CREATE: &str = "vault.passkey.create";
 pub const GET: &str = "vault.passkey.get";
-pub const METHODS: &[&str] = &[STATUS, LIST, CREATE, GET];
+/// Unlocks with the device's own check, Windows Hello or Touch ID, asked by the engine.
+pub const UNLOCK: &str = "vault.passkey.unlock";
+/// Every passkey's names, for the OS's own list of what can sign in.
+pub const ALL: &str = "vault.passkey.all";
+pub const METHODS: &[&str] = &[STATUS, LIST, CREATE, GET, UNLOCK, ALL];
+/// Most passkeys one `all` answers with.
+const MAX_ALL: usize = 5000;
 
 /// The secret field that holds the credential record.
 const RECORD_FIELD: &str = rightkit_password_vault::engine::PASSKEY_RECORD_FIELD;
@@ -59,6 +67,7 @@ const MAX_RP_ID: usize = 253;
 pub struct PasskeyHost {
     vault: Slot,
     changed: Changed,
+    window: OnceLock<Arc<dyn CommandSet>>,
 }
 
 impl PasskeyHost {
@@ -67,7 +76,25 @@ impl PasskeyHost {
         Arc::new(PasskeyHost {
             vault: Slot::default(),
             changed,
+            window: OnceLock::new(),
         })
+    }
+
+    /// Gives [`UNLOCK`] the window's commands, which hold the device unlock. Without them it is refused.
+    pub fn serve_unlock(&self, window: Arc<dyn CommandSet>) {
+        // Set once, when the engine is put together.
+        self.window.get_or_init(|| window);
+    }
+
+    fn unlock(&self) -> JobResult<Value> {
+        let window = self
+            .window
+            .get()
+            .ok_or_else(|| refuse("unknown_method", "this app unlocks in its window only"))?;
+        let sink: Sink = Arc::new(|_| {});
+        // No lock is held here: the OS is asking the person.
+        window.call("vault.unlock_device", &json!({}), false, &sink)?;
+        Ok(json!({ "unlocked": true }))
     }
 
     /// Serves [`METHODS`] to the app's own passkey provider. Shut the service down when the engine ends.
@@ -78,6 +105,9 @@ impl PasskeyHost {
     }
 
     fn dispatch(&self, method: &str, params: &Value) -> JobResult<Value> {
+        if method == UNLOCK {
+            return self.unlock();
+        }
         let handle = self.vault.get()?;
         let access: VaultAccess<'_> = handle.access();
         if method == STATUS {
@@ -90,6 +120,7 @@ impl PasskeyHost {
         let now = now_secs();
         let answer = access.with(|vault| match method {
             LIST => list(vault, params),
+            ALL => all(vault, params),
             CREATE => create(vault, params, now),
             GET => get(vault, params, now),
             _ => Err(refuse("unknown_method", "unknown method")),
@@ -399,6 +430,29 @@ fn list(vault: &Vault, params: &Value) -> JobResult<Value> {
     Ok(json!({ "candidates": candidates }))
 }
 
+/// `vault.passkey.all`: names and ids only, never a key.
+pub(crate) fn all(vault: &Vault, params: &Value) -> JobResult<Value> {
+    let limit = match params.get("limit").and_then(Value::as_u64) {
+        Some(n) => usize::try_from(n).unwrap_or(MAX_ALL).min(MAX_ALL),
+        None => MAX_ALL,
+    };
+    let passkeys: Vec<Value> = load(vault)?
+        .into_iter()
+        .take(limit)
+        .map(|stored| {
+            let c = stored.credential;
+            json!({
+                "rp_id": c.rp_id(),
+                "credential_id": Base64UrlUnpadded::encode_string(c.credential_id()),
+                "user_handle": Base64UrlUnpadded::encode_string(c.user_handle()),
+                "user_name": c.user_name(),
+                "user_display_name": c.user_display_name(),
+            })
+        })
+        .collect();
+    Ok(json!({ "passkeys": passkeys }))
+}
+
 /// `vault.passkey.create`: `{credential_id, authenticator_data}`, after the credential is stored.
 fn create(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
     require_verification(params)?;
@@ -435,7 +489,7 @@ fn create(vault: &mut Vault, params: &Value, now: u64) -> JobResult<Value> {
         algorithms,
         exclude_credentials: exclude,
         user_verification: pk::UserVerification::Required,
-        backup: pk::Backup::Synced { backed_up: false },
+        backup: pk::Backup::Synced { backed_up: true },
         extensions: pk::CreationExtensions::default(),
     };
     let ctx = context(rp, hash, pk::UserProof::Verification);
@@ -492,8 +546,8 @@ mod tests {
     use pk::PublicSuffixList;
 
     #[test]
-    fn the_passkey_endpoint_serves_its_four_methods_only() {
-        assert_eq!(METHODS.len(), 4);
+    fn the_passkey_endpoint_serves_its_six_methods_only() {
+        assert_eq!(METHODS.len(), 6);
         assert!(METHODS
             .iter()
             .all(|method| method.starts_with("vault.passkey.")));
@@ -561,5 +615,45 @@ mod tests {
         assert!(Suffixes.is_public_suffix("co.uk"));
         assert!(!Suffixes.is_public_suffix("example.com"));
         assert!(!Suffixes.is_public_suffix("example.co.uk"));
+    }
+
+    #[test]
+    fn all_lists_every_passkey_without_its_key_and_unlock_needs_the_window() {
+        use rightkit_password_vault::KdfParams;
+
+        let dir = std::env::temp_dir().join(format!("rk-passkeys-all-{}", std::process::id()));
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let Ok(mut vault) = Vault::create(
+            &dir.join("vault"),
+            "made-up test passphrase 41",
+            "Personal",
+            KdfParams::minimum(),
+        ) else {
+            unreachable!("a made-up vault is created")
+        };
+        let made = create(
+            &mut vault,
+            &json!({ "rp_id": "example.com", "user_proof": "verification",
+                "client_data_hash": Base64UrlUnpadded::encode_string(&[7u8; 32]),
+                "user": { "id": "AQID", "name": "u@example.com", "display_name": "U" },
+                "algorithms": [-7] }),
+            1,
+        );
+        assert!(made.is_ok(), "{:?}", made.err().map(|e| e.message));
+        let listed = all(&vault, &json!({})).unwrap_or_default();
+        assert_eq!(listed["passkeys"][0]["rp_id"], "example.com");
+        assert_eq!(listed["passkeys"][0]["user_name"], "u@example.com");
+        assert_eq!(listed["passkeys"][0]["user_handle"], "AQID");
+        assert_eq!(listed["passkeys"][0].as_object().map(|o| o.len()), Some(5));
+
+        let host = PasskeyHost::new(Arc::new(|| {}));
+        assert_eq!(
+            host.dispatch(UNLOCK, &json!({}))
+                .err()
+                .map(|e| e.code.to_string()),
+            Some("unknown_method".to_string())
+        );
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
     }
 }

@@ -6,8 +6,8 @@ use std::error::Error;
 use std::sync::Mutex;
 
 use rightkit_email_alias::{
-    create, remove, Alias, AliasError, AliasId, CreateRequest, OwnerApproval, Provider, RawReply,
-    Request, Token, Transport,
+    alias_id, create, create_for_login, remove, Alias, AliasError, AliasId, CreateRequest,
+    OwnerApproval, Provider, RawReply, Request, Token, Transport, ID_FIELD, PROVIDER_FIELD,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -739,5 +739,53 @@ fn the_token_never_appears_in_an_error_or_a_debug_output() -> TestResult {
         assert!(!call.debug.contains(TOKEN), "{}", call.debug);
         assert!(call.debug.contains("[redacted]"));
     }
+    Ok(())
+}
+
+#[test]
+fn an_alias_for_a_login_is_made_for_its_site_and_read_back_from_the_stored_fields() -> TestResult {
+    let double = Double::with(vec![reply(
+        201,
+        r#"{"id": 42, "email": "shop.abc@example.net", "enabled": true}"#,
+    )]);
+    let created = create_for_login(
+        &double,
+        Provider::SimpleLogin,
+        &token()?,
+        "https://Shop.Example.com:8443/signup",
+        OwnerApproval::granted_by_owner(),
+    )?;
+    assert_eq!(created.alias.address, "shop.abc@example.net");
+    let fields = created.fields();
+    assert_eq!(fields, [(PROVIDER_FIELD, "simplelogin"), (ID_FIELD, "42")]);
+    assert_eq!(
+        alias_id(fields[0].1, fields[1].1),
+        Some(created.alias.id.clone())
+    );
+    assert_eq!(alias_id("addyio", "42"), None);
+    let calls = double.calls();
+    assert_eq!(calls.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn an_origin_with_no_site_name_makes_no_alias_and_no_call() -> TestResult {
+    let double = Double::with(Vec::new());
+    for origin in [
+        "https://192.168.1.1",
+        "http://localhost:3000",
+        "https://user@example.com",
+        "",
+    ] {
+        let made = create_for_login(
+            &double,
+            Provider::AddyIo,
+            &token()?,
+            origin,
+            OwnerApproval::granted_by_owner(),
+        );
+        assert_eq!(made, Err(AliasError::InvalidDomain), "{origin}");
+    }
+    assert!(double.calls().is_empty());
     Ok(())
 }

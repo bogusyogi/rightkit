@@ -12,7 +12,7 @@
 //! * [`ops`], [`state`]: signed operations (encrypted item revisions and tombstones) and the derived item heads,
 //!   with conflict heads kept and nothing resolved silently.
 //! * [`checkpoint`]: signed snapshots of the heads, pinned for rollback and fork detection.
-//! * [`keydist`]: collection keys wrapped to each active device's X25519 key and signed by the issuer, and the key
+//! * [`keydist`]: collection keys wrapped to each active device's X-Wing key and signed by the issuer, and the key
 //!   rotation a revocation demands.
 //! * [`transport`]: the [`SyncServer`] trait the client talks to, the refusal codes, and how it maps onto
 //!   `rightkit-vault-sync-server` / `rightkit-vault-sync-worker`.
@@ -26,6 +26,7 @@
 //! Without `driver` the crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its
 //! own tick. It has not had an independent cryptographic review; see the README before storing anything real.
 
+pub mod account_device;
 pub mod bridge;
 pub mod checkpoint;
 pub mod client;
@@ -34,8 +35,12 @@ mod codec;
 pub mod driver;
 pub mod enroll;
 pub mod error;
+pub mod header;
+#[cfg(feature = "worker-auth")]
+pub mod header_sync;
 #[cfg(feature = "http")]
 pub mod http;
+pub mod hybrid;
 pub mod identity;
 /// Deterministic cross-target Known-Answer Test (KAT) vectors (native and `wasm32`).
 pub mod kat;
@@ -55,7 +60,14 @@ pub mod state;
 pub mod sync_store;
 pub mod transport;
 pub mod wire;
+#[cfg(feature = "worker-auth")]
+pub mod worker_auth;
 
+#[cfg(feature = "worker-auth")]
+pub use account_device::sign_in_browser;
+pub use account_device::{
+    enroll_body, enroll_with_sign_in, header_body, sign_in_device_keys, SignInState,
+};
 pub use bridge::{RevisionLink, RevisionMap};
 pub use checkpoint::SignedCheckpoint;
 pub use client::{
@@ -67,6 +79,7 @@ pub use enroll::{open_bundle, seal_bundle, BundleContents, EnrollTranscript};
 pub use error::{Error, Result};
 #[cfg(feature = "http")]
 pub use http::{HttpSyncServer, TokenSource};
+pub use hybrid::{KemKey, SUITE_HYBRID};
 pub use identity::{DeviceId, DeviceKeys};
 pub use keydist::{
     key_id, open_collection_name, seal_collection_name, CollectionMetaEnvelope, KeyBook,
@@ -78,7 +91,7 @@ pub use pairing::{
 };
 pub use recovery::{
     canonicalize as canonicalize_recovery_code, generate_code as generate_recovery_code,
-    RecoveryKeys, CODE_PREFIX as RECOVERY_CODE_PREFIX,
+    recovery_proof_bytes, RecoveryKeys, CODE_PREFIX as RECOVERY_CODE_PREFIX,
 };
 pub use recovery_device::{enroll_with_recovery, recovery_device_keys, recovery_device_seeds};
 pub use roster::{

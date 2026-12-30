@@ -518,6 +518,7 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
         StoredCheckpointRow, StoredLogRow, StoredV1Record, SyncService, SyncStore,
         ZoneCommitResult, ZoneInfo, ZoneSavePrefetch,
     };
+    use rightkit_vault_sync_server::{AuthStore, CompactionStore, LogMeta, WorkerAuthRecord};
     use tokio::sync::Notify;
 
     /// Wraps `SqliteSyncStore` so a designated writer pauses right after prefetch (and `put_if_absent`)
@@ -554,6 +555,72 @@ async fn v1_spilled_overwrite_race_both_orders_on_sqlite(
                 });
             }
             (hit, allow)
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl AuthStore for HookedSqliteStore {
+        async fn load_worker_auth(&self, scope: &Scope) -> ServerResult<Option<WorkerAuthRecord>> {
+            self.inner.load_worker_auth(scope).await
+        }
+        async fn put_worker_auth(
+            &self,
+            scope: &Scope,
+            record: &WorkerAuthRecord,
+            expected: Option<&[u8; 32]>,
+            now_ms: i64,
+        ) -> ServerResult<bool> {
+            self.inner
+                .put_worker_auth(scope, record, expected, now_ms)
+                .await
+        }
+        async fn insert_once(&self, id: &str, expires_at_ms: i64) -> ServerResult<bool> {
+            self.inner.insert_once(id, expires_at_ms).await
+        }
+        async fn take_once(&self, id: &str, now_ms: i64) -> ServerResult<Option<i64>> {
+            self.inner.take_once(id, now_ms).await
+        }
+        async fn count_proof_attempt(&self, key: &str, now_ms: i64) -> ServerResult<i64> {
+            self.inner.count_proof_attempt(key, now_ms).await
+        }
+        async fn clear_proof_attempts(&self, key: &str) -> ServerResult<()> {
+            self.inner.clear_proof_attempts(key).await
+        }
+        async fn load_vault_header(&self, scope: &Scope) -> ServerResult<Option<String>> {
+            self.inner.load_vault_header(scope).await
+        }
+        async fn put_vault_header(
+            &self,
+            scope: &Scope,
+            header: &str,
+            now_ms: i64,
+        ) -> ServerResult<()> {
+            self.inner.put_vault_header(scope, header, now_ms).await
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl CompactionStore for HookedSqliteStore {
+        async fn record_log_reader(&self, scope: &Scope, device: &DeviceId) -> ServerResult<()> {
+            self.inner.record_log_reader(scope, device).await
+        }
+        async fn load_log_readers(&self, scope: &Scope) -> ServerResult<BTreeSet<DeviceId>> {
+            self.inner.load_log_readers(scope).await
+        }
+        async fn load_log_meta(
+            &self,
+            scope: &Scope,
+            after: u64,
+            through: u64,
+            limit: usize,
+        ) -> ServerResult<Vec<LogMeta>> {
+            self.inner.load_log_meta(scope, after, through, limit).await
+        }
+        async fn compact_log_rows(&self, scope: &Scope, seqs: &[u64]) -> ServerResult<()> {
+            self.inner.compact_log_rows(scope, seqs).await
+        }
+        async fn load_freed_bytes(&self, scope: &Scope) -> ServerResult<u64> {
+            self.inner.load_freed_bytes(scope).await
         }
     }
 

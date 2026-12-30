@@ -36,6 +36,8 @@ struct State {
     online: bool,
     /// The cache file's modification time when it was last read.
     file_seen: Option<SystemTime>,
+    /// The cache file is there and does not read or verify.
+    unreadable: bool,
 }
 
 /// The revocation list this machine holds, and how fresh it is.
@@ -76,6 +78,7 @@ impl Revocations {
         enrolled_at: u64,
     ) -> Revocations {
         let cached = read_cache(&file, &pinned, &issuer_id);
+        let unreadable = cached.is_none() && file.symlink_metadata().is_ok();
         let file_seen = modified(&file);
         let (list, verified_at) = match cached {
             Some((list, at)) => (Some(list), at.max(enrolled_at)),
@@ -92,6 +95,7 @@ impl Revocations {
                 last_attempt: 0,
                 online: false,
                 file_seen,
+                unreadable,
             }),
         }
     }
@@ -123,14 +127,17 @@ impl Revocations {
         let mut state = lock(&self.state);
         // A list applied from the command line, by another process.
         let on_disk = modified(&self.file);
-        if on_disk != state.file_seen {
-            if let Some((list, at)) = read_cache(&self.file, &self.pinned, &self.issuer_id) {
+        if state.unreadable || on_disk != state.file_seen {
+            let read = read_cache(&self.file, &self.pinned, &self.issuer_id);
+            state.unreadable = read.is_none() && self.file.symlink_metadata().is_ok();
+            if let Some((list, at)) = read {
                 let newer = state.list.as_ref().is_none_or(|held| list.seq >= held.seq);
                 if newer {
                     state.list = Some(list);
                     state.verified_at = state.verified_at.max(at);
                 }
             }
+            // While it cannot be read it is looked at again on every call.
             state.file_seen = on_disk;
         }
         let check = match &self.source {
@@ -156,6 +163,16 @@ impl Revocations {
             }
         };
         let revoked = state.list.as_ref().is_some_and(|list| list.is_revoked(id));
+        // What the file says is unknown: nothing is handed out, and nothing is erased on a guess.
+        if state.unreadable && !revoked {
+            return (
+                false,
+                Check::Cached {
+                    verified_at: 0,
+                    grace_secs: 0,
+                },
+            );
+        }
         (revoked, check)
     }
 

@@ -1,20 +1,20 @@
 //! The vault as an engine command set: `vault.*` methods over one vault file, for an app's engine process.
 //!
-//! The command set owns the vault and its lock state for the life of the process. The device Secret Key
-//! lives wherever the host's [`SecretKeyStore`] keeps it; the password is never stored. Summaries carry no
-//! secret values: a secret crosses this boundary only as the answer to `vault.reveal` or `vault.generate`,
-//! and at `vault.create`, which returns the Secret Key once for the Emergency Kit.
+//! The command set owns the vault and its lock state for the life of the process. The master password is never
+//! stored. The host's [`DeviceKeyStore`] keeps only the key of this device's sealed lookup index, which providers
+//! read to find candidates for a page. Summaries carry no secret values: a secret crosses this boundary only as the
+//! answer to `vault.reveal` or `vault.generate`.
 //!
 //! | Method | Params | Result |
 //! | --- | --- | --- |
-//! | `vault.status` | | `{exists, unlocked, has_secret_key, device_unlock: {state, mechanism, less_protected}, account?}` |
-//! | `vault.create` | `{password, collection?}` | `{account, secret_key}` |
-//! | `vault.unlock` | `{password, secret_key?}` | status |
+//! | `vault.status` | | `{exists, unlocked, device_unlock: {state, mechanism, less_protected}, account?}` |
+//! | `vault.create` | `{account_id, password, collection?}` (`account_id`: the level-1 account, which signs up first) | `{account}` |
+//! | `vault.unlock` | `{password}` | status |
 //! | `vault.unlock_device` | | status (prompts Touch ID / Windows Hello; no password) |
 //! | `vault.enroll_device` | | status (vault must be unlocked; prompts) |
 //! | `vault.unenroll_device` | | status |
 //! | `vault.lock` | | status |
-//! | `vault.change_password` | `{new_password}` | status |
+//! | `vault.change_password` | `{current_password, new_password}` | status |
 //! | `vault.collections` | | `{collections: [{id, name, items}]}` |
 //! | `vault.collection.add` | `{name}` | collection |
 //! | `vault.list` | | `{items: [summary]}` |
@@ -72,7 +72,7 @@
 //! are not CLI methods: the CLI never unlocks. The OS prompt is shown with no vault lock held, so `vault.lock` and the
 //! session events are never queued behind a person; a lock that happens during the prompt wins.
 //!
-//! Agent access. The `vault.agent.*` methods ([`AGENT_METHODS`] for the agent endpoint, [`AGENT_WINDOW_METHODS`]
+//! Agent access. The `vault.agent.*` and `vault.grant.*` methods ([`AGENT_METHODS`] for the agent endpoint, [`AGENT_WINDOW_METHODS`]
 //! for the window) are answered by an [`AgentHook`] installed with [`VaultCommands::with_agent`]; this crate
 //! knows no connector. Without a hook every `vault.agent.*` method answers `agent_unavailable`. The hook sees
 //! which [`Channel`] a call arrived on, chosen by the host from the connection's `hello` label and never from a
@@ -100,15 +100,16 @@ use zeroize::Zeroizing;
 use crate::events::{Event, EventKind, Pending};
 use crate::{
     Collection, Error, HeadInfo, ItemDraft, ItemKind, ItemSummary, KdfParams, Origin,
-    PasswordOptions, SecretKey, SecretString, Vault,
+    PasswordOptions, SecretString, Vault,
 };
 
-/// Where the host keeps the device Secret Key between runs. Errors are plain text safe to show; they never carry the key.
-pub trait SecretKeyStore: Send + Sync {
+/// Where the host keeps this device's own key between runs: the key of the sealed lookup index. It opens nothing of
+/// the vault. Errors are plain text safe to show; they never carry the key.
+pub trait DeviceKeyStore: Send + Sync {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn save(&self, key: &[u8]) -> Result<(), String>;
 
-    /// Removes a stored Secret Key during rollback of an interrupted fresh join or restore.
+    /// Removes the stored key during rollback of an interrupted fresh join or restore.
     /// Default is a no-op for stores that do not support deletion.
     fn clear(&self) -> Result<(), String> {
         Ok(())
@@ -122,7 +123,7 @@ pub trait SecretKeyStore: Send + Sync {
     }
 }
 
-/// [`SecretKeyStore`] over the OS credential store: one account in the app's namespace.
+/// [`DeviceKeyStore`] over the OS credential store: one account in the app's namespace.
 #[cfg(feature = "os-keystore")]
 pub struct OsKeyStore {
     store: rightkit_credentials::Store,
@@ -140,7 +141,7 @@ impl OsKeyStore {
 }
 
 #[cfg(feature = "os-keystore")]
-impl SecretKeyStore for OsKeyStore {
+impl DeviceKeyStore for OsKeyStore {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         match self.store.get(&self.account) {
             Ok(found) => Ok(found.map(|secret| Zeroizing::new(secret.expose_bytes().to_vec()))),
@@ -210,6 +211,9 @@ pub const METHODS: &[&str] = &[
     "vault.attachment.save",
     "vault.attachment.remove",
     "vault.templates",
+    "vault.forms",
+    "vault.form",
+    "vault.item_type.new",
     "vault.search",
     "vault.hotp",
     "vault.recovery_code.status",
@@ -226,6 +230,7 @@ pub const METHODS: &[&str] = &[
     "vault.validate",
     "vault.generate.passphrase",
     "vault.generate.username",
+    "vault.generate.pin",
     "vault.delete",
     "vault.generate",
     "vault.conflicts",
@@ -248,6 +253,15 @@ pub const METHODS: &[&str] = &[
     "vault.agent.grants",
     "vault.agent.halt",
     "vault.agent.resume",
+    "vault.grant.request",
+    "vault.grant.list",
+    "vault.grant.show",
+    "vault.grant.revoke",
+    "vault.grant.proxy",
+    "vault.grant.token",
+    "vault.grant.run",
+    "vault.grant.fill",
+    "vault.grant.log",
 ];
 
 /// The command line's own methods ([`Channel::Other`]): it asks for named fields, and gets them once after the window
@@ -311,6 +325,15 @@ pub const AGENT_METHODS: &[&str] = &[
     "vault.agent.receipt",
     "vault.agent.browser_login",
     "vault.agent.ssh_sign",
+    "vault.grant.request",
+    "vault.grant.list",
+    "vault.grant.show",
+    "vault.grant.revoke",
+    "vault.grant.proxy",
+    "vault.grant.token",
+    "vault.grant.run",
+    "vault.grant.fill",
+    "vault.grant.log",
 ];
 
 /// Window only: they decide, pair, revoke, list grants, and stop or allow all agent use. Never on the agent endpoint, never on the CLI.
@@ -384,6 +407,10 @@ pub struct VaultAccess<'a> {
 }
 
 impl VaultAccess<'_> {
+    pub fn path(&self) -> &Path {
+        self.path
+    }
+
     pub fn with<R>(&self, f: impl FnOnce(&mut Vault) -> JobResult<R>) -> JobResult<R> {
         let mut slot = self
             .vault
@@ -448,6 +475,12 @@ pub trait AgentHook: Send + Sync {
     fn agent_at_work(&self) -> bool {
         false
     }
+    /// A master password change is about to be written for `account`. The sync host registers the new Worker proof
+    /// key here; an error stops the change. Called with the vault locked for the caller: it must not call back into it.
+    fn password_changing(&self, account: &str, pending: &crate::PendingPassword) -> JobResult<()> {
+        let _ = (account, pending);
+        Ok(())
+    }
     /// Called once, by `VaultCommands::with_agent`, with the vault this command set serves. Take no lock here.
     fn attach_vault(&self, _handle: VaultHandle) {}
 }
@@ -474,7 +507,7 @@ pub struct VaultCommands {
     #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
     new_record_store: bool,
     kdf: KdfParams,
-    keys: Box<dyn SecretKeyStore>,
+    keys: Box<dyn DeviceKeyStore>,
     vault: Arc<Mutex<Option<Vault>>>,
     agent: Option<Arc<dyn AgentHook>>,
     /// Taken only while the vault lock is held, never the other way round.
@@ -498,7 +531,7 @@ impl VaultCommands {
     pub fn new(
         path: impl Into<PathBuf>,
         kdf: KdfParams,
-        keys: Box<dyn SecretKeyStore>,
+        keys: Box<dyn DeviceKeyStore>,
     ) -> VaultCommands {
         VaultCommands {
             path: path.into(),
@@ -528,16 +561,14 @@ impl VaultCommands {
         self
     }
 
-    fn create_local(
-        &self,
-        password: &str,
-        first: &str,
-    ) -> Result<(Vault, crate::EmergencyKit), Error> {
+    fn create_local(&self, account: &str, password: &str, first: &str) -> Result<Vault, Error> {
         #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
         if self.new_record_store {
-            return Vault::create_record_store(&self.path, password, first, self.kdf);
+            return Vault::create_record_store_for_account(
+                &self.path, account, password, first, self.kdf,
+            );
         }
-        Vault::create(&self.path, password, first, self.kdf)
+        Vault::create_for_account(&self.path, account, password, first, self.kdf)
     }
 
     /// Install the agent module. Without it every `vault.agent.*` method answers `agent_unavailable`. The hook is
@@ -933,19 +964,42 @@ impl VaultCommands {
         Ok(json!({ "captures": taken }))
     }
 
-    fn stored_key(&self) -> JobResult<Option<SecretKey>> {
-        match self.keys.load().map_err(|e| refuse("key_store", e))? {
-            Some(bytes) => SecretKey::from_bytes(&bytes).map(Some).map_err(vault_error),
-            None => Ok(None),
+    /// Attach the sealed lookup index to an unlocked record-store vault and bring it up to date, so the providers
+    /// have one to read (finding S9). The index is rebuildable: a failure leaves the vault usable.
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    ))]
+    fn attach_index(&self, vault: &mut Vault) {
+        if !vault.is_unlocked() || vault.record_store_identity().is_err() {
+            return;
         }
+        let Ok(found) = self.keys.load() else {
+            return;
+        };
+        let key = match found.and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok()) {
+            Some(key) => Zeroizing::new(key),
+            None => {
+                let mut key = Zeroizing::new([0u8; 32]);
+                if getrandom::fill(&mut key[..]).is_err() || self.keys.save(&key[..]).is_err() {
+                    return;
+                }
+                key
+            }
+        };
+        vault.attach_web_chooser_index(crate::chooser_index_path(&self.path), key);
+        let _rebuilt = vault.rebuild_web_chooser_index();
     }
 
+    #[cfg(not(all(
+        not(target_arch = "wasm32"),
+        feature = "record-store",
+        feature = "root-key"
+    )))]
+    fn attach_index(&self, _vault: &mut Vault) {}
+
     fn status(&self, slot: &Option<Vault>) -> JobResult<Value> {
-        let has_secret_key = self
-            .keys
-            .load()
-            .map_err(|e| refuse("key_store", e))?
-            .is_some();
         let mut out = Map::new();
         out.insert(
             "exists".into(),
@@ -955,7 +1009,6 @@ impl VaultCommands {
             "unlocked".into(),
             Value::Bool(slot.as_ref().is_some_and(Vault::is_unlocked)),
         );
-        out.insert("has_secret_key".into(), Value::Bool(has_secret_key));
         out.insert("device_unlock".into(), self.device_status(slot));
         if let Some(vault) = slot {
             out.insert("account".into(), Value::String(vault.account().to_string()));
@@ -1041,7 +1094,7 @@ impl VaultCommands {
         }
         // Before the vault lock is taken: the hook takes it in short pieces and holds none while it waits
         // on the network.
-        if method.starts_with("vault.agent.") {
+        if method.starts_with("vault.agent.") || method.starts_with("vault.grant.") {
             return match &self.agent {
                 Some(hook) => {
                     let invalidated = AtomicBool::new(false);
@@ -1105,43 +1158,24 @@ impl VaultCommands {
                 if first.trim() == AGENT_COLLECTION {
                     return Err(reserved_collection());
                 }
-                let (vault, kit) = self
-                    .create_local(text(params, "password")?, first)
+                let mut vault = self
+                    .create_local(
+                        text(params, "account_id")?,
+                        text(params, "password")?,
+                        first,
+                    )
                     .map_err(vault_error)?;
-                if let Err(e) = self.keys.save(kit.secret_key.expose_bytes()) {
-                    // A vault whose Secret Key was never kept could not be opened again: take the file back.
-                    drop(vault);
-                    let _ = std::fs::remove_file(&self.path);
-                    return Err(refuse("key_store", e));
-                }
-                let account = kit.account.clone();
-                let kit_text = kit.secret_key.to_kit_string();
+                self.attach_index(&mut vault);
+                let account = vault.account().to_string();
                 *slot = Some(vault);
-                Ok(json!({ "account": account, "secret_key": kit_text.as_str() }))
+                Ok(json!({ "account": account }))
             }
             "vault.unlock" => {
-                let typed = match params.get("secret_key").and_then(Value::as_str) {
-                    Some(kit) => Some(SecretKey::parse(kit).map_err(vault_error)?),
-                    None => None,
-                };
-                let key = match typed {
-                    Some(key) => key,
-                    None => self.stored_key()?.ok_or_else(|| {
-                        refuse(
-                            "secret_key_needed",
-                            "this device has no Secret Key yet; enter it from the Emergency Kit",
-                        )
-                    })?,
-                };
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
                 vault
-                    .unlock(text(params, "password")?, &key)
+                    .unlock(text(params, "password")?)
                     .map_err(vault_error)?;
-                if params.get("secret_key").is_some() {
-                    self.keys
-                        .save(key.expose_bytes())
-                        .map_err(|e| refuse("key_store", e))?;
-                }
+                self.attach_index(vault);
                 self.status(slot)
             }
             "vault.lock" => {
@@ -1157,7 +1191,7 @@ impl VaultCommands {
                 let flag = |name: &str, default: bool| {
                     params.get(name).and_then(Value::as_bool).unwrap_or(default)
                 };
-                let options = PasswordOptions {
+                let mut options = PasswordOptions {
                     length: params
                         .get("length")
                         .and_then(Value::as_u64)
@@ -1174,6 +1208,10 @@ impl VaultCommands {
                     allowed_symbols: records::optional_text(params, "allowed_symbols")?,
                     avoid_ambiguous: flag("avoid_ambiguous", defaults.avoid_ambiguous),
                 };
+                if let Some(rules) = records::optional_text(params, "rules")? {
+                    options = crate::site_rules::options_for_rules(&rules, options)
+                        .map_err(vault_error)?;
+                }
                 let bits = crate::entropy_bits(&options);
                 let password = crate::generate_password(options).map_err(vault_error)?;
                 if caller.channel == Channel::Extension {
@@ -1191,14 +1229,19 @@ impl VaultCommands {
             }
             "vault.generate.passphrase" => records::passphrase(params),
             "vault.generate.username" => records::username(params),
+            "vault.generate.pin" => records::pin(params),
             "vault.change_password" => {
                 let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                let key = self
-                    .stored_key()?
-                    .ok_or_else(|| refuse("secret_key_needed", "this device has no Secret Key"))?;
-                vault
-                    .change_password(text(params, "new_password")?, &key)
+                let pending = vault
+                    .prepare_password_change(
+                        text(params, "current_password")?,
+                        text(params, "new_password")?,
+                    )
                     .map_err(vault_error)?;
+                if let Some(hook) = &self.agent {
+                    hook.password_changing(vault.account(), &pending)?;
+                }
+                vault.commit_password(pending).map_err(vault_error)?;
                 self.status(slot)
             }
             _ => {
@@ -1581,7 +1624,9 @@ impl VaultCommands {
                         ));
                     }
                     let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
-                    device.open(vault, root).map_err(device_error)
+                    device.open(vault, root).map_err(device_error)?;
+                    self.attach_index(vault);
+                    Ok(())
                 })?;
             }
         }
@@ -1615,7 +1660,7 @@ mod adversarial_tests {
     use std::sync::Mutex;
 
     struct MemKeyStore(Mutex<Option<[u8; 32]>>);
-    impl SecretKeyStore for MemKeyStore {
+    impl DeviceKeyStore for MemKeyStore {
         fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
             Ok((*self.0.lock().unwrap_or_else(|e| e.into_inner()))
                 .map(|key| Zeroizing::new(key.to_vec())))
@@ -1650,20 +1695,121 @@ mod adversarial_tests {
         }
     }
 
+    #[test]
+    fn the_engine_changes_a_password_only_with_the_current_one() {
+        let (path, cmds, _) = setup_commands("change-password");
+        let unasked = cmds.dispatch(
+            "vault.change_password",
+            &json!({ "new_password": "violet anchor pudding 41" }),
+        );
+        assert_eq!(unasked.err().map(|e| e.code), Some("invalid".to_string()));
+        let wrong = cmds.dispatch(
+            "vault.change_password",
+            &json!({ "current_password": "not the password at all", "new_password": "violet anchor pudding 41" }),
+        );
+        assert_eq!(
+            wrong.err().map(|e| e.code),
+            Some("unlock_failed".to_string())
+        );
+        let changed = cmds.dispatch(
+            "vault.change_password",
+            &json!({ "current_password": "correct-horse-battery-staple", "new_password": "violet anchor pudding 41" }),
+        );
+        assert!(changed.is_ok());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Finding S9: the engine attaches the sealed lookup index, so a provider has one to read.
+    #[cfg(all(feature = "record-store", feature = "root-key"))]
+    #[test]
+    fn the_engine_keeps_a_lookup_index_a_provider_can_read(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let path = temp_vault_path("index");
+        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
+        let cmds = VaultCommands::new(
+            path.clone(),
+            KdfParams::minimum(),
+            Box::new(SharedKeyStore(Arc::clone(&keys))),
+        )
+        .with_record_store();
+        cmds.dispatch(
+            "vault.create",
+            &json!({ "account_id": "acct_synthetic", "password": "correct-horse-battery-staple" }),
+        )?;
+        let cols = cmds.dispatch("vault.collections", &json!({}))?;
+        let saved = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": cols["collections"][0]["id"],
+                "kind": "login",
+                "title": "Indexed",
+                "origins": ["https://indexed.example.test"],
+                "fields": {},
+                "secrets": { "password": "synthetic-value" },
+            }),
+        )?;
+        let key = keys
+            .0
+            .lock()
+            .map_err(|_| "poisoned")?
+            .ok_or("no index key was kept")?;
+        let mut owner = Vault::open(&path)?;
+        owner.unlock("correct-horse-battery-staple")?;
+        let found = crate::read_indexed_web_login_candidates(
+            &path,
+            &crate::chooser_index_path(&path),
+            &Zeroizing::new(key),
+            &Origin::parse("https://indexed.example.test")?,
+            owner.export_root_key()?,
+        )?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(Some(found[0].id.as_str()), saved["id"].as_str());
+        Ok(())
+    }
+
+    /// Contract C6: every grant method is an agent endpoint method and reaches the agent hook; none is a reveal.
+    #[test]
+    fn grant_calls_reach_the_agent_hook_and_reveal_stays_out_of_reach() {
+        struct Echo;
+        impl AgentHook for Echo {
+            fn call(
+                &self,
+                _: &Caller<'_>,
+                method: &str,
+                _: &Value,
+                _: &VaultAccess<'_>,
+            ) -> JobResult<Value> {
+                Ok(json!({ "hook": method }))
+            }
+            fn on_lock(&self) {}
+            fn connection_closed(&self, _: u64) {}
+            fn attach_vault(&self, _: VaultHandle) {}
+        }
+        let (path, cmds, _) = setup_commands("grants");
+        let cmds = cmds.with_agent(Arc::new(Echo));
+        for verb in [
+            "request", "list", "show", "revoke", "proxy", "token", "run", "fill", "log",
+        ] {
+            let method = format!("vault.grant.{verb}");
+            assert!(AGENT_METHODS.contains(&method.as_str()), "{method}");
+            assert!(METHODS.contains(&method.as_str()), "{method}");
+            let answer = cmds.dispatch(&method, &json!({})).ok();
+            assert_eq!(answer, Some(json!({ "hook": method })));
+        }
+        assert!(!AGENT_METHODS.contains(&"vault.reveal"));
+        let _ = std::fs::remove_file(path);
+    }
+
     pub(super) fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
         let path = temp_vault_path(tag);
         let cmds = VaultCommands::new(
             path.clone(),
-            KdfParams {
-                memory_kib: 19 * 1024,
-                iterations: 2,
-                lanes: 1,
-            },
+            KdfParams::minimum(),
             Box::new(MemKeyStore(Mutex::new(None))),
         );
         let created = cmds.dispatch(
             "vault.create",
-            &json!({ "password": "correct-horse-battery-staple" }),
+            &json!({ "account_id": "acct_synthetic", "password": "correct-horse-battery-staple" }),
         );
         assert!(created.is_ok());
         let cols = cmds.dispatch("vault.collections", &json!({})).ok();
@@ -1683,7 +1829,7 @@ mod adversarial_tests {
 
     /// A key store two command sets share, as two runs of one host do.
     struct SharedKeyStore(Arc<MemKeyStore>);
-    impl SecretKeyStore for SharedKeyStore {
+    impl DeviceKeyStore for SharedKeyStore {
         fn load(&self) -> core::result::Result<Option<Zeroizing<Vec<u8>>>, String> {
             self.0.load()
         }
@@ -1718,7 +1864,7 @@ mod adversarial_tests {
             let live = commands();
             live.dispatch(
                 "vault.create",
-                &json!({"password":"synthetic record store"}),
+                &json!({"account_id": "acct_synthetic", "password":"synthetic record store"}),
             )?;
             let bytes = std::fs::read(&path)?;
             assert!(bytes.starts_with(b"SQLite format 3\0"));
@@ -1778,7 +1924,7 @@ mod adversarial_tests {
 
         cmds.dispatch(
             "vault.create",
-            &json!({ "password": "synthetic record store" }),
+            &json!({ "account_id": "acct_synthetic", "password": "synthetic record store" }),
         )?;
         let cols = cmds.dispatch("vault.collections", &json!({}))?;
         let col = cols["collections"][0]["id"]
@@ -1866,12 +2012,10 @@ mod adversarial_tests {
         )
         .with_record_store();
 
-        let created = cmds.dispatch(
+        cmds.dispatch(
             "vault.create",
-            &json!({ "password": "synthetic record store" }),
+            &json!({ "account_id": "acct_synthetic", "password": "synthetic record store" }),
         )?;
-        let secret_key =
-            SecretKey::parse(created["secret_key"].as_str().ok_or("missing secret key")?)?;
         let cols = cmds.dispatch("vault.collections", &json!({}))?;
         let col = cols["collections"][0]["id"]
             .as_str()
@@ -1891,7 +2035,7 @@ mod adversarial_tests {
 
         // Advance the on-disk record-store generation through another handle.
         let mut external = Vault::open(&path)?;
-        external.unlock("synthetic record store", &secret_key)?;
+        external.unlock("synthetic record store")?;
         external.save(
             ItemDraft {
                 id: None,
@@ -1979,7 +2123,8 @@ mod adversarial_tests {
                 })
                 .unwrap_or_default())
         };
-        let password = json!({ "password": "synthetic master password" });
+        let password =
+            json!({ "account_id": "acct_synthetic", "password": "synthetic master password" });
 
         let vault = engine();
         run(&vault, "vault.create", &password)?;

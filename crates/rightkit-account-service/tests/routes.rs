@@ -1,0 +1,1074 @@
+//! Contract C4 end to end. Cloudflare and the identity provider are scripted; the vault behind the
+//! claim is the real `SyncService`, so a ticket from this service is checked by the code a user's
+//! Worker runs.
+
+#![cfg(not(target_arch = "wasm32"))]
+#![forbid(unsafe_code)]
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
+use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
+use ed25519_dalek::{Signer, SigningKey};
+use rightkit_account_service::client::{self, account_pw_verifier};
+use rightkit_account_service::{
+    totp_code, AccountConfig, AccountRequest, AccountService, Error, HttpCall, HttpReply,
+    MemoryAccountStore, OidcProvider, Outbound, ProvisionRequest, Provisioner, Result, CF_API_BASE,
+    CF_REVOKE_URL, CF_TOKEN_URL, CLEANUP_CRON,
+};
+use rightkit_account_service::{BundleSource, CloudflareSetupProvisioner};
+use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle, WorkerModulePart};
+use rightkit_vault_sync::{DeviceKeys, RosterEntry};
+use rightkit_vault_sync_server::{
+    proof_transcript, rotate_transcript, HttpRequest, HttpResponse, KdfCost, ServiceConfig,
+    SqliteSyncStore, SyncService, Ticket, ACCESS_TICKET_DOMAIN, ACTION_RECOVER,
+    LEVEL1_SESSION_DOMAIN, RECOVERY_TICKET_DOMAIN,
+};
+use rsa::pkcs1v15::SigningKey as RsaSigningKey;
+use rsa::signature::SignatureEncoding;
+use rsa::traits::PublicKeyParts;
+use serde_json::{json, Value};
+use sha2::Sha256;
+
+type Outcome = core::result::Result<(), Box<dyn std::error::Error>>;
+
+const NOW: i64 = 1_800_000_000_000;
+const WORKER_URL: &str = "https://ward-vault.someone.workers.dev";
+const REDIRECT: &str = "https://ward.example.com/cloudflare";
+const VERIFIER: &str = "made-up-pkce-verifier-made-up-pkce-verifier-0001";
+
+fn run<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::runtime::Builder::new_current_thread().build() {
+        Ok(runtime) => runtime.block_on(future),
+        Err(err) => unreachable!("no runtime: {err}"),
+    }
+}
+
+type Vault = Rc<RefCell<Option<Rc<SyncService<SqliteSyncStore>>>>>;
+
+/// Everything outside the two services.
+#[derive(Default)]
+struct World {
+    vault: Vault,
+    /// Every call made, as `METHOD url`.
+    calls: Rc<RefCell<Vec<String>>>,
+    revoked: Rc<RefCell<Vec<String>>>,
+    revoke_fails: Rc<Cell<bool>>,
+    /// The PKCE verifier the fake expects; a caller sets its own.
+    verifier: Rc<RefCell<String>>,
+    /// The next claim reaches the vault and its answer does not come back.
+    lose_claim_reply: Rc<Cell<bool>>,
+    jwks: Rc<RefCell<Value>>,
+}
+
+impl Clone for World {
+    fn clone(&self) -> Self {
+        Self {
+            vault: self.vault.clone(),
+            calls: self.calls.clone(),
+            revoked: self.revoked.clone(),
+            revoke_fails: self.revoke_fails.clone(),
+            verifier: self.verifier.clone(),
+            lose_claim_reply: self.lose_claim_reply.clone(),
+            jwks: self.jwks.clone(),
+        }
+    }
+}
+
+fn reply(status: u16, body: Value) -> Result<HttpReply> {
+    Ok(HttpReply {
+        status,
+        body: body.to_string().into_bytes(),
+    })
+}
+
+fn form(body: Option<Vec<u8>>) -> BTreeMap<String, String> {
+    url::form_urlencoded::parse(&body.unwrap_or_default())
+        .into_owned()
+        .collect()
+}
+
+#[async_trait(?Send)]
+impl Outbound for World {
+    async fn send(&self, call: HttpCall) -> Result<HttpReply> {
+        self.calls
+            .borrow_mut()
+            .push(format!("{} {}", call.method, call.url));
+        if call.url == CF_TOKEN_URL {
+            let form = form(call.body);
+            let chosen = self.verifier.borrow().clone();
+            let expected = if chosen.is_empty() {
+                VERIFIER
+            } else {
+                chosen.as_str()
+            };
+            assert_eq!(
+                form.get("code_verifier").map(String::as_str),
+                Some(expected)
+            );
+            return match form.get("code").map(String::as_str) {
+                Some("good-code") => reply(200, json!({"access_token": "made-up-token"})),
+                _ => reply(400, json!({"error": "invalid_grant"})),
+            };
+        }
+        if call.url == CF_REVOKE_URL {
+            let token = form(call.body).remove("token").unwrap_or_default();
+            if self.revoke_fails.get() {
+                return reply(500, json!({}));
+            }
+            self.revoked.borrow_mut().push(token);
+            return reply(200, json!({}));
+        }
+        if let Some(path) = call.url.strip_prefix(CF_API_BASE) {
+            let result = match path {
+                "/accounts?per_page=50" => json!([{"id": "cfaccount1"}]),
+                "/accounts/cfaccount1/workers/subdomain" => json!({"subdomain": "someone"}),
+                "/accounts/cfaccount1/workers/scripts" => json!([{"id": "ward-vault"}]),
+                _ => return reply(404, json!({})),
+            };
+            return reply(200, json!({"success": true, "result": result}));
+        }
+        if call.url == "https://www.googleapis.com/oauth2/v3/certs" {
+            return reply(200, self.jwks.borrow().clone());
+        }
+        if let Some(path) = call.url.strip_prefix(WORKER_URL) {
+            let authorization = call
+                .headers
+                .iter()
+                .find(|(name, _)| *name == "authorization")
+                .map(|(_, value)| value.clone());
+            let res = vault_call(&self.vault, "POST", path, authorization, call.body, NOW).await;
+            if path == "/v2/owner/claim" && self.lose_claim_reply.replace(false) {
+                return Err(Error::upstream());
+            }
+            return Ok(HttpReply {
+                status: res.status,
+                body: res.body,
+            });
+        }
+        Err(Error::upstream())
+    }
+}
+
+async fn vault_call(
+    vault: &Vault,
+    method: &str,
+    path: &str,
+    authorization: Option<String>,
+    body: Option<Vec<u8>>,
+    now_ms: i64,
+) -> HttpResponse {
+    // Cloned out, so no borrow is held while the call runs.
+    let current = vault.borrow().clone();
+    let Some(service) = current else {
+        return HttpResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+    };
+    service
+        .handle_request(HttpRequest {
+            method: method.to_owned(),
+            path: path.to_owned(),
+            authorization,
+            origin: WORKER_URL.to_owned(),
+            body: body.unwrap_or_default(),
+            now_ms,
+            ..HttpRequest::default()
+        })
+        .await
+}
+
+/// The vault's database, which outlives each upload.
+struct VaultDb(PathBuf);
+
+impl VaultDb {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "account-routes-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        Self(dir)
+    }
+}
+
+impl Drop for VaultDb {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Stands where `rightkit-cloudflare-setup` does: "deploys" a vault with the vars it was given.
+struct FakeProvisioner {
+    vault: Vault,
+    database: VaultDb,
+    crons: Rc<RefCell<Vec<String>>>,
+}
+
+#[async_trait(?Send)]
+impl Provisioner for FakeProvisioner {
+    async fn provision(&self, access_token: &str, request: &ProvisionRequest) -> Result<String> {
+        assert_eq!(access_token, "made-up-token");
+        assert!(request.claim_secret.len() >= 32);
+        *self.crons.borrow_mut() = request.crons.clone();
+        let mut vars = request.vars.clone();
+        vars.insert(
+            "ENROLMENT_CLAIM_SECRET".to_owned(),
+            request.claim_secret.clone(),
+        );
+        vars.insert(
+            "SYNC_JWT_SECRET".to_owned(),
+            "made-up-jwt-secret-for-the-test-vault-0123456789".to_owned(),
+        );
+        let config = ServiceConfig::from_env_lookup(|key| vars.get(key).cloned())?;
+        // An upload replaces the code and settings and keeps the database.
+        let store = SqliteSyncStore::open(self.database.0.join("vault.db"))?;
+        *self.vault.borrow_mut() = Some(Rc::new(SyncService::new(store, config)));
+        Ok(format!("{WORKER_URL}/"))
+    }
+}
+
+struct Harness {
+    service: AccountService<MemoryAccountStore, World, FakeProvisioner>,
+    world: World,
+    crons: Rc<RefCell<Vec<String>>>,
+    now: Cell<i64>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let world = World::default();
+        let crons = Rc::new(RefCell::new(Vec::new()));
+        let provisioner = FakeProvisioner {
+            vault: world.vault.clone(),
+            database: VaultDb::new(),
+            crons: crons.clone(),
+        };
+        let config = AccountConfig {
+            ticket_seed: [5; 32],
+            cf_client_id: "made-up-client".to_owned(),
+            cf_redirect_uris: vec![REDIRECT.to_owned()],
+            web_origin: "https://ward.example.com".to_owned(),
+            providers: vec![OidcProvider::google(vec![
+                "made-up-google-client".to_owned()
+            ])],
+        };
+        Self {
+            service: AccountService::new(
+                MemoryAccountStore::default(),
+                world.clone(),
+                provisioner,
+                config,
+            ),
+            world,
+            crons,
+            now: Cell::new(NOW),
+        }
+    }
+
+    fn post(&self, route: &str, body: &Value) -> (u16, Value) {
+        self.post_from("192.0.2.1", route, body)
+    }
+
+    fn post_from(&self, ip: &str, route: &str, body: &Value) -> (u16, Value) {
+        let bytes = body.to_string().into_bytes();
+        let path = format!("/api/account/v1{route}");
+        let res = run(self.service.handle(AccountRequest {
+            method: "POST",
+            path: &path,
+            content_type: Some("application/json"),
+            client_ip: Some(ip),
+            body: &bytes,
+            now_ms: self.now.get(),
+        }));
+        (
+            res.status,
+            serde_json::from_slice(&res.body).unwrap_or(Value::Null),
+        )
+    }
+
+    fn vault(
+        &self,
+        method: &str,
+        path: &str,
+        authorization: &str,
+        body: Option<Value>,
+    ) -> HttpResponse {
+        run(vault_call(
+            &self.world.vault,
+            method,
+            path,
+            Some(authorization.to_owned()),
+            body.map(|b| b.to_string().into_bytes()),
+            self.now.get(),
+        ))
+    }
+}
+
+fn set(body: &mut Value, name: &str, value: Value) {
+    if let Some(map) = body.as_object_mut() {
+        map.insert(name.to_owned(), value);
+    }
+}
+
+fn code(body: &Value) -> &str {
+    body.pointer("/error/code")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+fn string(body: &Value, name: &str) -> core::result::Result<String, String> {
+    body.get(name)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("no {name} in {body}"))
+}
+
+fn login_body(email: &str) -> Value {
+    json!({"email": email, "account_pw_verifier": "11".repeat(32)})
+}
+
+fn proof_key() -> SigningKey {
+    SigningKey::from_bytes(&[9; 32])
+}
+
+fn provision_body(
+    level1_session: &str,
+    account_id: &str,
+) -> core::result::Result<Value, rightkit_vault_sync::Error> {
+    let device = DeviceKeys::from_seeds(&[1; 32], &[2; 32])?;
+    Ok(json!({
+        "level1_session": level1_session,
+        "oauth_code": "good-code",
+        "code_verifier": VERIFIER,
+        "redirect_uri": REDIRECT,
+        "worker_bundle_hashes": {"index.js": "ab".repeat(32)},
+        "public_key": HEXLOWER.encode(proof_key().verifying_key().as_bytes()),
+        "salt": "07".repeat(16),
+        "kdf": {"memory_kib": 65536, "iterations": 3, "lanes": 4},
+        "owner_claim": {"entry": RosterEntry::bootstrap(account_id, &device)},
+    }))
+}
+
+/// Sign up, connect, then read the vault with a ticket and a proof: the lead's check.
+#[test]
+fn sign_up_connect_and_open_the_vault() -> Outcome {
+    let harness = Harness::new();
+    let (status, body) = harness.post("/signup/email", &login_body("Person@Example.COM"));
+    assert_eq!(status, 200, "{body}");
+    let account_id = string(&body, "account_id")?;
+
+    let (status, body) = harness.post("/login/email", &login_body("person@example.com"));
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("sync_worker_url").is_none());
+    let access_ticket = string(&body, "access_ticket")?;
+    let session = string(&body, "level1_session")?;
+    assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &session).is_some());
+
+    // Contracts v1.3: a vault access_ticket is never accepted as a level1_session on /cf/provision.
+    let (status, refused) = harness.post(
+        "/cf/provision",
+        &provision_body(&access_ticket, &account_id)?,
+    );
+    assert_eq!(
+        (status, code(&refused)),
+        (401, "ticket_refused"),
+        "{refused}"
+    );
+
+    let request = provision_body(&session, &account_id)?;
+    let (status, body) = harness.post("/cf/provision", &request);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    assert_eq!(*harness.world.revoked.borrow(), ["made-up-token"]);
+    assert_eq!(*harness.crons.borrow(), [CLEANUP_CRON]);
+
+    // The session ticket is spent.
+    let (_, body) = harness.post("/cf/provision", &request);
+    assert_eq!(code(&body), "ticket_refused");
+
+    // The store holds a login, an address and the two email-route values.
+    let stored = harness.service.store().dump()?;
+    assert_eq!(stored.len(), 1);
+    let account = stored.first().ok_or("no account")?;
+    assert_eq!(account.login_identity, "email:person@example.com");
+    assert_eq!(account.sync_worker_url.as_deref(), Some(WORKER_URL));
+    let dump = format!("{stored:?}");
+    assert!(!dump.contains("made-up-token"));
+    assert!(
+        !dump.contains(&"11".repeat(32)),
+        "the verifier is hashed again"
+    );
+
+    // A later sign-in resolves the vault and issues a ticket it accepts (and refuses level1_session).
+    let (status, body) = harness.post("/login/email", &login_body("person@example.com"));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    let ticket = string(&body, "access_ticket")?;
+    let l1_session = string(&body, "level1_session")?;
+    assert_eq!(
+        harness
+            .vault(
+                "POST",
+                "/v2/auth/challenge",
+                &format!("Bearer {l1_session}"),
+                None
+            )
+            .status,
+        401,
+        "the sync Worker must refuse a level1_session token"
+    );
+    let bearer = format!("Bearer {ticket}");
+    assert_eq!(
+        harness.vault("GET", "/v2/sync/log", &bearer, None).status,
+        401
+    );
+
+    let challenge = harness.vault("POST", "/v2/auth/challenge", &bearer, None);
+    assert_eq!(challenge.status, 200);
+    let challenge: Value = serde_json::from_slice(&challenge.body)?;
+    let nonce_hex = string(&challenge, "nonce")?;
+    let nonce: [u8; 16] = HEXLOWER
+        .decode(nonce_hex.as_bytes())?
+        .try_into()
+        .map_err(|_| "nonce")?;
+    let expires_at = challenge
+        .get("expires_at")
+        .and_then(Value::as_u64)
+        .ok_or("expiry")?;
+    let signature = proof_key()
+        .sign(&proof_transcript(
+            &account_id,
+            WORKER_URL,
+            "prove",
+            &nonce,
+            expires_at,
+        ))
+        .to_bytes();
+    let proved = harness.vault(
+        "POST",
+        "/v2/auth/prove",
+        "",
+        Some(json!({"nonce": nonce_hex, "signature": HEXLOWER.encode(&signature)})),
+    );
+    assert_eq!(proved.status, 200);
+    let session = string(&serde_json::from_slice(&proved.body)?, "session")?;
+    let log = harness.vault("GET", "/v2/sync/log", &format!("Bearer {session}"), None);
+    assert_eq!(log.status, 200);
+    Ok(())
+}
+
+#[test]
+fn the_permission_is_revoked_when_set_up_fails_and_a_vault_is_never_moved() -> Outcome {
+    let harness = Harness::new();
+    let (_, body) = harness.post("/signup/email", &login_body("a@example.com"));
+    let first = string(&body, "account_id")?;
+    let ticket = |email: &str| -> core::result::Result<String, String> {
+        let (_, body) = harness.post_from("198.51.100.9", "/login/email", &login_body(email));
+        string(&body, "level1_session")
+    };
+
+    // A claim the vault refuses (an entry that is not a root self-enrolment).
+    let mut bad = provision_body(&ticket("a@example.com")?, &first)?;
+    if let Some(seq) = bad.pointer_mut("/owner_claim/entry/seq") {
+        *seq = json!(2);
+    }
+    let (status, body) = harness.post("/cf/provision", &bad);
+    assert_eq!((status, code(&body)), (502, "claim_failed"), "{body}");
+    assert_eq!(harness.world.revoked.borrow().len(), 1);
+
+    // An unrevoked permission is an error, though the vault is recorded.
+    harness.world.revoke_fails.set(true);
+    let (status, body) = harness.post(
+        "/cf/provision",
+        &provision_body(&ticket("a@example.com")?, &first)?,
+    );
+    assert_eq!((status, code(&body)), (502, "revoke_failed"), "{body}");
+    harness.world.revoke_fails.set(false);
+    // Running it again upgrades the recorded vault.
+    let (status, body) = harness.post(
+        "/cf/provision",
+        &provision_body(&ticket("a@example.com")?, &first)?,
+    );
+    assert_eq!(status, 200, "{body}");
+
+    // A second account cannot take over the vault already in that Cloudflare account.
+    let (_, body) = harness.post("/signup/email", &login_body("b@example.com"));
+    let second = string(&body, "account_id")?;
+    let (status, body) = harness.post(
+        "/cf/provision",
+        &provision_body(&ticket("b@example.com")?, &second)?,
+    );
+    assert_eq!((status, code(&body)), (409, "vault_taken"), "{body}");
+
+    // Nor may a claim name an account other than the ticket's.
+    let (status, _) = harness.post(
+        "/cf/provision",
+        &provision_body(&ticket("b@example.com")?, &first)?,
+    );
+    assert_eq!(status, 400);
+    Ok(())
+}
+
+#[test]
+fn proving_the_cloudflare_account_yields_a_recovery_ticket() -> Outcome {
+    let harness = Harness::new();
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
+    let (status, body) = harness.post("/recover/cf-prove", &prove);
+    assert_eq!((status, code(&body)), (403, "not_proven"), "{body}");
+
+    let (_, body) = harness.post("/signup/email", &login_body("a@example.com"));
+    let account_id = string(&body, "account_id")?;
+    let (_, body) = harness.post("/login/email", &login_body("a@example.com"));
+    let session = string(&body, "level1_session")?;
+    let (status, _) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200);
+
+    let (status, body) = harness.post("/recover/cf-prove", &prove);
+    assert_eq!(status, 200, "{body}");
+    let recovery = string(&body, "recovery_ticket")?;
+    let decoded =
+        Ticket::decode(RECOVERY_TICKET_DOMAIN, &recovery).ok_or("not a recovery ticket")?;
+    assert_eq!(decoded.ticket.account_id, account_id);
+    assert_eq!(decoded.ticket.worker_origin, WORKER_URL);
+    assert!(Ticket::decode(ACCESS_TICKET_DOMAIN, &recovery).is_none());
+    assert_eq!(harness.world.revoked.borrow().len(), 3);
+
+    // Contracts 1.2: a recovery ticket alone replaces no proof key.
+    let new_pk = SigningKey::from_bytes(&[10; 32]).verifying_key().to_bytes();
+    let new_salt = [8u8; 16];
+    let unsigned = harness.vault(
+        "POST",
+        "/v2/auth/rotate",
+        "",
+        Some(json!({
+            "public_key": HEXLOWER.encode(&new_pk),
+            "salt": HEXLOWER.encode(&new_salt),
+            "kdf": {"memory_kib": 65536, "iterations": 3, "lanes": 4},
+            "recovery_ticket": recovery,
+        })),
+    );
+    assert_eq!(unsigned.status, 401);
+
+    // Contracts 1.2: GET /v2/auth/header gives a nonce; an enrolled device signs the rotate.
+    let header_res = harness.vault(
+        "GET",
+        "/v2/auth/header",
+        &format!("Bearer {recovery}"),
+        None,
+    );
+    assert_eq!(header_res.status, 200);
+    let header_json: Value = serde_json::from_slice(&header_res.body)?;
+    let nonce_hex = string(&header_json, "nonce")?;
+    let nonce: [u8; 16] = HEXLOWER
+        .decode(nonce_hex.as_bytes())?
+        .try_into()
+        .map_err(|_| "nonce")?;
+    let expires_at = header_json
+        .get("expires_at")
+        .and_then(Value::as_u64)
+        .ok_or("expiry")?;
+    let enrolled = DeviceKeys::from_seeds(&[1; 32], &[2; 32])?;
+    let _recover_sig = enrolled.sign(&proof_transcript(
+        &account_id,
+        WORKER_URL,
+        ACTION_RECOVER,
+        &nonce,
+        expires_at,
+    ));
+    let rotate_sig = enrolled.sign(&rotate_transcript(
+        &account_id,
+        WORKER_URL,
+        &nonce,
+        expires_at,
+        &new_pk,
+        &new_salt,
+        KdfCost {
+            memory_kib: 65536,
+            iterations: 3,
+            lanes: 4,
+        },
+    ));
+    let replaced = harness.vault(
+        "POST",
+        "/v2/auth/rotate",
+        "",
+        Some(json!({
+            "public_key": HEXLOWER.encode(&new_pk),
+            "salt": HEXLOWER.encode(&new_salt),
+            "kdf": {"memory_kib": 65536, "iterations": 3, "lanes": 4},
+            "recovery_ticket": recovery,
+            "nonce": nonce_hex,
+            "signature": HEXLOWER.encode(&rotate_sig),
+        })),
+    );
+    assert_eq!(replaced.status, 200);
+
+    // A code Cloudflare rejects, or a redirect not registered, proves nothing.
+    let mut wrong = prove.clone();
+    set(&mut wrong, "oauth_code", json!("bad-code"));
+    let (status, _) = harness.post("/recover/cf-prove", &wrong);
+    assert_eq!(status, 401);
+    let mut elsewhere = prove;
+    set(
+        &mut elsewhere,
+        "redirect_uri",
+        json!("https://attacker.example/cb"),
+    );
+    let (status, _) = harness.post("/recover/cf-prove", &elsewhere);
+    assert_eq!(status, 400);
+    Ok(())
+}
+
+#[test]
+fn the_email_route_checks_password_and_authenticator_and_limits_guesses() -> Outcome {
+    let harness = Harness::new();
+    let seed = [3u8; 20];
+    let mut signup = login_body("a@example.com");
+    set(&mut signup, "totp_seed", json!(BASE32_NOPAD.encode(&seed)));
+    assert_eq!(harness.post("/signup/email", &signup).0, 200);
+    let (status, body) = harness.post("/signup/email", &signup);
+    assert_eq!((status, code(&body)), (409, "account_exists"));
+
+    let (status, body) = harness.post("/login/email", &login_body("a@example.com"));
+    assert_eq!((status, code(&body)), (401, "totp_required"));
+
+    let step = u64::try_from(NOW / 1000 / 30)?;
+    let mut login = login_body("a@example.com");
+    set(
+        &mut login,
+        "totp_code",
+        json!(totp_code(&seed, step).ok_or("code")?),
+    );
+    assert_eq!(harness.post("/login/email", &login).0, 200);
+    // A code signs in once.
+    let (status, body) = harness.post("/login/email", &login);
+    assert_eq!((status, code(&body)), (401, "login_refused"));
+
+    // A wrong password and an unknown address answer alike, and both run out.
+    let mut wrong = login_body("a@example.com");
+    set(&mut wrong, "account_pw_verifier", json!("22".repeat(32)));
+    for _ in 0..4 {
+        let (status, body) = harness.post("/login/email", &wrong);
+        assert_eq!((status, code(&body)), (401, "login_refused"));
+    }
+    let (status, body) = harness.post("/login/email", &wrong);
+    assert_eq!((status, code(&body)), (429, "rate_limited"));
+    // The account stays limited from another address.
+    assert_eq!(
+        harness.post_from("203.0.113.5", "/login/email", &wrong).0,
+        429
+    );
+    for _ in 0..5 {
+        let (status, _) = harness.post_from(
+            "203.0.113.6",
+            "/login/email",
+            &login_body("nobody@example.com"),
+        );
+        assert_eq!(status, 401);
+    }
+    Ok(())
+}
+
+fn google_token(
+    key: &RsaSigningKey<Sha256>,
+    claims: &Value,
+) -> core::result::Result<String, serde_json::Error> {
+    let head = BASE64URL_NOPAD.encode(&serde_json::to_vec(&json!({"alg": "RS256", "kid": "k1"}))?);
+    let body = BASE64URL_NOPAD.encode(&serde_json::to_vec(claims)?);
+    let signature = key.sign(format!("{head}.{body}").as_bytes()).to_vec();
+    Ok(format!(
+        "{head}.{body}.{}",
+        BASE64URL_NOPAD.encode(&signature)
+    ))
+}
+
+#[test]
+fn a_google_token_signs_in_once_and_only_when_it_is_ours() -> Outcome {
+    let mut rng = getrandom::rand_core::UnwrapErr(getrandom::SysRng);
+    let private = rsa::PrivateKey::new(&mut rng, 2048)?;
+    let number = |n: &rsa::BoxedUint| BASE64URL_NOPAD.encode(&n.to_be_bytes_trimmed_vartime());
+    let harness = Harness::new();
+    *harness.world.jwks.borrow_mut() = json!({"keys": [{
+        "kty": "RSA", "kid": "k1",
+        "n": number(private.as_ref().n()),
+        "e": number(private.as_ref().e()),
+    }]});
+    let key = RsaSigningKey::<Sha256>::new(private);
+
+    let now = NOW / 1000;
+    let claims = json!({
+        "iss": "https://accounts.google.com", "aud": "made-up-google-client",
+        "sub": "1234567890", "iat": now, "exp": now + 3600, "nonce": "n-1",
+    });
+    let token = google_token(&key, &claims)?;
+    let login = json!({"provider": "google", "id_token": token, "nonce": "n-1"});
+    let (status, body) = harness.post("/login/oauth", &login);
+    assert_eq!(status, 200, "{body}");
+    let account_id = string(&body, "account_id")?;
+    assert_eq!(harness.post("/login/oauth", &login).0, 401, "replayed");
+
+    let mut later = claims.clone();
+    set(&mut later, "iat", json!(now + 1));
+    let again =
+        json!({"provider": "google", "id_token": google_token(&key, &later)?, "nonce": "n-1"});
+    let (_, body) = harness.post("/login/oauth", &again);
+    assert_eq!(string(&body, "account_id")?, account_id);
+
+    for (field, value) in [
+        ("aud", json!("someone-else")),
+        ("iss", json!("https://evil.example")),
+        ("exp", json!(now - 1)),
+        ("iat", json!(now - 3600)),
+        ("nonce", json!("n-2")),
+    ] {
+        let mut bad = claims.clone();
+        set(&mut bad, field, value);
+        let body =
+            json!({"provider": "google", "id_token": google_token(&key, &bad)?, "nonce": "n-1"});
+        assert_eq!(
+            harness
+                .post_from(
+                    &format!("203.0.113.{}", field.len() + 20),
+                    "/login/oauth",
+                    &body
+                )
+                .0,
+            401,
+            "{field}"
+        );
+    }
+    let unproven = json!({"provider": "cloudflare", "id_token": "x"});
+    let (status, body) = harness.post_from("203.0.113.8", "/login/oauth", &unproven);
+    assert_eq!((status, code(&body)), (501, "provider_not_available"));
+    let stored = harness.service.store().dump()?;
+    assert_eq!(stored.len(), 1);
+    assert!(stored
+        .iter()
+        .all(|a| a.password_check.is_none() && a.totp_seed.is_none()));
+    Ok(())
+}
+
+/// The claim lands and its answer is lost. The retry finds the Worker claimed, and the account must
+/// recognise it as its own rather than be refused for good.
+#[test]
+fn a_lost_claim_answer_does_not_strand_the_account() -> Outcome {
+    let harness = Harness::new();
+    let (_, body) = harness.post("/signup/email", &login_body("a@example.com"));
+    let account_id = string(&body, "account_id")?;
+    let (_, body) = harness.post("/login/email", &login_body("a@example.com"));
+    harness.world.lose_claim_reply.set(true);
+    let session = string(&body, "level1_session")?;
+    let (status, body) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    Ok(())
+}
+
+/// A permission left standing is reported even when set-up failed too.
+#[test]
+fn an_unrevoked_permission_is_reported_over_a_set_up_failure() -> Outcome {
+    let harness = Harness::new();
+    let (_, body) = harness.post("/signup/email", &login_body("a@example.com"));
+    let account_id = string(&body, "account_id")?;
+    let (_, body) = harness.post("/login/email", &login_body("a@example.com"));
+    let mut bad = provision_body(&string(&body, "level1_session")?, &account_id)?;
+    if let Some(seq) = bad.pointer_mut("/owner_claim/entry/seq") {
+        *seq = json!(2);
+    }
+    harness.world.revoke_fails.set(true);
+    let (status, body) = harness.post("/cf/provision", &bad);
+    assert_eq!((status, code(&body)), (502, "revoke_failed"), "{body}");
+    Ok(())
+}
+
+/// R9 and C4 1.1: the Cloudflare proof binds a new login at once; the old one stops working.
+#[test]
+fn a_lost_login_is_replaced_after_proving_cloudflare_or_from_a_session() -> Outcome {
+    let harness = Harness::new();
+    // As a client makes it.
+    let email = |address: &str, password: &str| -> core::result::Result<Value, String> {
+        let verifier = account_pw_verifier(address, password).ok_or("verifier")?;
+        Ok(json!({"email": address, "account_pw_verifier": verifier}))
+    };
+    let (_, body) = harness.post("/signup/email", &email("a@example.com", "made up one")?);
+    let account_id = string(&body, "account_id")?;
+    let (_, body) = harness.post("/signup/email", &email("other@example.com", "made up two")?);
+    assert!(body.get("account_id").is_some());
+    let (_, body) = harness.post("/login/email", &email("a@example.com", "made up one")?);
+    let session = string(&body, "level1_session")?;
+    let (status, _) = harness.post("/cf/provision", &provision_body(&session, &account_id)?);
+    assert_eq!(status, 200);
+
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": VERIFIER, "redirect_uri": REDIRECT});
+    let (_, body) = harness.post("/recover/cf-prove", &prove);
+    let recovery = string(&body, "recovery_ticket")?;
+    let bind = |ticket_name: &str, ticket: &str, mut login: Value| {
+        set(&mut login, ticket_name, json!(ticket));
+        harness.post("/login/bind", &login)
+    };
+
+    // Another account's address cannot be taken.
+    let (status, body) = bind(
+        "recovery_ticket",
+        &recovery,
+        email("other@example.com", "x made up")?,
+    );
+    assert_eq!((status, code(&body)), (409, "account_exists"), "{body}");
+    // The ticket was spent by that attempt.
+    let (_, body) = bind(
+        "recovery_ticket",
+        &recovery,
+        email("new@example.com", "made up three")?,
+    );
+    assert_eq!(code(&body), "ticket_refused");
+
+    let (_, body) = harness.post("/recover/cf-prove", &prove);
+    let recovery = string(&body, "recovery_ticket")?;
+    // A recovery ticket is not a level1_session.
+    let (_, body) = bind(
+        "level1_session",
+        &recovery,
+        email("new@example.com", "made up three")?,
+    );
+    assert_eq!(code(&body), "ticket_refused");
+    let (status, body) = bind(
+        "recovery_ticket",
+        &recovery,
+        email("new@example.com", "made up three")?,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(string(&body, "account_id")?, account_id);
+    assert_eq!(string(&body, "sync_worker_url")?, WORKER_URL);
+    let (status, _) = harness.post("/login/email", &email("a@example.com", "made up one")?);
+    assert_eq!(status, 401);
+
+    // From a signed-in session: an access_ticket is refused on /login/bind (Contracts v1.3),
+    // while level1_session succeeds.
+    let (_, body) = harness.post("/login/email", &email("new@example.com", "made up three")?);
+    let access = string(&body, "access_ticket")?;
+    let l1_session = string(&body, "level1_session")?;
+    let mut login = email("new@example.com", "made up three")?;
+    set(
+        &mut login,
+        "totp_seed",
+        json!(BASE32_NOPAD.encode(&[4u8; 20])),
+    );
+    let (status, _) = bind("access_ticket", &access, login.clone());
+    assert_eq!(status, 400, "access_ticket field is not accepted");
+    let (status, body) = bind("level1_session", &access, login.clone());
+    assert_eq!(
+        (status, code(&body)),
+        (401, "ticket_refused"),
+        "a sync Worker access_ticket must never work on /login/bind"
+    );
+    let (status, body) = bind("level1_session", &l1_session, login);
+    assert_eq!(status, 200, "{body}");
+    let (_, body) = harness.post("/login/email", &email("new@example.com", "made up three")?);
+    assert_eq!(code(&body), "totp_required");
+    // Without a ticket nothing is bound.
+    let (status, _) = harness.post("/login/bind", &email("evil@example.com", "made up four")?);
+    assert_eq!(status, 400);
+    Ok(())
+}
+
+// ---- the real set-up, over the service's own outbound seam ----
+
+/// The parts of Cloudflare's API the set-up reads and writes, remembering what was made.
+#[derive(Clone, Default)]
+struct CloudflareApi {
+    made: Rc<RefCell<Vec<String>>>,
+}
+
+fn envelope(result: Value) -> Result<HttpReply> {
+    reply(
+        200,
+        json!({"success": true, "errors": [], "messages": [], "result": result}),
+    )
+}
+
+#[async_trait(?Send)]
+impl Outbound for CloudflareApi {
+    async fn send(&self, call: HttpCall) -> Result<HttpReply> {
+        let Some(path) = call.url.strip_prefix(CF_API_BASE) else {
+            return Err(Error::upstream());
+        };
+        assert!(call
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("authorization")
+                && value == "Bearer made-up-token"));
+        let path = path.split('?').next().unwrap_or(path);
+        let did = format!("{} {path}", call.method);
+        self.made.borrow_mut().push(did.clone());
+        let base = "/accounts/0123456789abcdef0123456789abcdef";
+        let script = format!("{base}/workers/scripts/ward-vault");
+        match (call.method, path) {
+            ("GET", "/accounts") => {
+                envelope(json!([{"id": "0123456789abcdef0123456789abcdef", "name": "made up"}]))
+            }
+            ("GET", p) if p == format!("{base}/workers/subdomain") => {
+                envelope(json!({"subdomain": "someone"}))
+            }
+            ("GET", p) if p == format!("{base}/workers/scripts") => envelope(json!([])),
+            ("GET", p) if p == format!("{script}/settings") => reply(
+                404,
+                json!({"success": false, "errors": [{"code": 10007, "message": "not found"}], "result": null}),
+            ),
+            ("GET", p) if p == format!("{base}/d1/database") => envelope(json!([])),
+            ("POST", p) if p == format!("{base}/d1/database") => envelope(
+                json!({"uuid": "11111111-1111-1111-1111-111111111111", "name": "ward-vault-db"}),
+            ),
+            ("GET", p) if p == format!("{base}/r2/buckets") => envelope(json!({"buckets": []})),
+            ("POST", p) if p == format!("{base}/r2/buckets") => {
+                envelope(json!({"name": "ward-vault-blobs"}))
+            }
+            ("GET", p) if p == format!("{script}/secrets") => envelope(json!([])),
+            ("PUT", p)
+                if p == script
+                    || p == format!("{script}/secrets")
+                    || p == format!("{script}/schedules") =>
+            {
+                envelope(json!({}))
+            }
+            ("PATCH", p) if p == format!("{script}/settings") => envelope(json!({})),
+            ("POST", p) if p == format!("{script}/subdomain") => envelope(json!({"enabled": true})),
+            _ => unreachable!("the set-up made a call this fake does not know: {did}"),
+        }
+    }
+}
+
+struct FixedBundle(WorkerBundle);
+
+#[async_trait(?Send)]
+impl BundleSource for FixedBundle {
+    async fn load(&self) -> Result<WorkerBundle> {
+        Ok(self.0.clone())
+    }
+}
+
+/// `apply_over` in `rightkit-cloudflare-setup`, driven through `Outbound`: the path the Worker host
+/// takes. The whole set-up: database, bucket, upload, secret, schedule, address.
+#[test]
+fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
+    let code = b"export default {}".to_vec();
+    let hash = sha256_hex(&code);
+    let api = CloudflareApi::default();
+    let provisioner = CloudflareSetupProvisioner {
+        outbound: api.clone(),
+        bundles: FixedBundle(WorkerBundle {
+            main_module: "index.js".to_owned(),
+            compatibility_date: "2026-04-01".to_owned(),
+            compatibility_flags: Vec::new(),
+            parts: vec![WorkerModulePart {
+                name: "index.js".to_owned(),
+                content_type: "application/javascript+module".to_owned(),
+                content: code,
+                sha256: hash.clone(),
+            }],
+        }),
+    };
+    let request = ProvisionRequest {
+        bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash)]),
+        vars: BTreeMap::from([("DEPLOYMENT_MODE".to_owned(), "single-owner".to_owned())]),
+        claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),
+        crons: vec![CLEANUP_CRON.to_owned()],
+        now_ms: NOW,
+    };
+    let url = run(provisioner.provision("made-up-token", &request))?;
+    assert_eq!(url, WORKER_URL);
+    let made = api.made.borrow();
+    for expected in [
+        "POST /accounts/0123456789abcdef0123456789abcdef/d1/database",
+        "POST /accounts/0123456789abcdef0123456789abcdef/r2/buckets",
+        "PUT /accounts/0123456789abcdef0123456789abcdef/workers/scripts/ward-vault",
+        "PUT /accounts/0123456789abcdef0123456789abcdef/workers/scripts/ward-vault/schedules",
+    ] {
+        assert!(made.iter().any(|m| m == expected), "{expected} in {made:?}");
+    }
+    Ok(())
+}
+
+// ---- the client every platform uses, against this service ----
+
+struct ToService<'a>(&'a Harness);
+
+impl client::Transport for ToService<'_> {
+    fn post(&self, request: &client::Request) -> core::result::Result<(u16, Vec<u8>), String> {
+        let route = request
+            .url
+            .strip_prefix(client::ACCOUNT_BASE)
+            .ok_or("another host")?;
+        let body: Value = serde_json::from_str(&request.body).map_err(|e| e.to_string())?;
+        let (status, answer) = self.0.post(route, &body);
+        Ok((status, answer.to_string().into_bytes()))
+    }
+}
+
+#[test]
+fn the_client_signs_up_and_in_and_names_each_refusal() -> Outcome {
+    use client::ClientError;
+    let harness = Harness::new();
+    let service = ToService(&harness);
+    let account_id = client::sign_up(&service, "Person@Example.com", "made up one")?;
+    assert_eq!(
+        client::sign_up(&service, "person@example.com", "made up one"),
+        Err(ClientError::AccountExists)
+    );
+    let signed_in = client::sign_in(&service, "person@example.com", "made up one", None)?;
+    assert_eq!(signed_in.account_id, account_id);
+    assert_eq!(signed_in.sync_worker_url, None);
+    assert!(Ticket::decode(ACCESS_TICKET_DOMAIN, &signed_in.access_ticket).is_some());
+    assert_eq!(
+        client::sign_in(&service, "person@example.com", "wrong made up", None),
+        Err(ClientError::Refused)
+    );
+    assert_eq!(
+        client::sign_in(&service, "not-an-address", "made up one", None),
+        Err(ClientError::InvalidInput)
+    );
+
+    // With an authenticator the code is asked for, then accepted.
+    let seed = [6u8; 20];
+    let l1_session = signed_in.level1_session;
+    assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &l1_session).is_some());
+    let bind_req = client::bind_email_with_session_request(
+        &l1_session,
+        "person@example.com",
+        "made up one",
+        Some(&BASE32_NOPAD.encode(&seed)),
+    )?;
+    let (status, _) = client::Transport::post(&service, &bind_req)?;
+    assert_eq!(status, 200);
+    assert_eq!(
+        client::sign_in(&service, "person@example.com", "made up one", None),
+        Err(ClientError::TotpRequired)
+    );
+    let code = totp_code(&seed, u64::try_from(NOW / 1000 / 30)?).ok_or("code")?;
+    client::sign_in(&service, "person@example.com", "made up one", Some(&code))?;
+    Ok(())
+}
+
+/// The verifier is made by the caller and is random: the service passes on the one it is given.
+#[test]
+fn a_caller_chosen_pkce_verifier_reaches_cloudflare_unchanged() -> Outcome {
+    let harness = Harness::new();
+    let chosen = "a-different-made-up-pkce-verifier-of-43-or-more-characters";
+    *harness.world.verifier.borrow_mut() = chosen.to_owned();
+    let prove =
+        json!({"oauth_code": "good-code", "code_verifier": chosen, "redirect_uri": REDIRECT});
+    let (status, body) = harness.post("/recover/cf-prove", &prove);
+    assert_eq!((status, code(&body)), (403, "not_proven"), "{body}");
+    Ok(())
+}

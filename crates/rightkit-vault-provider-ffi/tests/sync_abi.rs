@@ -77,11 +77,11 @@ fn take_json(out: &mut RkvpBuffer) -> Result<Value, Box<dyn std::error::Error>> 
 }
 
 #[test]
-fn header_declares_abi_version_six_and_recovery_required_status() -> TestResult {
+fn header_declares_the_abi_version_and_recovery_required_status() -> TestResult {
     assert_eq!(rkvp_abi_version(), ABI_VERSION);
-    assert_eq!(ABI_VERSION, 6);
+    assert_eq!(ABI_VERSION, 7);
     let header = include_str!("../include/rightkit_vault_provider_ffi.h");
-    assert!(header.contains("#define RKVP_ABI_VERSION 6\n"));
+    assert!(header.contains("#define RKVP_ABI_VERSION 7\n"));
     assert!(header.contains("RKVP_RECOVERY_REQUIRED = 13"));
     assert!(header.contains("rkvp_pair_join_begin"));
     assert!(header.contains("rkvp_recovery_prepare_enroll"));
@@ -130,8 +130,7 @@ fn pairing_round_trip_opens_sealed_enroll_transcript_bundle_and_enforces_sas_bud
         account: account.to_string(),
         sign_key: <[u8; 32]>::try_from(hex_decode(sign_hex).ok_or("bad signKey")?)
             .map_err(|_| "signKey len")?,
-        enc_key: <[u8; 32]>::try_from(hex_decode(enc_hex).ok_or("bad encKey")?)
-            .map_err(|_| "encKey len")?,
+        enc_key: serde_json::from_value(json!(enc_hex))?,
         commit: commit.to_string(),
     };
 
@@ -479,6 +478,56 @@ fn recovery_round_trip_builds_real_signed_roster_entry_and_refuses_rollback() ->
         .ok_or("missing new_recovery_code")?;
     assert!(new_code.starts_with("RPR1-"));
     assert_ne!(new_code, code.as_str());
+
+    // With no Emergency Kit the list is anchored on its first entry, which this code's own device signed over.
+    let unnamed = |roster: &[RosterEntry]| {
+        CString::new(
+            json!({
+                "bundle": {
+                    "meta": { "format": "rightpass-vault/1" },
+                    "roster": roster,
+                    "generation": 2,
+                    "statements": [],
+                },
+                "root_device": "",
+                "kit_generation": 0,
+            })
+            .to_string(),
+        )
+    };
+    let honest = unnamed(existing.roster().entries())?;
+    // SAFETY: as above.
+    let status = unsafe {
+        rkvp_recovery_prepare_enroll(
+            session,
+            root_key.as_ptr(),
+            root_key.len(),
+            honest.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::Ok.code());
+    let anchored = take_json(&mut out)?;
+    assert_eq!(
+        anchored.pointer("/root_device").and_then(Value::as_str),
+        Some(root_device.as_str())
+    );
+
+    // A list a server made up around its own root does not hold this code's device, so it is refused.
+    let forged_root = SyncClient::create(account, DeviceKeys::generate()?, SyncConfig::default())?;
+    let forged = unnamed(forged_root.roster().entries())?;
+    // SAFETY: as above.
+    let status = unsafe {
+        rkvp_recovery_prepare_enroll(
+            session,
+            root_key.as_ptr(),
+            root_key.len(),
+            forged.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_ne!(status, Status::Ok.code());
+    assert!(out.data.is_null() && out.len == 0);
 
     // SAFETY: `session` is live and closed once.
     unsafe { rkvp_recovery_close(session) };

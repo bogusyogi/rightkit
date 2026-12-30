@@ -1,0 +1,5 @@
+{
+  "webLogic": {
+    "roots": ["src"]
+  }
+}

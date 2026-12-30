@@ -21,7 +21,8 @@
 use windows::core::GUID;
 
 use super::bcrypt::verify_digest;
-use super::ffi::api;
+use super::ffi::{api, choose_account};
+use crate::plugin::ceremony::{CancelToken, Choice};
 use crate::plugin::host::{ApiError, VerificationApi};
 
 pub struct OsVerification {
@@ -42,6 +43,16 @@ impl VerificationApi for OsVerification {
     ) -> Result<Vec<u8>, ApiError> {
         let transaction = GUID::from_u128(u128::from_be_bytes(transaction));
         api().perform_user_verification(window, &transaction, username, hint)
+    }
+
+    fn choose(
+        &self,
+        window: isize,
+        rp_id: &str,
+        accounts: &[String],
+        cancel: &CancelToken,
+    ) -> Choice {
+        choose_account(window, rp_id, accounts, &|| cancel.is_cancelled())
     }
 
     fn check(&self, key: &[u8], digest: &[u8; 32], signature: &[u8]) -> bool {

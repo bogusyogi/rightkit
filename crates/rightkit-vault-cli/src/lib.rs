@@ -31,6 +31,8 @@
 )]
 
 #[cfg(feature = "client")]
+pub mod agent;
+#[cfg(feature = "client")]
 pub mod client;
 pub mod completions;
 pub mod envfile;

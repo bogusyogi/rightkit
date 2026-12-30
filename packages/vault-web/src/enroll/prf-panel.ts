@@ -1,5 +1,5 @@
 // The passkey (PRF) unlock panel: whether this browser can offer it, whether it is on, and turning it on and off. Turning it
-// on asks for the password and Secret Key, which are dropped as soon as the worker accepts them. The app owns the markup and
+// on asks for the master password, which is dropped as soon as the worker accepts them. The app owns the markup and
 // every sentence.
 import { createStore, type Observable } from "../observable.js";
 import type { EnrollClient } from "./client.js";
@@ -9,14 +9,13 @@ import { webauthnAvailable } from "./webauthn.js";
 
 export interface PrfPanelFields {
   readonly password: string;
-  readonly secretKey: string;
 }
 
 export interface PrfPanelState {
   /** This build can use a passkey at unlock and this browser has WebAuthn. Otherwise nothing is offered. */
   readonly available: boolean;
   readonly status: EnrollStatus | undefined;
-  /** The form that asks for the password and Secret Key is open. */
+  /** The form that asks for the master password is open. */
   readonly asking: boolean;
   readonly fields: PrfPanelFields;
   readonly ready: boolean;
@@ -44,8 +43,8 @@ export interface PrfPanel extends Observable<PrfPanelState> {
   readonly remove: () => Promise<void>;
 }
 
-const EMPTY: PrfPanelFields = { password: "", secretKey: "" };
-const complete = (f: PrfPanelFields): boolean => f.password !== "" && f.secretKey.trim() !== "";
+const EMPTY: PrfPanelFields = { password: "" };
+const complete = (f: PrfPanelFields): boolean => f.password !== "";
 
 export function createPrfPanel(options: PrfPanelOptions): PrfPanel {
   const { client, enroll = enrollPrf } = options;
@@ -82,7 +81,7 @@ export function createPrfPanel(options: PrfPanelOptions): PrfPanel {
       if (!available || !ready || busy) return;
       store.set({ error: "", busy: true });
       try {
-        await enroll({ client, password: fields.password, secretKey: fields.secretKey, accepted: () => fill(EMPTY) });
+        await enroll({ client, password: fields.password, accepted: () => fill(EMPTY) });
         store.set({ asking: false });
         refresh();
       } catch (error) {

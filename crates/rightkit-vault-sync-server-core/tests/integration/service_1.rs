@@ -300,6 +300,7 @@ fn push_pull_duplicate_chain_mismatch_bad_sig_quota_and_revocation(
 
     // 8. Enrol & revoke d2 -> d2 pull gets 409 device_revoked, d2 push gets permanent device_revoked.
     let mut enroll_d2 = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 2,
         prev_hash: root.hash(),
@@ -322,6 +323,7 @@ fn push_pull_duplicate_chain_mismatch_bad_sig_quota_and_revocation(
     svc.store().seed_roster_entry(&scope, enroll_d2.clone())?;
 
     let mut revoke_d2 = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 3,
         prev_hash: enroll_d2.hash(),
@@ -1202,9 +1204,10 @@ fn owner_claim_happy_path_secret_guards_one_time_and_non_canonical_key(
 
     // 4. Non-canonical on-curve y = p + 3 public key refused at claim (422).
     let nc_pk = non_canonical_y_p_plus_3();
-    let nc_enc = [0x11u8; 32];
+    let nc_enc = d1.enc_public();
     let nc_dev = DeviceId::derive(&nc_pk, &nc_enc);
     let nc_root = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 1,
         prev_hash: ZERO_HASH,
@@ -1338,8 +1341,9 @@ fn roster_list_enroll_idempotent_conflict_non_canonical_key_revoke_and_last_devi
 
     // 2. Non-canonical y = p + 3 key refused at enrolment (422).
     let nc_pk = non_canonical_y_p_plus_3();
-    let nc_enc = [0x33u8; 32];
+    let nc_enc = DeviceKeys::generate()?.enc_public();
     let mut nc_enroll = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 2,
         prev_hash: root.hash(),

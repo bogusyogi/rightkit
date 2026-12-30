@@ -64,6 +64,8 @@ const fn secret_opt(name: &'static str, kind: FieldKind) -> FieldSpec {
 const LOGIN_FIELDS: &[FieldSpec] = &[
     secret_opt("password", FieldKind::Secret),
     secret_opt("totp_seed", FieldKind::Secret),
+    // The site's `passwordrules`, for the next generated password.
+    opt("password_rules", FieldKind::Text),
 ];
 
 const PASSKEY_FIELDS: &[FieldSpec] = &[
@@ -80,7 +82,9 @@ const PASSKEY_FIELDS: &[FieldSpec] = &[
     opt("sign_count", FieldKind::Number),
     opt("discoverable", FieldKind::Text),
     opt("created", FieldKind::Text),
-    secret_req("private_key", FieldKind::Secret),
+    // A passkey the vault signs with holds its record; one imported before records holds the bare key.
+    secret_opt("passkey_record", FieldKind::Secret),
+    secret_opt("private_key", FieldKind::Secret),
 ];
 
 const API_CREDENTIAL_FIELDS: &[FieldSpec] = &[
@@ -204,6 +208,27 @@ const FEDERATED_SIGN_IN_FIELDS: &[FieldSpec] = &[
     opt("reminder_date", FieldKind::Date),
 ];
 
+const CRYPTO_WALLET_FIELDS: &[FieldSpec] = &[
+    secret_opt("recovery_phrase", FieldKind::Multiline),
+    secret_opt("private_key", FieldKind::Secret),
+    secret_opt("password", FieldKind::Secret),
+    secret_opt("pin", FieldKind::Secret),
+    opt("address", FieldKind::Text),
+    opt("network", FieldKind::Text),
+];
+
+const MEDICAL_RECORD_FIELDS: &[FieldSpec] = &[
+    req("full_name", FieldKind::Text),
+    secret_opt("number", FieldKind::Secret),
+    opt("date_of_birth", FieldKind::Date),
+    opt("provider", FieldKind::Text),
+    opt("phone_number", FieldKind::Phone),
+    opt("blood_type", FieldKind::Text),
+    secret_opt("allergies", FieldKind::Multiline),
+    secret_opt("medications", FieldKind::Multiline),
+    secret_opt("conditions", FieldKind::Multiline),
+];
+
 const TEMPLATES: &[Template] = &[
     Template {
         id: "login",
@@ -304,6 +329,21 @@ const TEMPLATES: &[Template] = &[
         id: "federated_sign_in",
         kind: ItemKind::Record,
         fields: FEDERATED_SIGN_IN_FIELDS,
+    },
+    Template {
+        id: "crypto_wallet",
+        kind: ItemKind::Record,
+        fields: CRYPTO_WALLET_FIELDS,
+    },
+    Template {
+        id: "medical_record",
+        kind: ItemKind::Record,
+        fields: MEDICAL_RECORD_FIELDS,
+    },
+    Template {
+        id: "type_definition",
+        kind: ItemKind::Record,
+        fields: &[],
     },
 ];
 

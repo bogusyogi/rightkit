@@ -31,11 +31,18 @@ pub const METHOD_REQUEST: &str = "vault.agent.request";
 pub const METHOD_REQUEST_STATUS: &str = "vault.agent.request.status";
 pub const METHOD_REQUEST_CANCEL: &str = "vault.agent.request.cancel";
 pub const METHOD_RECEIPT: &str = "vault.agent.receipt";
-pub const METHOD_BROWSER_LOGIN: &str = "vault.agent.browser_login";
-pub const METHOD_SSH_SIGN: &str = "vault.agent.ssh_sign";
+pub const METHOD_GRANT_REQUEST: &str = "vault.grant.request";
+pub const METHOD_GRANT_LIST: &str = "vault.grant.list";
+pub const METHOD_GRANT_SHOW: &str = "vault.grant.show";
+pub const METHOD_GRANT_PROXY: &str = "vault.grant.proxy";
+pub const METHOD_GRANT_TOKEN: &str = "vault.grant.token";
+pub const METHOD_GRANT_RUN: &str = "vault.grant.run";
+pub const METHOD_GRANT_FILL: &str = "vault.grant.fill";
 
-/// Every method this crate can send. The engine's agent endpoint must allow exactly these and no
-/// other. None approves a request, and none returns a credential: there is no release method.
+/// How long `vault.grant.run` may take: the engine gives the command five minutes.
+const RUN_DEADLINE: Duration = Duration::from_secs(330);
+
+/// Every method this crate can send. The engine's agent endpoint must allow these. None approves a request, and none returns a credential: there is no release method.
 pub const AGENT_METHODS: &[&str] = &[
     METHOD_HELLO,
     METHOD_SERVICES,
@@ -44,8 +51,13 @@ pub const AGENT_METHODS: &[&str] = &[
     METHOD_REQUEST_STATUS,
     METHOD_REQUEST_CANCEL,
     METHOD_RECEIPT,
-    METHOD_BROWSER_LOGIN,
-    METHOD_SSH_SIGN,
+    METHOD_GRANT_REQUEST,
+    METHOD_GRANT_LIST,
+    METHOD_GRANT_SHOW,
+    METHOD_GRANT_PROXY,
+    METHOD_GRANT_TOKEN,
+    METHOD_GRANT_RUN,
+    METHOD_GRANT_FILL,
 ];
 
 /// Why an engine call did not give an answer. The engine's own message is dropped, never echoed.
@@ -74,6 +86,18 @@ pub enum EngineFailure {
     TokenRequired,
     /// The pairing has no capability token. The owner pairs it again.
     RePairRequired,
+    /// The engine wanted this agent's signature and did not get a good one.
+    Unsigned,
+    /// The agent is suspended until the owner pairs it again.
+    Suspended,
+    /// The pairing must be made again before its grants are used.
+    RepairRequired,
+    /// A request the grant does not cover.
+    OutsideGrant,
+    /// Nothing on this machine can fill a field.
+    NoFiller,
+    /// The service did not give what was asked of it.
+    Upstream,
 }
 
 /// The engine as the tools see it.
@@ -97,11 +121,16 @@ pub(crate) fn classify(error: &ServiceError) -> EngineFailure {
         "halted" => EngineFailure::Halted,
         "token_required" => EngineFailure::TokenRequired,
         "re_pair_required" => EngineFailure::RePairRequired,
+        "unsigned" => EngineFailure::Unsigned,
+        "suspended" => EngineFailure::Suspended,
+        "repair_required" => EngineFailure::RepairRequired,
+        "outside_grant" => EngineFailure::OutsideGrant,
+        "no_filler" => EngineFailure::NoFiller,
+        "upstream_error" => EngineFailure::Upstream,
         "approval_required" => EngineFailure::ApprovalRequired,
         "expired" => EngineFailure::Expired,
-        "locked" | "no_vault" | "agent_unavailable" | "agent_state" | ERROR_UNAVAILABLE => {
-            EngineFailure::Unavailable
-        }
+        "locked" | "no_vault" | "agent_unavailable" | "agent_state" | "vault_error"
+        | "unknown_method" | "secret_unavailable" | ERROR_UNAVAILABLE => EngineFailure::Unavailable,
         "invalid" => EngineFailure::Invalid,
         "unknown_request" => EngineFailure::UnknownRequest,
         "not_granted" => EngineFailure::NotGranted,
@@ -221,7 +250,15 @@ impl EngineLink for DaemonEngine {
         }
         match slot.as_ref() {
             Some(client) if !client.is_closed() => {
-                client.call(method, params).map_err(|e| classify(&e))
+                let long = method == METHOD_GRANT_RUN;
+                if long {
+                    client.set_deadline(Some(self.options.deadline.max(RUN_DEADLINE)));
+                }
+                let reply = client.call(method, params).map_err(|e| classify(&e));
+                if long {
+                    client.set_deadline(Some(self.options.deadline));
+                }
+                reply
             }
             _ => Err(EngineFailure::SessionLost),
         }

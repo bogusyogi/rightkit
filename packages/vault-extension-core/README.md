@@ -1,10 +1,12 @@
 # @rightkit/vault-extension-core
 
-Rules and the headless engine of a password-vault browser extension. The rules are pure. `startBackground(api, options)` (the background controller and the native host wire) and `startPageAgent({ runtime, showBanner })` (the content script's side) drive the browser through the APIs the app passes in; the agent's messages are `PAGE_MESSAGES`. No runtime dependency. The package mounts one thing, the lock notice on a page (`pageNotice`), with the text and style the app gives. Every string the owner sees is supplied by the app. The app keeps the popup's markup, the copy, the styling and the configuration (host name, limits, badge text).
+Rules and the headless engine of a password-vault browser extension. Every rule is Rust (`rightkit-vault-extension-wasm`) compiled to WebAssembly; the TypeScript loads it, registers listeners, reads and writes the page, and hands the app views to draw. `startBackground(api, options)` (the background controller and the native host wire) and `startPageAgent({ runtime, showBanner })` (the content script's side) drive the browser through the APIs the app passes in; the agent's messages are `PAGE_MESSAGES`. No runtime dependency. The package mounts one thing, the lock notice on a page (`pageNotice`), with the text and style the app gives. Every string the owner sees is supplied by the app. The app keeps the popup's markup, the copy, the styling and the configuration (host name, limits, badge text).
 
 | Item | Value |
 |---|---|
-| Where it runs | Extension background and content scripts (TypeScript) |
+| Where it runs | Rules: background and popup (WebAssembly). Content script: DOM reading and writing only |
+| Extension CSP | `script-src` needs `'wasm-unsafe-eval'` |
+| Loading | `startBackground`, `startPopup`, `createPopupVault`, `webCryptoSigner`, `HostClient` load it; other calls need `await loadCore()` |
 | Runtime dependency | None |
 | Built-in related-origin table | Empty (see `siteRules`) |
 | License | MIT OR Apache-2.0 |
@@ -28,8 +30,9 @@ Everything is exported from `@rightkit/vault-extension-core`.
 | `address` | `planAddressFill(input, selection, labels)`: an address and identity fill from the owner's profile. Only address tokens map to a value |
 | `generate` | `policyFor(field)`: reads `passwordrules`, `minlength` and `maxlength` (never `pattern`) into a `SitePolicy` (`min_length`, `max_length`, `allowed_symbols`, `require_lower`, `require_upper`, `require_digits`, `require_symbols`) |
 | `siteRules` | Per-site off switch (`disableSite`, `enableSite`), owner opt-in for localhost and private-network origins (`optInOrigin`, `withdrawOptIn`), `siteVerdict`, and the related-origins table: `parseRelatedTable` (strict, versioned, bounded), `relatedOrigins`, `BUILTIN_RELATED_TABLE` (empty) |
-| `page` | `visibleToPerson`, `originOf`, `submitTargetOf`, `capturedPassword`, `PAGE_MESSAGES`, `startPageAgent`: the content script's side (describe, write, login fill, submit capture, lock notice), `pageNotice`: the lock notice itself as its `showBanner` (closed shadow root, the app's text and style), and the `PageRules` type of what a content script reaches. No runtime import, so it can be built into a classic script |
-| `wire` | The native host's request bodies and non-secret replies, and `fillLogin`, `fillCard`, `fillAddress` through the fill transaction |
+| `pageJudge` | `visibleToPerson`, `originOf`, `submitTargetOf`, `capturedPassword`, `judgeCapture`, `pageExpectations`: what the page's facts mean, in the background |
+| `page` | `PAGE_MESSAGES`, `startPageAgent`: the content script's side (facts, writes of what was judged, submit report, lock notice), `pageNotice`: the lock notice itself as its `showBanner` (closed shadow root, the app's text and style), and the `PageRules` type of what a content script reaches. No runtime import, so it can be built into a classic script |
+| `wire` | The native host's request bodies and non-secret replies |
 | `background` | `startBackground(api, options)`: the host port, the lockdown state on the toolbar and pages, popup and page messages, capture and save |
 | `popup` | `startPopup(api, options)`: the popup's views as data, one request per click, and `POPUP_MESSAGES` |
 | `./build` | Node only: `buildExtension`, `checkExtensionDist` and `extensionPolicy` for an app's compiled extension |
@@ -65,4 +68,4 @@ if (frame.ok) {
 
 ## Tests
 
-`pnpm run test` compiles `src/*.test.ts` to `dist/test` and runs `node:test` on it. The tests are offline and use synthetic data only. They prove refusals as well as success: hostile and cross-origin frames, a detached or changed frame, a changed document, a navigation, a submit target on another origin, a hidden or zero-size trap field, a CVC the owner did not select, and a secret that does not print.
+`pnpm run test` builds the WebAssembly, compiles `src/*.test.ts` to `dist/test` and runs `node:test` on it; `pnpm run test:browser` loads a built extension in Chromium. Building needs the `wasm32-unknown-unknown` target and the `wasm-bindgen` CLI of the version `Cargo.lock` pins. The tests are offline and use synthetic data only. They prove refusals as well as success: hostile and cross-origin frames, a detached or changed frame, a changed document, a navigation, a submit target on another origin, a hidden or zero-size trap field, a CVC the owner did not select, and a secret that does not print.

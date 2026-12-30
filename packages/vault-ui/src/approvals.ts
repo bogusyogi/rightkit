@@ -15,6 +15,9 @@ export const ONCE_APPROVAL_SECONDS = 600;
 /** The lengths an owner may approve for, in seconds. */
 export const APPROVAL_DURATION_SECONDS = [15 * 60, 60 * 60, 8 * 60 * 60] as const;
 
+/** Tier-2 minted tokens are capped at 15 minutes (`TOKEN_LIFE_SECS` in rightkit-vault-agent). */
+export const TIER2_TOKEN_MAX_SECONDS = 15 * 60;
+
 /** The use counts an owner may approve. The engine has no unlimited grant: an omitted budget means one use. */
 export const APPROVAL_USES = [1, 10] as const;
 
@@ -52,12 +55,17 @@ export interface ApprovalShape {
   once?: OnceRequest | undefined;
   /** `connector_call` for a service call, `ssh_sign` for an SSH signature. */
   operation: string;
+  /** Six-digit matching code tying the prompt to the agent's request. */
+  code?: string | undefined;
+  /** Checked engine facts: `tier` (1 or 2) and `use` (`call`, `proxy`, `token`, `run`, `fill`, `ssh_sign`). */
+  checked?: { tier?: number | undefined; use?: string | undefined } | undefined;
 }
 
 export interface ApproveDecision {
   decision: "approve";
   duration_seconds: number;
   uses: number;
+  allow_output?: boolean;
 }
 
 export interface DenyDecision {
@@ -67,9 +75,26 @@ export interface DenyDecision {
 /** A one-time request: an exact query and body, or an SSH signature. The owner picks no duration for it. */
 export const isOneTimeApproval = (req: ApprovalShape): boolean => req.once !== undefined || req.operation === "ssh_sign";
 
+/** True when this request mints a Tier-2 short-lived token (capped at 15 minutes). */
+export const isTier2Token = (req: ApprovalShape): boolean => req.checked?.tier === 2 || req.checked?.use === "token";
+
+/** True when the owner may opt in to returning a pinned command's output (off by default). */
+export const canAllowOutput = (req: ApprovalShape): boolean => req.checked?.use === "run";
+
+/** The duration choices the owner may pick for this request. Tier-2 tokens never offer more than 15 minutes. */
+export const approvalDurationOptions = (req?: ApprovalShape): readonly number[] =>
+  req && isTier2Token(req)
+    ? APPROVAL_DURATION_SECONDS.filter((s) => s <= TIER2_TOKEN_MAX_SECONDS)
+    : APPROVAL_DURATION_SECONDS;
+
+/** The six-digit matching code when the engine supplied a valid one. */
+export const approvalMatchingCode = (req: Pick<ApprovalShape, "code">): string | undefined =>
+  req.code !== undefined && /^\d{6}$/.test(req.code) ? req.code : undefined;
+
 /**
  * How long an approval of this request would last. A one-time exact request lasts a fixed window; an SSH signature lasts
- * until the request expires (the engine creates no grant for either); anything else shows what the agent asked for.
+ * until the request expires (the engine creates no grant for either); anything else shows what the agent asked for,
+ * capped at 15 minutes for Tier-2 token requests.
  */
 export type ApprovalLifetime =
   | { kind: "window"; seconds: number }
@@ -77,7 +102,11 @@ export type ApprovalLifetime =
   | { kind: "asked"; seconds: number | undefined };
 
 export function approvalLifetime(req: ApprovalShape & { expires_at: number; duration_seconds?: number | undefined }): ApprovalLifetime {
-  if (!isOneTimeApproval(req)) return { kind: "asked", seconds: req.duration_seconds || undefined };
+  if (!isOneTimeApproval(req)) {
+    const asked = req.duration_seconds || undefined;
+    const seconds = asked !== undefined && isTier2Token(req) ? Math.min(asked, TIER2_TOKEN_MAX_SECONDS) : asked;
+    return { kind: "asked", seconds };
+  }
   return req.once !== undefined ? { kind: "window", seconds: ONCE_APPROVAL_SECONDS } : { kind: "until_expiry", expiresAt: req.expires_at };
 }
 
@@ -90,10 +119,31 @@ export function approveOnceDecision(req: ApprovalShape): ApproveDecision | undef
   return { decision: "approve", duration_seconds: ONCE_APPROVAL_SECONDS, uses: 1 };
 }
 
-/** An approval with a chosen duration and use count. Undefined until both are chosen and the count is positive. */
-export function approveDecision(durationSeconds: number | undefined, uses: number | undefined): ApproveDecision | undefined {
-  if (durationSeconds === undefined || uses === undefined || !(uses > 0)) return undefined;
-  return { decision: "approve", duration_seconds: durationSeconds, uses };
+export interface ApproveDecisionOptions {
+  req?: ApprovalShape;
+  /** Off by default; sent only when explicitly enabled for a pinned command (`run`) request. */
+  allowOutput?: boolean;
+}
+
+/**
+ * An approval with a chosen duration and use count. Undefined until both are chosen, positive, and within the Tier-2
+ * 15-minute token ceiling when approving a token grant. `allow_output` defaults to off and is included only when opted
+ * into for a pinned command (`run`).
+ */
+export function approveDecision(
+  durationSeconds: number | undefined,
+  uses: number | undefined,
+  options?: ApproveDecisionOptions,
+): ApproveDecision | undefined {
+  if (durationSeconds === undefined || uses === undefined || !(durationSeconds > 0) || !(uses > 0)) return undefined;
+  if (options?.req && isTier2Token(options.req) && durationSeconds > TIER2_TOKEN_MAX_SECONDS) return undefined;
+  const allowOutput = options?.allowOutput === true && (!options.req || canAllowOutput(options.req));
+  return {
+    decision: "approve",
+    duration_seconds: durationSeconds,
+    uses,
+    ...(allowOutput ? { allow_output: true } : {}),
+  };
 }
 
 export const DENY: DenyDecision = { decision: "deny" };

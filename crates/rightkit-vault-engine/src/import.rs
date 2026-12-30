@@ -75,9 +75,14 @@ impl ImportHost {
     }
 
     fn commit(&self, params: &Value) -> JobResult<Value> {
-        let options = place(params)?;
+        let mut options = place(params)?;
         let (format, batch) = read_source(params)?;
-        let outcome = self.vault.get()?.access().with(|vault| {
+        let handle = self.vault.get()?;
+        let access = handle.access();
+        options.attachments_dir = Some(rightkit_password_vault::engine::attachment_dir(
+            access.path(),
+        ));
+        let outcome = access.with(|vault| {
             commit::commit(vault, batch, &options, now_secs()).map_err(import_error)
         })?;
         if outcome.saved > 0 {
@@ -230,6 +235,7 @@ fn place(params: &Value) -> JobResult<CommitOptions> {
         folders,
         duplicates,
         tag: named("tag")?,
+        attachments_dir: None,
     })
 }
 
@@ -289,14 +295,14 @@ fn import_error(error: ImportError) -> JobError {
 mod tests {
     use super::*;
     use rightkit_password_vault::engine::{
-        AgentHook, Caller, CommandSet, SecretKeyStore, Sink, VaultAccess, VaultCommands,
+        AgentHook, Caller, CommandSet, DeviceKeyStore, Sink, VaultAccess, VaultCommands,
     };
     use zeroize::Zeroizing;
 
     #[derive(Default)]
     struct MemKeys(Mutex<Option<Zeroizing<Vec<u8>>>>);
 
-    impl SecretKeyStore for MemKeys {
+    impl DeviceKeyStore for MemKeys {
         fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
             Ok(lock(&self.0).clone())
         }
@@ -338,11 +344,7 @@ mod tests {
 
         let import = ImportHost::new(&data, "Example Vault", Arc::new(|| {}));
         let agents = crate::hook(import.clone(), Arc::new(NoAgents));
-        let kdf = KdfParams {
-            memory_kib: 19 * 1024,
-            iterations: 2,
-            lanes: 1,
-        };
+        let kdf = KdfParams::minimum();
         let vault: Arc<dyn CommandSet> = Arc::new(
             VaultCommands::new(data.join("vault.rkpv"), kdf, Box::new(MemKeys::default()))
                 .with_agent(agents),
@@ -351,7 +353,7 @@ mod tests {
         vault
             .call(
                 "vault.create",
-                &json!({ "password": "synthetic master password" }),
+                &json!({ "account_id": "made-up-account", "password": "synthetic master password" }),
                 false,
                 &sink,
             )

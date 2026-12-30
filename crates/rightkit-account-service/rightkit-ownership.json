@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-account-service",
+  "capabilities": [
+    {
+      "capability": "level-one-account-service",
+      "summary": "Level-1 account service for a user-owned vault: email or Google/Apple sign-in, TOTP, short-lived access and recovery tickets, one-time Cloudflare provisioning with token revocation; stores a login and a Worker address only; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

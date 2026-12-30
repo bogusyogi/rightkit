@@ -24,7 +24,8 @@ const META: VaultMeta = {
   vaultId: "vault_prf_1",
   kdf: KDF_RECOMMENDED,
   saltHex: "00112233445566778899aabbccddeeff",
-  rootKey: { n: "00".repeat(24), c: "11".repeat(48) },
+  suite: 1,
+  file: "AAAA",
   deviceId: "dev_prf_1",
 };
 
@@ -49,10 +50,10 @@ function fakeCore(): VaultCoreHandle {
     totp: () => "{}",
     save: () => "{}",
     remove: () => "{}",
-    acknowledge: () => "{}",
     collections: () => "[]",
     importRevision: () => "{}",
     exportRevision: () => new Uint8Array(),
+    openSyncAddress: () => "https://sync.example.test",
     heapBytes: () => 0,
     free: () => undefined,
   };
@@ -66,7 +67,6 @@ function makeBindings(onOpenPrf: WasmBindings["vault_open_with_prf"]): WasmBindi
     generate_password: () => "generated",
     VaultCore: { create: () => ({ core, resultJson: "{}" }), open: () => core },
     VaultSync: { open: () => { throw new Error("unused"); } },
-    RecoveryNew: { start: () => { throw new Error("unused"); } },
     vault_open_with_prf: onOpenPrf,
   };
 }
@@ -178,37 +178,6 @@ test("startVaultWorker unlock_prf opens the vault with stored PRF record, refuse
   if (okReply.ok) assert.deepEqual(okReply.result, { hasVault: true, unlocked: true, account: META.vaultId });
   assert.equal(okOut.every((b) => b === 0), true);
   assert.equal(gotContext, prfContextOf(META.vaultId, META.deviceId, PRF_RECORD.credentialId, "vault"));
-});
-
-test("createVaultSession unlockPrf unlocks or holds pending recovery and zeroes output", async () => {
-  for (const pending of [false, true]) {
-    const calls: string[] = [];
-    const client = {
-      call: async (cmd: string) => {
-        calls.push(cmd);
-        return { hasVault: true, unlocked: true, account: "acct_1" };
-      },
-      lock: () => { calls.push("lock"); },
-    } as unknown as Pick<VaultClient, "call" | "lock">;
-    const session = createVaultSession({
-      client,
-      channel: "test-prf-lock",
-      idleReason: "idle",
-      recovery: { pending: async () => ({ pending }), end: () => { calls.push("end"); } },
-      supported: () => true,
-      autoLock: () => ({ touch: () => undefined, lockEverywhere: () => undefined, dispose: () => undefined }),
-    });
-    const out = new Uint8Array(32).fill(0x66);
-    await session.unlockPrf(out);
-    assert.equal(out.every((b) => b === 0), true);
-    assert.deepEqual(calls, ["unlock_prf"]);
-    if (pending) {
-      assert.deepEqual(session.getState().resume, { account: "acct_1" });
-    } else {
-      assert.equal(session.getState().phase, "unlocked");
-      assert.equal(session.getState().account, "acct_1");
-    }
-  }
 });
 
 test("createPrfUnlock offers passkey unlock only when wired + present, handles stale/unsupported honestly, and zeroes output", async () => {

@@ -374,6 +374,7 @@ fn signed_revocation_survives_restart_and_refuses_a_fresh_write() {
         let host = client(scratch.db(), "rightpass", "synthetic-vault");
         host.roster_append(&root).unwrap();
         let mut enrollment = RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             account: "synthetic-vault".into(),
             seq: 2,
             prev_hash: root.hash(),
@@ -410,6 +411,7 @@ fn signed_revocation_survives_restart_and_refuses_a_fresh_write() {
             [PushOutcome::Accepted { server_seq: 1, .. }]
         ));
         let mut revoke = RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             seq: 3,
             prev_hash: enrollment.hash(),
             action: crate::Action::Revoke,

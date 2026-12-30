@@ -1,6 +1,6 @@
 # rightkit-vault-provider
 
-The shared core of a vault's platform providers, in safe Rust. It holds the logic that the Android Credential Manager and Autofill provider, the Apple AutoFill extension and the Apple app all need: enrol a device with the password and Secret Key, open the vault file with a root key, list and reveal logins for a verified target, save a login, generate a password, create and sign passkeys through `rightkit-passkeys`, fill a card and an address, and the read-only identity and assertion calls of an AutoFill copy.
+The shared core of a vault's platform providers, in safe Rust. It holds the logic that the Android Credential Manager and Autofill provider, the Apple AutoFill extension and the Apple app all need: enrol a device with the master password, open the vault file with a root key, list and reveal logins for a verified target, save a login, generate a password, create and sign passkeys through `rightkit-passkeys`, fill a card and an address, and the read-only identity and assertion calls of an AutoFill copy.
 
 The crate has no JNI, no C ABI and no JSON transport of its own beyond the `ops::envelope` text shape. An app's boundary (its JNI exports, its C functions, its Swift wrapper) stays in the app and calls these functions. Every operation takes the vault file's path, which the host builds with `Layout::vault_path`.
 
@@ -16,7 +16,7 @@ The crate has no JNI, no C ABI and no JSON transport of its own beyond the `ops:
 
 ## Enrolment and the root key
 
-`ops::enrol` opens an existing vault file, unlocks it with the password and the Secret Key, and returns the 32-byte Account Root Key **once**, in a `Zeroizing` buffer that wipes itself when dropped. The host must seal those bytes under its own platform key (Android Keystore, Apple Keychain or Secure Enclave wrap) and then zero **its own copy** (the Java `byte[]`, the Swift `Data` or the C buffer). This crate keeps no copy. `enrol` writes nothing and takes no process lock.
+`ops::enrol` opens an existing vault file, unlocks it with the master password, and returns the 32-byte Account Root Key **once**, in a `Zeroizing` buffer that wipes itself when dropped. The host must seal those bytes under its own platform key (Android Keystore, Apple Keychain or Secure Enclave wrap) and then zero **its own copy** (the Java `byte[]`, the Swift `Data` or the C buffer). This crate keeps no copy. `enrol` writes nothing and takes no process lock.
 
 Every other operation takes the root key as an argument for one call and keeps nothing after it returns, except the open `Session` of the `open` path, which holds the key for its own life.
 
@@ -25,7 +25,7 @@ Every other operation takes the root key as an argument for one call and keeps n
 - A caller is validated before the vault file is read. A refused caller never makes the file be opened.
 - A page is believed only through the matcher's `WebBinding` (exact origin plus explicit aliases). A native app only through `decide_app` and its own listed package and certificate.
 - A device-bound passkey's signature counter is stored before its signature is released. A read-only copy refuses such a passkey, because it cannot store the count.
-- A wrong root key, a wrong password or Secret Key and an altered file answer the same code, `unlock_failed`. A root key that is not 32 bytes is `unlock_failed` with the status `InvalidArgument`.
+- A wrong root key, a wrong password and an altered file answer the same code, `unlock_failed`. A root key that is not 32 bytes is `unlock_failed` with the status `InvalidArgument`.
 - A card's number and security code are released only by `card_fill`, for a record of kind card, after the host verified the person. `fill_items` lists the non-secret card and address fields only.
 - No error, status or envelope carries a key, a password, a card number or a request value.
 - The names of the fields, the vault file and the directory come from the host's `Layout`. The library names none of its host's products.

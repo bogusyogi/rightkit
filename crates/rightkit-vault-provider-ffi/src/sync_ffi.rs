@@ -450,6 +450,7 @@ fn initial_snapshot(
         roster: roster.entries().to_vec(),
         pending_roster: Vec::new(),
         ops: Vec::new(),
+        pending_cps: Default::default(),
         purged: Vec::new(),
         links: Vec::new(),
         pin_seq: 0,
@@ -632,7 +633,7 @@ pub unsafe extern "C" fn rkvp_pair_join_begin(
         let request_wire = json!({
             "account": request.account,
             "signKey": hex_encode(&request.sign_key),
-            "encKey": hex_encode(&request.enc_key),
+            "encKey": hex_encode(request.enc_key.as_bytes()),
             "commit": request.commit,
         });
         let request_body =
@@ -1275,8 +1276,6 @@ pub unsafe extern "C" fn rkvp_recovery_prepare_enroll(
         let raw = unsafe { sync_text(bundle_json) }?;
         let input: RecoveryPrepareInput =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("recovery bundle json"))?;
-        let root = DeviceId::parse(input.root_device.trim())
-            .map_err(|_| Failure::malformed("root device"))?;
         if input.bundle.generation < input.kit_generation {
             return Err(Failure::with_status(
                 "denied",
@@ -1292,6 +1291,16 @@ pub unsafe extern "C" fn rkvp_recovery_prepare_enroll(
                 Status::VaultFormat,
             ));
         }
+        // A device with no Emergency Kit anchors the list on its first entry. That is not taken on the server's word:
+        // `enroll_with_recovery` below requires this code's device to be in the replayed list, and that device signed its
+        // own entry over the chain up to it, with a key only the code and the root key derive.
+        let named = input.root_device.trim();
+        let root = if named.is_empty() {
+            entries.first().map(|first| first.device.clone())
+        } else {
+            DeviceId::parse(named).ok()
+        }
+        .ok_or_else(|| Failure::malformed("root device"))?;
         let mut roster = Roster::new(&state.account, root.clone());
         for entry in &entries {
             roster.apply(entry).map_err(|e| map_sync_error(&e))?;

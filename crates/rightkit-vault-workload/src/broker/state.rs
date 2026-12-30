@@ -7,23 +7,26 @@
 //! <state>/package.json        the enrollment package: the signed credential and the sealed shares (its presence = enrolled)
 //! <state>/revocations.json    the last revocation list that verified, and when
 //! <state>/seen-tokens.json    the job tokens accepted and not yet expired
+//! <state>/tokens.json         the hashes of the server programs' tokens
 //! <state>/vault/              the agent-only vault file and the wrapped Secret Key
 //! <state>/suite/              the local service endpoint agents connect to
 //! ```
 use std::path::{Path, PathBuf};
 
-use rightkit_vault_sync::{DeviceId, DeviceKeys};
+use rightkit_credentials::Secret;
+use rightkit_credentials::{keyring_store, Store};
+use rightkit_vault_sync::{DeviceId, DeviceKeys, KemKey};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use crate::package::Package;
-use crate::text::{hex_array, hex_encode};
+use crate::text::{hex_array, hex_decode, hex_encode};
 
 const KEY_FORMAT: &str = "rightpass-workload-key/1";
 const ISSUER_FORMAT: &str = "rightpass-workload-issuer/1";
 
 /// The most any state file may be.
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
 /// The broker's state directory.
 #[derive(Debug, Clone)]
@@ -77,6 +80,11 @@ impl StateDir {
         self.root.join("seen-tokens.json")
     }
 
+    /// The hashes of the server programs' tokens.
+    pub fn tokens_file(&self) -> PathBuf {
+        self.root.join("tokens.json")
+    }
+
     /// The directory of the agent-only vault.
     pub fn vault_dir(&self) -> PathBuf {
         self.root.join("vault")
@@ -87,9 +95,9 @@ impl StateDir {
         self.vault_dir().join("workload.rkpv")
     }
 
-    /// That vault's Secret Key, wrapped.
+    /// That vault's device key (the lookup index's), wrapped.
     pub fn wrapped_key_file(&self) -> PathBuf {
-        self.vault_dir().join("secret-key.sealed")
+        self.vault_dir().join("device-key.sealed")
     }
 
     /// The directory of the endpoint agents connect to.
@@ -145,41 +153,81 @@ impl Keys {
     }
 }
 
-pub(crate) fn save_keys(path: &Path, keys: &Keys) -> Result<(), String> {
-    let text = Zeroizing::new(format!(
+/// What the key file holds when the keys themselves are in the operating system's credential store.
+const STORE_MARKER: &str = "rightpass-workload-key-in-os-store/1";
+const STORE_SERVICE: &str = "rightpass-workload";
+
+/// macOS (Keychain) and Windows (DPAPI-backed Credential Manager) keep the machine key in the account's credential store.
+/// Linux has a file that [`protect_key`](super::protect_key) seals to the TPM or systemd's host key.
+const KEYS_IN_OS_STORE: bool = cfg!(any(target_os = "macos", windows));
+
+fn key_text(keys: &Keys) -> Zeroizing<String> {
+    Zeroizing::new(format!(
         "{KEY_FORMAT}\n{}\n{}\n",
         hex_encode(keys.sign_seed.as_slice()),
         hex_encode(keys.enc_seed.as_slice())
-    ));
-    write_private(path, text.as_bytes())
+    ))
+}
+
+fn parse_keys(text: &str) -> Option<([u8; 32], [u8; 32])> {
+    let mut lines = text.lines();
+    if lines.next() != Some(KEY_FORMAT) {
+        return None;
+    }
+    Some((
+        lines.next().and_then(hex_array::<32>)?,
+        lines.next().and_then(hex_array::<32>)?,
+    ))
+}
+
+/// Puts the keys in `store` and leaves in `path` only the name they are under.
+fn save_keys_in(store: &Store, path: &Path, keys: &Keys) -> Result<(), String> {
+    let account = hex_encode(keys.device.id().as_str().as_bytes());
+    store
+        .set(&account, &Secret::from_string(key_text(keys).as_str()))
+        .map_err(|e| format!("the credential store did not take the machine key: {e}"))?;
+    write_private(path, format!("{STORE_MARKER}\n{account}\n").as_bytes())
+}
+
+fn load_keys_from(store: &Store, path: &Path, marker: &str) -> Result<Zeroizing<String>, String> {
+    let account = marker.lines().nth(1).unwrap_or_default();
+    store
+        .get_text(account)?
+        .map(Zeroizing::new)
+        .ok_or_else(|| format!("{}: the credential store holds no such key", path.display()))
+}
+
+pub(crate) fn save_keys(path: &Path, keys: &Keys) -> Result<(), String> {
+    if KEYS_IN_OS_STORE {
+        return save_keys_in(&keyring_store(STORE_SERVICE)?, path, keys);
+    }
+    write_private(path, key_text(keys).as_bytes())
 }
 
 pub(crate) fn load_keys(path: &Path) -> Result<Keys, String> {
-    let text = Zeroizing::new(read_optional(path)?.ok_or_else(|| {
+    let mut text = Zeroizing::new(read_optional(path)?.ok_or_else(|| {
         format!(
             "{} does not exist: this machine is not enrolled",
             path.display()
         )
     })?);
-    let mut lines = text.lines();
-    let bad = || format!("{} is not a workload key file", path.display());
-    if lines.next() != Some(KEY_FORMAT) {
-        return Err(bad());
+    if text.starts_with(STORE_MARKER) {
+        text = load_keys_from(&keyring_store(STORE_SERVICE)?, path, &text)?;
     }
-    let sign = lines.next().and_then(hex_array::<32>).ok_or_else(bad)?;
-    let enc = lines.next().and_then(hex_array::<32>).ok_or_else(bad)?;
+    let (sign, enc) = parse_keys(&text)
+        .ok_or_else(|| format!("{} is not a workload key file", path.display()))?;
     Keys::from_seeds(Zeroizing::new(sign), Zeroizing::new(enc))
 }
 
 /// The owner issuer this machine pinned at enrollment.
 pub(crate) struct Issuer {
     pub sign_key: [u8; 32],
-    pub enc_key: [u8; 32],
+    pub enc_key: KemKey,
     pub id: DeviceId,
 }
 
 impl Issuer {
-    pub fn new(sign_key: [u8; 32], enc_key: [u8; 32]) -> Issuer {
+    pub fn new(sign_key: [u8; 32], enc_key: KemKey) -> Issuer {
         let id = DeviceId::derive(&sign_key, &enc_key);
         Issuer {
             sign_key,
@@ -193,7 +241,7 @@ pub(crate) fn save_issuer(path: &Path, issuer: &Issuer) -> Result<(), String> {
     let value = json!({
         "format": ISSUER_FORMAT,
         "sign_key": hex_encode(&issuer.sign_key),
-        "enc_key": hex_encode(&issuer.enc_key),
+        "enc_key": hex_encode(issuer.enc_key.as_bytes()),
     });
     write_private(path, value.to_string().as_bytes())
 }
@@ -216,7 +264,12 @@ pub(crate) fn load_issuer(path: &Path) -> Result<Issuer, String> {
             .and_then(Value::as_str)
             .and_then(hex_array::<32>)
     };
-    match (key("sign_key"), key("enc_key")) {
+    let enc_key = value
+        .get("enc_key")
+        .and_then(Value::as_str)
+        .and_then(hex_decode)
+        .and_then(|bytes| KemKey::from_bytes(&bytes).ok());
+    match (key("sign_key"), enc_key) {
         (Some(sign), Some(enc)) => Ok(Issuer::new(sign, enc)),
         _ => Err(bad()),
     }

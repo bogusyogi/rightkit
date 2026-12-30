@@ -4,7 +4,7 @@
  * reasons; the app words them.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { GeneratedKind, GeneratorClient, KeptClient, KeptValue, UsernameStyle } from "./generated.js";
+import type { GeneratedKind, GeneratorClient, GeneratorMode, KeptClient, KeptValue, UsernameStyle } from "./generated.js";
 import type { ViewGuard } from "./records.js";
 import { useTimedSecret } from "./reveal.js";
 import type { VaultClient } from "./vault.js";
@@ -18,11 +18,14 @@ export const PASSWORD_LENGTH_LIMITS = { min: 8, max: 64 } as const;
 /** The passphrase word counts the engine takes. */
 export const PASSPHRASE_WORD_LIMITS = { min: 3, max: 12 } as const;
 
-/** Passwords and passphrases are secrets: masked until shown and copied as secrets. A user name is not one. */
-export const isSecretMode = (mode: GeneratedKind): boolean => mode !== "username";
+/** The PIN digit counts the engine takes. */
+export const PIN_LENGTH_LIMITS = { min: 4, max: 12 } as const;
+
+/** Passwords, passphrases and PINs are secrets: masked until shown and copied as secrets. A user name is not one. */
+export const isSecretMode = (mode: GeneratorMode): boolean => mode !== "username";
 
 export interface GeneratorSettings {
-  mode: GeneratedKind;
+  mode: GeneratorMode;
   length: number;
   lower: boolean;
   upper: boolean;
@@ -32,6 +35,7 @@ export interface GeneratorSettings {
   separator: string;
   capitalize: boolean;
   addDigit: boolean;
+  pinLength?: number;
   style: UsernameStyle;
 }
 
@@ -40,13 +44,14 @@ export const DEFAULT_GENERATOR_SETTINGS: Readonly<GeneratorSettings> = {
   mode: "password",
   length: 24, lower: true, upper: true, digits: true, symbols: true,
   words: 6, separator: "-", capitalize: false, addDigit: false,
+  pinLength: 6,
   style: "words",
 };
 
 export interface GeneratorSources {
   vault: Pick<VaultClient, "generate">;
-  /** Makes passphrases and user names. A host with passwords only leaves it out and never changes `mode`. */
-  generators?: GeneratorClient;
+  /** Makes passphrases, PINs and user names. A host with passwords only leaves it out and never changes `mode`. */
+  generators?: Pick<GeneratorClient, "passphrase" | "username"> & Partial<Pick<GeneratorClient, "pin">>;
   /** Keeps chosen values. A host without a store leaves it out: nothing is listed, and `keep` does nothing. */
   kept?: KeptClient;
   guard: ViewGuard;
@@ -116,6 +121,10 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
       const made = await generators.passphrase({ words: s.words, separator: s.separator, capitalize: s.capitalize, number: s.addDigit });
       return { value: made.value, bits: made.entropy_bits };
     }
+    if (s.mode === "pin") {
+      if (!generators.pin) throw new Error("This host does not generate PINs.");
+      return { value: await generators.pin({ length: s.pinLength }) };
+    }
     return { value: await generators.username(s.style) };
   };
 
@@ -182,9 +191,9 @@ export function createGenerator({ vault, generators, kept, guard, copyText, copy
     keep: () => {
       if (!kept || state.generated === undefined) return;
       const { value } = state.generated;
-      const { mode } = state.settings;
+      const kind: GeneratedKind = state.settings.mode === "pin" ? "password" : state.settings.mode;
       void guard(async () => {
-        await kept.keep(mode, value);
+        await kept.keep(kind, value);
         set({ note: "kept" });
         await loadKept();
       }, () => set({ error: "keep" }));

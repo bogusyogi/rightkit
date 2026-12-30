@@ -3,6 +3,7 @@
 // operation and keeps every key in wasm linear memory. This file converts between the package's JSON and bytes surface
 // and the typed adapter below, validates what comes back, and enforces the memory ceiling.
 import { BoundaryError, decodeDelta, decodePersisted, encodeForCore, parseFromCore } from "./envelope-json.js";
+import type { RecoveryMachineHandle, RecoveryMachineStatic, RecoverySheetBindings, RecoverySheetData, SignInMachineHandle, SignInMachineStatic, SignUpMachineHandle, SignUpMachineStatic } from "./signup.js";
 import type { SyncFetch } from "./sync-fetch.js";
 import {
   isEnvelope,
@@ -20,12 +21,13 @@ import {
   type PersistedVault,
   type SyncPin,
   type SyncStatus,
+  type ItemKind,
   VAULT_FORMAT,
   type VaultMeta,
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 6;
+export const WASM_ABI_VERSION = 8;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -34,9 +36,9 @@ export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
 export const MAX_REVISIONS = 50_000;
 
 export type CoreErrorCode =
-  | "unlock_failed" | "secret_key_needed" | "stale_prf" | "unsupported" | "kdf_out_of_range" | "kdf_unsupported" | "format"
+  | "unlock_failed" | "stale_prf" | "unsupported" | "kdf_out_of_range" | "kdf_unsupported" | "format"
   | "locked" | "unknown" | "invalid" | "conflict" | "memory" | "abi" | "internal"
-  | "pair_order" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy";
+  | "pair_order" | "sign_in" | "throttled" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy";
 
 /** An error from the vault core or this boundary. The message is a fixed string; it never carries vault content. */
 export class CoreError extends Error {
@@ -57,11 +59,12 @@ export interface VaultCoreHandle {
   totp(itemId: string, nowSeconds: number): string;
   save(draftJson: string, nowSeconds: number): string;
   remove(itemId: string, nowSeconds: number): string;
-  acknowledge(revisionId: string): string;
   collections(): string;
   importRevision(bytes: Uint8Array, nowSeconds: number): string;
   exportRevision(itemId: string, revisionId: string): Uint8Array;
-  prepareOwnerClaim?(existingDeviceId: string | undefined, existingDeviceKeysJson: string | undefined): string;
+  importFile?(source: string, bytes: Uint8Array, nowSeconds: number): string;
+  browse?(queryJson: string): string;
+  openSyncAddress(sealed: string): string;
   heapBytes(): number;
   free(): void;
 }
@@ -69,13 +72,14 @@ export interface VaultCoreHandle {
 /** The static half of the `VaultCore` class: the two ways a core is made. */
 export interface VaultCoreStatic {
   create(password: string, kdfJson: string, deviceId: string, nowSeconds: number): { core: VaultCoreHandle; resultJson: string };
-  open(persistedJson: string, password: string, secretKeyKit: string | undefined): VaultCoreHandle;
+  open(persistedJson: string, password: string): VaultCoreHandle;
 }
 
 /** The surface of one `VaultSync` instance: this browser's sync with the account's server. */
 export interface VaultSyncHandle {
   pass(core: VaultCoreHandle, fetch: SyncFetch, nowMs: number): string;
-  finishRecovery(core: VaultCoreHandle, record: string, acceptMissing: boolean, fetch: SyncFetch, nowMs: number): string;
+  /** The pinned `https://host` this sync may call. */
+  origin(): string;
   free(): void;
 }
 
@@ -86,26 +90,8 @@ export interface VaultSyncStatic {
     deviceKeysJson: string,
     pinJson: string,
     state: string | undefined,
-    origin: string,
+    sealedAddress: string,
   ): VaultSyncHandle;
-  verifyOwnership?(
-    core: VaultCoreHandle,
-    metaJson: string,
-    deviceKeysJson: string,
-    origin: string,
-    fetch: SyncFetch,
-  ): boolean;
-}
-
-/** The surface of one `RecoveryNew` instance: a recovery of an account into a browser that holds no vault. */
-export interface RecoveryHandle {
-  acceptBundle(bundleJson: string, anchor: string, kitGeneration: number): string;
-  prepare(password: string, secretKeyKit: string): string;
-  free(): void;
-}
-
-export interface RecoveryStatic {
-  start(code: string, account: string): RecoveryHandle;
 }
 
 /** The exports the app passes in: the generated package's namespace, after its `init()` has run. */
@@ -115,7 +101,11 @@ export interface WasmBindings {
   generate_password(optionsJson: string): string;
   VaultCore: VaultCoreStatic;
   VaultSync: VaultSyncStatic;
-  RecoveryNew: RecoveryStatic;
+  SignUpMachine?: SignUpMachineStatic;
+  SignInMachine?: SignInMachineStatic;
+  RecoveryMachine?: RecoveryMachineStatic;
+  recovery_sheet?: RecoverySheetBindings["recovery_sheet"];
+  recovery_sheet_pdf?: RecoverySheetBindings["recovery_sheet_pdf"];
   vault_open_with_prf(persistedJson: string, prfOutput: Uint8Array, contextJson: string, kdfSaltHex: string, envelopeJson: string): VaultCoreHandle;
 }
 
@@ -128,40 +118,12 @@ export interface SyncReport {
   readonly persisted: Omit<PersistedVault, "queue">;
 }
 
-/** One step of finishing a recovery. */
-export interface RecoveryReport extends SyncReport {
-  /** The old code's device is replaced by the new one and the new code is registered. */
-  readonly finished: boolean;
-  /** Collection keys that cannot be opened now, because the device that gave them was removed. */
-  readonly missingKeys: number;
-  /** The new code, once finished. The same on every repeat with the same record. */
-  readonly newRecoveryCode: string | null;
-}
-
 /** One vault's sync with the server. Opened on first use after unlock; dispose it with the vault. */
 export interface SyncAdapter {
+  readonly origin: string;
   pass(fetch: SyncFetch, nowMs: number): SyncReport;
-  /** Repeatable. The record must stay until the person has the new code. `acceptMissing` goes on without `missingKeys`. */
-  finishRecovery(record: string, acceptMissing: boolean, fetch: SyncFetch, nowMs: number): RecoveryReport;
-  dispose(): void;
-}
-
-/** What `prepare` returns, stored before the entry is sent. The new code is stored only sealed, inside `record`. */
-export interface RecoveryPrepared {
-  readonly entryJson: string;
-  readonly statementJson: string;
-  readonly newRecoveryCode: string;
-  readonly newVerifier: string;
-  readonly meta: VaultMeta;
-  readonly deviceKeys: Envelope;
-  readonly pin: SyncPin;
-  readonly record: string;
-}
-
-/** One recovery. Dispose it once `prepare` has returned. */
-export interface RecoveryAdapter {
-  acceptBundle(bundleJson: string, anchor: string, kitGeneration: number): void;
-  prepare(password: string, secretKeyKit: string): RecoveryPrepared;
+  /** Sign-up's first sync. The core runs its passes and marks `machine` done when everything was sent. */
+  firstSync(machine: SignUpMachineHandle, fetch: SyncFetch, nowMs: number): SyncReport;
   dispose(): void;
 }
 
@@ -177,18 +139,18 @@ export interface ImportResult {
   readonly delta: PersistDelta;
 }
 export interface CreateResult {
-  /** The Secret Key kit, shown once. */
-  readonly kit: string;
-  /** The new header, collections and revision rows. A new vault has no queue. */
+  /** The new header record. */
   readonly persisted: Omit<PersistedVault, "queue">;
 }
-export interface OwnerClaimPrepared {
-  readonly account: string;
-  readonly deviceId: string;
-  readonly ownerRootSignKey: string;
-  readonly entryJson: string;
+
+/** The vault sign-up made: its core, its header record and the two sync records, to store in one write. */
+export interface SignedUpVault {
+  readonly adapter: VaultCoreAdapter;
+  readonly meta: VaultMeta;
   readonly deviceKeys: Envelope;
   readonly pin: SyncPin;
+  readonly address?: string;
+  readonly newRecoveryCode?: string;
 }
 
 /**
@@ -203,29 +165,71 @@ export interface VaultCoreAdapter {
   totp(itemId: string, nowSeconds: number): { code: string; validForSeconds: number };
   save(draft: ItemDraft & { readonly keepSecrets?: readonly string[] }, nowSeconds: number): SaveResult;
   remove(itemId: string, nowSeconds: number): RemoveResult;
-  /** The server took a queued revision: returns the delta that dequeues it and deletes its row when no head needs it. */
-  acknowledge(revisionId: string): PersistDelta;
   collections(): { id: string; name: string; items: number }[];
   importRevision(bytes: Uint8Array, nowSeconds: number): ImportResult;
   exportRevision(itemId: string, revisionId: string): Uint8Array;
+  /** The recovery sheet of the sign-up under way, from this open vault. */
+  recoverySheet(machine: SignUpMachineHandle): Promise<RecoverySheetData>;
+  /** The vault screen's list. Counting and matching are the core's. */
+  browse(query: BrowseQuery): BrowsePage;
+  /** Import another manager's export. `delta` is written in one transaction. */
+  importFile(source: string, bytes: Uint8Array, nowSeconds: number): { report: ImportFileReport; delta: PersistDelta };
   /** This vault's sync for this browser: its device keys, roster pin and saved state. `origin` is `https://host`. */
-  openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, origin: string): SyncAdapter;
-  /** Prepare the vault's root signing key + signed root RosterEntry inside Rust core for single-owner claim. */
-  prepareOwnerClaim(existingDeviceId?: string, existingDeviceKeys?: Envelope): OwnerClaimPrepared;
-  /** Prove this vault's stored device is enrolled on `origin` via a real device sign-in challenge. */
-  verifyOwnership(meta: VaultMeta, deviceKeys: Envelope, origin: string, fetch: SyncFetch): boolean;
+  openSync(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, state: string | undefined, sealedAddress: string): SyncAdapter;
+  /** The sealed address sign-up's first sync goes to, to store before the sync is opened. */
+  syncAddress(machine: SignUpMachineHandle): string;
+  /** The address behind a stored sealed one, to show it. */
+  openSyncAddress(sealed: string): string;
   heapBytes(): number;
   dispose(): void;
+}
+
+export interface BrowseQuery {
+  readonly text?: string;
+  readonly kind?: ItemKind;
+  readonly collection?: string;
+}
+
+export interface BrowseRow {
+  readonly id: string;
+  readonly kind: ItemKind;
+  readonly title: string;
+  readonly username: string | null;
+  readonly origin: string | null;
+  readonly collection: string;
+  readonly updatedAt: number;
+}
+
+export interface BrowsePage {
+  readonly total: number;
+  /** `kind: null` is the list without a type filter. */
+  readonly tabs: readonly { readonly kind: ItemKind | null; readonly count: number }[];
+  readonly folders: readonly { readonly id: string; readonly name: string; readonly count: number }[];
+  readonly rows: readonly BrowseRow[];
+  readonly more: number;
+}
+
+/** What an import did. No value from the file is in it. */
+export interface ImportFileReport {
+  readonly saved: number;
+  readonly skipped: number;
+  readonly failed: readonly string[];
+  readonly rejected: number;
 }
 
 /** The module-level operations, bound to one loader. */
 export interface VaultWasm {
   createVault(password: string, kdf: KdfParams, deviceId: string, nowSeconds: number): Promise<{ adapter: VaultCoreAdapter; result: CreateResult }>;
-  openVault(persisted: PersistedVault, password: string, secretKeyKit: string | undefined): Promise<VaultCoreAdapter>;
+  openVault(persisted: PersistedVault, password: string): Promise<VaultCoreAdapter>;
   /** Open the stored vault with a remembered-browser passkey PRF output. Zeroes `output` on every path. */
   openVaultWithPrf(persisted: PersistedVault, output: Uint8Array, contextJson: string, kdfSaltHex: string, envelope: Envelope): Promise<VaultCoreAdapter>;
   generatePassword(options: PasswordOptions): Promise<string>;
-  startRecovery(code: string, account: string): Promise<RecoveryAdapter>;
+  startSignUp(clientId: string, redirectUri: string, workerHashesJson: string, checkpoint: string | undefined): Promise<SignUpMachineHandle>;
+  signInMachine(): Promise<SignInMachineHandle>;
+  signInStatic?(): Promise<SignInMachineStatic>;
+  recoveryMachine?(): Promise<{ staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle }>;
+  /** The vault `machine` just made or joined, once, or undefined. `address` is set for a joined one. */
+  takeSignedUp(machine: Pick<SignUpMachineHandle, "takeVault">): Promise<SignedUpVault | undefined>;
 }
 
 /**
@@ -309,56 +313,25 @@ function syncReport(raw: unknown): SyncReport {
 
 function wrapSync(handle: VaultSyncHandle, core: VaultCoreHandle): SyncAdapter {
   return {
+    origin: handle.origin(),
     pass: (fetch, nowMs) => guard(core, () => syncReport(parse<unknown>(handle.pass(core, fetch, nowMs)))),
-    finishRecovery: (record, acceptMissing, fetch, nowMs) => guard(core, () => {
-      const raw = parse<unknown>(handle.finishRecovery(core, record, acceptMissing, fetch, nowMs));
-      const report = syncReport(raw);
-      if (!isRecord(raw)) throw unreadable();
-      const { finished, missingKeys, newRecoveryCode: code } = raw;
-      if (typeof finished !== "boolean" || typeof missingKeys !== "number") throw unreadable();
-      // A finished recovery without its code would leave an account whose code nobody saw.
-      if (finished && typeof code !== "string") throw unreadable();
-      return { ...report, finished, missingKeys, newRecoveryCode: finished && typeof code === "string" ? code : null };
+    firstSync: (machine, fetch, nowMs) => guard(core, () => syncReport(parse<unknown>(machine.firstSync(core, handle, fetch, nowMs)))),
+    dispose: () => handle.free(),
+  };
+}
+
+function wrap(core: VaultCoreHandle, wasm: WasmBindings): VaultCoreAdapter {
+  const sync = wasm.VaultSync;
+  return {
+    recoverySheet: async (machine) => guard(core, () => {
+      const { recovery_sheet, recovery_sheet_pdf } = wasm;
+      if (recovery_sheet === undefined || recovery_sheet_pdf === undefined) {
+        throw new CoreError("abi", "The vault core and this web build do not match.");
+      }
+      const { view } = JSON.parse(machine.view()) as { view: { email: string } };
+      const code = machine.recoveryCode(core);
+      return { code, text: recovery_sheet(view.email, code).text, pdf: recovery_sheet_pdf(view.email, code) };
     }),
-    dispose: () => handle.free(),
-  };
-}
-
-/** The records a recovery's `prepare` returns, each checked for the shape storage will accept. */
-function recoveryPrepared(raw: unknown): RecoveryPrepared {
-  if (!isRecord(raw)) throw unreadable();
-  const { entryJson, statementJson, newRecoveryCode, newVerifier, meta, deviceKeys, pin, record } = raw;
-  if (
-    typeof entryJson !== "string" || typeof statementJson !== "string" || typeof newRecoveryCode !== "string" ||
-    typeof newVerifier !== "string" || !isVaultMeta(meta) || !isEnvelope(deviceKeys) || !isSyncPin(pin) || !isSyncText(record)
-  ) {
-    throw unreadable();
-  }
-  return { entryJson, statementJson, newRecoveryCode, newVerifier, meta, deviceKeys, pin, record };
-}
-
-function wrapRecovery(handle: RecoveryHandle): RecoveryAdapter {
-  return {
-    acceptBundle: (bundleJson, anchor, kitGeneration) => {
-      try {
-        handle.acceptBundle(bundleJson, anchor, kitGeneration);
-      } catch (error) {
-        coded(error);
-      }
-    },
-    prepare: (password, secretKeyKit) => {
-      try {
-        return recoveryPrepared(parseFromCore(handle.prepare(password, secretKeyKit)));
-      } catch (error) {
-        return coded(error);
-      }
-    },
-    dispose: () => handle.free(),
-  };
-}
-
-function wrap(core: VaultCoreHandle, sync: VaultSyncStatic): VaultCoreAdapter {
-  return {
     list: () => guard(core, () => parse<ItemSummary[]>(core.list())),
     get: (id) => guard(core, () => parse<ItemSummary>(core.get(id))),
     reveal: (id, field) => guard(core, () => core.reveal(id, field)),
@@ -368,39 +341,30 @@ function wrap(core: VaultCoreHandle, sync: VaultSyncStatic): VaultCoreAdapter {
       return { item: raw.item, delta: delta(raw) };
     }),
     remove: (id, now) => guard(core, () => ({ delta: delta(parse<unknown>(core.remove(id, now))) })),
-    acknowledge: (revisionId) => guard(core, () => wholeDelta(parse<unknown>(core.acknowledge(revisionId)))),
     collections: () => guard(core, () => parse<{ id: string; name: string; items: number }[]>(core.collections())),
     importRevision: (bytes, now) => guard(core, () => {
       const raw = parse<{ outcome: ImportResult["outcome"] }>(core.importRevision(bytes, now));
       return { outcome: raw.outcome, delta: delta(raw) };
     }),
     exportRevision: (item, revision) => guard(core, () => core.exportRevision(item, revision)),
-    openSync: (meta, deviceKeys, pin, state, origin) => guard(core, () =>
-      wrapSync(sync.open(core, JSON.stringify(meta), JSON.stringify(deviceKeys), JSON.stringify(pin), state, origin), core)),
-    prepareOwnerClaim: (existingDeviceId, existingDeviceKeys) => guard(core, () => {
-      if (typeof core.prepareOwnerClaim !== "function") {
+    browse: (query) => guard(core, () => {
+      if (typeof core.browse !== "function") {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
-      const raw = parse<unknown>(
-        core.prepareOwnerClaim(existingDeviceId, existingDeviceKeys ? JSON.stringify(existingDeviceKeys) : undefined),
-      );
-      if (!isRecord(raw)) throw unreadable();
-      const { account, deviceId, ownerRootSignKey, entryJson, deviceKeys, pin } = raw;
-      if (
-        typeof account !== "string" || typeof deviceId !== "string" ||
-        typeof ownerRootSignKey !== "string" || !/^[0-9a-f]{64}$/.test(ownerRootSignKey) ||
-        typeof entryJson !== "string" || !isEnvelope(deviceKeys) || !isSyncPin(pin)
-      ) {
-        throw unreadable();
-      }
-      return { account, deviceId, ownerRootSignKey, entryJson, deviceKeys, pin };
+      return parse<BrowsePage>(core.browse(JSON.stringify(query)));
     }),
-    verifyOwnership: (meta, deviceKeys, origin, fetch) => guard(core, () => {
-      if (typeof sync.verifyOwnership !== "function") {
+    importFile: (source, bytes, now) => guard(core, () => {
+      if (typeof core.importFile !== "function") {
         throw new CoreError("abi", "The vault core and this web build do not match.");
       }
-      return sync.verifyOwnership(core, JSON.stringify(meta), JSON.stringify(deviceKeys), origin, fetch);
+      const raw = parse<ImportFileReport>(core.importFile(source, bytes, now));
+      const { saved, skipped, failed, rejected } = raw;
+      return { report: { saved, skipped, failed, rejected }, delta: delta(raw) };
     }),
+    openSync: (meta, deviceKeys, pin, state, address) => guard(core, () =>
+      wrapSync(sync.open(core, JSON.stringify(meta), JSON.stringify(deviceKeys), JSON.stringify(pin), state, address), core)),
+    syncAddress: (machine) => guard(core, () => machine.syncAddress(core)),
+    openSyncAddress: (sealed) => guard(core, () => core.openSyncAddress(sealed)),
     heapBytes: () => core.heapBytes(),
     dispose: () => core.free(),
   };
@@ -443,19 +407,18 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
       try {
         assertKdfSupported(kdf, wasm.kdf_capacity_kib());
         const made = wasm.VaultCore.create(password, JSON.stringify(kdf), deviceId, nowSeconds);
-        const raw = parse<{ kit: string; persisted: unknown }>(made.resultJson);
-        return { adapter: wrap(made.core, wasm.VaultSync), result: { kit: raw.kit, persisted: decodePersisted(raw.persisted) } };
+        return { adapter: wrap(made.core, wasm), result: { persisted: decodePersisted(parse<unknown>(made.resultJson)) } };
       } catch (error) {
         return coded(error);
       }
     },
-    async openVault(persisted, password, secretKeyKit) {
+    async openVault(persisted, password) {
       const wasm = await bindings();
       try {
         if (persisted.meta.format !== VAULT_FORMAT) throw new CoreError("format", "The stored vault has an unknown format.");
         checkSize(persisted);
         assertKdfSupported(persisted.meta.kdf, wasm.kdf_capacity_kib());
-        return wrap(wasm.VaultCore.open(encodeForCore(persisted), password, secretKeyKit), wasm.VaultSync);
+        return wrap(wasm.VaultCore.open(encodeForCore(persisted), password), wasm);
       } catch (error) {
         return coded(error);
       }
@@ -468,7 +431,7 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
         checkSize(persisted);
         return wrap(
           wasm.vault_open_with_prf(encodeForCore(persisted), output, contextJson, kdfSaltHex, JSON.stringify(envelope)),
-          wasm.VaultSync,
+          wasm,
         );
       } catch (error) {
         return coded(error);
@@ -484,13 +447,50 @@ export function bindVaultWasm(load: () => Promise<WasmBindings>): VaultWasm {
         return coded(error);
       }
     },
-    async startRecovery(code, account) {
+    async signInMachine() {
+      const { SignInMachine } = await bindings();
+      if (SignInMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return new SignInMachine();
+    },
+    async signInStatic() {
+      const { SignInMachine } = await bindings();
+      if (SignInMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return SignInMachine;
+    },
+    async recoveryMachine() {
+      const { RecoveryMachine } = await bindings();
+      if (RecoveryMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return { staticHandle: RecoveryMachine, instance: new RecoveryMachine() };
+    },
+    async takeSignedUp(machine) {
       const wasm = await bindings();
+      const made = machine.takeVault();
+      if (made === undefined) return undefined;
+      const adapter = wrap(made.core as VaultCoreHandle, wasm);
       try {
-        return wrapRecovery(wasm.RecoveryNew.start(code, account));
+        const persisted = decodePersisted(parse<unknown>(made.persisted));
+        const deviceKeys = parse<unknown>(made.deviceKeys);
+        const pin = parse<unknown>(made.pin);
+        if (!isEnvelope(deviceKeys) || !isSyncPin(pin)) throw unreadable();
+        const address = (made as { address?: unknown }).address;
+        const newRecoveryCode = (made as { newRecoveryCode?: unknown }).newRecoveryCode;
+        return {
+          adapter,
+          meta: persisted.meta,
+          deviceKeys,
+          pin,
+          ...(typeof address === "string" ? { address } : {}),
+          ...(typeof newRecoveryCode === "string" ? { newRecoveryCode } : {}),
+        };
       } catch (error) {
-        return coded(error);
+        adapter.dispose();
+        throw error;
       }
+    },
+    async startSignUp(clientId, redirectUri, workerHashesJson, checkpoint) {
+      const wasm = await bindings();
+      if (wasm.SignUpMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return new wasm.SignUpMachine(clientId, redirectUri, workerHashesJson, checkpoint);
     },
   };
 }

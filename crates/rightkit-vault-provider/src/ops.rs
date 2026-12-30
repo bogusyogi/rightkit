@@ -23,7 +23,7 @@ use std::path::Path;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
-use rightkit_password_vault::{PasswordOptions, SecretKey, Vault};
+use rightkit_password_vault::{PasswordOptions, Vault};
 use serde::Serialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 use crate::assetlinks;
 use crate::caller::{self, CallerFacts, Stage};
 use crate::error::Failure;
+use crate::filelock;
 use crate::layout::Layout;
 use crate::logins::{self, Target};
 use crate::reply::secret_json;
@@ -53,8 +54,6 @@ struct LoginReply<'a> {
 
 /// Longest password an enrolment accepts.
 const MAX_PASSWORD: usize = 4096;
-/// Longest Secret Key text: the printed form is about 62 characters.
-const MAX_SECRET_KEY: usize = 256;
 /// Longest generator options text.
 const MAX_OPTIONS: usize = 4096;
 /// Longest set of characters a generator option names.
@@ -117,23 +116,18 @@ fn response_text(value: &Value) -> Result<Value, Failure> {
     Ok(json!({ "response_json": text }))
 }
 
-/// Enrols a device: opens the existing vault file at `vault_path`, unlocks it with the password and the Secret Key, and
+/// Enrols a device: opens the existing vault file at `vault_path`, unlocks it with the master password, and
 /// returns the Account Root Key once, as 32 bytes in a buffer that zeroes itself when it is dropped.
 ///
 /// The caller must seal these bytes under its own platform key and then zero its own copy (a Java `byte[]`, a Swift `Data`
 /// or a C buffer): this crate keeps no copy. Nothing is written and no process lock is taken, because the file is not
-/// changed. A wrong password, a wrong Secret Key and an altered file all answer `unlock_failed`.
-pub fn enrol(
-    vault_path: &Path,
-    password: &str,
-    secret_key: &str,
-) -> Result<Zeroizing<Vec<u8>>, Failure> {
-    if password.is_empty() || password.len() > MAX_PASSWORD || secret_key.len() > MAX_SECRET_KEY {
+/// changed. A wrong password and an altered file both answer `unlock_failed`.
+pub fn enrol(vault_path: &Path, password: &str) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    if password.is_empty() || password.len() > MAX_PASSWORD {
         return Err(Failure::malformed("enrolment fields"));
     }
-    let secret = SecretKey::parse(secret_key)?;
     let mut vault = Vault::open(vault_path)?;
-    vault.unlock(password, &secret)?;
+    vault.unlock(password)?;
     let root = vault.export_root_key()?;
     Ok(Zeroizing::new(root.expose().to_vec()))
 }
@@ -152,6 +146,7 @@ pub fn generate(options_json: &str) -> Result<Zeroizing<Vec<u8>>, Failure> {
         .as_object()
         .ok_or(Failure::malformed("generator options"))?;
     let mut options = PasswordOptions::default();
+    let mut rules: Option<String> = None;
     for (name, member) in members {
         match name.as_str() {
             "length" => options.length = option_count(member)?,
@@ -171,8 +166,17 @@ pub fn generate(options_json: &str) -> Result<Zeroizing<Vec<u8>>, Failure> {
             "min_upper" => options.min_upper = option_small(member)?,
             "min_digits" => options.min_digits = option_small(member)?,
             "min_symbols" => options.min_symbols = option_small(member)?,
+            "rules" => {
+                rules = match member {
+                    Value::Null => None,
+                    other => Some(option_text(other, 1024)?),
+                }
+            }
             _ => return Err(Failure::malformed("generator option")),
         }
+    }
+    if let Some(rules) = rules {
+        options = rightkit_password_vault::options_for_rules(&rules, options)?;
     }
     let password = rightkit_password_vault::generate_password(options)?;
     secret_json(&GeneratedReply {
@@ -351,6 +355,7 @@ pub fn save_login(
 ) -> Result<Value, Failure> {
     layout.validate()?;
     let target = Target::parse(target_json)?;
+    let _write = filelock::hold(vault_path)?;
     let mut session = Session::open(vault_path, layout, root_key)?;
     let draft =
         logins::new_login_draft(&session.vault, layout, &target, title, username, password)?;
@@ -471,9 +476,8 @@ pub fn create_passkey(
         algorithms: request.algorithms.clone(),
         exclude_credentials: request.exclude.clone(),
         user_verification: pk::UserVerification::Required,
-        // New credentials are backup eligible (BE=1, BS=0) with a signature counter of 0: the vault syncs them, and the
-        // core reports what is true.
-        backup: pk::Backup::Synced { backed_up: false },
+        // Vault passkeys sync across the owner's devices (BE=1, BS=1, counter 0; P4.6).
+        backup: pk::Backup::Synced { backed_up: true },
         extensions: pk::CreationExtensions::default(),
     };
     let context = caller::context(&established, pk::UserProof::Verification);
@@ -486,6 +490,7 @@ pub fn create_passkey(
         extensions: pk::RequestExtensions::default(),
     };
     pk::candidates(&probe, &context, &[])?;
+    let _write = filelock::hold(vault_path)?;
     let mut session = Session::open(vault_path, layout, root_key)?;
     let existing: Vec<pk::PasskeyCredential> = store::load_passkeys(&session.vault, layout)?
         .into_iter()
@@ -502,6 +507,74 @@ pub fn create_passkey(
         &creation.attestation,
         established.client_data_json.as_deref(),
     ))
+}
+
+/// What the system asks when a site or app wants a new passkey.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registration {
+    rp_id: String,
+    /// base64url without padding, as are the handle and the excluded ids.
+    client_data_hash: String,
+    user_name: String,
+    user_handle: String,
+    #[serde(default)]
+    algorithms: Vec<i64>,
+    #[serde(default)]
+    excluded: Vec<String>,
+}
+
+/// Creates a passkey for a request the platform itself made (an AutoFill registration), and answers
+/// `{credential_id, attestation_object}`. The platform has matched the calling site or app to the relying party, so
+/// the origin is `https://<rp_id>`. `user_verified` as in [`create_passkey`].
+pub fn register_passkey(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    registration_json: &str,
+    user_verified: bool,
+) -> Result<Value, Failure> {
+    let asked: Registration = serde_json::from_str(registration_json)
+        .map_err(|_| Failure::malformed("registration request"))?;
+    if !asked.algorithms.is_empty() && !asked.algorithms.contains(&-7) {
+        return Err(Failure::new(
+            "unsupported_algorithm",
+            "the relying party does not accept ES256",
+        ));
+    }
+    let caller = json!({
+        "privileged_origin": format!("https://{}", asked.rp_id),
+        "client_data_hash": asked.client_data_hash,
+    });
+    // The platform's client data hash is what is signed; the challenge is not, and is only there to be well formed.
+    let request = json!({
+        "challenge": asked.client_data_hash,
+        "rp": {"id": asked.rp_id, "name": asked.rp_id},
+        "user": {"id": asked.user_handle, "name": asked.user_name, "displayName": asked.user_name},
+        "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
+        "excludeCredentials": asked
+            .excluded
+            .iter()
+            .map(|id| json!({"type": "public-key", "id": id}))
+            .collect::<Vec<_>>(),
+    });
+    let made = create_passkey(
+        vault_path,
+        layout,
+        root_key,
+        &caller.to_string(),
+        &request.to_string(),
+        user_verified,
+    )?;
+    let response: Value = made
+        .get("response_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(|| Failure::internal("registration response"))?;
+    Ok(json!({
+        "credential_id": response.get("id"),
+        "attestation_object": response.pointer("/response/attestationObject"),
+    }))
 }
 
 /// Signs an assertion with the credential the person chose: `{response_json}` is the `AuthenticationResponseJSON`.
@@ -615,15 +688,15 @@ mod tests {
         ))
     }
 
-    /// Creates the vault file under `dir` (and its folder) and returns its root key and its Secret Key text.
-    fn make_vault(dir: &Path) -> Result<(Vec<u8>, String), Box<dyn std::error::Error>> {
+    /// Creates the vault file under `dir` (and its folder) and returns its root key.
+    fn make_vault(dir: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         let path = synthetic().vault_path(dir);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let (vault, kit) = Vault::create(&path, &password(), "Personal", KdfParams::minimum())?;
+        let vault = Vault::create(&path, &password(), "Personal", KdfParams::minimum())?;
         let key = vault.export_root_key()?.expose().to_vec();
-        Ok((key, kit.secret_key.to_kit_string().to_string()))
+        Ok(key)
     }
 
     /// Adds one card and one identity with a home address to the vault under `dir`, through the session the library
@@ -725,7 +798,7 @@ mod tests {
     ) -> TestResult {
         let layout = synthetic();
         let dir = temp_files_dir("roundtrip");
-        let (key, _) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let path = layout.vault_path(&dir);
         let caller = browser_caller("https://example.com");
 
@@ -800,7 +873,7 @@ mod tests {
     fn an_app_gets_a_passkey_only_when_the_relying_party_lists_it() -> TestResult {
         let layout = synthetic();
         let dir = temp_files_dir("app");
-        let (key, _) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let path = layout.vault_path(&dir);
         let links = |cert: &str| {
             format!(
@@ -870,7 +943,7 @@ mod tests {
     fn nothing_is_signed_or_created_without_user_verification() -> TestResult {
         let layout = synthetic();
         let dir = temp_files_dir("proof");
-        let (key, _) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let path = layout.vault_path(&dir);
         let caller = browser_caller("https://example.com");
         assert_eq!(
@@ -973,7 +1046,7 @@ mod tests {
     fn a_login_is_saved_listed_and_revealed_only_for_its_own_target() -> TestResult {
         let layout = synthetic();
         let dir = temp_files_dir("login");
-        let (key, _) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let path = layout.vault_path(&dir);
         let page = json!({ "package": "com.example.browser", "signer_cert_sha256": [CERT], "web_origin": "https://example.com", "origin_framework_verified": true }).to_string();
         let saved = save_login(
@@ -1006,7 +1079,7 @@ mod tests {
     fn nominated_chooser_is_bounded_exact_and_does_not_fall_back() -> TestResult {
         let layout = synthetic();
         let dir = temp_files_dir("candidate-record-store");
-        let (key, _) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let portable = layout.vault_path(&dir);
         let record_store = dir.join("candidate.sqlite");
         let target = |origin: &str| {
@@ -1101,7 +1174,7 @@ mod tests {
         let path = dir.join("vault.sqlite");
         let index = dir.join("chooser.sqlite");
         let index_key = Zeroizing::new([17; 32]); // Synthetic only; real keys are generated and held by the owner.
-        let (mut vault, _) =
+        let mut vault =
             Vault::create_record_store(&path, &password(), "Personal", KdfParams::minimum())?;
         let root = vault.export_root_key()?;
         let page = json!({
@@ -1136,7 +1209,7 @@ mod tests {
         assert_eq!(
             reply,
             json!({
-                "version": 1, "passkeys": [], "passwords": [{
+                "version": 1, "one_time_codes": [], "passkeys": [], "passwords": [{
                     "record_id": id, "title": "Synthetic chooser login", "user": "person",
                     "origins": ["https://candidate.invalid"],
                 }]
@@ -1145,7 +1218,7 @@ mod tests {
         let other: Value = serde_json::from_slice(&native("https://not.candidate.invalid")?)?;
         assert_eq!(
             other,
-            json!({"version": 1, "passkeys": [], "passwords": []})
+            json!({"version": 1, "one_time_codes": [], "passkeys": [], "passwords": []})
         );
         assert!(native("http://candidate.invalid").is_err());
 
@@ -1179,18 +1252,18 @@ mod tests {
     }
 
     #[test]
-    fn a_device_enrols_once_with_its_password_and_secret_key() -> TestResult {
+    fn a_device_enrols_once_with_its_master_password() -> TestResult {
         let dir = temp_files_dir("enrol");
-        let (key, kit) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let path = synthetic().vault_path(&dir);
-        let root = enrol(&path, &password(), &kit)?;
+        let root = enrol(&path, &password())?;
         assert_eq!(root.as_slice(), key.as_slice());
         assert_eq!(
-            code_of(enrol(&path, "not the password", &kit)),
+            code_of(enrol(&path, "not the password")),
             Some("unlock_failed")
         );
         let absent = dir.join("absent").join("vault.rkpv");
-        assert_eq!(code_of(enrol(&absent, &password(), &kit)), Some("no_vault"));
+        assert_eq!(code_of(enrol(&absent, &password())), Some("no_vault"));
         Ok(())
     }
 
@@ -1211,7 +1284,7 @@ mod tests {
     fn cards_and_addresses_are_listed_and_filled_only_for_their_own_records() -> TestResult {
         let layout = synthetic();
         let dir = temp_files_dir("fill");
-        let (key, _) = make_vault(&dir)?;
+        let key = make_vault(&dir)?;
         let (card_id, identity_id) = add_fill_items(&dir, &key)?;
         let path = layout.vault_path(&dir);
 

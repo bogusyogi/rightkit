@@ -8,7 +8,7 @@ use rightkit_credentials::{
     Backend, Config as StoreConfig, Interaction, Namespace, Result as StoreResult, Secret, Store,
 };
 use rightkit_password_vault::engine::{
-    AgentHook, Caller, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    AgentHook, Caller, CommandSet, DeviceKeyStore, JobError, JobResult, Sink, VaultAccess,
     VaultCommands, VaultHandle,
 };
 use rightkit_password_vault::KdfParams;
@@ -43,6 +43,10 @@ struct Log {
     late: Vec<RosterEntry>,
     /// The code every new device list entry is refused with.
     refuse_roster: Option<&'static str>,
+    /// A server holding back the log after this position, and lying about its floors.
+    withhold_after: Option<u64>,
+    /// The proof routes, when this server has them.
+    auth: Option<Auth>,
 }
 
 impl Log {
@@ -59,6 +63,39 @@ impl Log {
 }
 
 #[derive(Default, Clone)]
+struct Auth {
+    proof_key: [u8; 32],
+    header: Value,
+    recovery_wraps: Vec<Value>,
+    record: Value,
+    offline: bool,
+    /// The generation and header of the last recovery registration.
+    registered: Option<(u64, Value)>,
+}
+
+const NONCE: [u8; 16] = [7; 16];
+const EXPIRES: u64 = 4_000_000_000;
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok())
+        .collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn auth_of(log: &mut Log) -> Answer<Option<&mut Auth>> {
+    if log.auth.as_ref().is_some_and(|a| a.offline) {
+        return Err(TransportError::Unavailable {
+            retry_after_ms: None,
+        });
+    }
+    Ok(log.auth.as_mut())
+}
+
+#[derive(Default, Clone)]
 struct MemServer(Arc<Mutex<Log>>);
 
 type Answer<T> = Result<T, TransportError>;
@@ -66,6 +103,117 @@ type Answer<T> = Result<T, TransportError>;
 impl SyncServer for MemServer {
     fn files(&self) -> Option<&dyn FileStore> {
         Some(self)
+    }
+    fn auth_challenge(&self) -> Answer<Option<Vec<u8>>> {
+        let mut log = held(&self.0);
+        Ok(auth_of(&mut log)?.map(|auth| {
+            let kdf = &auth.header["kdf"];
+            json!({
+                "salt": auth.header["saltHex"],
+                "kdf": { "memory_kib": kdf["memoryKib"], "iterations": kdf["iterations"], "lanes": kdf["lanes"] },
+                "nonce": hex(&NONCE),
+                "expires_at": EXPIRES,
+            })
+            .to_string()
+            .into_bytes()
+        }))
+    }
+    fn auth_recovery_challenge(&self, ticket: &str) -> Answer<Option<Vec<u8>>> {
+        let mut log = held(&self.0);
+        let Some(auth) = auth_of(&mut log)? else {
+            return Ok(None);
+        };
+        if ticket != "good ticket" {
+            return Err(TransportError::Rejected("bad ticket".into()));
+        }
+        Ok(Some(
+            json!({ "recovery_wraps": auth.recovery_wraps, "nonce": hex(&NONCE), "expires_at": EXPIRES })
+                .to_string()
+                .into_bytes(),
+        ))
+    }
+    fn auth_rotate(&self, body: &Value) -> Answer<bool> {
+        let mut log = held(&self.0);
+        let roster = log.roster.clone();
+        let Some(auth) = auth_of(&mut log)? else {
+            return Ok(false);
+        };
+        let field = |name: &str| unhex(body[name].as_str().unwrap_or(""));
+        let new_key: [u8; 32] = field("public_key").try_into().unwrap_or([0; 32]);
+        let proven = if body["recovery_ticket"].is_string() {
+            let salt: [u8; 16] = field("salt").try_into().unwrap_or([0; 16]);
+            let kdf: KdfParams = serde_json::from_value(body["kdf"].clone())
+                .map_err(|e| TransportError::Rejected(e.to_string()))?;
+            let transcript = rightkit_password_vault::worker_rotate_transcript(
+                "acct_drivertest",
+                "https://sync.example.com",
+                &NONCE,
+                EXPIRES,
+                &new_key,
+                &salt,
+                kdf,
+            );
+            let signature = ed25519_dalek::Signature::from_slice(&field("signature"));
+            body["recovery_ticket"] == "good ticket"
+                && roster.iter().any(|entry| {
+                    let key = ed25519_dalek::VerifyingKey::from_bytes(&entry.sign_key);
+                    matches!((key, &signature), (Ok(key), Ok(signature)) if key.verify_strict(&transcript, signature).is_ok())
+                })
+        } else {
+            let salt: [u8; 16] = field("salt").try_into().unwrap_or([0; 16]);
+            let kdf: KdfParams = serde_json::from_value(body["kdf"].clone())
+                .map_err(|e| TransportError::Rejected(e.to_string()))?;
+            let transcript = rightkit_password_vault::worker_rotate_transcript(
+                "acct_drivertest",
+                "https://sync.example.com",
+                &NONCE,
+                EXPIRES,
+                &new_key,
+                &salt,
+                kdf,
+            );
+            let key = ed25519_dalek::VerifyingKey::from_bytes(&auth.proof_key);
+            let signature = ed25519_dalek::Signature::from_slice(&field("signature"));
+            matches!((key, signature), (Ok(key), Ok(signature)) if key.verify_strict(&transcript, &signature).is_ok())
+        };
+        if !proven {
+            return Err(TransportError::Rejected("not proven".into()));
+        }
+        auth.proof_key = new_key;
+        Ok(true)
+    }
+    fn recovery_register(&self, body: &Value) -> Answer<Option<u64>> {
+        let mut log = held(&self.0);
+        let Some(auth) = auth_of(&mut log)? else {
+            return Ok(None);
+        };
+        let generation = body["generation"].as_u64().unwrap_or(0);
+        auth.registered = Some((generation, body["meta"].clone()));
+        Ok(Some(generation))
+    }
+    fn auth_header_get(&self) -> Answer<Option<Vec<u8>>> {
+        let mut log = held(&self.0);
+        let roster = log.roster.clone();
+        Ok(auth_of(&mut log)?
+            .filter(|a| !a.record.is_null())
+            .map(|auth| {
+                json!({ "header": auth.header, "roster": roster, "record": auth.record })
+                    .to_string()
+                    .into_bytes()
+            }))
+    }
+    fn auth_header_put(&self, body: &Value) -> Answer<bool> {
+        let mut log = held(&self.0);
+        let Some(auth) = auth_of(&mut log)? else {
+            return Ok(false);
+        };
+        auth.header = body["header"].clone();
+        auth.record = body["record"].clone();
+        auth.recovery_wraps = body["recovery_wraps"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(true)
     }
     fn roster_since(&self, after: u64) -> Answer<Vec<RosterEntry>> {
         let log = held(&self.0);
@@ -97,6 +245,26 @@ impl SyncServer for MemServer {
     }
     fn ops_since(&self, cursor: u64, limit: usize, device: &DeviceId) -> Answer<OpPage> {
         let log = held(&self.0);
+        if let Some(head) = log.withhold_after {
+            let from = usize::try_from(cursor.min(head)).unwrap_or(0);
+            let shown = usize::try_from(head).unwrap_or(0).saturating_sub(from);
+            let ops: Vec<ServerOp> = log
+                .ops
+                .iter()
+                .skip(from)
+                .take(limit.min(shown))
+                .cloned()
+                .collect();
+            return Ok(OpPage {
+                more: ((from + ops.len()) as u64) < head,
+                ops,
+                head_seq: head,
+                head_link: log.link_at(head),
+                prev_link: log.link_at(cursor),
+                floor: 0,
+                account_floor: 0,
+            });
+        }
         let from = usize::try_from(cursor.min(log.head())).unwrap_or(0);
         let ops: Vec<ServerOp> = log.ops.iter().skip(from).take(limit).cloned().collect();
         Ok(OpPage {
@@ -198,7 +366,11 @@ impl FileStore for MemServer {
 // ---- a device -----------------------------------------------------------------------------------------------------
 
 #[derive(Default)]
-struct MemKeychain(Mutex<BTreeMap<String, Vec<u8>>>);
+struct MemKeychain(
+    Mutex<BTreeMap<String, Vec<u8>>>,
+    /// An account whose next write fails, once.
+    Mutex<Option<String>>,
+);
 
 impl Backend for MemKeychain {
     fn name(&self) -> &'static str {
@@ -213,6 +385,12 @@ impl Backend for MemKeychain {
         Ok(held(&self.0).contains_key(account))
     }
     fn set(&self, _: &Namespace, account: &str, v: &Secret, _: Interaction) -> StoreResult<()> {
+        if held(&self.1)
+            .take_if(|failing| failing == account)
+            .is_some()
+        {
+            return Err(rightkit_credentials::Error::Unavailable("synthetic".into()));
+        }
         held(&self.0).insert(account.into(), v.expose_bytes().to_vec());
         Ok(())
     }
@@ -234,9 +412,9 @@ impl Backend for MemKeychain {
 }
 
 #[derive(Default, Clone)]
-struct MemSecretKey(Arc<Mutex<Option<Vec<u8>>>>);
+struct MemKey(Arc<Mutex<Option<Vec<u8>>>>);
 
-impl SecretKeyStore for MemSecretKey {
+impl DeviceKeyStore for MemKey {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         Ok(held(&self.0).clone().map(Zeroizing::new))
     }
@@ -270,7 +448,7 @@ impl AgentHook for NoAgent {
 struct Device {
     folder: PathBuf,
     store: Store,
-    key: MemSecretKey,
+    key: MemKey,
     commands: Arc<dyn CommandSet>,
 }
 
@@ -289,27 +467,23 @@ impl Device {
         Device::open(
             folder,
             Store::open(StoreConfig::new(namespace).backend(keychain)),
-            MemSecretKey::default(),
+            MemKey::default(),
             server.clone(),
         )
     }
 
-    fn open(folder: PathBuf, store: Store, key: MemSecretKey, server: MemServer) -> R<Device> {
+    fn open(folder: PathBuf, store: Store, key: MemKey, server: MemServer) -> R<Device> {
         let vault_file = folder.join("data").join("personal.rkpv");
         let host = SyncHost::new(DriverConfig {
             vault_file: vault_file.clone(),
             settings_dir: folder.join("data").join("sync"),
             store: store.clone(),
-            secret_key: Arc::new(key.clone()),
+            device_key: Arc::new(key.clone()),
             format_prefix: "example".into(),
             notice: |_| {},
             connect: Arc::new(move |_, _, _, _| Ok(Box::new(server.clone()))),
         });
-        let kdf = KdfParams {
-            memory_kib: 19 * 1024,
-            iterations: 2,
-            lanes: 1,
-        };
+        let kdf = KdfParams::minimum();
         let vault = VaultCommands::new(vault_file, kdf, Box::new(key.clone()))
             .with_agent(host.hook(Arc::new(NoAgent)));
         Ok(Device {
@@ -402,7 +576,10 @@ fn text(value: &Value, name: &str) -> R<String> {
 
 fn first_device(server: &MemServer) -> R<Device> {
     let device = Device::new("first", server)?;
-    device.run("vault.create", json!({ "password": PASSPHRASE }))?;
+    device.run(
+        "vault.create",
+        json!({ "account_id": "acct_drivertest", "password": PASSPHRASE }),
+    )?;
     device.run(
         "vault.sync.configure",
         json!({ "host": "sync.example.com" }),
@@ -418,7 +595,7 @@ fn join(approver: &Device, server: &MemServer) -> R<Device> {
         "vault.sync.configure",
         json!({ "host": "sync.example.com" }),
     )?;
-    let kit = approver.run("vault.recovery.kit", json!({ "reveal": true }))?;
+    let kit = approver.run("vault.recovery.kit", json!({}))?;
     let begun = new.run(
         "vault.sync.join_begin",
         json!({ "account": kit["account"] }),
@@ -469,7 +646,7 @@ fn join(approver: &Device, server: &MemServer) -> R<Device> {
     let mut last = json!({
         "session": here, "roster": done["bundle"]["roster"],
         "sealed_bundle": done["bundle"]["sealed"],
-        "password": "not the password", "secret_key_kit": kit["secret_key"],
+        "password": "not the password",
     });
     let wrong = new.try_run("vault.sync.join_finish", last.clone());
     assert_eq!(
@@ -489,7 +666,10 @@ fn a_first_device_refused_for_another_account_says_so_and_syncs_once_that_is_put
     let server = MemServer::default();
     held(&server.0).refuse_roster = Some("account_mismatch");
     let first = Device::new("first", &server)?;
-    first.run("vault.create", json!({ "password": PASSPHRASE }))?;
+    first.run(
+        "vault.create",
+        json!({ "account_id": "acct_drivertest", "password": PASSPHRASE }),
+    )?;
     first.save(None, &first.first_collection()?, "one")?;
     let host = json!({ "host": "sync.example.com" });
     first.run("vault.sync.configure", host)?;
@@ -509,6 +689,319 @@ fn a_first_device_refused_for_another_account_says_so_and_syncs_once_that_is_put
     let second = join(&first, &server)?;
     second.sync()?;
     assert_eq!(second.titles()?, ["one"]);
+    Ok(())
+}
+
+/// A first device on a server with the proof routes, its proof key registered as provisioning would.
+fn provisioned(server: &MemServer) -> R<Device> {
+    held(&server.0).auth = Some(Auth::default());
+    let first = first_device(server)?;
+    let mut vault =
+        rightkit_password_vault::Vault::open(&first.file("rkpv")).map_err(|e| e.to_string())?;
+    vault.unlock(PASSPHRASE).map_err(|e| e.to_string())?;
+    let key = vault.master_keys().ok_or("no keys")?.proof_public_key();
+    if let Some(auth) = held(&server.0).auth.as_mut() {
+        auth.proof_key = key;
+    }
+    Ok(first)
+}
+
+fn sign_in_state(server: &MemServer) -> Value {
+    let log = held(&server.0).clone();
+    let auth = log.auth.unwrap_or_default();
+    json!({
+        "header": auth.header,
+        "roster": log.roster,
+        "wraps": log.wraps,
+        "recovery_wraps": auth.recovery_wraps,
+    })
+}
+
+/// P1.5: a new device with the account and the master password alone gets the items.
+#[test]
+fn a_new_device_signs_in_with_the_password_alone() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "Synced")?;
+    first.sync()?;
+    first.sync()?;
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    assert_eq!(
+        listed["devices"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+
+    let new = Device::new("signin", &server)?;
+    new.sync_on()?;
+    let ask = |password: &str| json!({ "account": "acct_drivertest", "password": password, "state": sign_in_state(&server) });
+    let wrong = new.try_run("vault.sync.sign_in", ask("not the password at all"));
+    assert_eq!(
+        wrong.err().map(|e| e.code).as_deref(),
+        Some("unlock_failed")
+    );
+    assert!(!new.file("rkpv").exists());
+
+    let signed = new.run("vault.sync.sign_in", ask(PASSPHRASE))?;
+    let entry: RosterEntry =
+        serde_json::from_value(signed["enroll"]["entry"].clone()).map_err(|e| e.to_string())?;
+    server.roster_append(&entry).map_err(|e| format!("{e:?}"))?;
+    new.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    new.sync()?;
+    assert_eq!(new.titles()?, ["Synced"]);
+    Ok(())
+}
+
+/// The new password's proof key reaches the server before the vault depends on it.
+#[test]
+fn a_password_change_replaces_the_proof_key_or_does_not_happen() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    let key = |server: &MemServer| held(&server.0).auth.as_ref().map(|a| a.proof_key);
+    let before = key(&server);
+    let change =
+        json!({ "current_password": PASSPHRASE, "new_password": "violet anchor pudding 41" });
+
+    if let Some(auth) = held(&server.0).auth.as_mut() {
+        auth.offline = true;
+    }
+    let refused = first.try_run("vault.change_password", change.clone());
+    assert_eq!(refused.err().map(|e| e.code).as_deref(), Some("offline"));
+    first.run("vault.lock", json!({}))?;
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    assert_eq!(key(&server), before);
+
+    if let Some(auth) = held(&server.0).auth.as_mut() {
+        auth.offline = false;
+    }
+    first.run("vault.change_password", change)?;
+    assert_ne!(key(&server), before);
+    first.run("vault.lock", json!({}))?;
+    first.run(
+        "vault.unlock",
+        json!({ "password": "violet anchor pudding 41" }),
+    )?;
+    Ok(())
+}
+
+/// After a revocation the root key and the sign-in device are both new, and the password alone still signs in.
+#[test]
+fn a_password_sign_in_works_after_a_device_was_revoked() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    let second = join(&first, &server)?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "Kept")?;
+    first.sync()?;
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    let other = listed["devices"]
+        .as_array()
+        .and_then(|devices| devices.iter().find(|d| d["this_device"] == false))
+        .ok_or("no other device")?;
+    first.run("vault.sync.revoke", json!({ "device": other["id"] }))?;
+    first.sync()?;
+    first.sync()?;
+    drop(second);
+
+    let new = Device::new("after-revoke", &server)?;
+    new.sync_on()?;
+    let signed = new.run(
+        "vault.sync.sign_in",
+        json!({ "account": "acct_drivertest", "password": PASSPHRASE, "state": sign_in_state(&server) }),
+    )?;
+    let entry: RosterEntry =
+        serde_json::from_value(signed["enroll"]["entry"].clone()).map_err(|e| e.to_string())?;
+    server.roster_append(&entry).map_err(|e| format!("{e:?}"))?;
+    new.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    new.sync()?;
+    assert_eq!(new.titles()?, ["Kept"]);
+    Ok(())
+}
+
+/// Replacing a recovery code revokes the old code's device. That device never held the root key, and the new code's
+/// device is made from it: the root key must stay.
+#[test]
+fn replacing_a_recovery_code_leaves_the_root_key() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let root_key = |device: &Device| -> R<String> {
+        let bytes = std::fs::read(device.file("rkpv")).map_err(|e| e.to_string())?;
+        let file: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        Ok(file["root_key"].to_string())
+    };
+    let before = root_key(&first)?;
+    // Registering with the worker fails here (there is none); the code's device is enrolled before that.
+    let _ = first.try_run("vault.recovery.setup", json!({}));
+    let _ = first.try_run("vault.recovery.setup", json!({}));
+    first.sync()?;
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    let codes: Vec<&Value> = listed["devices"]
+        .as_array()
+        .ok_or("no devices")?
+        .iter()
+        .filter(|d| d["recovery"] == true)
+        .collect();
+    assert_eq!(codes.len(), 2, "{listed}");
+    assert_eq!(root_key(&first)?, before);
+    Ok(())
+}
+
+/// A password changed on one device, then a revocation there, reach the other device: the new password opens its copy
+/// and the old one does not.
+#[test]
+fn a_password_change_and_a_revocation_reach_the_other_device() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    let second = join(&first, &server)?;
+    let third = join(&first, &server)?;
+    first.sync()?;
+    second.sync()?;
+    first.run(
+        "vault.change_password",
+        json!({ "current_password": PASSPHRASE, "new_password": "violet anchor pudding 41" }),
+    )?;
+    first.sync()?;
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    let lost = third.run("vault.sync.devices", json!({}))?;
+    let lost = lost["devices"]
+        .as_array()
+        .and_then(|d| d.iter().find(|d| d["this_device"] == true))
+        .ok_or("no third device")?["id"]
+        .clone();
+    assert!(listed["devices"].as_array().is_some_and(|d| d.len() == 3));
+    first.run("vault.sync.revoke", json!({ "device": lost }))?;
+    first.sync()?;
+    second.sync()?;
+    second.sync()?;
+    let file = |d: &Device| rightkit_password_vault::Vault::open(&d.file("rkpv"));
+    let mut taken = file(&second).map_err(|e| e.to_string())?;
+    assert!(taken.unlock(PASSPHRASE).is_err());
+    taken
+        .unlock("violet anchor pudding 41")
+        .map_err(|e| e.to_string())?;
+    let mut source = file(&first).map_err(|e| e.to_string())?;
+    source
+        .unlock("violet anchor pudding 41")
+        .map_err(|e| e.to_string())?;
+    let root = |v: &rightkit_password_vault::Vault| {
+        v.export_root_key()
+            .map(|k| *k.expose())
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(root(&taken)?, root(&source)?);
+    Ok(())
+}
+
+/// R9 with the printed code: it opens the vault, the password is reset, and the code is replaced.
+#[test]
+fn a_forgotten_password_is_reset_with_the_recovery_code_which_is_then_replaced() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    let made = first.run("vault.recovery.setup", json!({}))?;
+    let code = text(&made, "code")?;
+    let registered = held(&server.0)
+        .auth
+        .as_ref()
+        .and_then(|a| a.registered.clone());
+    assert!(registered.is_some_and(|(_, meta)| meta["recoveryWrap"].is_object()));
+    first.run("vault.lock", json!({}))?;
+    let ask = |password: &str, code: &str| json!({ "new_password": password, "recovery_ticket": "good ticket", "code": code });
+    let done = first.run(
+        "vault.recovery.reset",
+        ask("violet anchor pudding 41", &code),
+    )?;
+    assert_eq!(done["reset"], true, "{done}");
+    let next = text(&done["recovery"], "code")?;
+    assert_ne!(next, code);
+    first.run("vault.lock", json!({}))?;
+    let used = first.try_run(
+        "vault.recovery.reset",
+        ask("marble kettle orchard 92", &code),
+    );
+    assert_eq!(used.err().map(|e| e.code).as_deref(), Some("unlock_failed"));
+    first.run(
+        "vault.recovery.reset",
+        ask("marble kettle orchard 92", &next),
+    )?;
+    first.run("vault.lock", json!({}))?;
+    first.run(
+        "vault.unlock",
+        json!({ "password": "marble kettle orchard 92" }),
+    )?;
+    Ok(())
+}
+
+/// R9: a forgotten password needs the account proof and one unwrap by something the user holds.
+#[test]
+fn a_forgotten_password_is_reset_with_a_passkey_and_the_account_proof() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    let prf = hex(&[9u8; 32]);
+    first.run("vault.recovery.passkey", json!({ "prf": prf }))?;
+    first.run("vault.lock", json!({}))?;
+    let ask = |ticket: &str, prf: &str| json!({ "new_password": "violet anchor pudding 41", "recovery_ticket": ticket, "prf": prf });
+    // An unlocked vault alone is not an unwrap: it would change the password without the current one.
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    let bare = first.try_run(
+        "vault.recovery.reset",
+        json!({ "new_password": "violet anchor pudding 41", "recovery_ticket": "good ticket" }),
+    );
+    assert_eq!(bare.err().map(|e| e.code).as_deref(), Some("unwrap_needed"));
+    first.run("vault.lock", json!({}))?;
+    let other = hex(&[1u8; 32]);
+    let wrong = first.try_run("vault.recovery.reset", ask("good ticket", &other));
+    assert_eq!(
+        wrong.err().map(|e| e.code).as_deref(),
+        Some("unlock_failed")
+    );
+    let unproven = first.try_run("vault.recovery.reset", ask("forged ticket", &prf));
+    assert_eq!(
+        unproven.err().map(|e| e.code).as_deref(),
+        Some("server_refused")
+    );
+    first.run("vault.lock", json!({}))?;
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    first.run("vault.lock", json!({}))?;
+    let done = first.run("vault.recovery.reset", ask("good ticket", &prf))?;
+    assert_eq!(done["reset"], true);
+    first.run("vault.lock", json!({}))?;
+    first.run(
+        "vault.unlock",
+        json!({ "password": "violet anchor pudding 41" }),
+    )?;
+    Ok(())
+}
+
+/// Finding S8: a revoked device holds the root key, so revoking it has to replace the root, and the password stays.
+#[test]
+fn revoking_a_device_rotates_the_root_key_it_held() -> R {
+    use rightkit_password_vault::Vault;
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let second = join(&first, &server)?;
+    let collection = first.first_collection()?;
+    first.save(None, &collection, "Before")?;
+    first.sync()?;
+
+    let mut held = Vault::open(&first.file("rkpv")).map_err(|e| e.to_string())?;
+    held.unlock(PASSPHRASE).map_err(|e| e.to_string())?;
+    let old_root = held.export_root_key().map_err(|e| e.to_string())?;
+
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    let other = listed["devices"]
+        .as_array()
+        .and_then(|devices| devices.iter().find(|d| d["this_device"] == false))
+        .ok_or("no other device")?;
+    let revoked = first.run("vault.sync.revoke", json!({ "device": other["id"] }))?;
+    assert_eq!(revoked["revoked"], other["id"]);
+    first.save(None, &collection, "After")?;
+
+    let mut after = Vault::open(&first.file("rkpv")).map_err(|e| e.to_string())?;
+    assert!(after.unlock_with_root_key(old_root).is_err());
+    after.unlock(PASSPHRASE).map_err(|e| e.to_string())?;
+    assert_eq!(after.list().map_err(|e| e.to_string())?.len(), 2);
+    drop(second);
     Ok(())
 }
 
@@ -637,6 +1130,27 @@ fn a_delete_made_where_the_item_was_does_not_delete_what_was_moved_and_edited() 
     Ok(())
 }
 
+/// A checkpoint ahead of the log is set aside once (another device may have written between the two reads), and is
+/// a rollback when it is still ahead after the next full read.
+#[test]
+fn a_checkpoint_still_ahead_after_another_read_stops_sync() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let second = join(&first, &server)?;
+    let collection = first.first_collection()?;
+    let seen = held(&server.0).head();
+    first.save(None, &collection, "held back")?;
+    first.sync()?;
+    held(&server.0).withhold_after = Some(seen);
+    second.sync()?;
+    // The finding survives a restart of the run that set it aside.
+    second.run("vault.lock", json!({}))?;
+    second.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    let status = second.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["code"], "rollback", "{status}");
+    Ok(())
+}
+
 #[test]
 fn a_server_that_goes_back_in_time_stops_sync_until_the_person_acts() -> R {
     let server = MemServer::default();
@@ -752,9 +1266,8 @@ fn a_backup_with_its_files_is_checked_rotated_and_restores_on_an_empty_device() 
     assert!(!older.exists());
     assert!(drive.join("notes.rkbackup").exists());
 
-    let kit = first.run("vault.recovery.kit", json!({ "reveal": true }))?;
     let backup = drive.join(text(&made, "file")?);
-    let opened_with = |phrase: &str| json!({ "path": backup, "password": phrase, "secret_key_kit": kit["secret_key"] });
+    let opened_with = |phrase: &str| json!({ "path": backup, "password": phrase });
     let wrong = first.try_run("vault.backup.drill", opened_with("not the phrase"));
     assert!(wrong.is_err());
     let status = first.run("vault.backup.status", json!({}))?;
@@ -804,7 +1317,6 @@ fn an_older_backup_beside_newer_sync_state_deletes_nothing_elsewhere() -> R {
     first.sync()?;
     second.sync()?;
     assert_eq!(second.titles()?, ["new", "old"]);
-    let kit = first.run("vault.recovery.kit", json!({ "reveal": true }))?;
     first.run("vault.lock", json!({}))?;
     let again = || {
         Device::open(
@@ -828,7 +1340,7 @@ fn an_older_backup_beside_newer_sync_state_deletes_nothing_elsewhere() -> R {
     std::fs::remove_file(first.file("rkpv")).map_err(io)?;
     let done = by_hand.run(
         "vault.backup.restore",
-        json!({ "path": backup, "password": PASSPHRASE, "secret_key_kit": kit["secret_key"] }),
+        json!({ "path": backup, "password": PASSPHRASE }),
     )?;
     assert!(std::path::Path::new(&text(&done, "old_sync_state")?).exists());
     assert!(!first.file("rkpv.sync").exists());
@@ -1017,38 +1529,32 @@ fn an_attached_file_reaches_the_other_device_and_leaves_the_server_long_after_it
 
 #[cfg(feature = "record-store")]
 mod record_store_gate_tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use rightkit_password_vault::Vault;
 
     use super::*;
 
-    #[derive(Default, Clone)]
-    struct FailOnceSecretKey {
-        inner: MemSecretKey,
-        fail_save: Arc<AtomicBool>,
-    }
-
-    impl SecretKeyStore for FailOnceSecretKey {
-        fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-            self.inner.load()
-        }
-        fn save(&self, key: &[u8]) -> Result<(), String> {
-            if self.fail_save.swap(false, Ordering::SeqCst) {
-                return Err("simulated keychain write interruption".into());
-            }
-            self.inner.save(key)
-        }
-        fn clear(&self) -> Result<(), String> {
-            self.inner.clear()
-        }
-    }
-
     fn record_device(
         name: &str,
         server: &MemServer,
-        secret_key: Arc<dyn SecretKeyStore>,
-        box_key: Box<dyn SecretKeyStore>,
+        secret_key_store: Arc<dyn DeviceKeyStore>,
+        box_key: Box<dyn DeviceKeyStore>,
+    ) -> R<(PathBuf, Store, Arc<dyn CommandSet>)> {
+        record_device_on(
+            Arc::new(MemKeychain::default()),
+            name,
+            server,
+            secret_key_store,
+            box_key,
+        )
+    }
+
+    fn record_device_on(
+        keychain: Arc<MemKeychain>,
+        name: &str,
+        server: &MemServer,
+        secret_key_store: Arc<dyn DeviceKeyStore>,
+        box_key: Box<dyn DeviceKeyStore>,
     ) -> R<(PathBuf, Store, Arc<dyn CommandSet>)> {
         let mut tag = [0u8; 8];
         getrandom::fill(&mut tag).map_err(|e| e.to_string())?;
@@ -1058,7 +1564,6 @@ mod record_store_gate_tests {
         ));
         std::fs::create_dir_all(folder.join("data")).map_err(|e| e.to_string())?;
         let namespace = Namespace::new("app.example.sync-rs-test").map_err(|e| e.to_string())?;
-        let keychain = Arc::new(MemKeychain::default());
         let store = Store::open(StoreConfig::new(namespace).backend(keychain));
         let vault_file = folder.join("data").join("personal.rkpv");
         let srv = server.clone();
@@ -1066,16 +1571,12 @@ mod record_store_gate_tests {
             vault_file: vault_file.clone(),
             settings_dir: folder.join("data").join("sync"),
             store: store.clone(),
-            secret_key,
+            device_key: secret_key_store,
             format_prefix: "example".into(),
             notice: |_| {},
             connect: Arc::new(move |_, _, _, _| Ok(Box::new(srv.clone()))),
         });
-        let kdf = KdfParams {
-            memory_kib: 19 * 1024,
-            iterations: 2,
-            lanes: 1,
-        };
+        let kdf = KdfParams::minimum();
         let vault = VaultCommands::new(vault_file, kdf, box_key)
             .with_record_store()
             .with_agent(host.hook(Arc::new(NoAgent)));
@@ -1102,7 +1603,7 @@ mod record_store_gate_tests {
     #[test]
     fn record_store_deterministic_export_restore_no_second_file_and_exact_first_signer() -> R {
         let server_a = MemServer::default();
-        let key_a = MemSecretKey::default();
+        let key_a = MemKey::default();
         let (dir_a, _store_a, cmds_a) = record_device(
             "origin",
             &server_a,
@@ -1111,7 +1612,11 @@ mod record_store_gate_tests {
         )?;
         let _clean_a = Cleanup(dir_a.clone());
 
-        run(&cmds_a, "vault.create", json!({ "password": PASSPHRASE }))?;
+        run(
+            &cmds_a,
+            "vault.create",
+            json!({ "account_id": "acct_drivertest", "password": PASSPHRASE }),
+        )?;
         let vault_a = dir_a.join("data").join("personal.rkpv");
         let raw_a = std::fs::read(&vault_a).map_err(|e| e.to_string())?;
         assert!(
@@ -1165,7 +1670,6 @@ mod record_store_gate_tests {
             "vault.backup.export",
             json!({ "path": backup_path }),
         )?;
-        let kit = run(&cmds_a, "vault.recovery.kit", json!({ "reveal": true }))?;
         let expected_portable = Vault::open(&vault_a)
             .map_err(|e| e.to_string())?
             .to_bytes()
@@ -1173,7 +1677,7 @@ mod record_store_gate_tests {
 
         // Restore into a fresh empty record-store device.
         let server_b = MemServer::default();
-        let key_b = MemSecretKey::default();
+        let key_b = MemKey::default();
         let (dir_b, store_b, cmds_b) = record_device(
             "restored",
             &server_b,
@@ -1188,7 +1692,6 @@ mod record_store_gate_tests {
             json!({
                 "path": backup_path,
                 "password": PASSPHRASE,
-                "secret_key_kit": kit["secret_key"],
             }),
         )?;
         assert_eq!(restored["restored"], true);
@@ -1266,15 +1769,16 @@ mod record_store_gate_tests {
     fn interrupted_join_rolls_back_and_reconciles_crash_marker_without_exposing_vault() -> R {
         let server = MemServer::default();
         let approver = first_device(&server)?;
-        let kit = approver.run("vault.recovery.kit", json!({ "reveal": true }))?;
+        let kit = approver.run("vault.recovery.kit", json!({}))?;
 
-        let flaky = FailOnceSecretKey::default();
-        flaky.fail_save.store(true, Ordering::SeqCst);
-        let (dir, store, cmds) = record_device(
+        let keychain = Arc::new(MemKeychain::default());
+        let key = MemKey::default();
+        let (dir, store, cmds) = record_device_on(
+            Arc::clone(&keychain),
             "join-atomic",
             &server,
-            Arc::new(flaky.clone()),
-            Box::new(flaky.clone()),
+            Arc::new(key.clone()),
+            Box::new(key),
         )?;
         let _clean = Cleanup(dir.clone());
 
@@ -1340,13 +1844,13 @@ mod record_store_gate_tests {
             json!({ "session": there, "countersignature": signed["countersignature"] }),
         )?;
 
-        // First join_finish fails during keychain Secret Key write -> must roll back sync state & device keys.
+        // First join_finish fails at the device key write -> nothing of the join may stay.
+        *held(&keychain.1) = Some("device-keys".into());
         let finish_params = json!({
             "session": here,
             "roster": done["bundle"]["roster"],
             "sealed_bundle": done["bundle"]["sealed"],
             "password": PASSPHRASE,
-            "secret_key_kit": kit["secret_key"],
         });
         let interrupted = call(&cmds, "vault.sync.join_finish", finish_params.clone());
         assert_eq!(
@@ -1381,28 +1885,27 @@ mod record_store_gate_tests {
         source.save(None, &col, "Kept item")?;
         let backup = source.folder.join("restore-test.rkbackup");
         source.run("vault.backup.export", json!({ "path": backup }))?;
-        let kit = source.run("vault.recovery.kit", json!({ "reveal": true }))?;
 
-        let flaky = FailOnceSecretKey::default();
-        flaky.fail_save.store(true, Ordering::SeqCst);
+        let key = MemKey::default();
         let (dir, _store, cmds) = record_device(
             "restore-atomic",
             &server,
-            Arc::new(flaky.clone()),
-            Box::new(flaky.clone()),
+            Arc::new(key.clone()),
+            Box::new(key),
         )?;
         let _clean = Cleanup(dir.clone());
         let data = dir.join("data");
         std::fs::write(data.join("personal.rkpv.sync"), b"prior-sync-state")
             .map_err(|e| e.to_string())?;
+        // A folder where the recovery state file belongs: the restore fails after its intent marker is written.
+        std::fs::create_dir(data.join("personal.rkpv.recovery")).map_err(|e| e.to_string())?;
 
         let params = json!({
             "path": backup,
             "password": PASSPHRASE,
-            "secret_key_kit": kit["secret_key"],
         });
         let failed = call(&cmds, "vault.backup.restore", params.clone());
-        assert_eq!(failed.err().map(|e| e.code).as_deref(), Some("key_store"));
+        assert_eq!(failed.err().map(|e| e.code).as_deref(), Some("state"));
         // Vault does not exist, pending marker cleared, and prior sync state was restored on rollback.
         assert!(!data.join("personal.rkpv").exists());
         assert!(!data.join("personal.rkpv.pending-install").exists());
@@ -1410,6 +1913,8 @@ mod record_store_gate_tests {
             std::fs::read(data.join("personal.rkpv.sync")).map_err(|e| e.to_string())?,
             b"prior-sync-state"
         );
+
+        std::fs::remove_dir(data.join("personal.rkpv.recovery")).map_err(|e| e.to_string())?;
 
         // Retry succeeds cleanly and installs a native SQLite record store.
         let restored = run(&cmds, "vault.backup.restore", params)?;
@@ -1435,9 +1940,8 @@ mod record_store_gate_tests {
         source.save(None, &col, "Preserved aside item")?;
         let backup = source.folder.join("restore-crash-marker.rkbackup");
         source.run("vault.backup.export", json!({ "path": backup }))?;
-        let kit = source.run("vault.recovery.kit", json!({ "reveal": true }))?;
 
-        let key = MemSecretKey::default();
+        let key = MemKey::default();
         let (dir, store, cmds) = record_device(
             "restore-crash-marker",
             &server,
@@ -1466,7 +1970,6 @@ mod record_store_gate_tests {
             json!({
                 "path": backup,
                 "password": PASSPHRASE,
-                "secret_key_kit": kit["secret_key"],
             }),
         )?;
         assert_eq!(restored["restored"], true);
@@ -1743,7 +2246,7 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
     store
         .set_str("sync-token", "fallback-acct-token")
         .map_err(|e| e.to_string())?;
-    let key = MemSecretKey::default();
+    let key = MemKey::default();
     let vault_file = folder.join("data").join("personal.rkpv");
 
     let connect_base = base_url.clone();
@@ -1752,7 +2255,7 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
         vault_file: vault_file.clone(),
         settings_dir: folder.join("data").join("sync"),
         store: store.clone(),
-        secret_key: Arc::new(key.clone()),
+        device_key: Arc::new(key.clone()),
         format_prefix: "example".into(),
         notice: |_| {},
         connect: Arc::new(move |_host, account, keys, stored| {
@@ -1773,11 +2276,7 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
             .map_err(|e| e.to_string())
         }),
     });
-    let kdf = KdfParams {
-        memory_kib: 19 * 1024,
-        iterations: 2,
-        lanes: 1,
-    };
+    let kdf = KdfParams::minimum();
     let vault = VaultCommands::new(vault_file, kdf, Box::new(key.clone()))
         .with_agent(host.hook(Arc::new(NoAgent)));
     let dev = Device {
@@ -1789,7 +2288,7 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
 
     dev.run(
         "vault.create",
-        json!({ "password": PASSPHRASE, "account": "acct_driver_retry" }),
+        json!({ "account_id": "acct_drivertest", "password": PASSPHRASE, "account": "acct_driver_retry" }),
     )?;
     dev.sync_on()?;
     let status = dev.sync()?;

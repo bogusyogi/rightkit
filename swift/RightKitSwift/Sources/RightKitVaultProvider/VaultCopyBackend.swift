@@ -69,11 +69,16 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     private let indexURL: URL?
     private let chooserKeys: ChooserKeySessionStore?
     let reasons: VaultCopyReasons
+    /// True only where the vault file is this device's own vault (iOS). Where an engine owns the vault and this file is a
+    /// copy of it (macOS), a write here would be lost, so it is refused.
+    private let writes: Bool
 
     public init(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
                 reasons: VaultCopyReasons = VaultCopyReasons(),
                 indexURL: URL? = nil,
-                chooserKeys: ChooserKeySessionStore? = nil) {
+                chooserKeys: ChooserKeySessionStore? = nil,
+                writes: Bool = false) {
+        self.writes = writes
         self.library = library
         self.vaultURL = vaultURL
         self.rootKeys = rootKeys
@@ -149,10 +154,78 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     }
 
     public func registerPasskey(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistration {
-        // A new passkey is a write to the vault, and the vault has one writer. On iOS that is the app (it also syncs); a
-        // second writer in the extension would lose updates to a stale copy. The app creates it with `VaultWriter`.
-        // Handing the request from the extension to the app is not built yet, so the extension says so.
-        throw ProviderError.needsApp(.registrationOnThisPath)
+        guard writes else { throw ProviderError.needsApp(.registrationOnThisPath) }
+        // The system has already matched the calling site or app to the relying party before it asks a provider.
+        guard let origin = PlatformVerifiedOrigin(platformReported: "https://\(request.rpID)") else {
+            throw ProviderError.refused("the relying party is not a site")
+        }
+        guard let phone = library as? any PhoneVaultLibrary else {
+            return try await writer.createPasskey(request, verifiedOrigin: origin)
+        }
+        // The request the vault core reads; it builds the WebAuthn options itself.
+        let asked = RegistrationAsked(
+            rp_id: request.rpID, client_data_hash: Base64URL.encode(request.clientDataHash),
+            user_name: request.userName, user_handle: Base64URL.encode(request.userHandle),
+            algorithms: request.supportedAlgorithms, excluded: request.excludedCredentialIDs.map(Base64URL.encode))
+        let json = String(decoding: try JSONEncoder().encode(asked), as: UTF8.self)
+        return try await withVerifiedKey(reason: reasons.createPasskey(request.rpID)) { key in
+            let answer = try VaultCopyAnswer.decode(RegisteredAnswer.self) {
+                try phone.registerPasskey(path: vaultURL.path, key: key, requestJSON: json, userVerified: true)
+            }
+            guard let id = Base64URL.decode(answer.credential_id),
+                  let attestation = Base64URL.decode(answer.attestation_object)
+            else { throw VaultCopyAnswer.refused }
+            return PasskeyRegistration(credentialID: id, attestationObject: attestation)
+        }
+    }
+
+    public func savePassword(_ request: PasswordSaveRequest) async throws -> String {
+        guard writes else { throw ProviderError.needsApp(.registrationOnThisPath) }
+        guard let origin = PlatformVerifiedOrigin(platformReported: request.serviceURL) else {
+            throw ProviderError.refused("only an https site can be saved")
+        }
+        // An empty title takes the site's name in the vault core.
+        return try await writer.saveLogin(NewLogin(origin: origin, title: request.title, username: request.user,
+                                                   password: request.password))
+    }
+
+    private var writer: VaultWriter<Library> {
+        VaultWriter(library: library, vaultURL: vaultURL, rootKeys: rootKeys, reasons: reasons)
+    }
+
+    public func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry] {
+        guard let phone = library as? any PhoneVaultLibrary else { throw ProviderError.unavailable }
+        let data = try JSONEncoder().encode(EntriesRequest(services: serviceURLs, codes_only: codesOnly))
+        let request = String(decoding: data, as: UTF8.self)
+        return try await withVerifiedKey(reason: reasons.chooseLogin) { key in
+            try Self.entries(phone, path: vaultURL.path, key: key, requestJSON: request)
+        }
+    }
+
+    private static func entries<L: PhoneVaultLibrary>(_ library: L, path: String, key: Data,
+                                                      requestJSON: String) throws -> [LoginEntry] {
+        let vault = try library.open(path: path, key: key)
+        defer { library.close(vault) }
+        return try VaultCopyAnswer.decode(EntriesAnswer.self) {
+            try library.loginEntries(vault, requestJSON: requestJSON)
+        }.entries
+    }
+
+    public func oneTimeCode(recordID: String, serviceURL: String) async throws -> String {
+        guard let phone = library as? any PhoneVaultLibrary else { throw ProviderError.unavailable }
+        try VaultCopyAnswer.refuseNUL(recordID, serviceURL)
+        return try await withVerifiedKey(reason: reasons.fillPassword) { key in
+            try Self.code(phone, path: vaultURL.path, key: key, recordID: recordID, serviceURL: serviceURL)
+        }
+    }
+
+    private static func code<L: PhoneVaultLibrary>(_ library: L, path: String, key: Data, recordID: String,
+                                                   serviceURL: String) throws -> String {
+        let vault = try library.open(path: path, key: key)
+        defer { library.close(vault) }
+        return try VaultCopyAnswer.decode(CodeAnswer.self) {
+            try library.oneTimeCode(vault, recordID: recordID, serviceURL: serviceURL)
+        }.code
     }
 
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
@@ -194,6 +267,23 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
 }
 
 // The answers are at file scope because Swift refuses a type declared inside a generic context.
+private struct EntriesRequest: Encodable { let services: [String]; let codes_only: Bool }
+
+private struct EntriesAnswer: Decodable { let entries: [LoginEntry] }
+
+private struct RegistrationAsked: Encodable {
+    let rp_id: String
+    let client_data_hash: String
+    let user_name: String
+    let user_handle: String
+    let algorithms: [Int]
+    let excluded: [String]
+}
+
+private struct RegisteredAnswer: Decodable { let credential_id: String; let attestation_object: String }
+
+private struct CodeAnswer: Decodable { let code: String }
+
 private struct PasswordAnswer: Decodable { let user: String; let password: String }
 
 private struct AssertionAnswer: Decodable {

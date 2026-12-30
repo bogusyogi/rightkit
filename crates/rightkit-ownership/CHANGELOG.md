@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.15
+
+- Catalog: added `rightkit-account-client`, `rightkit-account-service`, and `rightkit-vault-extension-wasm`.
+
 ## 0.4.14
 
 - The embedded catalog lists the crates split out of `rightkit-agent-coding-tools`.

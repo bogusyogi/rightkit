@@ -41,7 +41,6 @@ export interface BackupPanelState extends BackupForm {
   ran: BackupRun | undefined;
   drillPath: string;
   drillPassword: string;
-  drillSecretKey: string;
   drillBusy: boolean;
   drillNotice: BackupNote | undefined;
   drillResult: BackupCounts | undefined;
@@ -56,11 +55,11 @@ const outcome = (counts: BackupCounts, done: string, missingFiles: (count: numbe
 export function createBackupPanel({ backup, guard, pickFolder, pickFile, words }: BackupPanelOptions) {
   const store = createStore<BackupPanelState>({
     status: undefined, folder: "", everyHours: "", keep: "", busy: false, notice: undefined, ran: undefined,
-    drillPath: "", drillPassword: "", drillSecretKey: "", drillBusy: false, drillNotice: undefined, drillResult: undefined,
+    drillPath: "", drillPassword: "", drillBusy: false, drillNotice: undefined, drillResult: undefined,
   });
   const bad = (text: string): BackupNote => ({ tone: "bad", text });
   const failed = (message: string) => store.set({ notice: bad(message || words.failed) });
-  const drop = () => store.set({ drillPassword: "", drillSecretKey: "" });
+  const drop = () => store.set({ drillPassword: "" });
 
   /** Reads the status. `fill` also copies the saved settings into the form. */
   const load = async (fill: boolean) => {
@@ -79,10 +78,9 @@ export function createBackupPanel({ backup, guard, pickFolder, pickFile, words }
     setKeep: (keep: string) => store.set({ keep }),
     setDrillPath: (drillPath: string) => store.set({ drillPath }),
     setDrillPassword: (drillPassword: string) => store.set({ drillPassword }),
-    setDrillSecretKey: (drillSecretKey: string) => store.set({ drillSecretKey }),
     drillReady: () => {
-      const { drillPath, drillPassword, drillSecretKey } = store.get();
-      return drillPath.trim() !== "" && drillPassword !== "" && drillSecretKey.trim() !== "";
+      const { drillPath, drillPassword } = store.get();
+      return drillPath.trim() !== "" && drillPassword !== "";
     },
     save: async () => {
       store.set({ notice: undefined });
@@ -121,10 +119,10 @@ export function createBackupPanel({ backup, guard, pickFolder, pickFile, words }
     },
     drill: async () => {
       store.set({ drillBusy: true, drillNotice: undefined, drillResult: undefined });
-      const { drillPath, drillPassword, drillSecretKey } = store.get();
+      const { drillPath, drillPassword } = store.get();
       const counts = await guardRefusal(
         guard,
-        () => spendSecrets(drillPassword, drillSecretKey, (password, secretKey) => backup.drill(drillPath.trim(), password, secretKey), drop),
+        () => spendSecrets(drillPassword, (password) => backup.drill(drillPath.trim(), password), drop),
         words,
         (text) => store.set({ drillNotice: bad(text) }),
       );

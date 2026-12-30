@@ -69,6 +69,8 @@ pub struct ApprovalPrompt {
     pub key_fingerprint: String,
     pub host_key_fingerprint: Option<String>,
     pub session_bound: bool,
+    /// The connection said the agent was forwarded to another machine.
+    pub forwarded: bool,
     pub client: PeerInfo,
     /// Untrusted. Show it marked as the client's claim.
     pub claimed: Option<UserAuthClaim>,
@@ -76,6 +78,65 @@ pub struct ApprovalPrompt {
     pub kind: RequestKind,
     /// SHA-256 of the exact data to sign, for a verification bound to the request (W4-05 plan hash).
     pub data_sha256: [u8; 32],
+}
+
+impl ApprovalPrompt {
+    /// The prompt as lines of text for the owner, each safe to print: anything outside printable ASCII is `?`, so
+    /// no key name or program path can add a line or reorder one. What was checked is stated as fact; what the
+    /// requester said is marked as such; what nothing checked says so.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "Key: {} ({})",
+            printable(&self.key_comment),
+            printable(&self.key_fingerprint)
+        )];
+        let program = match (&self.client.executable, self.client.pid) {
+            (Some(path), Some(pid)) => format!("{} (process {pid})", printable(path)),
+            (None, Some(pid)) => format!("process {pid}; the system did not name the program"),
+            (Some(path), None) => printable(path),
+            (None, None) => "not identified by the system".to_string(),
+        };
+        lines.push(format!("Program asking: {program}"));
+        lines.push(match &self.host_key_fingerprint {
+            Some(host) => format!(
+                "Destination host key: {} (verified by session binding)",
+                printable(host)
+            ),
+            None => "Destination: not verified".to_string(),
+        });
+        match &self.kind {
+            RequestKind::SessionAuth => {
+                if let Some(claim) = &self.claimed {
+                    // The signature covers the name, so it is good for no other login.
+                    lines.push(format!("Signs in as user: {}", printable(&claim.username)));
+                }
+            }
+            RequestKind::SshSig { namespace } => lines.push(format!(
+                "Signs data, not a login. Purpose given by the program: {}",
+                printable(namespace)
+            )),
+            RequestKind::Unknown => lines.push("Signs data of an unknown kind".to_string()),
+        }
+        if self.forwarded {
+            lines.push(
+                "The agent is forwarded: the request can come from another machine".to_string(),
+            );
+        }
+        lines
+    }
+}
+
+fn printable(text: &str) -> String {
+    text.chars()
+        .take(256)
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +235,7 @@ impl<K: KeySource, A: Approver> SshSigner for GuardedSigner<K, A> {
                     key_fingerprint: fingerprint(&entry.public_blob),
                     host_key_fingerprint: context.host_key_fingerprint.clone(),
                     session_bound: context.session_id.is_some(),
+                    forwarded: context.forwarded,
                     client: context.client.clone(),
                     claimed: context.claimed.clone(),
                     kind: context.kind.clone(),

@@ -10,9 +10,11 @@ import { createTravelClient } from "./travel.js";
 import { createTrashClient, hostOf, kindLabel, primarySecretField, secretLabel } from "./items.js";
 import { createOwnerClient } from "./owner.js";
 import { createBrowserClient } from "./browsers.js";
+import { createBrowserPairings } from "./browserConnect.js";
 import { createEventsClient } from "./events.js";
 import { SEARCH_LIMIT, createSearchClient, scopeFor } from "./search.js";
 import { createDefaultsClient } from "./defaults.js";
+import { createTemplateClient } from "./templates.js";
 import type { ItemSummary } from "./vault.js";
 
 interface Sent {
@@ -107,14 +109,14 @@ test("version and attachment calls send the engine's command and input", async (
   ]);
 });
 
-test("backup configure sends nulls for the engine's usual values, and restore sends the kit as secret_key_kit", async () => {
+test("backup configure sends nulls for the engine's usual values, and restore sends the password alone", async () => {
   const f = fake({});
   await createBackupClient(f.call).configure("", null, null);
   const password = randomUUID();
-  await createRecoveryClient(f.call).restoreBackup("/scratch/backup.rpbak", password, "test-kit");
+  await createRecoveryClient(f.call).restoreBackup("/scratch/backup.rpbak", password);
   assert.deepEqual(f.sent, [
     { cmd: "vault.backup.configure", input: { folder: "", every_hours: null, keep: null } },
-    { cmd: "vault.backup.restore", input: { path: "/scratch/backup.rpbak", password, secret_key_kit: "test-kit" } },
+    { cmd: "vault.backup.restore", input: { path: "/scratch/backup.rpbak", password } },
   ]);
 });
 
@@ -141,12 +143,27 @@ test("generator and kept-value calls send the kind and value the engine reads", 
   const gen = createGeneratorClient(f.call);
   const kept = createKeptClient(f.call);
   assert.equal(await gen.username("words"), "test-value");
+  assert.equal(await gen.pin({ length: 6 }), "test-value");
   assert.equal(await kept.keep("username", "test-value"), "kept-1");
   await kept.list();
   assert.deepEqual(f.sent, [
     { cmd: "vault.generate.username", input: { style: "words" } },
+    { cmd: "vault.generate.pin", input: { length: 6 } },
     { cmd: "vault.generated.keep", input: { kind: "username", value: "test-value" } },
     { cmd: "vault.generated.list", input: undefined },
+  ]);
+});
+
+test("template client lists forms and creates custom item types through the engine", async () => {
+  const f = fake({ forms: [{ template: "login", kind: "login", username: true, websites: true, addresses: false, custom_fields: true, editable: true, fields: [] }], meta: {}, form: { template: "user.1", kind: "record", username: false, websites: false, addresses: false, custom_fields: true, editable: true, fields: [] } });
+  const tpl = createTemplateClient(f.call);
+  assert.equal((await tpl.listForms())[0]?.template, "login");
+  await tpl.getForm("item-1");
+  await tpl.newItemType("def-1");
+  assert.deepEqual(f.sent, [
+    { cmd: "vault.forms", input: undefined },
+    { cmd: "vault.form", input: { id: "item-1" } },
+    { cmd: "vault.item_type.new", input: { id: "def-1" } },
   ]);
 });
 
@@ -231,4 +248,15 @@ test("browser and event calls unwrap the engine's replies", async () => {
   assert.deepEqual(await createBrowserClient(f.call).install(), [{ browser: "test", state: "present" }]);
   assert.equal((await createEventsClient(f.call).list())[0]?.kind, "unlocked");
   assert.deepEqual(f.sent.map((s) => s.cmd), ["browser.install", "vault.events"]);
+});
+
+test("a pairing is decided by its key, and the list is read again after", async () => {
+  const f = fake({ paired: [], pending: [{ key: "k", code: "000042" }] });
+  const pairings = createBrowserPairings(createBrowserClient(f.call));
+  await pairings.decide("k", true);
+  assert.deepEqual(f.sent.map((s) => [s.cmd, s.input]), [
+    ["vault.browser.pair_decide", { key: "k", approve: true }],
+    ["vault.browser.pairings", undefined],
+  ]);
+  assert.equal(pairings.getState().pending[0]?.code, "000042");
 });

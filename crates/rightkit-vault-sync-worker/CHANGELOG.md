@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Migrations `0009_worker_auth.sql` and `0010_log_compaction.sql`; D1 `AuthStore` and `CompactionStore`. A claimed Worker applies them on its first request after an upload.
+- Migration `0011_vault_header.sql`; `/v2/auth/header` and `/v2/auth/enroll`.
+- New var `ACCESS_TICKET_PUBLIC_KEY`; routes `/v2/auth/challenge`, `/prove`, `/rotate`.
+
 ## 0.2.0
 
 - Single-owner zero-secret bootstrap: Worker embeds migrations `0001`..`0007` (`0007_deployment_secrets.sql`) and applies each in one transactional D1 `db.batch` via `run_migrations_once` on first start (with Wrangler `d1_migrations` takeover); generates, persists, and isolate-caches its own `SYNC_JWT_SECRET` in D1 when unset. Multi-tenant deployments keep their existing migration path untouched.

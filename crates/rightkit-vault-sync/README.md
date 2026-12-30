@@ -49,7 +49,7 @@ real cross-platform restart/backup qualification remain separate; this does not 
 * `rightkit-identity` (`pairing::{pairing_commit, pairing_code}`): the `rk-pair/1` commit-reveal short-code comparison,
   the same one `rightkit-sync-keys` uses for its key transfer. Both device keys, the account and the root device are
   bound into the code.
-* The key-wrap construction (X25519, HKDF-SHA256 salted with the transcript hash, XChaCha20-Poly1305) and the crate set
+* The key-wrap construction (HPKE with X-Wing, suite 0x0002) and the crate set
   (`x25519-dalek 3`, `hkdf 0.13`, `chacha20poly1305 0.11`, `ed25519-dalek 3`) are those of `rightkit-sync-keys` and
   `rightkit-license`, so nothing new enters the lock.
 * `rightkit-password-vault` supplies the ciphertext the operations carry; this crate never sees a key it did not
@@ -62,7 +62,7 @@ different design (one sealed state object, three-way merge). This is the operati
 ## Roster (W3-01)
 
 Append-only, hash-chained, Ed25519-signed. Each entry: `seq`, `prev_hash`, `action` (enroll or revoke), the device id and
-both public keys (signing and X25519), the signer's id, the signer's position in the operation log (`log_seq`,
+both public keys (signing and X-Wing), the signer's id, the signer's position in the operation log (`log_seq`,
 `log_link`), a pairing proof for an enrollment, the signer's signature, and for an enrollment the new device's own
 signature (proof it holds the key). The device id is derived from both public keys.
 
@@ -111,7 +111,7 @@ and the server cannot move them before the revocation without a fork that client
 
 ## Key distribution
 
-`KeyWrap`: a collection key sealed to a device's roster X25519 key **and signed by the issuing device**. The signature
+`KeyWrap`: a collection key sealed to a device's roster X-Wing key **and signed by the issuing device**. The signature
 is what stops a server from wrapping a key of its own choosing to a public key it knows. A wrap is accepted only from a
 device that is active in the recipient's roster now, so a revoked device cannot forge one by claiming an old roster
 position. On revoke, every collection the device holds owes a rotation (`RotationDemand`): writes are refused
@@ -198,8 +198,8 @@ with `enroll::seal_bundle`; the new device opens it with `enroll::open_bundle`. 
 | Item | Layout |
 | --- | --- |
 | transcript | SHA-256 of `Enc("rightpass-web/enroll-transcript/1")` then `str slot`, `str account`, `str approver`, `str new_device`, `str root_device`, `bytes nonce_new` (16), `bytes nonce_approver` (16), `u64 roster_seq`, `bytes roster_head` (32) |
-| sealed bundle | ephemeral X25519 public key (32), nonce (24), XChaCha20-Poly1305 ciphertext and tag |
-| key | HKDF-SHA256, salt = transcript, ikm = X25519 shared secret, info = `rightpass-web/enroll-bundle/1 key`; associated data = transcript |
+| sealed bundle | suite id `0x0002` (2), X-Wing encapsulated key (1120), HPKE ciphertext and tag |
+| key | HPKE base mode: X-Wing, HKDF-SHA256, ChaCha20-Poly1305; info = `rightpass-web/enroll-bundle/2`; associated data = suite id and transcript |
 | plaintext | root key (32), recovery generation (`u64` big endian), header JSON (opaque to this crate) |
 
 **Worker checks that mirror the client.** The worker stores the roster append-only, so an entry it accepts and the
@@ -268,7 +268,7 @@ from nothing would drop every rollback and fork protection.
 `vault.backup.configure {folder, every_hours?, keep?}` makes backups by themselves: while the vault is unlocked and one
 is due, a backup and the sealed attachments are written to the folder, read back and opened with the vault's key, and
 only then is a backup beyond `keep` removed. `vault.backup.status` tells the age of the last good one and the last
-error. `vault.backup.drill` is a restore in memory with the password and the Secret Key; it writes nothing to the vault.
+error. `vault.backup.drill` is a restore in memory with the password; it writes nothing to the vault.
 
 ## Public API
 

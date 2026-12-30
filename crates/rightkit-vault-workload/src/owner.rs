@@ -6,7 +6,7 @@
 //! vault.workload.list                                      -> {workloads: [{id, label, status, ...}], revocation_seq}
 //! vault.workload.begin   {request}                         -> {session, offer, label, expires_in}
 //! vault.workload.reveal  {session, reveal}                 -> {session, code, label}
-//! vault.workload.issue   {session, code, days, grace_minutes?, principals}
+//! vault.workload.issue   {session, code, days, grace_minutes?, principals?, programs?}
 //!                                                          -> {id, package, expires_at}
 //! vault.workload.revoke  {id}                              -> {id, seq, document}
 //! vault.workload.revocations                               -> {seq, document}
@@ -25,6 +25,9 @@
 //!   and returns the signed document; the owner publishes it to the machine's revocation address, or hands it to the
 //!   machine. The broker enforces it.
 //! * An agent may be bound to a job ([`OidcSpec`]): its broker then also asks for the token the job's platform signed.
+//!
+//! * `programs` are server programs that are given their keys:
+//!   `[{name, user, unit?, keys: [{name, item_id, secret_field}]}]`. At least one agent or one program is needed.
 //!
 //! The vault is read only inside `issue`, one field per share, and the value goes straight into a sealed blob. No method
 //! here returns a secret.
@@ -49,8 +52,8 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use crate::credential::{
-    AliasSpec, Body, GrantSpec, PrincipalSpec, ShareSpec, DEFAULT_GRACE_SECS, MAX_GRACE_SECS,
-    MAX_VALIDITY_SECS,
+    AliasSpec, Body, GrantSpec, KeySpec, PrincipalSpec, ProgramSpec, ShareSpec, DEFAULT_GRACE_SECS,
+    MAX_GRACE_SECS, MAX_VALIDITY_SECS,
 };
 use crate::oidc::OidcSpec;
 use crate::package::{share_plaintext, Package, SealedShare, PACKAGE_FORMAT};
@@ -133,6 +136,8 @@ struct Record {
     expires_at: u64,
     agents: Vec<String>,
     services: usize,
+    #[serde(default)]
+    programs: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -346,6 +351,7 @@ impl WorkloadHost {
                     "revoked_at": revoked.map(|e| e.at),
                     "agents": record.agents,
                     "services": record.services,
+                    "programs": record.programs,
                 })
             })
             .collect();
@@ -373,9 +379,6 @@ impl WorkloadHost {
             .ok_or_else(|| invalid("the request is not readable"))?;
         if request.account != PAIRING_ACCOUNT {
             return Err(invalid("that request is not for a workload"));
-        }
-        if !seal::usable_enc_key(&request.enc_key) {
-            return Err(invalid("the machine's key is not usable"));
         }
         let issuer = self.issuer()?;
         // The issuer is both the approver and the root the machine will pin: the code authenticates this id.
@@ -483,7 +486,11 @@ impl WorkloadHost {
                 .filter(|s| (60..=MAX_GRACE_SECS).contains(s))
                 .ok_or_else(|| invalid("`grace_minutes` must be 1 to 1440"))?,
         };
-        let plan = parse_plan(params.get("principals"), &self.connectors)?;
+        let plan = parse_plan(
+            params.get("principals"),
+            params.get("programs"),
+            &self.connectors,
+        )?;
         // Nothing is read from the vault, and nothing is signed, until the codes matched.
         let handle = self
             .vault_handle()
@@ -521,12 +528,13 @@ impl WorkloadHost {
             label: label.clone(),
             workload: workload.as_str().to_string(),
             workload_sign_key: hex_encode(&request.sign_key),
-            workload_enc_key: hex_encode(&request.enc_key),
+            workload_enc_key: hex_encode(request.enc_key.as_bytes()),
             issuer: issuer.id().as_str().to_string(),
             issued_at: now,
             expires_at: now.saturating_add(days.saturating_mul(DAY_SECS)),
             offline_grace_secs: grace_secs,
             principals: plan.principals,
+            programs: plan.programs,
             shares,
         };
         let credential = body.to_signed(&issuer).map_err(invalid)?;
@@ -534,7 +542,7 @@ impl WorkloadHost {
             format: PACKAGE_FORMAT.to_string(),
             credential,
             issuer_sign_key: hex_encode(&issuer.sign_public()),
-            issuer_enc_key: hex_encode(&issuer.enc_public()),
+            issuer_enc_key: hex_encode(issuer.enc_public().as_bytes()),
             shares: sealed_shares,
         }
         .to_text()
@@ -557,6 +565,7 @@ impl WorkloadHost {
                 expires_at: body.expires_at,
                 agents: body.principals.iter().map(|p| p.name.clone()).collect(),
                 services: body.principals.iter().map(|p| p.aliases.len()).sum(),
+                programs: body.programs.iter().map(|p| p.name.clone()).collect(),
             });
             self.write_registry(&registry)?;
         }
@@ -610,7 +619,60 @@ struct ShareDraft {
 /// What the owner chose, as the credential will carry it.
 struct Plan {
     principals: Vec<PrincipalSpec>,
+    programs: Vec<ProgramSpec>,
     shares: Vec<ShareDraft>,
+}
+
+/// The share for one item and field: one sealed secret however many names point at it.
+fn share_of(shares: &mut Vec<ShareDraft>, item_id: String, field: &str) -> JobResult<String> {
+    if let Some(found) = shares
+        .iter()
+        .find(|s| s.item_id == item_id && s.field == field)
+    {
+        return Ok(found.id.clone());
+    }
+    let id = random_id("sh_", 8).map_err(|m| refuse("random", m))?;
+    shares.push(ShareDraft {
+        id: id.clone(),
+        item_id,
+        field: field.to_string(),
+    });
+    Ok(id)
+}
+
+/// The server programs the owner chose, and the keys each is given.
+fn parse_programs(
+    value: Option<&Value>,
+    shares: &mut Vec<ShareDraft>,
+) -> JobResult<Vec<ProgramSpec>> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let list = value
+        .as_array()
+        .ok_or_else(|| invalid("`programs` must be a list"))?;
+    let mut programs = Vec::new();
+    for entry in list {
+        let mut keys = Vec::new();
+        let key_list = entry
+            .get("keys")
+            .and_then(Value::as_array)
+            .ok_or_else(|| invalid("a program needs a list `keys`"))?;
+        for key in key_list {
+            let field = string_of(key, "secret_field")?;
+            keys.push(KeySpec {
+                name: string_of(key, "name")?,
+                share: share_of(shares, string_of(key, "item_id")?, &field)?,
+            });
+        }
+        programs.push(ProgramSpec {
+            name: string_of(entry, "name")?,
+            user: string_of(entry, "user")?,
+            unit: string_of(entry, "unit").ok().filter(|u| !u.is_empty()),
+            keys,
+        });
+    }
+    Ok(programs)
 }
 
 fn string_of(value: &Value, key: &str) -> JobResult<String> {
@@ -623,12 +685,21 @@ fn string_of(value: &Value, key: &str) -> JobResult<String> {
 
 /// The owner's choice (agents, the services each may use, the standing grants) checked against the standard connectors.
 /// Two aliases that name one item and field share one sealed secret.
-fn parse_plan(value: Option<&Value>, connectors: &[(String, Vec<String>)]) -> JobResult<Plan> {
-    let list = value
-        .and_then(Value::as_array)
-        .ok_or_else(|| invalid("missing list `principals`"))?;
-    let mut principals = Vec::new();
+fn parse_plan(
+    value: Option<&Value>,
+    programs: Option<&Value>,
+    connectors: &[(String, Vec<String>)],
+) -> JobResult<Plan> {
     let mut shares: Vec<ShareDraft> = Vec::new();
+    let programs = parse_programs(programs, &mut shares)?;
+    let none = Vec::new();
+    let list = match value.filter(|v| !v.is_null()) {
+        None if !programs.is_empty() => &none,
+        value => value
+            .and_then(Value::as_array)
+            .ok_or_else(|| invalid("missing list `principals`"))?,
+    };
+    let mut principals = Vec::new();
     for entry in list {
         let mut aliases = Vec::new();
         let alias_list = entry
@@ -642,21 +713,7 @@ fn parse_plan(value: Option<&Value>, connectors: &[(String, Vec<String>)]) -> Jo
             }
             let item_id = string_of(alias, "item_id")?;
             let field = string_of(alias, "secret_field")?;
-            let share = match shares
-                .iter()
-                .find(|s| s.item_id == item_id && s.field == field)
-            {
-                Some(found) => found.id.clone(),
-                None => {
-                    let id = random_id("sh_", 8).map_err(|m| refuse("random", m))?;
-                    shares.push(ShareDraft {
-                        id: id.clone(),
-                        item_id,
-                        field: field.clone(),
-                    });
-                    id
-                }
-            };
+            let share = share_of(&mut shares, item_id, &field)?;
             aliases.push(AliasSpec {
                 alias: string_of(alias, "alias")?,
                 connector,
@@ -717,7 +774,11 @@ fn parse_plan(value: Option<&Value>, connectors: &[(String, Vec<String>)]) -> Jo
             oidc: parse_oidc(entry.get("oidc"))?,
         });
     }
-    Ok(Plan { principals, shares })
+    Ok(Plan {
+        principals,
+        programs,
+        shares,
+    })
 }
 
 /// The job an agent is bound to, if the owner named one.
@@ -852,7 +913,7 @@ mod tests {
 
     #[test]
     fn two_names_for_one_secret_share_it_once() -> Result<(), JobError> {
-        let plan = parse_plan(Some(&json!([agent()])), &connectors())?;
+        let plan = parse_plan(Some(&json!([agent()])), None, &connectors())?;
         assert_eq!(plan.shares.len(), 1);
         assert_eq!(plan.principals.len(), 1);
         assert!(plan.principals.iter().all(|p| p.oidc.is_none()
@@ -863,13 +924,30 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_user_or_with_an_unknown_action_is_refused() {
-        let refused = |value: Value| parse_plan(Some(&value), &connectors()).is_err();
+        let refused = |value: Value| parse_plan(Some(&value), None, &connectors()).is_err();
         assert!(refused(with("user", Value::Null)));
         assert!(refused(with("user", json!(""))));
         let grant = |alias: &str, action: &str| json!([{ "alias": alias, "operation": action }]);
         assert!(refused(with("grants", grant("github.main", "repo.delete"))));
         assert!(refused(with("grants", grant("stripe.main", "pr.list"))));
-        assert!(parse_plan(None, &connectors()).is_err());
+        assert!(parse_plan(None, None, &connectors()).is_err());
+    }
+
+    #[test]
+    fn programs_need_no_agent_and_share_one_secret_once() -> Result<(), JobError> {
+        let program = |name: &str| {
+            json!({
+                "name": name, "user": name, "unit": format!("{name}.service"),
+                "keys": [{ "name": "stripe_key", "item_id": "i1", "secret_field": "key" }],
+            })
+        };
+        let programs = json!([program("shop"), program("mail")]);
+        let plan = parse_plan(None, Some(&programs), &connectors())?;
+        assert_eq!((plan.principals.len(), plan.programs.len()), (0, 2));
+        assert_eq!(plan.shares.len(), 1);
+        assert!(parse_plan(None, Some(&json!([])), &connectors()).is_err());
+        assert!(parse_plan(None, Some(&json!([{ "name": "shop" }])), &connectors()).is_err());
+        Ok(())
     }
 
     #[test]
@@ -883,10 +961,10 @@ mod tests {
             })
         };
         let good = with("oidc", policy("repo:acme/app:ref:refs/heads/main"));
-        let plan = parse_plan(Some(&good), &connectors())?;
+        let plan = parse_plan(Some(&good), None, &connectors())?;
         assert!(plan.principals.iter().all(|p| p.oidc.is_some()));
         for bad in [policy("repo:acme/*"), json!({}), json!("main")] {
-            assert!(parse_plan(Some(&with("oidc", bad)), &connectors()).is_err());
+            assert!(parse_plan(Some(&with("oidc", bad)), None, &connectors()).is_err());
         }
         Ok(())
     }

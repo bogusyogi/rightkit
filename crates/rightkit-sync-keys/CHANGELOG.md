@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 (2026-12-30)
+
+- Requires `rightkit-vault-sync` 0.3.0.
+
 ## 0.1.5 (2026-12-28)
 
 - Changed: a change of the key keeps the account scope (`KeyManager::scope_key_id`), so a computer keeps its cursor, its deletions and its queue, and asks for no consent. A replaced or reset key still starts anew. Before its next round, `SyncRuntime` seals the store again: all of it on the computer that changed the key, and on one given the new key only what it had synced itself. After that `ZoneKeys` answers `None` for an older version, so a record sealed under one is set aside.

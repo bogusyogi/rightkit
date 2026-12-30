@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PAGE_MESSAGES, startPageAgent } from "./page.js";
+import { judgeCapture, judgeWriteRefusal, pageExpectations } from "./pageJudge.js";
+
+// The latest description the agent gave, from which the core builds what the agent must still see at a write.
+let described: unknown;
 
 // Just enough of a page for the agent: one form with a user name and a password field.
 class FakeForm {
@@ -47,7 +51,7 @@ class FakeInput {
   }
 }
 
-type Reply = { ok: boolean; reason?: string; result?: { documentOrder: string[] } };
+type Reply = { ok: boolean; snapshot?: unknown; result?: { documentOrder: string[] } };
 
 function page(protocol = "https:", framed = false) {
   const form = new FakeForm();
@@ -87,30 +91,38 @@ function page(protocol = "https:", framed = false) {
   });
   const send = (message: unknown, id = "ext", tab?: unknown): Reply | undefined => {
     let reply: Reply | undefined;
-    listener?.(message, { id, tab },(value) => void (reply = value as Reply));
+    listener?.(message, { id, tab }, (value) => void (reply = value as Reply));
+    if ((message as { type?: unknown }).type === PAGE_MESSAGES.describe && reply?.result) described = reply.result;
     return reply;
   };
-  return { window, form, user, password, sent, banners, send, listening: () => listener !== null, submit: (e: unknown) => submit(e) };
+  const refused = (message: unknown): string | null => {
+    const reply = send(message);
+    assert.equal(reply?.ok, false);
+    return judgeWriteRefusal(reply, message);
+  };
+  return { window, form, user, password, sent, banners, send, refused, listening: () => listener !== null, submit: (e: unknown) => submit(e) };
 }
 
-function writeOf(keys: string[]) {
+function writeOf(keys: string[], origin = "https://site.example") {
   return {
     type: PAGE_MESSAGES.write,
-    origin: "https://site.example",
+    origin,
     formId: "form0",
     steps: keys.map((fieldKey) => ({ fieldKey, value: "synthetic" })),
+    expect: pageExpectations(described, "form0", keys, origin),
   };
 }
 
-function fillOf(keys: string[]) {
+function fillOf(keys: string[], origin = "https://site.example") {
   return {
     type: PAGE_MESSAGES.fill,
-    origin: "https://site.example",
+    origin,
     formId: "form0",
     usernameKey: keys[0],
     passwordKey: keys[1],
     username: "sam",
     password: "synthetic-pass",
+    expect: pageExpectations(described, "form0", keys, origin),
   };
 }
 
@@ -119,7 +131,7 @@ test("page agent: a frame that is not the top one is left alone, and a fill ther
   const p = page();
   const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
   p.window.top = {};
-  assert.equal(p.send(fillOf(keys))?.reason, "not_top_frame");
+  assert.equal(p.refused(fillOf(keys)), "not_top_frame");
   assert.equal(p.password.value, "");
 });
 
@@ -133,13 +145,13 @@ test("page agent: a message from a sender that has a tab is ignored", () => {
 test("page agent: a login fill is refused for another origin, a stale key, a read-only field and a changed form", () => {
   const p = page();
   const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
-  assert.equal(p.send({ ...fillOf(keys), origin: "https://other.example" })?.reason, "navigated");
-  assert.equal(p.send({ ...fillOf(keys), passwordKey: "gone" })?.reason, "stale_field");
+  assert.equal(p.refused(fillOf(keys, "https://other.example")), "navigated");
+  assert.equal(p.refused({ ...fillOf(keys), passwordKey: "gone" }), "stale_field");
   p.password.readOnly = true;
-  assert.equal(p.send(fillOf(keys))?.reason, "field_not_usable");
+  assert.equal(p.refused(fillOf(keys)), "field_not_usable");
   p.password.readOnly = false;
   p.form.actionValue = "https://other.example/in";
-  assert.equal(p.send(fillOf(keys))?.reason, "form_changed");
+  assert.equal(p.refused(fillOf(keys)), "form_changed");
   assert.equal(p.user.value, "");
   assert.equal(p.password.value, "");
   p.form.actionValue = "https://site.example/in";
@@ -152,7 +164,7 @@ test("page agent: a locked state refuses a login fill", () => {
   const p = page();
   const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
   p.send({ type: PAGE_MESSAGES.lock, state: "locked" });
-  assert.equal(p.send(fillOf(keys))?.reason, "locked");
+  assert.equal(p.refused(fillOf(keys)), "locked");
   assert.equal(p.password.value, "");
 });
 
@@ -170,15 +182,15 @@ test("page agent: a message from another extension is ignored", () => {
 test("page agent: a write is all or nothing, and stale handles, another origin and a changed form are refused", () => {
   const p = page();
   const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
-  assert.equal(p.send(writeOf([keys[0] ?? "", "gone"]))?.reason, "stale_field");
+  assert.equal(p.refused(writeOf([keys[0] ?? "", "gone"])), "stale_field");
   assert.equal(p.user.value, "");
-  assert.equal(p.send({ ...writeOf(keys), origin: "https://other.example" })?.reason, "navigated");
+  assert.equal(p.refused(writeOf(keys, "https://other.example")), "navigated");
   p.password.readOnly = true;
-  assert.equal(p.send(writeOf(keys))?.reason, "field_not_usable");
+  assert.equal(p.refused(writeOf(keys)), "field_not_usable");
   assert.equal(p.user.value, "");
   p.password.readOnly = false;
   p.form.actionValue = "https://other.example/in";
-  assert.equal(p.send(writeOf(keys))?.reason, "form_changed");
+  assert.equal(p.refused(writeOf(keys)), "form_changed");
   p.form.actionValue = "https://site.example/in";
   assert.equal(p.send(writeOf(keys))?.ok, true);
   assert.equal(p.password.value, "synthetic");
@@ -189,8 +201,8 @@ test("page agent: a locked state shows the notice and refuses describing and wri
   const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
   p.send({ type: PAGE_MESSAGES.lock, state: "locked" });
   assert.equal(p.banners.at(-1), true);
-  assert.equal(p.send({ type: PAGE_MESSAGES.describe })?.reason, "locked");
-  assert.equal(p.send(writeOf(keys))?.reason, "locked");
+  assert.equal(p.refused({ type: PAGE_MESSAGES.describe }), "locked");
+  assert.equal(p.refused(writeOf(keys)), "locked");
 });
 
 test("page agent: only a trusted submit in the open state is reported", async () => {
@@ -202,7 +214,7 @@ test("page agent: only a trusted submit in the open state is reported", async ()
   p.submit({ isTrusted: false, target: p.form });
   assert.equal(captured().length, 0);
   p.submit({ isTrusted: true, target: p.form });
-  assert.equal(captured()[0]?.password, "synthetic-pass");
+  assert.equal(judgeCapture(captured()[0])?.password, "synthetic-pass");
   p.send({ type: PAGE_MESSAGES.lock, state: "unconfirmed" });
   p.submit({ isTrusted: true, target: p.form });
   assert.equal(captured().length, 1);

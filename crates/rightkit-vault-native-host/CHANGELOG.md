@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Breaking:** only `hello` and `pair` are answered unsigned. Every other request arrives as `signed {key, body, signature}`, which the app's engine checks first (contract C7); a `fill` also carries the token of a `gesture`. New codes: `signature_required`, `unpaired`, `no_gesture`. This closes a same-user program starting the host and asking for a password.
+
 ## 0.2.1
 
 - `run_host` requires the parent process to be a browser of the family the command line claims before it reads anything, and otherwise exits 2 with `parent_refused`: a browser's signing identity on macOS, its vendor's Authenticode signature on Windows (also behind the system `cmd.exe` Chromium starts hosts through), a system-owned installed path on Linux.

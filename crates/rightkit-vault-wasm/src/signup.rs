@@ -1,0 +1,586 @@
+//! Sign-up as one state machine (P1.3): account, master password, recovery sheet, Cloudflare setup, first sync. The
+//! page sends what the person did and draws `SignUp::view`; every order and refusal is here.
+//!
+//! The keys and the vault format belong to `rightkit-password-vault` (contract C1); this file reaches them only through
+//! `KeyCeremony`.
+//!
+//! What a reload keeps is `SignUp::checkpoint`: the stage, the email, the account id, the vault's address and the sealed
+//! recovery sheet. No password, verifier or ticket is in it.
+#![deny(unsafe_code)]
+
+use data_encoding::BASE64URL_NOPAD;
+use rightkit_cloudflare_setup::ConsentRequest;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+use crate::account::{self, AccountRequest, Provision};
+use crate::crypt::{aead_open, aead_seal, random_array, NONCE_LEN};
+use crate::error::{Code, CoreError, Result};
+use crate::origin::PinnedOrigin;
+use crate::session::Core;
+
+const REDIRECT_AAD: &[u8] = b"ward/cloudflare-redirect/1";
+
+/// What contract C1 and the vault format give sign-up. Implemented over `rightkit-password-vault`.
+pub trait KeyCeremony {
+    /// The C1 strength floor, checked before any key derivation.
+    fn check_strength(&self, master: &str) -> Result<()>;
+    /// Create the vault of `account_id` and keep it open. The recovery code it returns must open it (R9).
+    fn create_vault(&mut self, account_id: &str, master: &str) -> Result<CreatedVault>;
+    /// Drop the vault just created: the account that owns it was not made.
+    fn discard_vault(&mut self);
+    /// Seal bytes under a key of the open vault, so a reload can show them again after unlock.
+    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>>;
+    fn open(&self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>>;
+}
+
+/// The public half of what a new vault gives setup, and its one secret, the recovery code.
+pub struct CreatedVault {
+    /// The C2 proof key, and the salt and cost its keys were derived with: hex, hex, `{memory_kib, ..}`.
+    pub public_key: String,
+    pub salt: String,
+    pub kdf: Value,
+    /// `{entry}`: the root self-enrolment whose `account` is the account id.
+    pub owner_claim: Value,
+    pub recovery_code: Zeroizing<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Account,
+    MasterPassword,
+    /// `POST /signup/email` is in flight.
+    CreatingAccount,
+    RecoverySheet,
+    Connect,
+    /// The account password is needed again for a fresh ticket.
+    SignInAgain,
+    /// The tab is at Cloudflare, or `/cf/provision` is in flight.
+    Provisioning,
+    ProvisionFailed,
+    FirstSync,
+    Done,
+}
+
+/// What the page must now do. Nothing else crosses back.
+pub enum Effect {
+    /// Send, then call the answer method named.
+    SignUp(AccountRequest),
+    SignIn(AccountRequest),
+    Provision(AccountRequest),
+    /// Keep `tab_key` for this tab only and `sealed` in the browser, then go to `url` in this tab.
+    Redirect {
+        url: String,
+        tab_key: Zeroizing<String>,
+        sealed: String,
+    },
+    /// Delete the sealed redirect record.
+    ForgetRedirect,
+    None,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Checkpoint {
+    stage: Stage,
+    email: String,
+    account_id: String,
+    sync_worker: Option<String>,
+    sheet: Option<Vec<u8>>,
+    local_only: bool,
+    #[serde(default)]
+    left: bool,
+    public_key: String,
+    salt: String,
+    kdf: Value,
+    owner_claim: Value,
+}
+
+/// The recovery sheet's secrets and facts. Sealed at rest.
+#[derive(Serialize, Deserialize)]
+struct SheetSecret {
+    recovery_code: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RedirectRecord {
+    state: String,
+    code_verifier: String,
+    level1_session: String,
+    expires_at: u64,
+}
+
+pub struct SignUpConfig {
+    pub cloudflare_client_id: String,
+    pub redirect_uri: String,
+    pub worker_bundle_hashes: Value,
+}
+
+/// What the page draws.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View<'a> {
+    pub stage: Stage,
+    /// 1 to 3, as the screens count them.
+    pub step: u8,
+    pub email: &'a str,
+    pub sync_address: Option<&'a str>,
+    /// The vault stays in this browser until Cloudflare is connected.
+    pub local_only: bool,
+    pub error: Option<&'static str>,
+    /// The new vault is open in this tab, so the lock rules apply (P0.4).
+    pub keys_held: bool,
+}
+
+pub struct SignUp {
+    config: SignUpConfig,
+    cp: Checkpoint,
+    /// Held only between the account screen and the sign-in that follows.
+    account_password: Option<Zeroizing<String>>,
+    /// Held only while `/signup/email` is in flight.
+    master: Option<Zeroizing<String>>,
+    error: Option<&'static str>,
+}
+
+impl SignUp {
+    pub fn new(config: SignUpConfig) -> SignUp {
+        SignUp {
+            config,
+            cp: Checkpoint {
+                stage: Stage::Account,
+                email: String::new(),
+                account_id: String::new(),
+                sync_worker: None,
+                sheet: None,
+                local_only: false,
+                left: false,
+                public_key: String::new(),
+                salt: String::new(),
+                kdf: Value::Null,
+                owner_claim: Value::Null,
+            },
+            account_password: None,
+            master: None,
+            error: None,
+        }
+    }
+
+    /// Continue after a reload. A stage that waited on memory the reload lost returns to the screen that asks again.
+    pub fn resume(config: SignUpConfig, checkpoint: &str) -> Result<SignUp> {
+        let cp: Checkpoint = serde_json::from_str(checkpoint)
+            .map_err(|_| CoreError::format("The stored setup is not readable."))?;
+        let mut s = SignUp::new(config);
+        s.cp = cp;
+        s.cp.stage = match s.cp.stage {
+            Stage::MasterPassword | Stage::CreatingAccount => Stage::Account,
+            Stage::SignInAgain | Stage::ProvisionFailed => Stage::Connect,
+            other => other,
+        };
+        Ok(s)
+    }
+
+    /// What to store after every call. `None` before there is anything a reload must keep.
+    pub fn checkpoint(&self) -> Result<Option<String>> {
+        if self.cp.account_id.is_empty() {
+            return Ok(None);
+        }
+        serde_json::to_string(&self.cp)
+            .map(Some)
+            .map_err(|_| CoreError::internal())
+    }
+
+    pub fn view(&self) -> View<'_> {
+        let step = match self.cp.stage {
+            Stage::Account | Stage::MasterPassword | Stage::CreatingAccount => 1,
+            Stage::RecoverySheet => 2,
+            _ => 3,
+        };
+        View {
+            stage: self.cp.stage,
+            step,
+            email: &self.cp.email,
+            sync_address: self.cp.sync_worker.as_deref(),
+            local_only: self.cp.local_only,
+            error: self.error,
+            keys_held: self.cp.stage == Stage::RecoverySheet,
+        }
+    }
+
+    fn at(&mut self, stages: &[Stage]) -> Result<()> {
+        if stages.contains(&self.cp.stage) {
+            self.error = None;
+            Ok(())
+        } else {
+            Err(CoreError::invalid("That step is not the current one."))
+        }
+    }
+
+    /// Record a refusal for the screen and stay at `stage`.
+    fn refuse(&mut self, stage: Stage, error: CoreError) -> Effect {
+        self.cp.stage = stage;
+        self.error = Some(error.message());
+        Effect::None
+    }
+
+    /// Screen 1: the level-1 email and account password. Also how the person goes back and changes them.
+    pub fn account(&mut self, email: &str, account_password: &str) -> Result<Effect> {
+        self.at(&[Stage::Account, Stage::MasterPassword])?;
+        let email = match account::normalize_email(email) {
+            Ok(email) => email,
+            Err(error) => return Ok(self.refuse(Stage::Account, error)),
+        };
+        if account_password.chars().count() < account::MIN_ACCOUNT_PASSWORD_CHARS {
+            return Ok(self.refuse(
+                Stage::Account,
+                CoreError::invalid("The account password needs at least 8 characters."),
+            ));
+        }
+        self.account_password = Some(Zeroizing::new(account_password.to_string()));
+        self.cp.email = email;
+        self.cp.stage = Stage::MasterPassword;
+        Ok(Effect::None)
+    }
+
+    /// Screen 2: the master password. Refused if it is the account password or below the floor; nothing is created and
+    /// no account is made until it passes. The account id comes first because the keys are derived with it (C1).
+    pub fn master_password(
+        &mut self,
+        master: Zeroizing<String>,
+        keys: &dyn KeyCeremony,
+    ) -> Result<Effect> {
+        self.at(&[Stage::MasterPassword])?;
+        let Some(account_password) = self.account_password.clone() else {
+            return Ok(self.refuse(
+                Stage::Account,
+                CoreError::invalid("Enter your email again."),
+            ));
+        };
+        // Compared as the service would hash them, so two spellings of one password count as one.
+        if account::account_pw_verifier(&self.cp.email, &master)?
+            == account::account_pw_verifier(&self.cp.email, &account_password)?
+        {
+            return Ok(self.refuse(
+                Stage::MasterPassword,
+                CoreError::invalid(
+                    "The master password must be different from the account password.",
+                ),
+            ));
+        }
+        // The floor comes before the account: a password that cannot make a vault must not make an account.
+        if let Err(error) = keys.check_strength(&master) {
+            return Ok(self.refuse(Stage::MasterPassword, error));
+        }
+        let request = account::signup_email(&self.cp.email, &account_password)?;
+        self.master = Some(master);
+        self.cp.stage = Stage::CreatingAccount;
+        Ok(Effect::SignUp(request))
+    }
+
+    pub fn signup_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+        keys: &mut dyn KeyCeremony,
+    ) -> Result<Effect> {
+        self.at(&[Stage::CreatingAccount])?;
+        let master = self.master.take().ok_or_else(CoreError::internal)?;
+        let account_id = match account::read_signup(status, body) {
+            Ok(id) => id,
+            Err(error) => {
+                let back = if error.code() == Code::Conflict {
+                    Stage::Account
+                } else {
+                    Stage::MasterPassword
+                };
+                return Ok(self.refuse(back, error));
+            }
+        };
+        let created = keys.create_vault(&account_id, &master);
+        drop(master);
+        let created = match created {
+            Ok(created) => created,
+            Err(error) => {
+                keys.discard_vault();
+                return Ok(self.refuse(Stage::MasterPassword, error));
+            }
+        };
+        let secret = SheetSecret {
+            recovery_code: created.recovery_code.to_string(),
+        };
+        let plain = Zeroizing::new(serde_json::to_vec(&secret).map_err(|_| CoreError::internal())?);
+        drop(Zeroizing::new(secret.recovery_code));
+        self.cp.sheet = Some(keys.seal(&plain)?);
+        self.cp.account_id = account_id;
+        self.cp.public_key = created.public_key;
+        self.cp.salt = created.salt;
+        self.cp.kdf = created.kdf;
+        self.cp.owner_claim = created.owner_claim;
+        self.cp.stage = Stage::RecoverySheet;
+        Ok(Effect::None)
+    }
+
+    /// The recovery code for the sheet. Only until the person says it is saved, and only with the vault open.
+    pub fn recovery_code(&self, keys: &dyn KeyCeremony) -> Result<Zeroizing<String>> {
+        let sealed = self
+            .cp
+            .sheet
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("The recovery sheet is no longer kept."))?;
+        let plain = keys.open(sealed)?;
+        let secret: SheetSecret = serde_json::from_slice(&plain)
+            .map_err(|_| CoreError::format("The stored recovery sheet is not readable."))?;
+        Ok(Zeroizing::new(secret.recovery_code))
+    }
+
+    pub fn sheet_saved(&mut self) -> Result<Effect> {
+        self.at(&[Stage::RecoverySheet])?;
+        self.cp.sheet = None;
+        self.cp.stage = Stage::Connect;
+        Ok(Effect::None)
+    }
+
+    /// "Do this later", or going on without sync after a failed setup.
+    pub fn later(&mut self) -> Result<Effect> {
+        self.at(&[Stage::Connect, Stage::SignInAgain, Stage::ProvisionFailed])?;
+        self.cp.local_only = true;
+        self.cp.stage = Stage::Done;
+        self.account_password = None;
+        Ok(Effect::ForgetRedirect)
+    }
+
+    /// The Connect button. Signs in for a level-1 session, then leaves for Cloudflare in this tab.
+    /// Also supports upgrading an already-claimed Worker (`Stage::Done`, `!local_only`, P1.2).
+    pub fn connect(&mut self) -> Result<Effect> {
+        self.at(&[Stage::Connect, Stage::ProvisionFailed, Stage::Done])?;
+        // A level-1 session token is used once (Contracts v1.3), so every departure signs in for a fresh one.
+        match &self.account_password {
+            Some(password) => {
+                let request = account::login_email(&self.cp.email, password, None)?;
+                self.cp.stage = Stage::SignInAgain;
+                Ok(Effect::SignIn(request))
+            }
+            None => {
+                self.cp.stage = Stage::SignInAgain;
+                Ok(Effect::None)
+            }
+        }
+    }
+
+    /// Re-run Cloudflare setup to upgrade an already-claimed vault Worker (P1.2).
+    pub fn upgrade_worker(&mut self) -> Result<Effect> {
+        self.at(&[Stage::Done, Stage::Connect])?;
+        self.cp.stage = Stage::Connect;
+        self.cp.left = false;
+        self.connect()
+    }
+
+    /// The account password typed again after a reload, or with an authenticator code.
+    pub fn sign_in_again(&mut self, account_password: &str, totp_code: &str) -> Result<Effect> {
+        self.at(&[Stage::SignInAgain])?;
+        let request = account::login_email(&self.cp.email, account_password, Some(totp_code))?;
+        self.account_password = Some(Zeroizing::new(account_password.to_string()));
+        Ok(Effect::SignIn(request))
+    }
+
+    pub fn sign_in_answer(&mut self, status: u16, body: &str) -> Result<Effect> {
+        self.at(&[Stage::SignInAgain])?;
+        match account::read_login(status, body) {
+            Ok(signed_in) if signed_in.account_id == self.cp.account_id => {
+                if signed_in.level1_session.is_empty() {
+                    return Ok(self.refuse(
+                        Stage::SignInAgain,
+                        CoreError::new(
+                            Code::Sync,
+                            "Ward's account service did not answer. Try again.",
+                        ),
+                    ));
+                }
+                self.redirect(signed_in.level1_session, signed_in.session_expires_at)
+            }
+            Ok(_) => Ok(self.refuse(
+                Stage::SignInAgain,
+                CoreError::invalid("That sign-in belongs to another account."),
+            )),
+            Err(error) => {
+                self.account_password = None;
+                Ok(self.refuse(Stage::SignInAgain, error))
+            }
+        }
+    }
+
+    fn redirect(&mut self, level1_session: Zeroizing<String>, expires_at: u64) -> Result<Effect> {
+        let consent = ConsentRequest::new().map_err(|_| CoreError::internal())?;
+        let url = consent
+            .authorize_url(&self.config.cloudflare_client_id, &self.config.redirect_uri)
+            .map_err(|_| CoreError::invalid("This build cannot connect to Cloudflare."))?;
+        let record = RedirectRecord {
+            state: consent.state,
+            code_verifier: consent.code_verifier,
+            level1_session: level1_session.to_string(),
+            expires_at,
+        };
+        let plain = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| CoreError::internal())?);
+        let key = Zeroizing::new(random_array::<32>()?);
+        let (nonce, body) = aead_seal(&key, REDIRECT_AAD, &plain)?;
+        let mut sealed = nonce.to_vec();
+        sealed.extend_from_slice(&body);
+        self.cp.local_only = false;
+        self.cp.stage = Stage::Provisioning;
+        self.account_password = None;
+        Ok(Effect::Redirect {
+            url,
+            tab_key: Zeroizing::new(BASE64URL_NOPAD.encode(key.as_slice())),
+            sealed: BASE64URL_NOPAD.encode(&sealed),
+        })
+    }
+
+    /// The tab is back from Cloudflare with `query`. Needs no open vault.
+    pub fn returned(
+        &mut self,
+        query: &str,
+        tab_key: &str,
+        sealed: &str,
+        now_seconds: u64,
+    ) -> Result<Effect> {
+        self.at(&[Stage::Provisioning])?;
+        let failed = |s: &mut SignUp, message: &'static str| {
+            s.refuse(Stage::ProvisionFailed, CoreError::invalid(message));
+            Ok(Effect::ForgetRedirect)
+        };
+        let Some(record) = open_redirect(tab_key, sealed) else {
+            return failed(self, "This tab lost its place. Connect Cloudflare again.");
+        };
+        let consent = ConsentRequest {
+            state: record.state,
+            code_verifier: record.code_verifier,
+        };
+        let Ok(code) = consent.code_from_return(query) else {
+            return failed(
+                self,
+                "Cloudflare did not grant access. Connect again to retry.",
+            );
+        };
+        if record.expires_at <= now_seconds {
+            return failed(self, "Too long passed at Cloudflare. Connect again.");
+        }
+        let request = account::provision(&Provision {
+            level1_session: &record.level1_session,
+            oauth_code: &code,
+            code_verifier: &consent.code_verifier,
+            redirect_uri: &self.config.redirect_uri,
+            worker_bundle_hashes: &self.config.worker_bundle_hashes,
+            owner_claim: &self.cp.owner_claim,
+            public_key: &self.cp.public_key,
+            salt: &self.cp.salt,
+            kdf: &self.cp.kdf,
+        })?;
+        drop(Zeroizing::new(record.level1_session));
+        Ok(Effect::Provision(request))
+    }
+
+    pub fn provision_answer(&mut self, status: u16, body: &str) -> Result<Effect> {
+        self.at(&[Stage::Provisioning])?;
+        match account::read_provision(status, body) {
+            Ok(origin) => {
+                self.cp.sync_worker = Some(origin.as_str().to_string());
+                self.cp.stage = Stage::FirstSync;
+            }
+            Err(error) => {
+                self.refuse(Stage::ProvisionFailed, error);
+            }
+        }
+        Ok(Effect::ForgetRedirect)
+    }
+
+    /// Answer to `POST /cf/provision`, sealing `sync_worker_url` immediately under the open vault
+    /// when `core` is available so the Worker URL never needs to sit unsealed in browser storage.
+    pub fn provision_answer_sealed(
+        &mut self,
+        status: u16,
+        body: &str,
+        core: &Core,
+    ) -> Result<(Effect, Option<String>)> {
+        let effect = self.provision_answer(status, body)?;
+        let sealed = if self.cp.stage == Stage::FirstSync {
+            Some(self.sealed_sync_address(core)?)
+        } else {
+            None
+        };
+        Ok((effect, sealed))
+    }
+
+    /// The pinned address the first sync must use.
+    pub fn sync_origin(&self) -> Option<PinnedOrigin> {
+        self.cp
+            .sync_worker
+            .as_deref()
+            .and_then(|u| PinnedOrigin::parse(u).ok())
+    }
+
+    /// The address to keep for sync, sealed by the open vault of this sign-up.
+    pub fn sealed_sync_address(&self, core: &Core) -> Result<String> {
+        if self.cp.stage != Stage::FirstSync || core.account() != self.cp.account_id {
+            return Err(CoreError::invalid("There is no first sync to run."));
+        }
+        core.seal_sync_address(&self.sync_origin().ok_or_else(CoreError::internal)?)
+    }
+
+    /// The person left the last screen: sign-up is not taken up again by itself.
+    pub fn leave(&mut self) -> Result<Effect> {
+        self.cp.left = true;
+        Ok(Effect::None)
+    }
+
+    /// "Turn on sync" on a vault that was kept on this device only.
+    pub fn turn_on_sync(&mut self) -> Result<Effect> {
+        self.at(&[Stage::Done, Stage::Connect])?;
+        if self.cp.stage == Stage::Done && !self.cp.local_only {
+            return Err(CoreError::invalid("Sync is already set up."));
+        }
+        self.cp.stage = Stage::Connect;
+        self.cp.left = false;
+        Ok(Effect::None)
+    }
+
+    pub fn first_sync_done(&mut self) -> Result<Effect> {
+        self.at(&[Stage::FirstSync])?;
+        self.cp.stage = Stage::Done;
+        Ok(Effect::None)
+    }
+}
+
+/// Is a sign-up started whose last screen has not been left?
+pub fn sign_up_pending(checkpoint: Option<&str>) -> bool {
+    checkpoint
+        .and_then(|c| serde_json::from_str::<Checkpoint>(c).ok())
+        .is_some_and(|c| !c.left)
+}
+
+/// Does sign-up take the screen from a browser that holds a vault? Yes when the tab is back from Cloudflare, or the
+/// vault is open and sign-up has not been left.
+pub fn sign_up_takes_over(
+    checkpoint: Option<&str>,
+    has_redirect: bool,
+    query: &str,
+    unlocked: bool,
+) -> bool {
+    (has_redirect && !query.is_empty()) || (unlocked && sign_up_pending(checkpoint))
+}
+
+fn open_redirect(tab_key: &str, sealed: &str) -> Option<RedirectRecord> {
+    let key = Zeroizing::new(BASE64URL_NOPAD.decode(tab_key.as_bytes()).ok()?);
+    let key: &[u8; 32] = key.as_slice().try_into().ok()?;
+    let sealed = BASE64URL_NOPAD.decode(sealed.as_bytes()).ok()?;
+    if sealed.len() <= NONCE_LEN {
+        return None;
+    }
+    let (nonce, body) = sealed.split_at(NONCE_LEN);
+    let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
+    let plain = aead_open(key, REDIRECT_AAD, nonce, body)?;
+    serde_json::from_slice(&plain).ok()
+}
+
+#[cfg(test)]
+#[path = "signup_tests.rs"]
+mod tests;

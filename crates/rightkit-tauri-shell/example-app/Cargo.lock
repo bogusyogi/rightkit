@@ -2830,7 +2830,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.18"
+version = "0.5.19"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -2854,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.16"
+version = "0.9.17"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -2872,7 +2872,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon-lan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",

@@ -131,7 +131,7 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
         return Data(#"{"lines":["1 Way"],"line1":"1 Way","line2":null,"city":"City","region":"R","postal_code":"10001","country":"US"}"#.utf8)
     }
     func generatePassword(optionsJSON: String) throws -> Data { calls.append("generate"); return Data(generatedJSON.utf8) }
-    func enrol(path: String, password: String, secretKey: String) throws -> Data { calls.append("enrol"); return enrolledKey }
+    func enrol(path: String, password: String) throws -> Data { calls.append("enrol"); return enrolledKey }
 }
 
 private actor RecordingIdentityStore: IdentityStoreClient {
@@ -432,7 +432,7 @@ final class VaultViewModelsTests: XCTestCase {
         let library = FullFakeVaultLibrary()
         library.enrolledKey = Data(repeating: 0x33, count: 31)
         let controller = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil, enrolLibrary: library)
-        let unlocked = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let unlocked = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(unlocked)
         XCTAssertEqual(controller.phase, .biometricsInvalidated)
         XCTAssertNotNil(controller.lastError)
@@ -472,7 +472,7 @@ final class VaultViewModelsTests: XCTestCase {
         // An unlock or enrolment asked for before the copy and key are gone is refused, or it would write them back.
         let unlockedAgain = await controller.unlockWithBiometry(reason: "Unlock")
         XCTAssertFalse(unlockedAgain)
-        let enrolledAgain = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let enrolledAgain = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(enrolledAgain)
         XCTAssertEqual(controller.phase, .unpaired)
 
@@ -546,7 +546,7 @@ final class VaultViewModelsTests: XCTestCase {
         } catch let error as ProviderError {
             guard case .failed = error else { return XCTFail("unexpected error \(error)") }
         }
-        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let enrolled = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(enrolled)
 
         await gate.open()
@@ -641,7 +641,7 @@ final class VaultViewModelsTests: XCTestCase {
         XCTAssertTrue(opened)
 
         library.enrolledKey = Data([1])
-        let enrolled = await controller.enrolWithPassphrase(password: "p", secretKey: "s")
+        let enrolled = await controller.enrolWithPassphrase(password: "p")
         XCTAssertFalse(enrolled)
         XCTAssertEqual(controller.phase, .biometricsInvalidated)
         XCTAssertFalse(controller.isUnlocked)

@@ -17,18 +17,19 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use base64ct::{Base64, Encoding};
 use rightkit_agent_tools::app_contract::AppContract;
 use rightkit_agent_tools::contract_entry::handle_read_only_entry;
 use rightkit_crash::{install_process_hook, CrashConfig, ProcessKind};
 use rightkit_credentials::{Config, Namespace, Store};
-use rightkit_daemon::{PeerPolicy, Service, Suite};
+use rightkit_daemon::{verify_parent_signed, PeerPolicy, Service, Suite};
 use rightkit_job_queue::{
     exit_with_error, read_only_reply, run_cli_delivered, serve, CommandSet, Dispatcher,
     CONTRACT_VERSION,
 };
 use rightkit_password_vault::broker::{Broker, BrokerConfig};
 use rightkit_password_vault::engine::{
-    AgentHook, OsKeyStore, SecretKeyStore, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS,
+    AgentHook, DeviceKeyStore, OsKeyStore, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS,
     METHODS, OWNER_LINE_METHODS,
 };
 use rightkit_password_vault::KdfParams;
@@ -39,10 +40,18 @@ use rightkit_vault_sync::driver::{https, DriverConfig, SyncHost, SYNC_METHODS};
 use rightkit_vault_workload::owner::{WorkloadHost, WORKLOAD_METHODS};
 use serde_json::json;
 
+use crate::account::{AccountCommands, ServiceTransport};
+use crate::alias::AliasHost;
+use crate::autofill_copy::{group_container_file, AutofillCopy, AutofillKeySync};
 use crate::browser::BrowserGuard;
+use crate::fill_queue::BrowserFillQueue;
+use crate::grants::GrantHost;
 use crate::health::HealthHost;
 use crate::import::ImportHost;
+use crate::pairing::{BrowserPairing, PairingStore};
 use crate::passkey::PasskeyHost;
+use crate::passkey_sync::{run_program, PasskeySync};
+use crate::popup::{PopupVault, CLEAR_AFTER};
 use crate::session::watch_session;
 use crate::ssh::SshHost;
 use crate::{agent_ssh, commands, hook, host, Changed, SiblingService};
@@ -80,6 +89,10 @@ pub struct VaultFiles {
     pub sync_dir: &'static str,
     pub workload_dir: &'static str,
     pub ssh_dir: &'static str,
+    /// The sites the browser is never to ask about, in `vault_dir`.
+    pub never_file: &'static str,
+    /// The ids last used from the browser, in `vault_dir`.
+    pub recent_file: &'static str,
 }
 
 impl VaultFiles {
@@ -92,17 +105,21 @@ impl VaultFiles {
         sync_dir: "sync",
         workload_dir: "workload",
         ssh_dir: "ssh",
+        never_file: "never-ask.json",
+        recent_file: "recent.json",
     };
 }
 
 /// The credential store namespaces of the vault and its features.
 #[derive(Debug, Clone)]
 pub struct VaultCredentials {
-    /// Holds this device's vault Secret Key, under `key_account`.
+    /// Holds this device's own vault key, under `key_account`.
     pub vault: String,
     pub key_account: &'static str,
     pub sync: String,
     pub workload: String,
+    /// Holds the browsers the owner paired and each one's request counter.
+    pub browser: String,
 }
 
 /// The broker's service name and the `hello` app labels it tells apart.
@@ -125,6 +142,14 @@ pub struct SiblingNames {
     pub program: &'static str,
 }
 
+/// Shared macOS Data Protection Keychain coordinates for syncing the AutoFill extension's root key (ISS-14).
+#[derive(Debug, Clone, Copy)]
+pub struct AutofillKeychain {
+    pub access_group: &'static str,
+    pub service: &'static str,
+    pub account: &'static str,
+}
+
 /// Everything the app decides about the vault.
 #[derive(Debug, Clone)]
 pub struct VaultConfig {
@@ -137,8 +162,21 @@ pub struct VaultConfig {
     pub browser: SiblingNames,
     /// The passkey provider, the one program that may make or use a passkey.
     pub passkeys: SiblingNames,
+    /// The passkey provider program beside the engine that is run with `--sync` on Windows after an unlock or a change of
+    /// passkeys. `None`, and on every other system, nothing is run.
+    pub passkey_sync: Option<&'static str>,
     /// Who may call the broker and the two services.
     pub signers: PeerPolicy,
+    /// When set, `--stdio` also requires its parent process to carry a matching OS code signature
+    /// (macOS Team ID / Developer ID, Windows Authenticode; Contract C7 v1.1 / S14) in addition to
+    /// [`LAUNCH_SECRET_ENV`]. Installed signed apps set this to their release [`PeerPolicy`].
+    pub parent_signers: Option<PeerPolicy>,
+    /// The App Group the macOS AutoFill extension reads the vault copy from, and the copy's file name. `None`, and on
+    /// every other system, no copy is written.
+    pub autofill_copy: Option<(&'static str, &'static str)>,
+    /// Optional macOS Data Protection Keychain group coordinates where the engine syncs the vault root key
+    /// alongside [`Self::autofill_copy`] behind biometry (`RightKitRootKeyStore` compatible).
+    pub autofill_keychain: Option<AutofillKeychain>,
     /// The start of an agent's SSH pipe name on Windows.
     pub ssh_pipe_prefix: &'static str,
     /// The name an open or sealed export carries.
@@ -161,18 +199,84 @@ pub fn window_methods() -> Vec<&'static str> {
         .chain(vault)
         .chain(crate::import::METHODS.iter().copied())
         .chain(crate::health::METHODS.iter().copied())
+        .chain(crate::account::METHODS.iter().copied())
+        .chain(crate::alias::METHODS.iter().copied())
+        .chain(crate::pairing::METHODS.iter().copied())
+        .chain(crate::grants::WINDOW_GRANT_METHODS.iter().copied())
+        .chain(crate::agent_ssh::SYSTEM_SSH_METHODS.iter().copied())
         .chain(SYNC_METHODS.iter().copied())
         .chain(WORKLOAD_METHODS.iter().copied())
-        .collect()
+        .fold(Vec::new(), |mut all, method| {
+            if !all.contains(&method) {
+                all.push(method);
+            }
+            all
+        })
+}
+
+/// The environment variable a parent hands the engine its launch secret in.
+pub const LAUNCH_SECRET_ENV: &str = "RIGHTKIT_ENGINE_LAUNCH";
+const LAUNCH_SECRET_BYTES: usize = 32;
+
+/// A launch secret for one engine process. The app that starts `<engine> --stdio` makes a new one for every start and
+/// sets [`LAUNCH_SECRET_ENV`] on the child.
+pub fn new_launch_secret() -> Result<String, String> {
+    let mut random = [0u8; LAUNCH_SECRET_BYTES];
+    getrandom::fill(&mut random).map_err(|_| "no random numbers are available".to_string())?;
+    Ok(Base64::encode_string(&random))
+}
+
+/// Contract C7: `--stdio` serves the window's owner methods, so it refuses to start without its parent's secret.
+/// The check stops a bare launch of the engine. It cannot tell which program made the secret up: the parent is not
+/// authenticated by this.
+fn require_launch_secret(found: Option<String>) -> Result<(), &'static str> {
+    let well_formed = found
+        .and_then(|text| Base64::decode_vec(&text).ok())
+        .is_some_and(|bytes| bytes.len() == LAUNCH_SECRET_BYTES);
+    if well_formed {
+        Ok(())
+    } else {
+        Err("the engine serves only the app that starts it")
+    }
+}
+
+/// Reads the launch secret and takes it out of the environment, so no program this engine starts inherits it.
+fn take_launch_secret() -> Option<String> {
+    let found = std::env::var(LAUNCH_SECRET_ENV).ok();
+    std::env::remove_var(LAUNCH_SECRET_ENV);
+    found
+}
+
+/// Contract C7 v1.1 (S14): when the app configures `parent_signers`, `--stdio` refuses to serve
+/// unless the launching parent process carries a matching OS code signature on macOS and Windows.
+fn require_parent_signed(policy: Option<&PeerPolicy>) -> Result<(), String> {
+    let Some(policy) = policy else {
+        return Ok(());
+    };
+    match verify_parent_signed(policy) {
+        Ok(()) => Ok(()),
+        // Linux has no OS process code-signing identity; the launch secret remains enforced.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        Err(rightkit_daemon::SignatureError::Unsupported(_)) => Ok(()),
+        Err(err) => Err(format!(
+            "the parent process is not signed by the app: {err}"
+        )),
+    }
 }
 
 /// The whole program: the arguments decide between the sidecar and the one-shot command line. Ends the process.
 /// Fresh vaults always use the native SQLite record store; portable backups and existing files remain readable
 /// without automatic on-device migration.
 pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
+    // Before anything starts a thread or a child.
+    let launch = take_launch_secret();
     if let Some(code) = without_a_store(&args, config, &mut io::stdout().lock(), &mut io::stderr())
     {
         std::process::exit(code);
+    }
+    let serving = args.first().is_none_or(|first| first == "--stdio");
+    if serving {
+        require_launch_secret(launch).unwrap_or_else(|e| exit_with_error("launch_refused", e, 2));
     }
     // The app makes its release-or-test decision here, before any store opens.
     let data = (config.data_root)().unwrap_or_else(|e| exit_with_error("data_root", &e, 1));
@@ -181,9 +285,11 @@ pub fn run(args: Vec<String>, config: &EngineConfig) -> ! {
         CrashConfig::new(config.name, config.version, data.join("crashes")),
     );
 
-    if args.first().is_none_or(|first| first == "--stdio") {
-        let vault = (config.vault)()
-            .and_then(|vault| start_vault(config, &vault, &data))
+    if serving {
+        let vault_cfg = (config.vault)().unwrap_or_else(|e| exit_with_error("vault_start", &e, 1));
+        require_parent_signed(vault_cfg.parent_signers.as_ref())
+            .unwrap_or_else(|e| exit_with_error("launch_refused", &e, 2));
+        let vault = start_vault(config, &vault_cfg, &data)
             .unwrap_or_else(|e| exit_with_error("vault_start", &e, 1));
         watch_session(Arc::clone(&vault.broker), config.name)
             .unwrap_or_else(|e| exit_with_error("session_watch", &e, 1));
@@ -230,7 +336,7 @@ fn store(namespace: &str) -> Result<Store, String> {
     Ok(Store::open(Config::new(namespace)))
 }
 
-/// Where this device's vault Secret Key is kept.
+/// Where this device's own vault key is kept.
 fn vault_key(config: &VaultConfig) -> Result<OsKeyStore, String> {
     Ok(OsKeyStore::new(
         store(&config.credentials.vault)?,
@@ -242,7 +348,104 @@ fn vault_file(files: &VaultFiles, data: &Path) -> PathBuf {
     data.join(files.vault_dir).join(files.vault_file)
 }
 
-/// The vault command set over the vault file under the app data root, its device Secret Key in the OS credential
+/// The paired browsers in the OS credential store.
+struct StoredPairings(Store);
+
+/// The account the pairing record is kept under.
+const PAIRINGS_ACCOUNT: &str = "paired-browsers";
+
+impl PairingStore for StoredPairings {
+    fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        self.0
+            .get(PAIRINGS_ACCOUNT)
+            .map(|found| found.map(|secret| secret.expose_bytes().to_vec()))
+            .map_err(|e| e.to_string())
+    }
+
+    fn save(&self, bytes: &[u8]) -> Result<(), String> {
+        let secret = rightkit_credentials::Secret::from_bytes(bytes.to_vec());
+        self.0
+            .set(PAIRINGS_ACCOUNT, &secret)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// A small private file, replaced whole.
+struct StoredFile(PathBuf);
+
+impl PairingStore for StoredFile {
+    fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        match std::fs::read(&self.0) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn save(&self, bytes: &[u8]) -> Result<(), String> {
+        rightkit_fs::atomic_write_private(&self.0, bytes).map_err(|e| e.to_string())
+    }
+}
+
+/// The passkey list teller, on Windows, for an app that names a provider program.
+fn passkey_sync(config: &VaultConfig) -> Result<Option<Arc<PasskeySync>>, String> {
+    let Some(program) = config.passkey_sync.filter(|_| cfg!(windows)) else {
+        return Ok(None);
+    };
+    let engine = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = engine.parent().ok_or("the engine has no folder")?;
+    Ok(Some(PasskeySync::new(run_program(folder.join(program)))))
+}
+
+#[cfg(target_os = "macos")]
+struct MacosAutofillKeySync(AutofillKeychain);
+
+#[cfg(target_os = "macos")]
+impl AutofillKeySync for MacosAutofillKeySync {
+    fn store_root_key(&self, key: &[u8; 32]) -> Result<(), String> {
+        use rightkit_credentials::macos::{set_group_secret, GroupPresence};
+        set_group_secret(
+            self.0.access_group,
+            self.0.service,
+            self.0.account,
+            key,
+            GroupPresence::BiometryCurrentSet,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    fn remove_root_key(&self) -> Result<(), String> {
+        rightkit_credentials::macos::delete_group_secret(
+            self.0.access_group,
+            self.0.service,
+            self.0.account,
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// The AutoFill copy, on macOS, for an app that names a group.
+fn autofill_copy(config: &VaultConfig, data: &Path) -> Option<Arc<AutofillCopy>> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let (group, file) = config.autofill_copy?;
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    #[cfg(target_os = "macos")]
+    let key_sync: Option<Arc<dyn AutofillKeySync>> = config
+        .autofill_keychain
+        .map(|kc| Arc::new(MacosAutofillKeySync(kc)) as Arc<dyn AutofillKeySync>);
+    #[cfg(not(target_os = "macos"))]
+    let key_sync: Option<Arc<dyn AutofillKeySync>> = None;
+    Some(AutofillCopy::new_with_key_sync(
+        vault_file(&config.files, data),
+        group_container_file(&home, group, file),
+        key_sync,
+    ))
+}
+
+/// The vault command set over the vault file under the app data root, this device's own key in the OS credential
 /// store. Fresh vaults always use the native SQLite record store.
 fn vault_commands(
     config: &VaultConfig,
@@ -262,7 +465,7 @@ fn vault_commands_with_store(
     files: &VaultFiles,
     data: &Path,
     kdf: KdfParams,
-    key_store: Box<dyn SecretKeyStore>,
+    key_store: Box<dyn DeviceKeyStore>,
     hook: Arc<dyn AgentHook>,
 ) -> Result<VaultCommands, String> {
     rightkit_fs::ensure_private_dir(&data.join(files.vault_dir)).map_err(|e| e.to_string())?;
@@ -323,13 +526,15 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
     let files = &config.files;
     // The standard connectors over the system HTTP transport. No custom connector definitions yet: the owner's
     // trusted store for them does not exist, so the list is empty rather than read from anywhere else.
+    let fill_queue = Arc::new(BrowserFillQueue::new());
     let agent = AgentEngine::new(AgentConfig {
         transport: Arc::new(HttpTransport::new()),
         custom_connectors: Vec::new(),
         clock: None,
         halt_marker: Some(data.join(files.vault_dir).join(files.halt_file)),
     })
-    .map_err(|e| format!("agent engine: {e}"))?;
+    .map_err(|e| format!("agent engine: {e}"))?
+    .with_fill_sink(Arc::clone(&fill_queue) as Arc<dyn rightkit_vault_agent::FillSink>);
     let agent = Arc::new(agent);
     let ssh = SshHost::start(
         agent_ssh::ssh_directory(Arc::clone(&agent)),
@@ -340,7 +545,7 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
         vault_file: vault_file(files, data),
         settings_dir: data.join(files.sync_dir),
         store: store(&config.credentials.sync)?,
-        secret_key: Arc::new(vault_key(config)?),
+        device_key: Arc::new(vault_key(config)?),
         format_prefix: config.format_prefix.to_string(),
         notice: engine.notice,
         connect: https(),
@@ -359,27 +564,68 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
     let health = HealthHost::new();
     let passkeys = PasskeyHost::new(changed);
     let browser = BrowserGuard::new();
+    let pairing = BrowserPairing::new(Box::new(StoredPairings(store(
+        &config.credentials.browser,
+    )?)));
 
     let mut inner = agent_ssh::notifying_hook(agent, ssh.wake());
     inner = workload.hook(sync.hook(inner));
     inner = hook(health.clone(), hook(import.clone(), inner));
+    let aliases = AliasHost::new();
+    // The window's grant calls go to the hook as it stands here; the layers added below watch agents only.
+    let grants = GrantHost::new(Arc::clone(&inner));
+    inner = hook(aliases.clone(), hook(grants.clone(), inner));
+    inner = hook(pairing.clone(), inner);
+    if let Some(copy) = autofill_copy(config, data) {
+        copy.keep_current(engine.notice)?;
+        inner = hook(copy, inner);
+    }
+    if let Some(sync) = passkey_sync(config)? {
+        sync.keep_told(engine.notice)?;
+        inner = hook(sync, inner);
+    }
     // Outermost: it sees every agent call, to tell the browser extension whether an agent is at work.
     inner = browser.hook(hook(passkeys.clone(), inner));
 
     let broker = start_broker(engine, config, data, inner)?;
+    passkeys.serve_unlock(broker.command_set());
+    let watching = Arc::clone(&browser);
+    pairing.serve_popup(PopupVault {
+        commands: broker.command_set(),
+        never: Box::new(StoredFile(
+            data.join(files.vault_dir).join(files.never_file),
+        )),
+        agent_at_work: Arc::new(move || watching.busy()),
+        recent: Box::new(StoredFile(
+            data.join(files.vault_dir).join(files.recent_file),
+        )),
+        copy: Arc::new(|value| {
+            rightkit_clipboard::copy_secret(value, CLEAR_AFTER)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }),
+        fill_queue: Some(fill_queue),
+    });
     let siblings = vec![
         browser.start(
             &config.suite,
             &sibling(engine, &config.browser, &config.signers),
+            pairing.clone(),
         )?,
         passkeys.start(
             &config.suite,
             &sibling(engine, &config.passkeys, &config.signers),
         )?,
     ];
-    let window = workload.commands(sync.commands(broker.command_set()));
+    let window = agent_ssh::system_ssh_commands(broker.command_set());
+    let window = workload.commands(sync.commands(window));
+    let window = commands(aliases, commands(grants, commands(pairing, window)));
+    let window: Arc<dyn CommandSet> = Arc::new(AccountCommands::new(
+        commands(health, commands(import, window)),
+        ServiceTransport,
+    ));
     Ok(Vault {
-        window: commands(health, commands(import, window)),
+        window,
         broker,
         ssh,
         siblings,
@@ -443,6 +689,19 @@ mod tests {
         }
     }
 
+    // `pairing` builds without the host crate, so the two spell the gate's methods apart.
+    #[test]
+    fn the_host_and_the_engine_name_the_pairing_checks_alike() {
+        assert_eq!(
+            crate::pairing::AUTHORIZE,
+            rightkit_vault_native_host::upstream::AUTHORIZE
+        );
+        assert_eq!(
+            crate::pairing::PAIR,
+            rightkit_vault_native_host::upstream::PAIR
+        );
+    }
+
     #[test]
     fn the_window_may_call_exactly_these_methods() {
         let mut listed = window_methods();
@@ -454,6 +713,8 @@ mod tests {
             "browser.remove",
             "vault.status",
             "vault.create",
+            "vault.account.create",
+            "vault.account.sign_in",
             "vault.unlock",
             "vault.unlock_device",
             "vault.enroll_device",
@@ -491,10 +752,13 @@ mod tests {
             "vault.sync.join_confirm",
             "vault.sync.join_countersign",
             "vault.sync.join_finish",
+            "vault.sync.sign_in",
             "vault.recovery.kit",
             "vault.recovery.status",
             "vault.recovery.setup",
             "vault.recovery.rotate",
+            "vault.recovery.reset",
+            "vault.recovery.passkey",
             "vault.backup.export",
             "vault.backup.restore",
             "vault.agent.approvals",
@@ -526,7 +790,10 @@ mod tests {
             "vault.edit",
             "vault.events",
             "vault.export.open",
+            "vault.form",
+            "vault.forms",
             "vault.generate.passphrase",
+            "vault.generate.pin",
             "vault.generate.username",
             "vault.generated.clear",
             "vault.generated.forget",
@@ -534,7 +801,19 @@ mod tests {
             "vault.generated.list",
             "vault.generated.reveal",
             "vault.health.dev_files",
+            "vault.browser.pairings",
+            "vault.browser.pair_decide",
+            "vault.browser.unpair",
+            "vault.alias.providers",
+            "vault.alias.create",
+            "vault.grant.list",
+            "vault.grant.show",
+            "vault.grant.revoke",
+            "vault.grant.log",
+            "vault.agent.ssh_system",
+            "vault.agent.ssh_system.set",
             "vault.hotp",
+            "vault.item_type.new",
             "vault.owner.decide",
             "vault.owner.pending",
             "vault.recovery_code.replace",
@@ -570,6 +849,31 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_serves_only_with_a_launch_secret_of_its_parents() {
+        let fresh = new_launch_secret().ok();
+        assert_ne!(fresh, new_launch_secret().ok());
+        assert!(require_launch_secret(fresh).is_ok());
+        for bad in [
+            None,
+            Some(""),
+            Some("1"),
+            Some("c2hvcnQ="),
+            Some("not base64 !"),
+        ] {
+            assert!(
+                require_launch_secret(bad.map(str::to_string)).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(require_parent_signed(None).is_ok());
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let policy = rightkit_daemon::suite_peer_policy();
+            assert!(require_parent_signed(Some(&policy)).is_err());
+        }
+    }
+
+    #[test]
     fn version_help_and_contract_are_answered_without_a_store() {
         let answer = |words: &[&str]| {
             let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
@@ -587,7 +891,7 @@ mod tests {
     #[derive(Default, Clone)]
     struct MemKeyStore(Arc<std::sync::Mutex<Option<Vec<u8>>>>);
 
-    impl SecretKeyStore for MemKeyStore {
+    impl DeviceKeyStore for MemKeyStore {
         fn load(&self) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
             Ok(self
                 .0
@@ -749,7 +1053,7 @@ mod tests {
         let sink: rightkit_password_vault::engine::Sink = Arc::new(|_| {});
         cmds.call(
             "vault.create",
-            &json!({ "password": "synthetic default record store" }),
+            &json!({ "account_id": "made-up-account", "password": "synthetic default record store" }),
             false,
             &sink,
         )?;
@@ -807,7 +1111,7 @@ mod tests {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let (mut legacy, kit) = rightkit_password_vault::Vault::create(
+        let mut legacy = rightkit_password_vault::Vault::create(
             &path,
             "synthetic portable vault",
             "Personal",
@@ -835,7 +1139,6 @@ mod tests {
         drop(legacy);
 
         let keys = MemKeyStore::default();
-        keys.save(kit.secret_key.expose_bytes())?;
         let cmds = vault_commands_with_store(
             &VaultFiles::STANDARD,
             &root.0,
@@ -868,7 +1171,7 @@ mod tests {
         if let Some(parent) = src_vault_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let (mut portable, kit) = rightkit_password_vault::Vault::create(
+        let mut portable = rightkit_password_vault::Vault::create(
             &src_vault_path,
             "synthetic restore password",
             "Personal",
@@ -897,7 +1200,6 @@ mod tests {
         drop(portable);
 
         let src_keys = MemKeyStore::default();
-        src_keys.save(kit.secret_key.expose_bytes())?;
         let ns = Namespace::new("app.example.engine-restore-test")?;
         let src_store =
             Store::open(Config::new(ns.clone()).backend(Arc::new(MemCredBackend::default())));
@@ -905,7 +1207,7 @@ mod tests {
             vault_file: src_vault_path,
             settings_dir: src.0.join(VaultFiles::STANDARD.sync_dir),
             store: src_store,
-            secret_key: Arc::new(src_keys.clone()),
+            device_key: Arc::new(src_keys.clone()),
             format_prefix: "example".into(),
             notice: |_| {},
             connect: https(),
@@ -941,7 +1243,7 @@ mod tests {
             vault_file: dst_vault_path.clone(),
             settings_dir: dst.0.join(VaultFiles::STANDARD.sync_dir),
             store: dst_store,
-            secret_key: Arc::new(dst_keys.clone()),
+            device_key: Arc::new(dst_keys.clone()),
             format_prefix: "example".into(),
             notice: |_| {},
             connect: https(),
@@ -959,7 +1261,6 @@ mod tests {
             &json!({
                 "path": backup_file,
                 "password": "synthetic restore password",
-                "secret_key_kit": kit.secret_key.to_kit_string().as_str(),
             }),
             false,
             &sink,
@@ -971,6 +1272,8 @@ mod tests {
             let mut file: serde_json::Value = serde_json::from_slice(bytes)?;
             if let Some(fields) = file.as_object_mut() {
                 fields.remove("local");
+                // The vault-wide seal over `manifest`, made afresh when the file is rewritten; the unlock below checks it.
+                fields.remove("integrity");
             }
             Ok(file)
         };

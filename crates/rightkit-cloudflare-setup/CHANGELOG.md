@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- `connect`: the same-tab consent request (PKCE S256, contract scopes, no `offline_access`); builds for wasm32.
+- `apply_over`: the same set-up for a host that can only call out asynchronously (a Cloudflare Worker). The
+  orchestrator, spec and errors now build for wasm32; the blocking constructors, sign-in and token storage stay native.
+  `SetupError` gains `Transport`. Features are unchanged.
+
 ## 0.1.1
 
 - Accept Cloudflare Realtime's live `POST /realtime/turn_keys` HTTP 201 `"secret"` field (retaining `"apiToken"` as an alias).

@@ -2,7 +2,7 @@
 // root key, collection records with wrapped keys and sealed names, revision rows (sealed bytes plus public ids), the
 // queue of pending sync operations, and sync cursors.
 //
-// Offline rule: the store never holds a key, a password, a Secret Key, a plaintext title, user name, origin, field or
+// Offline rule: the store never holds a key, a password, a plaintext title, user name, origin, field or
 // secret, or a search index. Every record is shape-checked against the exact fields in `types.ts` before a write opens,
 // and again when it is read back, so a plaintext field added by mistake is refused in both directions.
 //
@@ -11,7 +11,7 @@
 // not stored. Each write (the rows, the queue change and any row delete) is one backend transaction, so a page that
 // closes between steps sees either the old state or the new one.
 //
-// The sync records (the sync state, this browser's sealed device keys, its roster pin and a recovery record) live in the
+// The sync records (the sync state, this browser's sealed device keys and its roster pin) live in the
 // `sync` store under explicit keys. A sync step writes them with the vault in one write (`syncStep`).
 //
 // Tab rule: every tab has its own store and its own unlocked core on the same records. One tab at a time reads the vault,
@@ -50,17 +50,15 @@ export const SYNC_KEYS = {
   state: "syncState",
   deviceKeys: "deviceKeys",
   pin: "pin",
-  recovery: "recoveryRecord",
   generation: "generation",
   origin: "syncOrigin",
 } as const;
 
-/** What the `sync` store holds. Each field is absent until this browser has joined, or has started a recovery. */
+/** What the `sync` store holds. Each field is absent until this browser has joined. */
 export interface SyncRecords {
   readonly syncState?: string;
   readonly deviceKeys?: Envelope;
   readonly pin?: SyncPin;
-  readonly recoveryRecord?: string;
   readonly syncOrigin?: string;
 }
 
@@ -102,16 +100,6 @@ export class StoreError extends Error {
 function check<T>(value: unknown, guard: (v: unknown) => v is T, what: string): T {
   if (!guard(value)) throw new StoreError("invalid", `Refused to store or read a ${what} that is not ciphertext-only.`);
   return value;
-}
-
-function isSyncOriginValue(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 256) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "https:" && parsed.origin === value && parsed.username === "" && parsed.password === "";
-  } catch {
-    return false;
-  }
 }
 
 const staleError = (): StoreError => new StoreError("stale", "This vault changed in another tab. Unlock it again.");
@@ -232,71 +220,33 @@ export class CiphertextStore {
       const state = await get(SYNC_KEYS.state);
       const keys = await get(SYNC_KEYS.deviceKeys);
       const pin = await get(SYNC_KEYS.pin);
-      const record = await get(SYNC_KEYS.recovery);
       const origin = await get(SYNC_KEYS.origin);
       return {
         syncState: state === undefined ? undefined : check(state, isSyncText, "sync state"),
         deviceKeys: keys === undefined ? undefined : check(keys, isEnvelope, "device keys"),
         pin: pin === undefined ? undefined : check(pin, isSyncPin, "pin"),
-        recoveryRecord: record === undefined ? undefined : check(record, isSyncText, "recovery record"),
-        ...(origin === undefined ? {} : { syncOrigin: check(origin, isSyncOriginValue, "sync origin") }),
+        ...(origin === undefined ? {} : { syncOrigin: check(origin, isSyncText, "sync address") }),
       };
     });
   }
 
-  /** Persist the root device identity produced by Rust core (`meta.deviceId`, sealed `deviceKeys`, and `pin`). */
-  saveOwnerClaim(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
+  /** Keep the sealed sync address. Only the core can make one that opens, so a later one replaces it. */
+  setSyncOrigin(sealed: string): Promise<void> {
     return this.alone(async () => {
-      check(meta, isVaultMeta, "vault header");
-      check(deviceKeys, isEnvelope, "device keys");
-      check(pin, isSyncPin, "pin");
-      const held = await this.readMetaNow();
-      if (held === undefined || held.vaultId !== meta.vaultId) throw staleError();
-      const generation = await this.writeNext([
-        { op: "put", store: "meta", key: META_KEY, value: meta },
-        { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
-        { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
-      ]);
-      this.seen = { vaultId: meta.vaultId, generation };
-    });
-  }
-
-  /** Store the pinned bare https sync origin for this vault. Refuses replacing an already-pinned different origin. */
-  setSyncOrigin(origin: string): Promise<void> {
-    return this.alone(async () => {
-      check(origin, isSyncOriginValue, "sync origin");
-      const existing = await this.backend.get("sync", SYNC_KEYS.origin);
-      if (existing !== undefined) {
-        const pinned = check(existing, isSyncOriginValue, "sync origin");
-        if (pinned !== origin) {
-          throw new StoreError("invalid", "This vault is already pinned to another sync server.");
-        }
-        return;
-      }
-      await this.backend.write([{ op: "put", store: "sync", key: SYNC_KEYS.origin, value: origin }]);
+      check(sealed, isSyncText, "sync address");
+      await this.backend.write([{ op: "put", store: "sync", key: SYNC_KEYS.origin, value: sealed }]);
     });
   }
 
   /**
-   * Start a recovery on a browser that holds no vault: the header, this browser's sealed device keys, the roster pin and
-   * the recovery record, in one write. Refused when a vault is already held.
-   */
-  beginRecovery(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, record: string): Promise<void> {
-    return this.alone(async () => {
-      check(record, isSyncText, "recovery record");
-      await this.begin(meta, deviceKeys, pin, [{ op: "put", store: "sync", key: SYNC_KEYS.recovery, value: record }]);
-    });
-  }
-
-  /**
-   * Hold the vault a pairing joined: the header, this browser's sealed device keys and the roster pin, in one write. A
+   * Hold a vault sign-up made: the header record, this browser's sealed device keys and the roster pin, in one write. A
    * sync pass opens from these. Refused when a vault is already held.
    */
   beginJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
-    return this.alone(() => this.begin(meta, deviceKeys, pin, []));
+    return this.alone(() => this.begin(meta, deviceKeys, pin));
   }
 
-  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, more: readonly StoreOp[]): Promise<void> {
+  private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
     check(meta, isVaultMeta, "vault header");
     check(deviceKeys, isEnvelope, "device keys");
     check(pin, isSyncPin, "pin");
@@ -305,7 +255,6 @@ export class CiphertextStore {
       { op: "put", store: "meta", key: META_KEY, value: meta },
       { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
       { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
-      ...more,
     ]);
     this.seen = { vaultId: meta.vaultId, generation };
   }
@@ -339,44 +288,6 @@ export class CiphertextStore {
       this.seen = { vaultId: vault.meta.vaultId, generation: await this.writeNext(ops) };
       return result;
     });
-  }
-
-  /** Drop the recovery record: the person has the new code. */
-  endRecovery(): Promise<void> {
-    return this.alone(() => this.backend.write([{ op: "delete", store: "sync", key: SYNC_KEYS.recovery }]));
-  }
-
-  /**
-   * True when the store holds an empty, unsynced local vault created on this browser: a header is present, there are
-   * no saved revisions or queued sync operations, no sync state or pinned sync origin, no recovery in progress, and no
-   * joined-device roster pin from another root.
-   */
-  isLocalEmptyVault(): Promise<boolean> {
-    return this.alone(() => this.localEmptyNow());
-  }
-
-  /** Wipe the store only if it is still a local empty vault, in one turn, so no other tab can save an item in between. */
-  wipeLocalEmptyVault(): Promise<boolean> {
-    return this.alone(async () => {
-      if (!(await this.localEmptyNow())) return false;
-      await this.clearNow();
-      return true;
-    });
-  }
-
-  private async localEmptyNow(): Promise<boolean> {
-    const meta = await this.readMetaNow();
-    if (meta === undefined) return false;
-    if ((await this.backend.get("sync", SYNC_KEYS.state)) !== undefined) return false;
-    if ((await this.backend.get("sync", SYNC_KEYS.origin)) !== undefined) return false;
-    if ((await this.backend.get("sync", SYNC_KEYS.recovery)) !== undefined) return false;
-    const pinRaw = await this.backend.get("sync", SYNC_KEYS.pin);
-    if (pinRaw !== undefined) {
-      const pin = check(pinRaw, isSyncPin, "pin");
-      if (pin.rootDevice !== meta.deviceId || pin.rosterSeq !== 1) return false;
-    }
-    if ((await this.backend.getAll("pending")).length > 0) return false;
-    return (await this.backend.getAll("revisions")).length === 0;
   }
 
   private clearNow(): Promise<void> {

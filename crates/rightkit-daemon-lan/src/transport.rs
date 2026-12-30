@@ -237,7 +237,7 @@ mod imp {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
 
-    use crate::peer::{verify_peer_is_current_user, PeerError, PeerIdentity};
+    use crate::peer::{verify_peer_is_current_user, verify_peer_uid_in, PeerError, PeerIdentity};
 
     extern "C" {
         fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
@@ -296,11 +296,40 @@ mod imp {
     pub struct Listener {
         l: UnixListener,
         path: PathBuf,
+        /// `None` means current-user only; `Some(uids)` admits peers whose kernel uid is in `uids`.
+        allowed_uids: Option<Vec<u32>>,
     }
 
     impl Listener {
         /// `max_instances` is a Windows pipe-instance cap; a Unix socket has no such notion.
-        pub fn bind(endpoint: &str, _max_instances: u32) -> io::Result<Listener> {
+        pub fn bind(endpoint: &str, max_instances: u32) -> io::Result<Listener> {
+            Self::bind_inner(endpoint, max_instances, None, 0o600)
+        }
+
+        /// Bind a Unix socket admitting only peers whose kernel-verified uid is listed in `allowed_uids`
+        /// (for dedicated service daemons such as `wardd`, P7.1). Mode is set to `0o660` so group-admitted
+        /// OS users can connect while kernel `SO_PEERCRED`/`getpeereid` enforces the exact uid list.
+        /// Fails closed if `allowed_uids` is empty.
+        pub fn bind_for_uids(
+            endpoint: &str,
+            max_instances: u32,
+            allowed_uids: Vec<u32>,
+        ) -> io::Result<Listener> {
+            if allowed_uids.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "allowed_uids must name at least one user",
+                ));
+            }
+            Self::bind_inner(endpoint, max_instances, Some(allowed_uids), 0o660)
+        }
+
+        fn bind_inner(
+            endpoint: &str,
+            _max_instances: u32,
+            allowed_uids: Option<Vec<u32>>,
+            mode: u32,
+        ) -> io::Result<Listener> {
             let path = PathBuf::from(endpoint);
             if let Ok(md) = std::fs::symlink_metadata(&path) {
                 // Only replace a dead socket that we own; never follow or unlink anything else.
@@ -319,13 +348,20 @@ mod imp {
                 let _ = std::fs::remove_file(&path);
             }
             let l = UnixListener::bind(&path)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Listener { l, path })
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            Ok(Listener {
+                l,
+                path,
+                allowed_uids,
+            })
         }
-        /// A peer that is not the current user is `Rejected`; the caller keeps accepting.
+        /// A peer that is not admitted is `Rejected`; the caller keeps accepting.
         pub fn accept(&self) -> io::Result<Accepted> {
             let (s, _) = self.l.accept()?;
-            admit(s, verify_peer_is_current_user)
+            match &self.allowed_uids {
+                None => admit(s, verify_peer_is_current_user),
+                Some(uids) => admit(s, |stream| verify_peer_uid_in(stream, uids)),
+            }
         }
         pub fn wake(&self) {
             let _ = UnixStream::connect(&self.path);

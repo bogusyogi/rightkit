@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0
+
+- `vault.alias.providers` and `.create` work (`rightkit-email-alias`); `vault.passkey.all` includes `user_handle`; health answers include `checkup`.
+- **Breaking:** `assembly::VaultConfig::passkey_sync`: on Windows the provider program is run with `--sync` after an unlock or a passkey change.
+- Added `vault.account.sign_in`: an existing vault on a new computer with the account and the master password (L2's `vault.sync.sign_in`).
+- Added `vault.account.create`: signs up with the account service and makes the vault for that account, refusing an account password equal to the master password.
+- A page click token is for one page load (document id and frame) as well as site and item. Added `popup.create`, `popup.recent` and `popup.copy`, which the app copies and clears itself. **Breaking:** `assembly::VaultFiles::recent_file`.
+- Added `vault.passkey.all` (names and ids) and `vault.passkey.unlock` (the device's own check) on the passkey provider's service.
+- **Breaking:** `assembly::VaultConfig::autofill_copy`: on macOS the engine keeps the sealed vault copy in the app's App Group for the AutoFill extension. It writes no key.
+- **Breaking:** follows file format 3: `DeviceKeyStore` and `DriverConfig::device_key`; there is no Secret Key. The agent endpoint carries the nine `vault.grant.*` methods.
+- An offer reads the vault through the engine's own handle, so a page that causes one does not put off the idle lock. At most 8 paired browsers, so the record fits one Windows credential.
+- Added `popup.offer`, `popup.keep` and `popup.never`: the engine decides whether a browser sign-in is new, a changed password or neither, and keeps the sites never to ask about. **Breaking:** `assembly::VaultFiles` gains `never_file`.
+- Added the extension pop-up's requests (`popup`): status, device unlock, lock, search, item, reveal, one-time code, save and generate, as the window's own commands; reveal, code and save need a click token.
+- **Breaking:** `assembly::run` refuses `--stdio` without a launch secret in `RIGHTKIT_ENGINE_LAUNCH`; the app sets `assembly::new_launch_secret()` on every engine it starts.
+- **Breaking:** the browser extension is paired with the app (`pairing::BrowserPairing`): signed requests with a rising counter, a 15-second single-use click token before a password fill, and pairing approved in the window. `assembly::VaultCredentials` gains `browser`, and the browser host's sibling service also answers `vault.browser.authorize` and `vault.browser.pair`.
+- Added stubs that refuse, for other lanes to build behind: `vault.grant.*` handed to the agent hook (`grants::GrantHost` carries the window's `list`, `show`, `revoke`, `log`), the owner's system SSH agent switch `vault.agent.ssh_system` / `.set` (`agent_ssh::system_ssh_commands`), and `vault.alias.providers` / `vault.alias.create` (`alias::AliasHost`).
+
 ## 0.5.3
 
 - Requires `rightkit-vault-agent` 0.3.0 (hello needs a capability token), `rightkit-vault-workload` 0.2.0 and `rightkit-vault-native-host` 0.2.1.

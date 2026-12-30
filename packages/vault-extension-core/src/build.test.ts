@@ -2,23 +2,19 @@
 // modules, the refusals, the built-folder check and the source policy. Runs on the compiled modules beside this test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
-import { assertClassicScript, buildExtension, checkExtensionDist, pageRulesSource, VENDOR_DIR } from "./build/build.js";
+import { assertClassicScript, buildExtension, CORE_WASM, checkExtensionDist, pageRulesSource, VENDOR_DIR } from "./build/build.js";
 import { codeOnly, extensionPolicy, type ExtensionPolicy } from "./build/policy.js";
 
 const COMPILED = fileURLToPath(new URL(".", import.meta.url));
 
 // A stand-in for the core's compiled page.js: the rules and the page agent, each an export function or const.
 const CORE_PAGE_JS = [
-  "export const MIN_VISIBLE_OPACITY = 0.1;",
-  'export function visibleToPerson(facts) { return facts.hit === "self"; }',
-  "export function originOf(url) { return url; }",
-  "export function submitTargetOf(formAction, buttons) { return formAction; }",
-  "export function capturedPassword(values) { return values[0] ?? null; }",
+  'export const PAGE_MESSAGES = { lock: "vault:lock" };',
   "export function startPageAgent(options) {}",
   "export function pageNotice(options) { return () => {}; }",
   "export function extensionApi() { return globalThis.browser ?? globalThis.chrome; }",
@@ -28,8 +24,8 @@ const CORE_PAGE_JS = [
 test("build: the core's page rules go ahead of content.js as one const, with the export keywords stripped", () => {
   const rules = pageRulesSource(CORE_PAGE_JS);
   assert.match(rules, /^const pageRules = \(\(\) => \{/);
-  assert.match(rules, /return \{ originOf, submitTargetOf, visibleToPerson, capturedPassword, startPageAgent, pageNotice, extensionApi \};/);
-  assert.match(rules, /^function visibleToPerson\(facts\)/m);
+  assert.match(rules, /return \{ startPageAgent, pageNotice, extensionApi \};/);
+  assert.match(rules, /^function pageNotice\(options\)/m);
   assert.equal(/^\s*export\b/m.test(rules), false);
   // Parsed as a classic script: an import or an export anywhere in it would be a syntax error here.
   new Script(`${rules}\nconst compiledContent = 1;`, { filename: "content.js" });
@@ -53,7 +49,7 @@ test("build: an export other than export function or export const is refused, an
   assert.throws(() => pageRulesSource(`${CORE_PAGE_JS}\nexport default 1;`), /exports something other than/);
   assert.throws(() => pageRulesSource(`${CORE_PAGE_JS}\nexport { originOf };`), /exports something other than/);
   assert.throws(() => pageRulesSource(`${CORE_PAGE_JS}\nexport class Extra {}`), /exports something other than/);
-  assert.throws(() => pageRulesSource(CORE_PAGE_JS.replace("export function capturedPassword", "export function other")), /does not define capturedPassword/);
+  assert.throws(() => pageRulesSource(CORE_PAGE_JS.replace("export function extensionApi", "export function other")), /does not define extensionApi/);
   assert.throws(() => pageRulesSource(CORE_PAGE_JS.replace("export function startPageAgent", "export function other")), /does not define startPageAgent/);
 });
 
@@ -187,6 +183,39 @@ test("build: gesture manifest checks the packaged script and repeat evaluation d
     checkExtensionDist(dist, { ...DIST, gestureContentScript: "content.js" });
     writeFileSync(join(dist, "manifest.json"), JSON.stringify(MANIFEST));
     assert.throws(() => checkExtensionDist(dist, { ...DIST, gestureContentScript: "content.js" }), /must not auto-inject/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("policy: the CSP may name 'wasm-unsafe-eval' as a script source, and nothing else is relaxed", () => {
+  const root = extension();
+  try {
+    const run = (csp: string) => {
+      writeFileSync(join(root, "manifest.json"), JSON.stringify({ ...MANIFEST, content_security_policy: { extension_pages: csp } }));
+      extensionPolicy({ root, extensionCsp: csp, coreDist: COMPILED } as ExtensionPolicy)
+        .find((check) => check.name.startsWith("manifest: strict extension CSP"))?.run();
+    };
+    run("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
+    for (const bad of [
+      "script-src 'self' 'unsafe-eval'",
+      "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'",
+      "default-src 'wasm-unsafe-eval'",
+      "script-src 'self' https://cdn.example",
+    ]) {
+      assert.throws(() => run(bad), bad);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("build: the core's WebAssembly is vendored beside its modules, and the signing key check holds", () => {
+  const root = extension();
+  try {
+    buildExtension({ root, ...BUILD });
+    for (const file of CORE_WASM) assert.ok(existsSync(join(root, "dist", VENDOR_DIR, file)), file);
+    extensionPolicy({ root, coreDist: COMPILED } as ExtensionPolicy).find((check) => check.name.startsWith("pairing key"))?.run();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

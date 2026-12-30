@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use rightkit_http::Secret;
+use crate::http::Secret;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

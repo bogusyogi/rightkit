@@ -7,7 +7,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rightkit_http::{Client, ClientConfig, Secret};
+#[cfg(feature = "secrets")]
+use rightkit_http::ClientConfig;
+use rightkit_http::{Client, Secret};
 use rightkit_oauth::browser::{BrowserOpener, SystemBrowser};
 use rightkit_oauth::{
     LoopbackRedirect, MemoryTokenStore, OAuthClient, OAuthConfig, TokenSet, TokenStore,

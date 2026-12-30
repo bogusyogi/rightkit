@@ -1,0 +1,770 @@
+//! The five routes of contract C4.
+
+use std::collections::BTreeMap;
+
+use data_encoding::HEXLOWER;
+use ed25519_dalek::{Signer, SigningKey};
+use hmac::{Hmac, KeyInit, Mac};
+use rightkit_vault_sync_server::{
+    Ticket, ACCESS_TICKET_DOMAIN, ACCOUNT_SERVICE_ORIGIN, LEVEL1_SESSION_DOMAIN,
+    RECOVERY_TICKET_DOMAIN, TICKET_MAX_LIFETIME_S,
+};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::client::normalize_email;
+use crate::cloudflare::{self, Grant};
+use crate::error::{Error, Result};
+use crate::oidc::{self, OidcProvider};
+use crate::provision::{worker_vars, ProvisionRequest, Provisioner, CLEANUP_CRON, VAULT_APP};
+use crate::store::{Account, AccountStore};
+use crate::totp;
+use crate::{HttpCall, Outbound};
+
+pub const API_PREFIX: &str = "/api/account/v1";
+pub const MAX_BODY_BYTES: usize = 32 * 1024;
+/// A new `workers.dev` route can take a few seconds to answer.
+const CLAIM_ATTEMPTS: usize = 3;
+
+pub struct AccountConfig {
+    /// Ed25519 seed the tickets are signed with.
+    pub ticket_seed: [u8; 32],
+    /// The registered Cloudflare OAuth client.
+    pub cf_client_id: String,
+    /// Exact redirect URIs a Cloudflare code may have been issued for.
+    pub cf_redirect_uris: Vec<String>,
+    /// The web app's origin, the only one a vault Worker lets a browser call it from.
+    pub web_origin: String,
+    pub providers: Vec<OidcProvider>,
+}
+
+pub struct AccountRequest<'a> {
+    pub method: &'a str,
+    pub path: &'a str,
+    pub content_type: Option<&'a str>,
+    pub client_ip: Option<&'a str>,
+    pub body: &'a [u8],
+    pub now_ms: i64,
+}
+
+#[derive(Debug)]
+pub struct AccountResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+    pub retry_after_s: Option<u64>,
+}
+
+pub struct AccountService<S, O, P> {
+    store: S,
+    outbound: O,
+    provisioner: P,
+    config: AccountConfig,
+}
+
+type Body = Map<String, Value>;
+
+fn text<'a>(body: &'a Body, name: &str) -> Result<&'a str> {
+    body.get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(Error::bad_request)
+}
+
+fn optional<'a>(body: &'a Body, name: &str) -> Result<Option<&'a str>> {
+    match body.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(Error::bad_request()),
+    }
+}
+
+/// 32 bytes as lower-case hex (contracts 1.1).
+fn bytes32(raw: &str) -> Result<[u8; 32]> {
+    HEXLOWER
+        .decode(raw.as_bytes())
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(Error::bad_request)
+}
+
+fn email_of(body: &Body) -> Result<String> {
+    normalize_email(text(body, "email")?).ok_or_else(Error::bad_request)
+}
+
+fn digest_hex(parts: &[&[u8]]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(part);
+        hasher.update([0]);
+    }
+    HEXLOWER.encode(&hasher.finalize())
+}
+
+fn password_mac(salt: &[u8], verifier: &[u8; 32]) -> Result<Vec<u8>> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(salt).map_err(|_| Error::storage())?;
+    mac.update(b"ward-l1-password-check/v1");
+    mac.update(verifier);
+    Ok(mac.finalize().into_bytes().to_vec())
+}
+
+fn new_password_check(verifier: &[u8; 32]) -> Result<String> {
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|_| Error::storage())?;
+    Ok(format!(
+        "{}${}",
+        HEXLOWER.encode(&salt),
+        HEXLOWER.encode(&password_mac(&salt, verifier)?)
+    ))
+}
+
+fn password_matches(check: Option<&str>, verifier: &[u8; 32]) -> bool {
+    // An unknown login does the same work against a value nothing matches.
+    let (salt, expected) = check
+        .and_then(|c| c.split_once('$'))
+        .unwrap_or(("00", "00"));
+    let (Ok(salt), Ok(expected)) = (
+        HEXLOWER.decode(salt.as_bytes()),
+        HEXLOWER.decode(expected.as_bytes()),
+    ) else {
+        return false;
+    };
+    let Ok(actual) = password_mac(&salt, verifier) else {
+        return false;
+    };
+    actual.len() == expected.len()
+        && actual
+            .iter()
+            .zip(&expected)
+            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}
+
+fn random_id() -> Result<[u8; 16]> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Error::storage())?;
+    Ok(bytes)
+}
+
+fn login_refused() -> Error {
+    Error::new(401, "login_refused", "sign-in failed")
+}
+
+fn ticket_refused() -> Error {
+    Error::new(401, "ticket_refused", "the ticket is not valid")
+}
+
+fn seconds(now_ms: i64) -> u64 {
+    u64::try_from(now_ms.div_euclid(1000)).unwrap_or(0)
+}
+
+/// The Worker's origin: `https`, a host, no path.
+fn https_origin(url: &str) -> Result<String> {
+    let parsed = url::Url::parse(url).map_err(|_| Error::upstream())?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none() || parsed.path() != "/" {
+        return Err(Error::upstream());
+    }
+    Ok(parsed.origin().ascii_serialization())
+}
+
+impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
+    pub fn new(store: S, outbound: O, provisioner: P, config: AccountConfig) -> Self {
+        Self {
+            store,
+            outbound,
+            provisioner,
+            config,
+        }
+    }
+
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
+    /// The key users' vault Workers check tickets against.
+    pub fn ticket_public_key(&self) -> [u8; 32] {
+        SigningKey::from_bytes(&self.config.ticket_seed)
+            .verifying_key()
+            .to_bytes()
+    }
+
+    pub async fn handle(&self, request: AccountRequest<'_>) -> AccountResponse {
+        match self.route(&request).await {
+            Ok((status, body)) => AccountResponse {
+                status,
+                body: body.to_string().into_bytes(),
+                retry_after_s: None,
+            },
+            Err(err) => AccountResponse {
+                status: err.status,
+                body: json!({"error": {"code": err.code, "message": err.message}})
+                    .to_string()
+                    .into_bytes(),
+                retry_after_s: err.retry_after_s,
+            },
+        }
+    }
+
+    async fn route(&self, request: &AccountRequest<'_>) -> Result<(u16, Value)> {
+        let path = request.path.strip_prefix(API_PREFIX).ok_or(Error::new(
+            404,
+            "not_found",
+            "unknown route",
+        ))?;
+        if !matches!(
+            path,
+            "/signup/email"
+                | "/login/bind"
+                | "/login/email"
+                | "/login/oauth"
+                | "/cf/provision"
+                | "/recover/cf-prove"
+        ) {
+            return Err(Error::new(404, "not_found", "unknown route"));
+        }
+        if request.method != "POST" {
+            return Err(Error::new(405, "method_not_allowed", "use POST"));
+        }
+        // No cookie is ever used; requiring JSON also keeps a plain cross-site form out.
+        if !request
+            .content_type
+            .is_some_and(|t| t.starts_with("application/json"))
+        {
+            return Err(Error::new(415, "bad_content_type", "send application/json"));
+        }
+        if request.body.len() > MAX_BODY_BYTES {
+            return Err(Error::new(413, "body_too_large", "request body too large"));
+        }
+        let body: Body = match serde_json::from_slice(request.body) {
+            Ok(Value::Object(map)) => map,
+            _ => return Err(Error::bad_request()),
+        };
+        let address = format!(
+            "ip|{}",
+            digest_hex(&[request.client_ip.unwrap_or("unknown").as_bytes()])
+        );
+        let now = request.now_ms;
+        match path {
+            "/signup/email" => self.signup_email(&body, &address, now).await,
+            "/login/email" => self.login_email(&body, &address, now).await,
+            "/login/bind" => self.bind_login(&body, &address, now).await,
+            "/login/oauth" => self.login_oauth(&body, &address, now).await,
+            "/cf/provision" => self.provision(&body, &address, now).await,
+            _ => self.recover(&body, &address, now).await,
+        }
+    }
+
+    async fn throttle(&self, key: &str, now_ms: i64) -> Result<()> {
+        let until = self.store.count_attempt(key, now_ms).await?;
+        if until > now_ms {
+            let wait = until.saturating_sub(now_ms).saturating_add(999) / 1000;
+            return Err(Error::rate_limited(u64::try_from(wait).unwrap_or(1)));
+        }
+        Ok(())
+    }
+
+    async fn signup_email(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+        // Successful sign-ups count too: this bounds how fast one address creates accounts.
+        self.throttle(&format!("signup|{address}"), now_ms).await?;
+        let account = email_account(body, HEXLOWER.encode(&random_id()?))?;
+        if !self.store.create(&account).await? {
+            return Err(Error::new(
+                409,
+                "account_exists",
+                "that address has an account",
+            ));
+        }
+        Ok((200, json!({"account_id": account.account_id})))
+    }
+
+    fn ticket(
+        &self,
+        domain: &str,
+        account_id: &str,
+        origin: &str,
+        now_ms: i64,
+    ) -> Result<(String, u64)> {
+        let ticket = Ticket {
+            account_id: account_id.to_owned(),
+            worker_origin: origin.to_owned(),
+            ticket_id: random_id()?,
+            expires_at: seconds(now_ms).saturating_add(TICKET_MAX_LIFETIME_S),
+        };
+        let signature = SigningKey::from_bytes(&self.config.ticket_seed)
+            .sign(&ticket.signed_bytes(domain))
+            .to_bytes();
+        Ok((ticket.encode(domain, &signature), ticket.expires_at))
+    }
+
+    fn signed_in(&self, account: &Account, now_ms: i64) -> Result<(u16, Value)> {
+        let origin = account.sync_worker_url.as_deref().unwrap_or("");
+        let (access_ticket, expires_at) =
+            self.ticket(ACCESS_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
+        let (level1_session, session_expires_at) = self.ticket(
+            LEVEL1_SESSION_DOMAIN,
+            &account.account_id,
+            ACCOUNT_SERVICE_ORIGIN,
+            now_ms,
+        )?;
+        let mut reply = json!({
+            "account_id": account.account_id,
+            "access_ticket": access_ticket,
+            "ticket_expires_at": expires_at,
+            "level1_session": level1_session,
+            "session_expires_at": session_expires_at,
+        });
+        if let (Some(url), Some(map)) = (&account.sync_worker_url, reply.as_object_mut()) {
+            map.insert("sync_worker_url".to_owned(), json!(url));
+        }
+        Ok((200, reply))
+    }
+
+    async fn login_email(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+        let email = email_of(body)?;
+        let verifier = bytes32(text(body, "account_pw_verifier")?)?;
+        let code = optional(body, "totp_code")?;
+        let identity = format!("email:{email}");
+        let keys = [
+            format!("login|{address}"),
+            format!("login|{}", digest_hex(&[identity.as_bytes()])),
+        ];
+        for key in &keys {
+            self.throttle(key, now_ms).await?;
+        }
+        let account = self.store.by_login(&identity).await?;
+        let check = account.as_ref().and_then(|a| a.password_check.as_deref());
+        if !password_matches(check, &verifier) {
+            return Err(login_refused());
+        }
+        let account = account.ok_or_else(login_refused)?;
+        if let Some(seed) = &account.totp_seed {
+            let code = code.ok_or(Error::new(
+                401,
+                "totp_required",
+                "enter the authenticator code",
+            ))?;
+            let key = totp::decode_seed(seed).ok_or_else(Error::storage)?;
+            let step =
+                totp::matching_step(&key, code, seconds(now_ms)).ok_or_else(login_refused)?;
+            // A code is accepted once.
+            let once = format!("totp|{}|{step}", account.account_id);
+            if !self
+                .store
+                .insert_once(&once, now_ms.saturating_add(120_000))
+                .await?
+            {
+                return Err(login_refused());
+            }
+        }
+        for key in &keys {
+            self.store.clear_attempts(key).await?;
+        }
+        self.signed_in(&account, now_ms)
+    }
+
+    async fn login_oauth(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+        self.throttle(&format!("oauth|{address}"), now_ms).await?;
+        let login_identity = self.provider_identity(body, now_ms).await?;
+        self.store
+            .clear_attempts(&format!("oauth|{address}"))
+            .await?;
+        if let Some(account) = self.store.by_login(&login_identity).await? {
+            return self.signed_in(&account, now_ms);
+        }
+        let account = Account {
+            account_id: HEXLOWER.encode(&random_id()?),
+            login_identity: login_identity.clone(),
+            sync_worker_url: None,
+            password_check: None,
+            totp_seed: None,
+        };
+        if self.store.create(&account).await? {
+            return self.signed_in(&account, now_ms);
+        }
+        // Another request created it between the two calls.
+        let account = self
+            .store
+            .by_login(&login_identity)
+            .await?
+            .ok_or_else(Error::storage)?;
+        self.signed_in(&account, now_ms)
+    }
+
+    /// The login a provider's ID token names. A token is taken once.
+    async fn provider_identity(&self, body: &Body, now_ms: i64) -> Result<String> {
+        let name = text(body, "provider")?;
+        let provider = self
+            .config
+            .providers
+            .iter()
+            .find(|p| p.name == name && !p.client_ids.is_empty())
+            .ok_or(Error::new(
+                501,
+                "provider_not_available",
+                "that sign-in is not available",
+            ))?;
+        let token = text(body, "id_token")?;
+        let nonce = optional(body, "nonce")?;
+        let keys = self
+            .outbound
+            .send(HttpCall {
+                method: "GET",
+                url: provider.jwks_url.to_owned(),
+                headers: Vec::new(),
+                body: None,
+            })
+            .await?;
+        if keys.status != 200 {
+            return Err(Error::upstream());
+        }
+        let identity = oidc::verify(provider, &keys.body, token, nonce, now_ms.div_euclid(1000))?;
+        let once = format!("idt|{}", digest_hex(&[token.as_bytes()]));
+        if !self
+            .store
+            .insert_once(&once, identity.expires_at_s.saturating_mul(1000))
+            .await?
+        {
+            return Err(login_refused());
+        }
+        Ok(format!("{}:{}", provider.name, identity.subject))
+    }
+
+    /// `POST /login/bind`: replace how an account signs in, on a current level-1 session
+    /// (`level1_session`, Contracts v1.3) or the Cloudflare proof (`recovery_ticket`). Vault-Worker
+    /// `access_ticket`s are refused so a compromised sync Worker can never hijack level-1 login.
+    async fn bind_login(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+        self.throttle(&format!("bind|{address}"), now_ms).await?;
+        let (domain, expected_origin, raw) = match (
+            optional(body, "level1_session")?,
+            optional(body, "recovery_ticket")?,
+        ) {
+            (Some(ticket), None) => (LEVEL1_SESSION_DOMAIN, Some(ACCOUNT_SERVICE_ORIGIN), ticket),
+            (None, Some(ticket)) => (RECOVERY_TICKET_DOMAIN, None, ticket),
+            _ => return Err(Error::bad_request()),
+        };
+        // The new login is checked before the ticket is spent.
+        let new = if body.contains_key("provider") {
+            Account {
+                account_id: String::new(),
+                login_identity: self.provider_identity(body, now_ms).await?,
+                sync_worker_url: None,
+                password_check: None,
+                totp_seed: None,
+            }
+        } else {
+            email_account(body, String::new())?
+        };
+        let mut account = self
+            .ticket_account(domain, expected_origin, raw, now_ms)
+            .await?;
+        account.login_identity = new.login_identity;
+        account.password_check = new.password_check;
+        account.totp_seed = new.totp_seed;
+        if !self.store.set_login(&account).await? {
+            return Err(Error::new(
+                409,
+                "account_exists",
+                "that sign-in belongs to another account",
+            ));
+        }
+        self.store
+            .clear_attempts(&format!("bind|{address}"))
+            .await?;
+        self.signed_in(&account, now_ms)
+    }
+
+    async fn grant(&self, body: &Body) -> Result<Grant> {
+        let code = text(body, "oauth_code")?;
+        let code_verifier = text(body, "code_verifier")?;
+        let redirect_uri = text(body, "redirect_uri")?;
+        if !cloudflare::valid_code_verifier(code_verifier)
+            || !self
+                .config
+                .cf_redirect_uris
+                .iter()
+                .any(|u| u == redirect_uri)
+        {
+            return Err(Error::bad_request());
+        }
+        cloudflare::exchange_code(
+            &self.outbound,
+            &self.config.cf_client_id,
+            code,
+            code_verifier,
+            redirect_uri,
+        )
+        .await
+    }
+
+    /// The account a ticket of `domain` names, checking `expected_origin` when set and spending the ticket.
+    async fn ticket_account(
+        &self,
+        domain: &str,
+        expected_origin: Option<&str>,
+        raw: &str,
+        now_ms: i64,
+    ) -> Result<Account> {
+        let decoded = Ticket::decode(domain, raw).ok_or_else(ticket_refused)?;
+        let key = SigningKey::from_bytes(&self.config.ticket_seed).verifying_key();
+        key.verify_strict(
+            &decoded.signed,
+            &ed25519_dalek::Signature::from_bytes(&decoded.signature),
+        )
+        .map_err(|_| ticket_refused())?;
+        let ticket = decoded.ticket;
+        if let Some(origin) = expected_origin {
+            if ticket.worker_origin != origin {
+                return Err(ticket_refused());
+            }
+        }
+        if !ticket.is_current(seconds(now_ms)) {
+            return Err(ticket_refused());
+        }
+        let once = format!("t|{domain}|{}", HEXLOWER.encode(&ticket.ticket_id));
+        let until = i64::try_from(ticket.expires_at)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(1000)
+            .saturating_add(60_000);
+        if !self.store.insert_once(&once, until).await? {
+            return Err(ticket_refused());
+        }
+        self.store
+            .by_id(&ticket.account_id)
+            .await?
+            .ok_or_else(ticket_refused)
+    }
+
+    async fn provision(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+        self.throttle(&format!("provision|{address}"), now_ms)
+            .await?;
+        let account = self
+            .ticket_account(
+                LEVEL1_SESSION_DOMAIN,
+                Some(ACCOUNT_SERVICE_ORIGIN),
+                text(body, "level1_session")?,
+                now_ms,
+            )
+            .await?;
+        let bundle_hashes: BTreeMap<String, String> = body
+            .get("worker_bundle_hashes")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .filter(|m: &BTreeMap<String, String>| !m.is_empty())
+            .ok_or_else(Error::bad_request)?;
+        let claim = owner_claim(body, &account.account_id)?;
+        let grant = self.grant(body).await?;
+
+        // From here the permission is revoked whatever happens.
+        let done = self
+            .set_up(&account, &grant, bundle_hashes, claim, now_ms)
+            .await;
+        let revoked = cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await;
+        // A permission left standing is the more urgent thing to say.
+        revoked?;
+        let url = done?;
+        self.store
+            .clear_attempts(&format!("provision|{address}"))
+            .await?;
+        Ok((200, json!({"sync_worker_url": url})))
+    }
+
+    async fn set_up(
+        &self,
+        account: &Account,
+        grant: &Grant,
+        bundle_hashes: BTreeMap<String, String>,
+        claim: Value,
+        now_ms: i64,
+    ) -> Result<String> {
+        let claim_secret = cloudflare::random_secret()?;
+        let request = ProvisionRequest {
+            bundle_hashes,
+            vars: worker_vars(
+                &HEXLOWER.encode(&self.ticket_public_key()),
+                &self.config.web_origin,
+            ),
+            claim_secret: claim_secret.clone(),
+            crons: vec![CLEANUP_CRON.to_owned()],
+            now_ms,
+        };
+        let url = https_origin(
+            &self
+                .provisioner
+                .provision(&grant.access_token, &request)
+                .await?,
+        )?;
+        // A vault already recorded stays where it is: a stolen login cannot point it elsewhere.
+        if account
+            .sync_worker_url
+            .as_deref()
+            .is_some_and(|old| old != url)
+        {
+            return Err(Error::new(
+                409,
+                "vault_exists",
+                "this account already has a vault at another address",
+            ));
+        }
+        // An address is recorded only after its claim, so a recorded vault is already owned: this run
+        // was an upgrade.
+        if account.sync_worker_url.is_none() {
+            self.claim(&account.account_id, &url, &claim_secret, &claim, now_ms)
+                .await?;
+        }
+        if !self.store.set_worker_url(&account.account_id, &url).await? {
+            return Err(Error::new(
+                409,
+                "vault_exists",
+                "this account already has a vault at another address",
+            ));
+        }
+        Ok(url)
+    }
+
+    /// Register the owner, the proof key and the salt on the new Worker.
+    async fn claim(
+        &self,
+        account_id: &str,
+        url: &str,
+        claim_secret: &str,
+        claim: &Value,
+        now_ms: i64,
+    ) -> Result<()> {
+        for _ in 0..CLAIM_ATTEMPTS {
+            let reply = self
+                .outbound
+                .send(HttpCall {
+                    method: "POST",
+                    url: format!("{url}/v2/owner/claim"),
+                    headers: vec![
+                        ("authorization", format!("Claim {claim_secret}")),
+                        ("content-type", "application/json".to_owned()),
+                    ],
+                    body: Some(claim.to_string().into_bytes()),
+                })
+                .await;
+            match reply {
+                Ok(reply) if reply.status == 201 => return Ok(()),
+                // Claimed already: by an earlier try of this set-up whose answer or record was
+                // lost, or else it is someone else's vault.
+                Ok(reply) if reply.status == 409 => {
+                    if self.owns_vault(account_id, url, now_ms).await? {
+                        return Ok(());
+                    }
+                    return Err(Error::new(
+                        409,
+                        "vault_taken",
+                        "that Cloudflare account already has another Ward vault",
+                    ));
+                }
+                Ok(reply) if reply.status < 500 && reply.status != 404 => break,
+                _ => {}
+            }
+        }
+        Err(Error::new(
+            502,
+            "claim_failed",
+            "the new vault did not accept its owner",
+        ))
+    }
+
+    /// Whether the Worker at `url` was claimed by `account_id`: it gives a challenge only for a
+    /// ticket naming its owner (`409` when the owner has no proof key yet).
+    async fn owns_vault(&self, account_id: &str, url: &str, now_ms: i64) -> Result<bool> {
+        let (ticket, _) = self.ticket(ACCESS_TICKET_DOMAIN, account_id, url, now_ms)?;
+        let reply = self
+            .outbound
+            .send(HttpCall {
+                method: "POST",
+                url: format!("{url}/v2/auth/challenge"),
+                headers: vec![("authorization", format!("Bearer {ticket}"))],
+                body: None,
+            })
+            .await?;
+        Ok(match reply.status {
+            200 => true,
+            409 => String::from_utf8_lossy(&reply.body).contains("proof_not_configured"),
+            _ => false,
+        })
+    }
+
+    async fn recover(&self, body: &Body, address: &str, now_ms: i64) -> Result<(u16, Value)> {
+        self.throttle(&format!("recover|{address}"), now_ms).await?;
+        let wanted = optional(body, "account_id")?;
+        let grant = self.grant(body).await?;
+        let origins = cloudflare::worker_origins(&self.outbound, &grant).await;
+        let revoked = cloudflare::revoke(&self.outbound, &self.config.cf_client_id, &grant).await;
+        revoked?;
+        let origins = origins?;
+
+        let mut found = Vec::new();
+        for origin in &origins {
+            found.extend(self.store.by_worker_url(origin).await?);
+        }
+        if let Some(wanted) = wanted {
+            found.retain(|a| a.account_id == wanted);
+        }
+        let account = match found.as_slice() {
+            [one] => one,
+            [] => {
+                return Err(Error::new(
+                    403,
+                    "not_proven",
+                    "that Cloudflare account holds no vault known here",
+                ))
+            }
+            _ => {
+                return Err(Error::new(
+                    409,
+                    "choose_account",
+                    "several vaults: send account_id",
+                ))
+            }
+        };
+        let origin = account.sync_worker_url.as_deref().unwrap_or("");
+        let (recovery_ticket, _) =
+            self.ticket(RECOVERY_TICKET_DOMAIN, &account.account_id, origin, now_ms)?;
+        Ok((200, json!({"recovery_ticket": recovery_ticket})))
+    }
+}
+
+/// The `/v2/owner/claim` body: the client's root entry with the proof key, salt and cost the
+/// request carries (contracts 1.1).
+fn owner_claim(body: &Body, account_id: &str) -> Result<Value> {
+    let public_key = text(body, "public_key")?;
+    bytes32(public_key)?;
+    let salt = text(body, "salt")?;
+    let kdf = body
+        .get("kdf")
+        .filter(|v| v.is_object())
+        .ok_or_else(Error::bad_request)?;
+    let entry = body
+        .get("owner_claim")
+        .and_then(|claim| claim.get("entry"))
+        .filter(|e| e.get("account").and_then(Value::as_str) == Some(account_id))
+        .ok_or_else(Error::bad_request)?;
+    Ok(json!({
+        "app": VAULT_APP,
+        "entry": entry,
+        "worker_auth": {"public_key": public_key, "salt": salt, "kdf": kdf},
+    }))
+}
+
+/// An account that signs in with the address, verifier and optional authenticator in `body`.
+fn email_account(body: &Body, account_id: String) -> Result<Account> {
+    let email = email_of(body)?;
+    let verifier = bytes32(text(body, "account_pw_verifier")?)?;
+    let totp_seed = match optional(body, "totp_seed")? {
+        None => None,
+        Some(seed) => {
+            totp::decode_seed(seed).ok_or_else(Error::bad_request)?;
+            Some(seed.to_owned())
+        }
+    };
+    Ok(Account {
+        account_id,
+        login_identity: format!("email:{email}"),
+        sync_worker_url: None,
+        password_check: Some(new_password_check(&verifier)?),
+        totp_seed,
+    })
+}

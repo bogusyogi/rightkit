@@ -1,49 +1,31 @@
-// The worker's sync and recovery commands on fake wasm classes. Covers the order of a recovery's writes, the new code
-// until it is saved, a restart before finish, missing keys, a pass's single write, and a rollback that stops further passes.
+// The worker's sync commands on fake wasm classes: a pass's single write, and a rollback that stops further passes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { type CommandMap, type CommandName, type WorkerReply } from "./protocol.js";
 import { MemoryBackend } from "./memory-backend.js";
 import { type SyncFetch } from "./sync-fetch.js";
 import { CiphertextStore, type StoreOp, StoreError, SYNC_KEYS } from "./store.js";
-import { bindVaultWasm, type RecoveryHandle, type VaultCoreHandle, type VaultSyncHandle, type WasmBindings, WASM_ABI_VERSION } from "./wasm.js";
+import { bindVaultWasm, type VaultCoreHandle, type VaultSyncHandle, type WasmBindings, WASM_ABI_VERSION } from "./wasm.js";
 import { startVaultWorker, type VaultWorkerScope } from "./worker.js";
 import { type Envelope, KDF_RECOMMENDED, type SyncPin, VAULT_FORMAT, type VaultMeta } from "./types.js";
 
 const ORIGIN = "https://sync.example.test";
+/** Stands for the sealed address: opaque to everything but the core. */
+const ADDRESS = "c2VhbGVkLWFkZHJlc3M";
 /** Made up for each run: the fake core takes any. */
 const PASSWORD: string = crypto.randomUUID();
-const NEW_CODE = "SYNTHETIC-NEW-CODE-0001";
 const META: VaultMeta = {
   format: VAULT_FORMAT,
   vaultId: "vault_1",
   kdf: KDF_RECOMMENDED,
   saltHex: "0011",
-  rootKey: { n: "00", c: "00" },
+  suite: 1,
+  file: "AAAA",
   deviceId: "dev_9",
 };
 const KEYS: Envelope = { n: "aa", c: "bb" };
 const PIN: SyncPin = { rootDevice: "a".repeat(32), rosterSeq: 3, rosterHash: "cd".repeat(32), generation: 2 };
 const PERSISTED = { meta: META, collections: [], revisions: [], queue: [] };
-const PREPARED = JSON.stringify({
-  entryJson: "SYNTHETIC-ENTRY",
-  statementJson: "SYNTHETIC-STATEMENT",
-  newRecoveryCode: NEW_CODE,
-  newVerifier: "SYNTHETIC-VERIFIER",
-  meta: META,
-  deviceKeys: KEYS,
-  pin: PIN,
-  record: "SYNTHETIC-RECORD",
-});
-const RECOVERY = {
-  account: "vault_1",
-  code: "SYNTHETIC-CODE",
-  bundle: "{}",
-  anchor: "a".repeat(32),
-  kitGeneration: 1,
-  password: PASSWORD,
-  kit: "SYNTHETIC-KIT",
-};
 
 /** A backend that records each write and can be made to fail them. */
 class Backend extends MemoryBackend {
@@ -61,18 +43,15 @@ class Backend extends MemoryBackend {
 interface Probe {
   readonly opened: (string | undefined)[][];
   readonly steps: number[];
-  readonly recoveries: string[];
   passFails: string | undefined;
   /** What a pass reports as its verified roster. */
   roster: unknown;
   /** The HTTP status of each request a pass makes, in order. `null` is no answer. */
   answers: (number | null)[];
-  finished: boolean;
-  missing: number;
 }
 
 function newProbe(): Probe {
-  return { opened: [], steps: [], recoveries: [], passFails: undefined, roster: null, answers: [], finished: false, missing: 0 };
+  return { opened: [], steps: [], passFails: undefined, roster: null, answers: [] };
 }
 
 function stepAnswer(state: string, recovery: object = {}): string {
@@ -93,10 +72,10 @@ function fakeCore(): VaultCoreHandle {
     totp: () => "{}",
     save: () => "{}",
     remove: () => "{}",
-    acknowledge: () => "{}",
     collections: () => "[]",
     importRevision: () => "{}",
     exportRevision: () => new Uint8Array(),
+    openSyncAddress: () => "https://sync.example.test",
     heapBytes: () => 0,
     free: () => undefined,
   };
@@ -114,29 +93,18 @@ function bindings(probe: Probe): WasmBindings {
       open: () => fakeCore(),
     },
     VaultSync: {
-      open: (_core, metaJson, keysJson, pinJson, state, origin): VaultSyncHandle => {
-        probe.opened.push([metaJson, keysJson, pinJson, state, origin]);
+      open: (_core, metaJson, keysJson, pinJson, state, address): VaultSyncHandle => {
+        probe.opened.push([metaJson, keysJson, pinJson, state, address]);
         return {
+          origin: () => ORIGIN,
           pass: (_core2, fetch, nowMs) => {
             probe.steps.push(nowMs);
             for (let i = 0; i < probe.answers.length; i++) fetch(true, "/v2/device/challenge", null, null);
             if (probe.passFails !== undefined) throw new Error(probe.passFails);
             return stepAnswer(`STATE-${probe.steps.length}`, { roster: probe.roster });
           },
-          finishRecovery: (_core2, _record, acceptMissing, _fetch, nowMs) => {
-            probe.steps.push(nowMs);
-            const finished = probe.finished && (probe.missing === 0 || acceptMissing);
-            const code = finished ? { newRecoveryCode: NEW_CODE } : {};
-            return stepAnswer("STATE-FINISH", { finished, missingKeys: probe.missing, ...code });
-          },
           free: () => undefined,
         };
-      },
-    },
-    RecoveryNew: {
-      start: (code): RecoveryHandle => {
-        probe.recoveries.push(code);
-        return { acceptBundle: () => "{}", prepare: () => PREPARED, free: () => undefined };
       },
     },
     vault_open_with_prf: () => fakeCore(),
@@ -148,7 +116,14 @@ interface Harness {
 }
 
 /** A worker on a fresh scope. Each call posts a message and resolves on the reply with the same sequence number. */
-function harness(backend: Backend, probe: Probe, configured = true): Harness {
+/** A vault sign-up stored, with its sync address. */
+async function joined(backend: Backend, address = true): Promise<void> {
+  const store = new CiphertextStore(backend);
+  await store.beginJoined(META, KEYS, PIN);
+  if (address) await store.setSyncOrigin(ADDRESS);
+}
+
+function harness(backend: Backend, probe: Probe): Harness {
   const listeners: ((event: MessageEvent<unknown>) => void)[] = [];
   const waiting = new Map<number, (reply: WorkerReply) => void>();
   const scope: VaultWorkerScope = {
@@ -166,7 +141,6 @@ function harness(backend: Backend, probe: Probe, configured = true): Harness {
     openBackend: async () => backend,
     nowSeconds: () => 1_800_000_000,
     nowMs: () => 1_800_000_000_000,
-    syncOrigin: configured ? ORIGIN : undefined,
     makeSyncFetch: (): SyncFetch => {
       let next = 0;
       return () => {
@@ -198,91 +172,23 @@ async function refusedCode<C extends CommandName>(h: Harness, command: C, params
   return reply.code;
 }
 
-/** A recovery prepared on a browser with no vault, then unlocked, as the person does before finishing. */
+/** A vault sign-up stored, then unlocked. */
 async function prepared(backend: Backend, probe: Probe): Promise<Harness> {
+  await joined(backend);
   const h = harness(backend, probe);
-  await ok(h, "recovery.prepare", RECOVERY);
   await ok(h, "unlock", { password: PASSWORD });
   return h;
 }
 
-test("a recovery stores its records before it returns the entry, and the entry carries no new code", async () => {
-  const backend = new Backend();
-  const h = harness(backend, newProbe());
-  const result = await ok(h, "recovery.prepare", RECOVERY);
-  assert.deepEqual(result, { entryJson: "SYNTHETIC-ENTRY", statementJson: "SYNTHETIC-STATEMENT", newVerifier: "SYNTHETIC-VERIFIER" });
-  assert.equal(await backend.get("sync", SYNC_KEYS.recovery), "SYNTHETIC-RECORD");
-  assert.deepEqual(await backend.get("sync", SYNC_KEYS.deviceKeys), KEYS);
-  assert.deepEqual(await backend.get("sync", SYNC_KEYS.pin), PIN);
-  assert.deepEqual(await backend.get("meta", "vault"), META);
-  assert.equal(backend.batches.length, 1);
-  const stored = JSON.stringify(await backend.getAll("sync")) + JSON.stringify(await backend.getAll("meta"));
-  assert.equal(stored.includes(NEW_CODE), false);
-});
-
 test("the records a join stores let a sync pass open", async () => {
   const backend = new Backend();
-  await new CiphertextStore(backend).beginJoined(META, KEYS, PIN);
-  assert.equal(backend.batches.length, 1);
+  await joined(backend);
+  assert.equal(backend.batches.length, 2);
   const probe = newProbe();
   const h = harness(backend, probe);
   await ok(h, "unlock", { password: PASSWORD });
   await ok(h, "sync.pass", {});
-  assert.deepEqual(probe.opened, [[JSON.stringify(META), JSON.stringify(KEYS), JSON.stringify(PIN), undefined, ORIGIN]]);
-});
-
-test("a storage failure refuses the recovery: no header is written and no entry comes back", async () => {
-  const backend = new Backend();
-  backend.failWrites = true;
-  const h = harness(backend, newProbe());
-  assert.equal(await refusedCode(h, "recovery.prepare", RECOVERY), "unavailable");
-  assert.equal(await backend.get("meta", "vault"), undefined);
-});
-
-test("the new code is returned by every finished answer until the person has saved it", async () => {
-  const backend = new Backend();
-  const probe = newProbe();
-  const h = await prepared(backend, probe);
-  probe.finished = true;
-  const done = { finished: true, missingKeys: 0, newCode: NEW_CODE };
-  assert.deepEqual(await ok(h, "recovery.finish", {}), done);
-  assert.deepEqual(await ok(h, "recovery.finish", {}), done);
-  assert.deepEqual(await ok(h, "recovery.saved", {}), { ended: true });
-  assert.equal(await backend.get("sync", SYNC_KEYS.recovery), undefined);
-  assert.equal(await refusedCode(h, "recovery.finish", {}), "invalid");
-  assert.equal(JSON.stringify(await backend.getAll("sync")).includes(NEW_CODE), false);
-});
-
-test("an unfinished recovery keeps its record and gives no code", async () => {
-  const backend = new Backend();
-  const probe = newProbe();
-  const h = await prepared(backend, probe);
-  assert.deepEqual(await ok(h, "recovery.finish", {}), { finished: false, missingKeys: 0, newCode: null });
-  assert.equal(await backend.get("sync", SYNC_KEYS.recovery) !== undefined, true);
-  probe.finished = true;
-  assert.deepEqual(await ok(h, "recovery.finish", {}), { finished: true, missingKeys: 0, newCode: NEW_CODE });
-});
-
-test("missing keys stop a recovery until the person goes on without them", async () => {
-  const probe = newProbe();
-  const h = await prepared(new Backend(), probe);
-  probe.finished = true;
-  probe.missing = 2;
-  assert.deepEqual(await ok(h, "recovery.finish", {}), { finished: false, missingKeys: 2, newCode: null });
-  const accepted = await ok(h, "recovery.finish", { acceptMissing: true });
-  assert.deepEqual(accepted, { finished: true, missingKeys: 2, newCode: NEW_CODE });
-});
-
-test("a restart before finish keeps the record, and finish still returns the code", async () => {
-  const backend = new Backend();
-  const probe = newProbe();
-  await prepared(backend, probe);
-  // A new worker has none of the first one's memory: the code comes from the record.
-  const restarted = harness(backend, probe);
-  await ok(restarted, "unlock", { password: PASSWORD });
-  probe.finished = true;
-  assert.deepEqual(await ok(restarted, "recovery.finish", {}), { finished: true, missingKeys: 0, newCode: NEW_CODE });
-  assert.equal(await backend.get("sync", SYNC_KEYS.recovery), "SYNTHETIC-RECORD");
+  assert.deepEqual(probe.opened, [[JSON.stringify(META), JSON.stringify(KEYS), JSON.stringify(PIN), undefined, ADDRESS]]);
 });
 
 test("a pass stores its state and the vault in one write, and opens the sync from the stored records", async () => {
@@ -298,7 +204,7 @@ test("a pass stores its state and the vault in one write, and opens the sync fro
   assert.equal(await backend.get("sync", SYNC_KEYS.state), "STATE-1");
   assert.equal(probe.opened.length, 1);
   assert.equal(probe.opened[0]?.[3], undefined);
-  assert.equal(probe.opened[0]?.[4], ORIGIN);
+  assert.equal(probe.opened[0]?.[4], ADDRESS);
 });
 
 test("a pass hands on the core's roster, and a failed pass hands on none", async () => {
@@ -349,16 +255,6 @@ test("a rollback stops further passes until the vault is locked and unlocked", a
   assert.equal(probe.steps.length, 2);
 });
 
-test("sync refuses when this build has no sync origin", async () => {
-  const backend = new Backend();
-  const probe = newProbe();
-  const h = harness(backend, probe, false);
-  await ok(h, "recovery.prepare", RECOVERY);
-  await ok(h, "unlock", { password: PASSWORD });
-  assert.equal(await refusedCode(h, "sync.pass", {}), "invalid");
-  assert.equal(probe.steps.length, 0);
-});
-
 test("a pass after another tab saved an item sends nothing, keeps the item and closes the vault until it is unlocked", async () => {
   const backend = new Backend();
   const probe = newProbe();
@@ -379,4 +275,14 @@ test("a pass after another tab saved an item sends nothing, keeps the item and c
   await ok(h, "unlock", { password: PASSWORD });
   await ok(h, "sync.pass", {});
   assert.equal(probe.steps.length, 1);
+});
+
+test("sync refuses when no sync address is stored", async () => {
+  const backend = new Backend();
+  await joined(backend, false);
+  const probe = newProbe();
+  const h = harness(backend, probe);
+  await ok(h, "unlock", { password: PASSWORD });
+  assert.equal(await refusedCode(h, "sync.pass", {}), "invalid");
+  assert.equal(probe.steps.length, 0);
 });

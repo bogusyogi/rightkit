@@ -3,8 +3,9 @@
  *
  * Two backends. With a `concealed` backend (a host that can mark clipboard content as concealed or transient) secrets
  * go only there: a failed copy fails, because the page clipboard would keep the secret in history unmarked. Without
- * one, the page clipboard is used and only a keyed digest of the value is kept for the wait (HMAC with a random,
- * non-extractable per-instance key). If the read is refused, the clipboard is left alone.
+ * one, the page clipboard is used; an optional Rust-backed `digest` callback can supply the comparison tag, otherwise
+ * the copied value is tracked only until the clear timer fires or `clearIfOurs` drops it. If the read is refused, the
+ * clipboard is left alone.
  */
 
 export const CLIPBOARD_CLEAR_MS = 30_000;
@@ -32,6 +33,8 @@ export interface SecretClipboardOptions {
    */
   text?: TextClipboard;
   concealed?: ConcealedClipboard;
+  /** Optional host-provided digest (for example from Rust WASM) used to check whether the clipboard still holds the copy. */
+  digest?: (value: string) => Promise<string> | string;
   /** How long a copied secret stays. Defaults to `CLIPBOARD_CLEAR_MS`. */
   clearMs?: number;
 }
@@ -64,19 +67,11 @@ const pageClipboard: TextClipboard = {
 type Pending = { timer: ReturnType<typeof setTimeout>; clear: () => Promise<ClearOutcome> };
 
 export function createSecretClipboard(options: SecretClipboardOptions): SecretClipboard {
-  const { text = pageClipboard, concealed } = options;
+  const { text = pageClipboard, concealed, digest } = options;
   const clearMs = options.clearMs ?? CLIPBOARD_CLEAR_MS;
-  let keyPromise: Promise<CryptoKey> | undefined;
   let pending: Pending | undefined;
   // Counts the calls of `clearIfOurs`. A copy that started before one must not outlive it.
   let cleared = 0;
-
-  const sessionKey = () => (keyPromise ??= crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign"]));
-
-  async function tagOf(value: string): Promise<string> {
-    const mac = await crypto.subtle.sign("HMAC", await sessionKey(), new TextEncoder().encode(value));
-    return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
-  }
 
   async function clearIfOurs(): Promise<ClearOutcome> {
     cleared += 1;
@@ -124,13 +119,16 @@ export function createSecretClipboard(options: SecretClipboardOptions): SecretCl
       };
       return;
     }
-    const tag = await tagOf(value);
+    let expected: string | undefined = digest ? await digest(value) : value;
     pending = {
       timer,
       clear: async () => {
+        const want = expected;
+        expected = undefined;
         try {
           const now = await text.readText();
-          if ((await tagOf(now)) !== tag) return "changed";
+          const current = digest ? await digest(now) : now;
+          if (want === undefined || current !== want) return "changed";
           await text.writeText("");
           return "cleared";
         } catch {

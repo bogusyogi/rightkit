@@ -1,61 +1,34 @@
-//! Key hierarchy and sealed envelopes.
+//! Key hierarchy and sealed envelopes (file format `rightkit-password-vault/3`, suite `0x0001`).
 //!
 //! ```text
-//! password ──Argon2id(salt)──┐
-//!                            ├─HKDF-SHA256(salt = Secret Key)──> Account Unlock Key (never stored)
-//! Secret Key (device, kit) ──┘                                      │ wraps
-//!                                                           Account Root Key (random)
-//!                                                                   │ wraps
-//!                                                         collection key (random, per collection)
-//!                                                                   │ wraps
-//!                                                          item key (random, per item revision)
-//!                                                                   │ seals
-//!                                                                item body
+//! password (NFC) ──Argon2id(salt16)──HKDF-SHA-256(salt16)──┬─> vault opening key   (never leaves the device)
+//!                                                          └─> Worker proof seed   (Ed25519; public half on the Worker)
+//! vault opening key ──wraps──> Account Root Key (random)
+//!                                   │ wraps                        │ seals
+//!                              collection key (per epoch)     integrity value over the whole file
+//!                                   │ wraps
+//!                              item key (per revision) ──seals──> item body
 //! ```
 //!
-//! Every envelope is XChaCha20-Poly1305 with a fresh random nonce. Its associated data binds the
-//! format, the account, the purpose and the ids it belongs to, so a record moved to another slot fails.
+//! There is no Secret Key. Every envelope is XChaCha20-Poly1305 with a fresh random nonce. Its associated data binds
+//! the format, the suite, the account, the purpose and the ids it belongs to, so a record moved to another slot fails.
+//! The root key's wrap also binds the key derivation settings and salt.
 //!
-//! # Collection key epochs and revision binding (file format `rightkit-password-vault/2`)
-//!
-//! A collection has one key per epoch (1, 2, ...). Every epoch key is wrapped under the Account Root Key with
-//! [`Aad`] purpose `collection-key` and the epoch in the `revision` slot, exactly as the single epoch-1 key always
-//! was. Rotation adds an epoch; older epoch keys stay so older revisions open.
-//!
-//! An item revision made by this version is bound by [`RevAad`]: the vault id (the account id), the collection id, the
-//! item id, the revision id (random 128-bit) and the key epoch. No local counter is bound, so the same sealed
-//! revision opens on every device that holds the epoch key. [`RevAad::encode`] starts with its own domain string, so
-//! it can never equal an [`Aad`] encoding (which starts with `FORMAT`).
-//!
-//! Revisions sealed by an older build bind [`Aad`] with the revision counter. They are read with that binding until
-//! they are re-sealed (on export, or when the item is next saved). The `FORMAT` constant is part of every [`Aad`] and
-//! must never change; the vault FILE's own `format` string is `.../2` once it carries revision graphs (`vault.rs`).
+//! An item revision is bound by [`RevAad`]: vault id, collection, item, revision id, key epoch, parents, updated
+//! time, tombstone flag and purge time. A tombstone has no content, so it carries a sealed empty `mark` with the same
+//! binding.
 //!
 //! # Device unlock record (feature `protected-unlock`, `device.rs`)
 //!
-//! The vault file is not changed by device unlock: its `format` stays `rightkit-password-vault/1`, so an older
-//! build still opens it with the password and the Secret Key. A device that enrols keeps one separate record
-//! beside the vault file, named `<vault file name>.device`, never synced with the vault and never read as part of it:
-//!
-//! ```text
-//! { "format": "rightkit-password-vault/device/1",    // a record of another version is not used, and not deleted
-//!   "account": "acct_...",                           // must equal the vault's account
-//!   "mechanism": "secure-enclave" | "windows-hello", // must equal this OS's mechanism (a record copied from another OS is ignored)
-//!   "blob": "<hex>" }                                // ProtectedKey::seal(Account Root Key, aad)
-//!
-//! Account Root Key ──sealed by──> OS-bound key (Secure Enclave P-256 / Windows Hello key credential)
-//!                                 released only after Touch ID / Windows Hello verifies the person
-//! ```
-//!
-//! The associated data of the blob is an [`Aad`] with purpose `device-root-key`, revision 1 and the account, so the
-//! blob opens for that vault only. The root key is the same key the password path unwraps: a password change keeps
-//! the record valid. The record is not a key and holds nothing that opens without the OS key. Deleting it, or
-//! losing the OS key (biometric set changed, Windows Hello reset), only removes this shortcut: the password with
-//! the Secret Key always unlocks. A future change that replaces the root key must delete every device record.
+//! A device that enrols keeps one record beside the vault file, named `<vault file name>.device`, never synced:
+//! the Account Root Key sealed by an OS-bound key that is released only after Touch ID or Windows Hello verifies the
+//! person. The master password always remains the fallback. Rotating the root key deletes the record's use: the old
+//! root no longer passes the integrity check.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use ed25519_dalek::{Signer, SigningKey};
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -64,9 +37,15 @@ use zeroize::Zeroizing;
 use crate::error::{Error, Result};
 use crate::secret::{fill_random, hex_decode, hex_encode, Key, KEY_LEN};
 
-pub(crate) const FORMAT: &str = "rightkit-password-vault/1";
+/// The vault file's format string, part of every envelope's associated data.
+pub(crate) const FORMAT: &str = "rightkit-password-vault/3";
+/// Suite `0x0001`: Argon2id, HKDF-SHA-256, XChaCha20-Poly1305, Ed25519. An unknown suite id is refused.
+pub const SUITE_V1: u16 = 0x0001;
 const NONCE_LEN: usize = 24;
-const SALT_LEN: usize = 16;
+pub(crate) const SALT_LEN: usize = 16;
+const OPENING_KEY_LABEL: &[u8] = b"rightkit-password-vault/3 vault-opening-key\0";
+const PROOF_SEED_LABEL: &[u8] = b"rightkit-password-vault/3 worker-auth-ed25519-seed\0";
+const WORKER_AUTH_DOMAIN: &str = "WARD-WORKER-AUTH-V1";
 
 /// Argon2id cost. The bounds reject a file that asks for too little work or for enough to exhaust the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +56,8 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    pub const MIN_MEMORY_KIB: u32 = 19 * 1024;
+    /// Memory is never below 64 MiB (contract C1).
+    pub const MIN_MEMORY_KIB: u32 = 64 * 1024;
     pub const MAX_MEMORY_KIB: u32 = 1024 * 1024;
     pub const MAX_ITERATIONS: u32 = 16;
     pub const MAX_LANES: u32 = 16;
@@ -112,113 +92,6 @@ impl KdfParams {
     }
 }
 
-/// The 256-bit device secret that, with the password, unlocks the vault. It is made on the first
-/// device, shown once for the Emergency Kit and never stored in the vault file.
-pub struct SecretKey(Key);
-
-const KIT_PREFIX: &str = "RK1";
-const BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-impl SecretKey {
-    pub fn generate() -> Result<SecretKey> {
-        Ok(SecretKey(Key::random()?))
-    }
-
-    /// The printable form for the Emergency Kit: `RK1-` then Crockford base32 in groups of five.
-    pub fn to_kit_string(&self) -> Zeroizing<String> {
-        let bytes = self.0.expose();
-        let mut symbols = Zeroizing::new(Vec::with_capacity(52));
-        let (mut buffer, mut bits) = (0u32, 0u32);
-        for &b in bytes.iter() {
-            buffer = (buffer << 8) | u32::from(b);
-            bits += 8;
-            while bits >= 5 {
-                bits -= 5;
-                symbols.push(BASE32[((buffer >> bits) & 31) as usize]);
-            }
-        }
-        if bits > 0 {
-            symbols.push(BASE32[((buffer << (5 - bits)) & 31) as usize]);
-        }
-        let mut out = Zeroizing::new(String::from(KIT_PREFIX));
-        for (i, s) in symbols.iter().enumerate() {
-            if i % 5 == 0 {
-                out.push('-');
-            }
-            out.push(*s as char);
-        }
-        out
-    }
-
-    /// Parse the kit form. Case, spaces and hyphens are ignored; `O` reads as `0`, `I` and `L` as `1`.
-    pub fn parse(text: &str) -> Result<SecretKey> {
-        let bad = Error::Invalid {
-            what: "secret key",
-            reason: "not a well-formed Secret Key",
-        };
-        let cleaned: Zeroizing<String> = Zeroizing::new(
-            text.chars()
-                .filter(|c| !c.is_whitespace() && *c != '-')
-                .map(|c| c.to_ascii_uppercase())
-                .collect(),
-        );
-        let body = cleaned.strip_prefix(KIT_PREFIX).ok_or(Error::Invalid {
-            what: "secret key",
-            reason: "not a well-formed Secret Key",
-        })?;
-        if body.len() != 52 {
-            return Err(bad);
-        }
-        let mut out = Zeroizing::new([0u8; KEY_LEN]);
-        let (mut buffer, mut bits, mut at) = (0u32, 0u32, 0usize);
-        for c in body.bytes() {
-            let c = match c {
-                b'O' => b'0',
-                b'I' | b'L' => b'1',
-                other => other,
-            };
-            let Some(value) = BASE32.iter().position(|s| *s == c) else {
-                return Err(bad);
-            };
-            buffer = (buffer << 5) | value as u32;
-            bits += 5;
-            if bits >= 8 {
-                bits -= 8;
-                if at == KEY_LEN {
-                    return Err(bad);
-                }
-                out[at] = ((buffer >> bits) & 0xff) as u8;
-                at += 1;
-            }
-        }
-        // 52 symbols carry 260 bits: the last four must be the zero padding `to_kit_string` wrote.
-        if at != KEY_LEN || buffer & ((1 << bits) - 1) != 0 {
-            return Err(bad);
-        }
-        Ok(SecretKey(Key::from_bytes(out)))
-    }
-
-    /// Raw bytes, for a host that keeps the Secret Key in the OS credential store.
-    pub fn expose_bytes(&self) -> &[u8; KEY_LEN] {
-        self.0.expose()
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<SecretKey> {
-        Key::from_slice(bytes)
-            .map(SecretKey)
-            .map_err(|_| Error::Invalid {
-                what: "secret key",
-                reason: "must be 32 bytes",
-            })
-    }
-}
-
-impl core::fmt::Debug for SecretKey {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("SecretKey(32 bytes)")
-    }
-}
-
 /// A sealed value as it sits in the vault file: hex nonce and hex ciphertext with tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Envelope {
@@ -235,7 +108,8 @@ pub(crate) struct Aad<'a> {
     pub revision: u64,
 }
 
-/// The binding of an item revision (format 2): vault, collection, item, random revision id and key epoch.
+/// The binding of an item revision: where it belongs and the flags that say what it is.
+#[derive(Clone, Copy)]
 pub(crate) struct RevAad<'a> {
     pub vault: &'a str,
     pub purpose: &'a str,
@@ -243,25 +117,43 @@ pub(crate) struct RevAad<'a> {
     pub item: &'a str,
     pub revision: &'a str,
     pub epoch: u64,
+    pub parents: &'a [String],
+    pub updated_at: u64,
+    pub tombstone: bool,
+    pub purge_after: Option<u64>,
 }
 
-const REV_AAD_DOMAIN: &str = "rightkit-password-vault/2 revision";
+const REV_AAD_DOMAIN: &str = "rightkit-password-vault/3 revision";
+
+/// `lp(x)`: a 4-byte big-endian length followed by the bytes of `x`.
+pub(crate) fn lp(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
 
 impl RevAad<'_> {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
+        lp(&mut out, REV_AAD_DOMAIN.as_bytes());
+        out.extend_from_slice(&SUITE_V1.to_be_bytes());
         for field in [
-            REV_AAD_DOMAIN,
             self.vault,
             self.purpose,
             self.collection,
             self.item,
             self.revision,
         ] {
-            out.extend_from_slice(&(field.len() as u32).to_be_bytes());
-            out.extend_from_slice(field.as_bytes());
+            lp(&mut out, field.as_bytes());
         }
         out.extend_from_slice(&self.epoch.to_be_bytes());
+        out.extend_from_slice(&(self.parents.len() as u32).to_be_bytes());
+        for parent in self.parents {
+            lp(&mut out, parent.as_bytes());
+        }
+        out.extend_from_slice(&self.updated_at.to_be_bytes());
+        out.push(u8::from(self.tombstone));
+        out.push(u8::from(self.purge_after.is_some()));
+        out.extend_from_slice(&self.purge_after.unwrap_or(0).to_be_bytes());
         out
     }
 }
@@ -295,15 +187,10 @@ pub(crate) fn keys_equal(a: &Key, b: &Key) -> bool {
 impl Aad<'_> {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for field in [
-            FORMAT,
-            self.account,
-            self.purpose,
-            self.collection,
-            self.item,
-        ] {
-            out.extend_from_slice(&(field.len() as u32).to_be_bytes());
-            out.extend_from_slice(field.as_bytes());
+        lp(&mut out, FORMAT.as_bytes());
+        out.extend_from_slice(&SUITE_V1.to_be_bytes());
+        for field in [self.account, self.purpose, self.collection, self.item] {
+            lp(&mut out, field.as_bytes());
         }
         out.extend_from_slice(&self.revision.to_be_bytes());
         out
@@ -361,24 +248,129 @@ pub(crate) fn unwrap_key(wrapping: &Key, aad: &impl AadEncode, envelope: &Envelo
     Key::from_slice(&open(wrapping, aad, envelope)?)
 }
 
+/// The associated data of the wrapped root key: the account, suite, key derivation settings and salt.
+pub(crate) struct RootAad<'a> {
+    pub account: &'a str,
+    pub kdf: KdfParams,
+    pub salt: &'a str,
+}
+
+impl AadEncode for RootAad<'_> {
+    fn encode_aad(&self) -> Vec<u8> {
+        let mut out = Aad {
+            account: self.account,
+            purpose: "root-key",
+            collection: "",
+            item: "",
+            revision: 0,
+        }
+        .encode();
+        for cost in [self.kdf.memory_kib, self.kdf.iterations, self.kdf.lanes] {
+            out.extend_from_slice(&cost.to_be_bytes());
+        }
+        lp(&mut out, self.salt.as_bytes());
+        out
+    }
+}
+
 pub(crate) fn new_salt() -> Result<String> {
     let mut salt = [0u8; SALT_LEN];
     fill_random(&mut salt)?;
     Ok(hex_encode(&salt))
 }
 
-/// Account Unlock Key: Argon2id over the password, then HKDF keyed by the Secret Key.
-pub(crate) fn account_unlock_key(
+pub(crate) fn salt_bytes(salt_hex: &str) -> Result<[u8; SALT_LEN]> {
+    hex_decode(salt_hex)
+        .and_then(|s| <[u8; SALT_LEN]>::try_from(s).ok())
+        .ok_or(Error::Format("salt"))
+}
+
+/// The two keys the master password gives (contract C1): the key that opens the vault, and the seed of the key that
+/// signs the user's Worker's challenge. Both are zeroed on drop.
+pub struct MasterKeys {
+    opening: Key,
+    proof_seed: Key,
+}
+
+impl MasterKeys {
+    /// Argon2id v19 over the NFC password, then HKDF-SHA-256 into the two keys. This takes noticeable time and at
+    /// least 64 MiB. It does not apply the strength floor: that is for choosing a password, not for using one.
+    pub fn derive(
+        password: &str,
+        salt: &[u8; SALT_LEN],
+        params: KdfParams,
+        account: &str,
+    ) -> Result<MasterKeys> {
+        let stretched = stretch(password, salt, params)?;
+        let hkdf = Hkdf::<Sha256>::new(Some(&salt[..]), &stretched[..]);
+        let expand = |label: &[u8]| -> Result<Key> {
+            let mut info = Vec::from(label);
+            lp(&mut info, account.as_bytes());
+            let mut out = Zeroizing::new([0u8; KEY_LEN]);
+            hkdf.expand(&info, &mut out[..])
+                .map_err(|_| Error::Format("key derivation failed"))?;
+            Ok(Key::from_bytes(out))
+        };
+        Ok(MasterKeys {
+            opening: expand(OPENING_KEY_LABEL)?,
+            proof_seed: expand(PROOF_SEED_LABEL)?,
+        })
+    }
+
+    /// `derive` with the salt as the hex text a vault header carries.
+    pub fn derive_hex(
+        password: &str,
+        salt_hex: &str,
+        params: KdfParams,
+        account: &str,
+    ) -> Result<MasterKeys> {
+        MasterKeys::derive(password, &salt_bytes(salt_hex)?, params, account)
+    }
+
+    pub(crate) fn opening(&self) -> &Key {
+        &self.opening
+    }
+
+    pub(crate) fn copy(&self) -> MasterKeys {
+        MasterKeys {
+            opening: self.opening.copy(),
+            proof_seed: self.proof_seed.copy(),
+        }
+    }
+
+    fn signing_key(&self) -> SigningKey {
+        SigningKey::from_bytes(self.proof_seed.expose())
+    }
+
+    /// The Worker proof key: the public half the user's Worker registers. It never goes anywhere else.
+    pub fn proof_public_key(&self) -> [u8; 32] {
+        self.signing_key().verifying_key().to_bytes()
+    }
+
+    /// Sign a Worker challenge transcript (see [`worker_auth_transcript`]).
+    pub fn sign_proof(&self, transcript: &[u8]) -> [u8; 64] {
+        self.signing_key().sign(transcript).to_bytes()
+    }
+
+    /// Only for the published test vectors.
+    #[cfg(test)]
+    pub(crate) fn expose_for_vectors(&self) -> (&[u8; KEY_LEN], &[u8; KEY_LEN]) {
+        (self.opening.expose(), self.proof_seed.expose())
+    }
+}
+
+impl core::fmt::Debug for MasterKeys {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("MasterKeys(2 x 32 bytes)")
+    }
+}
+
+pub(crate) fn stretch(
     password: &str,
-    secret_key: &SecretKey,
-    salt_hex: &str,
+    salt: &[u8; SALT_LEN],
     params: KdfParams,
-    account: &str,
-) -> Result<Key> {
+) -> Result<Zeroizing<[u8; KEY_LEN]>> {
     params.validate()?;
-    let salt = hex_decode(salt_hex)
-        .filter(|s| s.len() == SALT_LEN)
-        .ok_or(Error::Format("salt"))?;
     let argon_params = Params::new(
         params.memory_kib,
         params.iterations,
@@ -386,17 +378,55 @@ pub(crate) fn account_unlock_key(
         Some(KEY_LEN),
     )
     .map_err(|_| Error::Format("key derivation parameters out of range"))?;
+    let password = crate::strength::normalize(password);
     let mut stretched = Zeroizing::new([0u8; KEY_LEN]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
-        .hash_password_into(password.as_bytes(), &salt, &mut stretched[..])
+        .hash_password_into(password.as_bytes(), salt, &mut stretched[..])
         .map_err(|_| Error::Format("key derivation failed"))?;
-    let mut info = Vec::from(&b"rightkit-password-vault/1 account-unlock-key\0"[..]);
-    info.extend_from_slice(account.as_bytes());
-    let mut out = Zeroizing::new([0u8; KEY_LEN]);
-    Hkdf::<Sha256>::new(Some(&secret_key.expose_bytes()[..]), &stretched[..])
-        .expand(&info, &mut out[..])
-        .map_err(|_| Error::Format("key derivation failed"))?;
-    Ok(Key::from_bytes(out))
+    Ok(stretched)
+}
+
+/// What the old proof key signs to replace the registered key (contract C2, version 1.1): the transcript with action
+/// `rotate`, then the new public key, the new salt and the new cost. So the Worker stores only what was signed.
+pub fn worker_rotate_transcript(
+    account_id: &str,
+    worker_origin: &str,
+    nonce: &[u8; 16],
+    expires_at_unix: u64,
+    new_public_key: &[u8; 32],
+    new_salt: &[u8; SALT_LEN],
+    new_kdf: KdfParams,
+) -> Vec<u8> {
+    let mut out =
+        worker_auth_transcript(account_id, worker_origin, "rotate", nonce, expires_at_unix);
+    lp(&mut out, new_public_key);
+    lp(&mut out, new_salt);
+    for cost in [new_kdf.memory_kib, new_kdf.iterations, new_kdf.lanes] {
+        out.extend_from_slice(&cost.to_be_bytes());
+    }
+    out
+}
+
+/// The bytes the Worker proof key signs (contract C2).
+pub fn worker_auth_transcript(
+    account_id: &str,
+    worker_origin: &str,
+    action: &str,
+    nonce: &[u8; 16],
+    expires_at_unix: u64,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    for field in [
+        WORKER_AUTH_DOMAIN.as_bytes(),
+        account_id.as_bytes(),
+        worker_origin.as_bytes(),
+        action.as_bytes(),
+        &nonce[..],
+    ] {
+        lp(&mut out, field);
+    }
+    out.extend_from_slice(&expires_at_unix.to_be_bytes());
+    out
 }
 
 #[cfg(test)]
@@ -410,6 +440,12 @@ mod tests {
             iterations: 3,
             lanes: 1,
         };
+        let below_floor = KdfParams {
+            memory_kib: 64 * 1024 - 1,
+            iterations: 3,
+            lanes: 1,
+        };
+        assert!(below_floor.validate().is_err());
         let huge = KdfParams {
             memory_kib: u32::MAX,
             iterations: 3,
@@ -419,5 +455,97 @@ mod tests {
         assert!(huge.validate().is_err());
         assert!(KdfParams::recommended().validate().is_ok());
         assert!(KdfParams::minimum().validate().is_ok());
+    }
+
+    const VECTORS: &str = include_str!("../tests/vectors/ward-v3.json");
+
+    /// `tests/vectors/ward-v3.json` is the file contract C1 names: the Worker and the web client test against it.
+    /// It is written from this test's own values: `WARD_WRITE_VECTORS=1 cargo test ward_v3_vectors`.
+    #[test]
+    fn ward_v3_vectors_match_the_derivation() -> Result<()> {
+        let kdf = KdfParams::recommended();
+        let cases = [
+            (
+                "ascii",
+                "correct horse battery staple",
+                "acct_00000000000000000000000000000001",
+            ),
+            // Typed decomposed; the key is derived from the NFC form.
+            (
+                "needs-nfc",
+                "e\u{301}te\u{301} anchor pudding violet",
+                "acct_00000000000000000000000000000002",
+            ),
+        ];
+        let salt: [u8; SALT_LEN] = core::array::from_fn(|i| i as u8);
+        let nonce: [u8; 16] = core::array::from_fn(|i| 0xa0 + i as u8);
+        let mut out = Vec::new();
+        for (name, password, account) in cases {
+            let normal = crate::strength::normalize(password);
+            let stretched = stretch(password, &salt, kdf)?;
+            let (prk, _) = Hkdf::<Sha256>::extract(Some(&salt[..]), &stretched[..]);
+            let keys = MasterKeys::derive(password, &salt, kdf, account)?;
+            let (opening, seed) = keys.expose_for_vectors();
+            let origin = "https://ward-sync.example.test";
+            let expires = 1_800_000_060u64;
+            let transcript = worker_auth_transcript(account, origin, "prove", &nonce, expires);
+            let new_salt: [u8; SALT_LEN] = core::array::from_fn(|i| 0x10 + i as u8);
+            let next = MasterKeys::derive("violet anchor pudding 41", &new_salt, kdf, account)?;
+            let rotate = worker_rotate_transcript(
+                account,
+                origin,
+                &nonce,
+                expires,
+                &next.proof_public_key(),
+                &new_salt,
+                kdf,
+            );
+            out.push(serde_json::json!({
+                "worker_rotate": {
+                    "new_public_key_hex": hex_encode(&next.proof_public_key()),
+                    "new_salt_hex": hex_encode(&new_salt),
+                    "new_kdf": { "memory_kib": kdf.memory_kib, "iterations": kdf.iterations, "lanes": kdf.lanes },
+                    "transcript_hex": hex_encode(&rotate),
+                    "signature_hex": hex_encode(&keys.sign_proof(&rotate)),
+                },
+                "name": name,
+                "password": password,
+                "password_nfc_utf8_hex": hex_encode(normal.as_bytes()),
+                "salt_hex": hex_encode(&salt),
+                "kdf": { "memory_kib": kdf.memory_kib, "iterations": kdf.iterations, "lanes": kdf.lanes },
+                "account": account,
+                "argon2id_hex": hex_encode(&stretched[..]),
+                "hkdf_prk_hex": hex_encode(&prk[..]),
+                "vault_opening_key_hex": hex_encode(opening),
+                "worker_auth_seed_hex": hex_encode(seed),
+                "worker_auth_public_key_hex": hex_encode(&keys.proof_public_key()),
+                "worker_auth": {
+                    "account_id": account,
+                    "worker_origin": origin,
+                    "action": "prove",
+                    "nonce_hex": hex_encode(&nonce),
+                    "expires_at": expires,
+                    "transcript_hex": hex_encode(&transcript),
+                    "signature_hex": hex_encode(&keys.sign_proof(&transcript)),
+                },
+            }));
+        }
+        let made = serde_json::json!({
+            "about": "Ward format 3 key derivation and Worker proof (contracts C1, C2). Synthetic values only.",
+            "suite": SUITE_V1,
+            "cases": out,
+        });
+        if std::env::var_os("WARD_WRITE_VECTORS").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/ward-v3.json");
+            let mut text =
+                serde_json::to_string_pretty(&made).map_err(|_| Error::Format("vectors"))?;
+            text.push('\n');
+            std::fs::write(path, text).map_err(|e| Error::Io(e.to_string()))?;
+            return Ok(());
+        }
+        let committed: serde_json::Value =
+            serde_json::from_str(VECTORS).map_err(|_| Error::Format("vectors"))?;
+        assert_eq!(made, committed);
+        Ok(())
     }
 }

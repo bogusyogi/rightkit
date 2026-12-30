@@ -24,13 +24,22 @@
     clippy::indexing_slicing
 )]
 
+pub mod account;
+mod browse;
 mod crypt;
 mod error;
-mod pairing;
+mod import;
+mod keys;
+mod lock;
+mod origin;
 mod prf;
-mod recovery;
+pub mod recovery;
 mod roster;
+mod schedule;
 mod session;
+mod sheet;
+mod signin;
+mod signup;
 mod sync;
 mod totp;
 mod wire;
@@ -39,19 +48,31 @@ mod wire;
 mod wasm;
 
 pub use error::{Code, CoreError, Result};
-pub use pairing::{BundleSeal, PairingSession, Transcript};
+pub use import::MAX_IMPORT_BYTES;
+pub use keys::{CoreKeys, Made};
+pub use lock::{LockEvent, LockPolicy, LockReason, DEFAULT_IDLE_MS};
+pub use origin::PinnedOrigin;
 pub use prf::{canary_open, canary_seal, PrfInput};
-pub use recovery::RecoveryKeys;
+pub use recovery::{
+    prf_unlock_from_hex, CfRedirect, PendingPasswordRotate, Recovery, RecoveryUnlock,
+};
 pub use roster::roster_verify;
+pub use schedule::{PassEnd, SyncSchedule, CHANGE_DELAY_MS, POLL_MS};
 pub use session::{generate_password, seconds, Core};
-pub use sync::{verify_device_ownership, Call, Fetch, RecoverySession, Reply, WebSync};
+pub use sheet::{RecoverySheet, SIGN_IN_ADDRESS, WARNING};
+pub use signin::{SignIn, WorkerRequest};
+pub use signup::{
+    sign_up_pending, sign_up_takes_over, CreatedVault, Effect, KeyCeremony, SignUp, SignUpConfig,
+    Stage, View,
+};
+pub use sync::{verify_device_ownership, Call, Fetch, Reply, WebSync};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
 /// `pkg.d.ts`.
-pub const ABI_VERSION: u32 = 6;
+pub const ABI_VERSION: u32 = 8;
 
 /// The vault file format a stored header must carry (`web/src/crypto/types.ts` `VAULT_FORMAT`).
-pub const VAULT_FORMAT: &str = "rightkit-password-vault/2";
+pub const VAULT_FORMAT: &str = "rightkit-password-vault/3";
 
 /// The name of the first collection a new vault gets. The web app takes the first collection it is shown.
 pub const FIRST_COLLECTION: &str = "Personal";
@@ -73,15 +94,11 @@ pub const fn kdf_capacity_kib() -> u32 {
 
 /// Bytes of a password. `LIMITS.passwordChars` is 1024 characters; four bytes each.
 pub const MAX_PASSWORD_BYTES: usize = 4096;
-pub const MAX_KIT_BYTES: usize = 256;
 pub const MAX_ID_BYTES: usize = 128;
 pub const MAX_FIELD_BYTES: usize = 128;
 pub const MAX_OPTIONS_BYTES: usize = 1024;
 /// The persisted vault as JSON. About 30 000 typical revisions at base64 size; larger is refused (`memory`).
 pub const MAX_PERSISTED_BYTES: usize = 64 * 1024 * 1024;
-/// `MAX_REVISIONS` in `wasm.ts`.
-pub const MAX_REVISIONS: usize = 50_000;
-pub const MAX_COLLECTIONS: usize = 1024;
 /// One revision envelope (the vault's own limit, and the store's).
 pub const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
 /// A draft as JSON.
@@ -97,10 +114,6 @@ pub const MAX_QUERY_CHARS: usize = 256;
 pub const MAX_SEARCH_HITS: usize = 200;
 /// A passkey context as JSON: account, device id and a credential id of up to 1024 characters.
 pub const MAX_CONTEXT_BYTES: usize = 4096;
-/// A pairing offer as JSON.
-pub const MAX_OFFER_BYTES: usize = 4096;
-/// The sealed enrollment bundle: 32 + 24 + 40 bytes of framing plus a header of a few hundred bytes.
-pub const MAX_BUNDLE_BYTES: usize = 64 * 1024;
 /// A roster as JSON. `LIMITS.rosterEntries` in `web/src/enroll/types.ts` is 4096 entries of about 1 KiB each.
 pub const MAX_ROSTER_BYTES: usize = 8 * 1024 * 1024;
 /// `LIMITS.rosterEntries`.

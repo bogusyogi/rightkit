@@ -124,7 +124,8 @@ export class VaultClient {
         this.waiting.delete(seq);
         reject(error instanceof Error ? error : new VaultCallError("internal", "The vault worker refused the message."));
       } finally {
-        for (const b of secret) b.fill(0);
+        // A moved buffer is detached and empty, and filling it throws.
+        for (const b of secret) if (b.byteLength > 0) b.fill(0);
       }
     });
   }

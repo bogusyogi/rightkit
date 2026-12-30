@@ -256,8 +256,7 @@ mod tests {
     }
 
     fn item() -> Result<(Vault, String, u64)> {
-        let (mut vault, _) =
-            Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let saved = vault.save(
             ItemDraft {

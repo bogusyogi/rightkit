@@ -393,6 +393,7 @@ fn sqlite_slice1_owner_claim_roster_device_session_and_rate_limits_parity(
 
     // 2. Atomic SQLite roster enrol of d2 + idempotent retry + GET pagination.
     let mut enroll_d2 = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 2,
         prev_hash: root.hash(),
@@ -652,6 +653,7 @@ fn sqlite_concurrent_roster_appends_same_seq_allow_exactly_one_winner(
 
     let make_enr = |sub: &DeviceKeys, nonce_byte: u8| {
         let mut e = RosterEntry {
+            suite: rightkit_vault_sync::SUITE_HYBRID,
             account: "alice".to_owned(),
             seq: 2,
             prev_hash: root.hash(),
@@ -1166,10 +1168,8 @@ fn sqlite_slice2_checkpoints_pair_and_recovery_parity(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing expiresAt")?;
-    let msg = format!(
-        "rightpass-recovery/1 proof\0rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
-    );
-    let sig = rec1.sign(msg.as_bytes());
+    let msg = format!("rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}");
+    let sig = rec1.sign(&rightkit_vault_sync::recovery_proof_bytes(&msg));
     let sess = block_on(svc.handle_request(HttpRequest {
         method: "POST".to_owned(),
         path: "/v2/recovery/session".to_owned(),
@@ -1202,6 +1202,7 @@ fn sqlite_slice2_checkpoints_pair_and_recovery_parity(
     assert_eq!(bundle.status, 200);
 
     let mut enroll_d2 = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 2,
         prev_hash: root.hash(),
@@ -1418,10 +1419,8 @@ fn sqlite_concurrent_recovery_enroll_allows_exactly_one_winner(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing expiresAt")?;
-    let msg = format!(
-        "rightpass-recovery/1 proof\0rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
-    );
-    let sig = rec1.sign(msg.as_bytes());
+    let msg = format!("rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}");
+    let sig = rec1.sign(&rightkit_vault_sync::recovery_proof_bytes(&msg));
     let sess = block_on(svc_a.handle_request(HttpRequest {
         method: "POST".to_owned(),
         path: "/v2/recovery/session".to_owned(),
@@ -1445,6 +1444,7 @@ fn sqlite_concurrent_recovery_enroll_allows_exactly_one_winner(
 
     let make_enr = |sub: &DeviceKeys, nonce_byte: u8| {
         let mut e = RosterEntry {
+            suite: rightkit_vault_sync::SUITE_HYBRID,
             account: "alice".to_owned(),
             seq: 2,
             prev_hash: root.hash(),
@@ -1619,10 +1619,8 @@ fn sqlite_concurrent_recovery_challenge_allows_exactly_one_winner(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing expiresAt")?;
-    let msg = format!(
-        "rightpass-recovery/1 proof\0rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
-    );
-    let sig = rec1.sign(msg.as_bytes());
+    let msg = format!("rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}");
+    let sig = rec1.sign(&rightkit_vault_sync::recovery_proof_bytes(&msg));
     let sess_body = serde_json::to_vec(&serde_json::json!({
         "account": "alice",
         "lookup": lookup,

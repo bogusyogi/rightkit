@@ -43,7 +43,6 @@ const CLAIM_SECRET: &str = "selfhost-http-test-claim-secret-0123456789abcdef";
 const PUBLIC_ORIGIN: &str = "https://api.example.com";
 const WEB_ORIGIN: &str = "https://vault.example.com";
 const NOW_MS: i64 = 1_700_000_000_000;
-const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -192,6 +191,7 @@ fn make_enroll_entry(
     subject: &DeviceKeys,
 ) -> RosterEntry {
     let mut entry = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         seq,
         prev_hash,
         account: account.to_owned(),
@@ -381,7 +381,9 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
     let clock: Arc<dyn Fn() -> i64 + Send + Sync> =
         Arc::new(move || clock_ref.load(Ordering::SeqCst));
 
-    let env = base_env(&tmp.path);
+    let mut env = base_env(&tmp.path);
+    env.insert("ALLOWED_APPS".to_owned(), "rightpass".to_owned());
+    env.insert("RECOVERY_APP".to_owned(), "rightpass".to_owned());
     let cfg = config_from_map(&env)?;
     let running = serve_selfhost_with_clock(cfg, Arc::clone(&clock)).await?;
     let addr = running.addr();
@@ -456,7 +458,7 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
     let d2 = DeviceKeys::generate()?;
     let root = RosterEntry::bootstrap("alice", &d1);
     let claim_auth = format!("Claim {CLAIM_SECRET}");
-    let claim_body = serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?;
+    let claim_body = serde_json::to_vec(&serde_json::json!({ "app": "rightpass", "entry": root }))?;
     let claim_resp = send_http(
         addr,
         "POST",
@@ -750,10 +752,9 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing recovery expiresAt")?;
-    let rec_msg = format!(
-        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{rec_ch}\n{PUBLIC_ORIGIN}\n{rec_exp}"
-    );
-    let rec_sig = rec_key.sign(rec_msg.as_bytes());
+    let rec_msg =
+        format!("rightpass-recovery/1\nalice\n{lookup}\n{rec_ch}\n{PUBLIC_ORIGIN}\n{rec_exp}");
+    let rec_sig = rec_key.sign(&rightkit_vault_sync::recovery_proof_bytes(&rec_msg));
     let rec_sess_resp = send_http(
         addr,
         "POST",
@@ -970,7 +971,7 @@ async fn selfhost_full_http_lifecycle_restart_scheduled_prune_and_erase(
 
     let d1_fresh_auth = format!(
         "Bearer {}",
-        mint_device_token(SECRET, "ward", "alice", d1.id(), after_prune_ms / 1000)?
+        mint_device_token(SECRET, "rightpass", "alice", d1.id(), after_prune_ms / 1000)?
     );
     let exp_poll = send_http(
         addr2,
@@ -1531,6 +1532,7 @@ fn make_revoke_entry(
     target: &DeviceKeys,
 ) -> RosterEntry {
     let mut entry = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         seq,
         prev_hash,
         account: account.to_owned(),
@@ -1917,6 +1919,8 @@ async fn recovery_case_expired_challenge_and_verify_first_anti_dos_over_http(
     let clock_ref = Arc::clone(&clock_val);
     let clock: ClockFn = Arc::new(move || clock_ref.load(Ordering::SeqCst));
     let mut env = base_env(&tmp.path);
+    env.insert("ALLOWED_APPS".to_owned(), "rightpass".to_owned());
+    env.insert("RECOVERY_APP".to_owned(), "rightpass".to_owned());
     env.insert(
         "SELFHOST_CLIENT_IP_HEADER".to_owned(),
         "x-forwarded-for".to_owned(),
@@ -1936,7 +1940,7 @@ async fn recovery_case_expired_challenge_and_verify_first_anti_dos_over_http(
             ("Authorization", &claim_auth),
             ("Content-Type", "application/json"),
         ],
-        &serde_json::to_vec(&serde_json::json!({ "app": "ward", "entry": root }))?,
+        &serde_json::to_vec(&serde_json::json!({ "app": "rightpass", "entry": root }))?,
     )
     .await?;
     assert_eq!(claim.status, 201);
@@ -1991,10 +1995,9 @@ async fn recovery_case_expired_challenge_and_verify_first_anti_dos_over_http(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing ch1 exp")?;
-    let msg1 = format!(
-        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{ch1_hex}\n{PUBLIC_ORIGIN}\n{ch1_exp}"
-    );
-    let sig1 = rec_key.sign(msg1.as_bytes());
+    let msg1 =
+        format!("rightpass-recovery/1\nalice\n{lookup}\n{ch1_hex}\n{PUBLIC_ORIGIN}\n{ch1_exp}");
+    let sig1 = rec_key.sign(&rightkit_vault_sync::recovery_proof_bytes(&msg1));
     clock_val.store(
         NOW_MS + RECOVERY_CHALLENGE_TTL_MS + 60_000,
         Ordering::SeqCst,
@@ -2065,10 +2068,9 @@ async fn recovery_case_expired_challenge_and_verify_first_anti_dos_over_http(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing ch2 exp")?;
-    let msg2 = format!(
-        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{ch2_hex}\n{PUBLIC_ORIGIN}\n{ch2_exp}"
-    );
-    let sig2 = rec_key.sign(msg2.as_bytes());
+    let msg2 =
+        format!("rightpass-recovery/1\nalice\n{lookup}\n{ch2_hex}\n{PUBLIC_ORIGIN}\n{ch2_exp}");
+    let sig2 = rec_key.sign(&rightkit_vault_sync::recovery_proof_bytes(&msg2));
     let owner_ok = send_http(
         addr,
         "POST",
@@ -2406,10 +2408,9 @@ async fn rightkit_vault_sync_http_transport_a_b_c(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing rec expiresAt")?;
-    let rec_msg = format!(
-        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{rec_ch_hex}\n{PUBLIC_ORIGIN}\n{rec_exp}"
-    );
-    let rec_sig = rec_auth_key.sign(rec_msg.as_bytes());
+    let rec_msg =
+        format!("rightpass-recovery/1\nalice\n{lookup}\n{rec_ch_hex}\n{PUBLIC_ORIGIN}\n{rec_exp}");
+    let rec_sig = rec_auth_key.sign(&rightkit_vault_sync::recovery_proof_bytes(&rec_msg));
     let rec_sess = send_http(
         addr,
         "POST",

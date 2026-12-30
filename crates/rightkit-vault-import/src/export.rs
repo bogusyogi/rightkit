@@ -557,7 +557,7 @@ mod tests {
     }
 
     fn vault() -> Result<(Vault, String)> {
-        let (vault, _kit) = Vault::create_in_memory(
+        let vault = Vault::create_in_memory(
             "correct horse battery staple",
             "Personal",
             KdfParams::minimum(),

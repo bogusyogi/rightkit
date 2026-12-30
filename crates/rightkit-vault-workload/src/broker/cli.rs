@@ -4,6 +4,10 @@
 //! ```text
 //!   <program> enroll --state-dir <dir> --label <name> [--key-file <path>]
 //!   <program> run --state-dir <dir> [--key-file <path>] [--revocation-url <https url>]
+//!                 [--programs-socket <path>] [--systemd-socket stdin]
+//!   <program> token --state-dir <dir> --program <name>              (a new token for a server program, printed once)
+//!   <program> get --key <name> --token-file <path|-> [--socket <path>]   (a program's side: one key to standard output)
+//!   <program> protect-key --state-dir <dir> --out <path> [--key-file <path>]   (root: seal the machine key)
 //!   <program> status --state-dir <dir>
 //!   <program> apply-revocations --state-dir <dir> [--file <path>]
 //! ```
@@ -14,6 +18,8 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(target_os = "linux")]
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -46,6 +52,9 @@ pub struct Program<'a> {
     pub serving: &'a dyn Fn(&str, u64) -> String,
 }
 
+/// Where `get` asks when no `--socket` is given: the broker unit's runtime directory.
+pub const DEFAULT_PROGRAMS_SOCKET: &str = "/run/wardd-programs/programs.sock";
+
 /// One accepted command line.
 enum Command {
     Enroll {
@@ -57,6 +66,21 @@ enum Command {
         dir: StateDir,
         key_file: PathBuf,
         revocations: Option<Source>,
+        programs_socket: Option<PathBuf>,
+        systemd_socket: bool,
+    },
+    Token {
+        dir: StateDir,
+        program: String,
+    },
+    Get {
+        key: String,
+        token_file: PathBuf,
+        socket: PathBuf,
+    },
+    ProtectKey {
+        key_file: PathBuf,
+        out: PathBuf,
     },
     Status {
         dir: StateDir,
@@ -70,7 +94,11 @@ enum Command {
 fn usage(program: &str) -> String {
     format!(
         "usage: {program} enroll --state-dir <dir> --label <name> [--key-file <path>]\n       \
-         {program} run --state-dir <dir> [--key-file <path>] [--revocation-url <https url>]\n       \
+         {program} run --state-dir <dir> [--key-file <path>] [--revocation-url <https url>]\n           \
+         [--programs-socket <path>] [--systemd-socket stdin]\n       \
+         {program} token --state-dir <dir> --program <name>\n       \
+         {program} get --key <name> --token-file <path|-> [--socket <path>]\n       \
+         {program} protect-key --state-dir <dir> --out <path> [--key-file <path>]\n       \
          {program} status --state-dir <dir>\n       \
          {program} apply-revocations --state-dir <dir> [--file <path>]"
     )
@@ -94,12 +122,31 @@ fn command(args: &[String], program: &str) -> Result<Command, String> {
     let (name, rest) = args.split_first().ok_or_else(|| usage(program))?;
     let allowed: &[&str] = match name.as_str() {
         "enroll" => &["state-dir", "label", "key-file"],
-        "run" => &["state-dir", "key-file", "revocation-url"],
+        "run" => &[
+            "state-dir",
+            "key-file",
+            "revocation-url",
+            "programs-socket",
+            "systemd-socket",
+        ],
+        "token" => &["state-dir", "program"],
+        "get" => &["key", "token-file", "socket"],
+        "protect-key" => &["state-dir", "key-file", "out"],
         "status" => &["state-dir"],
         "apply-revocations" => &["state-dir", "file"],
         _ => return Err(usage(program)),
     };
     let map = flags(rest, allowed).ok_or_else(|| usage(program))?;
+    if name == "get" {
+        return Ok(Command::Get {
+            key: required(&map, "key", program)?,
+            token_file: required(&map, "token-file", program)?.into(),
+            socket: map
+                .get("socket")
+                .map_or(DEFAULT_PROGRAMS_SOCKET, String::as_str)
+                .into(),
+        });
+    }
     let dir = StateDir::new(&required(&map, "state-dir", program)?)?;
     Ok(match name.as_str() {
         "enroll" => Command::Enroll {
@@ -116,7 +163,21 @@ fn command(args: &[String], program: &str) -> Result<Command, String> {
                         .to_string()
                 })?),
             },
+            programs_socket: map.get("programs-socket").map(PathBuf::from),
+            systemd_socket: match map.get("systemd-socket").map(String::as_str) {
+                None => false,
+                Some("stdin") => true,
+                Some(_) => return Err("--systemd-socket takes only `stdin`".to_string()),
+            },
             dir,
+        },
+        "token" => Command::Token {
+            program: required(&map, "program", program)?,
+            dir,
+        },
+        "protect-key" => Command::ProtectKey {
+            key_file: key_file(&map, &dir),
+            out: required(&map, "out", program)?.into(),
         },
         "status" => Command::Status { dir },
         _ => Command::ApplyRevocations {
@@ -147,8 +208,24 @@ fn execute(command: Command, program: &Program<'_>) -> Result<(), Failure> {
             dir,
             key_file,
             revocations,
+            programs_socket,
+            systemd_socket,
         } => {
+            #[cfg(not(unix))]
+            let _ = systemd_socket;
+            // No core file and no debugger may copy the keys out of this process.
+            #[cfg(target_os = "linux")]
+            rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+                .map_err(|e| format!("the process could not be made undumpable: {e}"))?;
             let running = start(Options {
+                same_user_agents: false,
+                programs_socket,
+                #[cfg(unix)]
+                systemd_socket: match systemd_socket {
+                    // `StandardInput=socket` passes the listening socket of the .socket unit as standard input.
+                    true => Some(listening_stdin()?),
+                    false => None,
+                },
                 state: dir,
                 key_file,
                 revocations,
@@ -166,6 +243,61 @@ fn execute(command: Command, program: &Program<'_>) -> Result<(), Failure> {
                 std::thread::park();
             }
         }
+        #[cfg(target_os = "linux")]
+        Command::Token { dir, program } => {
+            println!("{}", super::issue_token(&dir, &program)?);
+        }
+        #[cfg(target_os = "linux")]
+        Command::Get {
+            key,
+            token_file,
+            socket,
+        } => {
+            let token = match token_file.as_os_str() == "-" {
+                true => read_document(None)?,
+                false => read_document(Some(&token_file))?,
+            };
+            let token = zeroize::Zeroizing::new(token);
+            let value = super::fetch_key(&socket, token.trim(), &key)?;
+            let mut out = std::io::stdout().lock();
+            out.write_all(&value)
+                .and_then(|()| out.flush())
+                .map_err(|e| format!("the output could not be written: {e}"))?;
+        }
+        #[cfg(target_os = "linux")]
+        Command::ProtectKey { key_file, out } => {
+            let kept = super::protect_key(&key_file, &out)?;
+            println!(
+                "kept as {kept:?}. Put in the broker's unit:\n{}\nand add to its command: --key-file %d/{}",
+                kept.unit_setting(&out),
+                super::MACHINE_KEY_CREDENTIAL
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        Command::Token { dir, program } => {
+            let _ = (dir, program);
+            return Err(Failure::Final(
+                "server programs are served on Linux only".to_string(),
+            ));
+        }
+        #[cfg(not(target_os = "linux"))]
+        Command::Get {
+            key,
+            token_file,
+            socket,
+        } => {
+            let _ = (key, token_file, socket);
+            return Err(Failure::Final(
+                "server programs are served on Linux only".to_string(),
+            ));
+        }
+        #[cfg(not(target_os = "linux"))]
+        Command::ProtectKey { key_file, out } => {
+            let _ = (key_file, out);
+            return Err(Failure::Final(
+                "server programs are served on Linux only".to_string(),
+            ));
+        }
         Command::Status { dir } => {
             println!("{}", (program.status)(&standing(&dir, unix_now())?));
         }
@@ -176,6 +308,16 @@ fn execute(command: Command, program: &Program<'_>) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn listening_stdin() -> Result<std::os::unix::net::UnixListener, String> {
+    use std::os::fd::AsFd;
+    std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .map(std::os::unix::net::UnixListener::from)
+        .map_err(|e| format!("standard input is not a socket: {e}"))
 }
 
 fn exit_status(failure: &Failure) -> u8 {
@@ -274,6 +416,27 @@ mod tests {
                 "--revocation-url must be https://host/path, without a port or a query".to_string()
             )
         );
+        Ok(())
+    }
+
+    #[test]
+    fn get_needs_no_state_and_systemd_passes_its_socket_only_as_standard_input(
+    ) -> Result<(), String> {
+        match command(&words("get --key stripe_key --token-file -"), "tv-broker")? {
+            Command::Get { socket, .. } => {
+                assert_eq!(socket, PathBuf::from(DEFAULT_PROGRAMS_SOCKET));
+            }
+            _ => return Err("not a get".to_string()),
+        }
+        #[cfg(windows)]
+        let bad_systemd = "run --state-dir C:\\s --systemd-socket /run/x";
+        #[cfg(not(windows))]
+        let bad_systemd = "run --state-dir /s --systemd-socket /run/x";
+        assert_eq!(
+            refusal(bad_systemd),
+            Some("--systemd-socket takes only `stdin`".to_string())
+        );
+        assert!(refusal("get --key k").is_some());
         Ok(())
     }
 

@@ -20,12 +20,17 @@ use wasm_bindgen::JsCast;
 use zeroize::Zeroizing;
 
 use crate::error::CoreError;
-use crate::pairing::PairingSession;
+use crate::keys::{CoreKeys, Made};
+use crate::lock::{LockEvent, LockPolicy, LockReason};
+use crate::origin::PinnedOrigin;
 use crate::prf::{self, PrfInput};
-use crate::recovery::RecoveryKeys;
 use crate::roster;
+use crate::schedule::{PassEnd, SyncSchedule};
 use crate::session::{self, Core};
-use crate::sync::{Call, RecoverySession, Reply, WebSync};
+use crate::sheet::RecoverySheet;
+use crate::signin::SignIn;
+use crate::signup::{Effect, SignUp, SignUpConfig};
+use crate::sync::{Call, Reply, WebSync};
 
 fn thrown(error: CoreError) -> JsError {
     // `code: message`, the form `coded()` in wasm.ts parses. The message is a fixed string.
@@ -48,6 +53,15 @@ pub fn generate_password(options_json: &str) -> Result<JsString, JsError> {
     Ok(JsString::from(password.as_str()))
 }
 
+fn object(fields: &[(&str, JsValue)]) -> Result<Object, JsError> {
+    let out = Object::new();
+    for (key, value) in fields {
+        Reflect::set(&out, &JsValue::from_str(key), value)
+            .map_err(|_| thrown(CoreError::internal()))?;
+    }
+    Ok(out)
+}
+
 /// One unlocked vault. Not constructible from JS: `create` and `open` make it.
 #[wasm_bindgen]
 pub struct VaultCore {
@@ -56,44 +70,48 @@ pub struct VaultCore {
 
 #[wasm_bindgen]
 impl VaultCore {
-    /// New vault. Returns `{ core, resultJson }`; `resultJson` is `{ kit, persisted }`, the Secret Key kit string
-    /// (shown once) and the ciphertext to store.
+    /// A vault of this browser alone. Returns `{ core, resultJson }`; `resultJson` is the ciphertext to store.
     pub fn create(
         password: String,
         kdf_json: &str,
         device_id: &str,
         now_seconds: f64,
     ) -> Result<Object, JsError> {
-        let (core, result) =
+        let (core, persisted) =
             Core::create(Zeroizing::new(password), kdf_json, device_id, now_seconds)
                 .map_err(thrown)?;
-        let out = Object::new();
-        let set = |key: &str, value: &JsValue| {
-            Reflect::set(&out, &JsValue::from_str(key), value)
-                .map_err(|_| JsError::new("internal: The vault core could not complete that."))
-        };
-        set("core", &JsValue::from(VaultCore { inner: core }))?;
-        set(
-            "resultJson",
-            &JsValue::from(JsString::from(result.as_str())),
-        )?;
-        Ok(out)
+        object(&[
+            ("core", JsValue::from(VaultCore { inner: core })),
+            ("resultJson", JsValue::from_str(&persisted)),
+        ])
     }
 
-    /// Open a vault from the stored ciphertext. Throws a coded error: `unlock_failed`, `secret_key_needed`,
-    /// `kdf_out_of_range`, `kdf_unsupported`, `format`, ...
-    pub fn open(
+    /// Open the stored vault with the master password. Throws a coded error: `unlock_failed`, `kdf_out_of_range`,
+    /// `kdf_unsupported`, `format`, ...
+    pub fn open(persisted_json: &str, password: String) -> Result<VaultCore, JsError> {
+        let inner = Core::open(persisted_json, Zeroizing::new(password)).map_err(thrown)?;
+        Ok(VaultCore { inner })
+    }
+
+    /// A forgotten master password (`Core::recover`). Returns `{ core, persisted, recoveryCode }`. The caller has had
+    /// the Cloudflare account proven first.
+    pub fn recover(
         persisted_json: &str,
-        password: String,
-        secret_key_kit: Option<String>,
-    ) -> Result<VaultCore, JsError> {
-        let inner = Core::open(
+        recovery_code: String,
+        new_password: String,
+    ) -> Result<Object, JsError> {
+        let (core, code) = Core::recover(
             persisted_json,
-            Zeroizing::new(password),
-            secret_key_kit.map(Zeroizing::new),
+            Zeroizing::new(recovery_code),
+            Zeroizing::new(new_password),
         )
         .map_err(thrown)?;
-        Ok(VaultCore { inner })
+        let persisted = core.persisted_json().map_err(thrown)?;
+        object(&[
+            ("core", JsValue::from(VaultCore { inner: core })),
+            ("persisted", JsValue::from_str(&persisted)),
+            ("recoveryCode", JsString::from(code.as_str()).into()),
+        ])
     }
 
     pub fn list(&self) -> Result<String, JsError> {
@@ -124,12 +142,6 @@ impl VaultCore {
         self.inner.remove(item_id, now_seconds).map_err(thrown)
     }
 
-    /// A queued revision the server took: returns `{dequeue, deleteRevisionIds}` as JSON, to be written in one
-    /// transaction. Refuses a revision that is not queued.
-    pub fn acknowledge(&mut self, revision_id: &str) -> Result<String, JsError> {
-        self.inner.acknowledge(revision_id).map_err(thrown)
-    }
-
     pub fn collections(&self) -> Result<String, JsError> {
         self.inner.collections().map_err(thrown)
     }
@@ -150,6 +162,37 @@ impl VaultCore {
         self.inner
             .export_revision(item_id, revision_id)
             .map_err(thrown)
+    }
+
+    /// Import another manager's export (`import.rs`). Returns `{ saved, skipped, failed, rejected, delta }`; write
+    /// `delta` in one transaction.
+    #[wasm_bindgen(js_name = importFile)]
+    pub fn import_file(
+        &mut self,
+        source: &str,
+        bytes: Vec<u8>,
+        now_seconds: f64,
+    ) -> Result<String, JsError> {
+        let bytes = Zeroizing::new(bytes);
+        self.inner
+            .import_file(source, &bytes, now_seconds)
+            .map_err(thrown)
+    }
+
+    /// The `https://host` behind a stored sealed sync address, to show it.
+    #[wasm_bindgen(js_name = openSyncAddress)]
+    pub fn open_sync_address(&self, sealed: &str) -> Result<String, JsError> {
+        Ok(self
+            .inner
+            .open_sync_address(sealed)
+            .map_err(thrown)?
+            .as_str()
+            .to_string())
+    }
+
+    /// The vault screen's list (`browse.rs`). `query_json` is `{text?, kind?, collection?}`.
+    pub fn browse(&self, query_json: &str) -> Result<String, JsError> {
+        self.inner.browse(query_json).map_err(thrown)
     }
 
     #[wasm_bindgen(js_name = heapBytes)]
@@ -187,7 +230,7 @@ impl VaultCore {
     /// for single-owner sync deployment claim (`POST /v2/owner/claim`).
     #[wasm_bindgen(js_name = prepareOwnerClaim)]
     pub fn prepare_owner_claim(
-        &self,
+        &mut self,
         existing_device_id: Option<String>,
         existing_device_keys_json: Option<String>,
     ) -> Result<String, JsError> {
@@ -269,129 +312,6 @@ pub fn roster_verify(
     roster::roster_verify(pin_json, entries_json, device_id).map_err(thrown)
 }
 
-/// Pairing, the browser as the NEW device. Not constructible from JS: `start` makes it.
-#[wasm_bindgen]
-pub struct PairingNew {
-    inner: PairingSession,
-}
-
-#[wasm_bindgen]
-impl PairingNew {
-    /// Generate the device keys. Returns `{ session, requestJson }`.
-    pub fn start(account: &str) -> Result<Object, JsError> {
-        let (session, request_json) = PairingSession::start(account).map_err(thrown)?;
-        let out = Object::new();
-        let set = |key: &str, value: &JsValue| {
-            Reflect::set(&out, &JsValue::from_str(key), value)
-                .map_err(|_| JsError::new("internal: The vault core could not complete that."))
-        };
-        set("session", &JsValue::from(PairingNew { inner: session }))?;
-        set("requestJson", &JsValue::from_str(&request_json))?;
-        Ok(out)
-    }
-
-    #[wasm_bindgen(js_name = receiveOffer)]
-    pub fn receive_offer(&mut self, offer_json: &str) -> Result<String, JsError> {
-        self.inner.receive_offer(offer_json).map_err(thrown)
-    }
-
-    #[wasm_bindgen(js_name = confirmCode)]
-    pub fn confirm_code(&mut self, typed: &str) -> Result<(), JsError> {
-        self.inner.confirm_code(typed).map_err(thrown)
-    }
-
-    #[wasm_bindgen(js_name = deviceId)]
-    pub fn device_id(&self) -> String {
-        self.inner.device_id()
-    }
-
-    pub fn countersign(&mut self, draft_json: &str) -> Result<Vec<u8>, JsError> {
-        self.inner.countersign(draft_json).map_err(thrown)
-    }
-
-    #[wasm_bindgen(js_name = acceptEnrollment)]
-    pub fn accept_enrollment(
-        &mut self,
-        roster_json: &str,
-        sealed_bundle: &[u8],
-        slot: &str,
-    ) -> Result<String, JsError> {
-        self.inner
-            .accept_enrollment(roster_json, sealed_bundle, slot)
-            .map_err(thrown)
-    }
-
-    #[wasm_bindgen(js_name = finishJoin)]
-    pub fn finish_join(&self, password: String, secret_key_kit: String) -> Result<String, JsError> {
-        self.inner
-            .finish_join(Zeroizing::new(password), Zeroizing::new(secret_key_kit))
-            .map_err(thrown)
-    }
-}
-
-/// The recovery sign-in proof derived from an access recovery code. Not constructible from JS: `derive` makes it.
-#[wasm_bindgen]
-pub struct RecoveryProof {
-    inner: RecoveryKeys,
-}
-
-#[wasm_bindgen]
-impl RecoveryProof {
-    /// Throws `recovery_invalid` for a code that does not parse.
-    pub fn derive(code: String, account: &str) -> Result<RecoveryProof, JsError> {
-        let inner = RecoveryKeys::derive(Zeroizing::new(code), account).map_err(thrown)?;
-        Ok(RecoveryProof { inner })
-    }
-
-    #[wasm_bindgen(js_name = lookupId)]
-    pub fn lookup_id(&self) -> String {
-        self.inner.lookup_id().to_string()
-    }
-
-    pub fn verifier(&self) -> String {
-        self.inner.verifier()
-    }
-
-    pub fn sign(&self, message: &str) -> Result<Vec<u8>, JsError> {
-        self.inner.sign(message).map_err(thrown)
-    }
-}
-
-/// Recovery of an account into this browser (`sync.rs`). Not constructible from JS: `start` makes it.
-#[wasm_bindgen]
-pub struct RecoveryNew {
-    inner: RecoverySession,
-}
-
-#[wasm_bindgen]
-impl RecoveryNew {
-    /// Generates this browser's device keys. Throws `recovery_invalid` for a code that does not parse.
-    pub fn start(code: String, account: &str) -> Result<RecoveryNew, JsError> {
-        let inner = RecoverySession::start(Zeroizing::new(code), account).map_err(thrown)?;
-        Ok(RecoveryNew { inner })
-    }
-
-    #[wasm_bindgen(js_name = acceptBundle)]
-    pub fn accept_bundle(
-        &mut self,
-        bundle_json: &str,
-        anchor: &str,
-        kit_generation: f64,
-    ) -> Result<String, JsError> {
-        self.inner
-            .accept_bundle(bundle_json, anchor, kit_generation)
-            .map_err(thrown)
-    }
-
-    pub fn prepare(&self, password: String, secret_key_kit: String) -> Result<JsString, JsError> {
-        let prepared = self
-            .inner
-            .prepare(Zeroizing::new(password), Zeroizing::new(secret_key_kit))
-            .map_err(thrown)?;
-        Ok(JsString::from(prepared.as_str()))
-    }
-}
-
 /// This browser's sync. `fetch(post, path, bearer, body)` is a synchronous function of the web worker (a synchronous
 /// `XMLHttpRequest`, which workers may use) that answers `{ status, body, retryAfter }` with `body` as a `Uint8Array`, or
 /// `null` when there was no answer.
@@ -400,10 +320,13 @@ pub struct VaultSync {
     inner: WebSync,
 }
 
-fn call_js(fetch: &Function, call: Call<'_>) -> Option<Reply> {
+/// The adapter is handed a whole URL on the pinned origin and chooses no host; a path that is not an API path is never
+/// sent.
+fn call_js(fetch: &Function, origin: &PinnedOrigin, call: Call<'_>) -> Option<Reply> {
+    let url = origin.url(call.path).ok()?;
     let args = Array::of4(
         &JsValue::from_bool(call.post),
-        &JsValue::from_str(call.path),
+        &JsValue::from_str(&url),
         &call.bearer.map_or(JsValue::NULL, JsValue::from_str),
         &call.json.map_or(JsValue::NULL, |json| {
             Uint8Array::from(json.as_slice()).into()
@@ -438,7 +361,7 @@ fn u32_len(length: u32) -> usize {
 #[wasm_bindgen]
 impl VaultSync {
     pub fn open(
-        core: &mut VaultCore,
+        core: &VaultCore,
         meta_json: &str,
         device_keys_json: &str,
         pin_json: &str,
@@ -446,7 +369,7 @@ impl VaultSync {
         origin: &str,
     ) -> Result<VaultSync, JsError> {
         let inner = WebSync::open(
-            &mut core.inner,
+            &core.inner,
             meta_json,
             device_keys_json,
             pin_json,
@@ -457,6 +380,11 @@ impl VaultSync {
         Ok(VaultSync { inner })
     }
 
+    /// The pinned `https://host` this sync may call.
+    pub fn origin(&self) -> String {
+        self.inner.origin().to_string()
+    }
+
     /// One pass. Returns `{ status, state, persisted }`; store `state` and `persisted` in one transaction.
     pub fn pass(
         &mut self,
@@ -464,32 +392,14 @@ impl VaultSync {
         fetch: &Function,
         now_ms: f64,
     ) -> Result<String, JsError> {
+        let origin = PinnedOrigin::parse(self.inner.origin()).map_err(thrown)?;
         self.inner
-            .pass(&mut core.inner, &|call| call_js(fetch, call), now_ms)
-            .map_err(thrown)
-    }
-
-    /// `pass` plus `finished`, `missingKeys` and, when finished, `newRecoveryCode`: call again with the same `record` until
-    /// it is true, show the code, then delete the record.
-    #[wasm_bindgen(js_name = finishRecovery)]
-    pub fn finish_recovery(
-        &mut self,
-        core: &mut VaultCore,
-        record: &str,
-        accept_missing: bool,
-        fetch: &Function,
-        now_ms: f64,
-    ) -> Result<JsString, JsError> {
-        self.inner
-            .finish_recovery(
+            .pass(
                 &mut core.inner,
-                record,
-                accept_missing,
-                &|call| call_js(fetch, call),
+                &|call| call_js(fetch, &origin, call),
                 now_ms,
             )
             .map_err(thrown)
-            .map(|report| JsString::from(report.as_str()))
     }
 
     /// Prove that this vault's stored device is enrolled on `origin` via `/v2/device/challenge`
@@ -502,13 +412,672 @@ impl VaultSync {
         origin: &str,
         fetch: &Function,
     ) -> Result<bool, JsError> {
+        let pinned = PinnedOrigin::parse(origin).map_err(thrown)?;
         crate::sync::verify_device_ownership(
             &core.inner,
             meta_json,
             device_keys_json,
             origin,
-            &|call| call_js(fetch, call),
+            &|call| call_js(fetch, &pinned, call),
         )
         .map_err(thrown)
     }
+}
+
+/// When this tab locks (`lock.rs`). The page reports events and locks when one answers with a reason.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct LockGuard {
+    inner: LockPolicy,
+}
+
+#[wasm_bindgen]
+impl LockGuard {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> LockGuard {
+        LockGuard::default()
+    }
+
+    /// `event` is `keys_held`, `activity`, `tick`, `page_hidden`, `other_tab` or `lock`. Returns `idle`, `page_hidden`,
+    /// `other_tab` or `manual` when the keys must be dropped now.
+    pub fn event(&mut self, event: &str, now_ms: f64) -> Result<Option<String>, JsError> {
+        let event = match event {
+            "keys_held" => LockEvent::KeysHeld,
+            "activity" => LockEvent::Activity,
+            "tick" => LockEvent::Tick,
+            "page_hidden" => LockEvent::PageHidden,
+            "other_tab" => LockEvent::OtherTabLocked,
+            "lock" => LockEvent::LockPressed,
+            _ => return Err(thrown(CoreError::invalid("Unknown lock event."))),
+        };
+        let now = session::seconds(now_ms).map_err(thrown)?;
+        Ok(self.inner.event(event, now).map(|reason| {
+            match reason {
+                LockReason::Idle => "idle",
+                LockReason::PageHidden => "page_hidden",
+                LockReason::OtherTab => "other_tab",
+                LockReason::Manual => "manual",
+            }
+            .to_string()
+        }))
+    }
+}
+
+/// When the vault syncs by itself (`schedule.rs`). The page keeps one timer set to `next_in`.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct SyncTimer {
+    inner: SyncSchedule,
+}
+
+#[wasm_bindgen]
+impl SyncTimer {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> SyncTimer {
+        SyncTimer::default()
+    }
+
+    pub fn start(&mut self, now_ms: f64) {
+        self.inner.start(ms(now_ms));
+    }
+
+    pub fn stop(&mut self) {
+        self.inner.stop();
+    }
+
+    pub fn local_change(&mut self, now_ms: f64) {
+        self.inner.local_change(ms(now_ms));
+    }
+
+    /// True when a pass must run now; report it with `finished`.
+    pub fn begin(&mut self, now_ms: f64) -> bool {
+        self.inner.begin(ms(now_ms))
+    }
+
+    /// `outcome` is what the pass meant (`sync-pass.ts`): `done`, a refusal that ends syncing until the next unlock, or
+    /// anything else, which is retried.
+    pub fn finished(&mut self, outcome: &str, retry_after_seconds: Option<f64>, now_ms: f64) {
+        let end = match outcome {
+            "done" => PassEnd::Done,
+            "revoked" | "contradicted" | "sign_in_refused" | "rollback" => PassEnd::Stop,
+            _ => PassEnd::Failed {
+                retry_after_seconds: retry_after_seconds.and_then(|s| session::seconds(s).ok()),
+            },
+        };
+        self.inner.finished(end, ms(now_ms));
+    }
+
+    pub fn next_in(&self, now_ms: f64) -> Option<f64> {
+        self.inner.next_in(ms(now_ms)).map(|wait| wait as f64)
+    }
+}
+
+/// A time that is not a time counts as zero: nothing is scheduled earlier because of it.
+fn ms(value: f64) -> u64 {
+    session::seconds(value).unwrap_or(0)
+}
+
+/// The recovery sheet as `{ sheetJson, text }`, and `recovery_sheet_pdf` for the download (`sheet.rs`).
+#[wasm_bindgen]
+pub fn recovery_sheet(email: &str, recovery_code: String) -> Result<Object, JsError> {
+    let sheet = RecoverySheet::new(email, Zeroizing::new(recovery_code)).map_err(thrown)?;
+    let json =
+        Zeroizing::new(serde_json::to_string(&sheet).map_err(|_| thrown(CoreError::internal()))?);
+    let out = Object::new();
+    let set = |key: &str, value: &str| {
+        Reflect::set(&out, &JsValue::from_str(key), &JsString::from(value).into())
+            .map_err(|_| thrown(CoreError::internal()))
+    };
+    set("sheetJson", &json)?;
+    set("text", &sheet.text())?;
+    Ok(out)
+}
+
+#[wasm_bindgen]
+pub fn recovery_sheet_pdf(email: &str, recovery_code: String) -> Result<Vec<u8>, JsError> {
+    let sheet = RecoverySheet::new(email, Zeroizing::new(recovery_code)).map_err(thrown)?;
+    Ok(sheet.pdf().to_vec())
+}
+
+fn effect_json(effect: Effect) -> serde_json::Value {
+    use serde_json::json;
+    let call = |kind: &str, r: crate::account::AccountRequest| json!({ "kind": kind, "url": r.url, "body": r.body.as_str() });
+    match effect {
+        Effect::SignUp(r) => call("sign_up", r),
+        Effect::SignIn(r) => call("sign_in", r),
+        Effect::Provision(r) => call("provision", r),
+        Effect::Redirect {
+            url,
+            tab_key,
+            sealed,
+        } => {
+            json!({ "kind": "redirect", "url": url, "tabKey": tab_key.as_str(), "sealed": sealed })
+        }
+        Effect::ForgetRedirect => json!({ "kind": "forget_redirect" }),
+        Effect::None => json!({ "kind": "none" }),
+    }
+}
+
+/// Sign-up (`signup.rs`). Every method answers `{ view, effect, checkpoint }` as JSON: draw `view`, store `checkpoint`
+/// when it is not null, and carry out `effect`.
+#[wasm_bindgen]
+pub struct SignUpMachine {
+    inner: SignUp,
+    /// The vault sign-up just made, until the worker takes it.
+    made: Option<Made>,
+}
+
+impl SignUpMachine {
+    fn answer(&self, effect: crate::error::Result<Effect>) -> Result<JsString, JsError> {
+        let effect = effect.map_err(thrown)?;
+        let out = serde_json::json!({
+            "view": self.inner.view(),
+            "effect": effect_json(effect),
+            "checkpoint": self.inner.checkpoint().map_err(thrown)?,
+        });
+        let text = Zeroizing::new(out.to_string());
+        Ok(JsString::from(text.as_str()))
+    }
+}
+
+#[wasm_bindgen]
+impl SignUpMachine {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        cloudflare_client_id: String,
+        redirect_uri: String,
+        worker_bundle_hashes_json: &str,
+        checkpoint: Option<String>,
+    ) -> Result<SignUpMachine, JsError> {
+        let config = SignUpConfig {
+            cloudflare_client_id,
+            redirect_uri,
+            worker_bundle_hashes: serde_json::from_str(worker_bundle_hashes_json)
+                .map_err(|_| thrown(CoreError::invalid("The Worker hashes are not readable.")))?,
+        };
+        let inner = match checkpoint {
+            Some(stored) => SignUp::resume(config, &stored).map_err(thrown)?,
+            None => SignUp::new(config),
+        };
+        Ok(SignUpMachine { inner, made: None })
+    }
+
+    pub fn view(&self) -> Result<JsString, JsError> {
+        self.answer(Ok(Effect::None))
+    }
+
+    pub fn account(&mut self, email: &str, account_password: String) -> Result<JsString, JsError> {
+        let password = Zeroizing::new(account_password);
+        let effect = self.inner.account(email, &password);
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = masterPassword)]
+    pub fn master_password(&mut self, master: String) -> Result<JsString, JsError> {
+        let effect = self
+            .inner
+            .master_password(Zeroizing::new(master), &CoreKeys::new(None));
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = signupAnswer)]
+    pub fn signup_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let mut keys = CoreKeys::new(None);
+        let effect = self.inner.signup_answer(status, body, &mut keys);
+        self.made = keys.made;
+        self.answer(effect)
+    }
+
+    /// `{ core, persisted, deviceKeys, pin }` of the vault just made, once, or `undefined`. Store all three records in one
+    /// write and keep the core open.
+    #[wasm_bindgen(js_name = takeVault)]
+    pub fn take_vault(&mut self) -> Result<JsValue, JsError> {
+        let Some(made) = self.made.take() else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        Ok(object(&[
+            ("core", JsValue::from(VaultCore { inner: made.core })),
+            ("persisted", JsValue::from_str(&made.persisted)),
+            ("deviceKeys", JsValue::from_str(&made.device_keys)),
+            ("pin", JsValue::from_str(&made.pin)),
+        ])?
+        .into())
+    }
+
+    #[wasm_bindgen(js_name = recoveryCode)]
+    pub fn recovery_code(&self, core: &VaultCore) -> Result<JsString, JsError> {
+        let code = self
+            .inner
+            .recovery_code(&CoreKeys::new(Some(&core.inner)))
+            .map_err(thrown)?;
+        Ok(JsString::from(code.as_str()))
+    }
+
+    #[wasm_bindgen(js_name = sheetSaved)]
+    pub fn sheet_saved(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.sheet_saved();
+        self.answer(effect)
+    }
+
+    pub fn later(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.later();
+        self.answer(effect)
+    }
+
+    pub fn connect(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.connect();
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = signInAgain)]
+    pub fn sign_in_again(
+        &mut self,
+        account_password: String,
+        totp_code: &str,
+    ) -> Result<JsString, JsError> {
+        let password = Zeroizing::new(account_password);
+        let effect = self.inner.sign_in_again(&password, totp_code);
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = signInAnswer)]
+    pub fn sign_in_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let effect = self.inner.sign_in_answer(status, body);
+        self.answer(effect)
+    }
+
+    pub fn returned(
+        &mut self,
+        query: &str,
+        tab_key: String,
+        sealed: &str,
+        now_seconds: f64,
+    ) -> Result<JsString, JsError> {
+        let tab_key = Zeroizing::new(tab_key);
+        let now = session::seconds(now_seconds).map_err(thrown)?;
+        let effect = self.inner.returned(query, &tab_key, sealed, now);
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = provisionAnswer)]
+    pub fn provision_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let effect = self.inner.provision_answer(status, body);
+        self.answer(effect)
+    }
+
+    /// The sealed address to store before the first sync is opened.
+    #[wasm_bindgen(js_name = syncAddress)]
+    pub fn sync_address(&self, core: &VaultCore) -> Result<String, JsError> {
+        self.inner.sealed_sync_address(&core.inner).map_err(thrown)
+    }
+
+    /// Run the first sync; sign-up is done once everything was sent. Returns the pass report to store.
+    #[wasm_bindgen(js_name = firstSync)]
+    pub fn first_sync(
+        &mut self,
+        core: &mut VaultCore,
+        sync: &mut VaultSync,
+        fetch: &Function,
+        now_ms: f64,
+    ) -> Result<String, JsError> {
+        let origin = PinnedOrigin::parse(sync.inner.origin()).map_err(thrown)?;
+        let (report, sent) = sync
+            .inner
+            .first_sync(
+                &mut core.inner,
+                &|call| call_js(fetch, &origin, call),
+                now_ms,
+            )
+            .map_err(thrown)?;
+        if sent {
+            self.inner.first_sync_done().map_err(thrown)?;
+        }
+        Ok(report)
+    }
+
+    pub fn leave(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.leave();
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = turnOnSync)]
+    pub fn turn_on_sync(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.turn_on_sync();
+        self.answer(effect)
+    }
+
+    #[wasm_bindgen(js_name = upgradeWorker)]
+    pub fn upgrade_worker(&mut self) -> Result<JsString, JsError> {
+        let effect = self.inner.upgrade_worker();
+        self.answer(effect)
+    }
+}
+
+/// Sign-in on this browser (`signin.rs`). Each `…Request` answers `{ url, bearer, body }` as JSON for the page's adapter
+/// to POST; give the answer to the method named for it.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct SignInMachine {
+    inner: SignIn,
+}
+
+fn request_json(url: &str, bearer: Option<&str>, body: &str) -> Result<JsString, JsError> {
+    let out = Zeroizing::new(
+        serde_json::json!({ "url": url, "bearer": bearer, "body": body }).to_string(),
+    );
+    Ok(JsString::from(out.as_str()))
+}
+
+#[wasm_bindgen]
+impl SignInMachine {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> SignInMachine {
+        SignInMachine::default()
+    }
+
+    #[wasm_bindgen(js_name = accountRequest)]
+    pub fn account_request(
+        email: &str,
+        account_password: String,
+        totp_code: &str,
+    ) -> Result<JsString, JsError> {
+        let password = Zeroizing::new(account_password);
+        let r = SignIn::account_request(email, &password, totp_code).map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = oauthRequest)]
+    pub fn oauth_request(
+        provider: &str,
+        id_token: &str,
+        nonce: Option<String>,
+    ) -> Result<JsString, JsError> {
+        let r = SignIn::oauth_request(provider, id_token, nonce.as_deref()).map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = bindEmailRequest)]
+    pub fn bind_email_request(
+        &self,
+        email: &str,
+        account_password: String,
+        totp_seed: Option<String>,
+    ) -> Result<JsString, JsError> {
+        let password = Zeroizing::new(account_password);
+        let r = self
+            .inner
+            .bind_email_request(email, &password, totp_seed.as_deref())
+            .map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    /// `{ syncAddress }`.
+    #[wasm_bindgen(js_name = accountAnswer)]
+    pub fn account_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let address = self.inner.account_answer(status, body).map_err(thrown)?;
+        let out = serde_json::json!({ "syncAddress": address });
+        Ok(JsString::from(out.to_string().as_str()))
+    }
+
+    #[wasm_bindgen(js_name = challengeRequest)]
+    pub fn challenge_request(&self) -> Result<JsString, JsError> {
+        let r = self.inner.challenge_request().map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = challengeAnswer)]
+    pub fn challenge_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+        master: String,
+    ) -> Result<JsString, JsError> {
+        let master = Zeroizing::new(master);
+        let r = self
+            .inner
+            .challenge_answer(status, body, &master)
+            .map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = proveAnswer)]
+    pub fn prove_answer(&mut self, status: u16, body: &str) -> Result<(), JsError> {
+        self.inner.prove_answer(status, body).map_err(thrown)
+    }
+
+    /// A `GET`: the body is empty.
+    #[wasm_bindgen(js_name = headerRequest)]
+    pub fn header_request(&self) -> Result<JsString, JsError> {
+        let r = self.inner.header_request().map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = headerAnswer)]
+    pub fn header_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+        master: String,
+    ) -> Result<JsString, JsError> {
+        let master = Zeroizing::new(master);
+        let r = self
+            .inner
+            .header_answer(status, body, &master)
+            .map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = enrollAnswer)]
+    pub fn enroll_answer(&mut self, status: u16) -> Result<(), JsError> {
+        self.inner.enroll_answer(status).map_err(thrown)
+    }
+
+    /// The vault this browser joined, once: `{ core, persisted, deviceKeys, pin, address }`.
+    #[wasm_bindgen(js_name = takeVault)]
+    pub fn take_vault(&mut self) -> Result<JsValue, JsError> {
+        let Some((made, address)) = self.inner.take_vault().map_err(thrown)? else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        Ok(object(&[
+            ("core", JsValue::from(VaultCore { inner: made.core })),
+            ("persisted", JsValue::from_str(&made.persisted)),
+            ("deviceKeys", JsValue::from_str(&made.device_keys)),
+            ("pin", JsValue::from_str(&made.pin)),
+            ("address", JsValue::from_str(&address)),
+        ])?
+        .into())
+    }
+}
+
+/// End-to-end R9 recovery state machine (`recovery.rs`, Contracts 1.2 + 1.3).
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct RecoveryMachine {
+    inner: crate::recovery::Recovery,
+}
+
+#[wasm_bindgen]
+impl RecoveryMachine {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> RecoveryMachine {
+        RecoveryMachine::default()
+    }
+
+    #[wasm_bindgen(js_name = cfConsent)]
+    pub fn cf_consent(cloudflare_client_id: &str, redirect_uri: &str) -> Result<JsString, JsError> {
+        let r = crate::recovery::Recovery::cf_consent(cloudflare_client_id, redirect_uri)
+            .map_err(thrown)?;
+        let out = Zeroizing::new(
+            serde_json::json!({
+                "url": r.url,
+                "tabKey": r.tab_key.as_str(),
+                "sealed": r.sealed,
+            })
+            .to_string(),
+        );
+        Ok(JsString::from(out.as_str()))
+    }
+
+    #[wasm_bindgen(js_name = cfReturned)]
+    pub fn cf_returned(
+        query: &str,
+        tab_key: String,
+        sealed: &str,
+        redirect_uri: &str,
+    ) -> Result<JsString, JsError> {
+        let tab_key = Zeroizing::new(tab_key);
+        let r = crate::recovery::Recovery::cf_returned(query, &tab_key, sealed, redirect_uri)
+            .map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = cfAnswer)]
+    pub fn cf_answer(&mut self, status: u16, body: &str) -> Result<(), JsError> {
+        self.inner.cf_answer(status, body).map_err(thrown)
+    }
+
+    #[wasm_bindgen(js_name = accountAnswer)]
+    pub fn account_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let address = self.inner.account_answer(status, body).map_err(thrown)?;
+        let out = serde_json::json!({ "syncAddress": address });
+        Ok(JsString::from(out.to_string().as_str()))
+    }
+
+    #[wasm_bindgen(js_name = bindEmailRequest)]
+    pub fn bind_email_request(
+        &self,
+        email: &str,
+        account_password: String,
+        totp_seed: Option<String>,
+    ) -> Result<JsString, JsError> {
+        let password = Zeroizing::new(account_password);
+        let r = self
+            .inner
+            .bind_email_request(email, &password, totp_seed.as_deref())
+            .map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = bindAnswer)]
+    pub fn bind_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let address = self.inner.bind_answer(status, body).map_err(thrown)?;
+        let out = serde_json::json!({ "syncAddress": address });
+        Ok(JsString::from(out.to_string().as_str()))
+    }
+
+    #[wasm_bindgen(js_name = headerChallengeRequest)]
+    pub fn header_challenge_request(&self) -> Result<JsString, JsError> {
+        let r = self.inner.header_challenge_request().map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = headerChallengeAnswerWithCode)]
+    pub fn header_challenge_answer_with_code(
+        &mut self,
+        status: u16,
+        body: &str,
+        recovery_code: String,
+    ) -> Result<JsString, JsError> {
+        let unlock = crate::recovery::RecoveryUnlock::Code(Zeroizing::new(recovery_code));
+        let r = self
+            .inner
+            .header_challenge_answer(status, body, unlock)
+            .map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = headerChallengeAnswerWithPrf)]
+    pub fn header_challenge_answer_with_prf(
+        &mut self,
+        status: u16,
+        body: &str,
+        prf_hex: String,
+    ) -> Result<JsString, JsError> {
+        let prf_hex = Zeroizing::new(prf_hex);
+        let unlock = crate::recovery::prf_unlock_from_hex(&prf_hex).map_err(thrown)?;
+        let r = self
+            .inner
+            .header_challenge_answer(status, body, unlock)
+            .map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = recoverAnswer)]
+    pub fn recover_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+        new_password: String,
+    ) -> Result<JsString, JsError> {
+        let r = self
+            .inner
+            .recover_answer(status, body, Zeroizing::new(new_password))
+            .map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = rotateAnswer)]
+    pub fn rotate_answer(&mut self, status: u16) -> Result<JsString, JsError> {
+        let r = self.inner.rotate_answer(status).map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = enrollChallengeAnswer)]
+    pub fn enroll_challenge_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+    ) -> Result<JsString, JsError> {
+        let r = self
+            .inner
+            .enroll_challenge_answer(status, body)
+            .map_err(thrown)?;
+        request_json(&r.url, None, &r.body)
+    }
+
+    #[wasm_bindgen(js_name = enrollProveAnswer)]
+    pub fn enroll_prove_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let r = self
+            .inner
+            .enroll_prove_answer(status, body)
+            .map_err(thrown)?;
+        request_json(&r.url, r.bearer.as_ref().map(|b| b.as_str()), &r.body)
+    }
+
+    #[wasm_bindgen(js_name = enrollAnswer)]
+    pub fn enroll_answer(&mut self, status: u16) -> Result<(), JsError> {
+        self.inner.enroll_answer(status).map_err(thrown)
+    }
+
+    #[wasm_bindgen(js_name = takeVault)]
+    pub fn take_vault(&mut self) -> Result<JsValue, JsError> {
+        let Some((made, address, new_code)) = self.inner.take_vault().map_err(thrown)? else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        Ok(object(&[
+            ("core", JsValue::from(VaultCore { inner: made.core })),
+            ("persisted", JsValue::from_str(&made.persisted)),
+            ("deviceKeys", JsValue::from_str(&made.device_keys)),
+            ("pin", JsValue::from_str(&made.pin)),
+            ("address", JsValue::from_str(&address)),
+            ("newRecoveryCode", JsValue::from_str(new_code.as_str())),
+        ])?
+        .into())
+    }
+}
+
+/// Whether a started sign-up is still waiting for its last screen (`signup.rs`).
+#[wasm_bindgen]
+pub fn sign_up_pending(checkpoint: Option<String>) -> bool {
+    crate::signup::sign_up_pending(checkpoint.as_deref())
+}
+
+#[wasm_bindgen]
+pub fn sign_up_takes_over(
+    checkpoint: Option<String>,
+    has_redirect: bool,
+    query: &str,
+    unlocked: bool,
+) -> bool {
+    crate::signup::sign_up_takes_over(checkpoint.as_deref(), has_redirect, query, unlocked)
 }

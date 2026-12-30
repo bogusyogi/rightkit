@@ -4,9 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use rightkit_http::{
-    percent_encode_component, Client, ClientConfig, Method, Multipart, Request, Response, Secret,
-};
+use crate::http::{Method, Multipart, Request, Response, Secret, Transport};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -157,36 +155,49 @@ pub struct UploadWorkerRequest<'a> {
 /// Low-level direct Cloudflare API client.
 #[derive(Clone)]
 pub struct CloudflareApiClient {
-    http: Client,
+    http: Transport,
     api_base_url: String,
     turn_base_url: String,
 }
 
 impl CloudflareApiClient {
     /// Construct a production API client pinned to Cloudflare's public HTTPS endpoints.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Self {
-        let cfg = ClientConfig {
+        let cfg = rightkit_http::ClientConfig {
             https_only: true,
             max_redirects: 0,
-            ..ClientConfig::default()
+            ..rightkit_http::ClientConfig::default()
         };
-        Self {
-            http: Client::new(cfg),
-            api_base_url: DEFAULT_API_BASE_URL.to_owned(),
-            turn_base_url: DEFAULT_TURN_BASE_URL.to_owned(),
-        }
+        Self::over(Transport::Native(Box::new(rightkit_http::Client::new(cfg))))
     }
 
     /// Construct an API client with custom base URLs and HTTP client (for mock HTTP tests).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_http_and_urls(
-        http: Client,
+        http: rightkit_http::Client,
         api_base_url: impl Into<String>,
         turn_base_url: impl Into<String>,
     ) -> Self {
         Self {
-            http,
+            http: Transport::Native(Box::new(http)),
             api_base_url: api_base_url.into().trim_end_matches('/').to_owned(),
             turn_base_url: turn_base_url.into().trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// The production endpoints over recorded answers (`drive.rs`).
+    pub(crate) fn replaying(
+        replay: std::sync::Arc<std::sync::Mutex<crate::drive::Replay>>,
+    ) -> Self {
+        Self::over(Transport::Replay(replay))
+    }
+
+    fn over(http: Transport) -> Self {
+        Self {
+            http,
+            api_base_url: DEFAULT_API_BASE_URL.to_owned(),
+            turn_base_url: DEFAULT_TURN_BASE_URL.to_owned(),
         }
     }
 
@@ -208,7 +219,7 @@ impl CloudflareApiClient {
             .header("Accept", "application/json");
         for secret in extra_redactions {
             if !secret.is_empty() {
-                req = req.redact_value(*secret);
+                req = req.redact_value(secret);
             }
         }
         if let Some(payload) = body {
@@ -622,7 +633,7 @@ impl CloudflareApiClient {
                 None => format!("/accounts/{account_id}/r2/buckets?per_page={R2_PER_PAGE}"),
                 Some(c) => format!(
                     "/accounts/{account_id}/r2/buckets?per_page={R2_PER_PAGE}&cursor={}",
-                    percent_encode_component(c)
+                    encode_component(c)
                 ),
             };
             let (result, info): (Value, Option<CfResultInfo>) =
@@ -820,6 +831,7 @@ impl CloudflareApiClient {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for CloudflareApiClient {
     fn default() -> Self {
         Self::new()
@@ -994,4 +1006,17 @@ fn classify_cf_error(
         code,
         message,
     }
+}
+
+/// RFC 3986 unreserved characters stay; everything else is percent-encoded.
+fn encode_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }

@@ -69,20 +69,24 @@ impl Place {
     fn new(server: &str, account: &str, root: Option<DeviceId>) -> Result<Place, Failure> {
         let mut seeds = Zeroizing::new([0u8; 64]);
         getrandom::fill(seeds.as_mut_slice()).map_err(|e| fail("sync_place_failed", e))?;
-        let mut place = Place {
+        let mut sign = Zeroizing::new([0; 32]);
+        let mut enc = Zeroizing::new([0; 32]);
+        sign.copy_from_slice(&seeds[..32]);
+        enc.copy_from_slice(&seeds[32..]);
+        let root = match root {
+            Some(root) => root,
+            None => DeviceKeys::from_seeds(&sign, &enc)
+                .map_err(|e| fail("sync_place_failed", e))?
+                .id()
+                .clone(),
+        };
+        Ok(Place {
             server: server.to_owned(),
             account: account.to_owned(),
-            root: DeviceId::derive(&[0; 32], &[0; 32]),
-            sign: Zeroizing::new([0; 32]),
-            enc: Zeroizing::new([0; 32]),
-        };
-        place.sign.copy_from_slice(&seeds[..32]);
-        place.enc.copy_from_slice(&seeds[32..]);
-        place.root = match root {
-            Some(root) => root,
-            None => place.keys()?.id().clone(),
-        };
-        Ok(place)
+            root,
+            sign,
+            enc,
+        })
     }
 
     fn keys(&self) -> Result<DeviceKeys, Failure> {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Added loopback HTTP proxy (`proxy`), GitHub App installation token mint/revoke (`mint`), and pinned command execution (`pinned`) over `rightkit-password-vault` 0.4.0.
+
 ## 0.2.0
 
 - GitHub's `pr.create` asks the owner each time: it publishes the agent's own text under the owner's name.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4
+
+- Credential Exchange SSH keys are written as the standard's `keyType` and unencrypted PKCS#8 `privateKey` (a protected key is opened with the item's passphrase) and read back into OpenSSH text. One that cannot be converted stays in labelled fields and is reported.
+- A passkey read from a Credential Exchange file or a Bitwarden JSON export becomes a passkey item the vault can sign with. Before, it was saved without the record the passkey store reads. One that cannot be carried (another algorithm, a damaged key, a credential id outside 16 to 64 bytes) is listed under `must_register_again` (Credential Exchange) or keeps the source's values only (Bitwarden).
+- `to_cxf` writes a vault passkey with its private key, PRF secrets and largeBlob, and follows the Proposed Standard of 14 August 2025: `username` (not `userName`), header `exporterRpId` and `timestamp`, one account holding every item with collections naming them by id, `string` field types, `totp` with Base32 secret, period, digits and algorithm, and `androidApps` in a scope. Both the old and the new layout are read.
+- A duplicate passkey is one with the same relying party and credential id; a second passkey for one account is saved.
+- An imported credential id is stored in unpadded base64url whatever the source wrote. A passkey item with no record is exported only if its values make a whole passkey. One that stays behind is listed with its kind. A Bitwarden signature counter or `discoverable: false` that the record does not hold is listed as unmapped. One-time-code settings the vault cannot read keep the bare seed and are listed.
+
 ## 0.2.3
 
 - Fixed: `commit::plan` and `commit::commit` match collections case-insensitively (`trim().to_lowercase()`, preferring exact-case matches and reporting ambiguous matches) to align with `Vault::add_collection`.

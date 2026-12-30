@@ -11,7 +11,8 @@
 //!   origin; Firefox: its id). That is checked against the allowlist in the host manifests next to the executable.
 //!   The command line is an assertion by whoever launched the process, not a credential, so before any frame is read
 //!   the parent process must be a signed (on Linux, system-installed) browser of the family it claims (see the README).
-//! * [`protocol`]: the requests. `hello`, `status`, `matches`, `fill`, `capture` and `lockdown`, nothing else. There
+//! * [`protocol`]: the requests. Only `hello` and `pair` may be unsigned; everything else arrives signed by a key the
+//!   owner paired with the app, and the engine checks it before the host acts (contract C7). There
 //!   is no method that lists the vault, reveals by id, saves, deletes, locks or unlocks. `lockdown` asks the engine,
 //!   on a service the host manifests name, whether an agent session is active, and answers locked when it cannot know.
 //! * [`register`]: per-user registration of the host with each browser (macOS, Linux, Windows). It writes the
@@ -132,7 +133,9 @@ fn run(profile: &HostProfile<'_>) -> Result<(), (u8, String)> {
         caller,
     );
     if let Some(target) = lockdown {
-        host = host.with_lockdown(Box::new(BrokerLockdown::new(target, &engine)));
+        host = host
+            .with_lockdown(Box::new(BrokerLockdown::new(target.clone(), &engine)))
+            .with_gate(Box::new(BrokerLockdown::new(target, &engine)));
     }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();

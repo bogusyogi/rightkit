@@ -44,15 +44,6 @@ fn bad_entry() -> CoreError {
     CoreError::roster_invalid("A roster entry is not readable.")
 }
 
-/// One roster entry (or an approver's draft of one).
-pub(crate) fn parse_entry(json: &str) -> Result<RosterEntry> {
-    if json.len() > MAX_ROSTER_BYTES {
-        return Err(bad_entry());
-    }
-    let value: Value = serde_json::from_str(json).map_err(|_| bad_entry())?;
-    entry_from_value(value).ok_or_else(bad_entry)
-}
-
 /// A roster as a JSON array of entries: at least one, at most `MAX_ROSTER_ENTRIES`.
 pub(crate) fn parse_entries(json: &str) -> Result<Vec<RosterEntry>> {
     if json.len() > MAX_ROSTER_BYTES {

@@ -57,6 +57,8 @@ export interface SyncStatus {
   delete_conflicts?: number;
   refused_ops?: number;
   rotation_owed?: number;
+  /** A removed device still knows the vault's root key until the vault is next unlocked with the master password. */
+  root_rotation_owed?: boolean;
   active_devices?: number;
   deferred_exports?: number;
   diverged_exports?: number;
@@ -199,10 +201,12 @@ export function createSyncClient(call: EngineCall<SyncCommand>) {
       countersign: (session: string, draft?: PairingMessage) => call<JoinCountersign>("vault.sync.join_countersign", draft ? { session, draft } : { session }),
       /** The roster and sealed bundle in (or polled when absent). */
       accept: (session: string, bundle?: JoinBundle) => call<JoinFinish>("vault.sync.join_finish", bundle ? { session, roster: bundle.roster, sealed_bundle: bundle.sealed } : { session }),
-      /** The password and Secret Key open the vault; the engine then writes the vault and signs this device in. */
-      finish: (session: string, password: string, secretKey: string) => call<JoinFinish>("vault.sync.join_finish", { session, password, secret_key_kit: secretKey }),
+      /** The password opens the vault; the engine then writes the vault and signs this device in. */
+      finish: (session: string, password: string) => call<JoinFinish>("vault.sync.join_finish", { session, password }),
     },
-    revoke: (device: string) => call<{ revoked: string; rotated_collections: number }>("vault.sync.revoke", { device }),
+    /** With the master password the engine checks it first; a device unlock alone leaves no password keys behind. */
+    revoke: (device: string, password?: string) =>
+      call<{ revoked: string; rotated_collections: number }>("vault.sync.revoke", password ? { device, password } : { device }),
     conflicts: async () => (await call<{ conflicts: VaultConflict[] }>("vault.conflicts")).conflicts,
     /** Keep `revision`'s content; the merge names every head as a parent. Never chosen for the person. */
     resolve: (id: string, revision: string) => call<{ resolved: boolean; item: unknown | null }>("vault.resolve", { id, revision }),

@@ -1,9 +1,9 @@
-// The vault's record format as the browser sees it. Every rule here mirrors rightkit-password-vault (format /2); the
+// The vault's record format as the browser sees it. Every rule here mirrors rightkit-password-vault (format /3); the
 // Rust core compiled to WebAssembly is the only implementation of the cryptography. This file names the constants and
 // shapes the TypeScript side validates, so a value that does not match them is refused before it is read or written.
 
 /** Vault file format written by the core. */
-export const VAULT_FORMAT = "rightkit-password-vault/2";
+export const VAULT_FORMAT = "rightkit-password-vault/3";
 
 /** Argon2id cost. The bounds are the core's `KdfParams::validate`; a record outside them is refused, never clamped. */
 export interface KdfParams {
@@ -12,7 +12,7 @@ export interface KdfParams {
   readonly lanes: number;
 }
 export const KDF_BOUNDS = {
-  minMemoryKib: 19 * 1024,
+  minMemoryKib: 64 * 1024,
   maxMemoryKib: 1024 * 1024,
   minIterations: 2,
   maxIterations: 16,
@@ -89,15 +89,23 @@ export interface PasswordOptions {
 // What storage may hold. Nothing in these types is plaintext: ids, public header fields, sealed bytes and counters.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Public vault header: ids, KDF parameters, the salt and the root key wrapped under the Account Unlock Key. */
+/**
+ * The stored vault: `file` is the whole sealed format 3 file (base64), with its manifest and integrity value. The other
+ * fields repeat what is public in it. `recoveryWrap` is the root key wrapped for the printed recovery code.
+ */
 export interface VaultMeta {
   readonly format: string;
+  readonly suite: number;
   readonly vaultId: string;
   readonly kdf: KdfParams;
   readonly saltHex: string;
-  readonly rootKey: Envelope;
   readonly deviceId: string;
+  readonly file: string;
+  readonly recoveryWrap?: string;
 }
+
+/** Ceiling on the base64 text of the stored vault file. */
+export const MAX_FILE_CHARS = 64 * 1024 * 1024;
 
 /** A collection: opaque id, the collection key wrapped under the root key (current and retired epochs), the name sealed. */
 export interface StoredCollection {
@@ -184,9 +192,10 @@ function isKdf(v: unknown): v is KdfParams {
 }
 
 export function isVaultMeta(v: unknown): v is VaultMeta {
-  return isRecord(v) && hasOnly(v, ["format", "vaultId", "kdf", "saltHex", "rootKey", "deviceId"]) &&
-    typeof v["format"] === "string" && isId(v["vaultId"]) && isId(v["deviceId"]) && isKdf(v["kdf"]) &&
-    isHex(v["saltHex"]) && isEnvelope(v["rootKey"]);
+  return isRecord(v) && hasOnly(v, ["format", "suite", "vaultId", "kdf", "saltHex", "deviceId", "file", "recoveryWrap"]) &&
+    typeof v["format"] === "string" && isSafeCount(v["suite"]) && isId(v["vaultId"]) && isId(v["deviceId"]) && isKdf(v["kdf"]) &&
+    isHex(v["saltHex"]) && typeof v["file"] === "string" && v["file"].length <= MAX_FILE_CHARS && /^[A-Za-z0-9+/]+={0,2}$/.test(v["file"]) &&
+    (v["recoveryWrap"] === undefined || (typeof v["recoveryWrap"] === "string" && v["recoveryWrap"].length <= 4096));
 }
 
 export function isStoredCollection(v: unknown): v is StoredCollection {

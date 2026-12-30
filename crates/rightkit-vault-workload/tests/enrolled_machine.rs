@@ -8,13 +8,16 @@ use std::error::Error;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rightkit_vault_sync::DeviceKeys;
+use rightkit_vault_sync::{DeviceKeys, KemKey};
 use rightkit_vault_workload::credential::{
-    AliasSpec, Body, GrantSpec, PrincipalSpec, ShareSpec, CREDENTIAL_FORMAT, MAX_VALIDITY_SECS,
+    AliasSpec, Body, GrantSpec, PrincipalSpec, ShareSpec, CREDENTIAL_FORMAT, MAX_SHARES,
+    MAX_VALIDITY_SECS,
 };
 use rightkit_vault_workload::gate::{admit, Admission, Check};
 use rightkit_vault_workload::oidc::{verify, KeySet, OidcError, OidcSpec, SeenTokens};
-use rightkit_vault_workload::package::{share_plaintext, Package, SealedShare, PACKAGE_FORMAT};
+use rightkit_vault_workload::package::{
+    share_plaintext, Package, SealedShare, MAX_PACKAGE_BYTES, PACKAGE_FORMAT,
+};
 use rightkit_vault_workload::revocation::{Entry, List, REVOCATION_FORMAT};
 use rightkit_vault_workload::seal;
 use rightkit_vault_workload::signed::Signed;
@@ -37,7 +40,7 @@ const SECRET: &str = "synthetic-token-value-0001";
 fn body(
     owner: &DeviceKeys,
     sign_key: &[u8; 32],
-    enc_key: &[u8; 32],
+    enc_key: &KemKey,
     issued_at: u64,
     expires_at: u64,
 ) -> Result<Body, Box<dyn Error>> {
@@ -48,7 +51,7 @@ fn body(
             .as_str()
             .to_string(),
         workload_sign_key: hex_encode(sign_key),
-        workload_enc_key: hex_encode(enc_key),
+        workload_enc_key: hex_encode(enc_key.as_bytes()),
         issuer: owner.id().as_str().to_string(),
         issued_at,
         expires_at,
@@ -71,6 +74,7 @@ fn body(
             }],
             oidc: None,
         }],
+        programs: Vec::new(),
         shares: vec![ShareSpec {
             id: "sh_one".to_string(),
             sealed_sha256: hex_encode(&sha256(b"replaced when sealed")),
@@ -82,7 +86,7 @@ fn body(
 fn package(
     owner: &DeviceKeys,
     body: &mut Body,
-    enc_key: &[u8; 32],
+    enc_key: &KemKey,
 ) -> Result<Package, Box<dyn Error>> {
     let aad = seal::share_aad(&body.id, "sh_one", &body.workload);
     let plain = share_plaintext("token", SECRET)?;
@@ -95,7 +99,7 @@ fn package(
         format: PACKAGE_FORMAT.to_string(),
         credential: body.to_signed(owner)?,
         issuer_sign_key: hex_encode(&owner.sign_public()),
-        issuer_enc_key: hex_encode(&owner.enc_public()),
+        issuer_enc_key: hex_encode(owner.enc_public().as_bytes()),
         shares: vec![SealedShare {
             id: "sh_one".to_string(),
             sealed: hex_encode(&sealed),
@@ -208,8 +212,8 @@ fn a_sealed_secret_opens_for_its_machine_credential_and_slot_only() -> Outcome {
         let wrong = seal::share_aad(credential, share, workload);
         assert!(seal::open(&machine, &wrong, &sealed).is_err());
     }
-    // One changed byte in the ephemeral key, the nonce or the ciphertext.
-    for position in [0, 32, sealed.len() - 1] {
+    // One changed byte in the suite, the encapsulated key or the ciphertext.
+    for position in [1, 32, sealed.len() - 1] {
         let mut altered = sealed.clone();
         if let Some(byte) = altered.get_mut(position) {
             *byte ^= 1;
@@ -217,9 +221,17 @@ fn a_sealed_secret_opens_for_its_machine_credential_and_slot_only() -> Outcome {
         assert!(seal::open(&machine, &aad, &altered).is_err());
     }
     assert!(seal::open(&machine, &aad, sealed.get(..40).unwrap_or_default()).is_err());
-    assert!(seal::seal(&[0u8; 32], &aad, SECRET.as_bytes()).is_err());
-    assert!(!seal::usable_enc_key(&[0u8; 32]));
-    assert!(seal::usable_enc_key(&public));
+    Ok(())
+}
+
+/// The largest credential the owner can issue still fits what the machine reads.
+#[test]
+fn the_most_shares_with_the_longest_secrets_fit_the_package_limit() -> Outcome {
+    let machine = DeviceKeys::generate()?;
+    let aad = seal::share_aad("wl_a", "sh_1", "device_a");
+    let plain = share_plaintext("token", &"s".repeat(4096))?;
+    let sealed = seal::seal(&machine.enc_public(), &aad, &plain)?;
+    assert!(MAX_SHARES * (hex_encode(&sealed).len() + 128) < MAX_PACKAGE_BYTES);
     Ok(())
 }
 
@@ -594,7 +606,7 @@ mod machine {
         let mut run = ceremony(dir, owner)?;
         run.approver.confirm_code(&run.machine_code)?;
         assert!(run.enrollment.confirm_code(&run.owner_code));
-        let keys = (run.request.sign_key, run.request.enc_key);
+        let keys = (run.request.sign_key, run.request.enc_key.clone());
         let mut signed_body = body(owner, &keys.0, &keys.1, issued_at, expires_at)?;
         let text = package(owner, &mut signed_body, &keys.1)?.to_text()?;
         let key_file = dir.default_key_file();
@@ -620,7 +632,7 @@ mod machine {
         let digits = run.owner_code.chars().filter(char::is_ascii_digit).count();
         assert_eq!(digits, 6);
 
-        let keys = (run.request.sign_key, run.request.enc_key);
+        let keys = (run.request.sign_key, run.request.enc_key.clone());
         let mut signed_body = body(&owner, &keys.0, &keys.1, NOW, NOW + DAY)?;
         let text = package(&owner, &mut signed_body, &keys.1)?.to_text()?;
         let key_file = dir.default_key_file();
@@ -656,7 +668,7 @@ mod machine {
         }
         assert!(!run.enrollment.confirm_code(&run.owner_code));
 
-        let keys = (run.request.sign_key, run.request.enc_key);
+        let keys = (run.request.sign_key, run.request.enc_key.clone());
         let mut signed_body = body(&owner, &keys.0, &keys.1, NOW, NOW + DAY)?;
         let text = package(&owner, &mut signed_body, &keys.1)?.to_text()?;
         let key_file = dir.default_key_file();
@@ -763,7 +775,7 @@ mod machine {
                 self.typed_right = true;
                 return Ok(self.code.clone());
             }
-            let keys = (request.sign_key, request.enc_key);
+            let keys = (request.sign_key, request.enc_key.clone());
             let now = clock()?;
             let mut signed_body = body(self.owner, &keys.0, &keys.1, now, now + DAY)?;
             Ok(package(self.owner, &mut signed_body, &keys.1)?.to_text()?)
@@ -877,7 +889,7 @@ mod machine {
         let mut run = ceremony(&dir, &owner)?;
         run.approver.confirm_code(&run.machine_code)?;
         assert!(run.enrollment.confirm_code(&run.owner_code));
-        let keys = (run.request.sign_key, run.request.enc_key);
+        let keys = (run.request.sign_key, run.request.enc_key.clone());
         let key_file = dir.default_key_file();
         let mut signed_body = body(&owner, &keys.0, &keys.1, NOW, NOW + DAY)?;
         let good = package(&owner, &mut signed_body, &keys.1)?;
@@ -997,6 +1009,10 @@ mod machine {
             agent_app: "rk-workload-it-agent".to_string(),
             version: "0.1.0".to_string(),
             report,
+            same_user_agents: false,
+            programs_socket: None,
+            #[cfg(unix)]
+            systemd_socket: None,
         }
     }
 

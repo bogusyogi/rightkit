@@ -27,10 +27,47 @@ export interface AgentOnceRequest {
   complete: boolean;
 }
 
+/** Checked facts from the engine, shown apart from what the agent claims (`stated`). */
+export interface ApprovalCheckedFacts {
+  agent?: string | null;
+  prompt?: readonly string[];
+  item?: string | null;
+  field?: string | null;
+  use?: string;
+  tier?: number;
+  host?: string;
+  methods?: readonly string[];
+  paths?: readonly string[];
+  command?: string | null;
+  command_directory?: string | null;
+  command_variable?: string | null;
+  command_sha256?: string | null;
+  auth_header?: string | null;
+  auth_prefix?: string | null;
+  fill_target?: string | null;
+  permissions?: Readonly<Record<string, string>> | null;
+  repositories?: readonly string[] | null;
+  idle_seconds?: number | null;
+  duration_seconds?: number | null;
+  uses?: number;
+}
+
+/** What the agent itself claimed; the engine does not verify these fields. */
+export interface ApprovalStatedClaims {
+  reason: string;
+  claimed_target?: string | null;
+}
+
 export interface ApprovalRequest {
   request_id: string;
   /** Binds an approval to exactly this plan: the engine refuses an approve without it. */
   plan_hash: string;
+  /** Six-digit matching code tying the prompt to the request the agent shows. */
+  code?: string;
+  /** Facts checked by the engine, kept apart from `stated`. */
+  checked?: ApprovalCheckedFacts;
+  /** Unverified claims supplied by the agent. */
+  stated?: ApprovalStatedClaims;
   /** True when the plan is one exact call (no path template). */
   exact: boolean;
   principal: AgentPrincipalRef;
@@ -103,7 +140,15 @@ export interface AgentReceipt {
 }
 
 export type Decision = "approve" | "deny";
-export interface DecideInput { request_id: string; plan_hash: string; decision: Decision; duration_seconds?: number; uses?: number }
+export interface DecideInput {
+  request_id: string;
+  plan_hash: string;
+  decision: Decision;
+  duration_seconds?: number;
+  uses?: number;
+  /** For pinned-command (`run`) grants only; off by default unless explicitly enabled by the owner. */
+  allow_output?: boolean;
+}
 
 export interface PairInput {
   display_name: string;
@@ -119,7 +164,9 @@ export interface AgentKillSwitch { halted: boolean; stored: boolean }
 
 /** One pending request as the engine sends it (`vault.agent.approvals`). */
 interface RawApproval {
-  request_id: string; plan_hash: string; principal_id: string; display_name?: string | null; harness?: string | null;
+  request_id: string; plan_hash: string; code?: string | null; checked?: ApprovalCheckedFacts | null;
+  stated?: ApprovalStatedClaims | null;
+  principal_id: string; display_name?: string | null; harness?: string | null;
   service: string; operation: string; connector: string; action: string; host: string; method: string; path: string;
   exact: boolean; claimed_target?: string | null; reason: string; task_id: string;
   requested_duration_seconds?: number | null; created_at: number; expires_at: number;
@@ -142,6 +189,9 @@ interface RawPrincipal {
 const toApproval = (r: RawApproval): ApprovalRequest => ({
   request_id: r.request_id,
   plan_hash: r.plan_hash,
+  ...(r.code ? { code: r.code } : {}),
+  ...(r.checked ? { checked: r.checked } : {}),
+  ...(r.stated ? { stated: r.stated } : {}),
   exact: r.exact,
   principal: { id: r.principal_id, display_name: r.display_name ?? r.principal_id, harness: r.harness ?? "" },
   service: r.service,

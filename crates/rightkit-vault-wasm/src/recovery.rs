@@ -1,72 +1,549 @@
-//! Thin adapter over `rightkit_vault_sync::recovery::RecoveryKeys` (RP-C07).
-//! All recovery-code canonicalization, HKDF derivation and Ed25519 proof signing live in one shared
-//! implementation inside `rightkit-vault-sync`.
+//! End-to-end R9 recovery state machine for the web vault (Contracts 1.2, 1.3, P1.10).
+//!
+//! Supports both R9 recovery paths with zero I/O:
+//! 1. **Forgotten level-1 login or lost authenticator:** same-tab Cloudflare OAuth PKCE (`cf_consent` ->
+//!    `cf_returned` -> `cf_answer`) yields `recovery_ticket`, then `bind_email_request` (`POST /login/bind`)
+//!    rebinds the login and returns a fresh `SignedIn`.
+//! 2. **Forgotten master password (Contracts 1.2):** `header_challenge_request` (`GET /v2/auth/header` behind
+//!    `recovery_ticket`) returns `{recovery_wraps, nonce, expires_at}`; opening a `Code` or `PasskeyPrf` wrap
+//!    recovers the root key and `sign_in_device_keys`; `POST /v2/auth/recover` proves possession and returns the
+//!    full `SignInState` + second nonce; `POST /v2/auth/rotate` replaces `worker_auth_pk` with a signature over
+//!    the rotate transcript; a fresh `RPR1-` recovery code is generated and wrapped, and this browser proves the
+//!    new password and enrols itself.
 #![deny(unsafe_code)]
 
-use rightkit_vault_sync::recovery::RecoveryKeys as SyncRecoveryKeys;
-use rightkit_vault_sync::Error as SyncError;
+use data_encoding::BASE64URL_NOPAD;
+use rightkit_cloudflare_setup::ConsentRequest;
+use rightkit_password_vault::{PendingPassword, RecoveryMethod, RecoveryWrap, RootKey, Vault};
+use rightkit_vault_sync::header::Header;
+use rightkit_vault_sync::recovery::{canonicalize, generate_code};
+use rightkit_vault_sync::worker_auth::{parse_session, Challenge, RecoveryChallenge, WorkerTarget};
+use rightkit_vault_sync::{
+    enroll_body, sign_in_browser, sign_in_device_keys, DeviceKeys, SignInState,
+};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::error::{Code, CoreError, Result};
-use crate::session::valid_id;
+use crate::account::{self, AccountRequest, SignedIn};
+use crate::crypt::{
+    aead_open, aead_seal, hex_decode, hex_encode, random_array, seal_device_keys, seeds_of,
+    NONCE_LEN,
+};
+use crate::error::{from_vault, Code, CoreError, Result};
+use crate::keys::Made;
+use crate::origin::PinnedOrigin;
+use crate::roster::PinWire;
+use crate::session::Core;
+use crate::signin::WorkerRequest;
 
-/// The keys derived from one access recovery code for one account.
-pub struct RecoveryKeys {
-    inner: SyncRecoveryKeys,
+const CF_RECOVER_AAD: &[u8] = b"ward/cloudflare-recovery-redirect/1";
+
+/// How the user proves possession of a held recovery secret (R9).
+pub enum RecoveryUnlock {
+    /// Printed `RPR1-` recovery code.
+    Code(Zeroizing<String>),
+    /// 32-byte WebAuthn PRF output (hex-encoded or raw bytes).
+    PasskeyPrf(Zeroizing<Vec<u8>>),
 }
 
-impl RecoveryKeys {
-    /// `recovery_invalid` for a code that does not parse; `invalid` for an account that is not a valid name.
-    pub fn derive(code: Zeroizing<String>, account: &str) -> Result<RecoveryKeys> {
-        if !valid_id(account) {
-            return Err(CoreError::invalid("The account id is not valid."));
+#[derive(Serialize, Deserialize)]
+struct CfRedirectRecord {
+    state: String,
+    code_verifier: String,
+}
+
+/// Sealed same-tab Cloudflare consent for `/recover/cf-prove`.
+pub struct CfRedirect {
+    pub url: String,
+    pub tab_key: Zeroizing<String>,
+    pub sealed: String,
+}
+
+/// Prepared password change awaiting `POST /v2/auth/rotate` acceptance (C2).
+pub struct PendingPasswordRotate {
+    pending: PendingPassword,
+}
+
+impl PendingPasswordRotate {
+    /// Prepare a password change on an open `Core` and produce the signed `POST /v2/auth/rotate` request.
+    pub fn prepare(
+        core: &mut Core,
+        current_password: &str,
+        new_password: &str,
+        origin: &PinnedOrigin,
+        challenge_status: u16,
+        challenge_body: &str,
+    ) -> Result<(Self, WorkerRequest)> {
+        if challenge_status != 200 {
+            return Err(worker_refusal(challenge_status));
         }
-        let derived = SyncRecoveryKeys::derive(&code, account);
-        drop(code);
-        match derived {
-            Ok(inner) => Ok(RecoveryKeys { inner }),
-            Err(SyncError::Invalid {
-                what: "account", ..
-            }) => Err(CoreError::invalid("The account id is not valid.")),
-            Err(_) => Err(CoreError::new(
-                Code::RecoveryInvalid,
-                "The recovery code is not well formed.",
-            )),
+        let challenge = Challenge::parse(challenge_body.as_bytes()).map_err(|_| no_answer())?;
+        let pending = core.prepare_password_change_inner(current_password, new_password)?;
+        let target = WorkerTarget {
+            account_id: core.account(),
+            origin: origin.as_str(),
+        };
+        let body = challenge
+            .rotate_body(&pending, target)
+            .map_err(|_| CoreError::internal())?;
+        Ok((
+            PendingPasswordRotate { pending },
+            WorkerRequest {
+                url: format!("{}/v2/auth/rotate", origin.as_str()),
+                bearer: None,
+                body: Zeroizing::new(body.to_string()),
+            },
+        ))
+    }
+
+    /// Commit the prepared password change locally after `POST /v2/auth/rotate` succeeded.
+    pub fn commit(self, core: &mut Core, rotate_status: u16) -> Result<()> {
+        if !(200..300).contains(&rotate_status) {
+            return Err(worker_refusal(rotate_status));
         }
-    }
-
-    /// The hex lookup id the server finds the verifier by.
-    pub fn lookup_id(&self) -> &str {
-        self.inner.lookup_id()
-    }
-
-    /// The hex Ed25519 public key the server compares with the verifier it holds.
-    pub fn verifier(&self) -> String {
-        self.inner.verifier_hex()
-    }
-
-    /// Sign `"rightpass-recovery/1 proof\0" + message`.
-    pub fn sign(&self, message: &str) -> Result<Vec<u8>> {
-        self.inner
-            .sign_proof(message)
-            .map_err(|_| CoreError::invalid("The message is too long."))
+        core.commit_password_inner(self.pending)
     }
 }
 
-impl core::fmt::Debug for RecoveryKeys {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("RecoveryKeys(..)")
+fn refused() -> CoreError {
+    CoreError::new(Code::SignIn, "Recovery was not accepted.")
+}
+
+fn no_answer() -> CoreError {
+    CoreError::new(Code::Sync, "Your vault's server did not answer. Try again.")
+}
+
+fn worker_refusal(status: u16) -> CoreError {
+    match status {
+        401 | 403 => refused(),
+        429 => CoreError::new(
+            Code::Throttled,
+            "Too many attempts. Wait a minute and try again.",
+        ),
+        _ => no_answer(),
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Default)]
+pub struct Recovery {
+    signed_in: Option<SignedIn>,
+    recovery_ticket: Option<Zeroizing<String>>,
+    root_key: Option<RootKey>,
+    state: Option<SignInState>,
+    vault: Option<Vault>,
+    pending: Option<PendingPassword>,
+    new_password: Option<Zeroizing<String>>,
+    new_recovery_code: Option<Zeroizing<String>>,
+    proof_session: Option<Zeroizing<String>>,
+    joining: Option<Made>,
+    enrolled: bool,
+}
 
-    #[test]
-    fn derive_rejects_at_sign_in_id() {
-        let code = "RPR100000000000000000000000000000000".to_owned();
-        assert!(RecoveryKeys::derive(Zeroizing::new(code.clone()), "a-b").is_ok());
-        assert!(RecoveryKeys::derive(Zeroizing::new(code), "a@b").is_err());
+impl Recovery {
+    /// Start same-tab Cloudflare OAuth PKCE for `/recover/cf-prove`.
+    pub fn cf_consent(cloudflare_client_id: &str, redirect_uri: &str) -> Result<CfRedirect> {
+        let consent = ConsentRequest::new().map_err(|_| CoreError::internal())?;
+        let url = consent
+            .authorize_url(cloudflare_client_id, redirect_uri)
+            .map_err(|_| CoreError::invalid("This build cannot connect to Cloudflare."))?;
+        let record = CfRedirectRecord {
+            state: consent.state,
+            code_verifier: consent.code_verifier,
+        };
+        let plain = Zeroizing::new(serde_json::to_vec(&record).map_err(|_| CoreError::internal())?);
+        let key = Zeroizing::new(random_array::<32>()?);
+        let (nonce, body) = aead_seal(&key, CF_RECOVER_AAD, &plain)?;
+        let mut sealed = nonce.to_vec();
+        sealed.extend_from_slice(&body);
+        Ok(CfRedirect {
+            url,
+            tab_key: Zeroizing::new(BASE64URL_NOPAD.encode(key.as_slice())),
+            sealed: BASE64URL_NOPAD.encode(&sealed),
+        })
     }
+
+    /// Consume the Cloudflare OAuth callback and build `POST /recover/cf-prove`.
+    pub fn cf_returned(
+        query: &str,
+        tab_key: &str,
+        sealed: &str,
+        redirect_uri: &str,
+    ) -> Result<AccountRequest> {
+        let record = open_cf_redirect(tab_key, sealed).ok_or_else(|| {
+            CoreError::invalid("This tab lost its place. Connect Cloudflare again.")
+        })?;
+        let consent = ConsentRequest {
+            state: record.state,
+            code_verifier: record.code_verifier,
+        };
+        let code = consent.code_from_return(query).map_err(|_| {
+            CoreError::invalid("Cloudflare did not grant access. Connect again to retry.")
+        })?;
+        account::cf_prove(&code, &consent.code_verifier, redirect_uri)
+    }
+
+    /// Store the `recovery_ticket` from `POST /recover/cf-prove`.
+    pub fn cf_answer(&mut self, status: u16, body: &str) -> Result<()> {
+        self.recovery_ticket = Some(account::read_cf_prove(status, body)?);
+        Ok(())
+    }
+
+    /// Record an existing level-1 sign-in answer (when the person already signed in before recovery).
+    pub fn account_answer(&mut self, status: u16, body: &str) -> Result<Option<String>> {
+        let signed = account::read_login(status, body)?;
+        let addr = signed.sync_worker.as_ref().map(|o| o.as_str().to_string());
+        self.signed_in = Some(signed);
+        Ok(addr)
+    }
+
+    /// R9 path 1: replace a forgotten level-1 login or lost authenticator using the `recovery_ticket`.
+    pub fn bind_email_request(
+        &self,
+        email: &str,
+        account_password: &str,
+        totp_seed: Option<&str>,
+    ) -> Result<AccountRequest> {
+        let ticket = self
+            .recovery_ticket
+            .as_deref()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
+        account::bind_email_with_recovery(ticket, email, account_password, totp_seed)
+    }
+
+    /// Consume the answer to `POST /login/bind`.
+    pub fn bind_answer(&mut self, status: u16, body: &str) -> Result<Option<String>> {
+        self.account_answer(status, body)
+    }
+
+    fn account_and_origin(&self) -> Result<(&SignedIn, &str)> {
+        let signed = self
+            .signed_in
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("Sign in to your account first."))?;
+        let origin = signed
+            .sync_worker
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("This account has no vault set up yet."))?;
+        Ok((signed, origin.as_str()))
+    }
+
+    /// Step 1 of Contracts 1.2 password recovery: `GET /v2/auth/header` behind `recovery_ticket`.
+    pub fn header_challenge_request(&self) -> Result<WorkerRequest> {
+        let (_, origin) = self.account_and_origin()?;
+        let ticket = self
+            .recovery_ticket
+            .clone()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
+        Ok(WorkerRequest {
+            url: format!("{origin}/v2/auth/header"),
+            bearer: Some(ticket),
+            body: Zeroizing::new(String::new()),
+        })
+    }
+
+    /// Step 2 of Contracts 1.2: open the recovery wrap with the code or PRF output, derive `sign_in_device_keys`,
+    /// and produce `POST /v2/auth/recover`.
+    pub fn header_challenge_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+        unlock: RecoveryUnlock,
+    ) -> Result<WorkerRequest> {
+        if status != 200 {
+            return Err(worker_refusal(status));
+        }
+        let ticket = self
+            .recovery_ticket
+            .clone()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
+        let (signed, origin) = self.account_and_origin()?;
+        let origin = origin.to_string();
+        let account_id = signed.account_id.clone();
+
+        let challenge = RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let (wanted_method, secret_bytes): (RecoveryMethod, Zeroizing<Vec<u8>>) = match unlock {
+            RecoveryUnlock::Code(code) => {
+                let canon = canonicalize(&code).map_err(|_| {
+                    CoreError::new(Code::RecoveryInvalid, "That recovery code is not valid.")
+                })?;
+                (
+                    RecoveryMethod::Code,
+                    Zeroizing::new(canon.as_bytes().to_vec()),
+                )
+            }
+            RecoveryUnlock::PasskeyPrf(bytes) => (RecoveryMethod::PasskeyPrf, bytes),
+        };
+        let mut saw_method = false;
+        let mut opened = None;
+        for raw in &challenge.recovery_wraps {
+            let Ok(wrap) = serde_json::from_value::<RecoveryWrap>(raw.clone()) else {
+                continue;
+            };
+            if wrap.method() != wanted_method {
+                continue;
+            }
+            saw_method = true;
+            if let Ok(root) = wrap.open(&account_id, &secret_bytes) {
+                opened = Some(root);
+                break;
+            }
+        }
+        let root_key = match opened {
+            Some(root) => root,
+            None if saw_method => {
+                return Err(CoreError::new(
+                    Code::RecoveryInvalid,
+                    "That recovery secret does not open this vault.",
+                ))
+            }
+            None => {
+                return Err(CoreError::new(
+                    Code::RecoveryInvalid,
+                    "No recovery wrap of that kind is set up on this vault.",
+                ))
+            }
+        };
+        let signer = sign_in_device_keys(root_key.expose(), &account_id)
+            .map_err(|_| CoreError::internal())?;
+        let target = WorkerTarget {
+            account_id: &account_id,
+            origin: &origin,
+        };
+        let recover_body = challenge.recover_body(&signer, target);
+        self.root_key = Some(root_key);
+        Ok(WorkerRequest {
+            url: format!("{origin}/v2/auth/recover"),
+            bearer: Some(ticket),
+            body: Zeroizing::new(recover_body.to_string()),
+        })
+    }
+
+    /// Step 3 of Contracts 1.2: parse the recovered `SignInState` and second nonce, prepare the password reset,
+    /// and produce the signed `POST /v2/auth/rotate` request.
+    pub fn recover_answer(
+        &mut self,
+        status: u16,
+        body: &str,
+        new_password: Zeroizing<String>,
+    ) -> Result<WorkerRequest> {
+        if status != 200 {
+            return Err(worker_refusal(status));
+        }
+        let ticket = self
+            .recovery_ticket
+            .as_deref()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?
+            .to_string();
+        let root_key = self
+            .root_key
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("Open the recovery wrap first."))?;
+        let (signed, origin) = self.account_and_origin()?;
+        let origin = origin.to_string();
+        let account_id = signed.account_id.clone();
+
+        let rotate_challenge =
+            RecoveryChallenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        let state: SignInState = serde_json::from_str(body).map_err(|_| no_answer())?;
+        let header = Header::from_value(&state.header)
+            .filter(|h| h.check(&account_id))
+            .ok_or_else(|| CoreError::format("The vault header is not this account's."))?;
+        let kdf = serde_json::from_value(header.kdf_value())
+            .map_err(|_| CoreError::format("The vault header is not readable."))?;
+        crate::session::check_capacity(&kdf, 0)?;
+
+        let mut vault = Vault::open_from_bytes(&header.to_file()).map_err(from_vault)?;
+        vault
+            .unlock_with_root_key(RootKey::from_bytes(root_key.expose()))
+            .map_err(from_vault)?;
+        let pending = vault
+            .prepare_password_reset(&new_password)
+            .map_err(from_vault)?;
+        let signer = sign_in_device_keys(root_key.expose(), &account_id)
+            .map_err(|_| CoreError::internal())?;
+        let target = WorkerTarget {
+            account_id: &account_id,
+            origin: &origin,
+        };
+        let rotate_body = rotate_challenge
+            .rotate_body(&ticket, &signer, &pending, target)
+            .map_err(|_| CoreError::internal())?;
+
+        self.state = Some(state);
+        self.vault = Some(vault);
+        self.pending = Some(pending);
+        self.new_password = Some(new_password);
+        Ok(WorkerRequest {
+            url: format!("{origin}/v2/auth/rotate"),
+            bearer: None,
+            body: Zeroizing::new(rotate_body.to_string()),
+        })
+    }
+
+    /// Step 4: after `POST /v2/auth/rotate` succeeds, commit the new password locally, rotate the recovery code
+    /// (R9), and request a challenge (`POST /v2/auth/challenge`) using the account's `access_ticket` so this browser
+    /// can prove the new password and enrol itself.
+    pub fn rotate_answer(&mut self, status: u16) -> Result<WorkerRequest> {
+        if !(200..300).contains(&status) {
+            return Err(worker_refusal(status));
+        }
+        let pending = self
+            .pending
+            .take()
+            .ok_or_else(|| CoreError::invalid("There is no password reset under way."))?;
+        let vault = self
+            .vault
+            .as_mut()
+            .ok_or_else(|| CoreError::invalid("There is no vault under way."))?;
+        vault.commit_password(pending).map_err(from_vault)?;
+        let fresh_code = generate_code().map_err(|_| CoreError::internal())?;
+        self.new_recovery_code = Some(fresh_code);
+        let (signed, origin) = self.account_and_origin()?;
+        Ok(WorkerRequest {
+            url: format!("{origin}/v2/auth/challenge"),
+            bearer: Some(signed.ticket.clone()),
+            body: Zeroizing::new("{}".to_string()),
+        })
+    }
+
+    /// Step 5: answer `POST /v2/auth/challenge` with the newly committed password -> `POST /v2/auth/prove`.
+    pub fn enroll_challenge_answer(&mut self, status: u16, body: &str) -> Result<WorkerRequest> {
+        if status != 200 {
+            return Err(worker_refusal(status));
+        }
+        let new_password = self
+            .new_password
+            .as_deref()
+            .ok_or_else(|| CoreError::invalid("There is no password reset under way."))?;
+        let challenge = Challenge::parse(body.as_bytes()).map_err(|_| no_answer())?;
+        crate::session::check_capacity(&challenge.kdf, 0)?;
+        let (signed, origin) = self.account_and_origin()?;
+        let keys = challenge
+            .derive_keys(new_password, &signed.account_id)
+            .map_err(|_| no_answer())?;
+        let target = WorkerTarget {
+            account_id: &signed.account_id,
+            origin,
+        };
+        let proof = challenge.prove_body(&keys, target);
+        Ok(WorkerRequest {
+            url: format!("{origin}/v2/auth/prove"),
+            bearer: None,
+            body: Zeroizing::new(proof.to_string()),
+        })
+    }
+
+    /// Step 6: consume `POST /v2/auth/prove` session, enrol this browser via `sign_in_browser`, and build
+    /// `POST /v2/auth/enroll`.
+    pub fn enroll_prove_answer(&mut self, status: u16, body: &str) -> Result<WorkerRequest> {
+        if status != 200 {
+            return Err(worker_refusal(status));
+        }
+        let session = parse_session(body.as_bytes()).map_err(|_| no_answer())?;
+        let proof_session = Zeroizing::new(session.session);
+        let (signed, origin) = self.account_and_origin()?;
+        let origin = origin.to_string();
+        let account = signed.account_id.clone();
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| CoreError::invalid("There is no recovered vault state."))?;
+        let mut vault = self
+            .vault
+            .take()
+            .ok_or_else(|| CoreError::invalid("There is no recovered vault."))?;
+        let fresh_code = self
+            .new_recovery_code
+            .as_deref()
+            .ok_or_else(CoreError::internal)?;
+        let fresh_canon = canonicalize(fresh_code).map_err(|_| CoreError::internal())?;
+        let fresh_wrap = vault
+            .recovery_wrap(RecoveryMethod::Code, fresh_canon.as_bytes())
+            .map_err(from_vault)?;
+        let wrap_json = serde_json::to_string(&fresh_wrap).map_err(|_| CoreError::internal())?;
+
+        let mut seeds = Zeroizing::new([0u8; 64]);
+        getrandom::fill(seeds.as_mut_slice()).map_err(|_| CoreError::internal())?;
+        let (sign_seed, enc_seed) = seeds_of(&seeds)?;
+        let keys =
+            DeviceKeys::from_seeds(sign_seed, enc_seed).map_err(|_| CoreError::internal())?;
+        let device_id = keys.id().as_str().to_string();
+        let entry = sign_in_browser(state, &mut vault, &keys)
+            .map_err(|_| CoreError::format("The device list does not accept this sign-in."))?;
+        let root = vault.export_root_key().map_err(from_vault)?;
+        let device_keys = seal_device_keys(root.expose(), &account, &device_id, &seeds)?;
+        let pin = PinWire {
+            root_device: state
+                .roster
+                .first()
+                .map(|e| e.device.as_str().to_string())
+                .ok_or_else(no_answer)?,
+            roster_seq: entry.seq,
+            roster_hash: hex_encode(&entry.hash()),
+            generation: 0,
+        };
+        let core = Core::over(vault, device_id, Some(wrap_json), 0);
+        let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
+        self.joining = Some(Made {
+            persisted: core.persisted_json()?,
+            device_keys: text(serde_json::to_string(&device_keys))?,
+            pin: text(serde_json::to_string(&pin))?,
+            core,
+        });
+        self.proof_session = Some(proof_session.clone());
+        Ok(WorkerRequest {
+            url: format!("{origin}/v2/auth/enroll"),
+            bearer: Some(proof_session),
+            body: Zeroizing::new(enroll_body(&entry).to_string()),
+        })
+    }
+
+    /// Step 7: consume `POST /v2/auth/enroll`.
+    pub fn enroll_answer(&mut self, status: u16) -> Result<()> {
+        if self.joining.is_none() || !(200..300).contains(&status) {
+            self.joining = None;
+            return Err(worker_refusal(status));
+        }
+        self.enrolled = true;
+        Ok(())
+    }
+
+    /// Take the recovered vault, its sealed sync address, and the freshly rotated `RPR1-` recovery code (once).
+    pub fn take_vault(&mut self) -> Result<Option<(Made, String, Zeroizing<String>)>> {
+        if !self.enrolled {
+            return Ok(None);
+        }
+        let (_, origin) = self.account_and_origin()?;
+        let origin = PinnedOrigin::parse(origin)?;
+        let Some(made) = self.joining.take() else {
+            return Ok(None);
+        };
+        let code = self
+            .new_recovery_code
+            .take()
+            .ok_or_else(CoreError::internal)?;
+        let address = made.core.seal_sync_address(&origin)?;
+        Ok(Some((made, address, code)))
+    }
+}
+
+/// Parse hex-encoded WebAuthn PRF output into [`RecoveryUnlock::PasskeyPrf`].
+pub fn prf_unlock_from_hex(hex_text: &str) -> Result<RecoveryUnlock> {
+    let bytes = hex_decode(hex_text.trim())
+        .filter(|b| b.len() >= 16)
+        .ok_or_else(|| CoreError::invalid("The passkey output is not valid hex."))?;
+    Ok(RecoveryUnlock::PasskeyPrf(Zeroizing::new(bytes)))
+}
+
+fn open_cf_redirect(tab_key: &str, sealed: &str) -> Option<CfRedirectRecord> {
+    let key = Zeroizing::new(BASE64URL_NOPAD.decode(tab_key.as_bytes()).ok()?);
+    let key: &[u8; 32] = key.as_slice().try_into().ok()?;
+    let sealed = BASE64URL_NOPAD.decode(sealed.as_bytes()).ok()?;
+    if sealed.len() <= NONCE_LEN {
+        return None;
+    }
+    let (nonce, body) = sealed.split_at(NONCE_LEN);
+    let nonce: &[u8; NONCE_LEN] = nonce.try_into().ok()?;
+    let plain = aead_open(key, CF_RECOVER_AAD, nonce, body)?;
+    serde_json::from_slice(&plain).ok()
 }
