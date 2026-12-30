@@ -49,6 +49,21 @@ impl Gate for Check {
     }
 }
 
+/// An engine that has stopped.
+struct Stopped;
+
+impl Upstream for Stopped {
+    fn call(&self, _: &str, _: Value) -> Result<Value, UpstreamError> {
+        Err(UpstreamError::Unavailable)
+    }
+}
+
+impl Gate for Stopped {
+    fn ask_gate(&self, _: &str, _: Value) -> Result<Value, UpstreamError> {
+        Err(UpstreamError::Unavailable)
+    }
+}
+
 fn send(engine: &Engine, method: &str, params: Value, gate: bool) -> Value {
     let caller = Caller {
         browser: Browser::Chromium,
@@ -208,4 +223,40 @@ fn a_popup_request_gets_the_engines_answer_and_the_host_calls_nothing_else() {
     let reply = ask(&engine, "popup.search", json!({ "text": "a" }));
     assert_eq!(result(&reply), json!({ "items": [] }));
     assert!(engine.0.borrow().is_empty());
+}
+
+#[test]
+fn a_signed_request_the_host_does_not_know_reaches_nothing() {
+    let engine = Engine::default();
+    for method in ["vault.list", "vault.reveal", "hello", "pair", "signed", ""] {
+        let reply = ask(&engine, method, json!({ "id": "a" }));
+        assert!(error(&reply).is_some(), "{method}: {reply}");
+    }
+    let list = ask(&engine, "vault.list", json!({}));
+    assert_eq!(error(&list), Some("unknown_method"));
+    assert!(engine.0.borrow().is_empty());
+}
+
+#[test]
+fn a_stopped_engine_is_said_to_be_stopped() {
+    let caller = Caller {
+        browser: Browser::Chromium,
+        extension_id: "synthetic".to_string(),
+    };
+    let host = Host::new("com.example.vault", Stopped, caller).with_gate(Box::new(Stopped));
+    let ask = |method: &str, params: Value| -> Value {
+        let request = json!({ "v": 1, "id": "1", "method": "signed", "params": signed(method, params, "good") });
+        serde_json::from_slice(&host.handle(request.to_string().as_bytes())).unwrap_or_default()
+    };
+    for (method, params) in [
+        ("status", json!({})),
+        ("matches", page(json!({}))),
+        ("fill", page(json!({ "item_id": "a" }))),
+    ] {
+        assert_eq!(
+            error(&ask(method, params)),
+            Some("engine_unavailable"),
+            "{method}"
+        );
+    }
 }
