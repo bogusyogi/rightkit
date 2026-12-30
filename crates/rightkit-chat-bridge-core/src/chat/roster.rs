@@ -16,6 +16,8 @@
 use super::ChatError;
 use super::capability;
 use super::capability::Capability;
+use super::continuity;
+use super::continuity::Former;
 use super::deliver_claude::start_identity;
 use super::deliver_claude::text_of;
 use super::deliver_codex::ChatState;
@@ -70,6 +72,9 @@ pub struct RosterEntry {
     /// What may really be done with the chat; absent from a computer that does not say.
     #[serde(default)]
     pub capability: Option<Capability>,
+    /// Earlier session ids of the same running chat (`/clear` gives it a new one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<Former>,
 }
 
 /// The liveness of a chat on a linked computer that could not be asked now: its row is
@@ -160,6 +165,7 @@ impl LocalSession {
             wake: wake_word(self, switches).to_string(),
             account: self.account(),
             capability: Some(capability::of(self, switches)),
+            former: continuity::former(self),
         }
     }
 
@@ -197,6 +203,9 @@ pub struct Peer {
     pub account: String,
     /// See `RosterEntry::capability`; absent for a row that is only a name.
     pub capability: Option<Capability>,
+    /// See `RosterEntry::former`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<Former>,
 }
 
 /// How recently a terminal chat must have been active to be listed: 6 hours. A documented
@@ -1460,6 +1469,7 @@ pub fn merge_with(
             last_seen_ms: None,
             account: s.account(),
             capability: Some(capability::of(s, &switches)),
+            former: continuity::former(s),
         })
         .collect();
     for remote in remotes {
@@ -1489,6 +1499,7 @@ pub fn merge_with(
                 last_seen_ms,
                 wake: entry.wake.clone(),
                 account: entry.account.clone(),
+                former: entry.former.clone(),
                 capability: if last_seen_ms.is_some() {
                     entry.capability.clone().map(Capability::unreachable)
                 } else {
@@ -1514,6 +1525,18 @@ pub fn matches_tier(tier: usize, p: &Peer, wanted: &str) -> bool {
         // chat's name: it is refused.
         _ => !wanted.contains(" on ") && p.display.to_lowercase().contains(wanted),
     }
+}
+
+/// `matches_tier` against the ids and names a chat had before `/clear`. It counts only when no
+/// chat has `wanted` now (`resolve_exact`), so an old name never takes a current one's place.
+fn matches_former(tier: usize, p: &Peer, wanted: &str) -> bool {
+    p.former.iter().any(|f| match tier {
+        0 => !p.local && format!("{}:{}", p.device, f.session).to_lowercase() == wanted,
+        1 => f.session.to_lowercase() == wanted,
+        _ => {
+            f.name.to_lowercase() == wanted || display(&f.name, &p.device).to_lowercase() == wanted
+        }
+    })
 }
 
 /// The peer a user or chat meant: exact id, then session id, then title or
@@ -1620,10 +1643,26 @@ pub fn resolve_exact(peers: &[Peer], query: &str) -> Result<(Peer, Option<String
     if wanted.is_empty() {
         return Err(ChatError::Invalid("who should it go to?".into()));
     }
-    for tier in 0..4 {
+    // Ids and names of now, then those of before `/clear`, then a fragment of a name.
+    let tiers = [
+        (false, 0),
+        (false, 1),
+        (false, 2),
+        (true, 0),
+        (true, 1),
+        (true, 2),
+        (false, 3),
+    ];
+    for (former, tier) in tiers {
         let hits: Vec<&Peer> = peers
             .iter()
-            .filter(|p| matches_tier(tier, p, &wanted))
+            .filter(|p| {
+                if former {
+                    matches_former(tier, p, &wanted)
+                } else {
+                    matches_tier(tier, p, &wanted)
+                }
+            })
             .collect();
         match hits.len() {
             0 => continue,

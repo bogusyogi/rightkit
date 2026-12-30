@@ -1,4 +1,5 @@
-//! Who can be reached (bogusyogi/prana#905): a live chat idle for hours. Real processes, real
+//! Who can be reached (bogusyogi/prana#905): a live chat idle for hours, and a chat across
+//! `/clear`, which gives it a new session id in the same process. Real processes, real
 //! registry and key files, real sockets, the public send functions.
 #![cfg(target_os = "linux")]
 
@@ -9,7 +10,7 @@ use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rightkit_chat_bridge::chat::{self, Caller, Identity, SendOutcome, Store};
+use rightkit_chat_bridge::chat::{self, Caller, Identity, SendOutcome, Store, links::RemoteChats};
 use serde_json::json;
 
 /// One Claude chat: a running process, its registry and key files, and its inbox socket.
@@ -104,12 +105,16 @@ impl Chat {
         std::thread::sleep(Duration::from_millis(300));
         self.frames.lock().expect("frames").matches(text).count()
     }
+
+    fn end(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
 }
 
 impl Drop for Chat {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        self.end();
     }
 }
 
@@ -129,10 +134,20 @@ impl Computer {
         };
         chat::send_text_checked(&self.store, &self.me, &from, to, text, false)
     }
+
+    /// The hub's delivery pass for held messages.
+    fn pass(&self) {
+        chat::release_stopped(&self.store, &chat::roster::local_sessions(&self.store));
+    }
+
+    fn peers(&self) -> Vec<chat::Peer> {
+        chat::all_peers(&self.store, &self.me)
+    }
 }
 
+/// The environment is the process's, so the cases run in one test, one after another.
 #[test]
-fn a_live_chat_stays_reachable() {
+fn a_live_chat_stays_reachable_idle_and_across_clear() {
     let root = std::env::temp_dir().join(format!("chat-reach-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a temp folder");
@@ -170,6 +185,217 @@ fn a_live_chat_stays_reachable() {
         sent.is_ok() && idle.times_received("after-eight-hours") == 1,
         format!("a live idle chat gets the message: {sent:?}"),
     );
+
+    // 2. `/clear`: the same process, a new session id. Another chat has the same name.
+    let old = "22222222-0000-0000-0000-000000000001";
+    let new = "22222222-0000-0000-0000-000000000002";
+    let cleared = Chat::start(&here.root, "worker", old, 0);
+    let _ = here.peers();
+    cleared.register(new, 0);
+    let sent = here.send(old, "by-the-old-id");
+    check(
+        sent.is_ok() && cleared.times_received("by-the-old-id") == 1,
+        format!("the id from before /clear reaches the same chat: {sent:?}"),
+    );
+    // Claude may name the chat anew after `/clear`: the name it had then still reaches it.
+    let before_rename = Chat::start(
+        &here.root,
+        "planner",
+        "44444444-0000-0000-0000-000000000001",
+        0,
+    );
+    let mut renamed = before_rename;
+    let _ = here.peers();
+    renamed.name = "planner two".to_string();
+    renamed.register("44444444-0000-0000-0000-000000000002", 0);
+    let sent = here.send("planner", "by-the-old-name");
+    check(
+        sent.is_ok() && renamed.times_received("by-the-old-name") == 1,
+        format!("the name from before /clear reaches the same chat: {sent:?}"),
+    );
+    // A name a chat has now beats the one another chat had before.
+    let namer = Chat::start(
+        &here.root,
+        "planner",
+        "55555555-0000-0000-0000-000000000001",
+        0,
+    );
+    let sent = here.send("planner", "to-the-present-planner");
+    check(
+        sent.is_ok()
+            && namer.times_received("to-the-present-planner") == 1
+            && renamed.times_received("to-the-present-planner") == 0,
+        format!("a current name beats a former one: {sent:?}"),
+    );
+    // Two chats that only share a former name are not picked between.
+    let mut namer = namer;
+    let _ = here.peers();
+    namer.name = "planner three".to_string();
+    namer.register("55555555-0000-0000-0000-000000000002", 0);
+    let shared = here.send("planner", "to-a-former-planner");
+    check(
+        matches!(shared, Err(chat::ChatError::Ambiguous { .. })),
+        format!("a former name two chats share is ambiguous: {shared:?}"),
+    );
+    // A session id a chat has now beats the one another chat had before (the old conversation
+    // resumed in another process).
+    let listed = chat::roster::local_sessions(&here.store);
+    let mut row = listed
+        .iter()
+        .find(|s| s.id == "55555555-0000-0000-0000-000000000002")
+        .expect("listed")
+        .clone();
+    let mut other = row.clone();
+    other.id = "44444444-0000-0000-0000-000000000001".to_string();
+    other.name = "resumed".to_string();
+    row.raw["formerSessions"] = json!([{"session": other.id, "name": "planner"}]);
+    other.raw["formerSessions"] = json!([]);
+    let link: chat::links::Link =
+        serde_json::from_value(json!({"device": "desk", "ssh": "desk"})).expect("a link");
+    let listing = chat::links::RemoteListing {
+        device: "desk".to_string(),
+        chats: chat::roster::local_entries(&[row, other]),
+        notify_only: true,
+    };
+    let remote = RemoteChats {
+        link,
+        listing: Ok(listing),
+        cached: None,
+    };
+    let both = chat::roster::merge(&[], "laptop", &[remote]);
+    let found = chat::roster::resolve(&both, "desk:44444444-0000-0000-0000-000000000001");
+    check(
+        found.as_ref().is_ok_and(|p| p.name == "resumed"),
+        format!("a current id beats a former one: {found:?}"),
+    );
+    // What a linked computer is given: its reply to the old id resolves there too.
+    let listing = chat::links::RemoteListing {
+        device: "desk".to_string(),
+        chats: chat::roster::local_entries(&chat::roster::local_sessions(&here.store)),
+        notify_only: true,
+    };
+    let listing: chat::links::RemoteListing =
+        serde_json::from_slice(&serde_json::to_vec(&listing).expect("wire")).expect("wire");
+    let link: chat::links::Link =
+        serde_json::from_value(json!({"device": "desk", "ssh": "desk"})).expect("a link");
+    let remote = RemoteChats {
+        link,
+        listing: Ok(listing),
+        cached: None,
+    };
+    let seen = chat::roster::merge(&[], "laptop", &[remote]);
+    let found = chat::roster::resolve(&seen, &format!("desk:{old}"));
+    check(
+        found.as_ref().is_ok_and(|p| p.session == new),
+        format!("a linked computer finds the chat by its old id: {found:?}"),
+    );
+
+    // 3. The gap: the process runs and no registry file lists it.
+    // The hub releases from a listing it took earlier.
+    let outdated = chat::roster::local_sessions(&here.store);
+    std::fs::remove_file(cleared.registry()).expect("the gap");
+    check(
+        here.peers().iter().any(|p| p.name == "worker"),
+        "the chat stays listed between sessions".to_string(),
+    );
+    let by_name = here.send("worker", "sent-in-the-gap");
+    check(
+        by_name
+            .as_ref()
+            .is_ok_and(|o| o.status == "held" && o.detail.contains("hands it over")),
+        format!("the sender is told the message waits: {by_name:?}"),
+    );
+    let by_id = here.send(new, "by-id-in-the-gap");
+    check(
+        by_id.as_ref().is_ok_and(|o| o.status == "held"),
+        format!("an id is held in the gap too: {by_id:?}"),
+    );
+    here.pass();
+    chat::release_stopped(&here.store, &outdated);
+    let third = "22222222-0000-0000-0000-000000000003";
+    cleared.register(third, 0);
+    here.pass();
+    here.pass();
+    for text in ["sent-in-the-gap", "by-id-in-the-gap"] {
+        let times = cleared.times_received(text);
+        // With no reply hub in this process a released message is kept in the chat's inbox.
+        let inbox = here
+            .store
+            .read_inbox(third)
+            .iter()
+            .filter(|m| format!("{m:?}").contains(text))
+            .count();
+        check(
+            times + inbox == 1,
+            format!("{text} is delivered once when the chat is back: {times} + {inbox}"),
+        );
+    }
+
+    // The copy is under the id the chat reads now, never also under one it had before.
+    for id in [old, new] {
+        let stranded = here.store.read_inbox(id);
+        check(
+            !stranded
+                .iter()
+                .any(|m| format!("{m:?}").contains("in-the-gap")),
+            format!("no copy is left under {id}: {}", stranded.len()),
+        );
+    }
+
+    // 4. A second chat with the same name never gets the first one's messages.
+    let namesake = Chat::start(
+        &here.root,
+        "worker",
+        "33333333-0000-0000-0000-000000000001",
+        0,
+    );
+    let _ = here.peers();
+    let ambiguous = here.send("worker", "which-worker");
+    check(
+        matches!(ambiguous, Err(chat::ChatError::Ambiguous { .. })),
+        format!("two chats of one name are never picked between: {ambiguous:?}"),
+    );
+    std::fs::remove_file(cleared.registry()).expect("the gap");
+    let still = here.send("worker", "which-worker-in-the-gap");
+    check(
+        matches!(still, Err(chat::ChatError::Ambiguous { .. })),
+        format!("nor while one is between sessions: {still:?}"),
+    );
+    let held = here.send(third, "held-for-one-that-ends");
+    check(
+        held.as_ref().is_ok_and(|o| o.status == "held"),
+        format!("held before it ends: {held:?}"),
+    );
+
+    // 5. The chat really ends: refused, and nothing reaches the other chat of its name.
+    let mut cleared = cleared;
+    cleared.end();
+    here.pass();
+    let waiting = here
+        .store
+        .list_records::<chat::stopped::Held>(chat::stopped::HELD_DIR);
+    check(
+        waiting.is_empty(),
+        format!("what waited for the ended chat is dropped: {waiting:?}"),
+    );
+    let gone = here.send(third, "to-an-ended-chat");
+    check(
+        !matches!(&gone, Ok(o) if o.status != "refused"),
+        format!("an ended chat is refused: {gone:?}"),
+    );
+    here.pass();
+    for text in [
+        "held-for-one-that-ends",
+        "to-an-ended-chat",
+        "by-id-in-the-gap",
+        "which-worker",
+    ] {
+        let times = namesake.times_received(text);
+        check(
+            times == 0,
+            format!("the other chat never gets {text}: {times}"),
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&here.root);
     assert!(failed.is_empty(), "{failed:#?}");

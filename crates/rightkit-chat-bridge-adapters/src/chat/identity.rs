@@ -1,3 +1,4 @@
+use super::continuity;
 use super::*;
 
 /// Epoch seconds as RFC 3339; empty when out of range.
@@ -196,6 +197,9 @@ pub fn deliver_local_via_proven(
     reply_socket: Option<&str>,
     proof: Option<&store::SenderProcess>,
 ) -> Receipt {
+    if continuity::between(session) {
+        return stopped::keep_for_return(store, env, session);
+    }
     deliver_once(store, &session.id, env, || {
         proven(
             store,

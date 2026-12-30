@@ -1,3 +1,4 @@
+use super::continuity;
 use super::*;
 
 /// The calling chat, proven from the calling process rather than taken from its environment
@@ -509,7 +510,8 @@ pub fn deliver_here_by_route(
     if let Some(off) = chat_off(store, &env.id, &session.id) {
         return off;
     }
-    if session.kind == return_address::KIND {
+    // A chat between sessions is pushed nothing: the message is kept until it is listed again.
+    if session.kind == return_address::KIND || continuity::between(session) {
         return deliver_local_via(store, session, env, reply_socket);
     }
     let needs_hub = session.kind == "claude" && !direct_post_trusted();
@@ -734,6 +736,7 @@ pub fn resolve_target_routed(
         let mut found = sessions()
             .iter()
             .find(|s| s.id.eq_ignore_ascii_case(id))
+            .or_else(|| sessions().iter().find(|s| continuity::was(s, id)))
             .cloned();
         if found.is_none() {
             found = match roster::resolve_exact_codex(id) {

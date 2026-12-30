@@ -15,6 +15,7 @@
 //! functions are run by `headless`, started from `<cli> chat bridge-serve`.
 
 use super::ReceiptState;
+use super::continuity;
 use super::control;
 use super::control::Request;
 use super::deliver_claude;
@@ -271,6 +272,14 @@ fn names(chat: &LocalSession, id: &str, by: ChatId) -> bool {
     }
 }
 
+/// The chat of `sessions` named `id` now, else the one that had that session id before `/clear`.
+fn named<'a>(sessions: &'a [LocalSession], id: &str, by: ChatId) -> Option<&'a LocalSession> {
+    sessions
+        .iter()
+        .find(|s| names(s, id, by))
+        .or_else(|| sessions.iter().find(|s| continuity::was(s, id)))
+}
+
 /// The chat `id` for a caller: from the snapshot when it lists it, else a lookup of that one chat
 /// (`roster::local_session_by_id_within`) waited for at most `wait`, never a sweep. A chat started
 /// since the last snapshot costs a few small reads; a stalled read costs `wait`, and the caller
@@ -284,13 +293,23 @@ pub(super) fn local_chat(
     by: ChatId,
 ) -> Result<Option<LocalSession>, roster::LookupTimedOut> {
     if !HUB_PROCESS.load(Ordering::Acquire) {
-        return Ok(roster::local_sessions(store)
-            .into_iter()
-            .find(|s| names(s, id, by)));
+        return Ok(named(&roster::local_sessions(store), id, by).cloned());
     }
     hub_chat(store, id, by, |store, id| {
         roster::local_session_by_id_within(store, id, wait)
     })
+}
+
+/// Whether the snapshot's row for a Claude chat is older than a `/clear` in it
+/// (`continuity::moved`).
+fn cleared_since(chat: &LocalSession) -> bool {
+    continuity::process_of(chat).is_some() && {
+        let dirs: Vec<std::path::PathBuf> = super::deliver_claude::sessions_dirs()
+            .into_iter()
+            .map(|(dir, _)| dir)
+            .collect();
+        continuity::moved(chat, &dirs)
+    }
 }
 
 /// `local_chat` in the hub: the snapshot, else `lookup` of that one chat.
@@ -304,10 +323,11 @@ fn hub_chat(
         .sessions()
         .iter()
         .find(|s| names(s, id, by))
+        .filter(|s| !cleared_since(s))
     {
         return Ok(Some(found.clone()));
     }
-    Ok(lookup(store, id)?.filter(|s| names(s, id, by)))
+    Ok(lookup(store, id)?.filter(|s| names(s, id, by) || continuity::was(s, id)))
 }
 
 /// `local_chat` for a reply's sender (`on_local_reply`, on a thread of its own): a chat the

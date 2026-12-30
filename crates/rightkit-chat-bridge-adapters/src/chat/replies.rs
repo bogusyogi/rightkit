@@ -1,3 +1,4 @@
+use super::continuity;
 use super::*;
 
 /// Whether every registry file in `configs` naming the session `id` belongs to a process that is
@@ -151,21 +152,48 @@ pub fn stopped_claude_chat(store: &Store, id: &str) -> Option<u64> {
     u64::try_from(since.as_millis()).ok()
 }
 
+/// Whether the process of a chat between sessions has exited, or its pid is another's now.
+fn process_gone((pid, start): &(u32, String)) -> bool {
+    !roster::pid_running(*pid)
+        || super::deliver_claude::start_identity(*pid, Some(start), None) == Some(false)
+}
+
 /// Hand messages kept for stopped chats to those that run again (`sessions`), and drop the
 /// expired ones. The hub's delivery pass calls this.
 pub fn release_stopped(store: &Store, sessions: &[LocalSession]) {
     if !store.chat_enabled() {
         return;
     }
+    let dirs: Vec<std::path::PathBuf> = super::deliver_claude::sessions_dirs()
+        .into_iter()
+        .map(|(dir, _)| dir)
+        .collect();
     stopped::release(
         store,
         envelope::now_ms(),
-        |id| {
-            sessions
-                .iter()
-                .find(|s| s.id == id && s.kind == "claude" && s.liveness != "stale")
+        |held| {
+            // `sessions` may be older than a `/clear`: such a row is no chat to push to.
+            let claude = || {
+                sessions.iter().filter(|s| {
+                    s.kind == "claude"
+                        && s.liveness != "stale"
+                        && !continuity::between(s)
+                        && !continuity::moved(s, &dirs)
+                })
+            };
+            // For a chat that was between sessions, the chat its process lists now; its old id
+            // counts only once that process is gone (the same conversation resumed).
+            let by_process = held.process.as_ref().and_then(|process| {
+                claude().find(|s| continuity::process_of(s).as_ref() == Some(process))
+            });
+            by_process
+                .or_else(|| {
+                    let other_may_run = held.process.as_ref().is_some_and(|p| !process_gone(p));
+                    claude().find(|s| !other_may_run && s.id == held.session)
+                })
                 .cloned()
         },
+        |held| held.process.as_ref().is_some_and(process_gone),
         |session, env| deliver_local_push(store, session, env, None),
     );
 }
@@ -345,6 +373,7 @@ pub fn reply_peer(link: &links::Link, session: &str) -> Peer {
         wake: String::new(),
         account: String::new(),
         capability: None,
+        former: Vec::new(),
     }
 }
 

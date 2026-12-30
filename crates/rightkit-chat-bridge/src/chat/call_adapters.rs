@@ -263,6 +263,7 @@ mod tests {
             wake: String::new(),
             account: "Claude A".into(),
             capability: None,
+            former: Vec::new(),
         };
         let call = record(
             CallTo::ExistingSession {
