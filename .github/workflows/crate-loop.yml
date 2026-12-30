@@ -87,7 +87,8 @@ jobs:
         run: |
           set -euo pipefail
           read -ra names <<< "$CRATES"
-          if tree=$(cargo tree $(printf -- '-p %s ' "${names[@]}") --all-features --target x86_64-unknown-linux-gnu --prefix none -f '{p}') \
+          picked=(); for name in "${names[@]}"; do picked+=(-p "$name"); done
+          if tree=$(cargo tree "${picked[@]}" --all-features --target x86_64-unknown-linux-gnu --prefix none -f '{p}') \
             && ! grep -qE '^(alsa|atk|gdk|gdkwayland|gdkx11|gdk-pixbuf|gio|glib|gobject|gtk|javascriptcore-rs|libappindicator|libdbus|pango|soup3|wayland|webkit2gtk)-sys |^libxdo' <<< "$tree"; then
             echo "these crates link no window-system library"
           else
