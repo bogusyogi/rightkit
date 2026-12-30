@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use rightkit_account_client::AppProfile;
 use rightkit_cloudflare_setup::{
-    apply_over, D1BindingSpec, R2BindingSpec, Reply, Secret, SecretPolicy, SecretSource,
-    SecretSpec, SetupPlan, WorkerBundle, WorkerSpec,
+    apply_over, D1BindingSpec, Reply, Secret, SecretPolicy, SecretSource, SecretSpec, SetupPlan,
+    WorkerBundle, WorkerSpec,
 };
 
 use crate::error::{Error, Result};
@@ -165,10 +165,9 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
                 // The Worker applies its own migrations on first request.
                 migrations: Vec::new(),
             }],
-            r2: vec![R2BindingSpec {
-                binding: "BLOBS".to_owned(),
-                bucket_name: app.bucket_name.to_owned(),
-            }],
+            // No bucket: Cloudflare gives one only after a checkout with a payment method, which a new account has not
+            // been through. The Worker keeps the vault without it and answers `blob_store_unavailable` for files.
+            r2: Vec::new(),
             durable_objects: Vec::new(),
             durable_object_migrations: Vec::new(),
             vars: request.vars.clone(),
@@ -299,12 +298,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let ward = [
-            "ward-vault",
-            "ward-vault",
-            "ward-vault-db",
-            "ward-vault-blobs",
-        ];
+        let ward = ["ward-vault", "ward-vault", "ward-vault-db"];
         assert_eq!(names(&made), ward);
         let prana = plan(bundle.clone(), &request(&PRANA))?;
         assert!(prana.validate().is_ok());
