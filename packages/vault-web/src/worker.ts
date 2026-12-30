@@ -82,17 +82,26 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   let signIn: SignInMachineHandle | undefined;
   let recovery: { staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle } | undefined;
 
-  // The passkey steps started from the open vault. They hold the root key, so every lock ends them. `passkeyRun` marks a
-  // `prf_begin` still reading when something ended it.
+  // The passkey steps started from the open vault. They hold the root key, so every lock ends them. There is one
+  // machine, and `passkeyRun` is the start it serves with the vault that start was made from.
   let passkey: PrfEnrollmentSteps | undefined;
+  let passkeyLoading: Promise<PrfEnrollmentSteps> | undefined;
   let passkeyTimer: ReturnType<typeof setTimeout> | undefined;
-  let passkeyRun = 0;
+  let passkeyRun: { readonly id: string; readonly vault: VaultCoreAdapter } | undefined;
 
   function endPasskey(): void {
-    passkeyRun += 1;
+    passkeyRun = undefined;
     if (passkeyTimer !== undefined) clearTimeout(passkeyTimer);
     passkeyTimer = undefined;
     passkey?.reset();
+  }
+
+  function passkeyMachine(load: () => Promise<PrfEnrollmentSteps>): Promise<PrfEnrollmentSteps> {
+    passkeyLoading ??= load().then(
+      (made) => (passkey = made),
+      (error: unknown) => { passkeyLoading = undefined; throw error; },
+    );
+    return passkeyLoading;
   }
 
   function passkeyConfig(): { database: EnrollDatabase; enrolment: NonNullable<VaultWorkerDeps["passkeyEnrolment"]> } {
@@ -101,9 +110,10 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     return { database, enrolment };
   }
 
-  function underWay(): PrfEnrollmentSteps {
-    if (!passkey) throw new EnrollError("expired");
-    return passkey;
+  /** The steps of start `id`, if it is the one under way. */
+  function underWay(id: string): { steps: PrfEnrollmentSteps; vault: VaultCoreAdapter } {
+    if (!passkey || passkeyRun?.id !== id) throw new EnrollError("expired");
+    return { steps: passkey, vault: passkeyRun.vault };
   }
 
   async function signInStatic(): Promise<SignInMachineStatic> {
@@ -464,50 +474,56 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
 
     async prf_begin() {
       endPasskey();
-      const run = passkeyRun;
       const adapter = requireCore();
+      const run = { id: crypto.randomUUID(), vault: adapter };
+      passkeyRun = run;
       const { database, enrolment } = passkeyConfig();
       const db = await theStore();
       const persisted = await db.readVault();
       const { deviceKeys: syncDeviceKeys } = await db.readSync();
       const device = await withEnrollStore(database, (s) => s.readDevice());
-      passkey ??= await enrolment.wasm.prfEnrollment();
-      // A lock, an abort or a newer begin during the reads ends this one.
+      const steps = await passkeyMachine(() => enrolment.wasm.prfEnrollment());
+      // A lock or a newer begin during the reads ends this one.
       if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
-      if (run !== passkeyRun) throw new EnrollError("cancelled");
+      if (passkeyRun !== run) throw new EnrollError("cancelled");
       if (!persisted) throw new CoreError("invalid", "This browser holds no vault. Enroll first.");
       const { rpName, userLabel } = enrolment;
-      const options = adapter.beginPasskeyUnlock(passkey, { persisted, device, syncDeviceKeys, rpName, userLabel }, nowMs());
+      const options = adapter.beginPasskeyUnlock(steps, { persisted, device, syncDeviceKeys, rpName, userLabel }, nowMs());
       // Drops the held key when the core's window ends, even if no further step arrives.
-      passkeyTimer = setTimeout(endPasskey, passkey.remainingMs(nowMs()));
-      return options;
+      passkeyTimer = setTimeout(endPasskey, steps.remainingMs(nowMs()));
+      return { ...options, run: run.id };
     },
 
-    async prf_register({ credentialId, output }) {
+    async prf_register({ run, credentialId, output }) {
       try {
         requireCore();
-        return underWay().register(credentialId, output, nowMs());
-      } catch (error) {
-        endPasskey();
-        throw error;
+        const { steps } = underWay(run);
+        try {
+          return steps.register(credentialId, output, nowMs());
+        } catch (error) {
+          endPasskey();
+          throw error;
+        }
       } finally {
         output.fill(0);
       }
     },
 
-    async prf_verify({ output }) {
+    async prf_verify({ run, output }) {
       try {
-        const adapter = requireCore();
+        requireCore();
         const { database } = passkeyConfig();
+        const { steps, vault } = underWay(run);
         let record: PrfRecord;
         try {
-          record = underWay().verify(output, nowMs());
+          record = steps.verify(output, nowMs());
         } finally {
           endPasskey();
         }
         await withEnrollStore(database, async (s) => {
           if ((await s.readRevoked()) !== undefined) throw new EnrollError("revoked");
-          if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+          // Only for the vault this start was made from.
+          if (core !== vault) throw new CoreError("locked", "The vault is locked.");
           await s.putPrf(record);
         });
         return { enabled: true };
@@ -516,8 +532,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       }
     },
 
-    async prf_abort() {
-      endPasskey();
+    async prf_abort({ run }) {
+      if (passkeyRun?.id === run) endPasskey();
       return { aborted: true };
     },
 

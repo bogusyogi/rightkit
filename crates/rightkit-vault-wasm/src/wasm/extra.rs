@@ -138,12 +138,12 @@ impl PrfEnrollmentMachine {
             .map_err(thrown)
     }
 
-    /// `begin` for the open vault `core`, within a minute of its password unlock; else `password_required`.
+    /// `begin` for the open vault `core`, once, within a minute of its password unlock; else `password_required`.
     #[allow(clippy::too_many_arguments)]
     #[wasm_bindgen(js_name = beginUnlocked)]
     pub fn begin_unlocked(
         &mut self,
-        core: &VaultCore,
+        core: &mut VaultCore,
         persisted_json: &str,
         device_record_json: Option<String>,
         sync_device_keys_json: Option<String>,
@@ -154,7 +154,7 @@ impl PrfEnrollmentMachine {
             .map_err(|_| thrown(CoreError::invalid("The passkey names are not understood.")))?;
         self.inner
             .begin_unlocked(
-                &core.inner,
+                &mut core.inner,
                 PrfUnlockedBegin {
                     persisted_json,
                     device_record_json: device_record_json.as_deref(),

@@ -1,7 +1,8 @@
 //! Turning on passkey (PRF) unlock for a remembered browser, as one state machine: `begin` (the master password opens the
 //! vault), `register` (the first PRF output seals), `verify` (a second, fresh output must open both). Only `verify`
 //! returns the record to store. A step out of order, a late step or a failed one drops everything held, keys included.
-//! `begin_unlocked` starts from a vault already open with the password a moment ago, without asking for it again.
+//! `begin_unlocked` starts from a vault already open with the password a moment ago, without asking for it again:
+//! one start for one password, however that start ends.
 #![deny(unsafe_code)]
 
 use data_encoding::BASE64URL_NOPAD;
@@ -142,17 +143,20 @@ impl PrfEnrollment {
     }
 
     /// [`PrfEnrollment::begin`] for a vault the master password opened within the last
-    /// [`crate::PASSWORD_FRESH_MS`]; otherwise `password_required`.
+    /// [`crate::PASSWORD_FRESH_MS`]; otherwise `password_required`. A successful start uses that unlock up; a refused
+    /// one does not.
     pub fn begin_unlocked(
         &mut self,
-        core: &Core,
+        core: &mut Core,
         input: PrfUnlockedBegin<'_>,
         now_ms: f64,
     ) -> Result<String> {
         self.reset();
         let now = seconds(now_ms)?;
         core.require_fresh_password(now)?;
-        self.hold(core, input, now)
+        let options = self.hold(core, input, now)?;
+        core.use_up_password();
+        Ok(options)
     }
 
     fn hold(&mut self, core: &Core, input: PrfUnlockedBegin<'_>, now: u64) -> Result<String> {
@@ -293,7 +297,7 @@ mod tests {
 
     fn unlocked_begin(
         machine: &mut PrfEnrollment,
-        core: &Core,
+        core: &mut Core,
         persisted: &str,
         now_ms: f64,
     ) -> Result<()> {
@@ -317,37 +321,87 @@ mod tests {
             1.0,
         )?;
         let password = || Zeroizing::new(PASSWORD.to_string());
-        let mut core = Core::open_at(&persisted, password(), 1000.0)?;
+        let opened = || Core::open_at(&persisted, password(), 1000.0);
+        let mut core = opened()?;
         let mut machine = PrfEnrollment::default();
-        unlocked_begin(&mut machine, &core, &persisted, 1_060_000.0)?;
+        unlocked_begin(&mut machine, &mut core, &persisted, 1_060_000.0)?;
         machine.register("cred", output(7), 1_060_001.0)?;
         machine.verify(output(7), 1_060_002.0)?;
-        assert_eq!(
-            code(unlocked_begin(&mut machine, &core, &persisted, 1_060_001.0)),
-            Some(Code::PasswordRequired)
-        );
-        // A clock set back to before the unlock is too late, within the same second as well.
-        let later = Core::open_at(&persisted, password(), 1000.9)?;
+        let mut stale = opened()?;
         assert_eq!(
             code(unlocked_begin(
                 &mut machine,
-                &later,
+                &mut stale,
+                &persisted,
+                1_060_001.0
+            )),
+            Some(Code::PasswordRequired)
+        );
+        // A clock set back to before the unlock is too late, within the same second as well. The refusal uses
+        // nothing up.
+        let mut later = Core::open_at(&persisted, password(), 1000.9)?;
+        assert_eq!(
+            code(unlocked_begin(
+                &mut machine,
+                &mut later,
                 &persisted,
                 1_000_500.0
             )),
             Some(Code::PasswordRequired)
         );
-        unlocked_begin(&mut machine, &later, &persisted, 1_000_901.0)?;
+        unlocked_begin(&mut machine, &mut later, &persisted, 1_000_901.0)?;
         // Opened without a time, as after a passkey unlock: nothing says when the password was given.
-        let untimed = Core::open(&persisted, password())?;
+        let mut untimed = Core::open(&persisted, password())?;
         assert_eq!(
-            code(unlocked_begin(&mut machine, &untimed, &persisted, NOW)),
+            code(unlocked_begin(&mut machine, &mut untimed, &persisted, NOW)),
             Some(Code::PasswordRequired)
         );
         core.lock();
         assert_eq!(
-            code(unlocked_begin(&mut machine, &core, &persisted, 1_000_000.0)),
+            code(unlocked_begin(&mut machine, &mut core, &persisted, NOW)),
             Some(Code::Locked)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_password_allows_one_start_however_it_ends() -> Result<()> {
+        let kdf = r#"{"memoryKib":65536,"iterations":3,"lanes":1}"#;
+        let (mut made, persisted) = Core::create(
+            Zeroizing::new(PASSWORD.to_string()),
+            kdf,
+            "dev_made_up",
+            1000.0,
+        )?;
+        let opened = || Core::open_at(&persisted, Zeroizing::new(PASSWORD.to_string()), 1000.0);
+        let mut machine = PrfEnrollment::default();
+        // Refused before any step: the unlock is still there to use.
+        assert!(unlocked_begin(&mut machine, &mut made, &persisted, f64::NAN).is_err());
+        unlocked_begin(&mut machine, &mut made, &persisted, NOW)?;
+        // Aborted.
+        machine.reset();
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut made, &persisted, NOW)),
+            Some(Code::PasswordRequired)
+        );
+        // Failed.
+        let mut failed = opened()?;
+        unlocked_begin(&mut machine, &mut failed, &persisted, NOW)?;
+        assert_eq!(code(machine.verify(output(7), NOW)), Some(Code::Expired));
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut failed, &persisted, NOW)),
+            Some(Code::PasswordRequired)
+        );
+        // Expired.
+        let mut late = opened()?;
+        unlocked_begin(&mut machine, &mut late, &persisted, NOW)?;
+        assert_eq!(
+            code(machine.register("cred", output(7), LATE)),
+            Some(Code::Expired)
+        );
+        assert_eq!(
+            code(unlocked_begin(&mut machine, &mut late, &persisted, NOW)),
+            Some(Code::PasswordRequired)
         );
         Ok(())
     }

@@ -39,18 +39,24 @@ export interface PrfUnlockedEnrollment {
 }
 
 /**
- * `enrollPrf` from the open vault, without the password. Just after the password opened it only: otherwise a
+ * `enrollPrf` from the open vault, without the password. Once, just after the password opened it: otherwise a
  * `VaultCallError` `password_required`, and the app asks for the password and calls `enrollPrf`. Every step's other
  * enrollment refusals are `EnrollError`s, as `enrollPrf`'s are worded.
  */
 export async function enrollPrfUnlocked(steps: PrfUnlockedEnrollment): Promise<void> {
   const { client } = steps;
+  // Empty until a start is made, and no start is named that: an abort then ends nothing.
+  let run = "";
   try {
     await ceremonies(steps, {
-      begin: () => client.call("prf_begin", {}),
-      register: (credentialId, output) => client.call("prf_register", { credentialId, output }, [output]),
-      verify: (output) => client.call("prf_verify", { output }, [output]),
-      abort: () => client.call("prf_abort", {}),
+      begin: async () => {
+        const started = await client.call("prf_begin", {});
+        run = started.run;
+        return started;
+      },
+      register: (credentialId, output) => client.call("prf_register", { run, credentialId, output }, [output]),
+      verify: (output) => client.call("prf_verify", { run, output }, [output]),
+      abort: () => client.call("prf_abort", { run }),
     });
   } catch (error) {
     if (error instanceof VaultCallError && isEnrollErrorCode(error.code)) throw new EnrollError(error.code);

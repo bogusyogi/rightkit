@@ -62,7 +62,7 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 - **`enrollPrf(steps)`** (`enroll/prf.ts`): turns passkey unlock on. Nothing is stored unless a second fresh output opens
   what the first sealed, and any failure aborts the passkey session. The app drops its password copies in `accepted`.
 - **`enrollPrfUnlocked({ client: session })`**: the same from the open vault, without the password; on `password_required`
-  call `enrollPrf`. The vault worker needs `enrollDatabase` and `passkeyEnrolment`.
+  call `enrollPrf`. One unlock with the password allows one start. The vault worker needs `enrollDatabase` and `passkeyEnrolment`.
 ## Offline rule
 
 Storage holds only sealed bytes and public metadata. The header record (`VaultMeta`) is the whole vault: `file` is the

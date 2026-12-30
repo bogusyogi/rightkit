@@ -38,12 +38,13 @@ export interface CommandMap {
   unlock_prf: { params: { output: Uint8Array }; result: WorkerStatus };
   /**
    * Turning passkey unlock on from the open vault (`enrollPrfUnlocked`). `prf_begin` is refused `password_required`
-   * unless the password opened it just now. No password or key crosses.
+   * unless the password opened it just now, and after one start for that password. `run` names the start: a step of any
+   * other is refused. No password or key crosses.
    */
-  prf_begin: { params: Record<string, never>; result: PrfCreateOptions };
-  prf_register: { params: { credentialId: string; output: Uint8Array }; result: { verifyChallenge: string } };
-  prf_verify: { params: { output: Uint8Array }; result: { enabled: true } };
-  prf_abort: { params: Record<string, never>; result: { aborted: true } };
+  prf_begin: { params: Record<string, never>; result: PrfCreateOptions & { readonly run: string } };
+  prf_register: { params: { run: string; credentialId: string; output: Uint8Array }; result: { verifyChallenge: string } };
+  prf_verify: { params: { run: string; output: Uint8Array }; result: { enabled: true } };
+  prf_abort: { params: { run: string }; result: { aborted: true } };
   lock: { params: Record<string, never>; result: WorkerStatus };
   /** Search over decrypted titles, user names and origins inside the worker. Results carry ids and row fields only. */
   query_metadata: { params: { query: string; limit?: number }; result: SearchHit[] };

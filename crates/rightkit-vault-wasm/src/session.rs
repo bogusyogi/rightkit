@@ -347,7 +347,7 @@ pub struct Core {
     pub(crate) in_step: bool,
     /// What was due in the trash has been deleted since the vault was opened.
     pub(crate) purged: bool,
-    /// When the master password opened this vault, in milliseconds, if the page said.
+    /// When the master password opened this vault, in milliseconds, if the page said and no passkey start has used it.
     password_at: Option<u64>,
     /// The field the last `save` refused, if it refused one.
     refused: Option<String>,
@@ -459,7 +459,13 @@ impl Core {
         Ok(core)
     }
 
-    /// Refuses with `password_required` unless the master password opened this vault within [`PASSWORD_FRESH_MS`].
+    /// One password, one passkey start: called once a start has succeeded.
+    pub(crate) fn use_up_password(&mut self) {
+        self.password_at = None;
+    }
+
+    /// Refuses with `password_required` unless the master password opened this vault within [`PASSWORD_FRESH_MS`] and
+    /// no start has used that unlock.
     pub(crate) fn require_fresh_password(&self, now_ms: u64) -> Result<()> {
         if !self.is_unlocked() {
             return Err(CoreError::locked());

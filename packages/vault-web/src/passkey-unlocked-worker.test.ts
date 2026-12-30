@@ -18,7 +18,7 @@ const META: VaultMeta = { format: VAULT_FORMAT, vaultId: "vault_1", kdf: KDF_REC
 const RECORD = { version: 1, account: "vault_1", deviceId: "dev_1", credentialId: "cred", prfSalt: "ab".repeat(32), kdfSalt: "cd".repeat(32), envelope: { n: "00", c: "00" }, createdAt: 1 };
 const OPTIONS = { rpName: "Test", userId: "u", userName: "n", challenge: "c", prfSalt: "ab" };
 
-function fakeDatabase(): EnrollDatabase {
+function fakeDatabase(opening: () => Promise<void> | undefined): EnrollDatabase {
   const rows = new Map<string, unknown>();
   const answer = <T>(result: T) => {
     const request: { result: T; onsuccess?: () => void } = { result };
@@ -40,7 +40,12 @@ function fakeDatabase(): EnrollDatabase {
       return tx;
     },
   };
-  return { factory: { open: () => answer(db) } as unknown as IDBFactory, name: "enroll-test" };
+  const open = () => {
+    const request: { result: typeof db; onsuccess?: () => void } = { result: db };
+    queueMicrotask(async () => { await opening(); request.onsuccess?.(); });
+    return request;
+  };
+  return { factory: { open } as unknown as IDBFactory, name: "enroll-test" };
 }
 
 async function harness(refuse?: string) {
@@ -48,8 +53,11 @@ async function harness(refuse?: string) {
   const began: { core: unknown; nowMs: number }[] = [];
   const posted: { command: string; params: Record<string, unknown> }[] = [];
   let resets = 0;
+  let machines = 0;
+  let onOpen: (() => Promise<void>) | undefined;
   const core = { list: () => "[]", heapBytes: () => 0, firstDownloadDone: () => false, free: () => {} } as unknown as VaultCoreHandle;
   class Machine {
+    constructor() { machines += 1; }
     beginUnlocked(handle: unknown, _persisted: string, _device: unknown, _keys: unknown, _names: string, nowMs: number): string {
       if (refuse !== undefined) throw new Error(refuse);
       began.push({ core: handle, nowMs });
@@ -69,7 +77,7 @@ async function harness(refuse?: string) {
   } as unknown as EnrollWasmBindings;
   const backend = new MemoryBackend();
   await new CiphertextStore(backend).apply({ meta: META, putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] });
-  const database = fakeDatabase();
+  const database = fakeDatabase(() => { const run = onOpen; onOpen = undefined; return run?.(); });
   let workers = 0;
   const client = new VaultClient(() => {
     workers += 1;
@@ -100,7 +108,9 @@ async function harness(refuse?: string) {
   const stored = async () => (await EnrollStore.open(database)).readPrf();
   await client.call("unlock", { password: "made up password" });
   posted.length = 0;
-  return { client, core, openedAt, began, posted, stored, resets: () => resets, workers: () => workers };
+  /** Runs `work` while the enrollment database is next being opened. */
+  const whileOpening = (work: () => Promise<void>) => { onOpen = work; };
+  return { client, core, openedAt, began, posted, stored, whileOpening, resets: () => resets, machines: () => machines, workers: () => workers };
 }
 
 const create = async () => ({ credentialId: "cred" });
@@ -113,10 +123,12 @@ test("the open core starts the enrolment: seconds at unlock, milliseconds at beg
   assert.equal(h.began.length, 1);
   assert.equal(h.began[0]?.core, h.core);
   assert.equal(h.began[0]?.nowMs, NOW_MS);
+  const run = h.posted[1]?.params["run"];
+  assert.equal(typeof run, "string");
   assert.deepEqual(h.posted, [
     { command: "prf_begin", params: {} },
-    { command: "prf_register", params: { credentialId: "cred", output: "output" } },
-    { command: "prf_verify", params: { output: "output" } },
+    { command: "prf_register", params: { run, credentialId: "cred", output: "output" } },
+    { command: "prf_verify", params: { run, output: "output" } },
   ]);
   assert.deepEqual(await h.stored(), RECORD);
 });
@@ -160,3 +172,45 @@ for (const [name, lock] of [
     if (name === "a lock command") assert.ok(h.resets() > 0);
   });
 }
+
+const refused = (code: string) => (e: unknown) => e instanceof VaultCallError && e.code === code;
+const prfOutput = () => new Uint8Array(32).fill(7);
+
+test("a step of another start is refused and changes nothing", async () => {
+  const h = await harness();
+  const first = await h.client.call("prf_begin", {});
+  const second = await h.client.call("prf_begin", {});
+  assert.notEqual(first.run, second.run);
+  const resets = h.resets();
+  await assert.rejects(h.client.call("prf_register", { run: first.run, credentialId: "cred", output: prfOutput() }), refused("expired"));
+  await h.client.call("prf_register", { run: second.run, credentialId: "cred", output: prfOutput() });
+  await assert.rejects(h.client.call("prf_verify", { run: first.run, output: prfOutput() }), refused("expired"));
+  await h.client.call("prf_abort", { run: first.run });
+  assert.equal(h.resets(), resets);
+  assert.equal(await h.stored(), undefined);
+  await h.client.call("prf_verify", { run: second.run, output: prfOutput() });
+  assert.deepEqual(await h.stored(), RECORD);
+});
+
+test("two first begins at once make one machine, and a lock resets it", async () => {
+  const h = await harness();
+  const [first, second] = await Promise.allSettled([h.client.call("prf_begin", {}), h.client.call("prf_begin", {})]);
+  assert.equal(first.status, "rejected");
+  assert.equal(second.status, "fulfilled");
+  assert.equal(h.machines(), 1);
+  const resets = h.resets();
+  await h.client.call("lock", {});
+  assert.equal(h.resets(), resets + 1);
+});
+
+test("nothing is stored when the open vault is no longer the one the start was made from", async () => {
+  const h = await harness();
+  const { run } = await h.client.call("prf_begin", {});
+  await h.client.call("prf_register", { run, credentialId: "cred", output: prfOutput() });
+  h.whileOpening(async () => {
+    await h.client.call("lock", {});
+    await h.client.call("unlock", { password: "made up password" });
+  });
+  await assert.rejects(h.client.call("prf_verify", { run, output: prfOutput() }), refused("locked"));
+  assert.equal(await h.stored(), undefined);
+});
