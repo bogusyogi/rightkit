@@ -16589,7 +16589,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -16600,6 +16600,8 @@ dependencies = [
  "rightkit-http",
  "rightkit-passkeys",
  "rightkit-password-vault",
+ "rightkit-vault-health",
+ "rightkit-vault-import",
  "rightkit-vault-sync",
  "serde",
  "serde_json",
@@ -16610,7 +16612,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-android",

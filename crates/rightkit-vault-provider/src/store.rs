@@ -23,7 +23,7 @@ pub struct Stored {
 }
 
 /// All reserved agent collections, inspecting their names without opening item bodies.
-fn agent_collections(vault: &Vault) -> Result<BTreeSet<String>, Failure> {
+pub(crate) fn agent_collections(vault: &Vault) -> Result<BTreeSet<String>, Failure> {
     Ok(vault
         .collection_names()?
         .into_iter()

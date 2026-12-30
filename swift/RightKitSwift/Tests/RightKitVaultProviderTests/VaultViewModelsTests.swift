@@ -105,7 +105,13 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
     var createdPasskeyJSON = #"{"response_json":"{\"id\":\"AQID\",\"response\":{\"attestationObject\":\"BAUG\"}}"}"#
     var enrolledKey = Data(repeating: 0x33, count: 32)
     var calls: [String] = []
+    var itemsAnswer = "{}"
+    var itemsRequests: [String] = []
 
+    func vaultItems(path: String, key: Data, requestJSON: Data) throws -> Data {
+        itemsRequests.append(String(decoding: requestJSON, as: UTF8.self))
+        return Data(itemsAnswer.utf8)
+    }
     func checkABI() throws {}
     func open(path: String, key: Data) throws -> Int { calls.append("open"); return 1 }
     func close(_ vault: Int) { calls.append("close") }
@@ -728,6 +734,29 @@ final class VaultViewModelsTests: XCTestCase {
         let generator = VaultPasswordGeneratorViewModel(library: library)
         generator.generate()
         XCTAssertEqual(generator.generatedPassword, "Synthetic!Gen99")
+    }
+
+    @MainActor
+    func testItemsModelPassesRequestsOnAndDropsRevealedValuesOnLock() async throws {
+        let dir = try makeTempDir()
+        let vaultURL = dir.appendingPathComponent("vault.rkpv")
+        try Data([3]).write(to: vaultURL)
+        let library = FullFakeVaultLibrary()
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil,
+                                                 identityStore: RecordingIdentityStore())
+        _ = await session.unlockWithBiometry(reason: "Unlock")
+        let model = VaultItemsModel(library: library, vaultURL: vaultURL, session: session)
+
+        library.itemsAnswer = #"{"id":"item_1","title":"Example","kind":"note","username":null,"origins":[],"folder":"col_1","updated_at":1,"editable":true,"fields":[],"secrets":[{"name":"note","label":null,"revealable":true}]}"#
+        try await model.open("item_1")
+        library.itemsAnswer = #"{"value":"synthetic-note"}"#
+        try await model.reveal("note")
+        XCTAssertEqual(model.revealed["note"], "synthetic-note")
+        XCTAssertTrue(library.itemsRequests.last?.contains(#""op":"reveal""#) == true)
+
+        await session.lock()
+        XCTAssertTrue(model.revealed.isEmpty)
+        XCTAssertNil(model.detail)
     }
 
     // MARK: 6. Pairing, Recovery, and Sync FFI Bridge Controllers

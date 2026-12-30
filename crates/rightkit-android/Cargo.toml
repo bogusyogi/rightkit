@@ -51,7 +51,7 @@ url = { version = "2", optional = true }
 uniffi = "0.32"
 jni = "0.22.4"
 thiserror = "2"
-rightkit-vault-provider = { version = "0.1.4", path = "../rightkit-vault-provider", features = ["sync"], optional = true }
+rightkit-vault-provider = { version = "0.2.0", path = "../rightkit-vault-provider", features = ["sync"], optional = true }
 rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["root-key"], optional = true }
 # The printed recovery code; no HTTP and no sync thread.
 rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, optional = true }
