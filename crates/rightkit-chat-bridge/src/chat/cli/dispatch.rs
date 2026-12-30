@@ -1359,3 +1359,7 @@ pub(super) fn finish_files(
 pub(super) fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
 }
+
+#[cfg(test)]
+#[path = "dispatch_regressions.rs"]
+mod regressions;
