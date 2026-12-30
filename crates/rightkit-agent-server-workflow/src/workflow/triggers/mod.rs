@@ -48,3 +48,39 @@ pub use event::{
     TrustOrigin,
 };
 pub use occurrence::{OccurrenceAdmissionLayer, OccurrenceDecision, OccurrenceInputs};
+
+#[cfg(test)]
+mod tests {
+    use super::{derive_dedupe_key, occurrence::resolve_cron_due};
+    use rightkit_workflow::control_plane::{domain::ContentHash, trigger::DstResolutionPolicy};
+
+    #[test]
+    fn retries_share_a_key_but_other_triggers_and_payloads_do_not() {
+        let key = |trigger: &str, payload: &[u8]| {
+            derive_dedupe_key(
+                "monitor",
+                "delivery-1",
+                &ContentHash::sha256(payload),
+                Some(trigger),
+            )
+        };
+        let first = key("build", b"finished");
+        assert_eq!(first, key("build", b"finished"));
+        assert_ne!(first, key("alert", b"finished"));
+        assert_ne!(first, key("build", b"failed"));
+    }
+
+    #[test]
+    fn cron_uses_the_next_minute_and_rejects_an_unknown_zone() {
+        let due = |zone| {
+            resolve_cron_due(
+                "* * * * *",
+                zone,
+                1_704_067_259_999,
+                DstResolutionPolicy::SkipGap,
+            )
+        };
+        assert_eq!(due("UTC").unwrap(), Some(1_704_067_260_000));
+        assert!(due("No/Such_Zone").is_err());
+    }
+}
