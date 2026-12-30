@@ -537,10 +537,10 @@ fn the_engines_own_work_needs_any_surface_and_callers_do_not_get_it() -> JobResu
         invalidated: None,
     };
     let read = || access().with(|v| Ok(json!(v.is_unlocked())));
-    assert_eq!(own(EngineUse::Sync, &read)?, json!(true));
+    assert_eq!(own(EngineUse::Sync, read)?, json!(true));
     assert_eq!(refused(read()), locked());
     popup(c, "one", Some(&session), "vault.lock", json!({}))?;
-    assert_eq!(own(EngineUse::Sync, &read)?, json!(false));
+    assert_eq!(own(EngineUse::Sync, read)?, json!(false));
     Ok(())
 }
 
