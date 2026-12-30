@@ -1,4 +1,4 @@
-use super::lazy_loading::is_core_tool;
+use super::lazy_loading::{is_core_tool, CORE_TOOL_NAMES};
 use super::native_types::{
     ModelToolInterface, RegistrationScopeId, ScopedRegistrationError, ToolCapability, ToolRegistry,
 };
@@ -15,6 +15,7 @@ impl ToolRegistry {
             lazy_loading: false,
             eager_tools: Vec::new(),
             model_interface: ModelToolInterface::default(),
+            search_catalog: Default::default(),
         }
     }
 
@@ -105,7 +106,7 @@ impl ToolRegistry {
         self.scope_owners.remove(name);
         // Refresh the search catalog only while it is still registered —
         // rebuilding an absent tool_search would resurrect a removed tool.
-        if self.get("tool_search").is_some() {
+        if self.has_tool_search() {
             self.register_tool_search_from_current_tools();
         }
     }
@@ -120,7 +121,12 @@ impl ToolRegistry {
     }
 
     pub fn is_prelude_tool(&self, name: &str) -> bool {
-        !self.lazy_loading || is_core_tool(name)
+        !self.lazy_loading
+            || is_core_tool(name)
+            // Without `tool_search` the smaller block has no way back to what it leaves out.
+            || (crate::harness_options::core_diet()
+                && CORE_TOOL_NAMES.contains(&name)
+                && !self.has_tool_search())
     }
 
     /// Name deferred tools whose schema ships in every request from the first turn.
@@ -154,7 +160,7 @@ impl ToolRegistry {
                 self.scope_owners.remove("exec");
             }
         }
-        if self.get("tool_search").is_some() {
+        if self.has_tool_search() {
             self.register_tool_search_from_current_tools();
         }
         self
@@ -213,32 +219,59 @@ impl ToolRegistry {
         use crate::tool_search::ToolSearchTool;
 
         self.tools.retain(|tool| tool.name() != "tool_search");
-        let mut descriptors = self.capability_descriptors();
-        descriptors.push(ToolSearchTool::self_descriptor());
-        descriptors.sort_by(|left, right| left.id.cmp(&right.id));
-        let tool_search = ToolSearchTool::from_descriptors(
-            descriptors,
+        self.search_catalog = Default::default();
+        let tool_search = ToolSearchTool::over(
+            self.search_catalog.clone(),
             self.model_interface == ModelToolInterface::FixedV1,
         );
         self.register(Box::new(tool_search));
     }
 
+    fn has_tool_search(&self) -> bool {
+        self.tools.iter().any(|tool| tool.name() == "tool_search")
+    }
+
+    /// Describe the tools for `tool_search`, once. Every way to that tool from outside this
+    /// module comes through here first.
+    fn fill_search_catalog(&self) {
+        self.search_catalog.get_or_init(|| {
+            let mut descriptors: Vec<CapabilityDescriptor> = self
+                .tools
+                .iter()
+                .filter(|tool| tool.name() != "tool_search")
+                .map(|tool| descriptor_for_tool(tool.as_ref()))
+                .collect();
+            descriptors.push(crate::tool_search::ToolSearchTool::self_descriptor());
+            descriptors.sort_by(|left, right| left.id.cmp(&right.id));
+            descriptors
+        });
+    }
+
     /// Refresh the live `tool_search` snapshot after host-owned tools have
     /// been registered. This never creates `tool_search` when it is absent.
     pub fn refresh_tool_search_catalog(&mut self) {
-        if self.get("tool_search").is_some() {
+        if self.has_tool_search() {
             self.register_tool_search_from_current_tools();
         }
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
+        if name == "tool_search" {
+            self.fill_search_catalog();
+        }
         self.tools
             .iter()
             .find(|t| t.name() == name)
             .map(|t| t.as_ref())
     }
 
+    /// The name of every registered tool, without describing any of them.
+    pub fn tool_names(&self) -> impl Iterator<Item = &str> {
+        self.tools.iter().map(|tool| tool.name())
+    }
+
     pub fn all(&self) -> &[Box<dyn Tool>] {
+        self.fill_search_catalog();
         &self.tools
     }
 
@@ -860,7 +893,7 @@ impl ToolRegistry {
         // offering tools that were just unloaded. Refresh only while it is
         // still registered — rebuilding an absent tool_search would
         // resurrect a removed tool.
-        if removed > 0 && self.get("tool_search").is_some() {
+        if removed > 0 && self.has_tool_search() {
             self.register_tool_search_from_current_tools();
         }
         removed

@@ -29,6 +29,9 @@ impl Tool for MultiEditTool {
     }
 
     fn description(&self) -> &str {
+        if crate::harness_options::read_plain() {
+            return "Apply multiple edits atomically to one file. Edits array: each {old_string, new_string, replace_all?} runs on prior result. Copy old_string as file text, without the line numbers read_file prints. An exact match needs no prior read; an inexact (tolerant) match needs the whole file read with read_file first. With no exact match for an old_string, a whitespace- or punctuation-tolerant match is used. Newlines in new_string become CRLF where the matched text or the whole file uses CRLF; otherwise new_string is written verbatim. All succeed or none written.";
+        }
         if crate::tool_options::edit_file_newer() && crate::tool_options::edit_read_discipline() {
             return "Apply multiple edits atomically to one file. An exact old_string match needs no prior read. An inexact (tolerant) match needs the whole file read with read_file first. Edits array: each {old_string, new_string, replace_all?} runs on prior result. Hashline-prefixed old_string values from read_file are validated against their line anchors. With no exact match for an old_string, a whitespace- or punctuation-tolerant match is used. Newlines in new_string become CRLF where the matched text or the whole file uses CRLF; otherwise new_string is written verbatim. All succeed or none written.";
         }
@@ -266,6 +269,7 @@ impl Tool for MultiEditTool {
                 if !diff.is_empty() {
                     msg.push_str(&format!("\n```diff\n{diff}```"));
                 }
+                crate::test_change_flag::annotate(&mut msg, &path, Some(&original), Some(&content));
                 let mutation = WorkspaceMutation {
                     path: path.clone(),
                     kind: WorkspaceMutationKind::Modified,

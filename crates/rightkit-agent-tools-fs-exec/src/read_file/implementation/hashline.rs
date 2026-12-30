@@ -9,6 +9,17 @@ pub fn line_hash(s: &str) -> u16 {
 pub fn format_hashline(seq: usize, content: &str) -> String {
     format!("{:>6}:{:03x}: {}", seq, line_hash(content), content)
 }
+
+/// One line as a read prints it.
+pub(crate) fn format_read_line(seq: usize, content: &str) -> String {
+    if crate::harness_options::read_plain() {
+        format!("{seq}\t{content}")
+    } else {
+        format_hashline(seq, content)
+    }
+}
+
+pub(crate) use rightkit_agent_tool_spi::path_access::{read_advice, version_tag};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashlineLineMatch {
     pub line_number: usize,

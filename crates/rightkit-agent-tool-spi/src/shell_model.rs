@@ -184,6 +184,14 @@ pub struct OutputWindow {
     pub beyond_end: bool,
 }
 
+/// Records that the model has been shown how this background command ended, by the output tool
+/// or by the engine's notice, so it is told once. `false` when it already had been.
+pub fn mark_background_end_seen(shell_id: &str) -> bool {
+    static SEEN: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    lock_recover(&SEEN, "background_shell.ends_seen").insert(shell_id.to_string())
+}
+
 /// A single background process and its accumulated output.
 pub struct BgShell {
     pub command: String,

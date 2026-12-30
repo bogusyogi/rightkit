@@ -11,10 +11,50 @@ use crate::context::ToolContext;
 use crate::edit_helpers::{apply_single_edit, apply_single_edit_counted};
 use crate::tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};
 use rightkit_agent_engine_history::unified_diff;
-use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
+use rightkit_agent_policy::{
+    CapabilityClass, PermissionDecision, PermissionEngine, PermissionVerdict,
+};
 use serde_json::{json, Value};
 
 pub struct EditFileTool;
+
+const PLAIN_READ_DESCRIPTION: &str = "Replace exact substring in a file. Copy old_string as file text, without the line numbers read_file prints. An exact match needs no prior read; an inexact (tolerant) match needs the whole file read with read_file first. old_string must be unique unless replace_all=true. With no exact match, a whitespace- or punctuation-tolerant match is used and the result says so. Newlines in new_string become CRLF where the matched text or the whole file uses CRLF; otherwise new_string is written verbatim.";
+const LINE_FORM_DESCRIPTION: &str = "Change a file, by line or by text. By line: tag (from the latest read_file, symbol search or edit of the file), start_line, end_line and new_string replace those lines; new_string '' deletes them; end_line = start_line - 1 inserts before start_line. The lines must have been read in this session, and a stale tag is refused with the current lines. By text: old_string is replaced by new_string; copy it as file text, without the line prefixes read_file prints; it must be unique unless replace_all=true and needs no prior read when it matches exactly. The result gives the file's new tag. Line endings are kept.";
+
+/// Everything an edit of `path_str` must pass before the file is read: the workspace boundary, the
+/// durable-write rule, the write and read deny globs and the permission policy. The caller handles
+/// an `Ask` verdict.
+pub(crate) fn authorize_edit(
+    path_str: &str,
+    ctx: &ToolContext,
+) -> Result<(std::path::PathBuf, PermissionVerdict), ToolResult> {
+    let path = crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
+        .map_err(ToolResult::error)?;
+    crate::durable_write::require_path_authorization(&path, ctx).map_err(ToolResult::error)?;
+    crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Write)
+        .map_err(ToolResult::error)?;
+    crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read)
+        .map_err(ToolResult::error)?;
+
+    // Permission check (same as write_file: this mutates the workspace). Evaluate the
+    // resolved, canonical workspace-relative target, not the raw caller string, so a symlink
+    // alias or a `..` spelling cannot hide a protected (e.g. test) file from the policy rules.
+    let policy_path = crate::read_file::policy_target_path(&path, &ctx.workspace_root);
+    let verdict = PermissionEngine::new().evaluate(
+        CapabilityClass::WriteFile,
+        ctx.permission_mode,
+        ctx.workspace_trust,
+        Some(&policy_path),
+        false,
+    );
+    if verdict.decision == PermissionDecision::Deny {
+        return Err(ToolResult::error(format!(
+            "Permission denied: {} (policy: {})",
+            verdict.reason, verdict.policy_source
+        )));
+    }
+    Ok((path, verdict))
+}
 
 #[async_trait::async_trait]
 impl Tool for EditFileTool {
@@ -29,6 +69,12 @@ impl Tool for EditFileTool {
     }
 
     fn description(&self) -> &str {
+        if crate::harness_options::line_edit() {
+            return LINE_FORM_DESCRIPTION;
+        }
+        if crate::harness_options::read_plain() {
+            return PLAIN_READ_DESCRIPTION;
+        }
         if crate::tool_options::edit_file_newer() && crate::tool_options::edit_read_discipline() {
             return "Replace exact substring in a file. An exact old_string match needs no prior read. An inexact (tolerant) match needs the whole file read with read_file first. Hashline-prefixed old_string values from read_file are validated against their original line anchors and stale anchors are rejected with fresh anchors. Plain old_string must be unique unless replace_all=true. With no exact match, a whitespace- or punctuation-tolerant match is used and the result says so. Newlines in new_string become CRLF where the matched text or the whole file uses CRLF; otherwise new_string is written verbatim.";
         }
@@ -42,6 +88,21 @@ impl Tool for EditFileTool {
     }
 
     fn input_schema(&self) -> Value {
+        if crate::harness_options::line_edit() {
+            return json!({
+                "type": "object",
+                "required": ["path", "new_string"],
+                "properties": {
+                    "path": { "type": "string", "description": "File to edit (relative to workspace or absolute)" },
+                    "tag": { "type": "string", "description": "By line: the file's version tag" },
+                    "start_line": { "type": "integer", "description": "By line: first line to replace (1-based)" },
+                    "end_line": { "type": "integer", "description": "By line: last line to replace (default start_line)" },
+                    "old_string": { "type": "string", "description": "By text: exact text to replace (unique unless replace_all)" },
+                    "new_string": { "type": "string", "description": "Replacement text" },
+                    "replace_all": { "type": "boolean", "description": "By text: replace every occurrence (default false)" }
+                }
+            });
+        }
         json!({
             "type": "object",
             "required": ["path", "old_string", "new_string"],
@@ -57,12 +118,17 @@ impl Tool for EditFileTool {
     fn write_targets(&self, args: &Value, ctx: &ToolContext) -> Vec<std::path::PathBuf> {
         args["path"]
             .as_str()
-            .and_then(|path| crate::read_file::resolve_in_workspace(path, &ctx.workspace_root).ok())
+            .and_then(|path| {
+                crate::read_file::resolve_for(path, ctx, crate::read_file::PathAccess::Write).ok()
+            })
             .into_iter()
             .collect()
     }
 
     async fn execute(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        if crate::harness_options::line_edit() && crate::line_edit::is_line_form(&args) {
+            return crate::line_edit::execute(&args, ctx).await;
+        }
         let path_str = match args["path"].as_str() {
             Some(p) => p,
             None => return ToolResult::error("Missing required argument: path"),
@@ -88,42 +154,10 @@ impl Tool for EditFileTool {
             );
         }
 
-        let path = match crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root) {
-            Ok(p) => p,
-            Err(e) => return ToolResult::error(e),
+        let (path, verdict) = match authorize_edit(path_str, ctx) {
+            Ok(authorized) => authorized,
+            Err(refusal) => return refusal,
         };
-        if let Err(error) = crate::durable_write::require_path_authorization(&path, ctx) {
-            return ToolResult::error(error);
-        }
-        if let Err(error) =
-            crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Write)
-        {
-            return ToolResult::error(error);
-        }
-        if let Err(error) =
-            crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read)
-        {
-            return ToolResult::error(error);
-        }
-
-        // Permission check (same as write_file: this mutates the workspace). Evaluate the
-        // resolved, canonical workspace-relative target, not the raw caller string, so a symlink
-        // alias or a `..` spelling cannot hide a protected (e.g. test) file from the policy rules.
-        let policy_path = crate::read_file::policy_target_path(&path, &ctx.workspace_root);
-        let engine = PermissionEngine::new();
-        let verdict = engine.evaluate(
-            CapabilityClass::WriteFile,
-            ctx.permission_mode,
-            ctx.workspace_trust,
-            Some(&policy_path),
-            false,
-        );
-        if verdict.decision == PermissionDecision::Deny {
-            return ToolResult::error(format!(
-                "Permission denied: {} (policy: {})",
-                verdict.reason, verdict.policy_source
-            ));
-        }
         // Test-file protection guards existing test text; with host option
         // `edit_test_file_additions` an insert-only edit keeps all of it.
         let test_addition = crate::tool_options::edit_test_file_additions()
@@ -266,9 +300,17 @@ impl Tool for EditFileTool {
                 }
                 // The id `undo_edit` takes as `target_receipt_id` to refuse unwinding past a later change.
                 msg.push_str(&format!(" Effect receipt {receipt_id}."));
+                if crate::harness_options::line_edit() {
+                    let digest = rightkit_crypto::sha256(updated.as_bytes());
+                    msg.push_str(&format!(
+                        " New tag {}.",
+                        crate::read_file::version_tag(&digest)
+                    ));
+                }
                 if !diff.is_empty() {
                     msg.push_str(&format!("\n```diff\n{diff}```"));
                 }
+                crate::test_change_flag::annotate(&mut msg, &path, Some(&content), Some(&updated));
                 let mutation = WorkspaceMutation {
                     path: path.clone(),
                     kind: WorkspaceMutationKind::Modified,
@@ -292,12 +334,37 @@ impl Tool for EditFileTool {
                     crate::effect_receipt_store::EffectResult::Error(e.to_string()),
                 )
                 .await;
-                ToolResult::error(format!("Failed to write '{}': {}", path.display(), e))
+                if crate::harness_options::line_edit()
+                    && matches!(e, crate::file_service::MutationError::Conflict(_))
+                {
+                    if let Some(now) = crate::line_edit::changed_since_read(ctx, &path, old_string)
+                    {
+                        return ToolResult::error(now);
+                    }
+                }
+                // Refused for want of a read, though the text was nearly there: show it.
+                let shown = tolerant_rung
+                    .filter(|_| matches!(e, crate::file_service::MutationError::InvalidIntent(_)))
+                    .and_then(|_| {
+                        crate::edit_helpers::lines_matched_inexactly(&content, old_string)
+                    });
+                match shown {
+                    Some(lines) => ToolResult::error(format!(
+                        "Failed to write '{}': {e}\n{lines}",
+                        path.display()
+                    )),
+                    None => {
+                        ToolResult::error(format!("Failed to write '{}': {}", path.display(), e))
+                    }
+                }
             }
         }
     }
 
     async fn preview(&self, args: &Value, ctx: &ToolContext) -> Option<String> {
+        if crate::harness_options::line_edit() && crate::line_edit::is_line_form(args) {
+            return crate::line_edit::preview(args, ctx);
+        }
         let path_str = args["path"].as_str()?;
         let old_string_raw = args["old_string"].as_str()?;
         let new_string = args["new_string"].as_str()?;
@@ -305,7 +372,9 @@ impl Tool for EditFileTool {
         if old_string_raw.is_empty() || old_string_raw == new_string {
             return None;
         }
-        let path = crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root).ok()?;
+        let path =
+            crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
+                .ok()?;
         // The preview shows the file, so the read rules apply to it.
         crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read).ok()?;
         let content = std::fs::read_to_string(&path).ok()?;
@@ -503,10 +572,12 @@ mod tests {
     #[tokio::test]
     async fn rejects_workspace_escape() {
         let dir = tempdir().unwrap();
+        let mut asking = ctx(dir.path());
+        asking.permission_mode = PermissionMode::Ask;
         let r = EditFileTool
             .execute(
                 json!({"path": "../x.txt", "old_string": "a", "new_string": "b"}),
-                &ctx(dir.path()),
+                &asking,
             )
             .await;
         assert!(r.is_error);

@@ -27,6 +27,8 @@ pub mod artifact_crud;
 pub mod ask_user;
 pub mod attach_verdict;
 pub mod brief_tool;
+#[cfg(feature = "host")]
+mod command_leftovers;
 pub mod computer_use;
 pub mod config_tool;
 pub mod exit_plan_mode;
@@ -39,6 +41,8 @@ pub mod mcp_tools;
 #[cfg(feature = "host")]
 pub mod media_tools;
 pub mod notebook_tool;
+#[cfg(feature = "host")]
+mod output_diagnostics;
 #[cfg(feature = "host")]
 pub mod plugin_tool;
 #[cfg(feature = "host")]

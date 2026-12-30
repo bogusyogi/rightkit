@@ -46,10 +46,12 @@ impl Tool for UndoEditTool {
             None => return ToolResult::error("Missing required argument: path"),
         };
 
-        let path = match crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root) {
-            Ok(p) => p,
-            Err(e) => return ToolResult::error(e),
-        };
+        let path =
+            match crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
+            {
+                Ok(p) => p,
+                Err(e) => return ToolResult::error(e),
+            };
         if let Err(error) = crate::durable_write::require_path_authorization(&path, ctx) {
             return ToolResult::error(error);
         }
@@ -499,11 +501,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_workspace_escape() {
         let dir = tempdir().unwrap();
+        let mut asking = ctx(dir.path(), "undo-escape");
+        asking.permission_mode = PermissionMode::Ask;
         let r = UndoEditTool
-            .execute(
-                json!({"path": "../escape.txt"}),
-                &ctx(dir.path(), "undo-escape"),
-            )
+            .execute(json!({"path": "../escape.txt"}), &asking)
             .await;
         assert!(r.is_error);
         assert!(r.content.contains("escapes the workspace"));

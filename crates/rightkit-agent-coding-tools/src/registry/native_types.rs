@@ -55,6 +55,8 @@ pub struct ToolRegistry {
     /// Deferred tools whose schema ships from the first request (`[tools] eager-tools`, `run --search`).
     pub(super) eager_tools: Vec<String>,
     pub(super) model_interface: ModelToolInterface,
+    /// What the registered `tool_search` searches; filled when something first asks for that tool.
+    pub(super) search_catalog: crate::tool_search::SearchCatalog,
 }
 
 /// Why a scoped registration was refused. Refusing is deliberate: silent

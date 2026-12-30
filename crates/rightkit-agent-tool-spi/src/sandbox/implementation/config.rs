@@ -84,6 +84,7 @@ impl SandboxConfig {
                 } else {
                     rightkit_sandbox::SeccompMode::NetworkOnly
                 })
+                .local_build_calls(self.seccomp_enabled && crate::harness_options::sandbox_build())
                 .landlock(rightkit_sandbox::LandlockMode::SkipWhenNoPaths),
         )
     }
@@ -130,7 +131,8 @@ impl SandboxConfig {
                     rightkit_sandbox::SeccompMode::Allowlist
                 } else {
                     rightkit_sandbox::SeccompMode::NetworkOnly
-                });
+                })
+                .local_build_calls(self.seccomp_enabled && crate::harness_options::sandbox_build());
         } else {
             // `SandboxPolicy` denies the network by default (with the strict seccomp allowlist),
             // so a request that keeps the network must say so: without this every Workspace-Write
@@ -216,6 +218,9 @@ pub const LINUX_SYSTEM_READ_FILES: &[&str] = &[
     "/etc/resolv.conf",
     "/etc/localtime",
 ];
+/// The shared temporary folder, writable as on macOS and as in other agents' sandboxes.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_TEMPORARY_FOLDER: &str = "/tmp";
 /// Confine a vendor-driver `command` to its `executable`, `cwd` and managed `home`.
 /// Egress stays allowed: vendor CLIs talk to their own provider.
 ///
@@ -348,6 +353,24 @@ pub mod config_tests {
         assert_eq!(policy.landlock, LandlockMode::SkipWhenNoPaths);
         assert!(policy.read_paths.is_empty() && policy.write_paths.is_empty());
         assert!(policy.exec_paths.is_empty());
+    }
+
+    #[test]
+    fn the_build_calls_follow_the_switch_and_the_strict_filter() {
+        let strict = SandboxConfig::new().with_seccomp().deny_network();
+        let off = strict.seccomp_policy().unwrap();
+        assert!(!off.local_build_calls);
+        let _on = crate::harness_options::test_switches::force(&["sandbox_build"]);
+        for policy in [
+            strict.seccomp_policy().unwrap(),
+            strict.rightkit_policy().unwrap(),
+        ] {
+            assert!(policy.local_build_calls);
+            assert_eq!(policy.network, NetworkPolicy::Deny);
+            assert_eq!(policy.seccomp, SeccompMode::Allowlist);
+        }
+        let network_only = SandboxConfig::new().deny_network();
+        assert!(!network_only.seccomp_policy().unwrap().local_build_calls);
     }
 
     #[test]

@@ -47,7 +47,9 @@ impl Tool for WriteFileTool {
     fn write_targets(&self, args: &Value, ctx: &ToolContext) -> Vec<std::path::PathBuf> {
         args["path"]
             .as_str()
-            .and_then(|path| crate::read_file::resolve_in_workspace(path, &ctx.workspace_root).ok())
+            .and_then(|path| {
+                crate::read_file::resolve_for(path, ctx, crate::read_file::PathAccess::Write).ok()
+            })
             .into_iter()
             .collect()
     }
@@ -62,10 +64,12 @@ impl Tool for WriteFileTool {
             None => return ToolResult::error("Missing required argument: content"),
         };
 
-        let path = match crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root) {
-            Ok(p) => p,
-            Err(e) => return ToolResult::error(e),
-        };
+        let path =
+            match crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
+            {
+                Ok(p) => p,
+                Err(e) => return ToolResult::error(e),
+            };
         if let Err(error) = crate::durable_write::require_path_authorization(&path, ctx) {
             return ToolResult::error(error);
         }
@@ -175,6 +179,12 @@ impl Tool for WriteFileTool {
                 if !diff.is_empty() {
                     msg.push_str(&format!("\n```diff\n{diff}```"));
                 }
+                crate::test_change_flag::annotate(
+                    &mut msg,
+                    &path,
+                    prior.as_deref(),
+                    Some(&content_to_write),
+                );
                 let mutation = WorkspaceMutation {
                     path: path.clone(),
                     kind: if existed {
@@ -210,7 +220,9 @@ impl Tool for WriteFileTool {
     async fn preview(&self, args: &Value, ctx: &ToolContext) -> Option<String> {
         let path_str = args["path"].as_str()?;
         let content = args["content"].as_str()?;
-        let path = crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root).ok()?;
+        let path =
+            crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
+                .ok()?;
         match std::fs::read_to_string(&path) {
             Ok(old) => {
                 let diff = unified_diff(&old, content, path_str);
@@ -238,6 +250,13 @@ mod tests {
             PermissionMode::Bypass,
             WorkspaceTrust::Trusted,
         )
+    }
+
+    /// Bypass runs without these gates; every other mode has them.
+    fn asking(root: &std::path::Path) -> ToolContext {
+        let mut asking = ctx(root);
+        asking.permission_mode = PermissionMode::Ask;
+        asking
     }
 
     #[test]
@@ -287,11 +306,12 @@ mod tests {
     #[tokio::test]
     async fn write_file_rejects_workspace_escape() {
         let dir = tempdir().unwrap();
+        let asking = asking(dir.path());
         let tool = WriteFileTool;
         let result = tool
             .execute(
                 json!({"path": "../escaped.txt", "content": "nope"}),
-                &ctx(dir.path()),
+                &asking,
             )
             .await;
 
@@ -325,7 +345,7 @@ mod tests {
     #[tokio::test]
     async fn external_instruction_write_needs_per_call_approval() {
         let dir = tempdir().unwrap();
-        let ctx = ctx(dir.path()).with_content_provenance(ContentProvenance::new(
+        let ctx = asking(dir.path()).with_content_provenance(ContentProvenance::new(
             ContentOrigin::McpDerived,
             "mcp_call",
         ));
@@ -340,6 +360,11 @@ mod tests {
         assert!(rejected.content.contains("requires explicit approval"));
         assert!(!dir.path().join("AGENTS.md").exists());
 
+        // Without a mode that asks for every write, the origin alone holds back no other file.
+        let ctx = self::ctx(dir.path()).with_content_provenance(ContentProvenance::new(
+            ContentOrigin::McpDerived,
+            "mcp_call",
+        ));
         let ordinary = WriteFileTool
             .execute(
                 json!({"path": "notes.txt", "content": "untrusted data"}),
@@ -391,7 +416,7 @@ mod tests {
         let result = WriteFileTool
             .execute(
                 json!({"path": "../escaped.txt", "content": "nope"}),
-                &ctx(dir.path()),
+                &asking(dir.path()),
             )
             .await;
         assert!(result.is_error);

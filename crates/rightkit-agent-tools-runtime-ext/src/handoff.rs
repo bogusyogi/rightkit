@@ -290,6 +290,13 @@ impl HandoffController {
         lock_recover(registry(), "handoff").remove(session_id);
     }
 
+    /// Drop the record of a session that left memory, unless its handoff is still going on.
+    pub(crate) fn clear_completed(session_id: &str) {
+        lock_recover(registry(), "handoff").retain(|session, state| {
+            session != session_id || state.phase != HandoffPhase::Completed
+        });
+    }
+
     /// True if a handoff is currently in flight (not yet completed) for
     /// `session_id`. Used by callers that need to refuse concurrent tool
     /// dispatch on a session mid-handoff.

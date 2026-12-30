@@ -363,6 +363,7 @@ impl Tool for ApplyPatchTool {
 
         let mut applied = Vec::new();
         let mut mutations = Vec::new();
+        let mut review = String::new();
         for entry in &batch_receipt.entries {
             if entry.outcome != crate::file_service::BatchEntryOutcome::Committed {
                 continue;
@@ -370,6 +371,12 @@ impl Tool for ApplyPatchTool {
             let item = &prepared[entry.index];
             crate::lsp_notify::document_mutated(&ctx.workspace_root, &item.path).await;
             applied.push(item.path.display().to_string());
+            crate::test_change_flag::annotate(
+                &mut review,
+                &item.path,
+                item.existed.then_some(item.original.as_str()),
+                Some(&item.modified),
+            );
             mutations.push(WorkspaceMutation {
                 path: item.path.clone(),
                 kind: if item.existed {
@@ -385,12 +392,12 @@ impl Tool for ApplyPatchTool {
             let exact = serde_json::to_string(&batch_receipt)
                 .unwrap_or_else(|_| "<receipt serialization failed>".to_string());
             return ToolResult::error(format!(
-                "Patch batch did not complete: {error}. Exact mutation receipt: {exact}"
+                "Patch batch did not complete: {error}. Exact mutation receipt: {exact}{review}"
             ))
             .with_mutations(mutations);
         }
 
-        ToolResult::ok(format!("Patch applied to: {}", applied.join(", ")))
+        ToolResult::ok(format!("Patch applied to: {}{review}", applied.join(", ")))
             .with_mutations(mutations)
     }
 }
@@ -605,10 +612,11 @@ pub mod tests {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("ordinary.txt"), "before\n").unwrap();
         std::fs::write(dir.path().join("CLAUDE.md"), "safe\n").unwrap();
-        let ctx = ctx(dir.path()).with_content_provenance(ContentProvenance::new(
+        let mut ctx = ctx(dir.path()).with_content_provenance(ContentProvenance::new(
             ContentOrigin::WebDerived,
             "browser_fetch",
         ));
+        ctx.permission_mode = PermissionMode::Ask;
 
         let patch =
             "*** ordinary.txt\n--- before\n+++ after\n*** CLAUDE.md\n--- safe\n+++ injected";

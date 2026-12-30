@@ -348,6 +348,11 @@ impl Tool for SpawnSubagentTool {
         } else {
             None
         };
+        // Its siblings of the same reply may hold every slot, and each of them ends by itself.
+        options.queue_when_full = ctx
+            .spawner
+            .as_ref()
+            .is_some_and(|spawner| spawner.only_reads(role, &ctx.session_id));
         let spawned_at_unix_ms = observation_now_unix_ms();
         let result = match &ctx.spawner {
             Some(spawner) => match spawner.spawn(role, task, &ctx.session_id, options).await {
@@ -968,6 +973,24 @@ fn background_mailbox() -> std::sync::MutexGuard<'static, BackgroundMap> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn drop_expired(map: &mut BackgroundMap) {
+    map.retain(|_, entry| {
+        entry
+            .finished_at
+            .is_none_or(|finished| finished.elapsed() <= BACKGROUND_RETENTION)
+    });
+}
+
+/// Drop the results nobody collected within [`BACKGROUND_RETENTION`] and, when `session_id` was
+/// `deleted`, those of its finished sub-agents at once.
+pub(crate) fn release_background_results(session_id: &str, deleted: bool) {
+    let mut map = background_mailbox();
+    drop_expired(&mut map);
+    if deleted {
+        map.retain(|_, entry| entry.parent_session_id != session_id || entry.finished_at.is_none());
+    }
+}
+
 /// Insert before the child task is spawned so a following wait never races, pruning finished
 /// entries older than [`BACKGROUND_RETENTION`] (bounded memory). Reports whether the new child will
 /// wait for a slot: `true` when `cap` is `Some` and this parent already has at least `cap` unfinished background
@@ -979,11 +1002,7 @@ fn background_register_counting(
     cap: Option<usize>,
 ) -> bool {
     let mut map = background_mailbox();
-    map.retain(|_, entry| {
-        entry
-            .finished_at
-            .is_none_or(|finished| finished.elapsed() <= BACKGROUND_RETENTION)
-    });
+    drop_expired(&mut map);
     // `cap`: the host's per-session concurrent cap. This parent's unfinished children (running or
     // already queued) at or over it means the new child waits for a slot.
     let queued = cap.is_some_and(|cap| {

@@ -353,6 +353,21 @@ pub async fn unknown_outcomes(session_id: &str) -> Vec<EffectReceipt> {
     })
 }
 
+/// Drop the ledger of a session that left memory. The stored receipts stay and are read again when
+/// the session comes back. Without a durable sink the ledger is the only copy, so it stays.
+pub(crate) fn release_session_ledger(session_id: &str) {
+    let mut ledgers = registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if SINK.get().is_some()
+        && ledgers
+            .get(session_id)
+            .is_some_and(|ledger| ledger.hydrated)
+    {
+        ledgers.remove(session_id);
+    }
+}
+
 /// Drop all receipts for `session_id`. Callers should invoke this alongside
 /// other per-session cleanup (see `retire_cloudflare_credential` in
 /// `context.rs` for the established pattern) so a long-running daemon does

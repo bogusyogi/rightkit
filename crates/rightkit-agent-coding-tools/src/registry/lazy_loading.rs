@@ -50,6 +50,9 @@ pub const CORE_TOOL_NAMES: &[&str] = &[
 /// True when `name` is in the always-on core set (ships its schema in the
 /// prelude regardless of lazy mode).
 pub fn is_core_tool(name: &str) -> bool {
+    if crate::harness_options::core_diet() {
+        return super::core_diet::DIET_TOOL_NAMES.contains(&name);
+    }
     CORE_TOOL_NAMES.contains(&name)
 }
 
@@ -397,7 +400,7 @@ pub fn tool_defs_for_messages(
         }
     };
     let mut selected: Vec<&Box<dyn Tool>> = tools
-        .all()
+        .tools
         .iter()
         .filter(|tool| process_resource_available(tool.as_ref()))
         .filter(|tool| {
@@ -419,16 +422,7 @@ pub fn tool_defs_for_messages(
     });
     selected
         .into_iter()
-        .map(|tool| {
-            serde_json::json!({
-                "type": "function",
-                "function": {
-                    "name": tool.name(),
-                    "description": tool.description(),
-                    "parameters": tool_parameters(tool.input_schema()),
-                }
-            })
-        })
+        .map(|tool| tool_definition(tool.as_ref()))
         .collect()
 }
 
@@ -437,30 +431,52 @@ pub fn tool_defs_for_messages(
 /// Empty for the fixed interface, which has no deferred tools. The set is stable for the session
 /// (it does not depend on what `tool_search` has scoped), so the tools block stays byte-identical.
 pub fn deferred_tool_defs(tools: &ToolRegistry) -> Vec<serde_json::Value> {
+    deferred_tools(tools)
+        .into_iter()
+        .map(tool_definition)
+        .collect()
+}
+
+/// The names [`deferred_tool_defs`] defines, in its order, without building the definitions. A host
+/// that keeps the definitions asks this to see whether they still answer.
+pub fn deferred_tool_names(tools: &ToolRegistry) -> Vec<String> {
+    deferred_tools(tools)
+        .into_iter()
+        .map(|tool| tool.name().to_string())
+        .collect()
+}
+
+fn deferred_tools(tools: &ToolRegistry) -> Vec<&dyn Tool> {
     if tools.model_interface() == ModelToolInterface::FixedV1 {
         return Vec::new();
     }
-    let mut deferred: Vec<&Box<dyn Tool>> = tools
-        .all()
+    let mut deferred: Vec<&dyn Tool> = tools
+        .tools
         .iter()
-        .filter(|tool| process_resource_available(tool.as_ref()))
+        .map(|tool| tool.as_ref())
+        .filter(|tool| process_resource_available(*tool))
         .filter(|tool| tool.defer_schema_by_default() || !tools.is_prelude_tool(tool.name()))
         .filter(|tool| !tools.is_eager_tool(tool.name()))
         .collect();
     deferred.sort_by(|a, b| a.name().cmp(b.name()));
     deferred
-        .into_iter()
-        .map(|tool| {
-            serde_json::json!({
-                "type": "function",
-                "function": {
-                    "name": tool.name(),
-                    "description": tool.description(),
-                    "parameters": tool_parameters(tool.input_schema()),
-                }
-            })
-        })
-        .collect()
+}
+
+/// One entry of a request's tool block: the tool's own text and schema, or the short ones of
+/// `harness_options::core_diet`.
+fn tool_definition(tool: &dyn Tool) -> serde_json::Value {
+    let short = crate::harness_options::core_diet()
+        .then(|| super::core_diet::short_definition(tool.name()))
+        .flatten();
+    let (description, schema) = short.unwrap_or_else(|| (tool.description(), tool.input_schema()));
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": tool.name(),
+            "description": description,
+            "parameters": tool_parameters(schema),
+        }
+    })
 }
 
 /// A tool's input schema as it goes into a provider request: with
@@ -477,16 +493,7 @@ pub fn fixed_v1_tool_defs(tools: &ToolRegistry) -> Vec<serde_json::Value> {
     FIXED_V1_TOOL_NAMES
         .iter()
         .filter_map(|name| tools.get(name))
-        .map(|tool| {
-            serde_json::json!({
-                "type": "function",
-                "function": {
-                    "name": tool.name(),
-                    "description": tool.description(),
-                    "parameters": tool_parameters(tool.input_schema()),
-                }
-            })
-        })
+        .map(tool_definition)
         .collect()
 }
 
@@ -560,6 +567,7 @@ mod lazy_loading_tests {
                 content: String::new(),
                 reasoning_content: None,
                 tool_calls: vec![ToolCall {
+                    extra_content: None,
                     id: call_id.into(),
                     name: "tool_search".into(),
                     arguments_json: "{}".into(),

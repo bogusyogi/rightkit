@@ -1,4 +1,6 @@
 mod denial_report;
+#[cfg(target_os = "linux")]
+pub(crate) mod git_shield;
 mod implementation;
 #[cfg(target_os = "linux")]
 mod landlock;

@@ -311,7 +311,8 @@ pub fn spawn_background_with_target(
 /// `network_allowed` is the session's effective sandbox network decision
 /// (`!effective_sandbox_tier(root, Some(mode)).denies_network()`, see
 /// `shell::background_network_allowed`), so a backgrounded command gets the same network access as
-/// the same command in the foreground; Bypass ("Full access") is honoured on every OS.
+/// the same command in the foreground; Bypass ("Full access") is honoured on every OS. `confined`
+/// is `false` when that command would run without the OS sandbox.
 ///
 /// `session_id` names the session that asked, so its background commands count against the
 /// per-session limit of the resource profile as well as the host-wide one. Empty means no
@@ -324,6 +325,7 @@ pub fn spawn_background_for_session(
     cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
     execution_target: BgExecutionTarget,
     network_allowed: bool,
+    confined: bool,
 ) -> Result<String, crate::process_resource_authority::ProcessAdmissionError> {
     let (program, flag) = crate::shell::platform_shell();
     spawn_background_program_with_kind_and_target_using(
@@ -334,7 +336,7 @@ pub fn spawn_background_for_session(
         store,
         cancel_rx,
         execution_target,
-        true,
+        confined,
         network_allowed,
         "backgroundShell",
         || reserve_background_process(workspace_root, session_id),
@@ -515,6 +517,9 @@ pub fn spawn_background_program_with_kind_and_target_using(
     tokio::spawn(async move {
         let _admission = admission;
         use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
+        #[cfg(target_os = "linux")]
+        let adapter = crate::shell::WriteGrantSandboxAdapter::default().for_agent_command();
+        #[cfg(not(target_os = "linux"))]
         let adapter = crate::shell::NativeCommandSandboxAdapter;
         let spec = CommandLaunchSpec {
             program,

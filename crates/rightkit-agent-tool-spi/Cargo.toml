@@ -23,6 +23,12 @@ embeddings = []
 rightkit-daemon = { version = "0.9.0", path = "../rightkit-daemon" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+tree-sitter = { version = "0.27" }
+tree-sitter-go = { version = "0.25" }
+tree-sitter-javascript = { version = "0.25" }
+tree-sitter-python = { version = "0.25" }
+tree-sitter-rust = { version = "0.24" }
+tree-sitter-typescript = { version = "0.23" }
 tokio = { workspace = true }
 bytes = "1"
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }

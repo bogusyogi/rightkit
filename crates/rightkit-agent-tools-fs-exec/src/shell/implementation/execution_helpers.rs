@@ -77,8 +77,10 @@ pub struct NativeCommandSandboxAdapter;
 #[derive(Default)]
 pub struct WriteGrantSandboxAdapter {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub folder: Option<std::path::PathBuf>,
-    pub settled: Vec<std::path::PathBuf>,
+    folder: Option<std::path::PathBuf>,
+    settled: Vec<std::path::PathBuf>,
+    #[cfg(target_os = "linux")]
+    for_agent_command: bool,
 }
 
 #[cfg(feature = "host")]
@@ -91,7 +93,18 @@ impl WriteGrantSandboxAdapter {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             folder: None,
             settled: folders,
+            #[cfg(target_os = "linux")]
+            for_agent_command: false,
         }
+    }
+
+    /// For a command an agent wrote: with `git_refuse` the hooks and the config of the
+    /// workspace's repository are read-only for it, and with `env_secrets` it inherits no
+    /// credential even when it may use the network.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn for_agent_command(mut self) -> Self {
+        self.for_agent_command = true;
+        self
     }
 
     /// One more folder a person named, by its resolved path
@@ -324,6 +337,23 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
         for name in crate::process_launch::inherited_env_names_to_remove(&spec) {
             command.env_remove(name);
         }
+        #[cfg(target_os = "linux")]
+        if self.for_agent_command {
+            crate::secret_env::remove_from(command.as_std_mut());
+        }
+        // rustc puts its link files in the temporary folder, and `/tmp` is denied. The shell sets a
+        // scratch folder of its own; the project's checks get one here.
+        let is_project_check = spec.context.sandbox_required
+            && spec.context.sandbox_profile.as_deref() == Some("workspace");
+        if is_project_check
+            && crate::harness_options::sandbox_build()
+            && !spec.env.iter().any(|(name, _)| name == "TMPDIR")
+        {
+            command.envs(scratch_env(scratch_dir_in(
+                Path::new(&spec.context.workspace_root),
+                "checks",
+            )));
+        }
         // Own session, so cancel can stop the whole tree (see `cancel`).
         rightkit_child_process::tokio_support::lead_session(&mut command);
         // Die with the host when it asked for that. Before `confine`: seccomp
@@ -394,6 +424,9 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
                 } else {
                     config
                 };
+                if self.for_agent_command {
+                    shield_git(command.as_std_mut(), &root);
+                }
                 // RightKit prepares the confinement in the parent; a failure is a
                 // refused launch, never an unconfined one.
                 let confined = self
@@ -860,7 +893,27 @@ pub const DELTA_FLUSH_INTERVAL: Duration = Duration::from_millis(40);
 /// Background reader that forwards coalesced chunks to the context's live
 /// output notifier while accumulating a bounded copy for the final tool result.
 /// Aborted on drop so an early return (timeout/cancel) never leaks the task.
-pub struct StreamDrain(tokio::task::JoinHandle<Vec<u8>>);
+struct StreamDrain(
+    tokio::task::JoinHandle<Vec<u8>>,
+    std::sync::Arc<tokio::sync::Notify>,
+);
+
+/// One read of `stream`, or its end (`Ok(0)`) once `stop` is given.
+async fn read_until_stopped<R>(
+    stream: &mut R,
+    buf: &mut [u8],
+    stop: &tokio::sync::Notify,
+) -> std::io::Result<usize>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    tokio::select! {
+        biased;
+        _ = stop.notified() => Ok(0),
+        read = stream.read(buf) => read,
+    }
+}
 
 /// What a foreground command's output readers report to the password-prompt handler: that the
 /// output now ends in a prompt, and the secrets that must never appear in what they forward.
@@ -949,8 +1002,9 @@ impl StreamDrain {
     where
         R: tokio::io::AsyncRead + Unpin + Send + 'static,
     {
-        Self(tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
+        let stop = std::sync::Arc::new(tokio::sync::Notify::new());
+        let stopped = stop.clone();
+        let task = tokio::spawn(async move {
             let mut all = Vec::new();
             let Some(mut stream) = stream else {
                 return all;
@@ -975,11 +1029,14 @@ impl StreamDrain {
                 // so a stalled producer never strands the tail of a delta.
                 let read = if live && !carry.is_empty() {
                     let deadline = last_flush + DELTA_FLUSH_INTERVAL;
-                    tokio::time::timeout_at(deadline, stream.read(&mut buf))
-                        .await
-                        .ok()
+                    tokio::time::timeout_at(
+                        deadline,
+                        read_until_stopped(&mut stream, &mut buf, &stopped),
+                    )
+                    .await
+                    .ok()
                 } else {
-                    Some(stream.read(&mut buf).await)
+                    Some(read_until_stopped(&mut stream, &mut buf, &stopped).await)
                 };
                 match read {
                     Some(Ok(0)) | Some(Err(_)) => break,
@@ -1048,7 +1105,22 @@ impl StreamDrain {
             }
             all.extend(tail);
             all
-        }))
+        });
+        Self(task, stop)
+    }
+
+    /// Returns once the stream has ended.
+    async fn ended(&self) {
+        let mut pause = Duration::from_millis(1);
+        while !self.0.is_finished() {
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_millis(20));
+        }
+    }
+
+    /// Stop reading: [`finish`](Self::finish) then returns what was read so far.
+    fn give_up(&self) {
+        self.1.notify_one();
     }
 
     pub async fn finish(mut self) -> Vec<u8> {
@@ -1326,6 +1398,20 @@ pub async fn append_partial_output(
     message
 }
 
+/// With `child_cleanup`: the kill at a timeout or a cancel reaches the command's group only,
+/// so stop what left it, and say what was stopped.
+async fn stop_leftovers_of_a_killed_command(
+    mut message: String,
+    leftovers: Option<&crate::command_leftovers::Leftovers>,
+) -> String {
+    if let Some(leftovers) = leftovers {
+        if let Some(note) = leftovers.stop().await.note(shell_notice_label(), false) {
+            message.push_str(note.trim_end());
+        }
+    }
+    message
+}
+
 /// Appended to a timeout message with `set_shell_report_output_on_kill`: tells the model how to get
 /// past a timeout instead of just reporting it.
 pub const TIMEOUT_HINT: &str =
@@ -1387,6 +1473,45 @@ where
     }
 }
 
+/// Collect both output streams after the command itself exited, with `child_cleanup`: the
+/// output gets a short grace, what the command left running is stopped, and everything read by then
+/// is kept. Returns `(stdout, stderr)`, with a note at the end of stderr when there is one.
+async fn finish_drains_without_leftovers(
+    stdout_drain: StreamDrain,
+    stderr_drain: StreamDrain,
+    leftovers: &crate::command_leftovers::Leftovers,
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+) -> (Vec<u8>, Vec<u8>) {
+    let (closed, stopped) = {
+        let ended = async {
+            stdout_drain.ended().await;
+            stderr_drain.ended().await;
+        };
+        tokio::pin!(ended);
+        let closed = tokio::select! {
+            _ = &mut ended => true,
+            _ = tokio::time::sleep(crate::command_leftovers::EXIT_GRACE) => false,
+            _ = cancel_requested(cancel_rx) => false,
+        };
+        let stopped = leftovers.stop().await;
+        let closed = closed
+            || tokio::time::timeout(POST_EXIT_DRAIN_GRACE, &mut ended)
+                .await
+                .is_ok();
+        (closed, stopped)
+    };
+    if !closed {
+        stdout_drain.give_up();
+        stderr_drain.give_up();
+    }
+    let stdout = stdout_drain.finish().await;
+    let mut stderr = stderr_drain.finish().await;
+    if let Some(note) = stopped.note(shell_notice_label(), !closed) {
+        stderr.extend_from_slice(note.as_bytes());
+    }
+    (stdout, stderr)
+}
+
 /// Resolves once the operator cancels; never resolves without a cancel channel or after its
 /// sender is gone.
 pub async fn cancel_requested(cancel_rx: Option<tokio::sync::watch::Receiver<bool>>) {
@@ -1407,13 +1532,15 @@ pub async fn cancel_requested(cancel_rx: Option<tokio::sync::watch::Receiver<boo
 /// command was reaped: a turn interrupted by a kill drops the tool call instead of signalling its
 /// cancel channel, and the shell, which leads its own session, must not outlive it.
 pub struct DroppedCommandGuard {
-    pub session: Option<std::num::NonZeroU32>,
+    session: Option<std::num::NonZeroU32>,
+    leftovers: Option<crate::command_leftovers::Leftovers>,
 }
 
 impl DroppedCommandGuard {
-    pub fn new(pid: Option<u32>) -> Self {
+    fn new(pid: Option<u32>, leftovers: Option<crate::command_leftovers::Leftovers>) -> Self {
         Self {
             session: pid.and_then(std::num::NonZeroU32::new),
+            leftovers,
         }
     }
 
@@ -1434,6 +1561,9 @@ impl Drop for DroppedCommandGuard {
         );
         #[cfg(not(unix))]
         let _ = session;
+        if let Some(leftovers) = &self.leftovers {
+            leftovers.kill_now();
+        }
     }
 }
 
@@ -1442,9 +1572,10 @@ pub async fn collect_child_output(
     timeout_ms: u64,
     ctx: &ToolContext,
     cmd: &str,
+    leftovers: Option<crate::command_leftovers::Leftovers>,
 ) -> ToolResult {
-    let guard = DroppedCommandGuard::new(child.id());
-    let result = collect_child_output_until_reaped(child, timeout_ms, ctx, cmd).await;
+    let guard = DroppedCommandGuard::new(child.id(), leftovers.clone());
+    let result = collect_child_output_until_reaped(child, timeout_ms, ctx, cmd, leftovers).await;
     guard.disarm();
     result
 }
@@ -1454,6 +1585,7 @@ pub async fn collect_child_output_until_reaped(
     timeout_ms: u64,
     ctx: &ToolContext,
     cmd: &str,
+    leftovers: Option<crate::command_leftovers::Leftovers>,
 ) -> ToolResult {
     let mut cancel_rx_cloned = ctx.cancel_rx.clone();
     let started = tokio::time::Instant::now();
@@ -1538,12 +1670,13 @@ pub async fn collect_child_output_until_reaped(
                 Some(message)
             }
             _ = async {
-                // A cancel that landed before this select (watch clones mark
-                // the current value seen) must still fire.
-                if *cancel_rx.borrow() {
-                    return;
+                // A cancel that landed before this select must still fire. A change alone is not a
+                // cancel: the sender also writes `false` when a turn starts. A dropped sender is.
+                while !*cancel_rx.borrow_and_update() {
+                    if cancel_rx.changed().await.is_err() {
+                        return;
+                    }
                 }
-                let _ = cancel_rx.changed().await;
             } => {
                 terminate_owned_tree(&mut child).await;
                 let message = format!(
@@ -1569,6 +1702,7 @@ pub async fn collect_child_output_until_reaped(
             },
         };
         if let Some(message) = cancel_result {
+            let message = stop_leftovers_of_a_killed_command(message, leftovers.as_ref()).await;
             let message = if shell_report_output_on_kill() {
                 append_partial_output(message, stdout_drain, stderr_drain).await
             } else {
@@ -1610,6 +1744,7 @@ pub async fn collect_child_output_until_reaped(
             },
         };
         if let Some(message) = cancel_result {
+            let message = stop_leftovers_of_a_killed_command(message, leftovers.as_ref()).await;
             let message = if shell_report_output_on_kill() {
                 append_partial_output(message, stdout_drain, stderr_drain).await
             } else {
@@ -1650,7 +1785,15 @@ pub async fn collect_child_output_until_reaped(
     };
     #[cfg(not(any(unix, windows)))]
     let kill_leftovers = || async {};
-    let (stdout_buf, mut stderr_buf) = if shell_stop_leftover_processes() {
+    let (stdout_buf, mut stderr_buf) = if let Some(leftovers) = &leftovers {
+        finish_drains_without_leftovers(
+            stdout_drain,
+            stderr_drain,
+            leftovers,
+            ctx.cancel_rx.clone(),
+        )
+        .await
+    } else if shell_stop_leftover_processes() {
         // A shell that exits right at its deadline still gets a moment for its own pipes to
         // reach EOF before anything is stopped.
         let remaining = Duration::from_millis(timeout_ms)
@@ -1759,10 +1902,11 @@ pub async fn collect_confined_child_output(
         }
         _ = async {
             if let Some(cancel_rx) = cancel_rx.as_mut() {
-                if *cancel_rx.borrow() {
-                    return;
+                while !*cancel_rx.borrow_and_update() {
+                    if cancel_rx.changed().await.is_err() {
+                        return;
+                    }
                 }
-                let _ = cancel_rx.changed().await;
             } else {
                 std::future::pending::<()>().await;
             }
@@ -1888,7 +2032,7 @@ pub fn sandbox_tier_for_workspace(workspace_root: &Path) -> crate::sandbox::Sand
 /// The tier to actually run under, given the session's permission mode.
 ///
 /// The workspace/operator policy sets the ceiling. `Bypass` — the mode the
-/// composer labels **Full access** — lowers it to filesystem isolation only.
+/// composer labels **Full access** — lowers it.
 ///
 /// Without this the two disagreed in the worst possible direction: the UI said
 /// "Full access" while every command still ran under the Strict profile's
@@ -1899,23 +2043,30 @@ pub fn sandbox_tier_for_workspace(workspace_root: &Path) -> crate::sandbox::Sand
 /// applied. Claiming an access level we then silently refuse is worse than
 /// either honouring it or not offering it.
 ///
-/// `Bypass` is documented as "everything allowed — only for an explicit sandbox
-/// or disposable worktree", so honouring it here is the mode working as
-/// specified, per session, chosen deliberately. Every other mode keeps the
-/// resolved tier untouched, so the default stays Strict.
+/// `Bypass` is "everything allowed", chosen deliberately and per session, so it has no OS sandbox,
+/// as in the other agent CLIs, unless the operator or the workspace set a tier: then it keeps
+/// filesystem isolation. Every other mode keeps the resolved tier untouched, so the default stays
+/// Strict.
 pub fn effective_sandbox_tier(
     workspace_root: &Path,
     permission_mode: Option<rightkit_agent_policy::PermissionMode>,
 ) -> crate::sandbox::SandboxTier {
     let resolved = sandbox_tier_for_workspace(workspace_root);
     if permission_mode == Some(rightkit_agent_policy::PermissionMode::Bypass) {
-        return if resolved.is_disabled() {
-            resolved
+        let unset = sandbox_policy_for_workspace(workspace_root).source
+            == rightkit_agent_policy::SandboxPolicySource::Default;
+        return if resolved.is_disabled() || unset {
+            crate::sandbox::SandboxTier::Disabled
         } else {
             crate::sandbox::SandboxTier::WorkspaceWrite
         };
     }
     resolved
+}
+
+/// Whether this session's commands run without the OS sandbox.
+pub(crate) fn runs_unconfined(ctx: &ToolContext) -> bool {
+    effective_sandbox_tier(&ctx.workspace_root, Some(ctx.sandbox_permission_mode())).is_disabled()
 }
 
 /// The tier a [`NativeCommandSandboxAdapter`] launch runs under when the host turned on
@@ -2225,6 +2376,19 @@ pub fn linux_withheld_reads(workspace_root: &Path) -> Vec<std::path::PathBuf> {
     withheld
 }
 
+/// With `git_refuse`: `command` cannot write the hooks and the config of the repository in
+/// `workspace_root`. Nothing happens without a repository there, or where the system allows no
+/// mount namespace to an ordinary user. Call it before the sandbox is put on `command`.
+#[cfg(target_os = "linux")]
+fn shield_git(command: &mut std::process::Command, workspace_root: &Path) {
+    if !crate::harness_options::git_refuse() {
+        return;
+    }
+    if let Some(shield) = crate::sandbox::git_shield::GitShield::for_workspace(workspace_root) {
+        shield.install(command);
+    }
+}
+
 /// Linux only: `config` with the workspace's secret files withheld, when the host asked for that.
 #[cfg(target_os = "linux")]
 pub fn withhold_secret_reads(config: SandboxConfig, workspace_root: &Path) -> SandboxConfig {
@@ -2291,8 +2455,28 @@ pub fn local_sandbox_config_with_grant_and_home(
             })
             .fold(config, |config, path| config.allow_read(path))
     };
+    #[cfg(target_os = "linux")]
+    let config = if crate::harness_options::sandbox_build() {
+        crate::rust_build_grants::grant(
+            crate::linux_reads::open(config, home)
+                .allow_write(crate::sandbox::LINUX_TEMPORARY_FOLDER),
+            workspace_root,
+            home,
+        )
+    } else {
+        config
+    };
     #[cfg(not(target_os = "linux"))]
     let _ = home;
+    // In a git worktree the repository lies elsewhere, and `git add` and `git commit` write it.
+    let config = match repository_of_worktree(workspace_root) {
+        Some((repository, written)) => written
+            .into_iter()
+            .fold(config.allow_read(repository), |config, folder| {
+                config.allow_read(&folder).allow_write(folder)
+            }),
+        None => config,
+    };
     // Opt-in (`shell_withhold_secrets`): Strict also withholds the workspace-internal secret files
     // the file tools withhold. Off by default because Landlock cannot deny beneath an allowed
     // folder: every folder on the path to a withheld file loses read and execute, so files a

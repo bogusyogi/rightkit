@@ -38,6 +38,9 @@ pub mod repl_tool;
 pub mod shell;
 
 pub(crate) use rightkit_agent_tool_spi::host_names;
+pub use rightkit_agent_tool_spi::{harness_options, syntax, test_change_flag};
+pub use rightkit_agent_tools_vcs::symbol_index;
+pub mod session_memory;
 pub use rightkit_agent_tool_spi::{
     async_inbox, browser_store, capability, cloud_config, cloud_endpoint, context,
     deferred_resolution, effect_receipt_store, file_service, lock_recover, observed_version,

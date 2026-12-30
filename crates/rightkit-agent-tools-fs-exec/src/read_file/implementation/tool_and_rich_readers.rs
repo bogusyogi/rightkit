@@ -2,6 +2,29 @@ use super::*;
 
 pub struct ReadFileTool;
 
+const PLAIN_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Use offset/limit to page through large files (default cap: 2000 lines). The path must resolve inside the workspace root.";
+const PLAIN_WINDOWS_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Each call returns at most 2000 lines or 128 KB; page a larger file with offset/limit, continuing from the offset the result names, or pass allow_large=true for up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. The path must resolve inside the workspace root.";
+const TAGGED_DESCRIPTION: &str = "Read file content. The first line is `tag <id>`, the version of the whole file; the other lines have hashline prefixes (e.g., '     1:a3f: fn main() {'). Use offset/limit to page through large files (default cap: 2000 lines). The path must resolve inside the workspace root.";
+const TAGGED_WINDOWS_DESCRIPTION: &str = "Read file content. The first line is `tag <id>`, the version of the whole file; the other lines have hashline prefixes (e.g., '     1:a3f: fn main() {'). Each call returns at most 2000 lines or 128 KB; for a larger file page with offset/limit (limit up to 2000), starting at line 1 and continuing from the offset the result names, or pass allow_large=true to read up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. The path must resolve inside the workspace root.";
+
+/// The description with a switch on that changes what a read prints.
+pub(crate) fn tagged_read_description() -> Option<&'static str> {
+    if !crate::harness_options::reads_show_tag() {
+        return None;
+    }
+    Some(
+        match (
+            crate::harness_options::read_plain(),
+            crate::tool_options::read_file_windows(),
+        ) {
+            (true, true) => PLAIN_WINDOWS_DESCRIPTION,
+            (true, false) => PLAIN_DESCRIPTION,
+            (false, true) => TAGGED_WINDOWS_DESCRIPTION,
+            (false, false) => TAGGED_DESCRIPTION,
+        },
+    )
+}
+
 /// Default ceiling on lines returned when no explicit `limit` is given, so a
 /// single read can't flood the context window with a huge file.
 pub const DEFAULT_LINE_CAP: usize = 2000;
@@ -79,6 +102,9 @@ impl Tool for ReadFileTool {
     }
 
     fn description(&self) -> &str {
+        if let Some(text) = tagged_read_description() {
+            return text;
+        }
         if crate::tool_options::read_file_windows() {
             return "Read file content with hashline prefixes (e.g., '     1:a3f: fn main() {'). Each call returns at most 2000 lines or 128 KB; for a larger file page with offset/limit (limit up to 2000), starting at line 1 and continuing from the offset the result names, or pass allow_large=true to read up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. A path must resolve inside the workspace root: an absolute path inside it works, one outside it, or one that climbs with ../ past the root, fails.";
         }
@@ -155,7 +181,15 @@ impl Tool for ReadFileTool {
         // Narrow read-only allowance: the host app's own shell-output recovery
         // copies live in the session store, outside the workspace. Only the
         // calling session's own copies qualify.
-        let recovery_candidate = std::path::Path::new(path_str);
+        // `shell-output/<name>.txt`: the short name a shortened command output gives its copy.
+        #[cfg(feature = "host")]
+        let alias =
+            crate::shell::shell_output_alias(path_str, &ctx.workspace_root, &ctx.session_id);
+        #[cfg(not(feature = "host"))]
+        let alias: Option<std::path::PathBuf> = None;
+        let recovery_candidate = alias
+            .as_deref()
+            .unwrap_or_else(|| std::path::Path::new(path_str));
         // Shell (and its recovery copies) exists only in host builds, not iOS.
         #[cfg(feature = "host")]
         if let Some(reason) =
@@ -174,7 +208,7 @@ impl Tool for ReadFileTool {
         let path = if is_recovery {
             recovery_candidate.to_path_buf()
         } else {
-            match resolve_in_workspace(path_str, &ctx.workspace_root) {
+            match resolve_for(path_str, ctx, PathAccess::Read) {
                 Ok(p) => p,
                 Err(e) => return ToolResult::error(e),
             }
@@ -248,18 +282,16 @@ impl Tool for ReadFileTool {
             windows.then_some((ctx.model_window_tokens, allow_large)),
         ) {
             Ok(output) => {
-                let recorded = if crate::tool_options::edit_read_discipline() {
-                    ctx.file_service.record_read_window(
-                        &path,
-                        output.start,
-                        output.shown_end,
-                        output.reached_eof,
-                    )
-                } else {
-                    ctx.file_service.record_read(&path, output.complete)
+                let receipt = match record_window(ctx, &path, &output) {
+                    Ok(receipt) => receipt,
+                    Err(error) => return ToolResult::error(error),
                 };
-                if let Err(error) = recorded {
-                    return ToolResult::error(error);
+                if crate::harness_options::reads_show_tag() {
+                    return ToolResult::ok(format!(
+                        "tag {}\n{}",
+                        version_tag(&receipt.revision.content_digest),
+                        output.rendered
+                    ));
                 }
                 ToolResult::ok(output.rendered)
             }
@@ -268,9 +300,88 @@ impl Tool for ReadFileTool {
     }
 }
 
+/// Record a window that is about to be shown in the session's read ledgers.
+fn record_window(
+    ctx: &ToolContext,
+    path: &Path,
+    output: &TextWindow,
+) -> Result<crate::file_service::ReadReceipt, String> {
+    let receipt = if crate::tool_options::edit_read_discipline() {
+        ctx.file_service.record_read_window(
+            path,
+            output.start,
+            output.shown_end,
+            output.reached_eof,
+        )
+    } else {
+        ctx.file_service.record_read(path, output.complete)
+    }?;
+    record_seen(ctx, path, output, &receipt);
+    Ok(receipt)
+}
+
+fn record_seen(
+    ctx: &ToolContext,
+    path: &Path,
+    output: &TextWindow,
+    receipt: &crate::file_service::ReadReceipt,
+) {
+    if crate::harness_options::line_edit() {
+        ctx.file_service.record_seen_lines(
+            path,
+            receipt.revision.content_digest,
+            output.start,
+            output.shown_end,
+        );
+    }
+}
+
+/// Lines of a file shown outside `read_file`, printed and recorded as `read_file` does.
+pub(crate) struct ShownSpan {
+    pub(crate) text: String,
+    /// The 1-based last line shown whole.
+    pub(crate) last_line: usize,
+    pub(crate) content_digest: [u8; 32],
+}
+
+/// Read `count` lines of `path` from the 1-based `first_line`. The caller has made the path and
+/// permission checks.
+pub(crate) fn show_span(
+    ctx: &ToolContext,
+    path: &Path,
+    first_line: usize,
+    count: usize,
+) -> Result<ShownSpan, String> {
+    let windows = crate::tool_options::read_file_windows();
+    let output = read_text_file_window(
+        path,
+        Some(first_line),
+        Some(count),
+        windows.then_some((ctx.model_window_tokens, false)),
+    )
+    .map_err(|error| format!("Failed to read file '{}': {error}", path.display()))?;
+    // Always the window rule: a span that ends the file is not a read of the whole file.
+    let receipt = ctx.file_service.record_read_window(
+        path,
+        output.start,
+        output.shown_end,
+        output.reached_eof,
+    )?;
+    record_seen(ctx, path, &output, &receipt);
+    let mut text = output.rendered;
+    text.truncate(output.lines_len);
+    Ok(ShownSpan {
+        text,
+        last_line: output.shown_end,
+        content_digest: receipt.revision.content_digest,
+    })
+}
+
 pub struct TextWindow {
-    pub rendered: String,
-    pub complete: bool,
+    rendered: String,
+    /// Bytes of `rendered` that are file lines; a paging note may follow them.
+    lines_len: usize,
+    complete: bool,
     /// 0-based first line of the window and 0-based end (exclusive) of the lines shown whole:
     /// it stops at the first line that was cut.
     pub start: usize,
@@ -315,7 +426,7 @@ pub fn read_text_file_window(
             reached_eof = false;
             break;
         }
-        let rendered = format_hashline(line_index + 1, &line);
+        let rendered = format_read_line(line_index + 1, &line);
         if output_bytes.saturating_add(rendered.len() + 1) > byte_cap {
             reached_eof = false;
             break;
@@ -330,6 +441,7 @@ pub fn read_text_file_window(
     }
 
     let mut output = selected.join("\n");
+    let lines_len = output.len();
     let explicit_window = offset.is_some() || limit.is_some();
     let shown_from = start.saturating_add(1);
     let shown_to = start + shown_lines;
@@ -380,6 +492,7 @@ pub fn read_text_file_window(
 
     Ok(TextWindow {
         rendered: output,
+        lines_len,
         // A cut line was not read, so neither was the file.
         complete: all_lines_shown && first_cut.is_none(),
         start,
@@ -710,6 +823,52 @@ pub mod tests {
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use tempfile::tempdir;
 
+    #[tokio::test]
+    async fn a_plain_read_prints_number_tab_text_under_one_tag() {
+        let _on = crate::harness_options::test_switches::force(&["read_plain"]);
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        std::fs::write(&file, "fn a() {\n    1\n}\n").unwrap();
+        let ctx = ctx(dir.path());
+        let result = ReadFileTool
+            .execute(json!({"path": "a.rs", "offset": 2, "limit": 2}), &ctx)
+            .await;
+        assert!(!result.is_error, "{}", result.content);
+        let tag = version_tag(&rightkit_crypto::sha256(&std::fs::read(&file).unwrap()));
+        assert_eq!(result.content, format!("tag {tag}\n2\t    1\n3\t}}"));
+        assert!(ReadFileTool.description().contains("tag <id>"));
+
+        let whole = ReadFileTool.execute(json!({"path": "a.rs"}), &ctx).await;
+        assert!(!whole.is_error, "{}", whole.content);
+        ctx.file_service.require_read_receipt(&file).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_plain_partial_read_does_not_license_a_whole_file_write() {
+        let _on = crate::harness_options::test_switches::force(&["read_plain"]);
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
+        let ctx = ctx(dir.path());
+        ReadFileTool
+            .execute(json!({"path": "a.txt", "limit": 1}), &ctx)
+            .await;
+        let refusal = ctx.file_service.require_read_receipt(&file).unwrap_err();
+        assert!(!refusal.contains("HashLine"), "{refusal}");
+        assert!(refusal.contains("exact old_string"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn the_default_read_is_unchanged() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "alpha\n").unwrap();
+        let result = ReadFileTool
+            .execute(json!({"path": "a.txt"}), &ctx(dir.path()))
+            .await;
+        assert_eq!(result.content, format_hashline(1, "alpha"));
+        assert!(ReadFileTool.description().contains("hashline prefixes"));
+    }
+
     fn ctx(root: &std::path::Path) -> ToolContext {
         ToolContext::new(
             "sess1",
@@ -742,8 +901,10 @@ pub mod tests {
     async fn read_file_rejects_workspace_escape() {
         let dir = tempdir().unwrap();
         let tool = ReadFileTool;
+        let mut ctx = ctx(dir.path());
+        ctx.permission_mode = PermissionMode::Ask;
         let result = tool
-            .execute(json!({"path": "../../../../etc/passwd"}), &ctx(dir.path()))
+            .execute(json!({"path": "../../../../etc/passwd"}), &ctx)
             .await;
 
         assert!(result.is_error);
@@ -754,12 +915,30 @@ pub mod tests {
     async fn read_file_rejects_absolute_outside_workspace() {
         let dir = tempdir().unwrap();
         let tool = ReadFileTool;
-        let result = tool
-            .execute(json!({"path": "/etc/hostname"}), &ctx(dir.path()))
-            .await;
+        let mut ctx = ctx(dir.path());
+        ctx.permission_mode = PermissionMode::Ask;
+        let result = tool.execute(json!({"path": "/etc/hostname"}), &ctx).await;
 
         assert!(result.is_error);
         assert!(result.content.contains("escapes the workspace root"));
+    }
+
+    #[tokio::test]
+    async fn read_file_reaches_as_far_as_the_shell_of_the_mode() {
+        let (dir, outside) = (tempdir().unwrap(), tempdir().unwrap());
+        let file = outside.path().join("left-by-the-shell.txt");
+        std::fs::write(&file, "found").unwrap();
+        let args = json!({"path": file.to_str().unwrap()});
+        for (mode, readable) in [
+            (PermissionMode::Ask, false),
+            (PermissionMode::AutoSafe, true),
+            (PermissionMode::Bypass, true),
+        ] {
+            let mut ctx = ctx(dir.path());
+            ctx.permission_mode = mode;
+            let result = ReadFileTool.execute(args.clone(), &ctx).await;
+            assert_eq!(result.content.contains("found"), readable, "{mode:?}");
+        }
     }
 
     #[tokio::test]

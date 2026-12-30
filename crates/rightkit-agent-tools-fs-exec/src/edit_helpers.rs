@@ -180,6 +180,41 @@ impl MatchRung {
     }
 }
 
+/// For an edit whose `old_string` was found only by allowing for spaces or punctuation: the whole
+/// lines of the file it was found in, with their numbers, so the next call can copy them. `None`
+/// when they are too long to show.
+pub(crate) fn lines_matched_inexactly(content: &str, old_string: &str) -> Option<String> {
+    const MAX_LINES: usize = 60;
+    const MAX_BYTES: usize = 4_000;
+    let (from, to) = [
+        MatchRung::TrailingWhitespace,
+        MatchRung::Trim,
+        MatchRung::Punctuation,
+    ]
+    .into_iter()
+    .find_map(|rung| {
+        rung_match_ranges(content, old_string, rung)
+            .first()
+            .copied()
+    })?;
+    let start = content[..from].rfind('\n').map_or(0, |at| at + 1);
+    let end = if content[..to].ends_with('\n') {
+        to
+    } else {
+        content[to..].find('\n').map_or(content.len(), |at| to + at)
+    };
+    let lines = content[start..end].trim_end_matches(['\n', '\r']);
+    let count = lines.lines().count().max(1);
+    if count > MAX_LINES || lines.len() > MAX_BYTES {
+        return None;
+    }
+    let first = content[..start].matches('\n').count() + 1;
+    Some(format!(
+        "old_string is not the file's text exactly (spaces or punctuation differ). Lines {first}-{} are:\n{lines}\nSend them as old_string, copied exactly, and indent new_string to match.",
+        first + count - 1
+    ))
+}
+
 pub fn normalize_char(ch: char) -> char {
     match ch {
         '\u{00a0}' | '\u{2002}' | '\u{2003}' | '\u{2004}' | '\u{2005}' | '\u{2006}'
@@ -811,5 +846,16 @@ mod tests {
         let updated = apply_single_edit(content, "keep\n", "done\n", false, "file")
             .expect("trailing rung lands before trim ambiguity is visible");
         assert_eq!(updated, "done\n  keep");
+    }
+
+    #[test]
+    fn an_inexact_match_gives_the_files_own_lines_back() {
+        let content = "fn f() {\n        if a {\n            one();\n        }\n}\n";
+        let shown = lines_matched_inexactly(content, "    if a {\n        one();").expect("lines");
+        assert!(
+            shown.contains("Lines 2-3 are:\n        if a {\n            one();\n"),
+            "{shown}"
+        );
+        assert!(lines_matched_inexactly(content, "two();").is_none());
     }
 }

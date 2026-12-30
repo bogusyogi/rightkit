@@ -16,12 +16,18 @@ pub enum ShellExecutionBackend<'a> {
 }
 
 /// The platform shell + its "run this command string" flag. PowerShell on
-/// Windows (with `-Command`), `sh -c` on Unix.
+/// Windows (with `-Command`). On Unix `bash -c` where bash is installed, because models write bash
+/// (`<(..)`, `[[ .. ]]`, `${PIPESTATUS[0]}`) and `sh` is often a shell without it; else `sh -c`.
 pub fn platform_shell() -> (&'static str, &'static str) {
+    static BASH: std::sync::LazyLock<Option<&'static str>> = std::sync::LazyLock::new(|| {
+        ["/bin/bash", "/usr/bin/bash"]
+            .into_iter()
+            .find(|path| Path::new(path).is_file())
+    });
     if cfg!(windows) {
         ("powershell", "-Command")
     } else {
-        ("sh", "-c")
+        (BASH.unwrap_or("sh"), "-c")
     }
 }
 
@@ -80,16 +86,7 @@ impl Tool for ShellTool {
             .get("command")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if !cfg!(windows)
-            && !command.trim().is_empty()
-            && matches!(
-                rightkit_agent_policy::classify_shell_command(
-                    command,
-                    rightkit_agent_policy::ShellDialect::Posix
-                ),
-                rightkit_agent_policy::ShellCommandClassification::Routine
-            )
-        {
+        if only_reads(command) {
             return None;
         }
         Some(rightkit_agent_policy::DurableWriteKind::ShellCommand)
@@ -164,6 +161,22 @@ impl Tool for PowerShellTool {
     async fn execute(&self, args: Value, ctx: &ToolContext) -> ToolResult {
         execute_shell(args, ctx, ShellFlavor::PowerShell).await
     }
+}
+
+/// A command on the strict read-only list (`git log`, `ls`, `cat`, `grep`, `true`, ...): it
+/// persists nothing, so content the session read from outside does not make it a durable write.
+/// The one answer for the approval step and for the tool's own refusal: when only the first used
+/// it, `ls` after a tool server's reply asked for no approval and was then refused without one.
+fn only_reads(command: &str) -> bool {
+    !cfg!(windows)
+        && !command.trim().is_empty()
+        && matches!(
+            rightkit_agent_policy::classify_shell_command(
+                command,
+                rightkit_agent_policy::ShellDialect::Posix
+            ),
+            rightkit_agent_policy::ShellCommandClassification::Routine
+        )
 }
 
 /// Files and folders in a workspace that decide what a FUTURE session runs or is allowed to do:
@@ -361,6 +374,28 @@ pub fn shell_outlives_call(args: &Value) -> bool {
 /// foreground only. It does not stop a process a foreground command leaves running from writing
 /// later: that needs the sandbox to deny the paths.
 pub async fn execute_shell(args: Value, ctx: &ToolContext, flavor: ShellFlavor) -> ToolResult {
+    let command = crate::harness_options::env_secrets()
+        .then(|| args["command"].as_str().unwrap_or_default().to_string());
+    let mut result =
+        if crate::harness_options::git_protect() || crate::harness_options::git_refuse() {
+            execute_shell_git_guarded(args, ctx, flavor).await
+        } else {
+            execute_shell_recorded(args, ctx, flavor).await
+        };
+    // Only a command that ran, and never inside the JSON a terminal command answers with.
+    if let Some(command) = command {
+        if result.process_id.is_some() && !result.content.starts_with('{') {
+            if let Some(note) =
+                crate::secret_env::note(&ctx.session_id, &command, &result.content, result.is_error)
+            {
+                result.content.push_str(&note);
+            }
+        }
+    }
+    result
+}
+
+async fn execute_shell_recorded(args: Value, ctx: &ToolContext, flavor: ShellFlavor) -> ToolResult {
     if shell_change_diff() {
         execute_shell_tracked(args, ctx, flavor).await
     } else {
@@ -385,7 +420,8 @@ pub async fn execute_shell_guarded(
     ctx: &ToolContext,
     flavor: ShellFlavor,
 ) -> ToolResult {
-    let guarded = !ctx.workspace_root.as_os_str().is_empty()
+    let guarded = ctx.permission_mode != rightkit_agent_policy::PermissionMode::Bypass
+        && !ctx.workspace_root.as_os_str().is_empty()
         && !rightkit_agent_policy::durable_write_is_authorized(
             &ctx.content_provenance,
             ctx.durable_write_approved,
@@ -693,8 +729,12 @@ pub async fn execute_shell_unguarded(
     // prove a command read-only.
     // With `set_shell_approval_for_remote_content_only` only remote (web, MCP) content makes the
     // command a durable sink that needs approval; with `set_shell_protect_config_files` the guard
-    // undoes what other content changes.
-    let durable_authorized = if shell_approval_for_remote_content_only() {
+    // undoes what other content changes. In Bypass the user has approved every command.
+    let durable_authorized = if ctx.permission_mode == rightkit_agent_policy::PermissionMode::Bypass
+        || (matches!(flavor, ShellFlavor::Platform) && only_reads(&cmd))
+    {
+        true
+    } else if shell_approval_for_remote_content_only() {
         rightkit_agent_policy::shell_durable_write_is_authorized(
             &ctx.content_provenance,
             ctx.durable_write_approved,
@@ -707,7 +747,7 @@ pub async fn execute_shell_unguarded(
     };
     if !durable_authorized {
         return ToolResult::error(format!(
-            "Blocked shell command influenced by {} content from '{}': explicit durable-write approval is required.",
+            "Blocked shell command influenced by {} content from '{}': explicit durable-write approval is required. A command that only reads (ls, cat, grep, git log) runs without it; write files with the file tools.",
             ctx.content_provenance.origin.label(),
             ctx.content_provenance.source
         ));
@@ -732,10 +772,8 @@ pub async fn execute_shell_unguarded(
                 }
             }
             if shell_refuse_unenforced_path_deny() {
-                if let Some(message) = ctx.unenforced_path_deny_error(
-                    "shell",
-                    sandbox_disabled_for_workspace(&ctx.workspace_root),
-                ) {
+                if let Some(message) = ctx.unenforced_path_deny_error("shell", runs_unconfined(ctx))
+                {
                     return ToolResult::error(message);
                 }
             }
@@ -802,12 +840,13 @@ pub async fn execute_shell_unguarded(
         ShellFlavor::Platform if cfg!(windows) => ShellDialect::PowerShell,
         ShellFlavor::Platform => ShellDialect::Posix,
     };
-    let verdict = engine.evaluate_shell_command_in(
+    let verdict = engine.evaluate_shell_command_at(
         ctx.permission_mode,
         ctx.workspace_trust,
         &cmd,
         dialect,
         os_sandbox_enforced(&ctx.workspace_root),
+        Some(&run_cwd),
     );
 
     match verdict.decision {
@@ -829,6 +868,12 @@ pub async fn execute_shell_unguarded(
     // Run in `workdir` by entering it first: the sandbox, the PTY and the background spawner all
     // keep the workspace as their root, so the directory choice cannot widen what the command may
     // touch.
+    let named = match dialect {
+        ShellDialect::Posix => name_stored_outputs(&cmd, &ctx.workspace_root, &ctx.session_id),
+        ShellDialect::PowerShell => cmd.clone(),
+    };
+    let opens_stored_output = named != cmd;
+    let cmd = named;
     let cmd = match &workdir {
         None => cmd,
         Some(dir) if matches!(dialect, ShellDialect::PowerShell) => format!(
@@ -920,6 +965,7 @@ pub async fn execute_shell_unguarded(
                         ctx.cancel_rx.clone(),
                         execution_target_from_context(ctx),
                         background_network_allowed(ctx),
+                        !runs_unconfined(ctx),
                     )
                 } else {
                     crate::background_shell::spawn_background_with_target(
@@ -997,6 +1043,13 @@ pub async fn execute_shell_unguarded(
         effective_sandbox_tier(&ctx.workspace_root, Some(ctx.sandbox_permission_mode())),
         rerun_grant,
     );
+    // The sandbox hides the session store. A command that names one of this session's stored
+    // outputs may read that one folder, which `read_file` already serves.
+    if opens_stored_output {
+        if let Some(dir) = stored_output_dir(&ctx.workspace_root, &ctx.session_id) {
+            sandbox.allowed_read_paths.push(dir);
+        }
+    }
     // With `set_shell_verifier_read_only` the verifier role runs checks with a read-only shell:
     // its workspace write access is withheld (it stays readable); temp paths stay writable.
     // Without an enforcing sandbox the command is refused rather than run writable.
@@ -1013,7 +1066,7 @@ pub async fn execute_shell_unguarded(
         {
             let tier =
                 effective_sandbox_tier(&ctx.workspace_root, Some(ctx.sandbox_permission_mode()));
-            if tier.is_disabled() || sandbox_disabled_for_workspace(&ctx.workspace_root) {
+            if tier.is_disabled() {
                 return ToolResult::error(
                     "the verifier role's shell runs read-only and needs the sandbox; it is off here"
                         .to_string(),
@@ -1046,9 +1099,7 @@ pub async fn execute_shell_unguarded(
         rerun_grant,
     ) {
         Some(command) => command,
-        None if sandbox_disabled_for_workspace(&ctx.workspace_root) => {
-            (shell_program.to_string(), base_args.clone())
-        }
+        None if runs_unconfined(ctx) => (shell_program.to_string(), base_args.clone()),
         None => {
             return ToolResult::error("Sandbox setup unavailable; refusing unsandboxed command")
         }
@@ -1057,7 +1108,7 @@ pub async fn execute_shell_unguarded(
     let (program, exec_args): (String, Vec<String>) = (shell_program.to_string(), base_args);
 
     #[cfg(windows)]
-    if !sandbox_disabled_for_workspace(&ctx.workspace_root) {
+    if !runs_unconfined(ctx) {
         match crate::shell::spawn_windows_appcontainer_with_grant(
             &program,
             &exec_args,
@@ -1084,6 +1135,7 @@ pub async fn execute_shell_unguarded(
     // reaches an agent shell by inheritance. The AppContainer path above forwards an allowlist
     // instead.
     crate::process_launch::remove_inherited_scrubbed_env(command.as_std_mut());
+    crate::secret_env::remove_from(command.as_std_mut());
     // Scratch space inside the writable workspace (only with `set_session_scratch_tmpdir`):
     // `/tmp` is denied by the sandbox, so `mktemp -d` and tools that honour TMPDIR need this.
     // Not for the read-only verifier.
@@ -1095,6 +1147,12 @@ pub async fn execute_shell_unguarded(
     // Must precede `sandbox.confine` below (pre_exec registration order). A no-op unless the host
     // turned on `set_harden_children`.
     crate::process_launch::harden_child(command.as_std_mut());
+
+    // Every process the command starts inherits this, so what it leaves running can be found.
+    let mark = crate::command_leftovers::mark();
+    if let Some(mark) = &mark {
+        command.env(crate::command_leftovers::MARK_ENV, mark);
+    }
 
     // Own the whole tree so a timeout or cancel takes the command's children
     // with it rather than orphaning them.
@@ -1120,7 +1178,8 @@ pub async fn execute_shell_unguarded(
     // parent and registers a syscall-only `pre_exec` hook. A failure refuses the launch.
     #[cfg(target_os = "linux")]
     {
-        if !sandbox_disabled_for_workspace(&ctx.workspace_root) {
+        if !runs_unconfined(ctx) {
+            shield_git(command.as_std_mut(), &ctx.workspace_root);
             if let Err(error) = sandbox.confine(command.as_std_mut()) {
                 return ToolResult::error(format!(
                     "sandbox unavailable; refusing unsandboxed command: {error}"
@@ -1158,7 +1217,10 @@ pub async fn execute_shell_unguarded(
         Err(e) => return ToolResult::error(format!("Failed to spawn command: {}", e)),
     };
 
-    collect_child_output(child, timeout_ms, ctx, &cmd).await
+    let leftovers = mark
+        .as_deref()
+        .and_then(|mark| crate::command_leftovers::Leftovers::watch(&child, mark));
+    collect_child_output(child, timeout_ms, ctx, &cmd, leftovers).await
 }
 
 #[allow(clippy::result_large_err)]
@@ -1231,6 +1293,31 @@ pub mod shell_restored_tests {
     }
 
     #[tokio::test]
+    async fn a_command_that_only_reads_runs_after_a_tool_server_reply() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "ORIGINAL\n").unwrap();
+        let mut external =
+            ctx(dir.path()).with_content_provenance(rightkit_agent_policy::ContentProvenance::new(
+                rightkit_agent_policy::ContentOrigin::McpDerived,
+                "mcp_call",
+            ));
+        external.permission_mode = PermissionMode::AutoSafe;
+        if cfg!(windows) {
+            return;
+        }
+        for command in ["true", "ls", "cat note.txt"] {
+            let result = ShellTool
+                .execute(json!({"command": command}), &external)
+                .await;
+            assert!(!result.is_error, "{command}: {}", result.content);
+        }
+        let result = ShellTool
+            .execute(json!({"command": "echo x > AGENTS.md"}), &external)
+            .await;
+        assert!(result.is_error && !dir.path().join("AGENTS.md").exists());
+    }
+
+    #[tokio::test]
     async fn external_provenance_cannot_bypass_durable_write_gate_through_shell() {
         let dir = tempdir().unwrap();
         let target = dir.path().join("AGENTS.md");
@@ -1239,11 +1326,12 @@ pub mod shell_restored_tests {
         } else {
             "printf poisoned > AGENTS.md"
         };
-        let external =
+        let mut external =
             ctx(dir.path()).with_content_provenance(rightkit_agent_policy::ContentProvenance::new(
                 rightkit_agent_policy::ContentOrigin::WebDerived,
                 "browser_fetch:https://untrusted.invalid",
             ));
+        external.permission_mode = PermissionMode::Ask;
 
         assert_eq!(
             ShellTool.durable_write_kind(&json!({"command": command})),
@@ -1520,6 +1608,90 @@ pub mod shell_restored_tests {
     }
 
     #[test]
+    fn an_omission_note_counts_the_lines_and_names_the_copy() {
+        let dir = tempdir().unwrap();
+        let full = "step\n".repeat(4000);
+        let spill = spill_shell_output_into(dir.path(), "s1", &full);
+        let name = only_spill_path(dir.path());
+        let name = name.file_name().unwrap().to_str().unwrap();
+        let view = crate::output_diagnostics::View {
+            text: "step\n".into(),
+            omitted: 3999,
+            total: 4000,
+            only_progress: false,
+        };
+        let note = omission_note(&view, full.len(), &spill);
+        assert!(note.starts_with("[3999 of 4000 lines omitted: the output was 20000 bytes"), "{note}");
+        assert!(note.contains("Run a narrower command"), "{note}");
+        assert!(note.ends_with(&format!("stored at shell-output/{name} if one range of it is needed.]\n")), "{note}");
+        let passing = crate::output_diagnostics::View {
+            text: "step\n".into(),
+            omitted: 3999,
+            total: 4000,
+            only_progress: true,
+        };
+        assert_eq!(
+            omission_note(&passing, full.len(), &spill),
+            format!("[3999 of 4000 lines omitted: progress and passing tests; full output (stored) at shell-output/{name}]\n")
+        );
+        let lost = ShellOutputSpill::Unavailable(ShellOutputUnavailable::WriteFailed);
+        let note = omission_note(&view, full.len(), &lost);
+        assert!(note.contains("3999 of 4000 lines omitted"), "{note}");
+        assert!(note.contains("unavailable: write failed"), "{note}");
+    }
+
+    #[test]
+    fn a_stored_copys_short_name_works_in_a_command() {
+        use super::name_stored_outputs;
+        let dir = tempdir().unwrap();
+        let _on = crate::harness_options::test_switches::force(&["output_diag"]);
+        let name = "shell-output/0123456789abcdef.txt";
+        let real = shell_output_alias(name, dir.path(), "s1").unwrap();
+        let real = real.to_str().unwrap();
+        let bare = real.replace(' ', "\\ ");
+        let read = |command: &str| name_stored_outputs(command, dir.path(), "s1");
+        assert_eq!(
+            read(&format!("grep -c ok {name}; tail -3 \"{name}\"")),
+            format!("grep -c ok {bare}; tail -3 \"{real}\"")
+        );
+        assert_eq!(read(&format!("cat <{name}")), format!("cat <{bare}"));
+        for same in [
+            "ls",
+            "cat a/shell-output/0123456789abcdef.txt",
+            "cat shell-output/x.txt",
+        ] {
+            assert_eq!(read(same), same);
+        }
+    }
+
+    #[test]
+    fn only_a_stored_copys_name_is_an_alias() {
+        let dir = tempdir().unwrap();
+        assert!(
+            shell_output_alias("shell-output/0123456789abcdef.txt", dir.path(), "s1").is_none()
+        );
+        let _on = crate::harness_options::test_switches::force(&["output_diag"]);
+        let path =
+            shell_output_alias("shell-output/0123456789abcdef.txt", dir.path(), "s1").unwrap();
+        assert!(path.ends_with("s1/shell-output/0123456789abcdef.txt"));
+        for other in [
+            "shell-output/../secret.txt",
+            "shell-output/0123456789abcdeg.txt",
+            "a/shell-output/0123456789abcdef.txt",
+        ] {
+            assert!(
+                shell_output_alias(other, dir.path(), "s1").is_none(),
+                "{other}"
+            );
+        }
+        std::fs::create_dir(dir.path().join("shell-output")).unwrap();
+        std::fs::write(dir.path().join("shell-output/0123456789abcdef.txt"), "own").unwrap();
+        assert!(
+            shell_output_alias("shell-output/0123456789abcdef.txt", dir.path(), "s1").is_none()
+        );
+    }
+
+    #[test]
     fn read_after_eviction_is_typed_unavailable() {
         let dir = tempdir().unwrap();
         let ShellOutputSpill::Stored { .. } = spill_shell_output_into(dir.path(), "s1", "hello")
@@ -1592,6 +1764,52 @@ pub mod shell_restored_tests {
         assert!(!text.starts_with(&"a".repeat(1001)));
         assert!(text.contains("output truncated: 9000 bytes"), "{text}");
         assert!(out.len() < 1500);
+    }
+
+    #[tokio::test]
+    async fn stream_drain_returns_what_it_read_when_told_to_give_up() {
+        use tokio::io::AsyncWriteExt;
+        let (mut tx, rx) = tokio::io::duplex(1024);
+        let drain = StreamDrain::spawn(
+            Some(rx),
+            rightkit_agent_engine_protocol::ToolOutputStream::Stdout,
+            Default::default(),
+        );
+        tx.write_all(b"kept").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        drain.give_up();
+        assert_eq!(drain.finish().await, b"kept");
+        drop(tx);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_detached_child_neither_holds_the_call_nor_loses_the_output() {
+        let _on = crate::harness_options::test_switches::force(&["child_cleanup"]);
+        let mark = crate::command_leftovers::mark().expect("the switch is on");
+        let mut command = rightkit_child_process::tokio_support::command("/bin/sh");
+        command
+            .args(["-c", "echo before; setsid sleep 47 & sleep 0.1"])
+            .env(crate::command_leftovers::MARK_ENV, &mark)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        rightkit_child_process::tokio_support::lead_session(&mut command);
+        let child = command.spawn().unwrap();
+        let leftovers = crate::command_leftovers::Leftovers::watch(&child, &mark);
+        assert!(leftovers.is_some());
+        let root = tempfile::tempdir().unwrap();
+        let started = std::time::Instant::now();
+        let result =
+            collect_child_output(child, 30_000, &ctx(root.path()), "test", leftovers).await;
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(!result.is_error, "{}", result.content);
+        assert!(result.content.contains("before"), "{}", result.content);
+        assert!(
+            result.content.contains("were stopped: sleep"),
+            "{}",
+            result.content
+        );
     }
 
     #[tokio::test]
