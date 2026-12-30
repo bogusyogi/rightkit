@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0
+
+- Breaking (`ABI_VERSION = 14`): the additions below. Nothing was renamed or taken away.
+- `exportBackup` and `VaultCore.restoreBackup`: the desktop's backup file. `vault_exists` and `backup_invalid`.
+- `save` checks a changed value against its field: `field_invalid`, with the field's name in `field`.
+- Drafts, summaries and browse rows have `template`.
+- `firstDownloadDone`, and `first_download_done` in a pass report.
+- `importPreview`; `importFile` takes `folders` (`keep` or `flatten`).
+- `checkUp`: `[{id, issues}]`.
+- `manage` takes `rename_folder`.
+- `rename_folder` of a vault that syncs is refused (`folder_synced`): sync does not carry a folder's name yet. A backup too large to be restored in a browser is not made there (`memory`).
+
 ## 0.9.0
 
 - Breaking (`ABI_VERSION = 13`): the additions below. Nothing was renamed or taken away, and every sentence is as it was.

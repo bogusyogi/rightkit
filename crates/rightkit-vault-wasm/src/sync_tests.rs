@@ -537,6 +537,24 @@ fn until_sent(b: &mut Browser, sync: &mut WebSync, from: f64) -> TestRes<Value> 
 }
 
 #[test]
+fn a_whole_first_pull_is_said_and_kept_over_a_reload() -> TestRes {
+    let mut b = browser()?;
+    b.net.0.borrow_mut().takes_header = true;
+    let mut sync = b.open(None)?;
+    assert!(!b.core.first_download_done());
+    let last = until_sent(&mut b, &mut sync, NOW)?;
+    assert_eq!(last.get("first_download_done"), Some(&json!(true)));
+    assert!(reload(&last, PASSWORD)?.first_download_done());
+
+    let mut b = browser()?;
+    b.net.0.borrow_mut().refuse = true;
+    let mut sync = b.open(None)?;
+    b.pass(&mut sync, NOW)?;
+    assert!(!b.core.first_download_done());
+    Ok(())
+}
+
+#[test]
 fn a_new_folder_a_move_and_the_trash_reach_the_server() -> TestRes {
     let mut b = browser()?;
     b.net.0.borrow_mut().takes_header = true;

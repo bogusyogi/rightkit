@@ -4,6 +4,9 @@
 import type { CommandMap, CommandName, WorkerReady, WorkerReply, WorkerRequest } from "./protocol.js";
 
 export class VaultCallError extends Error {
+  /** The name of the field a `field_invalid` refused. */
+  field?: string;
+
   constructor(
     readonly code: string,
     message: string,
@@ -92,7 +95,11 @@ export class VaultClient {
     if (!waiter) return;
     this.waiting.delete(reply.seq);
     if (reply.ok) waiter.resolve(reply.result);
-    else waiter.reject(new VaultCallError(reply.code, reply.message));
+    else {
+      const refused = new VaultCallError(reply.code, reply.message);
+      if (reply.field !== undefined) refused.field = reply.field;
+      waiter.reject(refused);
+    }
   }
 
   /**

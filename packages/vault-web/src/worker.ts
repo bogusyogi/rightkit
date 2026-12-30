@@ -6,7 +6,7 @@
 // browser). Nothing here imports the wasm module or opens a database by path.
 import { accountHttp, driveSignUp, recoverBindEmail, recoverBindSession, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInProviderBegin, signInSession, signInProviderReturned, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignInMachineStatic,type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
-import { CoreError, type ManageAction, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
+import { CoreError, type ManageAction, type RestoreReport, type ManageResult, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
@@ -164,6 +164,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       unlocked: core !== undefined,
       ...(account ? { account } : {}),
       ...(syncAddress === undefined ? {} : { syncAddress }),
+      ...(core?.firstDownloadDone() === true ? { firstDownloadDone: true } : {}),
     };
   };
 
@@ -177,6 +178,27 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       rebuildIndex(adapter);
     }
     return result;
+  }
+
+  let restoring = false;
+  async function restore(bytes: Uint8Array, password: string): Promise<RestoreReport> {
+    const db = await theStore();
+    const made = await wasm.restoreBackup(bytes, password, newDeviceId(), (await db.readMeta()) !== undefined);
+    try {
+      await db.apply({
+        meta: made.persisted.meta,
+        putCollections: made.persisted.collections,
+        putRevisions: made.persisted.revisions,
+        deleteRevisionIds: [],
+        enqueue: [],
+        dequeue: [],
+      });
+    } catch (error) {
+      made.adapter.dispose();
+      throw error;
+    }
+    adopt(made.adapter, made.persisted.meta.vaultId);
+    return made.report;
   }
 
   /** The core decides whether anything is due and whether it may go now. */
@@ -621,10 +643,36 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return reply;
     },
 
-    async import_file({ source, bytes, folder }) {
+    async import_preview({ source, bytes, folder, folders }) {
       const adapter = requireCore();
       try {
-        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds());
+        return adapter.importPreview(source, bytes, folder, folders);
+      } finally {
+        bytes.fill(0);
+      }
+    },
+    async check_up() {
+      return requireCore().checkUp(nowSeconds());
+    },
+    async export_backup({ password }) {
+      bounded(password, LIMITS.passwordChars, "The password");
+      const adapter = requireCore();
+      return (await theStore()).onWhole(() => adapter.exportBackup(password, nowSeconds()));
+    },
+    async restore_backup({ bytes, password }) {
+      if (core || restoring) throw new CoreError("invalid", core ? "A vault is already open." : "A backup is already being restored.");
+      bounded(password, LIMITS.passwordChars, "The password");
+      restoring = true;
+      try {
+        return await restore(bytes, password);
+      } finally {
+        restoring = false;
+      }
+    },
+    async import_file({ source, bytes, folder, folders }) {
+      const adapter = requireCore();
+      try {
+        const { report, delta: changes } = adapter.importFile(source, bytes, folder, nowSeconds(), folders);
         await persist(changes);
         rebuildIndex(adapter);
         return report;
@@ -648,7 +696,9 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     },
 
     async manage({ action }) {
-      return manage(requireCore(), action);
+      const adapter = requireCore();
+      if (action.do !== "rename_folder") return manage(adapter, action);
+      return manage(adapter, { ...action, server: (await (await theStore()).readSync()).syncOrigin !== undefined });
     },
 
     async item_forms() {
@@ -689,7 +739,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     },
   };
 
-  function describe(error: unknown): { code: string; message: string } {
+  function describe(error: unknown): { code: string; message: string; field?: string } {
+    if (error instanceof CoreError && error.field !== undefined) return { code: error.code, message: error.message, field: error.field };
     if (error instanceof CoreError || error instanceof StoreError || error instanceof EnrollStoreError) return { code: error.code, message: error.message };
     // Never forward an arbitrary message: it could carry vault content.
     return { code: "internal", message: "The vault worker could not complete that." };

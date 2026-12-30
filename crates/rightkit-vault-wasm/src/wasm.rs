@@ -165,10 +165,87 @@ impl VaultCore {
         self.inner.totp(item_id, now_seconds).map_err(thrown)
     }
 
-    pub fn save(&mut self, draft_json: String, now_seconds: f64) -> Result<String, JsError> {
+    /// A `field_invalid` error carries the field's name in `field`.
+    pub fn save(&mut self, draft_json: String, now_seconds: f64) -> Result<String, JsValue> {
+        let saved = self.inner.save(Zeroizing::new(draft_json), now_seconds);
+        saved.map_err(|error| {
+            let error = JsValue::from(thrown(error));
+            if let Some(field) = self.inner.refused_field() {
+                // Without the name the page still has the code.
+                let _ = Reflect::set(
+                    &error,
+                    &JsValue::from_str("field"),
+                    &JsValue::from_str(field),
+                );
+            }
+            error
+        })
+    }
+
+    /// The whole vault, sealed (`Core::export_backup`). Returns `{ bytes, name, attachmentsLeftOut }`.
+    #[wasm_bindgen(js_name = exportBackup)]
+    pub fn export_backup(&mut self, password: String, now_seconds: f64) -> Result<Object, JsError> {
+        let file = self
+            .inner
+            .export_backup(Zeroizing::new(password), now_seconds)
+            .map_err(thrown)?;
+        object(&[
+            (
+                "bytes",
+                JsValue::from(Uint8Array::from(file.bytes.as_slice())),
+            ),
+            ("name", JsValue::from_str(&file.name)),
+            (
+                "attachmentsLeftOut",
+                JsValue::from_f64(file.attachments_left_out as f64),
+            ),
+        ])
+    }
+
+    /// A backup opened as a new vault (`Core::restore_backup`). Returns `{ core, persisted, report }`.
+    #[wasm_bindgen(js_name = restoreBackup)]
+    pub fn restore_backup(
+        bytes: Vec<u8>,
+        password: String,
+        device_id: &str,
+        vault_present: bool,
+    ) -> Result<Object, JsError> {
+        let (core, report) =
+            Core::restore_backup(&bytes, Zeroizing::new(password), device_id, vault_present)
+                .map_err(thrown)?;
+        let persisted = core.persisted_json().map_err(thrown)?;
+        object(&[
+            ("core", JsValue::from(VaultCore { inner: core })),
+            ("persisted", JsValue::from_str(&persisted)),
+            ("report", JsValue::from_str(&report)),
+        ])
+    }
+
+    /// What an import would do (`Core::import_preview`).
+    #[wasm_bindgen(js_name = importPreview)]
+    pub fn import_preview(
+        &self,
+        source: &str,
+        bytes: Vec<u8>,
+        folder: Option<String>,
+        folders: Option<String>,
+    ) -> Result<String, JsError> {
+        let bytes = Zeroizing::new(bytes);
         self.inner
-            .save(Zeroizing::new(draft_json), now_seconds)
+            .import_preview(source, &bytes, folder.as_deref(), folders.as_deref())
             .map_err(thrown)
+    }
+
+    /// The items that need attention (`Core::check_up`).
+    #[wasm_bindgen(js_name = checkUp)]
+    pub fn check_up(&self, now_seconds: f64) -> Result<String, JsError> {
+        self.inner.check_up(now_seconds).map_err(thrown)
+    }
+
+    /// Whether a whole first pull has finished for this vault here.
+    #[wasm_bindgen(js_name = firstDownloadDone)]
+    pub fn first_download_done(&self) -> bool {
+        self.inner.first_download_done()
     }
 
     pub fn remove(&mut self, item_id: &str, now_seconds: f64) -> Result<String, JsError> {
@@ -214,7 +291,7 @@ impl VaultCore {
     }
 
     /// Import another manager's export (`import.rs`). Returns `{ saved, skipped, failed, rejected, delta }`; write
-    /// `delta` in one transaction. Items go to `folder`, or to the first one.
+    /// `delta` in one transaction. Items go to `folder`, or to the first one. `folders` is `keep` or `flatten`.
     #[wasm_bindgen(js_name = importFile)]
     pub fn import_file(
         &mut self,
@@ -222,10 +299,17 @@ impl VaultCore {
         bytes: Vec<u8>,
         folder: Option<String>,
         now_seconds: f64,
+        folders: Option<String>,
     ) -> Result<String, JsError> {
         let bytes = Zeroizing::new(bytes);
         self.inner
-            .import_file(source, &bytes, folder.as_deref(), now_seconds)
+            .import_file_with(
+                source,
+                &bytes,
+                folder.as_deref(),
+                folders.as_deref(),
+                now_seconds,
+            )
             .map_err(thrown)
     }
 

@@ -2,13 +2,15 @@
 //! to write. The file is parsed in memory; nothing of it is stored but what the vault sealed.
 #![deny(unsafe_code)]
 
-use rightkit_vault_import::commit::{commit, CommitOptions, FolderMode};
-use rightkit_vault_import::{import, Limits, SourceFormat};
+use rightkit_password_vault::ItemKind;
+use rightkit_vault_import::commit::{commit, plan_detailed, CommitOptions, FolderMode};
+use rightkit_vault_import::{import, ImportBatch, Limits, SourceFormat, SourceRef};
 use serde::Serialize;
 
 use crate::app::app;
+use crate::browse::KINDS;
 use crate::error::{CoreError, Result};
-use crate::session::{check_id, seconds, Core};
+use crate::session::{check_id, seconds, to_json, Core};
 use crate::wire::DeltaWire;
 
 /// A browser export file larger than this is refused before it is parsed.
@@ -35,27 +37,22 @@ impl Core {
         folder: Option<&str>,
         now_seconds: f64,
     ) -> Result<String> {
+        self.import_file_with(source, bytes, folder, None, now_seconds)
+    }
+
+    /// As [`Core::import_file`]. `folders` is `keep` (the default) or `flatten`: the source's folders are kept on the
+    /// items or dropped.
+    pub fn import_file_with(
+        &mut self,
+        source: &str,
+        bytes: &[u8],
+        folder: Option<&str>,
+        folders: Option<&str>,
+        now_seconds: f64,
+    ) -> Result<String> {
         let now = seconds(now_seconds)?;
-        if bytes.len() > MAX_IMPORT_BYTES {
-            return Err(CoreError::invalid("The export file is too large."));
-        }
-        if let Some(folder) = folder {
-            check_id(folder)?;
-            if !self.folder_names()?.iter().any(|(id, _)| id == folder) {
-                return Err(CoreError::invalid("That folder is not in this vault."));
-            }
-        }
-        let format = SourceFormat::from_alias(source)
-            .ok_or_else(|| CoreError::invalid(app().import_unreadable))?;
-        let batch = import(format, bytes, &Limits::default())
-            .map_err(|_| CoreError::invalid("That file is not the export the chosen app makes."))?;
+        let (batch, options) = self.read_export(source, bytes, folder, folders)?;
         let rejected = batch.report.rejected.len();
-        // A source folder stays the item's folder; no collection (and so no new key) is made for it.
-        let options = CommitOptions {
-            collection: folder.map(str::to_string),
-            folders: FolderMode::Folder,
-            ..CommitOptions::default()
-        };
         let outcome = commit(self.unlocked_vault()?, batch, &options, now)
             .map_err(|_| CoreError::invalid("Nothing was imported."))?;
         let delta = self.replace_stored()?;
@@ -71,6 +68,128 @@ impl Core {
             delta,
         })
     }
+
+    /// What [`Core::import_file_with`] would do, with nothing written: `{counts, already_present, other_content,
+    /// unreadable, failed, duplicates, refused}` as JSON. A row is named by its place in the file; no value leaves.
+    pub fn import_preview(
+        &self,
+        source: &str,
+        bytes: &[u8],
+        folder: Option<&str>,
+        folders: Option<&str>,
+    ) -> Result<String> {
+        self.check_open()?;
+        let (batch, options) = self.read_export(source, bytes, folder, folders)?;
+        let planned = plan_detailed(self.vault(), &batch, &options)
+            .map_err(|_| CoreError::invalid("The export could not be checked."))?;
+        let counts = KINDS
+            .into_iter()
+            .filter_map(|kind| {
+                let count = batch.items.iter().filter(|i| i.kind == kind).count();
+                (count > 0).then_some(KindCount { kind, count })
+            })
+            .collect();
+        let mut duplicates = Vec::new();
+        name_rows(
+            &mut duplicates,
+            &planned.present_rows,
+            "the vault already holds this item",
+        );
+        name_rows(
+            &mut duplicates,
+            &planned.other_rows,
+            "the vault already holds this account with other content",
+        );
+        let mut refused = Vec::new();
+        name_rows(
+            &mut refused,
+            batch.report.rejected.iter().map(|r| &r.item),
+            "the row could not be read",
+        );
+        name_rows(
+            &mut refused,
+            planned.failed.iter().map(|f| &f.source),
+            "the vault refused this row",
+        );
+        to_json(&Preview {
+            counts,
+            already_present: planned.plan.already_present,
+            other_content: planned.plan.other_password,
+            unreadable: batch.report.rejected.len(),
+            failed: planned.failed.len(),
+            duplicates,
+            refused,
+        })
+    }
+
+    /// The parsed file and where its items would go.
+    fn read_export(
+        &self,
+        source: &str,
+        bytes: &[u8],
+        folder: Option<&str>,
+        folders: Option<&str>,
+    ) -> Result<(ImportBatch, CommitOptions)> {
+        if bytes.len() > MAX_IMPORT_BYTES {
+            return Err(CoreError::invalid("The export file is too large."));
+        }
+        if let Some(folder) = folder {
+            check_id(folder)?;
+            if !self.folder_names()?.iter().any(|(id, _)| id == folder) {
+                return Err(CoreError::invalid("That folder is not in this vault."));
+            }
+        }
+        // A source folder stays on the item; no collection (and so no new key) is made for it.
+        let folders = match folders {
+            None | Some("keep") => FolderMode::Folder,
+            Some("flatten") => FolderMode::Ignore,
+            Some(_) => return Err(CoreError::invalid("The folder choice could not be read.")),
+        };
+        let format = SourceFormat::from_alias(source)
+            .ok_or_else(|| CoreError::invalid(app().import_unreadable))?;
+        let batch = import(format, bytes, &Limits::default())
+            .map_err(|_| CoreError::invalid("That file is not the export the chosen app makes."))?;
+        let options = CommitOptions {
+            collection: folder.map(str::to_string),
+            folders,
+            ..CommitOptions::default()
+        };
+        Ok((batch, options))
+    }
+}
+
+fn name_rows<'a>(
+    into: &mut Vec<Row>,
+    rows: impl IntoIterator<Item = &'a SourceRef>,
+    reason: &'static str,
+) {
+    into.extend(rows.into_iter().map(|source| Row {
+        row: source.record.clone(),
+        reason,
+    }));
+}
+
+#[derive(Serialize)]
+struct KindCount {
+    kind: ItemKind,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct Row {
+    row: String,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct Preview {
+    counts: Vec<KindCount>,
+    already_present: usize,
+    other_content: usize,
+    unreadable: usize,
+    failed: usize,
+    duplicates: Vec<Row>,
+    refused: Vec<Row>,
 }
 
 #[cfg(test)]

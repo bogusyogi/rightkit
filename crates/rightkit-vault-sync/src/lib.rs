@@ -27,6 +27,7 @@
 //! own tick. It has not had an independent cryptographic review; see the README before storing anything real.
 
 pub mod account_device;
+pub mod backup;
 pub mod bridge;
 pub mod checkpoint;
 pub mod client;

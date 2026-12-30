@@ -324,3 +324,23 @@ fn address_lines_follow_the_country() {
         ["MG Road", "Pune 411001", "Maharashtra", "IN"]
     );
 }
+
+/// A key, a note or a list of codes has line breaks that belong to it: an editor learns so from the field's kind.
+#[test]
+fn a_secret_of_several_lines_says_so() {
+    let made_only_by_its_ceremony = "passkey";
+    for t in templates()
+        .iter()
+        .filter(|t| t.id != made_only_by_its_ceremony)
+    {
+        for field in t.fields.iter().filter(|f| {
+            f.secret
+                && matches!(
+                    f.name,
+                    "private_key" | "note" | "recovery_codes" | "recovery_phrase"
+                )
+        }) {
+            assert_eq!(field.kind, FieldKind::Multiline, "{}.{}", t.id, field.name);
+        }
+    }
+}

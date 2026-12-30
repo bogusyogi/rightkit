@@ -86,6 +86,12 @@ pub struct DetailedPlan {
     /// Items that fail placement, collection matching, or metadata validation and would not be saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<Failure>,
+    /// The rows counted in `already_present`.
+    #[serde(skip)]
+    pub present_rows: Vec<SourceRef>,
+    /// The rows counted in `other_password`.
+    #[serde(skip)]
+    pub other_rows: Vec<SourceRef>,
 }
 
 /// An item that was not saved, with the reason. The reason carries no secret.
@@ -536,16 +542,20 @@ pub fn plan_detailed(
             ..Plan::default()
         },
         failed: Vec::new(),
+        present_rows: Vec::new(),
+        other_rows: Vec::new(),
     };
     for item in &batch.items {
         let outcome = verdict(vault, &index, item)?;
         match outcome {
             Verdict::Present => {
                 detailed.plan.already_present += 1;
+                detailed.present_rows.push(item.source.clone());
                 continue;
             }
             Verdict::OtherPassword => {
                 detailed.plan.other_password += 1;
+                detailed.other_rows.push(item.source.clone());
                 if options.duplicates == DuplicateMode::Skip {
                     continue;
                 }

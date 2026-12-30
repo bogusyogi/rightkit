@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- `commit::DetailedPlan` names the rows behind `already_present` and `other_password` (`present_rows`, `other_rows`).
+
 ## 0.2.5
 
 - Items of the reserved agent collection no longer count as the owner's copy: they do not make an import skip a row, and a plan does not count them. An export leaves them out, and one made before is read without them (`notes` says how many).

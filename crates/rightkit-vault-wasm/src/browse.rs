@@ -10,7 +10,7 @@ use crate::session::Core;
 use crate::{MAX_ID_BYTES, MAX_QUERY_CHARS, MAX_SEARCH_HITS};
 
 /// The tabs, in the order the screen shows them. `All` is the list without a type filter.
-const KINDS: [ItemKind; 9] = [
+pub(crate) const KINDS: [ItemKind; 9] = [
     ItemKind::Login,
     ItemKind::Passkey,
     ItemKind::Card,
@@ -50,6 +50,8 @@ struct Row {
     origin: Option<String>,
     collection: String,
     updated_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -157,6 +159,7 @@ impl Core {
                 username: i.username,
                 collection: i.collection,
                 updated_at: i.updated_at,
+                template: i.meta.template,
             })
             .collect();
         self.json(&Page {

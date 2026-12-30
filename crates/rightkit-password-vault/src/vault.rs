@@ -1713,6 +1713,67 @@ impl Vault {
         self.insert_collection(id, name, 1, key)
     }
 
+    /// Renames a collection in this file. A name another collection has answers `AlreadyExists`; the reserved agent
+    /// collection keeps its name and lends it to none. The name is not sent to a device that already holds the
+    /// collection.
+    pub fn rename_collection(&mut self, id: &str, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 120 {
+            return Err(Error::Invalid {
+                what: "collection name",
+                reason: "must be 1 to 120 characters",
+            });
+        }
+        let names = self.collection_names()?;
+        let held = names
+            .iter()
+            .find(|(held, _)| held == id)
+            .ok_or(Error::Unknown("collection"))?;
+        if held.1 == AGENT_COLLECTION || name.to_lowercase() == AGENT_COLLECTION.to_lowercase() {
+            return Err(Error::Invalid {
+                what: "collection name",
+                reason: "that name is kept for agent access",
+            });
+        }
+        if names
+            .iter()
+            .any(|(other, taken)| other != id && taken.to_lowercase() == name.to_lowercase())
+        {
+            return Err(Error::AlreadyExists);
+        }
+        let at = self
+            .file
+            .collections
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or(Error::Unknown("collection"))?;
+        let epoch = self
+            .file
+            .collections
+            .get(at)
+            .map(|c| c.epoch)
+            .ok_or(Error::Unknown("collection"))?;
+        let aad = collection_name_aad(&self.file.account, id, epoch);
+        let sealed = seal(
+            self.keys()?
+                .collections
+                .get(id)
+                .ok_or(Error::Authentication)?
+                .key(epoch)?,
+            &aad,
+            name.as_bytes(),
+        )?;
+        let previous = self.file.clone();
+        if let Some(stored) = self.file.collections.get_mut(at) {
+            stored.name = sealed;
+        }
+        if let Err(e) = self.persist() {
+            self.file = previous;
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Add a collection that exists on another device, under its id, name and key epoch. The key is the one the
     /// other device holds at `epoch` (from key distribution). Earlier epochs, if any, come with
     /// `import_collection_key`. An id that is already here answers `AlreadyExists`.

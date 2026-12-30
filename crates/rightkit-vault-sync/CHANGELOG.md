@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- `backup`: the encrypted backup file, built without the `driver` feature so a browser writes and reads the same one.
+
 ## 0.3.3
 
 - `recovery::find_code` takes the one recovery code out of a typed or pasted text, such as a whole recovery sheet.
