@@ -128,7 +128,8 @@ jobs:
         id: loop
         run: |
           set -euo pipefail
-          launch=()
+          # Keep this nonempty under macOS Bash 3.2 with nounset.
+          launch=(exec)
           # Real GTK event loops need a display, even for hidden windows.
           if [[ "$PART" == tests && "${LOOP_NEEDS_DISPLAY:-}" == 1 && -z "${DISPLAY:-}" ]]; then
             launch=(xvfb-run -a)
