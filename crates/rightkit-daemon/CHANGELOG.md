@@ -2,7 +2,8 @@
 
 ## 0.9.18
 
-- Fix: restart loops now end (Pulse #570). `resident_supervisor` retries an engine that used up its runs `EXHAUSTED_RETRIES` times, each after twice the wait, then stays `Exhausted` until `restart`. `supervision` sits out `crash_latch::LATCHES_BEFORE_GIVING_UP` latches (each twice as long), then exits `crash_latch::EXIT_GAVE_UP`, which `resident_supervisor` does not restart. `ui_supervisor` lifts a latch on its own twice (each wait doubled), then holds it until `retry`; a window that stays up starts the count again. `crash_latch::Exhaustion` gained `at_ms` and `give_up`.
+- Fix: restart loops now end (Pulse #570). `resident_supervisor` retries an engine that used up its runs `EXHAUSTED_RETRIES` times, each after twice the wait, then stays `Exhausted` until `restart`. `supervision` sits out `crash_latch::LATCHES_BEFORE_GIVING_UP` latches (each twice as long), then exits `crash_latch::EXIT_GAVE_UP`, which `resident_supervisor` does not restart. `ui_supervisor` lifts a latch on its own twice (each wait doubled), then holds it until `retry` or the daily try; a window that stays up starts the count again.
+- Giving up is not for good: after the last retry there is one start every `REVIVE_EVERY` (24 h; `revive_every` replaces it), and one at once when the program file changes. A start that stays up ends the state; one that fails waits again, with no quick retries. `ResidentStatus::Exhausted` carries `next_try_ms` and its published words end "next try in N h"; `UiSupervisor::next_try` says the same for the window. (`ui_supervisor` half not run: Windows only.) `crash_latch::Exhaustion` gained `at_ms` and `give_up`.
 
 ## 0.9.17
 
