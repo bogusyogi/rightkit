@@ -82,6 +82,7 @@ type Session struct {
 	closeTook                time.Duration
 	helpers                  int
 	pid                      int
+	front                    *behind
 	suite                    *Suite
 
 	t        testing.TB
@@ -261,10 +262,13 @@ func (s *Session) launch() error {
 	args := []string{"--exe", s.config.AppExe}
 	if s.config.Visible {
 		args = append(args, "--visible")
+	} else {
+		s.front = stayBehind()
 	}
 	opened, err := qa(s.config, "open", args, nil)
 	// Refused because of a session that someone else has open: that one is not ours to close.
 	if err != nil && someoneElses(err.Error()) {
+		_ = s.front.end()
 		return err
 	}
 	// An open that failed later can have started the app and copied the data: it is closed too.
@@ -289,7 +293,7 @@ func (s *Session) launch() error {
 	}
 	s.pid = report.PID
 	s.log = report.Log
-	return nil
+	return s.front.is(s.pid)
 }
 
 // Open opens a session for journey: its evidence folder is EvidenceRoot/journey.
@@ -338,11 +342,11 @@ func (s *Session) Restart() {
 func (s *Session) restart() error {
 	began := time.Now()
 	answer, err := qa(s.config, "restart", nil, nil)
-	if s.suite == nil || s.suite.observation == nil {
-		return err
+	var a *observation.Session
+	if s.suite != nil && s.suite.observation != nil {
+		a = s.suite.observation
+		a.Phases.RestartMS += time.Since(began).Milliseconds()
 	}
-	a := s.suite.observation
-	a.Phases.RestartMS += time.Since(began).Milliseconds()
 	if err != nil {
 		return err
 	}
@@ -350,11 +354,16 @@ func (s *Session) restart() error {
 		PID int `json:"pid"`
 	}
 	if json.Unmarshal(answer, &report) != nil || report.PID <= 0 {
+		if a == nil {
+			return nil
+		}
 		return errors.New("the restarted app has no process identity")
 	}
 	s.pid = report.PID
-	a.Restarts = append(a.Restarts, report.PID)
-	return nil
+	if a != nil {
+		a.Restarts = append(a.Restarts, report.PID)
+	}
+	return s.front.is(s.pid)
 }
 
 // leftOver is how right-ctl refuses a close whose restore is verified while the app's helpers still run.
@@ -375,6 +384,11 @@ func (s *Session) Close() json.RawMessage {
 }
 
 func (s *Session) finish() (json.RawMessage, error) {
+	report, err := s.closeApp()
+	return report, errors.Join(err, s.front.end())
+}
+
+func (s *Session) closeApp() (json.RawMessage, error) {
 	s.open = false
 	s.run++
 	if c := s.config.control; c != nil {

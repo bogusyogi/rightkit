@@ -297,14 +297,34 @@ impl<R: Runtime> Control<R> {
     /// control plugin.
     pub fn attach_in_owner_session(self, builder: tauri::Builder<R>) -> tauri::Builder<R> {
         if owner_session().is_some() {
-            builder.plugin(self.build())
+            self.attach(builder)
         } else {
             builder
         }
     }
 
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    /// Attach the service to `builder`, for an entry that runs only as an admitted session. A hidden
+    /// session never takes the front: macOS puts an app in front as it starts, hidden window or not.
+    pub fn attach(self, builder: tauri::Builder<R>) -> tauri::Builder<R> {
+        #[cfg(target_os = "macos")]
+        let builder = if owner_session().is_some_and(|session| session.hidden) {
+            builder.activate_ignoring_other_apps(false)
+        } else {
+            builder
+        };
+        builder.plugin(self.service())
+    }
+
+    #[deprecated(
+        since = "0.4.2",
+        note = "a plugin alone lets a hidden session take the front of a Mac: use attach or attach_in_owner_session"
+    )]
     pub fn build(self) -> TauriPlugin<R> {
+        self.service()
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    fn service(self) -> TauriPlugin<R> {
         let Control {
             app,
             commands,
@@ -342,7 +362,7 @@ impl<R: Runtime> Control<R> {
     }
 
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    pub fn build(self) -> TauriPlugin<R> {
+    fn service(self) -> TauriPlugin<R> {
         let Control {
             app,
             commands,

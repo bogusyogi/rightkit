@@ -80,7 +80,7 @@ func (u *Suite) Session(t testing.TB, journey string) (s *Session, fresh bool) {
 	u.last.Revoke()
 	u.last.open = false
 	s.open, s.log = true, u.last.log
-	s.before, s.observed, s.pid = u.last.before, u.last.observed, u.last.pid
+	s.before, s.observed, s.pid, s.front = u.last.before, u.last.observed, u.last.pid, u.last.front
 	u.last = s
 	if written, err := os.Stat(s.log); err == nil {
 		s.logFrom = written.Size()
