@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (358)
+## Rust crates (359)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -43,6 +43,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-engine-runtime-middleware` | crates.io | 0.1.9 | 0.1.8 | not yet published | agent-runtime-middleware | Agent engine runtime middleware: request and turn interception hooks |
 | `rightkit-agent-engine-runtime-resources` | crates.io | 0.1.5 | 0.1.5 | ok | agent-runtime-resources | Agent engine runtime resources: resource discovery and limits for agent turns |
 | `rightkit-agent-engine-storage` | crates.io | 0.4.2 | 0.4.1 | not yet published | agent-storage | Agent engine SQLite storage: session event journal, transcripts, tasks, artifacts, goals and migrations |
+| `rightkit-agent-engine-storage-workflow` | crates.io | 0.1.0 | none recorded | never published |  | Durable storage for the agent workflow control plane (journal writer, repository, triggers) and the storage error type, over a borrowed SQLite connection |
 | `rightkit-agent-engine-tasks` | crates.io | 0.4.0 | 0.4.0 | ok | agent-tasks | Agent engine task model: task records, states and transitions for agent hosts |
 | `rightkit-agent-gateway` | crates.io | 0.5.0 | 0.5.0 | ok | agent-gateway | Core of a local agent gateway, with no product verbs: agent registry (hashed pairing keys, levels, scopes, revoke), the gate's ordered checks over a static method table, one audit row per call, the door a call came by, stable refusal codes, untrusted-content wrapping and secret redaction. |
 | `rightkit-agent-host-traits` | crates.io | 0.1.3 | 0.1.3 | ok | agent-host-traits | Host traits for agent runtimes: a skill catalog the host implements and installs, so RightKit agent crates never load skills themselves. |

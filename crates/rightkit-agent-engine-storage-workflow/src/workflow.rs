@@ -143,7 +143,7 @@ impl<'a> WorkflowDefinitionWriter<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Storage;
+    use rightkit_agent_engine_storage::Storage;
     // Only the tests construct error variants directly; keeping this out of
     // the module header stops it being an unused import in release builds.
     use crate::error::StorageError;
@@ -191,12 +191,21 @@ mod tests {
         }
     }
 
-    fn open_memory() -> Connection {
+    /// The migrated in-memory `Storage`, borrowed as its connection.
+    struct MemoryDb(Storage);
+
+    impl std::ops::Deref for MemoryDb {
+        type Target = Connection;
+
+        fn deref(&self) -> &Connection {
+            self.0.conn()
+        }
+    }
+
+    fn open_memory() -> MemoryDb {
         // Use the public `Storage::open_in_memory` so we exercise the
-        // real migration runner. The `conn` field is `pub(crate)` so the
-        // submodule test below is allowed to take it by value.
-        let storage = Storage::open_in_memory().expect("memory db");
-        storage.conn
+        // real migration runner.
+        MemoryDb(Storage::open_in_memory().expect("memory db"))
     }
 
     fn seed_run(conn: &Connection, run_id: &str) {

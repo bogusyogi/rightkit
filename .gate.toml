@@ -301,6 +301,9 @@ extra_tests = ["cargo test -p rightkit-agent-orchestration --locked --release --
 [workspace.rightkit-agent-engine-storage]
 features = "workflow"
 
+[workspace.rightkit-agent-engine-storage-workflow]
+features = "workflow"
+
 [workspace.rightkit-agent-policy]
 features = "legion"
 
