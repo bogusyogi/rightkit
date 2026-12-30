@@ -1308,7 +1308,7 @@ final class VaultViewModelsTests: XCTestCase {
         ]
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
         let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
-                                       deviceKeys: InMemoryDeviceKeyStore())
+                                       deviceKeys: InMemoryDeviceKeyStore(), defaults: try ownDefaults())
         let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
 
         let signIn = try await account.beginCloudflareSignIn(clientID: "made-up-client",
@@ -1363,7 +1363,7 @@ final class VaultViewModelsTests: XCTestCase {
         ]
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
         let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
-                                       deviceKeys: InMemoryDeviceKeyStore())
+                                       deviceKeys: InMemoryDeviceKeyStore(), defaults: try ownDefaults())
         let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
 
         await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
@@ -1390,12 +1390,21 @@ final class VaultViewModelsTests: XCTestCase {
     }
 
     @MainActor
+    /// Settings of one test alone: a phone set up in another test must not count as set up here.
+    private func ownDefaults() throws -> UserDefaults {
+        let name = "rightkit.test.phone.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
     private func makePhoneAccount(_ library: FakePhoneVaultLibrary) throws
         -> (VaultPhoneAccount, InMemoryDeviceKeyStore) {
         let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
         let store = InMemoryDeviceKeyStore()
-        let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session, deviceKeys: store)
+        let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session, deviceKeys: store,
+                                       defaults: try ownDefaults())
         return (VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync), store)
     }
 
@@ -1517,33 +1526,45 @@ final class VaultViewModelsTests: XCTestCase {
     // MARK: A6 — Phone Recovery Takeover Codes
 
     @MainActor
-    func testAPhoneWhoseKeyCannotBeKeptIsNotSetUp() async throws {
+    func testASetUpThatFailsLeavesNothingAndCanBeStartedAgain() async throws {
         let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
-        try Data([1]).write(to: vaultURL)
         let keys = MockChooserKeyStore()
         keys.present = false
         keys.storeFailure = .unavailable
         let store = InMemoryDeviceKeyStore()
-        let suiteName = "rightkit.test.phone.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: keys, syncHost: nil)
         let phone = VaultPhoneSync(library: FakePhoneVaultLibrary(), vaultURL: vaultURL, session: session,
-                                   deviceKeys: store, defaults: defaults)
-        func adopt() async throws {
-            try await phone.adopt(account: "acct_made_up", origin: "https://w.example.workers.dev",
+                                   deviceKeys: store, defaults: try ownDefaults())
+        func adopt(_ account: String) async throws {
+            try await phone.adopt(account: account, origin: "https://w.example.workers.dev",
                                   signSeed: Data(repeating: 1, count: 32), encSeed: Data(repeating: 2, count: 32),
                                   rootKey: Data(repeating: 3, count: 32))
         }
+        try Data([1]).write(to: vaultURL)
         do {
-            try await adopt()
+            try await adopt("acct_made_up")
             XCTFail("a key that is not kept is no set-up")
         } catch {}
         XCTAssertFalse(phone.isSetUp)
+        XCTAssertFalse(keys.exists())
         XCTAssertNil(try store.loadDeviceState(account: "acct_made_up"))
+        // Rust installs only where no vault file is.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vaultURL.path))
+
         keys.storeFailure = nil
-        try await adopt()
+        try Data([2]).write(to: vaultURL)
+        try await adopt("acct_made_up")
         XCTAssertTrue(phone.isSetUp && session.isUnlocked)
+
+        // A phone that is set up keeps what it has.
+        do {
+            try await adopt("acct_other")
+            XCTFail("a second set-up is refused")
+        } catch {}
+        XCTAssertTrue(phone.isSetUp && session.isUnlocked && keys.exists())
+        XCTAssertNotNil(try store.loadDeviceState(account: "acct_made_up"))
+        XCTAssertNil(try store.loadDeviceState(account: "acct_other"))
+        XCTAssertEqual(try Data(contentsOf: vaultURL), Data([2]))
     }
 
     /// A Keychain that keeps the old codes must not make every later pass repeat a finished recovery.
@@ -1666,6 +1687,13 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
 
     func phoneAccount(requestJSON: Data) throws -> Data {
         accountRequests.append(requestJSON)
+        // As Rust does: "wipe" removes the vault and its sync state.
+        if let request = try JSONSerialization.jsonObject(with: requestJSON) as? [String: Any],
+           request["op"] as? String == "wipe" {
+            for key in ["vault_path", "state_path"] {
+                if let path = request[key] as? String { try? FileManager.default.removeItem(atPath: path) }
+            }
+        }
         if let gate = holdNextAccount {
             holdNextAccount = nil
             accountHeld = true

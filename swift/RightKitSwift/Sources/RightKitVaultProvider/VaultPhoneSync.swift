@@ -64,26 +64,24 @@ public final class VaultPhoneSync {
 
     /// Keeps what getting in produced: the device's seeds, the account's address and the root key. The vault files
     /// are already written. When `pendingRecovery` is set, stores the codes in Keychain-backed device state until
-    /// `sync()` completes recovery key takeover (`recovered: true`). When the root key cannot be kept, nothing is:
-    /// the phone is not set up and the person starts again.
+    /// `sync()` completes recovery key takeover (`recovered: true`). When this fails, all of it is taken back,
+    /// the installed vault files included, so the person can start again. A phone that is set up is left as it is.
     public func adopt(account: String, origin: String, signSeed: Data, encSeed: Data, rootKey: Data,
                       pendingRecovery: VaultPendingRecoveryCodes? = nil) async throws {
-        let pendingJSON = try pendingRecovery.map { try Self.encodePending($0) } ?? ""
-        try deviceKeys.saveDeviceState(VaultPersistedDeviceState(
-            account: account, deviceID: "", rootDevice: "", signSeed: signSeed, encSeed: encSeed,
-            syncSnapshotJSON: pendingJSON))
-        self.pendingRecovery = pendingRecovery
-        excludeFromBackup()
-        defaults.removeObject(forKey: Self.recoveredKey)
-        defaults.set(account, forKey: Self.accountKey)
-        defaults.set(origin, forKey: Self.originKey)
+        guard !isSetUp else { throw ProviderError.failed("this device already has a vault") }
         do {
+            let pendingJSON = try pendingRecovery.map { try Self.encodePending($0) } ?? ""
+            try deviceKeys.saveDeviceState(VaultPersistedDeviceState(
+                account: account, deviceID: "", rootDevice: "", signSeed: signSeed, encSeed: encSeed,
+                syncSnapshotJSON: pendingJSON))
+            self.pendingRecovery = pendingRecovery
+            excludeFromBackup()
+            defaults.removeObject(forKey: Self.recoveredKey)
+            defaults.set(account, forKey: Self.accountKey)
+            defaults.set(origin, forKey: Self.originKey)
             try await session.adoptInstalledVault(rootKey: rootKey)
         } catch {
-            defaults.removeObject(forKey: Self.accountKey)
-            defaults.removeObject(forKey: Self.originKey)
-            self.pendingRecovery = nil
-            try? deviceKeys.clearDeviceState(account: account)
+            await takeBack(account: account)
             throw error
         }
     }
@@ -171,15 +169,26 @@ public final class VaultPhoneSync {
         let account = account ?? defaults.string(forKey: Self.accountKey)
         if let account { try deviceKeys.clearDeviceState(account: account) }
         try await session.signOut(revoked: revoked)
-        if let vaultURL {
-            // Rust removes the files; after a proven revocation it already has.
-            let request = try Self.json([
-                "op": "wipe",
-                "vault_path": vaultURL.path,
-                "state_path": vaultURL.appendingPathExtension("sync").path,
-            ])
-            _ = try library.phoneAccount(requestJSON: request)
-        }
+        try wipeFiles()
+        forgetAddress()
+    }
+
+    /// Undoes a set-up that failed part-way. Each step runs whether or not another one could.
+    private func takeBack(account: String) async {
+        try? deviceKeys.clearDeviceState(account: account)
+        try? await session.signOut()
+        try? wipeFiles()
+        forgetAddress()
+    }
+
+    /// Rust removes the files; after a proven revocation it already has.
+    private func wipeFiles() throws {
+        guard let vaultURL, let stateURL else { return }
+        let request = try Self.json(["op": "wipe", "vault_path": vaultURL.path, "state_path": stateURL.path])
+        _ = try library.phoneAccount(requestJSON: request)
+    }
+
+    private func forgetAddress() {
         defaults.removeObject(forKey: Self.accountKey)
         defaults.removeObject(forKey: Self.originKey)
         defaults.removeObject(forKey: Self.recoveredKey)
