@@ -1,5 +1,5 @@
 # Changelog
-## Unreleased
+## 0.2.1
 
 - Fixed (bogusyogi/prana#562): the sharing link asks a peer's hello again before a Send is refused on it.
 
