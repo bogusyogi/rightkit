@@ -101,6 +101,8 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
   const manifest = meta.packages.find((pkg) => pkg.name === crate)?.manifest_path;
   if (!manifest) throw new Error(`${crate} is not a package of this commit`);
   const crateDir = path.dirname(manifest);
+  // The test programs run without cargo here, so they get what cargo gives a test: its own folder by name.
+  const testEnv = { ...process.env, CARGO_MANIFEST_DIR: crateDir };
   const gateToml = path.join(root, ".gate.toml");
   const features = fs.existsSync(gateToml) ? gateFeatures(fs.readFileSync(gateToml, "utf8"), crate) : "";
   console.log(`${crate}: features ${features || "none named in .gate.toml, so the crate's defaults"}`);
@@ -143,7 +145,7 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
     });
     const serial = [];
     for (const program of programs) {
-      const r = await timed(program.exe, [], { cwd: crateDir, env: process.env, out: path.join(out, `${p}-${slug(program.name)}.out`), err: path.join(out, `${p}-${slug(program.name)}.err`) });
+      const r = await timed(program.exe, [], { cwd: crateDir, env: testEnv, out: path.join(out, `${p}-${slug(program.name)}.out`), err: path.join(out, `${p}-${slug(program.name)}.err`) });
       serial.push({ name: program.name, code: r.code });
       row(p, "program alone", program.name, r.wall, r.cpu, r.code === 0 ? "pass" : "fail");
     }
@@ -154,7 +156,7 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
       while (queue.length > 0) {
         const program = queue.shift();
         const tmp = fs.mkdtempSync(path.join(out, "tmp-"));
-        const penv = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
+        const penv = { ...testEnv, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
         const r = await timed(program.exe, [], { cwd: crateDir, env: penv, out: path.join(out, `${p}-together-${slug(program.name)}.out`), err: path.join(out, `${p}-together-${slug(program.name)}.err`) });
         together.push({ name: program.name, code: r.code });
         row(p, "side by side", program.name, r.wall, r.cpu, r.code === 0 ? "pass" : "fail");
