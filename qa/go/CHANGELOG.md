@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `rightctl`: on a Mac a hidden session fails when its app was in front at any time, also for a moment as it started. Attach the service with `rightkit-qa-host` 0.4.2 (`attach` or `attach_in_owner_session`). `Restart` outside a suite notes the new process too.
+- `rightctl`: a hidden session shows nothing. On a Mac and on Windows it is watched from before the app starts: a program of the app's folder that comes to the front, or shows a window of any size on a display (a pill, a paste box, a menu bar item), is ended at once and the session fails. A screen that cannot be watched fails it too. An icon in the Windows tray has no window and is not seen: the app must leave it out of a hidden session. `Restart` outside a suite notes the new process.
 - `journeys`: on a Mac a `right-ctl` that was signed after the build qualifies as the app does: it is compared without its signature.
 - `journeys`: `qa-journeys verify RESULT --stored FILE` prints the commit, tree, manifest and passed journeys of a `result.json`, and exits 0 only when it is a finished pass of the clean checkout and of the programs in Gate's records. It runs nothing and needs the host of the run.
 - Fixed: `rightctl`: an order that the app refused lost its code, because `right-ctl qa do` exits with a failure when a step failed. `Refusal` failed on every refusal & a failed step said `with no code`.

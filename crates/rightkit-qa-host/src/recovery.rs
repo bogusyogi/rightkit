@@ -119,12 +119,16 @@ impl Absent {
 struct Root {
     live: PathBuf,
     tree: Tree,
+    /// The folders of this root that were not copied, so the tree does not name them.
+    #[serde(default)]
+    left_out: Vec<String>,
 }
 
 /// The journalled snapshot of one app's data and the way back to it.
 pub struct Recovery {
     folder: PathBuf,
     flush: Flush,
+    left_out: &'static [&'static str],
 }
 
 fn beside(live: &Path, suffix: &str) -> PathBuf {
@@ -161,7 +165,8 @@ fn hash(path: &Path) -> Result<Entry, String> {
     })
 }
 
-fn read_tree(root: &Path) -> Result<Tree, String> {
+/// Everything in `root` but the entries directly in it that `left_out` names.
+fn read_tree(root: &Path, left_out: &[String]) -> Result<Tree, String> {
     let mut tree = Tree::new();
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
@@ -169,6 +174,9 @@ fn read_tree(root: &Path) -> Result<Tree, String> {
         for item in fs::read_dir(&real).map_err(at(&real))? {
             let item = item.map_err(at(&real))?;
             let relative = folder.join(item.file_name());
+            if left_out.iter().any(|name| Path::new(name) == relative) {
+                continue;
+            }
             let path = item.path();
             let kind = item.file_type().map_err(at(&path))?;
             let entry = if kind.is_symlink() {
@@ -200,7 +208,19 @@ fn copy(
     writable: &fs::Permissions,
     flush: Flush,
 ) -> Result<(), String> {
-    copy_tree(from, to, CopyOptions::new(true, true)).map_err(|e| e.to_string())?;
+    fs::create_dir(to).map_err(at(to))?;
+    let permissions = fs::metadata(from).map_err(at(from))?.permissions();
+    fs::set_permissions(to, permissions).map_err(at(to))?;
+    for name in tree.keys() {
+        if Path::new(name).components().count() == 1 {
+            copy_tree(
+                &from.join(name),
+                &to.join(name),
+                CopyOptions::new(true, true),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     for (name, entry) in tree {
         if !matches!(entry, Entry::File { .. }) {
             continue;
@@ -284,6 +304,28 @@ fn is_transient_move_lock(error: &FsError) -> bool {
 /// a busy computer, and a restore that gives up leaves the test's data in place of the owner's.
 const RELEASE_WAIT: Duration = Duration::from_secs(60);
 
+/// Moves `from` to `to`, or, where the session made a folder of that name, everything in it that is
+/// not there yet. What has the same name in both stays behind in `from`. It can be repeated.
+fn bring_back(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.exists() {
+        return Ok(());
+    }
+    if !to.exists() {
+        return move_folder(from, to);
+    }
+    if !directory(from)? || !directory(to)? {
+        return Ok(());
+    }
+    for item in fs::read_dir(from).map_err(at(from))? {
+        let name = item.map_err(at(from))?.file_name();
+        let (old, new) = (from.join(&name), to.join(&name));
+        if fs::symlink_metadata(&new).is_err() {
+            fs::rename(&old, &new).map_err(at(&old))?;
+        }
+    }
+    Ok(())
+}
+
 fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
     move_folder_within(from, to, RELEASE_WAIT)
 }
@@ -329,7 +371,14 @@ impl Recovery {
         Self {
             folder,
             flush: fs::File::sync_all,
+            left_out: &[],
         }
+    }
+
+    /// The session's copy lacks these folders of a data root. The originals stay in the held data.
+    pub fn leaving_out(mut self, folders: &'static [&'static str]) -> Self {
+        self.left_out = folders;
+        self
     }
 
     /// The permissions of a file made now in the private folder, so a writable one.
@@ -447,6 +496,7 @@ impl Recovery {
             }
         }
         let writable = self.writable()?;
+        let left_out: Vec<String> = self.left_out.iter().map(ToString::to_string).collect();
         let mut roots = Vec::new();
         let mut absent = Vec::new();
         for root in live {
@@ -459,19 +509,20 @@ impl Recovery {
                 move_folder(&held, &replaced(root)?)?;
             }
             remove(&working)?;
-            let tree = read_tree(root)?;
+            let tree = read_tree(root, &left_out)?;
             copy(root, &tree, &working, &writable, self.flush)?;
-            let changed = differences(&tree, &read_tree(&working)?);
+            let changed = differences(&tree, &read_tree(&working, &[])?);
             if !changed.is_empty() {
                 return Err(format!("the copy differs from the data: {changed:?}"));
             }
-            let moved = differences(&tree, &read_tree(root)?);
+            let moved = differences(&tree, &read_tree(root, &left_out)?);
             if !moved.is_empty() {
                 return Err(format!("the data changed during the copy: {moved:?}"));
             }
             roots.push(Root {
                 live: root.clone(),
                 tree,
+                left_out: left_out.clone(),
             });
         }
         forget(&self.folder.join(SESSION_DATA))?;
@@ -530,6 +581,10 @@ impl Recovery {
             if !root.live.exists() {
                 return Err(format!("{} is missing", root.live.display()));
             }
+            // The session never had these folders, so the kept data would lose them.
+            for name in &root.left_out {
+                bring_back(&original.join(name), &root.live.join(name))?;
+            }
             let aside = replaced(&root.live)?;
             kept.push(aside.clone());
             self.write(SESSION_DATA, &kept)?;
@@ -566,11 +621,11 @@ impl Recovery {
         for root in &manifest.roots {
             let copy = held(&root.live);
             if copy.exists() {
-                let changed = differences(&root.tree, &read_tree(&copy)?);
+                let changed = differences(&root.tree, &read_tree(&copy, &root.left_out)?);
                 if !changed.is_empty() {
                     return Err(format!("the snapshot is damaged: {changed:?}"));
                 }
-            } else if !differences(&root.tree, &read_tree(&root.live)?).is_empty() {
+            } else if !differences(&root.tree, &read_tree(&root.live, &root.left_out)?).is_empty() {
                 return Err(format!("the snapshot of {} is gone", root.live.display()));
             }
         }
@@ -598,7 +653,7 @@ impl Recovery {
                 }
                 move_folder(&copy, &root.live)?;
             }
-            let changed = differences(&root.tree, &read_tree(&root.live)?);
+            let changed = differences(&root.tree, &read_tree(&root.live, &root.left_out)?);
             if !changed.is_empty() {
                 return Err(format!("the restored data differs: {changed:?}"));
             }
@@ -699,6 +754,36 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_is_left_out_is_not_copied_and_comes_back_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let live = data(root.path());
+        fs::create_dir_all(live.join("recordings/old")).unwrap();
+        fs::write(live.join("recordings/old/one.wav"), b"mine").unwrap();
+        fs::create_dir_all(live.join("models/recordings")).unwrap();
+        let recovery = recovery(root.path()).leaving_out(&["recordings", "not there"]);
+        let before = read_tree(&live, &[]).unwrap();
+
+        recovery
+            .snapshot(std::slice::from_ref(&live), "key".into(), &no_history)
+            .unwrap();
+        assert!(!live.join("recordings").exists());
+        assert!(live.join("models/recordings").exists());
+        assert_eq!(
+            read_tree(&live, &[]).unwrap(),
+            read_tree(&held(&live), &["recordings".to_string()]).unwrap()
+        );
+
+        fs::create_dir(live.join("recordings")).unwrap();
+        fs::write(live.join("recordings/test.wav"), b"test").unwrap();
+        fs::write(live.join("history.sqlite"), b"changed").unwrap();
+        // Without the names, as after a crash that a later version recovers from.
+        Recovery::new(root.path().join("recovery"))
+            .restore("key", false, &no_history)
+            .unwrap();
+        assert!(differences(&before, &read_tree(&live, &[]).unwrap()).is_empty());
+    }
+
+    #[test]
     fn transient_move_lock_classifies_access_denied_and_sharing_violation() {
         let denied = FsError::Io {
             path: PathBuf::from("live"),
@@ -781,14 +866,14 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let live = data(root.path());
             fs::write(live.join("newest"), "5").unwrap();
-            let before = read_tree(&live).unwrap();
+            let before = read_tree(&live, &[]).unwrap();
             let recovery = recovery(root.path());
             recovery
                 .snapshot(std::slice::from_ref(&live), "k".into(), &newest_in_file)
                 .unwrap();
             fs::write(live.join("newest"), after).unwrap();
             recovery.restore("k", asked, &newest_in_file).unwrap();
-            assert_eq!(read_tree(&live).unwrap(), before);
+            assert_eq!(read_tree(&live, &[]).unwrap(), before);
             assert_eq!(recovery.session_data().len(), copies);
             let folders = fs::read_dir(root.path()).unwrap().count();
             assert_eq!(folders, 2 + copies);
@@ -805,7 +890,7 @@ mod tests {
     fn a_session_leaves_the_data_exactly_as_it_was() {
         let root = tempfile::tempdir().unwrap();
         let live = data(root.path());
-        let before = read_tree(&live).unwrap();
+        let before = read_tree(&live, &[]).unwrap();
         let recovery = recovery(root.path());
         let roots = [live.clone(), root.path().join("absent")];
         recovery.snapshot(&roots, "k".into(), &no_history).unwrap();
@@ -814,7 +899,7 @@ mod tests {
         fs::create_dir(&roots[1]).unwrap();
         fs::write(roots[1].join("webview"), b"session").unwrap();
         recovery.restore("k", false, &no_history).unwrap();
-        assert_eq!(read_tree(&live).unwrap(), before);
+        assert_eq!(read_tree(&live, &[]).unwrap(), before);
         assert!(!roots[1].exists());
         assert_eq!(
             fs::read(recovery.session_data()[1].join("webview")).unwrap(),
@@ -918,11 +1003,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let recovery = recovery(root.path());
         let live = data(root.path());
-        let before = read_tree(&live).unwrap();
+        let before = read_tree(&live, &[]).unwrap();
         let mut roots = [live.clone(), live.join("new")];
         for _ in 0..2 {
             assert!(recovery.snapshot(&roots, "k".into(), &no_history).is_err());
-            assert_eq!(read_tree(&live).unwrap(), before);
+            assert_eq!(read_tree(&live, &[]).unwrap(), before);
             assert!(!held(&live).exists());
             assert!(!recovery.pending());
             roots.reverse();
@@ -1020,7 +1105,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let recovery = recovery(root.path());
         let live = data(root.path());
-        let before = read_tree(&live).unwrap();
+        let before = read_tree(&live, &[]).unwrap();
         recovery
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
             .unwrap();
@@ -1035,7 +1120,7 @@ mod tests {
         recovery.write(MANIFEST, &journal).unwrap();
         dirty(&live);
         recovery.restore("k", false, &no_history).unwrap();
-        assert_eq!(read_tree(&live).unwrap(), before);
+        assert_eq!(read_tree(&live, &[]).unwrap(), before);
         assert_eq!(
             fs::read(recovery.session_data()[0].join("new.txt")).unwrap(),
             b"new"
@@ -1052,11 +1137,11 @@ mod tests {
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
             .unwrap();
         let other = data(root.path());
-        let before = read_tree(&other).unwrap();
+        let before = read_tree(&other, &[]).unwrap();
         std::os::unix::fs::symlink(root.path(), root.path().join("new")).unwrap();
         assert!(recovery.restore("k", false, &no_history).is_err());
         assert!(recovery.pending());
-        assert_eq!(read_tree(&other).unwrap(), before);
+        assert_eq!(read_tree(&other, &[]).unwrap(), before);
     }
 
     #[test]
@@ -1068,13 +1153,13 @@ mod tests {
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
             .unwrap();
         dirty(&live);
-        let used = read_tree(&live).unwrap();
+        let used = read_tree(&live, &[]).unwrap();
         recovery.live_app_used().unwrap();
         assert!(recovery.restore("k", false, &no_history).is_err());
-        assert_eq!(read_tree(&live).unwrap(), used);
+        assert_eq!(read_tree(&live, &[]).unwrap(), used);
         assert!(held(&live).exists());
         recovery.restore("k", true, &no_history).unwrap();
-        assert_eq!(read_tree(&recovery.session_data()[0]).unwrap(), used);
+        assert_eq!(read_tree(&recovery.session_data()[0], &[]).unwrap(), used);
         assert!(!recovery.live_app_was_used());
     }
 
@@ -1100,7 +1185,7 @@ mod tests {
         for moves_done in [0, 1] {
             let root = tempfile::tempdir().unwrap();
             let live = data(root.path());
-            let before = read_tree(&live).unwrap();
+            let before = read_tree(&live, &[]).unwrap();
             let recovery = recovery(root.path());
             recovery
                 .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
@@ -1110,7 +1195,7 @@ mod tests {
                 move_folder(&held(&live), &live).unwrap();
             }
             recovery.restore("k", false, &no_history).unwrap();
-            assert_eq!(read_tree(&live).unwrap(), before);
+            assert_eq!(read_tree(&live, &[]).unwrap(), before);
             assert!(!recovery.pending() && !working(&live).exists() && !held(&live).exists());
         }
     }
@@ -1192,6 +1277,37 @@ mod tests {
     }
 
     #[test]
+    fn data_that_is_kept_gets_the_left_out_folders_back() {
+        for session_made_one in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let live = data(root.path());
+            fs::create_dir_all(live.join("recordings/old")).unwrap();
+            fs::write(live.join("recordings/old/one.wav"), b"mine").unwrap();
+            fs::write(live.join("recordings/two.wav"), b"mine").unwrap();
+            let recovery = recovery(root.path()).leaving_out(&["recordings"]);
+            recovery
+                .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
+                .unwrap();
+            if session_made_one {
+                fs::create_dir(live.join("recordings")).unwrap();
+                fs::write(live.join("recordings/new.wav"), b"new").unwrap();
+                fs::write(live.join("recordings/two.wav"), b"new").unwrap();
+            }
+            recovery.keep_present_data().unwrap();
+            let read = |name: &str| fs::read(live.join("recordings").join(name)).ok();
+            assert_eq!(read("old/one.wav").unwrap(), b"mine");
+            if session_made_one {
+                assert_eq!(read("new.wav").unwrap(), b"new");
+                assert_eq!(read("two.wav").unwrap(), b"new");
+                let aside = recovery.session_data()[0].join("recordings/two.wav");
+                assert_eq!(fs::read(aside).unwrap(), b"mine", "nothing is lost");
+            } else {
+                assert_eq!(read("two.wav").unwrap(), b"mine");
+            }
+        }
+    }
+
+    #[test]
     fn the_present_data_can_be_kept_instead() {
         let root = tempfile::tempdir().unwrap();
         let live = data(root.path());
@@ -1200,11 +1316,11 @@ mod tests {
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
             .unwrap();
         dirty(&live);
-        let used = read_tree(&live).unwrap();
+        let used = read_tree(&live, &[]).unwrap();
         recovery.live_app_used().unwrap();
         recovery.keep_present_data().unwrap();
         assert!(!recovery.pending() && !recovery.live_app_was_used());
-        assert_eq!(read_tree(&live).unwrap(), used);
+        assert_eq!(read_tree(&live, &[]).unwrap(), used);
     }
 
     #[test]
@@ -1216,11 +1332,11 @@ mod tests {
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
             .unwrap();
         dirty(&live);
-        let session = read_tree(&live).unwrap();
+        let session = read_tree(&live, &[]).unwrap();
         assert!(recovery.restore("other", false, &no_history).is_err());
         fs::write(held(&live).join("history.sqlite"), b"damaged").unwrap();
         assert!(recovery.restore("k", false, &no_history).is_err());
-        assert_eq!(read_tree(&live).unwrap(), session);
+        assert_eq!(read_tree(&live, &[]).unwrap(), session);
         assert!(recovery.pending());
     }
 
@@ -1228,7 +1344,7 @@ mod tests {
     fn a_restore_cut_off_between_its_two_moves_finishes_on_the_next_run() {
         let root = tempfile::tempdir().unwrap();
         let live = data(root.path());
-        let before = read_tree(&live).unwrap();
+        let before = read_tree(&live, &[]).unwrap();
         let recovery = recovery(root.path());
         recovery
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
@@ -1236,14 +1352,14 @@ mod tests {
         dirty(&live);
         move_folder(&live, &replaced(&live).unwrap()).unwrap();
         recovery.restore("k", false, &no_history).unwrap();
-        assert_eq!(read_tree(&live).unwrap(), before);
+        assert_eq!(read_tree(&live, &[]).unwrap(), before);
     }
 
     #[test]
     fn a_restore_cut_off_before_its_record_is_cleared_finishes_on_the_next_run() {
         let root = tempfile::tempdir().unwrap();
         let live = data(root.path());
-        let before = read_tree(&live).unwrap();
+        let before = read_tree(&live, &[]).unwrap();
         let recovery = recovery(root.path());
         recovery
             .snapshot(std::slice::from_ref(&live), "k".into(), &no_history)
@@ -1252,7 +1368,7 @@ mod tests {
         move_folder(&live, &replaced(&live).unwrap()).unwrap();
         move_folder(&held(&live), &live).unwrap();
         recovery.restore("k", false, &no_history).unwrap();
-        assert_eq!(read_tree(&live).unwrap(), before);
+        assert_eq!(read_tree(&live, &[]).unwrap(), before);
         assert!(!recovery.pending());
     }
 }
