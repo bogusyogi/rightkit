@@ -529,7 +529,8 @@ struct SmallFrom<'a> {
 
 impl SmallHost for SmallFrom<'_> {
     fn take(&self, body: &[u8]) -> u8 {
-        let verdict = match self.received.mesh.receive_small(&self.from, body) {
+        let answer = self.received.mesh.receive_small(&self.from, body);
+        let verdict = match answer {
             SmallVerdict::Handled => small_item::HANDLED,
             SmallVerdict::Held => small_item::HELD,
             SmallVerdict::Headless(HeadlessKind::NoScreen, _) => small_item::NO_SCREEN,
@@ -1325,4 +1326,108 @@ fn a_device_link_file_takes_its_name_only_when_it_is_whole() {
     let saved = world.saved("mesh");
     assert_eq!(saved.len(), 1, "{saved:?}");
     assert!(saved[0].ends_with("report.bin"), "{saved:?}");
+}
+
+// ---- 5. one name never overwrites another, or leaves the folder (#1017) -----
+
+/// Sends a `report.bin` from each of two folders, to a computer that already has one.
+fn two_of_one_name_arrive_beside_the_one_there(route: &str) {
+    let world = World::new(Setup {
+        twin: route == "lan",
+        ..Setup::default()
+    });
+    let folder = world.scratch.0.join("b").join(format!("{route}-save"));
+    std::fs::create_dir_all(&folder).expect("save folder");
+    std::fs::write(folder.join("report.bin"), b"already there").expect("there");
+    let mut paths = Vec::new();
+    for (name, bytes) in [("one", &b"first"[..]), ("two", &b"second"[..])] {
+        let dir = world.scratch.0.join(name);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("report.bin"), bytes).expect("file");
+        paths.push(dir.join("report.bin").to_string_lossy().into_owned());
+    }
+    world.a.send("dev_b", paths, None, false).expect("started");
+    wait_for("both files", || world.saved(route).len() == 3);
+    std::thread::sleep(QUIET);
+    let mut contents: Vec<Vec<u8>> = world
+        .saved(route)
+        .iter()
+        .map(|p| std::fs::read(p).expect("saved"))
+        .collect();
+    contents.sort();
+    assert_eq!(
+        contents,
+        [
+            b"already there".to_vec(),
+            b"first".to_vec(),
+            b"second".to_vec()
+        ]
+    );
+    assert_eq!(
+        std::fs::read(folder.join("report.bin")).expect("kept"),
+        b"already there"
+    );
+}
+
+#[test]
+fn two_local_network_files_of_one_name_keep_their_own_bytes() {
+    two_of_one_name_arrive_beside_the_one_there("lan");
+}
+
+#[test]
+fn two_device_link_files_of_one_name_keep_their_own_bytes() {
+    two_of_one_name_arrive_beside_the_one_there("mesh");
+}
+
+#[test]
+fn a_name_that_climbs_out_of_the_folder_stays_inside_it() {
+    let world = World::new(Setup::default());
+    let sender = Identity::generate("hostile").expect("identity");
+    world
+        .b_lan
+        .set_trust(&sender.fingerprint, TrustState::Allow)
+        .expect("allow");
+    crate::net::set_client_identity(&sender);
+    let b = world.b_lan.fingerprint();
+    let post = |target: &str, body: &[u8]| {
+        let to = crate::net::Endpoint {
+            ip: IpAddr::from([127, 0, 0, 1]),
+            port: world.b_lan.bound_port(),
+            https: true,
+            fingerprint: &b,
+        };
+        let target = format!("{}{target}", crate::proto::API);
+        crate::net::request_json(to, "POST", &target, Some(body), Duration::from_secs(20))
+            .expect("an answer")
+    };
+    let names = [
+        "../../escape.bin",
+        "/etc/escape.bin",
+        "a\\..\\..\\escape.bin",
+    ];
+    for name in names {
+        let offer = json!({
+            "info": { "alias": "hostile", "fingerprint": sender.fingerprint },
+            "files": { "f": { "id": "f", "fileName": name, "size": 3 } },
+        });
+        let accepted = post("/prepare-upload", offer.to_string().as_bytes());
+        assert_eq!(accepted.status, 200, "{name}");
+        let session: Value = serde_json::from_slice(&accepted.body).expect("a session");
+        let target = format!(
+            "/upload?sessionId={}&fileId=f&token={}",
+            session["sessionId"].as_str().expect("an id"),
+            session["files"]["f"].as_str().expect("a token"),
+        );
+        assert_eq!(post(&target, b"abc").status, 200, "{name}");
+    }
+    let saved = world.saved("lan");
+    assert_eq!(saved.len(), names.len(), "{saved:?}");
+    let mut everywhere = Vec::new();
+    files_under(&world.scratch.0, &mut everywhere);
+    let save = world.scratch.0.join("b").join("lan-save");
+    for path in everywhere {
+        if path.to_string_lossy().contains("escape") {
+            assert!(path.starts_with(&save), "{}", path.display());
+        }
+    }
 }
