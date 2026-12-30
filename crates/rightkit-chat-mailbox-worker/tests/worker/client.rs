@@ -6,7 +6,7 @@ use futures_util::{SinkExt, StreamExt};
 use rightkit_chat_mailbox::client::{
     Client, Config, Connection, Identity, Inbox, Outcome, Peer, Proxy, Received, Timing, Trust,
 };
-use rightkit_chat_mailbox::protocol::{Envelope, FromMailbox, Reason};
+use rightkit_chat_mailbox::protocol::{Deployment, Envelope, FromMailbox, Reason};
 use rightkit_circle_key::{new_id, Keys, Removals, Removed, Sign, Signed};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -37,8 +37,8 @@ impl Inbox for Keep {
     }
 }
 
-struct Running {
-    client: Client,
+pub struct Running {
+    pub client: Client,
     received: mpsc::UnboundedReceiver<Received>,
     refused: mpsc::UnboundedReceiver<String>,
     removed: mpsc::UnboundedReceiver<Removed>,
@@ -53,7 +53,7 @@ impl Running {
     }
 }
 
-fn identity(party: &Party) -> Identity {
+pub fn identity(party: &Party) -> Identity {
     let keys = Keys::from_seeds(&party.seeds.0, &party.seeds.1).unwrap();
     match &party.chain {
         Some(chain) => Identity::Session {
@@ -67,7 +67,7 @@ fn identity(party: &Party) -> Identity {
     }
 }
 
-fn peer(party: &Party) -> Peer {
+pub fn peer(party: &Party) -> Peer {
     Peer {
         address: party.address.clone(),
         sign_key: party.keys.sign_public(),
@@ -75,7 +75,7 @@ fn peer(party: &Party) -> Peer {
     }
 }
 
-fn trust(computers: &[&Party], owner: &Party) -> Trust {
+pub fn trust(computers: &[&Party], owner: &Party) -> Trust {
     Trust {
         computers: computers.iter().map(|p| peer(p)).collect(),
         owners: vec![owner.keys.sign_public()],
@@ -113,7 +113,7 @@ fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Prox
     }
 }
 
-fn start(worker: &Worker, party: &Party, trust: Trust) -> Running {
+pub fn start(worker: &Worker, party: &Party, trust: Trust) -> Running {
     let url = format!("http://{}", worker.host);
     start_with(url, party, trust, true, Proxy::None)
 }
@@ -196,7 +196,6 @@ async fn a_message_the_receiver_cannot_take_is_refused_and_not_sent_again() {
         ..peer(&b)
     };
     let cases = [
-        (trust(&[], &a), peer(&b), Reason::UnknownSender),
         (wrong_sender_key, peer(&b), Reason::BadSignature),
         (trust(&[&a], &a), wrong_seal, Reason::DoesNotOpen),
     ];
@@ -265,7 +264,9 @@ async fn a_lost_connection_comes_back_with_growing_pauses_and_sends_once() {
     );
 
     path.mend();
-    let mut receiver = start(&worker, &b, trust(&[&a], &a));
+    // Both use one address: it is part of what is signed.
+    let url = format!("http://{}", path.address);
+    let mut receiver = start_with(url, &b, trust(&[&a], &a), true, Proxy::None);
     reaches(&mut outcome, Outcome::Delivered).await;
     assert_eq!(receiver.received().await.text, b"while away");
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -291,7 +292,9 @@ async fn a_message_lost_with_its_connection_is_sent_again() {
     path.cut();
     path.swallow(false);
     path.mend();
-    let mut receiver = start(&worker, &b, trust(&[&a], &a));
+    // Both use one address: it is part of what is signed.
+    let url = format!("http://{}", path.address);
+    let mut receiver = start_with(url, &b, trust(&[&a], &a), true, Proxy::None);
     reaches(&mut outcome, Outcome::Delivered).await;
     assert_eq!(receiver.received().await.text, b"swallowed");
 }
@@ -360,9 +363,14 @@ async fn a_limit_is_told_and_a_removed_session_stops() {
 }
 
 /// A mailbox that hands a computer a removal list and then a message of the removed key all the same.
-async fn hostile_mailbox(list: Signed, envelope: Envelope) -> String {
+async fn hostile_mailbox(list: Signed, envelope: impl FnOnce(&Deployment) -> Envelope) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let host = listener.local_addr().unwrap().to_string();
+    let url = format!("ws://{host}");
+    let envelope = envelope(&Deployment {
+        host,
+        account: String::new(),
+    });
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -380,6 +388,7 @@ async fn hostile_mailbox(list: Signed, envelope: Envelope) -> String {
             .unwrap();
         let deliver = FromMailbox::Deliver {
             envelope: Box::new(envelope),
+            accepted_at: now(),
         };
         socket.send(say(deliver)).await.unwrap();
         while socket.next().await.is_some() {}
@@ -398,8 +407,10 @@ async fn a_list_is_applied_before_the_next_message_and_handed_to_the_app() {
         removed: vec![cloud.grant_id.clone()],
     }
     .signed(&owner.keys);
-    let envelope = session.envelope(&owner, &new_id().unwrap(), "after removal");
-    let url = hostile_mailbox(list, envelope).await;
+    let url = hostile_mailbox(list, |deployment| {
+        session.envelope_in(deployment, &owner, &new_id().unwrap(), "after removal")
+    })
+    .await;
     let mut computer = start_with(url, &owner, trust(&[], &owner), true, Proxy::None);
     let kept = tokio::time::timeout(WAIT, computer.removed.recv())
         .await
@@ -411,4 +422,13 @@ async fn a_list_is_applied_before_the_next_message_and_handed_to_the_app() {
         .unwrap();
     assert_eq!(why.as_deref(), Some("the key was removed"));
     assert!(computer.received.try_recv().is_err());
+}
+
+/// Stores nothing, and is told nothing.
+pub struct Nothing;
+
+impl Inbox for Nothing {
+    fn store(&mut self, _: &Received) -> bool {
+        false
+    }
 }

@@ -4,13 +4,13 @@
 //! receiver's [`Inbox::store`] said it has it. A message sent while the mailbox is away is sent when it is back, with
 //! the same bytes, so it is taken once.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use rightkit_circle_key::{
-    new_id, Chain, Checker, Keys, Refused, Removed, Sign, Signed, CLOCK_SKEW_SECS,
+    new_id, verify_signature, Chain, Checker, Keys, Refused, Removed, Sign, Signed, CLOCK_SKEW_SECS,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout, Instant};
@@ -20,8 +20,8 @@ use url::Url;
 pub use crate::connect::Proxy;
 use crate::connect::{connect, host_of, mailbox_url, Socket};
 use crate::protocol::{
-    hello_bytes, Envelope, FromClient, FromMailbox, Reason, State, Who, MAX_PLAINTEXT_BYTES,
-    MAX_RETENTION_SECS,
+    delivered_bytes, hello_bytes, Deployment, Envelope, FromClient, FromMailbox, Proof, Reason,
+    State, Who, MAX_PLAINTEXT_BYTES, MAX_RETENTION_SECS,
 };
 use crate::seal;
 
@@ -56,7 +56,7 @@ impl Identity {
 }
 
 /// A computer or session to send to, or to take messages from.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     pub address: String,
     pub sign_key: [u8; 32],
@@ -87,12 +87,14 @@ pub struct Received {
     /// The sender's clock, in seconds.
     pub sent_at: u64,
     pub text: Vec<u8>,
+    /// The keys the sender was checked with: what an answer is sealed to, also for a cloud session.
+    pub sender: Peer,
 }
 
 /// Where received messages go.
 pub trait Inbox: Send + 'static {
     /// Keep the message. `true` confirms it to the sender as delivered; `false` leaves it in the mailbox, to come
-    /// again. The same message can come twice, so keep by sender and id. It runs on the client's task: be quick.
+    /// again after a pause. The same message can come twice, so keep by sender and id. It runs on the client's task: be quick.
     fn store(&mut self, message: &Received) -> bool;
 
     /// A receipt for a message sent by an earlier run, which no [`Client::send`] is waiting for.
@@ -101,7 +103,11 @@ pub trait Inbox: Send + 'static {
     /// What is removed has grown. Keep it, and give it back in [`Trust::removed`] after a restart.
     fn removals(&mut self, _removed: &Removed) {}
 
-    /// A message that could not be checked or opened. It stays in the mailbox and expires.
+    /// A message came from a sender the trust does not name: read the device list again and give the client the
+    /// new [`Trust`]. The message is offered again.
+    fn unknown_sender(&mut self, _from: &str) {}
+
+    /// A message that could not be checked or opened.
     fn not_taken(&mut self, _from: &str, _id: &str, _why: &str) {}
 }
 
@@ -157,6 +163,8 @@ impl Default for Timing {
 pub struct Config {
     /// `https://…` of the mailbox Worker.
     pub url: String,
+    /// The owner's account id, as the mailbox is set up with it (`CIRCLE_ACCOUNT`); empty where it has none.
+    pub account: String,
     pub identity: Identity,
     pub trust: Trust,
     pub proxy: Proxy,
@@ -167,6 +175,7 @@ impl Config {
     pub fn new(url: impl Into<String>, identity: Identity, trust: Trust) -> Config {
         Config {
             url: url.into(),
+            account: String::new(),
             identity,
             trust,
             proxy: Proxy::default(),
@@ -182,8 +191,13 @@ enum Command {
 }
 
 /// A running client. Dropping it ends the connection.
+/// The signing keys of those a message was sealed to, to check what they confirm.
+type SealedTo = Arc<Mutex<HashMap<String, [u8; 32]>>>;
+
 pub struct Client {
     identity: Arc<Identity>,
+    deployment: Deployment,
+    sealed_to: SealedTo,
     commands: mpsc::UnboundedSender<Command>,
     connection: watch::Receiver<Connection>,
     task: tokio::task::JoinHandle<()>,
@@ -205,9 +219,14 @@ impl Client {
     /// Starts connecting. Call from inside a Tokio runtime.
     pub fn start(config: Config, inbox: impl Inbox) -> Result<Client, String> {
         let url = mailbox_url(&config.url)?;
+        let deployment = Deployment {
+            host: host_of(&url),
+            account: config.account,
+        };
         let identity = Arc::new(config.identity);
         let (commands, receiver) = mpsc::unbounded_channel();
         let (state, connection) = watch::channel(Connection::Connecting);
+        let sealed_to = SealedTo::default();
         let worker = Running {
             url,
             identity: identity.clone(),
@@ -215,12 +234,17 @@ impl Client {
             proxy: config.proxy,
             timing: config.timing,
             inbox: Box::new(inbox),
+            deployment: deployment.clone(),
             outbox: HashMap::new(),
+            sealed_to: sealed_to.clone(),
+            removing: BTreeMap::new(),
             commands: receiver,
             state,
         };
         Ok(Client {
             identity,
+            deployment,
+            sealed_to,
             commands,
             connection,
             task: tokio::spawn(worker.run()),
@@ -242,7 +266,12 @@ impl Client {
         }
         let from = self.identity.address();
         let id = new_id()?;
-        let (encapsulated, sealed) = seal::seal(&to.enc_key, &from, &to.address, &id, text)?;
+        self.sealed_to
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(to.address.clone(), to.sign_key);
+        let (encapsulated, sealed) =
+            seal::seal(&self.deployment, &to.enc_key, &from, &to.address, &id, text)?;
         Ok(Envelope {
             id,
             from,
@@ -253,7 +282,7 @@ impl Client {
             signature: String::new(),
             chain: self.identity.chain().cloned(),
         }
-        .signed(self.identity.keys()))
+        .signed(self.identity.keys(), &self.deployment))
     }
 
     /// Sends it, now or when the mailbox is reached, and follows it.
@@ -265,7 +294,7 @@ impl Client {
         outcome
     }
 
-    /// Gives the mailbox an owner's removal list.
+    /// Takes an owner's removal list: it counts here at once, and is sent until the mailbox has confirmed it.
     pub fn remove(&self, list: Signed) {
         let _ = self.commands.send(Command::Remove(list));
     }
@@ -288,7 +317,11 @@ struct Running {
     proxy: Proxy,
     timing: Timing,
     inbox: Box<dyn Inbox>,
+    deployment: Deployment,
     outbox: HashMap<String, Sending>,
+    sealed_to: SealedTo,
+    /// Removal lists the mailbox has not confirmed, by their signature.
+    removing: BTreeMap<String, Signed>,
     commands: mpsc::UnboundedReceiver<Command>,
     state: watch::Sender<Connection>,
 }
@@ -322,8 +355,47 @@ impl Running {
                     self.state.send_replace(Connection::Waiting(why));
                 }
             }
-            sleep(pause).await;
+            if !self.wait(pause).await {
+                return;
+            }
             pause = (pause * 2).min(self.timing.longest_pause);
+        }
+    }
+
+    /// The pause between tries. What the app asks meanwhile is taken in at once: a removal counts here although
+    /// the mailbox cannot be reached. `false` when the client was dropped.
+    async fn wait(&mut self, pause: Duration) -> bool {
+        let until = Instant::now() + pause;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(until) => return true,
+                command = self.commands.recv() => match command {
+                    Some(command) => self.keep(command),
+                    None => return false,
+                },
+            }
+        }
+    }
+
+    /// Takes in what the app asked, without a connection.
+    fn keep(&mut self, command: Command) {
+        match command {
+            Command::Send(envelope, follow) => {
+                self.outbox
+                    .insert(envelope.id.clone(), Sending { envelope, follow });
+            }
+            Command::Remove(list) => {
+                self.learn(&list);
+                self.removing.insert(list.signature.clone(), list);
+            }
+            Command::Trust(mut trust) => {
+                // What was removed stays removed.
+                let mut union = Checker::new(Vec::new());
+                union.restore(&self.trust.removed);
+                union.restore(&trust.removed);
+                trust.removed = union.removed().clone();
+                self.trust = *trust;
+            }
         }
     }
 
@@ -387,7 +459,7 @@ impl Running {
             Identity::Device { address, .. } => Who::Device(address.clone()),
             Identity::Session { chain, .. } => Who::Cloud(chain.clone()),
         };
-        let bytes = hello_bytes(&host_of(&self.url), &nonce, &self.identity.address());
+        let bytes = hello_bytes(&self.deployment.host, &nonce, &self.identity.address());
         let signature = hex::encode(self.identity.keys().sign(&bytes));
         write(&mut socket, &FromClient::Hello { who, signature })
             .await
@@ -406,6 +478,10 @@ impl Running {
 
     /// After coming back: send what never arrived, and ask after what waits.
     async fn again(&mut self, socket: &mut Socket) -> Result<(), String> {
+        // Removals first: nothing else should be sent past what takes access away.
+        for list in self.removing.values() {
+            write(socket, &FromClient::Removals { list: list.clone() }).await?;
+        }
         for sending in self.outbox.values() {
             let message = if *sending.follow.borrow() == Outcome::Pending {
                 FromClient::Send {
@@ -422,26 +498,18 @@ impl Running {
     }
 
     async fn act(&mut self, socket: &mut Socket, command: Command) -> Result<(), String> {
-        match command {
-            Command::Send(envelope, follow) => {
-                let message = FromClient::Send {
-                    envelope: envelope.clone(),
-                };
-                // Kept first, so a connection that breaks now sends it again.
-                self.outbox
-                    .insert(envelope.id.clone(), Sending { envelope, follow });
-                write(socket, &message).await
-            }
-            Command::Remove(list) => write(socket, &FromClient::Removals { list }).await,
-            Command::Trust(mut trust) => {
-                // What was removed stays removed.
-                let mut union = Checker::new(Vec::new());
-                union.restore(&self.trust.removed);
-                union.restore(&trust.removed);
-                trust.removed = union.removed().clone();
-                self.trust = *trust;
-                Ok(())
-            }
+        let message = match &command {
+            Command::Send(envelope, _) => Some(FromClient::Send {
+                envelope: envelope.clone(),
+            }),
+            Command::Remove(list) => Some(FromClient::Removals { list: list.clone() }),
+            Command::Trust(_) => None,
+        };
+        // Kept first, so a connection that breaks now sends it again.
+        self.keep(command);
+        match message {
+            Some(message) => write(socket, &message).await,
+            None => Ok(()),
         }
     }
 
@@ -449,42 +517,52 @@ impl Running {
         let message: FromMailbox =
             serde_json::from_str(text).map_err(|_| "not a mailbox message")?;
         match message {
-            FromMailbox::Deliver { envelope } => {
-                match self.open(&envelope) {
+            FromMailbox::Deliver {
+                envelope,
+                accepted_at,
+            } => {
+                let later = FromClient::Later {
+                    from: envelope.from.clone(),
+                    id: envelope.id.clone(),
+                };
+                let answer = match self.open(&envelope, accepted_at) {
                     Ok(received) => {
                         if self.inbox.store(&received) {
-                            write(
-                                socket,
-                                &FromClient::Confirm {
-                                    from: received.from,
-                                    id: received.id,
-                                },
-                            )
-                            .await?;
+                            self.confirmation(&envelope)
+                        } else {
+                            later
                         }
                     }
                     Err(Untaken::Never(reason)) => {
                         self.inbox
                             .not_taken(&envelope.from, &envelope.id, &reason.to_string());
-                        write(
-                            socket,
-                            &FromClient::Reject {
-                                from: envelope.from.clone(),
-                                id: envelope.id.clone(),
-                                reason,
-                            },
-                        )
-                        .await?;
+                        FromClient::Reject {
+                            from: envelope.from.clone(),
+                            id: envelope.id.clone(),
+                            reason,
+                        }
+                    }
+                    Err(Untaken::UnknownSender) => {
+                        self.inbox.unknown_sender(&envelope.from);
+                        later
                     }
                     Err(Untaken::NotNow(why)) => {
-                        self.inbox.not_taken(&envelope.from, &envelope.id, why)
+                        self.inbox.not_taken(&envelope.from, &envelope.id, why);
+                        later
                     }
-                }
-                Ok(())
+                };
+                write(socket, &answer).await
             }
-            FromMailbox::Receipt { id, state, reason } => {
+            FromMailbox::Receipt {
+                id,
+                state,
+                reason,
+                proof,
+            } => {
                 let outcome = match state {
                     State::Held => Outcome::Held,
+                    // Only on the receiver's own signature.
+                    State::Delivered if !self.proves(&id, proof.as_ref()) => return Ok(()),
                     State::Delivered => Outcome::Delivered,
                     State::Expired => Outcome::Expired,
                     State::Refused => Outcome::Refused {
@@ -500,6 +578,10 @@ impl Running {
                 self.learn(&list);
                 Ok(())
             }
+            FromMailbox::Removed { signature } => {
+                self.removing.remove(&signature);
+                Ok(())
+            }
             FromMailbox::Refused {
                 reason,
                 id: Some(id),
@@ -513,6 +595,7 @@ impl Running {
                 }
                 Ok(())
             }
+            // Too many frames: the mailbox dropped one. What matters is asked for again on the next connection.
             FromMailbox::Refused { reason, .. } => Err(reason.to_string()),
             _ => Ok(()),
         }
@@ -541,18 +624,76 @@ impl Running {
         }
     }
 
+    /// This client's signature that it has stored `envelope`.
+    fn confirmation(&self, envelope: &Envelope) -> FromClient {
+        let signed = delivered_bytes(
+            &self.deployment,
+            &envelope.from,
+            &envelope.to,
+            &envelope.id,
+            &envelope.digest(&self.deployment),
+        );
+        FromClient::Confirm {
+            from: envelope.from.clone(),
+            id: envelope.id.clone(),
+            signature: hex::encode(self.identity.keys().sign(&signed)),
+        }
+    }
+
+    /// Did the receiver of the message `id` sign that it stored it? Checked with the key the list holds for it.
+    fn proves(&self, id: &str, proof: Option<&Proof>) -> bool {
+        let Some(proof) = proof else {
+            return false;
+        };
+        if let Some(sending) = self.outbox.get(id) {
+            if sending.envelope.to != proof.to
+                || sending.envelope.digest(&self.deployment) != proof.digest
+            {
+                return false;
+            }
+        }
+        let key = self
+            .trust
+            .computers
+            .iter()
+            .find(|c| c.address == proof.to)
+            .map(|c| c.sign_key)
+            .or_else(|| {
+                let sealed_to = self
+                    .sealed_to
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                sealed_to.get(&proof.to).copied()
+            });
+        let signed = delivered_bytes(
+            &self.deployment,
+            &self.identity.address(),
+            &proof.to,
+            id,
+            &proof.digest,
+        );
+        match (key, hex::decode(&proof.signature)) {
+            (Some(key), Ok(signature)) => verify_signature(&key, &signed, &signature),
+            _ => false,
+        }
+    }
+
     /// Checks the sender and opens the message.
-    fn open(&self, envelope: &Envelope) -> Result<Received, Untaken> {
+    fn open(&self, envelope: &Envelope, accepted_at: u64) -> Result<Received, Untaken> {
         if envelope.to != self.identity.address() {
             return Err(Untaken::NotNow("not for this computer"));
         }
+        // Its age counts from when the mailbox took it, which may be long after it was sent; the two clocks
+        // agree within the skew, so an old message cannot be passed off as taken just now.
         let now = now();
-        if envelope.sent_at > now + CLOCK_SKEW_SECS
-            || now.saturating_sub(envelope.sent_at) > MAX_RETENTION_SECS + CLOCK_SKEW_SECS
+        if accepted_at > now + CLOCK_SKEW_SECS
+            || now.saturating_sub(accepted_at) > MAX_RETENTION_SECS + CLOCK_SKEW_SECS
+            || envelope.sent_at > accepted_at + CLOCK_SKEW_SECS
+            || accepted_at.saturating_sub(envelope.sent_at) > MAX_RETENTION_SECS + CLOCK_SKEW_SECS
         {
             return Err(Untaken::NotNow("the time it was sent is not possible"));
         }
-        let (sender_key, cloud) = match &envelope.chain {
+        let (sender, cloud) = match &envelope.chain {
             Some(chain) => {
                 let mut checker = Checker::new(self.trust.owners.clone());
                 checker.restore(&self.trust.removed);
@@ -561,12 +702,19 @@ impl Running {
                     .check(chain, envelope.sent_at)
                     .map_err(|no| match no {
                         Refused::Removed => Untaken::Never(Reason::Removed),
-                        _ => Untaken::Never(Reason::UnknownSender),
+                        // An owner this computer has not read of yet.
+                        Refused::NotOwner => Untaken::UnknownSender,
+                        _ => Untaken::Never(Reason::BadSignature),
                     })?;
                 if session.id != envelope.from {
                     return Err(Untaken::Never(Reason::BadSignature));
                 }
-                (session.keys.sign, true)
+                let sender = Peer {
+                    address: session.id,
+                    sign_key: session.keys.sign,
+                    enc_key: session.keys.enc,
+                };
+                (sender, true)
             }
             None => {
                 if self.trust.removed.contains_key(&envelope.from) {
@@ -577,15 +725,16 @@ impl Running {
                     .computers
                     .iter()
                     .find(|c| c.address == envelope.from)
-                    .ok_or(Untaken::Never(Reason::UnknownSender))?;
-                (computer.sign_key, false)
+                    .ok_or(Untaken::UnknownSender)?;
+                (computer.clone(), false)
             }
         };
-        if !envelope.is_well_formed(&sender_key) {
+        if !envelope.is_well_formed(&sender.sign_key, &self.deployment) {
             return Err(Untaken::Never(Reason::BadSignature));
         }
         let does_not_open = |_| Untaken::Never(Reason::DoesNotOpen);
         let text = seal::open(
+            &self.deployment,
             self.identity.keys().enc_seed(),
             &envelope.from,
             &envelope.to,
@@ -601,6 +750,7 @@ impl Running {
             cloud,
             sent_at: envelope.sent_at,
             text,
+            sender,
         })
     }
 }
@@ -609,6 +759,8 @@ impl Running {
 enum Untaken {
     /// It never can be: the mailbox drops it and tells the sender.
     Never(Reason),
+    /// The trust does not name the sender yet.
+    UnknownSender,
     /// Left in the mailbox.
     NotNow(&'static str),
 }

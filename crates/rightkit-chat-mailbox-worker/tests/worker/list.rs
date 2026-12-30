@@ -66,6 +66,7 @@ fn receipt(id: &str, state: State) -> FromMailbox {
         id: id.into(),
         state,
         reason: None,
+        proof: None,
     }
 }
 
@@ -101,6 +102,7 @@ async fn computers_of_the_list_chat_with_the_keys_the_list_holds() {
         let id = identity(&who.seeds.0, &who.seeds.1).unwrap();
         let mut config = Config::new(format!("http://{}", worker.host), id, trusted.clone());
         config.proxy = Proxy::None;
+        config.account = ACCOUNT.into();
         (
             Client::start(config, Keep(stored)).unwrap(),
             trusted,
@@ -188,9 +190,13 @@ fn a_device_taken_off_the_list_is_cut_and_what_it_left_is_dropped() {
     let mut cloud_link = worker.connect(&session);
     let mut leaving = worker.connect(&second.party);
     let ids = [new_id().unwrap(), new_id().unwrap()];
-    leaving.send(&second.party.envelope(&third.party, &ids[0], "mine"));
+    leaving.send(
+        &second
+            .party
+            .envelope(&worker, &third.party, &ids[0], "mine"),
+    );
     assert_eq!(leaving.read(), receipt(&ids[0], State::Held));
-    cloud_link.send(&session.envelope(&third.party, &ids[1], "my cloud's"));
+    cloud_link.send(&session.envelope(&worker, &third.party, &ids[1], "my cloud's"));
     assert_eq!(cloud_link.read(), receipt(&ids[1], State::Held));
 
     append(&mut entries, Action::Revoke, &first.device, &second.device);
@@ -220,7 +226,7 @@ fn a_device_taken_off_the_list_is_cut_and_what_it_left_is_dropped() {
     // Nothing is taken for it.
     let mut owner: Link = worker.connect(&first.party);
     let id = new_id().unwrap();
-    owner.send(&first.party.envelope(&second.party, &id, "gone"));
+    owner.send(&first.party.envelope(&worker, &second.party, &id, "gone"));
     assert!(matches!(
         owner.read(),
         FromMailbox::Refused {
@@ -249,7 +255,12 @@ fn a_removal_a_departed_device_signed_still_takes_access_away() {
     owner.say(&FromClient::Removals {
         list: removals.clone(),
     });
-    assert_eq!(owner.read(), FromMailbox::Removed {});
+    assert_eq!(
+        owner.read(),
+        FromMailbox::Removed {
+            signature: String::new()
+        }
+    );
     let session = cloud.session(600);
     let (_, answer) = worker.sign_in_as(&session, &session.keys);
     assert!(
@@ -271,7 +282,7 @@ fn a_list_that_cannot_be_read_admits_nobody_and_drops_nothing() {
     let worker = start(&first.device, &entries, &[("CIRCLE_MAX_AGE_SECONDS", "3")]);
     let mut sender = worker.connect(&second.party);
     let id = new_id().unwrap();
-    sender.send(&second.party.envelope(&first.party, &id, "kept"));
+    sender.send(&second.party.envelope(&worker, &first.party, &id, "kept"));
     assert_eq!(sender.read(), receipt(&id, State::Held));
     // The list is gone, and what was read is soon too old. Asking keeps the mailbox awake, so that it is the
     // same memory that had read the list.

@@ -14,6 +14,14 @@ pub struct Limits {
     pub records_per_sender: i64,
     /// Bytes waiting for everybody.
     pub held_bytes: i64,
+    /// Connections in all; so many of them only computers may take; and one cloud key's sessions.
+    pub max_sockets: i64,
+    pub computer_places: i64,
+    pub sockets_per_key: i64,
+    /// Connections that have not signed in. A new one beyond these closes the oldest.
+    pub max_waiting: i64,
+    /// Frames of any kind from one party in a minute.
+    pub frames_per_minute: i64,
 }
 
 impl Default for Limits {
@@ -25,6 +33,11 @@ impl Default for Limits {
             held_bytes_per_sender: 4 * 1024 * 1024,
             records_per_sender: 5000,
             held_bytes: 32 * 1024 * 1024,
+            max_sockets: 256,
+            computer_places: 64,
+            sockets_per_key: 8,
+            max_waiting: 32,
+            frames_per_minute: 1200,
         }
     }
 }
@@ -46,6 +59,11 @@ impl Limits {
             held_bytes_per_sender: number("HELD_BYTES_PER_SENDER", base.held_bytes_per_sender),
             records_per_sender: number("RECORDS_PER_SENDER", base.records_per_sender),
             held_bytes: number("HELD_BYTES", base.held_bytes),
+            max_sockets: number("MAX_SOCKETS", base.max_sockets),
+            computer_places: number("COMPUTER_PLACES", base.computer_places),
+            sockets_per_key: number("SOCKETS_PER_KEY", base.sockets_per_key),
+            max_waiting: number("MAX_WAITING", base.max_waiting),
+            frames_per_minute: number("FRAMES_PER_MINUTE", base.frames_per_minute),
         }
     }
 }

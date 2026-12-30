@@ -101,8 +101,8 @@ fn via(
     let host = url.host_str().ok_or("the proxy has no host")?.to_string();
     let user = (!url.username().is_empty()).then(|| {
         (
-            url.username().to_string(),
-            url.password().unwrap_or_default().to_string(),
+            decoded(url.username()),
+            decoded(url.password().unwrap_or_default()),
         )
     });
     Ok(Some(Via {
@@ -123,6 +123,15 @@ pub(crate) fn mailbox_url(address: &str) -> Result<Url, String> {
     };
     url.set_scheme(scheme)
         .map_err(|()| "the mailbox address is not valid".to_string())?;
+    let loopback = match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if scheme == "ws" && !loopback {
+        return Err("only this computer may be reached without TLS".into());
+    }
     if url.path() == "/" {
         url.set_path("/mailbox");
     }
@@ -172,6 +181,31 @@ async fn tunnel(via: &Via, host: &str, port: u16) -> Result<TcpStream, String> {
         return Err(format!("the proxy refused: {status}"));
     }
     Ok(stream)
+}
+
+/// A user or password as written in a URL, with its `%xx` read.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let pair = (bytes[at] == b'%')
+            .then(|| bytes.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match pair {
+            Some(byte) => {
+                out.push(byte);
+                at += 3;
+            }
+            None => {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -280,6 +314,14 @@ mod tests {
     fn a_proxy_that_is_not_http_is_refused() {
         let url = mailbox_url("https://mail.example.com").unwrap();
         assert!(via(&Proxy::Url("socks5://p:1".into()), &url, env(&[])).is_err());
+    }
+
+    #[test]
+    fn l5_a_proxys_user_and_password_are_decoded() {
+        let url = mailbox_url("https://mail.example.com").unwrap();
+        let proxy = Proxy::Url("http://me%40corp:p%40ss%3Aw@proxy.local:3128".into());
+        let found = via(&proxy, &url, env(&[])).unwrap().unwrap();
+        assert_eq!(found.user, Some(("me@corp".into(), "p@ss:w".into())));
     }
 
     #[test]

@@ -4,5 +4,6 @@ mod client;
 mod list;
 mod mailbox;
 mod net;
+mod review;
 mod support;
 mod tls;
