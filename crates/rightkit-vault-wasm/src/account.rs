@@ -319,9 +319,13 @@ fn named_refusal(code: &str) -> Option<CoreError> {
             Code::SignIn,
             "That took too long. Sign in and connect again.",
         ),
-        "vault_exists" | "vault_taken" => (
+        "vault_exists" => (
             Code::Conflict,
-            "This account or address already has a vault.",
+            "This account already has a vault in another place. Sign in to the Cloudflare account it is in.",
+        ),
+        "vault_taken" => (
+            Code::Conflict,
+            "The vault in that Cloudflare account belongs to another account. Sign in with that one, or connect another Cloudflare account.",
         ),
         "provision_unavailable" => (Code::Unsupported, app().cannot_set_up),
         "not_the_owner" => (
@@ -349,13 +353,25 @@ fn named_refusal(code: &str) -> Option<CoreError> {
             Code::Sync,
             "Cloudflare did not take back the permission you gave. Remove it in your Cloudflare account, then connect again.",
         ),
+        "upstream_error" => (
+            Code::Sync,
+            "Cloudflare did not answer as expected. Wait a moment and connect again.",
+        ),
+        "storage_error" | "config_error" => (
+            Code::Sync,
+            "The account service has a fault of its own. Nothing was lost; try again later.",
+        ),
+        "bad_request" => (
+            Code::Unsupported,
+            "The account service did not understand this page. Reload it and try again.",
+        ),
         "not_proven" => (
             Code::SignIn,
             "No vault known here is in that Cloudflare account, or you are not the account's owner.",
         ),
         "choose_account" => (
             Code::Conflict,
-            "That Cloudflare account holds more than one vault, so it does not say which is yours.",
+            "That Cloudflare account holds more than one vault, and it does not say which is yours. Open yours on a device that has it.",
         ),
         _ => return None,
     };
@@ -567,7 +583,12 @@ mod tests {
                 "one Cloudflare account only",
             ),
             (409, "bundle_mismatch", "Reload"),
-            (409, "vault_exists", "already has a vault"),
+            (409, "vault_exists", "in another place"),
+            (409, "vault_taken", "belongs to another account"),
+            (502, "upstream_error", "Cloudflare did not answer"),
+            (503, "storage_error", "fault of its own"),
+            (503, "config_error", "fault of its own"),
+            (400, "bad_request", "Reload"),
             (401, "cloudflare_refused", "Connect again"),
             (502, "setup_failed", "did not finish"),
             (502, "claim_failed", "did not finish"),
