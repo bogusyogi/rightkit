@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** a dictation ended by a confirmed "zephyr stop" or "zephyr send" is always pasted, and "send" always presses Enter, as in October. When the command's words were not found in the text, or finding them ran out of its 400 ms, the dictation went to History only, with nothing pasted or copied. On the owner's Dell that was 6 of 39 voice-stopped dictations in four days.
+
 ## 0.4.10
 
 - Internal: four command line tests moved out of the library source. No behaviour change.
