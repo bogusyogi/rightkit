@@ -65,6 +65,8 @@ export interface SyncStatus {
   dropped_exports?: number;
   import_waiting?: number;
   import_refused?: number;
+  /** Items this device has no content for: the server emptied the last version it could take. Another device may have it. */
+  missing_items?: { collection: string; item: string }[];
   rejected_ops?: number;
   roster_refused?: number;
   wraps_refused?: number;
@@ -257,7 +259,7 @@ export const canRevokeDevice = (device: Pick<SyncDevice, "status" | "this_device
   device.status === "active" && !device.this_device;
 
 export type SyncIssueId =
-  | "not_member" | "conflicts" | "delete_conflicts" | "deferred_exports" | "diverged_exports" | "rotation_owed" | "rejected_ops" | "refused";
+  | "not_member" | "conflicts" | "delete_conflicts" | "deferred_exports" | "diverged_exports" | "rotation_owed" | "rejected_ops" | "refused" | "missing_items";
 
 export interface SyncIssue {
   id: SyncIssueId;
@@ -276,6 +278,7 @@ export function syncIssues(status: SyncStatus | undefined): SyncIssue[] {
     ["rotation_owed", status.rotation_owed ?? 0],
     ["rejected_ops", status.rejected_ops ?? 0],
     ["refused", (status.refused_ops ?? 0) + (status.import_refused ?? 0)],
+    ["missing_items", status.missing_items?.length ?? 0],
   ];
   return counted.filter(([, count]) => count).map(([id, count]) => ({ id, count }));
 }

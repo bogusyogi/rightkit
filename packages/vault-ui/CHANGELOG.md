@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- `syncIssues` names `missing_items`: items this device has no content for.
 - Removing a device takes the master password; `password_required` has its own message.
 - **Breaking:** follows vault file format 3: no Secret Key or emergency-kit secret anywhere (unlock, create, join, restore, backup check), `changePassword(current, next)`, and `revoke(device, password?)`.
 
