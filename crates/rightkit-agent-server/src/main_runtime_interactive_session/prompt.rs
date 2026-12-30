@@ -1994,7 +1994,21 @@ pub(crate) async fn run(launch: super::super::LaunchCli) -> i32 {
     if let Some(prompt) = launch.prompt.clone() {
         drop(crate::tui_host::TurnHost::spawn_turn(&host, prompt));
     }
-    let code = crate::tui_host::drive(host).await;
+    let server = rightkit_agent_server_tui::ServerHost {
+        app: crate::host_identity::app(),
+        version: crate::host_identity::version(),
+        open_stderr_sink: crate::cli_log::open_stderr_sink,
+        no_alt_screen_requested: crate::main_runtime::no_alt_screen_requested,
+        scoped_cycle_models: crate::main_runtime::scoped_cycle_models,
+        is_screen_provider: |id| crate::main_runtime::provider_setup::screen_provider(id).is_some(),
+        custom_command_rows: crate::custom_commands::popup_rows,
+        toggle_pin: crate::session_seen::toggle_pin,
+        git_read: crate::git_workspace::read,
+        git_read_text: crate::git_workspace::read_text,
+        git_write: crate::git_workspace::write,
+        resolve_github_token: crate::github_signin::resolve_access_token,
+    };
+    let code = crate::tui_host::drive(host, server).await;
 
     if attached {
         crate::daemon::lifecycle_backend::detach_tui_presence("interactive").await;

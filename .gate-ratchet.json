@@ -48,7 +48,7 @@
     "crates/rightkit-transcript": 5
   },
   "p9_crate_src_loc": {
-    "crates/rightkit-agent-server": 212401,
+    "crates/rightkit-agent-server": 206497,
     "crates/rightkit-browser": 21108,
     "crates/rightkit-child-process": 22718,
     "crates/rightkit-code-audit-engine": 145697,

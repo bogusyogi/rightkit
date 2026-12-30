@@ -1253,7 +1253,8 @@ pub(super) fn generic_description(call_name: &str, arguments_json: &str) -> Stri
 
 /// What the runtime itself says about a call, as card lines, from the `effects` of a
 /// `toolApprovalRequested` event. An answer the runtime does not know is left out, not guessed.
-pub(crate) fn approval_facts(event: &serde_json::Value) -> Vec<String> {
+#[doc(hidden)]
+pub fn approval_facts(event: &serde_json::Value) -> Vec<String> {
     use rightkit_agent_engine_protocol::{ApprovalEffects, ApprovalFactValue};
     const MAX_PATHS: usize = 6;
     let Some(effects) = event
