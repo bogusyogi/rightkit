@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Fix: a scan whose root cannot be shown (a folder that is gone) no longer replaces the saved scan with an empty one; it fails, and `Status::interrupted` says why (`failed: …`) until a scan that covers it finishes (Pulse #574).
+- `Status::on_disk`: whether the scan shown has reached the disk (false while saving and after a failed save).
+
 ## 0.3.0
 
 - **Breaking:** `Accounting` has a new public field, `provenance`.

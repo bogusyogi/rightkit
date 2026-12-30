@@ -128,6 +128,9 @@ pub struct Status {
     pub age_seconds: Option<u64>,
     pub from_snapshot: bool,
     pub live_refresh: bool,
+    /// The scan shown is on disk and survives a restart; false while it is being saved and after
+    /// a save that failed.
+    pub on_disk: bool,
     /// The last scan that ended without a result, until a scan that covers it finishes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<Interrupted>,
@@ -851,38 +854,61 @@ impl<H: Host> StorageIndex<H> {
         let entries = names.live_rows();
         let index = Arc::new(built);
         let names = Arc::new(names);
-        let result = folder_view(&index, &index.root).map(|view| view.with_volume(volume));
+        // A walk that cannot show its own root failed: the scan before it stays, and the failure
+        // is kept for `status` until a scan that covers it finishes.
+        let view = match folder_view(&index, &index.root) {
+            Ok(view) => view.with_volume(volume),
+            Err(error) => return Err(self.fail_scan(id, &index.root, error)),
+        };
         let epoch = self.publish_scan(id, &index, &names)?;
         self.touch();
-        if let Ok(view) = &result {
-            self.persist(
-                index.clone(),
-                view.clone(),
-                Some(names.clone()),
-                Vec::new(),
-                true,
-            );
-            self.dirty.store(false, Ordering::SeqCst);
-            *lock(&self.last_save) = Some(Instant::now());
-            self.watch.start(
-                &format!("{}-watch", self.config.thread_prefix),
-                Followed {
-                    store: self,
-                    publish,
-                    epoch,
-                },
-                index.root.clone(),
-                since,
-                |line| self.host.log(line),
-            );
-        }
+        self.persist(
+            index.clone(),
+            view.clone(),
+            Some(names.clone()),
+            Vec::new(),
+            true,
+        );
+        self.dirty.store(false, Ordering::SeqCst);
+        *lock(&self.last_save) = Some(Instant::now());
+        self.watch.start(
+            &format!("{}-watch", self.config.thread_prefix),
+            Followed {
+                store: self,
+                publish,
+                epoch,
+            },
+            index.root.clone(),
+            since,
+            |line| self.host.log(line),
+        );
         self.host.log(&format!(
             "scan {} done: walk {walk_ms} ms, {entries} entries, {kept} kept, {folders} folders, index {} ms, rss {} MB",
             root.display(),
             indexed.elapsed().as_millis(),
             rss_mb().map_or_else(|| "?".to_string(), |m| m.to_string()),
         ));
-        result
+        Ok(view)
+    }
+
+    /// Ends job `id` as failed and records why; returns the reason.
+    fn fail_scan(&self, id: u64, root: &Path, error: String) -> String {
+        let mut job = lock(&self.job);
+        if !job.as_ref().is_some_and(|j| j.id == id) {
+            return "cancelled".into();
+        }
+        *job = None;
+        drop(job);
+        self.host
+            .log(&format!("scan {} failed: {error}", root.display()));
+        self.save_interrupted(&Interrupted {
+            root: root.to_path_buf(),
+            at: now(),
+            why: format!("failed: {error}"),
+            footprint_mb: 0,
+            cap_mb: 0,
+        });
+        error
     }
 
     /// Replaces the current scan with a finished one and returns its epoch; an error when a
@@ -966,14 +992,17 @@ impl<H: Host> StorageIndex<H> {
         else {
             return;
         };
-        let lost = Interrupted {
+        self.save_interrupted(&Interrupted {
             root,
             at: now(),
             why: why.into(),
             footprint_mb,
             cap_mb,
-        };
-        if let Err(error) = self.save(self.config.interrupted_file, &lost) {
+        });
+    }
+
+    fn save_interrupted(&self, lost: &Interrupted) {
+        if let Err(error) = self.save(self.config.interrupted_file, lost) {
             self.host
                 .log(&format!("recording the interrupted scan failed: {error}"));
         }
@@ -1002,6 +1031,7 @@ impl<H: Host> StorageIndex<H> {
         Status {
             running: running_root.is_some(),
             running_root,
+            on_disk: shown.is_some() && lock(&self.unsaved).is_none(),
             has_index: shown.is_some(),
             root: shown.as_ref().map(|s| s.root.clone()),
             scanned_at: shown.as_ref().map(|s| s.scanned_at),
