@@ -29,7 +29,7 @@ const SwiftUsage = `right-publish swift publish --commit SHA [--check]    on a M
 right-publish swift digest --commit SHA
 right-publish swift verify | tag    only for publish-swift.yml`
 
-// swiftSteps are the builds and tests of publish-swift.yml, in its order.
+// swiftSteps are the builds and tests of publish-swift.yml, in its order. Its preflight goes before them and its last look after.
 var swiftSteps = []string{
 	"swift build",
 	"swift build -c release",
@@ -40,10 +40,11 @@ var swiftSteps = []string{
 }
 
 var (
-	plainVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-	fullCommit   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	githubRemote = regexp.MustCompile(`(?i)github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`)
-	secretName   = regexp.MustCompile(`(?i)TOKEN|PASSWORD|SECRET|CREDENTIAL|^GIT_`)
+	plainVersion  = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	fullCommit    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	pushElsewhere = regexp.MustCompile(`(?im)^(remote\.origin\.pushurl|url\..*\.pushinsteadof)$`)
+	githubRemote  = regexp.MustCompile(`(?i)github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`)
+	secretName    = regexp.MustCompile(`(?i)TOKEN|PASSWORD|SECRET|CREDENTIAL|^GIT_`)
 )
 
 // swiftRelease is what the workflow asked for, and then what the guards found.
@@ -108,30 +109,50 @@ func (p *Publisher) guardSwift(r *swiftRelease) (err error) {
 	return err
 }
 
-// publishSwift is the whole release on a Mac, as crates and npm packages go out from one. The version is the commit's own, and the
-// push signs in as this machine's git does.
-func (p *Publisher) publishSwift(commit string, check bool) error {
+// publishSwift is the whole release on a Mac, as crates and npm packages go out from one. It works in a checkout of its own, so nobody
+// else's work in p.Repo can reach the builds. The version is the commit's own, and the push signs in as this machine's git does.
+func (p *Publisher) publishSwift(commit string, check bool) (err error) {
 	if p.System != "darwin" {
 		return errors.New("a Swift release is built and tested on a Mac")
 	}
 	if !fullCommit.MatchString(commit) {
 		return errors.New("the commit must be 40 lowercase hex digits")
 	}
-	version, err := p.swiftGit(nil, "show", commit+":"+swiftFolder+"/VERSION")
+	if err := os.MkdirAll(filepath.Join(p.Repo, ".build"), 0o755); err != nil {
+		return err
+	}
+	folder, err := os.MkdirTemp(filepath.Join(p.Repo, ".build"), "swift-release-")
 	if err != nil {
 		return err
 	}
-	r := &swiftRelease{version: strings.TrimSpace(version), commit: commit, dryRun: check}
+	if _, err := p.swiftGit(nil, "worktree", "add", "--quiet", "--detach", folder, commit); err != nil {
+		return errors.Join(err, os.Remove(folder))
+	}
+	defer func() {
+		_, left := p.swiftGit(nil, "worktree", "remove", "--force", folder)
+		err = errors.Join(err, left)
+	}()
+	own := *p
+	own.Repo = folder
+	return own.releaseSwift(commit, check, append(withoutSecrets(), "NODE_PATH="+filepath.Join(p.Repo, "node_modules")))
+}
+
+func (p *Publisher) releaseSwift(commit string, check bool, env []string) error {
+	version, err := os.ReadFile(filepath.Join(p.Repo, filepath.FromSlash(swiftFolder), "VERSION"))
+	if err != nil {
+		return err
+	}
+	r := &swiftRelease{version: strings.TrimSpace(string(version)), commit: commit, dryRun: check}
 	if !plainVersion.MatchString(r.version) {
 		return fmt.Errorf("the version must be plain X.Y.Z, not %q", r.version)
 	}
 	if err := p.guardSwift(r); err != nil {
 		return err
 	}
-	for _, step := range swiftSteps {
+	for _, step := range slices.Concat([]string{"node scripts/preflight.mjs --commit " + commit}, swiftSteps, []string{"swift package describe --type json"}) {
 		p.Log(step)
 		words := strings.Fields(step)
-		if _, err := p.Run(Command{Name: words[0], Args: words[1:], Dir: p.Repo, Env: withoutSecrets(), Limit: time.Hour}); err != nil {
+		if _, err := p.Run(Command{Name: words[0], Args: words[1:], Dir: p.Repo, Env: env, Limit: time.Hour}); err != nil {
 			return fmt.Errorf("%s: %w", step, err)
 		}
 	}
@@ -203,6 +224,7 @@ func (p *Publisher) swiftCheckout(r *swiftRelease) error {
 			found := githubRemote.FindStringSubmatch(said)
 			return found != nil && strings.EqualFold(found[1], swiftRepository)
 		}, "origin is not " + swiftRepository},
+		{[]string{"config", "--list", "--name-only"}, func(said string) bool { return !pushElsewhere.MatchString(said) }, "git is set to push somewhere else than it reads"},
 		{[]string{"status", "--porcelain", "--untracked-files=normal"}, empty, "the checkout has changes"},
 		{[]string{"fetch", "--quiet", "origin", "main"}, nil, "origin/main cannot be read"},
 		{[]string{"merge-base", "--is-ancestor", r.commit, "origin/main"}, nil, r.commit + " is not on origin/main"},

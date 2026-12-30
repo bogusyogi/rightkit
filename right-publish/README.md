@@ -23,7 +23,7 @@ right-publish swift digest --commit SHA
 
 ## RightKitSwift
 
-A Swift release is one tag on GitHub, and it cannot be taken back. Make it on the Mac, in a clean checkout at the commit: `right-publish swift publish --commit SHA`; with `--check` it does everything but the tag. It runs every guard, the builds and tests of the workflow, and every guard again.
+A Swift release is one tag on GitHub, and it cannot be taken back. Make it on the Mac: `right-publish swift publish --commit SHA`; with `--check` it does everything but the tag. In a checkout of its own at that commit it runs every guard, preflight, the builds and tests of the workflow, and every guard again.
 
 GitHub can do the same: `gh workflow run publish-swift.yml -f version=X.Y.Z -f commit=SHA`, a dry run unless you add `-f dry_run=false`. It needs a free Mac at GitHub.
 
