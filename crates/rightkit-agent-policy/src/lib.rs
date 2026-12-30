@@ -81,9 +81,9 @@ pub use pdp::{
     PolicyRequest, PolicyRule, POLICY_INVALID_RULE_PREFIX,
 };
 pub use provenance::{
-    durable_write_is_authorized, durable_write_requires_approval, enforce_durable_write_provenance,
-    memory_write_is_authorized, memory_write_requires_approval, shell_durable_write_is_authorized,
-    ContentOrigin, ContentProvenance, DurableWriteKind,
+    asks_in_bypass, durable_write_is_authorized, durable_write_requires_approval,
+    enforce_durable_write_provenance, memory_write_is_authorized, memory_write_requires_approval,
+    shell_durable_write_is_authorized, ContentOrigin, ContentProvenance, DurableWriteKind,
 };
 pub use remote_path::names_other_computer;
 pub use sandbox_escalation::{
