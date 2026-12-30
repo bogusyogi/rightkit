@@ -3353,8 +3353,9 @@ final class VaultPhoneFaultTests: XCTestCase {
                               rootKey: key,
                               pendingRecovery: VaultPendingRecoveryCodes(oldCode: "RPR1-OLD", newCode: "RPR1-NEW"))
         for reply in [
-            #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"recovered":true,"problem":"made up"}"#,
+            // The unfinished one first: a pass that says `recovered` ends the recovery.
             #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"recovered":false}"#,
+            #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"recovered":true,"problem":"made up"}"#,
         ] {
             library.nextSyncReply = reply
             await refused(.notSent) { try await phone.sendThenForget() }
@@ -3393,6 +3394,27 @@ final class VaultPhoneFaultTests: XCTestCase {
         XCTAssertFalse(session.isUnlocked)
         XCTAssertEqual(phone.state, .never)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.appendingPathExtension("sync").path))
+    }
+
+    func testALockDuringAPassThatBringsANewRootKeyStaysLocked() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        // Face ID is on: a key is stored, and it is the old one.
+        try keys.store(Data(repeating: 3, count: 32))
+        let fresh = Data(repeating: 9, count: 32)
+        let rotated = fresh.base64EncodedString()
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"root_key_b64":"\#(rotated)"}"#
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextSync = gate
+        let pass = Task { await phone.sync() }
+        await eventually { library.syncHeld }
+        await session.lock()
+        gate.signal()
+        await pass.value
+        XCTAssertFalse(session.isUnlocked)
+        XCTAssertEqual(keys.storedKey, fresh, "Face ID would open nothing with the old key")
     }
 
     func testAFailedSetUpKeepsTheAccountUntilItsKeysAreCleared() async throws {

@@ -213,6 +213,7 @@ public final class VaultPhoneSync {
             defer { request.resetBytes(in: 0..<request.count) }
             let sent = request
             let library = self.library
+            let locks = session.lockCount
             var reply = try await session.withActiveRootKey(countsAsActivity: false) { key in
                 let owned = key.withUnsafeBytes { Data($0) }
                 return try await Task.detached {
@@ -246,7 +247,7 @@ public final class VaultPhoneSync {
             // Another device rotated the root key: the old one no longer opens this vault.
             if let text = status.rootKey, var key = Data(base64Encoded: text) {
                 defer { key.resetBytes(in: 0..<key.count) }
-                try await session.adoptInstalledVault(rootKey: key)
+                try await session.adoptRotatedRootKey(key, ifNotLockedSince: locks)
                 guard current else { return .notSent }
             }
             state = status.code == "ok"
@@ -254,10 +255,10 @@ public final class VaultPhoneSync {
                 : .problem(status.problem ?? status.message)
             await session.notifyVaultMutated()
             // A `problem` is a step that did not happen, such as AutoFill's writes not being read: not all sent.
-            let sent = current && status.code == "ok" && status.problem == nil && status.pendingOps == 0
+            let allSent = current && status.code == "ok" && status.problem == nil && status.pendingOps == 0
                 && (status.deferredExports ?? 0) == 0 && (status.divergedExports ?? 0) == 0
                 && (recovery == nil || status.recovered == true)
-            return sent ? .sent : .notSent
+            return allSent ? .sent : .notSent
         } catch {
             if current { state = .problem("Could not sync.") }
             return .notSent

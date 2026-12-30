@@ -193,18 +193,21 @@ fn settled(vault: &Vault) -> JobResult<()> {
 /// [`unsent_in`] for this host's vault.
 fn unsent(host: &SyncHost, vault: &Vault) -> bool {
     let state = std::fs::read(&host.snapshot_path).ok();
+    // Asked for only where there is a state to read: asking can make keys.
+    let keys = state.as_ref().and_then(|_| device_keys(&host.store).ok());
     unsent_in(
         &host.vault_path,
         vault,
         state.as_deref(),
         &host.state_format(),
-        device_keys(&host.store).ok(),
+        keys,
     )
 }
 
 /// Whether the server may lack something: a change still queued, an attached file it is not known to have, or a head in
 /// the vault that it has not accepted (saved or deleted while sync was not running). A delete that came from the server
-/// left a head of its own here, so a delete counts as sent when the server's item is deleted. `state` is the saved sync
+/// left a head of its own here, so a delete counts as sent when the server's item is deleted, or when it never had the
+/// item. `state` is the saved sync
 /// state written under `format`, `keys` this device's. A vault with no readable sync state cannot say, so it may.
 /// Decrypts nothing of the vault, so it works locked. The caller keeps writers of the vault out while it asks and acts.
 pub fn unsent_in(
@@ -239,8 +242,9 @@ pub fn unsent_in(
         if !*deleted {
             return !sent.contains(revision);
         }
-        !client.item(collection, item).is_some_and(|view| {
-            view.is_deleted() && view.heads.iter().all(|h| !refused.contains(&h.op_id))
+        // The server never knew an item made and deleted here before any pass: there is nothing to send.
+        client.item(collection, item).is_some_and(|view| {
+            !view.is_deleted() || view.heads.iter().any(|h| refused.contains(&h.op_id))
         })
     })
 }
