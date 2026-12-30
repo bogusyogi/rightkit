@@ -85,6 +85,7 @@ impl PendingPasswordRotate {
         origin: &PinnedOrigin,
         challenge_status: u16,
         challenge_body: &str,
+        now: u64,
     ) -> Result<(Self, WorkerRequest)> {
         if challenge_status != 200 {
             return Err(worker_refusal(challenge_status));
@@ -100,7 +101,7 @@ impl PendingPasswordRotate {
             .map_err(|_| CoreError::internal())?;
         // In the vault before the Worker is told, so a lost answer leaves a change that can still be finished.
         core.vault_mut()
-            .record_password_change(&pending, challenge.expires_at)
+            .record_password_change(&pending, now)
             .map_err(from_vault)?;
         Ok((
             PendingPasswordRotate { pending },
@@ -114,13 +115,8 @@ impl PendingPasswordRotate {
 
     /// Commit the prepared password change locally after `POST /v2/auth/rotate` succeeded.
     pub fn commit(self, core: &mut Core, rotate_status: u16) -> Result<()> {
+        // Another answer ends nothing by itself: the pending change is settled by the salt the Worker names.
         if !(200..300).contains(&rotate_status) {
-            // A clear refusal ends the change. Anything else may have been applied and stays to be settled.
-            if matches!(rotate_status, 400 | 401 | 403 | 404 | 409 | 410 | 422) {
-                core.vault_mut()
-                    .drop_password_change()
-                    .map_err(from_vault)?;
-            }
             return Err(worker_refusal(rotate_status));
         }
         core.commit_password_inner(self.pending)

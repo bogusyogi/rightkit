@@ -70,7 +70,7 @@ fn a_lost_answer_after_the_worker_rotated_leaves_both_passwords_until_the_change
 }
 
 #[test]
-fn a_change_the_worker_never_got_is_dropped_once_its_challenge_is_dead() -> R {
+fn a_change_the_worker_never_got_stays_pending_and_does_not_block_with_sync_off() -> R {
     let server = MemServer::default();
     let first = provisioned(&server)?;
     let file = first.file("rkpv");
@@ -81,13 +81,45 @@ fn a_change_the_worker_never_got_is_dropped_once_its_challenge_is_dead() -> R {
     // The request could still arrive: kept.
     first.sync()?;
     assert!(pending(&file));
-    worker(&server, |a| a.clock = 61);
-    first.sync()?;
+    first.sync_off()?;
+    assert_eq!(change(&first), None);
     first.run("vault.lock", json!({}))?;
     assert!(!pending(&file));
-    assert!(opens(&file, PASSPHRASE) && !opens(&file, NEW));
-    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    assert!(opens(&file, NEW) && !opens(&file, PASSPHRASE));
+    Ok(())
+}
+
+#[test]
+fn a_refusal_of_a_change_the_worker_took_commits_it() -> R {
+    let server = MemServer::default();
+    let first = provisioned(&server)?;
+    worker(&server, |a| a.refuse_after_apply = true);
     assert_eq!(change(&first), None);
+    first.run("vault.lock", json!({}))?;
+    let file = first.file("rkpv");
+    assert!(!pending(&file));
+    assert!(opens(&file, NEW) && !opens(&file, PASSPHRASE));
+    Ok(())
+}
+
+/// Only this device's clock says how long an unanswered request can still arrive: the salt is all it takes from the
+/// Worker.
+#[test]
+fn an_undelivered_change_is_given_up_on_this_devices_clock() -> R {
+    let fail = |e: rightkit_password_vault::Error| e.to_string();
+    let mut vault =
+        Vault::create_in_memory(PASSPHRASE, "Personal", KdfParams::minimum()).map_err(fail)?;
+    let change = vault
+        .prepare_password_change(PASSPHRASE, NEW)
+        .map_err(fail)?;
+    vault.record_password_change(&change, 100).map_err(fail)?;
+    let old = vault.kdf().1.to_string();
+    assert_eq!(vault.settle_password_change(&old, 130).map_err(fail)?, None);
+    assert_eq!(
+        vault.settle_password_change(&old, 161).map_err(fail)?,
+        Some(false)
+    );
+    assert!(!vault.password_change_pending());
     Ok(())
 }
 
@@ -124,6 +156,7 @@ fn a_crash_between_telling_the_worker_and_committing_is_finished_after_the_resta
         restarted.settle_password_change(&salt, 500).map_err(fail)?,
         Some(true)
     );
+    assert!(restarted.master_keys().is_some());
     restarted.lock();
     assert!(restarted.unlock(PASSPHRASE).is_err());
     restarted.unlock(NEW).map_err(fail)?;

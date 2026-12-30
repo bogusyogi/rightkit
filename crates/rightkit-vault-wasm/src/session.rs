@@ -526,6 +526,11 @@ impl Core {
         current: Zeroizing<String>,
         next: Zeroizing<String>,
     ) -> Result<String> {
+        // A change left pending has no Worker to settle it here: the password typed as current decides.
+        self.ready()?;
+        self.vault
+            .resolve_password_change(&current)
+            .map_err(from_vault)?;
         let pending = self.prepare_password_change_inner(&current, &next)?;
         self.commit_password_inner(pending)?;
         to_json(&DeltaWire::replacing(self.meta()?))

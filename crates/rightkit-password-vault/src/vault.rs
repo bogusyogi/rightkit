@@ -329,6 +329,12 @@ impl PendingPassword {
 const PENDING_PASSWORD: &str = "pending-password";
 /// How long a Worker challenge, and so a rotate request signed over it, stays usable.
 const WORKER_CHALLENGE_SECONDS: u64 = 60;
+/// Local record: the keys of the password in the unconfirmed change.
+const PENDING_KEYS: &str = "pending-password-keys";
+/// Local record: the keys of a changed password until the server has its header, then the salts it replaced, each after
+/// a space. A header another device wrote on one of those is put under the new password.
+const PASSWORD_KEYS: &str = "password-keys";
+const KEYS_LEN: usize = 64;
 
 /// A password change the Worker was told about and has not been seen to take: everything needed to finish it.
 #[derive(Serialize, Deserialize)]
@@ -337,7 +343,7 @@ struct UnconfirmedPassword {
     kdf: KdfParams,
     root_key: Envelope,
     replaces: Envelope,
-    /// When the challenge that signed the rotate expires, by the Worker's clock.
+    /// When the signed rotate can no longer be accepted, by this device's clock.
     expires_at: u64,
 }
 
@@ -1493,11 +1499,8 @@ impl Vault {
 
     /// Write `pending` into the vault before the Worker is told, so that no lost answer, crash or failed write can
     /// leave the Worker with a key this vault cannot reproduce. Both passwords open the vault until it is settled.
-    pub fn record_password_change(
-        &mut self,
-        pending: &PendingPassword,
-        challenge_expires_at: u64,
-    ) -> Result<()> {
+    /// `now` is this device's clock in seconds.
+    pub fn record_password_change(&mut self, pending: &PendingPassword, now: u64) -> Result<()> {
         self.keys()?;
         if pending.replaces != self.file.root_key {
             return Err(Error::Conflict);
@@ -1507,16 +1510,18 @@ impl Vault {
             kdf: pending.kdf,
             root_key: pending.root_key.clone(),
             replaces: pending.replaces.clone(),
-            expires_at: challenge_expires_at,
+            expires_at: now.saturating_add(WORKER_CHALLENGE_SECONDS),
         })
         .map_err(|_| Error::Format("vault file"))?;
         let previous = self.file.clone();
         self.file.extra.insert(PENDING_PASSWORD.to_string(), record);
-        if let Err(e) = self.persist() {
+        let written = self
+            .set_local_record_in_memory(PENDING_KEYS, Some(&pending.next.to_bytes()))
+            .and_then(|()| self.persist());
+        if written.is_err() {
             self.file = previous;
-            return Err(e);
         }
-        Ok(())
+        written
     }
 
     /// Whether a password change is waiting for the Worker to say which password it holds.
@@ -1524,58 +1529,124 @@ impl Vault {
         self.unconfirmed_password().is_some()
     }
 
-    /// Give up the unconfirmed change: the Worker refused it.
+    /// Give up the unconfirmed change: the Worker does not hold it.
     pub fn drop_password_change(&mut self) -> Result<()> {
         self.keys()?;
         let previous = self.file.clone();
         if self.file.extra.remove(PENDING_PASSWORD).is_none() {
             return Ok(());
         }
-        if let Err(e) = self.persist() {
+        let written = self
+            .set_local_record_in_memory(PENDING_KEYS, None)
+            .and_then(|()| self.persist());
+        if written.is_err() {
             self.file = previous;
-            return Err(e);
         }
-        Ok(())
+        written
     }
 
-    /// Settle an unconfirmed change against the salt the Worker holds now, from a fresh challenge that expires at
-    /// `challenge_expires_at`. `Some(true)`: the Worker has the new password and it is now this vault's.
-    /// `Some(false)`: it never took it and the change is gone. `None`: nothing to settle, or the rotate request can
-    /// still arrive (its challenge is alive), so the change is kept.
-    pub fn settle_password_change(
-        &mut self,
-        worker_salt: &str,
-        challenge_expires_at: u64,
-    ) -> Result<Option<bool>> {
+    /// Settle an unconfirmed change against the salt the Worker holds now. `Some(true)`: it has the new password, which
+    /// is now this vault's. `Some(false)`: it does not and will not, and the change is gone. `None`: nothing to settle,
+    /// or the request can still arrive, so the change is kept. `now` is this device's clock in seconds; `u64::MAX` when
+    /// the request was answered and so cannot arrive later.
+    pub fn settle_password_change(&mut self, worker_salt: &str, now: u64) -> Result<Option<bool>> {
         let Some(pending) = self.unconfirmed_password() else {
             return Ok(None);
         };
         if worker_salt.eq_ignore_ascii_case(&pending.salt) {
-            self.write_password(pending.root_key, pending.salt, pending.kdf, None)?;
+            self.finish_password_change(pending)?;
             return Ok(Some(true));
         }
-        let still_in_flight =
-            challenge_expires_at <= pending.expires_at.saturating_add(WORKER_CHALLENGE_SECONDS);
-        if still_in_flight && worker_salt.eq_ignore_ascii_case(&self.file.salt) {
+        // Bounded on both sides, so a clock set back cannot keep it pending.
+        let in_flight = pending
+            .expires_at
+            .checked_sub(now)
+            .is_some_and(|left| left <= WORKER_CHALLENGE_SECONDS);
+        if in_flight && worker_salt.eq_ignore_ascii_case(&self.file.salt) {
             return Ok(None);
         }
         self.drop_password_change()?;
         Ok(Some(false))
     }
 
+    /// With no Worker to ask: the password the person types as the current one is the one kept.
+    pub fn resolve_password_change(&mut self, password: &str) -> Result<()> {
+        let Some(pending) = self.unconfirmed_password() else {
+            return Ok(());
+        };
+        if self.confirm_password(password).is_ok() {
+            return self.drop_password_change();
+        }
+        let account = &self.file.account;
+        let next = MasterKeys::derive_hex(password, &pending.salt, pending.kdf, account)?;
+        let (held, _) = self.kept_keys(PENDING_KEYS)?.ok_or(Error::UnlockFailed)?;
+        if held.proof_public_key() != next.proof_public_key() {
+            return Err(Error::UnlockFailed);
+        }
+        self.finish_password_change(pending)
+    }
+
+    fn finish_password_change(&mut self, pending: UnconfirmedPassword) -> Result<()> {
+        let lost = Error::Format("pending password");
+        let (keys, _) = self.kept_keys(PENDING_KEYS)?.ok_or(lost)?;
+        self.write_password(pending.root_key, pending.salt, pending.kdf, keys)
+    }
+
+    /// The keys a local record holds, and what follows them.
+    fn kept_keys(&self, name: &str) -> Result<Option<(MasterKeys, Zeroizing<Vec<u8>>)>> {
+        let Some(record) = self.local_record(name)? else {
+            return Ok(None);
+        };
+        let bad = Error::Format("password keys");
+        let (keys, rest) = record.split_at_checked(KEYS_LEN).ok_or(bad)?;
+        let rest = Zeroizing::new(rest.to_vec());
+        Ok(Some((MasterKeys::from_bytes_pair(keys)?, rest)))
+    }
+
+    /// `header` was written on a password this vault has since replaced, and the server may not have the new one yet:
+    /// put the new password over `root` in it. The keys returned are the new password's.
+    pub(super) fn rewrap_replaced_password(
+        &self,
+        root: &Key,
+        header: &mut VaultFile,
+    ) -> Result<Option<MasterKeys>> {
+        let Some((keys, replaced)) = self.kept_keys(PASSWORD_KEYS)? else {
+            return Ok(None);
+        };
+        let mut replaced = replaced.split(|b| *b == b' ');
+        if !replaced.any(|salt| salt == header.salt.as_bytes()) {
+            return Ok(None);
+        }
+        header.salt = self.file.salt.clone();
+        header.kdf = self.file.kdf;
+        let aad = RootAad {
+            account: &self.file.account,
+            kdf: header.kdf,
+            salt: &header.salt,
+        };
+        header.root_key = wrap_key(keys.opening(), &aad, root)?;
+        Ok(Some(keys))
+    }
+
+    /// The server has this vault's header: the keys kept for a password change are no longer needed.
+    pub fn forget_password_keys(&mut self) -> Result<()> {
+        if self.local_record(PASSWORD_KEYS)?.is_some() {
+            self.set_local_record(PASSWORD_KEYS, None)?;
+        }
+        Ok(())
+    }
+
     /// Write a prepared password. `Conflict` if the root key was rotated or the password changed since it was
-    /// prepared.
+    /// prepared. A change that was already settled answers `Ok`.
     pub fn commit_password(&mut self, pending: PendingPassword) -> Result<()> {
         self.keys()?;
+        if pending.root_key == self.file.root_key {
+            return Ok(());
+        }
         if pending.replaces != self.file.root_key {
             return Err(Error::Conflict);
         }
-        self.write_password(
-            pending.root_key,
-            pending.salt,
-            pending.kdf,
-            Some(pending.next),
-        )
+        self.write_password(pending.root_key, pending.salt, pending.kdf, pending.next)
     }
 
     /// Replace the password wrap, record the header it replaces and clear any unconfirmed change, in one write.
@@ -1584,9 +1655,15 @@ impl Vault {
         root_key: Envelope,
         salt: String,
         kdf: KdfParams,
-        master: Option<MasterKeys>,
+        keys: MasterKeys,
     ) -> Result<()> {
         let replaced = self.replaced_headers_with_current()?;
+        let mut kept = keys.to_bytes();
+        if let Some((_, salts)) = self.kept_keys(PASSWORD_KEYS)? {
+            kept.extend_from_slice(&salts);
+        }
+        kept.push(b' ');
+        kept.extend_from_slice(self.file.salt.as_bytes());
         let previous = self.file.clone();
         self.file.root_key = root_key;
         self.file.salt = salt;
@@ -1594,12 +1671,14 @@ impl Vault {
         self.file.extra.remove(PENDING_PASSWORD);
         let write_result = self
             .set_local_record_in_memory(rotation::REPLACED_HEADERS, Some(&replaced))
+            .and_then(|()| self.set_local_record_in_memory(PASSWORD_KEYS, Some(&kept)))
+            .and_then(|()| self.set_local_record_in_memory(PENDING_KEYS, None))
             .and_then(|()| self.persist());
         if let Err(e) = write_result {
             self.file = previous;
             return Err(e);
         }
-        self.keys_mut()?.master = master;
+        self.keys_mut()?.master = Some(keys);
         Ok(())
     }
 

@@ -1249,6 +1249,10 @@ impl VaultCommands {
                     Some(hook) => hook.password_settling(vault)?,
                     None => false,
                 };
+                // Still pending means there is no Worker to ask: the password typed as current decides.
+                vault
+                    .resolve_password_change(current)
+                    .map_err(vault_error)?;
                 // The same change asked again after its answer was lost has just been finished.
                 if !(settled && vault.confirm_password(next).is_ok()) {
                     let pending = vault

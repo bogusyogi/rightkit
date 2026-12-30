@@ -993,6 +993,14 @@ fn a_forgotten_password_is_replaced_with_the_proof_ticket_and_the_code() -> R {
     // The Worker now holds only the rotated Code wrap: the old code no longer opens it, the new one does.
     let server_wraps = held(&cloud.recovery_wraps).clone();
     assert_eq!(server_wraps.len(), 1);
+    let root: [u8; 32] = enrolled.root_key.as_slice().try_into()?;
+    assert_eq!(
+        server_wraps
+            .first()
+            .and_then(|w| rightkit_vault_sync::recovery_wraps::verified(&root, &desktop.account, w)),
+        Some(1),
+        "sealed, so other devices keep it"
+    );
     let new_wrap: rightkit_password_vault::RecoveryWrap =
         serde_json::from_value(server_wraps.first().cloned().ok_or("no wrap")?)?;
     assert!(new_wrap

@@ -37,6 +37,8 @@ struct Worker {
     /// A rotate is applied, its answer is lost and the Worker says nothing more about passwords.
     lose_rotate: bool,
     silent_auth: bool,
+    /// A rotate is applied and then refused.
+    refuse_applied: bool,
     rotates: usize,
 }
 
@@ -202,6 +204,9 @@ impl Net {
         if call.path == "/v2/auth/rotate" && self.0.borrow().lose_rotate {
             return None;
         }
+        let answer = answer.filter(|_| {
+            call.path != "/v2/auth/rotate" || !self.0.borrow().refuse_applied
+        });
         Some(Reply {
             status: if answer.is_some() { 200 } else { 401 },
             body: answer.map_or_else(Vec::new, |v| v.to_string().into_bytes()),
@@ -402,6 +407,18 @@ fn a_lost_answer_and_a_reload_are_finished_by_the_next_pass() -> TestRes {
     b.core = reload(&stored, NEW)?;
     let mut sync = b.open(None)?;
     let report = b.pass(&mut sync, NOW + 1000.0)?;
+    assert!(reload(&report, NEW).is_ok() && reload(&report, PASSWORD).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_refusal_of_a_rotate_the_worker_took_commits_it() -> TestRes {
+    let mut b = browser()?;
+    let mut sync = b.open(None)?;
+    b.change(&mut sync)?;
+    b.net.0.borrow_mut().refuse_applied = true;
+    let report = b.change(&mut sync)?;
+    assert_eq!(report.get("password_changed"), Some(&json!(true)));
     assert!(reload(&report, NEW).is_ok() && reload(&report, PASSWORD).is_err());
     Ok(())
 }

@@ -1,24 +1,20 @@
-//! The two recovery wraps an open vault holds (R9): the printed code's and the recovery passkey's. Each is stamped with a
-//! check value of the root key it wraps, so a wrap of a replaced root key is never stored or published again. A password
-//! change and a new recovery code keep the root key, so the passkey's wrap stays.
+//! The two recovery wraps an open vault holds (R9): the printed code's and the recovery passkey's. Each is stamped as
+//! `rightkit_vault_sync::recovery_wraps` says, so a wrap of a replaced root key is never stored or published again. A
+//! password change and a new recovery code keep the root key, so the passkey's wrap stays.
 #![deny(unsafe_code)]
 
 use data_encoding::BASE64URL_NOPAD;
 use rightkit_password_vault::{RecoveryMethod, RecoveryWrap};
+use rightkit_vault_sync::recovery_wraps;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::{seconds, to_json, Core};
-use crate::crypt::{hex_encode, random_array};
+use crate::crypt::random_array;
 use crate::error::{from_vault, CoreError, Result};
 use crate::recovery::recovery_prf_salt_hex;
 use crate::wire::DeltaWire;
-
-/// Added beside the wrap's own fields; `RecoveryWrap` ignores both when it reads one.
-const ROOT_CHECK: &str = "rootCheck";
-/// Which of two wraps of one method is the newer one: a number that only rises.
-const MADE_AT: &str = "madeAt";
 
 /// The vault's local record of a recovery code made by a password reset and not yet seen by the person. Local records
 /// are sealed under the root key, stay in this browser and are never published.
@@ -34,26 +30,28 @@ fn digest(label: &[u8], value: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-fn made_at(wrap: &Value) -> u64 {
-    wrap.get(MADE_AT).and_then(Value::as_u64).unwrap_or(0)
-}
-
 impl Core {
-    /// `None` when the vault is locked.
-    fn root_check(&self) -> Option<String> {
+    /// `madeAt` of a wrap the root key vouches for. `None` also when the vault is locked.
+    fn number_of(&self, wrap: &Value) -> Option<u64> {
         let root = self.vault.export_root_key().ok()?;
-        Some(hex_encode(&digest(
-            b"ward/recovery-wrap-root/1\0",
-            root.expose(),
-        )))
+        recovery_wraps::verified(root.expose(), self.account(), wrap)
     }
 
+    /// `wrap` with the number `made_at` and the MAC of this vault's root key.
+    fn numbered(&self, wrap: &Value, made_at: u64) -> Result<Value> {
+        let root = self
+            .vault
+            .export_root_key()
+            .map_err(|_| CoreError::locked())?;
+        recovery_wraps::stamp(root.expose(), self.account(), wrap, made_at)
+            .ok_or_else(CoreError::internal)
+    }
+
+    /// The stored wrap, unless the vault is open and its root key does not vouch for it.
     fn current_wrap(&self, stored: Option<&str>) -> Option<Value> {
         let wrap: Value = serde_json::from_str(stored?).ok()?;
-        match self.root_check() {
-            Some(now) if wrap.get(ROOT_CHECK).and_then(Value::as_str) != Some(now.as_str()) => None,
-            _ => Some(wrap),
-        }
+        let open = self.vault.is_unlocked();
+        (!open || self.number_of(&wrap).is_some()).then_some(wrap)
     }
 
     /// The recovery code's wrap of the root key, as the server keeps it beside the header.
@@ -66,84 +64,60 @@ impl Core {
         self.current_wrap(self.passkey_wrap.as_deref())
     }
 
-    /// The code's `wrap` as storage keeps it: stamped with its root key, and newer than the one held.
+    /// The code's `wrap` as storage keeps it: stamped, and newer than the one held.
     pub(super) fn stamped(&self, wrap: &RecoveryWrap) -> Result<String> {
-        let mut value = serde_json::to_value(wrap).map_err(|_| CoreError::internal())?;
-        self.stamp(&mut value)?;
         let next = self
             .recovery_wrap_value()
-            .map_or(1, |held| made_at(&held).saturating_add(1));
-        value
-            .as_object_mut()
-            .ok_or_else(CoreError::internal)?
-            .insert(MADE_AT.to_string(), Value::from(next));
-        to_json(&value)
+            .and_then(|held| self.number_of(&held))
+            .map_or(1, |n| n.saturating_add(1));
+        let value = serde_json::to_value(wrap).map_err(|_| CoreError::internal())?;
+        to_json(&self.numbered(&value, next)?)
     }
 
-    fn stamp(&self, wrap: &mut Value) -> Result<()> {
-        let check = self.root_check().ok_or_else(CoreError::locked)?;
-        wrap.as_object_mut()
-            .ok_or_else(CoreError::internal)?
-            .insert(ROOT_CHECK.to_string(), Value::String(check));
-        Ok(())
-    }
-
-    /// A code wrap written before wraps were stamped is taken as this vault's as it was opened.
+    /// A wrap this browser holds from before wraps carried a MAC is stamped as its own.
     pub(super) fn stamp_unstamped(&mut self) {
-        let Some(mut wrap) = self
-            .recovery_wrap
-            .as_deref()
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        else {
-            return;
-        };
-        if wrap.get(ROOT_CHECK).is_none() && self.stamp(&mut wrap).is_ok() {
-            self.recovery_wrap = Some(wrap.to_string());
-        }
+        self.adopt_served_wraps(&[]);
     }
 
     /// Take the newest wraps the server holds for this root key. Publishing replaces the server's wraps, so this runs
-    /// before every publish: another browser's passkey or newer code is not erased, and a replaced one does not return.
+    /// before every publish: another device's passkey or newer code is not erased, and a replaced one does not return.
     pub(crate) fn adopt_served_wraps(&mut self, served: &[Value]) {
-        let Some(now) = self.root_check() else {
+        let Ok(root) = self.vault.export_root_key() else {
             return;
         };
-        for wrap in served {
-            if wrap.get(ROOT_CHECK).and_then(Value::as_str) != Some(now.as_str()) {
-                continue;
-            }
-            let Ok(method) =
-                serde_json::from_value::<RecoveryWrap>(wrap.clone()).map(|w| w.method())
-            else {
-                continue;
-            };
-            let (held, slot) = match method {
-                RecoveryMethod::Code => (self.recovery_wrap_value(), &mut self.recovery_wrap),
-                RecoveryMethod::PasskeyPrf => (self.passkey_wrap_value(), &mut self.passkey_wrap),
-            };
-            // Two made at once have equal numbers; the text decides, so every browser settles on the same one.
-            let rank = |w: &Value| (made_at(w), w.to_string());
-            if held.is_none_or(|held| rank(wrap) > rank(&held)) {
-                *slot = Some(wrap.to_string());
+        let account = self.account().to_string();
+        let slots = [
+            (RecoveryMethod::Code, &mut self.recovery_wrap),
+            (RecoveryMethod::PasskeyPrf, &mut self.passkey_wrap),
+        ];
+        for (method, slot) in slots {
+            let held = slot
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok());
+            let newest =
+                recovery_wraps::merge(root.expose(), &account, held.as_ref(), method, served);
+            if let Some(newest) = newest {
+                *slot = Some(newest.to_string());
             }
         }
     }
 
     /// The code wrap this browser has just made replaces every one the server holds.
     pub(crate) fn supersede_served_codes(&mut self, served: &[Value]) {
+        let Some(mine) = self.recovery_wrap_value() else {
+            return;
+        };
         let newest = served
             .iter()
             .filter(|w| {
                 serde_json::from_value::<RecoveryWrap>((*w).clone())
                     .is_ok_and(|w| w.method() == RecoveryMethod::Code)
             })
-            .map(made_at)
+            .filter_map(|w| self.number_of(w))
             .max();
-        if let (Some(newest), Some(mut mine)) = (newest, self.recovery_wrap_value()) {
-            let next = newest.max(made_at(&mine)).saturating_add(1);
-            if let Some(map) = mine.as_object_mut() {
-                map.insert(MADE_AT.to_string(), Value::from(next));
-                self.recovery_wrap = Some(mine.to_string());
+        if let (Some(newest), Some(held)) = (newest, self.number_of(&mine)) {
+            if let Ok(renumbered) = self.numbered(&mine, newest.max(held).saturating_add(1)) {
+                self.recovery_wrap = Some(renumbered.to_string());
             }
         }
     }
@@ -186,14 +160,10 @@ impl Core {
         drop(output);
         let after = self
             .passkey_wrap_value()
-            .map_or(0, |held| made_at(&held).saturating_add(1));
-        let mut value = serde_json::to_value(wrap).map_err(|_| CoreError::internal())?;
-        self.stamp(&mut value)?;
-        value
-            .as_object_mut()
-            .ok_or_else(CoreError::internal)?
-            .insert(MADE_AT.to_string(), Value::from(now.max(after)));
-        self.passkey_wrap = Some(to_json(&value)?);
+            .and_then(|held| self.number_of(&held))
+            .map_or(0, |n| n.saturating_add(1));
+        let value = serde_json::to_value(wrap).map_err(|_| CoreError::internal())?;
+        self.passkey_wrap = Some(to_json(&self.numbered(&value, now.max(after))?)?);
         to_json(&DeltaWire::replacing(self.meta()?))
     }
 

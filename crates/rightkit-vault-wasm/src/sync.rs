@@ -12,7 +12,7 @@ use rightkit_vault_sync::header::{sha256, Header};
 use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::mirror::Mirror;
 use rightkit_vault_sync::wire::{Answer, Carrier, WireServer};
-use rightkit_vault_sync::worker_auth::Challenge;
+use rightkit_vault_sync::worker_auth::settle_rotate;
 use rightkit_vault_sync::{
     header_body, sign_in, sign_in_device_keys, Config as SyncConfig, DeviceId, DeviceKeys,
     RefusalCode, SignInState, SyncClient, SyncServer, TransportError,
@@ -135,16 +135,19 @@ fn unconfirmed() -> CoreError {
     )
 }
 
-/// Which password the Worker holds, from a challenge, applied to the vault. `None`: the answer could not be used.
-/// `Some(None)`: the change is still undecided.
-fn settle(core: &mut Core, status: u16, body: &str) -> Option<Option<bool>> {
+/// Which password the Worker holds, from a challenge, applied to the vault by the one rule for it
+/// ([`settle_rotate`]). `None`: the answer could not be used. `Some(None)`: the change is still undecided.
+fn settle(
+    core: &mut Core,
+    status: u16,
+    body: &str,
+    refused: bool,
+    now: u64,
+) -> Option<Option<bool>> {
     if status != 200 {
         return None;
     }
-    let challenge = Challenge::parse(body.as_bytes()).ok()?;
-    core.vault_mut()
-        .settle_password_change(&hex_encode(&challenge.salt), challenge.expires_at)
-        .ok()
+    settle_rotate(core.vault_mut(), Some(body.as_bytes()), refused, now).ok()
 }
 
 /// A password change between two calls of [`WebSync::change_password`].
@@ -274,7 +277,7 @@ impl WebSync {
         // the root key or publishes the header.
         if core.vault_mut().password_change_pending() {
             if let Some((status, body)) = self.challenge(fetch) {
-                let _still_pending = settle(core, status, &body);
+                let _still_pending = settle(core, status, &body, false, now);
             }
         }
         self.mirror.pass(core.vault_mut(), &server, true, now);
@@ -395,7 +398,9 @@ impl WebSync {
                 rotate,
                 body,
                 next: stored,
-            }) if *stored == *next => return self.rotate_step(core, *rotate, &body, fetch, now_ms),
+            }) if *stored == *next => {
+                return self.rotate_step(core, *rotate, &body, fetch, now_ms)
+            }
             // The same change asked again after its answer was lost has just been finished.
             Some(Change::Settled) if core.vault_mut().confirm_password(&next).is_ok() => {
                 return self.changed(core, fetch, now_ms)
@@ -404,7 +409,7 @@ impl WebSync {
         }
         let (status, body) = self.challenge(fetch).ok_or_else(silent)?;
         if core.vault_mut().password_change_pending() {
-            match settle(core, status, &body).ok_or_else(silent)? {
+            match settle(core, status, &body, false, now).ok_or_else(silent)? {
                 None => return Err(unconfirmed()),
                 Some(changed) => {
                     self.change = changed.then_some(Change::Settled);
@@ -414,7 +419,7 @@ impl WebSync {
         }
         let pinned = PinnedOrigin::parse(&self.origin)?;
         let (rotate, request) =
-            PendingPasswordRotate::prepare(core, &current, &next, &pinned, status, &body)?;
+            PendingPasswordRotate::prepare(core, &current, &next, &pinned, status, &body, now)?;
         self.change = Some(Change::Rotate {
             rotate: Box::new(rotate),
             body: request.body,
@@ -432,6 +437,7 @@ impl WebSync {
         fetch: Fetch<'_>,
         now_ms: f64,
     ) -> Result<String> {
+        let now = crate::session::seconds(now_ms)?;
         let answer = fetch(Call {
             post: true,
             path: "/v2/auth/rotate",
@@ -439,25 +445,29 @@ impl WebSync {
             json: Some(body.as_bytes().to_vec()),
         })
         .map(|reply| reply.status);
-        match answer {
-            Some(status @ (200..=299 | 400 | 401 | 403 | 404 | 409 | 410 | 422)) => {
-                // A refusal is stored before it is told, so storage does not keep a change that is over.
-                if let Err(error) = rotate.commit(core, status) {
-                    self.change = Some(Change::Failed(error));
-                    return self.step(core);
-                }
+        // What is over is stored before it is told, so storage does not keep a change that has ended.
+        if let Some(status @ 200..=299) = answer {
+            if let Err(error) = rotate.commit(core, status) {
+                self.change = Some(Change::Failed(error));
+                return self.step(core);
             }
-            _ => match self
+        } else {
+            let refused = matches!(answer, Some(400 | 401 | 403 | 404 | 409 | 410 | 422));
+            let settled = self
                 .challenge(fetch)
-                .and_then(|(status, body)| settle(core, status, &body))
-            {
+                .and_then(|(status, body)| settle(core, status, &body, refused, now));
+            match settled {
                 Some(Some(true)) => {}
                 Some(Some(false)) => {
-                    self.change = Some(Change::Failed(silent()));
+                    let error = match answer {
+                        Some(status) if refused => rotate.commit(core, status).err(),
+                        _ => None,
+                    };
+                    self.change = Some(Change::Failed(error.unwrap_or_else(silent)));
                     return self.step(core);
                 }
                 _ => return Err(unconfirmed()),
-            },
+            }
         }
         self.changed(core, fetch, now_ms)
     }

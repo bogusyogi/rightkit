@@ -65,6 +65,7 @@ mod recovery;
 mod relay;
 mod travel;
 
+use crate::worker_auth::settle_rotate;
 use crate::header::{hex_array, hex_decode, hex_encode, nonce16, random_array, sha256, Header};
 use crate::{recovery_device_keys, seal_bundle, BundleContents, EnrollTranscript};
 use relay::{Credential, Invitation, Relay, RelayError, Role};
@@ -1194,14 +1195,6 @@ fn connect_server(
     Ok(Some((name, server)))
 }
 
-/// The salt (hex) of the password the Worker holds now and when the challenge that says so expires. `None` when the
-/// server cannot be asked.
-fn worker_password(server: &dyn SyncServer) -> Option<(String, u64)> {
-    let body = server.auth_challenge().ok()??;
-    let challenge = crate::worker_auth::Challenge::parse(&body).ok()?;
-    Some((hex_encode(&challenge.salt), challenge.expires_at))
-}
-
 fn change_unsettled(why: &str) -> JobError {
     refuse(
         "password_change_pending",
@@ -1209,20 +1202,22 @@ fn change_unsettled(why: &str) -> JobError {
     )
 }
 
-/// Before another change: ask the Worker which password an unconfirmed one left it with.
+/// Before another change: ask the Worker which password an unconfirmed one left it with. With sync switched off the
+/// change stays for the caller to resolve with the password typed.
 fn settle_before_change(host: &SyncHost, vault: &mut Vault) -> JobResult<bool> {
     if !vault.password_change_pending() {
         return Ok(false);
     }
     let account = vault.account().to_string();
-    let (_, server) = connect_server(host, &account)?
-        .ok_or_else(|| change_unsettled("turn sync back on so it can be finished"))?;
-    let (salt, expires_at) = worker_password(server.as_ref())
+    let Some((_, server)) = connect_server(host, &account)? else {
+        return Ok(false);
+    };
+    let challenge = server
+        .auth_challenge()
+        .ok()
+        .flatten()
         .ok_or_else(|| change_unsettled("try again when the sync server can be reached"))?;
-    match vault
-        .settle_password_change(&salt, expires_at)
-        .map_err(|e| refuse("vault", e.to_string()))?
-    {
+    match settle_rotate(vault, Some(&challenge), false, now_secs()).map_err(sync_refusal)? {
         Some(changed) => Ok(changed),
         None => Err(change_unsettled("try again in a minute")),
     }
@@ -1261,19 +1256,21 @@ fn rotate_proof(
         )
         .map_err(sync_refusal)?;
     vault
-        .record_password_change(pending, challenge.expires_at)
+        .record_password_change(pending, now_secs())
         .map_err(|e| refuse("vault", format!("the password was not changed: {e}")))?;
-    match server.auth_rotate(&body) {
-        Ok(true) => Ok(()),
-        Ok(false) | Err(TransportError::Refused { .. }) => {
-            // A record that cannot be removed now is dropped by the next settle.
-            let _kept = vault.drop_password_change();
-            Err(refuse(
-                "server_refused",
-                "the password was not changed: the sync server did not take the new key",
-            ))
-        }
-        Err(_) => Err(refuse(
+    let answer = server.auth_rotate(&body);
+    if matches!(answer, Ok(true)) {
+        return Ok(());
+    }
+    let refused = matches!(answer, Ok(false) | Err(TransportError::Refused { .. }));
+    let after = server.auth_challenge().ok().flatten();
+    match settle_rotate(vault, after.as_deref(), refused, now_secs()).map_err(sync_refusal)? {
+        Some(true) => Ok(()),
+        Some(false) => Err(refuse(
+            "server_refused",
+            "the password was not changed: the sync server did not take the new key",
+        )),
+        None => Err(refuse(
             "offline",
             "the password change is not confirmed: the sync server did not answer. Both passwords open this vault until it does",
         )),
@@ -2334,13 +2331,13 @@ impl Actor {
         ) {
             return;
         }
-        let Some((salt, expires_at)) = worker_password(self.server.as_ref()) else {
+        let Ok(Some(challenge)) = self.server.auth_challenge() else {
             return;
         };
         let settled = with_vault(&self.handle, |v| {
-            Ok(v.settle_password_change(&salt, expires_at)?)
+            Ok(settle_rotate(v, Some(&challenge), false, now_secs()))
         });
-        if matches!(settled, Ok(Some(true))) {
+        if matches!(settled, Ok(Ok(Some(true)))) {
             recovery::password_changed(&self.host);
         }
     }
@@ -2409,7 +2406,11 @@ impl Actor {
         let Some(header) = Header::from_file(&skeleton) else {
             return false;
         };
-        let wraps = recovery::stored_wraps(&self.host, &self.account);
+        let Ok(root) = with_vault(&self.handle, |v| Ok(v.export_root_key()?)) else {
+            return false;
+        };
+        let served = state.as_ref().map_or(&[][..], |s| &s.recovery_wraps);
+        let wraps = recovery::published_wraps(&self.host, &self.account, root.expose(), served);
         let publish = found.publish.or_else(|| record.clone());
         let Some(publish) = publish else {
             return false;

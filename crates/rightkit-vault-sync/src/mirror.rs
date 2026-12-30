@@ -237,6 +237,12 @@ impl Mirror {
             "conflicts": self.client.conflicts().len(),
             "delete_conflicts": delete_conflicts,
             "refused_ops": self.client.refused_from_log(),
+            "missing_items": self
+                .client
+                .items_without_content()
+                .into_iter()
+                .map(|(collection, item)| json!({ "collection": collection, "item": item }))
+                .collect::<Vec<_>>(),
             "rotation_owed": self.client.rotation_demands().len(),
             // A revocation whose root key rotation waits for the master password (the vault was opened another way).
             // Writes go on; the window asks the person to unlock with the password.

@@ -85,6 +85,8 @@ struct Auth {
     drop_rotate: bool,
     /// A rotate is refused.
     refuse_rotate: bool,
+    /// A rotate is applied and then refused, as a repeat of an applied request is.
+    refuse_after_apply: bool,
 }
 
 const NONCE: [u8; 16] = [7; 16];
@@ -224,7 +226,15 @@ impl SyncServer for MemServer {
         }
         auth.proof_key = new_key;
         auth.rotated = Some((body["salt"].clone(), body["kdf"].clone()));
+        if auth.refuse_after_apply {
+            return Err(TransportError::Refused {
+                code: RefusalCode::Auth(401),
+                message: "refused for the test".into(),
+            });
+        }
         if auth.lose_rotate_answer {
+            // And the Worker cannot be asked what it holds.
+            auth.offline = true;
             return Err(TransportError::Unavailable {
                 retry_after_ms: None,
             });
@@ -1179,6 +1189,55 @@ fn a_current_revision_without_its_content_is_refused_and_taken_when_served_whole
     std::thread::sleep(std::time::Duration::from_secs(2));
     second.sync()?;
     assert_eq!(second.titles()?, ["two"]);
+    Ok(())
+}
+
+/// A removed device's late write supersedes a revision the server then empties: the pass goes on and says which item
+/// has nothing left.
+#[test]
+fn an_item_left_without_content_by_a_refused_successor_is_reported() -> R {
+    let server = MemServer::default();
+    let (first, second, item, collection) = shared_item(&server)?;
+    let before = held(&server.0).clone();
+    second.save(Some(&item), &collection, "late")?;
+    second.sync()?;
+    let late = held(&server.0).ops.last().ok_or("no write")?.op.clone();
+    {
+        let mut log = held(&server.0);
+        log.ops = before.ops;
+        log.links = before.links;
+        log.checkpoints = before.checkpoints;
+    }
+    let listed = first.run("vault.sync.devices", json!({}))?;
+    let other = listed["devices"]
+        .as_array()
+        .and_then(|devices| devices.iter().find(|d| d["this_device"] == false))
+        .ok_or("no other device")?["id"]
+        .clone();
+    first.run(
+        "vault.sync.revoke",
+        json!({ "device": other, "password": PASSPHRASE }),
+    )?;
+    first.sync()?;
+    {
+        let mut log = held(&server.0);
+        let seq = log.head() + 1;
+        let prev = log.link_at(log.head());
+        log.links
+            .push(chain_link(&prev, seq, &late.envelope_hash()));
+        log.ops.push(ServerOp {
+            server_seq: seq,
+            op: late,
+        });
+    }
+    server.compact();
+    let third = join(&first, &server)?;
+    let status = third.sync()?;
+    assert_eq!(
+        status["missing_items"],
+        json!([{ "collection": collection, "item": item }]),
+        "{status}"
+    );
     Ok(())
 }
 

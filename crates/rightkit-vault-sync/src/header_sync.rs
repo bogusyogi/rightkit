@@ -176,7 +176,12 @@ fn header_of(vault: &Vault) -> Result<Header> {
 /// The server took `record`.
 pub fn published(vault: &mut Vault, record: &SignedHeader) -> Result<()> {
     let header = Header::from_value(&record.header).ok_or(Error::BadSignature)?;
-    mark(vault, record.version, &header)
+    mark(vault, record.version, &header)?;
+    // The server has this vault's own header, so a changed password is known there.
+    if digest(&header) == digest(&header_of(vault)?) {
+        vault.forget_password_keys().map_err(|_| Error::BadKey)?;
+    }
+    Ok(())
 }
 
 impl SyncClient {
@@ -186,6 +191,10 @@ impl SyncClient {
         vault: &mut Vault,
         record: Option<&SignedHeader>,
     ) -> Result<HeaderSync> {
+        // Neither taken nor published while the Worker has not said which password this vault has.
+        if vault.password_change_pending() {
+            return Ok(HeaderSync::default());
+        }
         let mine = header_of(vault)?;
         let known = seen(vault)?;
         let known_version = known.as_ref().map_or(0, |(v, _)| *v);
@@ -212,6 +221,13 @@ impl SyncClient {
                     self.adopt_record(vault, record, &header, mine.fingerprint())?;
                     found.adopted = true;
                     found.current = true;
+                    // A record written on a replaced password was taken under the new one: publish that over it.
+                    let now = header_of(vault)?;
+                    if digest(&now) != digest(&header) {
+                        remember_replaces(vault, &[], header.fingerprint())?;
+                        let version = record.version.saturating_add(1);
+                        found.publish = Some(self.signed_header(vault, &now, version)?);
+                    }
                     return Ok(found);
                 }
                 return Ok(found);
@@ -426,6 +442,46 @@ mod tests {
             }
         }
         assert!(opens(&copy, NEW) && !opens(&copy, PASSWORD));
+        Ok(())
+    }
+
+    #[test]
+    fn a_taken_change_survives_a_newer_root_published_on_the_old_password() -> Result<()> {
+        let (mut a, mut first, mut b, mut copy) = pair()?;
+        let one = a
+            .sync_header(&mut first, None)?
+            .publish
+            .ok_or(Error::BadKey)?;
+        published(&mut first, &one)?;
+        assert!(b.sync_header(&mut copy, Some(&one))?.current);
+
+        // The first device records a change and the Worker takes it.
+        let change = first
+            .prepare_password_change(PASSWORD, NEW)
+            .map_err(vault_err)?;
+        let salt = change.kdf().1.to_string();
+        first.record_password_change(&change, 0).map_err(vault_err)?;
+        // The other, still on the old password, rotates the root and publishes it.
+        copy.rotate_root().map_err(vault_err)?;
+        let two = b
+            .sync_header(&mut copy, Some(&one))?
+            .publish
+            .ok_or(Error::BadKey)?;
+        published(&mut copy, &two)?;
+        assert!(!a.sync_header(&mut first, Some(&two))?.adopted);
+
+        first
+            .settle_password_change(&salt, 0)
+            .map_err(vault_err)?;
+        let found = a.sync_header(&mut first, Some(&two))?;
+        let three = found.publish.ok_or(Error::BadKey)?;
+        assert!(found.adopted && three.version == 3);
+        published(&mut first, &three)?;
+        assert!(opens(&first, NEW) && !opens(&first, PASSWORD));
+        assert!(b.sync_header(&mut copy, Some(&three))?.adopted);
+        assert!(opens(&copy, NEW) && !opens(&copy, PASSWORD));
+        let root = |v: &Vault| v.export_root_key().map_err(vault_err);
+        assert_eq!(root(&first)?.expose(), root(&copy)?.expose());
         Ok(())
     }
 
