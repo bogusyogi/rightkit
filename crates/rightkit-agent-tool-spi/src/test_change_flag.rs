@@ -2,12 +2,12 @@
 //! weakened a test, inline ones included, and names the tests it added. It asks for a review and
 //! never refuses anything. Adding lines to a test is not flagged.
 
-use crate::syntax::{self, Lang, Step};
 use regex::Regex;
+use rightkit_agent_syntax::Node;
+use rightkit_agent_syntax::{self as syntax, Lang, Step};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
-use tree_sitter::Node;
 
 /// Most tests named in one note.
 const MAX_NAMED: usize = 8;

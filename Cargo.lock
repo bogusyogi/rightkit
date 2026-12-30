@@ -11766,6 +11766,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-syntax"
+version = "0.1.0"
+dependencies = [
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
 name = "rightkit-agent-task-contract"
 version = "0.1.6"
 dependencies = [
@@ -11827,6 +11839,7 @@ dependencies = [
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-policy",
+ "rightkit-agent-syntax",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-daemon",
@@ -11840,12 +11853,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tree-sitter",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
  "url",
  "windows 0.62.2",
 ]
@@ -11980,6 +11987,7 @@ dependencies = [
  "rightkit-agent-config",
  "rightkit-agent-engine-history",
  "rightkit-agent-policy",
+ "rightkit-agent-syntax",
  "rightkit-agent-tool-spi",
  "rightkit-agent-tools-fs-exec",
  "rightkit-child-process",
@@ -11994,7 +12002,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tree-sitter",
  "url",
  "windows 0.62.2",
 ]

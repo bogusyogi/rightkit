@@ -26,9 +26,10 @@ pub mod worktree_pool;
 #[cfg(feature = "host")]
 pub mod worktree_tools;
 
+pub(crate) use rightkit_agent_syntax as syntax;
 pub(crate) use rightkit_agent_tool_spi::{
-    context, effect_receipt_store, file_service, harness_options, host_names, http_client, lsp_notify,
-    observed_version, output_compaction, syntax, tool_options, tool_trait,
+    context, effect_receipt_store, file_service, harness_options, host_names, http_client,
+    lsp_notify, observed_version, output_compaction, tool_options, tool_trait,
 };
 #[cfg(test)]
 pub(crate) use rightkit_agent_tools_fs_exec::undo_edit;

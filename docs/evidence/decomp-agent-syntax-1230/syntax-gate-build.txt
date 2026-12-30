@@ -1,0 +1,10 @@
+expect about 16 s of work: the middle of the last 1 passing builds of these workspaces on this machine
+rightkit-agent-syntax build:1 runs, log /root/.simple-gate/jobs/01798632065486269952-a64550/01-build-1.log
+rightkit-agent-syntax b:2 runs, log /root/.simple-gate/jobs/01798632065486269952-a64550/01-b-2.log
+rightkit-agent-syntax test:1 runs, log /root/.simple-gate/jobs/01798632065486269952-a64550/01-test-1.log
+workspace rightkit-agent-syntax: pass
+  cached   b:1
+  pass     build:1  0.4 s  crates: 0 built, 25 reused (100%)
+  pass     b:2  0.4 s  crates: 0 built, 25 reused (100%)
+  pass     test:1  0.2 s
+took 8 s, 0 s of it in line (about 16 s of work was expected)
