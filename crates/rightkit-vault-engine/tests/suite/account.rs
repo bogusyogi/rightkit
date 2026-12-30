@@ -2,11 +2,11 @@
 use std::sync::{Arc, Mutex};
 
 use rightkit_account_client::{Request, Transport};
-use rightkit_password_vault::engine::{CommandSet, DeviceKeyStore, Sink, VaultCommands};
+use rightkit_password_vault::engine::{CommandSet, DeviceKeyStore, JobResult, Sink, VaultCommands};
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_engine::account::{
-    AccountCommands, Worker, WorkerCall, ACCOUNT_BROWSER_BEGIN, ACCOUNT_BROWSER_FINISH,
-    ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
+    AccountCommands, Worker, WorkerCall, ACCOUNT_BROWSER_BEGIN, ACCOUNT_BROWSER_CANCEL,
+    ACCOUNT_BROWSER_FINISH, ACCOUNT_BROWSER_OPEN, ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -53,7 +53,7 @@ impl Transport for Service {
             (
                 200,
                 json!({ "account_id": "made-up-account", "access_ticket": "t", "ticket_expires_at": 1,
-                    "sync_worker_url": self.vault_at }),
+                    "level1_session": "made-up-session", "sync_worker_url": self.vault_at }),
             )
         };
         Ok((answer.0, answer.1.to_string().into_bytes()))
@@ -165,11 +165,7 @@ fn come_back(port: &str, query: &str) -> std::io::Result<String> {
 
 #[test]
 fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password() {
-    for (vault_at, refusal) in [
-        (None, "no_vault"),
-        // The stand-in for the sync server refuses the ticket: the sign-in itself went through.
-        (Some("https://vault.example.workers.dev"), "login_refused"),
-    ] {
+    for vault_at in [None, Some("https://vault.example.workers.dev")] {
         let dir = std::env::temp_dir().join(format!(
             "rk-browser-{}-{}",
             std::process::id(),
@@ -193,9 +189,19 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
                 .call(method, &params, false, &sink)
                 .map_err(|e| e.code.to_string())
         };
-        let finish = || call(ACCOUNT_BROWSER_FINISH, json!({ "password": MASTER }));
+        let finish = || call(ACCOUNT_BROWSER_FINISH, json!({}));
+        let open = || call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+        assert_eq!(
+            open().err().as_deref(),
+            Some("signed_out"),
+            "nobody signed in"
+        );
         assert_eq!(finish().err().as_deref(), Some("browser"), "none was begun");
 
+        let new = call(ACCOUNT_BROWSER_BEGIN, json!({ "new": true })).unwrap_or_default();
+        assert!(new["page"]
+            .as_str()
+            .is_some_and(|p| p.contains("/sign-in/app/new?redirect_uri=")));
         let begun = call(ACCOUNT_BROWSER_BEGIN, json!({})).unwrap_or_default();
         let page = begun["page"].as_str().unwrap_or_default().to_string();
         assert!(page.starts_with(
@@ -212,8 +218,18 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
             let own = come_back(&port, &format!("code=made-up-code&state={state}"));
             (other, own)
         });
-        assert_eq!(finish().err().as_deref(), Some(refusal));
+        let finished = finish();
         assert!(browser.join().is_ok_and(|(_, own)| own.is_ok()));
+        if vault_at.is_none() {
+            // Said before a master password is asked for.
+            assert_eq!(finished.err().as_deref(), Some("no_vault"));
+            assert_eq!(open().err().as_deref(), Some("signed_out"));
+        } else {
+            assert_eq!(finished.ok(), Some(json!({ "account": "made-up-account" })));
+            // The stand-in for the sync server refuses every password: each try has a ticket of its own.
+            assert_eq!(open().err().as_deref(), Some("login_refused"));
+            assert_eq!(open().err().as_deref(), Some("login_refused"));
+        }
 
         let sent = service.sent.lock().map(|s| s.clone()).unwrap_or_default();
         let asked = sent.first().cloned().unwrap_or_default();
@@ -222,8 +238,229 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
             "https://ward.orthiclabs.com/api/account/v1/login/app"
         );
         assert!(asked.1.contains("made-up-code") && !asked.1.contains("stolen"));
+        let again = sent.iter().filter(|(url, body)| {
+            url.ends_with("/login/again") && body.contains("made-up-session")
+        });
+        assert_eq!(again.count(), if vault_at.is_some() { 2 } else { 0 });
         assert!(sent.iter().all(|(_, body)| !body.contains(MASTER)));
         assert!(!dir.join("vault").exists(), "nothing was written");
         let _removed = std::fs::remove_dir_all(&dir).is_ok();
     }
+}
+
+/// The commands behind the account's: a vault is here once `vault.sync.sign_in_finish` wrote it.
+#[derive(Default)]
+struct Window {
+    asked: Mutex<Vec<String>>,
+    /// Says that there is no vault even then.
+    forgets: bool,
+}
+
+impl CommandSet for Window {
+    fn methods(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn call(&self, method: &str, params: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        let forgotten = params.get("write").and_then(Value::as_bool) == Some(false);
+        asked.push(format!(
+            "{method}{}",
+            if forgotten { " forget" } else { "" }
+        ));
+        let brought = !self.forgets && asked.iter().any(|m| m == "vault.sync.sign_in_finish");
+        Ok(match method {
+            "vault.status" => json!({ "exists": brought }),
+            "vault.sync.sign_in_begin" => {
+                json!({ "device_id": "dev-made-up", "enroll": { "entry": 1 } })
+            }
+            _ => json!({}),
+        })
+    }
+}
+
+/// A sync server that takes the password; its answer to the first enrolment is lost.
+#[derive(Clone, Default)]
+struct Lossy {
+    account: Service,
+    enrolments: Arc<Mutex<u32>>,
+}
+
+impl Transport for Lossy {
+    fn post(&self, request: &Request) -> Result<(u16, Vec<u8>), String> {
+        self.account.post(request)
+    }
+}
+
+impl Worker for Lossy {
+    fn call(&self, call: &WorkerCall<'_>) -> Result<(u16, Vec<u8>), String> {
+        let mut enrolments = self.enrolments.lock().map_err(|e| e.to_string())?;
+        let kdf = KdfParams::minimum();
+        let answer = if call.url.ends_with("/v2/auth/challenge") {
+            json!({ "salt": "00".repeat(16), "nonce": "11".repeat(16), "expires_at": 4_102_444_800_u64,
+                "kdf": { "memory_kib": kdf.memory_kib, "iterations": kdf.iterations, "lanes": kdf.lanes } })
+        } else if call.url.ends_with("/v2/auth/prove") {
+            json!({ "session": "made-up-short-session", "expires_at": 4_102_444_800_u64 })
+        } else if call.url.ends_with("/v2/auth/header") {
+            json!({ "roster": [] })
+        } else if call.url.ends_with("/v2/auth/enroll") {
+            *enrolments += 1;
+            if *enrolments == 1 {
+                return Err("the connection went".to_owned());
+            }
+            json!({})
+        } else {
+            return Err(format!("unexpected {}", call.url));
+        };
+        Ok((200, answer.to_string().into_bytes()))
+    }
+}
+
+/// Signs in at the site: the browser comes back with this sign-in's state.
+fn through_the_browser(
+    call: &dyn Fn(&str, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let begun = call(ACCOUNT_BROWSER_BEGIN, json!({}))?;
+    let page = begun["page"].as_str().unwrap_or_default().to_owned();
+    let port: String = page
+        .split("127.0.0.1%3A")
+        .nth(1)
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let state = page.split("state=").nth(1).unwrap_or_default().to_owned();
+    let browser = std::thread::spawn(move || {
+        come_back(&port, &format!("code=made-up-code&state={state}")).is_ok()
+    });
+    let finished = call(ACCOUNT_BROWSER_FINISH, json!({}));
+    assert!(browser.join().unwrap_or(false));
+    finished
+}
+
+fn with_a_vault() -> Service {
+    Service {
+        vault_at: Some("https://vault.example.workers.dev"),
+        ..Service::default()
+    }
+}
+
+#[test]
+fn a_connection_lost_at_the_last_step_leaves_no_vault_and_the_next_try_works() {
+    for forgets in [false, true] {
+        let window = Arc::new(Window {
+            forgets,
+            ..Window::default()
+        });
+        let server = Lossy {
+            account: with_a_vault(),
+            ..Lossy::default()
+        };
+        let commands = AccountCommands::new(window.clone(), server);
+        let sink: Sink = Arc::new(|_| {});
+        let call = |method: &str, params: Value| {
+            commands
+                .call(method, &params, false, &sink)
+                .map_err(|e| e.code.to_string())
+        };
+        let open = || call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+        let asked = || window.asked.lock().map(|a| a.clone()).unwrap_or_default();
+        assert!(through_the_browser(&call).is_ok());
+        assert!(open().is_err(), "the enrolment's answer is lost");
+        assert!(!asked().iter().any(|m| m == "vault.sync.sign_in_finish"));
+        assert_eq!(
+            asked().last().map(String::as_str),
+            Some("vault.sync.sign_in_finish forget")
+        );
+        assert_eq!(
+            open().map(|v| v["device_id"].clone()),
+            Ok(json!("dev-made-up"))
+        );
+        let steps: Vec<String> = asked().into_iter().rev().take(3).collect();
+        assert_eq!(
+            steps,
+            [
+                "vault.sync.sign_in_finish",
+                "vault.sync.configure",
+                "vault.sync.sign_in_begin"
+            ]
+        );
+        // The sign-in is used up even where no vault is in the way.
+        let next = if forgets { "signed_out" } else { "exists" };
+        assert_eq!(open().err().as_deref(), Some(next));
+    }
+}
+
+/// Holds its answer to the browser's code until it is told to go on.
+struct Held {
+    service: Service,
+    reached: std::sync::mpsc::Sender<()>,
+    go_on: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Transport for Held {
+    fn post(&self, request: &Request) -> Result<(u16, Vec<u8>), String> {
+        self.reached.send(()).map_err(|e| e.to_string())?;
+        let go_on = self.go_on.lock().map_err(|e| e.to_string())?;
+        go_on.recv().map_err(|e| e.to_string())?;
+        self.service.post(request)
+    }
+}
+
+impl Worker for Held {
+    fn call(&self, call: &WorkerCall<'_>) -> Result<(u16, Vec<u8>), String> {
+        self.service.call(call)
+    }
+}
+
+#[test]
+fn an_answer_that_comes_after_the_person_left_is_not_kept() {
+    let (reached, arrived) = std::sync::mpsc::channel();
+    let (release, go_on) = std::sync::mpsc::channel();
+    let commands = AccountCommands::new(
+        Arc::new(Window::default()),
+        Held {
+            service: with_a_vault(),
+            reached,
+            go_on: Mutex::new(go_on),
+        },
+    );
+    let sink: Sink = Arc::new(|_| {});
+    let call = |method: &str, params: Value| {
+        commands
+            .call(method, &params, false, &sink)
+            .map_err(|e| e.code.to_string())
+    };
+    std::thread::scope(|threads| {
+        let finished = threads.spawn(|| through_the_browser(&call));
+        assert!(arrived.recv().is_ok());
+        assert!(call(ACCOUNT_BROWSER_CANCEL, json!({})).is_ok());
+        assert!(release.send(()).is_ok());
+        assert!(finished.join().is_ok_and(|f| f.is_err()));
+    });
+    let open = call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+    assert_eq!(open.err().as_deref(), Some("signed_out"));
+}
+
+#[test]
+fn leaving_the_sign_in_ends_the_wait_and_keeps_nothing() {
+    let commands = AccountCommands::new(Arc::new(Window::default()), with_a_vault());
+    let sink: Sink = Arc::new(|_| {});
+    let call = |method: &str, params: Value| {
+        commands
+            .call(method, &params, false, &sink)
+            .map_err(|e| e.code.to_string())
+    };
+    assert!(through_the_browser(&call).is_ok());
+    assert!(call(ACCOUNT_BROWSER_CANCEL, json!({})).is_ok());
+    let open = call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+    assert_eq!(open.err().as_deref(), Some("signed_out"));
+    assert!(call(ACCOUNT_BROWSER_BEGIN, json!({})).is_ok());
+    std::thread::scope(|threads| {
+        let waiting = threads.spawn(|| call(ACCOUNT_BROWSER_FINISH, json!({})));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(call(ACCOUNT_BROWSER_CANCEL, json!({})).is_ok());
+        let ended = waiting.join().map(|w| w.err()).unwrap_or_default();
+        assert_eq!(ended.as_deref(), Some("browser"));
+    });
 }

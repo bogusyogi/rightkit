@@ -124,7 +124,7 @@ fn main() {
                         Namespace::new("app.rightsuite.rke2e.qa").map_err(|e| e.to_string())?;
                     Ok(Store::open(Config::new(namespace).read_only()))
                 },
-                |builder| builder.plugin(rightkit_qa_host::builder::<tauri::Wry>("rke2e").build()),
+                |builder| rightkit_qa_host::builder::<tauri::Wry>("rke2e").attach(builder),
             );
         },
     );

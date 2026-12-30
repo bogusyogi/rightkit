@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Built on `rightkit-vault-provider` 0.2.0. No change of its own.
+
 ## 0.4.0
 
 - `nativeAccountSignIn` pairs with an invitation (`join_begin`, `join_step`, `join_close`) and begins and finishes the Cloudflare sign-in (`cf_begin`, `cf_finish`).

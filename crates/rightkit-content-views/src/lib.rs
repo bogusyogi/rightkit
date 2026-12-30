@@ -1148,7 +1148,7 @@ mod engine {
     use webview2_com::{
         AddScriptToExecuteOnDocumentCreatedCompletedHandler as Added,
         ContainsFullScreenElementChangedEventHandler, ProcessFailedEventHandler,
-        TrySuspendCompletedHandler,
+        TrySuspendCompletedHandler, WindowCloseRequestedEventHandler,
     };
     use windows_core::{BOOL, HSTRING, Interface};
 
@@ -1244,6 +1244,28 @@ mod engine {
             // SAFETY: on the UI thread; the view keeps the handler for its own life.
             if unsafe { core.add_ProcessFailed(&handler, &mut token) }.is_err() {
                 eprintln!("a view's process exit cannot be watched");
+            }
+        })
+    }
+
+    /// Calls `on_close` when the page asks to close itself. The engine's wrapper answers that by destroying only the
+    /// web view's own container, which leaves the window around it standing and empty.
+    pub(super) fn watch_close<R: Runtime>(
+        view: &Webview<R>,
+        on_close: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
+        on_view(view, move |core| {
+            let Ok(core) = core else {
+                return;
+            };
+            let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                on_close();
+                Ok(())
+            }));
+            let mut token = 0i64;
+            // SAFETY: on the UI thread; the view keeps the handler for its own life.
+            if unsafe { core.add_WindowCloseRequested(&handler, &mut token) }.is_err() {
+                eprintln!("a popup closing itself cannot be seen");
             }
         })
     }
@@ -1384,6 +1406,14 @@ mod engine {
         Ok(())
     }
 
+    /// Not handled: on macOS a popup that closes itself keeps its window.
+    pub(super) fn watch_close<R: Runtime>(
+        _view: &Webview<R>,
+        _on_close: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// `WKWebView` handles HTML5 fullscreen in its own borderless fullscreen window on macOS.
     pub(super) fn watch_fullscreen<R: Runtime>(
         _view: &Webview<R>,
@@ -1471,6 +1501,13 @@ mod engine {
     pub(super) fn watch<R: Runtime>(
         _view: &Webview<R>,
         _died: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub(super) fn watch_close<R: Runtime>(
+        _view: &Webview<R>,
+        _on_close: impl Fn() + Send + 'static,
     ) -> Result<(), String> {
         Ok(())
     }
@@ -1622,6 +1659,16 @@ impl<R: Runtime> Guard<R> {
                         })
                     {
                         eprintln!("strip popup host scripts: {e}");
+                    }
+                    // A page that closes its own popup must take the window with it.
+                    if let Some(popup_wv) = self.app.get_webview(window.label()) {
+                        let (app, popup) = (self.app.clone(), window.label().to_owned());
+                        let watched = engine::watch_close(&popup_wv, move || {
+                            close_later(&app, popup.clone());
+                        });
+                        if let Err(e) = watched {
+                            eprintln!("watch popup close: {e}");
+                        }
                     }
                     // A view parked while it was signing in is frozen once this window has gone.
                     let shared = Arc::clone(&self.shared);

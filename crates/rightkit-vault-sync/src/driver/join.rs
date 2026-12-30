@@ -274,6 +274,12 @@ pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Val
     if method == "vault.sync.sign_in" {
         return sign_in(host, params);
     }
+    if method == "vault.sync.sign_in_begin" {
+        return sign_in_begin(host, params);
+    }
+    if method == "vault.sync.sign_in_finish" {
+        return sign_in_finish(host, params);
+    }
     let id = text(params, "session")?;
     let mut guard = host
         .join
@@ -666,7 +672,8 @@ impl Join {
             SyncConfig::default(),
         )
         .map_err(sync_refusal)?;
-        install(host, &self.account, &vault, self.seeds.as_slice(), &client)?;
+        let file = vault.to_bytes().map_err(vault_refusal)?;
+        install(host, &self.account, &file, self.seeds.as_slice(), &client)?;
         vault.lock();
 
         let unlocked = host.vault_handle().is_some_and(|handle| {
@@ -697,12 +704,11 @@ impl Join {
 fn install(
     host: &Arc<SyncHost>,
     account: &str,
-    vault: &Vault,
+    file: &[u8],
     seeds: &[u8],
     client: &SyncClient,
 ) -> JobResult<()> {
     // Compute every in-memory artifact and stage the native vault before mutating keychain or sync state.
-    let file = vault.to_bytes().map_err(vault_refusal)?;
     let encoded = Zeroizing::new(base64_encode(seeds));
     let state = encode_state(
         &host.state_format(),
@@ -712,7 +718,7 @@ fn install(
         client.snapshot(),
     )
     .map_err(|m| refuse("state", m))?;
-    let prepared = host.prepare_native_restore(&file)?;
+    let prepared = host.prepare_native_restore(file)?;
 
     let key_store = |e: String| refuse("key_store", e);
     let rollback = |wrote_keys: bool, wrote_state: bool| {
@@ -737,7 +743,7 @@ fn install(
             format!("the sync state could not be written: {e}"),
         ));
     }
-    if let Err(failure) = host.install_portable_vault(&file, prepared) {
+    if let Err(failure) = host.install_portable_vault(file, prepared) {
         if !failure.uncertain_publish {
             rollback(true, true);
         }
@@ -747,10 +753,59 @@ fn install(
     Ok(())
 }
 
-/// `vault.sync.sign_in {account, password, state}`: a new device with the password and nothing else (P1.5). `state` is
-/// the answer of `GET /v2/auth/header`, which the host fetched with its proved session. The vault is written and left
-/// locked; the answer's `enroll` is the body the host posts to `/v2/auth/enroll`, after which sync brings the items.
+/// A sign-in whose device the server does not know yet. Nothing of it is on this device.
+pub(super) struct SigningIn {
+    account: String,
+    device: String,
+    file: Vec<u8>,
+    seeds: Zeroizing<[u8; 64]>,
+    client: SyncClient,
+}
+
+/// `vault.sync.sign_in {account, password, state}`: [`sign_in_begin`] and [`sign_in_finish`] at once, for a host that
+/// posts `enroll` afterwards.
 fn sign_in(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    let mut answer = sign_in_begin(host, params)?;
+    sign_in_finish(host, &answer)?;
+    answer["signed_in"] = json!(true);
+    Ok(answer)
+}
+
+/// `vault.sync.sign_in_finish {device_id, write?}`: writes the vault of the `sign_in_begin` that answered `device_id` and
+/// leaves it locked. Sync brings the items. Another sign-in that began since is not touched: its device is not the one
+/// the caller enrolled. `write: false` forgets the sign-in and writes nothing.
+fn sign_in_finish(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    let device = text(params, "device_id")?;
+    let signing_in = host
+        .signing_in
+        .lock()
+        .map_err(|_| refuse("error", "the sign-in state is unavailable"))?
+        .take_if(|s| s.device == device)
+        .ok_or_else(|| refuse("invalid", "that sign-in is not the one that is open"))?;
+    if params.get("write").and_then(Value::as_bool) == Some(false) {
+        return Ok(json!({ "signed_in": false }));
+    }
+    if host.vault_path.exists() {
+        return Err(refuse(
+            "vault_exists",
+            "a vault appeared on this device while signing in",
+        ));
+    }
+    install(
+        host,
+        &signing_in.account,
+        &signing_in.file,
+        signing_in.seeds.as_slice(),
+        &signing_in.client,
+    )?;
+    Ok(json!({ "signed_in": true, "account": signing_in.account }))
+}
+
+/// `vault.sync.sign_in_begin {account, password, state}`: a new device with the password and nothing else (P1.5).
+/// `state` is the answer of `GET /v2/auth/header`, which the host fetched with its proved session. Writes nothing: the
+/// host posts the answer's `enroll` to `/v2/auth/enroll` and then calls [`sign_in_finish`], so a connection that is
+/// lost in between leaves this device as it was.
+fn sign_in_begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     if host.vault_path.exists() {
         return Err(refuse(
             "vault_exists",
@@ -788,10 +843,19 @@ fn sign_in(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         .ok_or_else(|| refuse("invalid", "the device list is empty"))?;
     let client =
         SyncClient::join(&account, keys, root, SyncConfig::default()).map_err(sync_refusal)?;
-    install(host, &account, &vault, seeds.as_slice(), &client)?;
+    let file = vault.to_bytes().map_err(vault_refusal)?;
     vault.lock();
+    *host
+        .signing_in
+        .lock()
+        .map_err(|_| refuse("error", "the sign-in state is unavailable"))? = Some(SigningIn {
+        account: account.clone(),
+        device: device.as_str().to_string(),
+        file,
+        seeds,
+        client,
+    });
     Ok(json!({
-        "signed_in": true,
         "account": account,
         "device_id": device.as_str(),
         "enroll": crate::enroll_body(&entry),

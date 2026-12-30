@@ -24,12 +24,17 @@ impl std::io::Write for Counter {
     }
 }
 
+/// How long the JSON text of `value` is, keeping none of it.
+pub(crate) fn json_len<T: Serialize>(value: &T) -> Result<usize, Failure> {
+    let mut counter = Counter::default();
+    serde_json::to_writer(&mut counter, value).map_err(|_| Failure::internal("reply json"))?;
+    Ok(counter.len)
+}
+
 /// The JSON text of `value`, in a buffer that zeroes itself when it is dropped. The reply is the same bytes
 /// `serde_json::to_vec` gives; only the allocation differs.
 pub(crate) fn secret_json<T: Serialize>(value: &T) -> Result<Zeroizing<Vec<u8>>, Failure> {
-    let mut counter = Counter::default();
-    serde_json::to_writer(&mut counter, value).map_err(|_| Failure::internal("reply json"))?;
-    let mut out = Zeroizing::new(Vec::with_capacity(counter.len));
+    let mut out = Zeroizing::new(Vec::with_capacity(json_len(value)?));
     serde_json::to_writer(&mut *out, value).map_err(|_| Failure::internal("reply json"))?;
     Ok(out)
 }

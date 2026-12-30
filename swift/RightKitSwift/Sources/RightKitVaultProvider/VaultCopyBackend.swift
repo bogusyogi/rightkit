@@ -16,6 +16,7 @@ public struct VaultCopyReasons: Sendable {
     public var chooseFillItem: String
     public var fillCard: String
     public var fillAddress: String
+    public var oneTimeCode: String
 
     public init(fillPassword: String = "Verify to fill a password",
                 chooseLogin: String = "Verify to choose a login",
@@ -24,7 +25,8 @@ public struct VaultCopyReasons: Sendable {
                 createPasskey: @escaping @Sendable (_ relyingParty: String) -> String = { "Verify to create a passkey for \($0)" },
                 chooseFillItem: String = "Verify to choose a card or address",
                 fillCard: String = "Verify to fill a card",
-                fillAddress: String = "Verify to fill an address") {
+                fillAddress: String = "Verify to fill an address",
+                oneTimeCode: String = "Verify to fill a one-time code") {
         self.fillPassword = fillPassword
         self.chooseLogin = chooseLogin
         self.saveLogin = saveLogin
@@ -33,6 +35,7 @@ public struct VaultCopyReasons: Sendable {
         self.chooseFillItem = chooseFillItem
         self.fillCard = fillCard
         self.fillAddress = fillAddress
+        self.oneTimeCode = oneTimeCode
     }
 }
 
@@ -214,7 +217,7 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: CredentialBackend {
     public func oneTimeCode(recordID: String, serviceURL: String) async throws -> String {
         guard let phone = library as? any PhoneVaultLibrary else { throw ProviderError.unavailable }
         try VaultCopyAnswer.refuseNUL(recordID, serviceURL)
-        return try await withVerifiedKey(reason: reasons.fillPassword) { key in
+        return try await withVerifiedKey(reason: reasons.oneTimeCode) { key in
             try Self.code(phone, path: vaultURL.path, key: key, recordID: recordID, serviceURL: serviceURL)
         }
     }

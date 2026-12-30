@@ -203,6 +203,8 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.travel.leave",
     "vault.travel.return",
     "vault.sync.sign_in",
+    "vault.sync.sign_in_begin",
+    "vault.sync.sign_in_finish",
 ];
 
 /// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
@@ -241,6 +243,8 @@ const JOIN_METHODS: &[&str] = &[
     "vault.sync.join_countersign",
     "vault.sync.join_finish",
     "vault.sync.sign_in",
+    "vault.sync.sign_in_begin",
+    "vault.sync.sign_in_finish",
 ];
 
 /// The longest bearer token `vault.sync.set_token` stores.
@@ -510,6 +514,7 @@ pub struct SyncHost {
     connect: Connect,
     /// The join in progress on this device, if any (it has no vault, so no actor owns it).
     join: Mutex<Option<join::Join>>,
+    signing_in: Mutex<Option<join::SigningIn>>,
     join_seq: AtomicU64,
     handle: Mutex<Option<VaultHandle>>,
     ctl: Mutex<Option<Running>>,
@@ -560,6 +565,7 @@ impl SyncHost {
             notice: config.notice,
             connect: config.connect,
             join: Mutex::new(None),
+            signing_in: Mutex::new(None),
             join_seq: AtomicU64::new(0),
             handle: Mutex::new(None),
             ctl: Mutex::new(None),

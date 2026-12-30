@@ -1,0 +1,158 @@
+# The everyday compile loop: the named crates are linted, built and tested together, on a target folder kept between runs. An author
+# starts it on any pushed commit and waits for it; measure-build.yml is the stopwatch, always cold and one crate per job.
+#   gh workflow run crate-loop.yml --ref main -f commit=SHA -f crates="rightkit-a rightkit-b" -f system=windows
+name: crate-loop
+run-name: crate-loop ${{ inputs.system }} @ ${{ inputs.commit }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full 40-character commit SHA to build"
+        required: true
+        type: string
+      crates:
+        description: "rightkit-<name> crates separated by spaces"
+        required: true
+        type: string
+      system:
+        description: "linux, macos or windows"
+        required: false
+        default: linux
+        type: choice
+        options: [linux, macos, windows]
+permissions:
+  contents: read
+jobs:
+  loop:
+    name: ${{ inputs.system }} ${{ matrix.part }}
+    # Windows starts and links programs slowest, so its four parts run at the same time, each on a kept build of its own.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.system == 'windows' && '["tests-1", "tests-2", "lint", "docs"]' || '["all"]') }}
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      COMMIT: ${{ inputs.commit }}
+      CRATES: ${{ inputs.crates }}
+      PART: ${{ matrix.part }}
+    steps:
+      - name: Refuse a commit that is not a full SHA
+        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Use this workflow's own scripts, also for a commit that is older
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          # From inside the folder: tar on Windows takes "D:" for the name of another computer.
+          mkdir -p "$RUNNER_TEMP/loop" && git archive --output="$RUNNER_TEMP/loop/ci.tar" FETCH_HEAD scripts/ci
+          (cd "$RUNNER_TEMP/loop" && tar -xf ci.tar)
+          echo "LOOP=$RUNNER_TEMP/loop/scripts/ci/crate-loop.mjs" >> "$GITHUB_ENV"
+      - name: Install the Rust toolchain rust-toolchain.toml pins
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
+          rustc --version | grep -F "rustc $channel "
+      # A build writes tens of thousands of small files, and the virus scanner reads each. This machine is thrown away afterwards.
+      - name: Keep the virus scanner out of the build folders
+        if: ${{ inputs.system == 'windows' }}
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup" -ErrorAction Continue
+          Add-MpPreference -ExclusionProcess rustc.exe, cargo.exe, link.exe, rust-lld.exe, clippy-driver.exe -ErrorAction Continue
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Continue
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List
+      # The kept build of the newest run of this system and toolchain. A run on main's workflow may read and write it for any branch.
+      - name: Take the kept build
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Show Cargo only what changed since the kept build
+        run: node "$LOOP" fresh --crates "$CRATES" --part "$PART"
+      - name: Install the Linux system libraries that these crates link
+        if: ${{ inputs.system == 'linux' }}
+        run: |
+          set -euo pipefail
+          read -ra names <<< "$CRATES"
+          picked=(); for name in "${names[@]}"; do picked+=(-p "$name"); done
+          if tree=$(cargo tree "${picked[@]}" --all-features --target x86_64-unknown-linux-gnu --prefix none -f '{p}') \
+            && ! grep -qE '^(alsa|atk|gdk|gdkwayland|gdkx11|gdk-pixbuf|gio|glib|gobject|gtk|javascriptcore-rs|libappindicator|libdbus|pango|soup3|wayland|webkit2gtk)-sys |^libxdo' <<< "$tree"; then
+            echo "these crates link no window-system library"
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends time pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
+          fi
+      - name: Give app containers the Windows 11 device permissions
+        if: ${{ inputs.system == 'windows' }}
+        run: pwsh -NoProfile -File scripts/ci/appcontainer-devices.ps1
+      - name: Put the pinned Chrome for Testing in place for crates whose tests drive it
+        if: ${{ inputs.system == 'linux' }}
+        run: |
+          set -euo pipefail
+          export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"
+          export RIGHTKIT_CHROME_FOR_TESTING="$RIGHTKIT_CHROME_FOR_TESTING_ROOT/current/chrome-linux64/chrome"
+          needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: process.env.CRATES.split(/\s+/) } })))')
+          [ "$needed" = true ] || { echo "no test of these crates drives Chrome"; exit 0; }
+          node scripts/ci/provision-chrome.mjs
+          node scripts/ci/chrome-linux-sandbox.mjs
+          echo "core_pattern was: $(cat /proc/sys/kernel/core_pattern)"
+          sudo sysctl -q -w kernel.core_pattern=core
+          printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
+      - name: Lint, build and test the crates together
+        id: loop
+        run: node "$LOOP" run --crates "$CRATES" --part "$PART" --out "$RUNNER_TEMP/crate-loop"
+      # Kept after a failure too: what did compile is as good, and the script leaves a broken file out of the list.
+      - name: Keep the build for the next run
+        if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep the times and the results
+        if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: crate-loop-${{ inputs.system }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/crate-loop/crate-loop.json
+          retention-days: 30
+  # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per part is all a run takes.
+  only-the-newest-build:
+    needs: loop
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Drop the older kept builds of this system
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          for part in all tests-1 tests-2 lint docs; do
+            gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-2-$SYSTEM-$part-" --sort created_at --order desc --limit 50 --json id --jq '.[1:][].id' \
+              | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done
+          done

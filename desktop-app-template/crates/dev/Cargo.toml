@@ -9,7 +9,7 @@ publish = false
 rightapp = { path = "../../src-tauri" }
 rightapp-engine = { path = "../engine" }
 rightapp-protocol = { path = "../protocol" }
-rightkit-qa-host = "=0.4.1"
+rightkit-qa-host = "=0.4.3"
 rightkit-instance = "=0.2.0"
 rightkit-credentials = "=0.5.12"
 rightkit-roots = "=0.3.6"

@@ -9,8 +9,9 @@
 //  * Rust allocates every output buffer; return it with rkvp_buffer_free, which zeroes it first.
 //  * Text is NUL-terminated UTF-8. Nothing passed in is kept after the call returns.
 //  * A vault handle is used by one thread at a time. The handle never writes the vault file. An open handle holds the
-//    process's claim on the vault until rkvp_vault_close. On another thread, rkvp_vault_open, rkvp_save_login and
-//    rkvp_passkey_create wait for that close. On the thread that holds the handle they answer RKVP_LOCKED at once.
+//    process's claim on the vault until rkvp_vault_close. On another thread, rkvp_vault_open, rkvp_save_login,
+//    rkvp_vault_items and rkvp_passkey_create wait for that close. On the thread that holds the handle they answer
+//    RKVP_LOCKED at once.
 //  * The root key is copied and zeroed inside each call. The caller zeroes its own copy.
 //  * Replies that carry a password or a card number are zeroed by rkvp_buffer_free. Copies the caller makes of them
 //    (a Swift String, a log line) are not.
@@ -29,7 +30,8 @@ extern "C" {
 // rkvp_password_fill_at, rkvp_password_candidates_at, rkvp_save_login and rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
 // Version 6 adds sans-IO pairing, recovery, and sync FFI over rightkit-vault-sync.
 // Version 7 adds the phone's vault (install, sync, password unlock of a bundle header), one-time codes and passkey signals.
-#define RKVP_ABI_VERSION 8
+// Version 9 adds rkvp_vault_items.
+#define RKVP_ABI_VERSION 9
 
 // Status codes. Never renumbered or reused (the provider's Status).
 enum {
@@ -136,6 +138,12 @@ int32_t rkvp_address_fill(const RkvpVault *vault, const char *record_id, const c
 // platform's facts about the caller. The person must have been shown what is saved and verified.
 int32_t rkvp_save_login(const char *path, const uint8_t *root_key, size_t root_key_len, const char *target_json,
                        const char *title, const char *username, const char *password, RkvpBuffer *out);
+
+// Defined by export_layout_abi!. One request over every item of the vault at `path`; request_json.op is "browse", "item",
+// "reveal", "forms", "form", "save", "trash", "restore", "delete", "empty_trash", "purge_due", "trash_list", "import_preview",
+// "import", "strength" or "check_up". The answer is JSON; only "reveal" answers a secret.
+int32_t rkvp_vault_items(const char *path, const uint8_t *root_key, size_t root_key_len, const char *request_json,
+                         RkvpBuffer *out);
 
 // Creates and stores a passkey in the vault at `path` and writes {"response_json"}: the registration response.
 // user_verified must be 1; any other value creates nothing. RKVP_LOCKED when this thread holds an open handle.

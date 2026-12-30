@@ -8,6 +8,8 @@ import type { EngineCall } from "./engine.js";
 export type VaultCommand =
   | "vault.account.browser_begin"
   | "vault.account.browser_finish"
+  | "vault.account.browser_open"
+  | "vault.account.browser_cancel"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -119,9 +121,13 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     create: (accountId: string, password: string, collection?: string) =>
       call<{ account: string }>("vault.create", collection ? { account_id: accountId, password, collection } : { account_id: accountId, password }),
     /** Listens on this computer for a sign-in at the site. `page` is to be opened in the person's own browser. */
-    accountBrowserBegin: () => call<{ page: string }>("vault.account.browser_begin"),
-    /** Waits for that sign-in and brings the account's vault to this device. It is left locked. */
-    accountBrowserFinish: (password: string) => call<{ account: string }>("vault.account.browser_finish", { password }),
+    accountBrowserBegin: (isNew = false) => call<{ page: string }>("vault.account.browser_begin", isNew ? { new: true } : {}),
+    /** Waits until the person has signed in there. */
+    accountBrowserFinish: () => call<{ account: string }>("vault.account.browser_finish"),
+    /** Brings that account's vault to this device with the master password. It is left locked. */
+    accountBrowserOpen: (password: string) => call<{ account: string }>("vault.account.browser_open", { password }),
+    /** The person left the sign-in: nothing waits for the browser any more. */
+    accountBrowserCancel: () => call<unknown>("vault.account.browser_cancel"),
     unlock: (password: string) => call<VaultStatus>("vault.unlock", { password }),
     unlockDevice: () => call<VaultStatus>("vault.unlock_device"),
     enrollDevice: () => call<VaultStatus>("vault.enroll_device"),

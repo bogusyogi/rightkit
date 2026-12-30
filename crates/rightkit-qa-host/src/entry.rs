@@ -19,6 +19,10 @@ pub trait QaApp: 'static {
     /// Other programs of this app that write its data. A session refuses to start while one runs,
     /// and the restore waits until each is gone.
     const HELPERS: &'static [&'static str] = &[];
+    /// Folders directly in a data root that a session does not need, such as saved recordings. They
+    /// are not copied, so a session opens sooner; it starts without them, and the originals stay with
+    /// the owner's data.
+    const LEFT_OUT: &'static [&'static str] = &[];
     /// Held while the data folders are moved, so the shipped app cannot start in between.
     type Instance;
 
