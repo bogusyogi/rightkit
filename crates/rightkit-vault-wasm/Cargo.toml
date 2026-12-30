@@ -23,7 +23,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = { version = "1.9", features = ["serde"] }
 sha1 = { version = "0.11", default-features = false }
-data-encoding = "2"
+data-encoding = "2.7"
 getrandom = "0.4"
 # The level-1 account client (contract C4): the service's own verifier and sign-up and sign-in requests.
 rightkit-account-client = { version = "0.1.5", path = "../rightkit-account-client" }
@@ -50,7 +50,7 @@ js-sys = "0.3.107"
 # tests/service.rs: the real account service and vault Worker code, with Cloudflare scripted.
 rightkit-account-service = { path = "../rightkit-account-service", default-features = false, features = ["service"] }
 async-trait = "0.1"
-data-encoding = "2"
+data-encoding = "2.7"
 ed25519-dalek = "3"
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false }
 rightkit-vault-sync = { version = "0.3.3", path = "../rightkit-vault-sync", default-features = false }

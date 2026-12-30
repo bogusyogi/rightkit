@@ -17,7 +17,6 @@
 
 use std::io::Write;
 
-use data_encoding::BASE64;
 use rightkit_password_vault::form::{self, kept_out_of_form};
 use rightkit_password_vault::revealable::{has_totp_seed, is_revealable};
 use rightkit_password_vault::template::first_unfit;
@@ -45,9 +44,9 @@ use crate::prf::{self, Bound, PrfInput, VaultSeal};
 use crate::roster::PinWire;
 use crate::totp;
 use crate::wire::{
-    Bytes, CollectionInfoWire, DeltaWire, DraftWire, EnvelopeWire, FileProbe, ImportResultWire,
-    KdfWire, MetaWire, OptionsWire, PersistedWire, RemoveResultWire, SaveResultWire, SummaryWire,
-    TotpWire,
+    base64_len, Bytes, CollectionInfoWire, DeltaWire, DraftWire, EnvelopeWire, FileProbe,
+    ImportResultWire, KdfWire, MetaWire, OptionsWire, PersistedWire, RemoveResultWire,
+    SaveResultWire, SummaryWire, TotpWire,
 };
 use crate::{
     kdf_capacity_kib, FIRST_COLLECTION, HEAP_CEILING_BYTES, MAX_DRAFT_BYTES, MAX_ENVELOPE_BYTES,
@@ -625,7 +624,7 @@ impl Core {
     /// The header record for storage: the whole sealed file.
     pub(crate) fn meta(&self) -> Result<MetaWire> {
         let bytes = self.vault.to_bytes().map_err(from_vault)?;
-        check_size(BASE64.encode_len(bytes.len()))?;
+        check_size(base64_len(bytes.len()))?;
         let probe: FileProbe = serde_json::from_slice(&bytes).map_err(|_| CoreError::internal())?;
         Ok(MetaWire {
             format: probe.format,
