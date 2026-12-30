@@ -105,8 +105,7 @@ jobs:
             echo "these crates link no window-system library"
           else
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends time pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb xauth
-            echo "LOOP_NEEDS_DISPLAY=1" >> "$GITHUB_ENV"
+            sudo apt-get install -y --no-install-recommends time pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
           fi
       - name: Give app containers the Windows 11 device permissions
         if: ${{ inputs.system == 'windows' }}
@@ -126,15 +125,7 @@ jobs:
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint, build and test the crates together
         id: loop
-        run: |
-          set -euo pipefail
-          # Keep this nonempty under macOS Bash 3.2 with nounset.
-          launch=(exec)
-          # Real GTK event loops need a display, even for hidden windows.
-          if [[ "$PART" == tests && "${LOOP_NEEDS_DISPLAY:-}" == 1 && -z "${DISPLAY:-}" ]]; then
-            launch=(xvfb-run -a)
-          fi
-          "${launch[@]}" node "$LOOP" run --crates "$CRATES" --part "$PART" --out "$RUNNER_TEMP/crate-loop"
+        run: node "$LOOP" run --crates "$CRATES" --part "$PART" --out "$RUNNER_TEMP/crate-loop"
       # Kept after a failure too: what did compile is as good, and the script leaves a broken file out of the list.
       - name: Keep the build for the next run
         if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}

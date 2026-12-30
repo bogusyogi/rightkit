@@ -13,12 +13,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crateList, gateFeatures } from "./measure-build.mjs";
 
-// Each test process needs its own directory under the canonical system temp root.
-export function testTempPrefix(root) {
-  // Leave room for a daemon socket within the macOS 103-byte path limit.
-  return path.join(root, "cl-");
-}
-
 const SOURCES = "crate-loop-sources.json";
 // The slowest one known, the vault's password tests, takes 190 s in a debug build.
 const TEST_LIMIT = 600_000;
@@ -234,7 +228,7 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
     while (queue.length > 0) {
       const program = queue.shift();
       // In the user's own temporary folder, by its long name: a sandboxed child may not read another drive's folders.
-      const tmp = fs.mkdtempSync(testTempPrefix(fs.realpathSync.native(os.tmpdir())));
+      const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "cl-"));
       const log = path.join(out, `${program.crate}-${program.name.replace(/[^A-Za-z0-9_-]+/g, "-")}.log`);
       const r = await run(program.exe, [], { cwd: program.dir, env: { ...process.env, CARGO_MANIFEST_DIR: program.dir, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, log, limit: TEST_LIMIT });
       results.push({ crate: program.crate, program: program.name, ...r });

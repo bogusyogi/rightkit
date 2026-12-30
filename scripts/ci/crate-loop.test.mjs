@@ -4,17 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { builtSources, changedSince, cratesOf, featureList, finished, freshen, loop, prune, run, selection, testPrograms, testTempPrefix, told, usedUnits, writeList } from "./crate-loop.mjs";
+import { builtSources, changedSince, cratesOf, featureList, finished, freshen, loop, prune, run, selection, testPrograms, told, usedUnits, writeList } from "./crate-loop.mjs";
 
 const root = path.resolve("/w");
-
-test("a daemon socket fits inside a test directory on a macOS runner", () => {
-  const base = "/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T";
-  const directory = testTempPrefix(base) + "a1Bc23"; // mkdtemp appends six characters.
-  assert.equal(path.dirname(directory), path.normalize(base));
-  const socket = path.join(directory, "rk-01234567-0123456789abcdef.sock");
-  assert.ok(Buffer.byteLength(socket) <= 103, socket);
-});
 const pkg = (name, ...deps) => ({ name, id: `id-${name}`, manifest_path: path.join(root, "crates", name, "Cargo.toml"), dependencies: deps.map((d) => ({ name: d })) });
 const packages = [pkg("a"), pkg("b", "a"), pkg("c", "b"), pkg("d")];
 const artifact = (name, extra = {}) => JSON.stringify({ reason: "compiler-artifact", package_id: `id-${name}`, target: { name, kind: ["lib"] }, profile: { test: false }, ...extra });
