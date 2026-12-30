@@ -41,6 +41,7 @@ fn alone(name: &str) -> bool {
     if std::env::var(ALONE).is_ok_and(|running| running == name) {
         return true;
     }
+    let _turn = Turn::take(name.split_once("::").map_or(name, |(module, _)| module));
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args(["--exact", name, "--test-threads=1", "--include-ignored"])
         .env(ALONE, name)
@@ -54,4 +55,48 @@ fn alone(name: &str) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     false
+}
+
+/// The modules whose tests also run one at a time. A lock inside a test is held by its child
+/// process only, so it cannot keep two children apart.
+const ONE_AT_A_TIME: [&str; 3] = [
+    "construction_queue",
+    "e2e_repo_intelligence",
+    "repo_journeys",
+];
+
+/// The module whose children run now, and how many of them.
+static RUNNING: std::sync::Mutex<(String, usize)> = std::sync::Mutex::new((String::new(), 0));
+static TURN_ENDED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// One module's children run at a time, as when each module was a program of its own. The journeys
+/// check real deadlines, which every module's children at once would exceed.
+struct Turn;
+
+impl Turn {
+    fn take(module: &str) -> Self {
+        let mut running = RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while running.1 > 0 && (running.0 != module || ONE_AT_A_TIME.contains(&module)) {
+            running = TURN_ENDED
+                .wait(running)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        if running.1 == 0 {
+            running.0 = module.to_owned();
+        }
+        running.1 += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut running = RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        running.1 -= 1;
+        TURN_ENDED.notify_all();
+    }
 }
