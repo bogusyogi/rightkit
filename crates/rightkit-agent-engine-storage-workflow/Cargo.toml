@@ -27,5 +27,7 @@ rightkit-workflow = { version = "0.2.1", path = "../rightkit-workflow", features
 [features]
 # The workflow journal writer, repository and triggers. Without it the crate holds only the error type.
 workflow = ["dep:rightkit-workflow"]
-# Fault injection for the rollback tests in rightkit-agent-engine-storage.
-test-support = ["workflow"]
+
+[dev-dependencies]
+# Path only, so publishing drops it: the tests run the workflow code against the storage crate's real migrations.
+rightkit-agent-engine-storage = { path = "../rightkit-agent-engine-storage", features = ["workflow"] }

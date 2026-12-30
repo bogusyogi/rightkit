@@ -31,7 +31,5 @@ tracing = { version = "0.1" }
 workflow = ["rightkit-agent-engine-storage-workflow/workflow"]
 
 [dev-dependencies]
-rightkit-agent-engine-storage-workflow = { version = "0.1.0", path = "../rightkit-agent-engine-storage-workflow", features = ["test-support"] }
-serde_json = { version = "1" }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 tempfile = { version = "3" }

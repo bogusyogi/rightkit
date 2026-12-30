@@ -144,8 +144,7 @@ impl<'a> WorkflowJournalWriter<'a> {
 
     /// Idempotently commit one reduced command. A duplicate returns its
     /// original outcome; every authoritative write shares one transaction.
-    #[doc(hidden)]
-    pub fn apply_command(
+    pub(crate) fn apply_command(
         &self,
         command: &WorkflowCommandRow,
         outcome_json: &str,
@@ -981,30 +980,33 @@ fn format_unix_as_iso(secs: i64) -> String {
         .unwrap_or_default()
 }
 
-#[cfg(feature = "test-support")]
-impl WorkflowJournalWriter<'_> {
-    /// `apply_command` that fails at `fail_at`, for the storage crate's rollback test.
-    #[doc(hidden)]
-    pub fn apply_command_with_fault(
-        &self,
-        command: &WorkflowCommandRow,
-        outcome_json: &str,
-        event: &JournalAppend<'_>,
-        projection: &ProjectionUpdate<'_>,
-        fail_at: WorkflowCommandBoundary,
-    ) -> Result<WorkflowCommandApplyOutcome> {
-        self.apply_command_at_boundary(
-            command,
-            outcome_json,
-            event,
-            projection,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(fail_at),
-        )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl WorkflowJournalWriter<'_> {
+        /// `apply_command` that fails at `fail_at`, for the rollback test in `workflow.rs`.
+        pub(crate) fn apply_command_with_fault(
+            &self,
+            command: &WorkflowCommandRow,
+            outcome_json: &str,
+            event: &JournalAppend<'_>,
+            projection: &ProjectionUpdate<'_>,
+            fail_at: WorkflowCommandBoundary,
+        ) -> Result<WorkflowCommandApplyOutcome> {
+            self.apply_command_at_boundary(
+                command,
+                outcome_json,
+                event,
+                projection,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(fail_at),
+            )
+        }
     }
 }
