@@ -372,7 +372,8 @@ does not wait. On 30 December 46 new names held up a finished batch for most of 
 2. The merger puts the name in the queue at once and publishes it as `0.0.1`, one every 10 minutes, all day, next to
    other work. It does not wait for the batch, for the crate's users, for the second machine or for a finished API.
 3. The only check is whether the name is new. "It doesn't need to be green, it doesn't need to pass tests, it doesn't need
-   to be anything." No test, no Gate pass, no review. RightKit crates it needs that are not live are left out of the claim.
+   to be anything." No test, no Gate pass, no review: `right-publish claim --commit SHA rightkit-NAME...`, from any pushed
+   branch. The claim holds the crate's code without its dependencies, so nothing has to be live first.
 4. The first release that others use is `0.1.0` and goes out like every update, with the usual checks on both machines.
    Nothing depends on a `0.0.x`.
 

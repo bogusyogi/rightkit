@@ -312,6 +312,14 @@ impl Recovery {
         self.account_answer(status, body)
     }
 
+    /// The account the Cloudflare proof named.
+    pub fn account_id(&self) -> Result<&str> {
+        self.signed_in
+            .as_ref()
+            .map(|signed| signed.account_id.as_str())
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))
+    }
+
     /// Deterministic 32-byte WebAuthn PRF evaluation salt (hex) for this proven account's recovery passkey.
     pub fn prf_salt_hex(&self) -> Result<String> {
         let signed = self

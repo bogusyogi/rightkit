@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Breaking (`WASM_ABI_VERSION = 11`): `recover_complete` is refused (`conflict`) before anything is sent where a vault is held, unless `replace: true`. The new `recover_local` says whose vault that is, whether it was ever synced and whether changes may be unsent. The answer has `stored` and `codeActive`: the old recovery code works until the new one has been sent (`recovery_code_active`), and no code is given that never would. `forget_vault` removes a locked vault from this browser.
+- Fixed: a recovery in a browser that holds a vault changed the password on the server and then could not store the vault. The recovered vault now takes its place in one write, sync address included.
+- Fixed: `sign_in_prove` is refused before anything is sent where a vault is held.
+
 ## 0.8.0
 
 - Breaking (`WASM_ABI_VERSION = 10`): `sign_in_session`, `recover_bind_session` and the sign-up action `session` use the session of the account site, on a host of its own; its cookie is sent only where the core says so. `SignUpView.fromSession`.

@@ -42,6 +42,93 @@ pub trait BundleSource {
     async fn load(&self) -> Result<WorkerBundle>;
 }
 
+/// The vault Worker's name in `@rightkit/cloudflare-workers`, and the folder of its files there.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+const VAULT_WORKER: &str = "vault-sync";
+
+/// `manifest.json` of `@rightkit/cloudflare-workers`: the Workers it holds, by name.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+struct Package {
+    schema: String,
+    workers: BTreeMap<String, Manifest>,
+}
+
+/// One Worker of the package: what it needs and its files.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+pub(crate) struct Manifest {
+    main_module: String,
+    compatibility_date: String,
+    #[serde(default)]
+    compatibility_flags: Vec<String>,
+    pub files: Vec<ManifestFile>,
+}
+
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+pub(crate) struct ManifestFile {
+    pub path: String,
+    content_type: String,
+    sha256: String,
+}
+
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+impl Manifest {
+    pub fn read(json: &[u8]) -> Result<Self> {
+        let mut package: Package = serde_json::from_slice(json).map_err(|_| Error::storage())?;
+        if package.schema != "rightkit-cloudflare-workers/1" {
+            return Err(Error::storage());
+        }
+        package
+            .workers
+            .remove(VAULT_WORKER)
+            .ok_or_else(Error::storage)
+    }
+
+    /// Where the package keeps `file`.
+    pub fn place(file: &ManifestFile) -> String {
+        format!("{VAULT_WORKER}/{}", file.path)
+    }
+
+    /// The bundle, given what each of [`Self::files`] holds, in order. The set-up checks the hashes.
+    pub fn bundle(self, contents: Vec<Vec<u8>>) -> WorkerBundle {
+        WorkerBundle {
+            main_module: self.main_module,
+            compatibility_date: self.compatibility_date,
+            compatibility_flags: self.compatibility_flags,
+            parts: self
+                .files
+                .into_iter()
+                .zip(contents)
+                .map(
+                    |(file, content)| rightkit_cloudflare_setup::WorkerModulePart {
+                        content,
+                        name: file.path,
+                        content_type: file.content_type,
+                        sha256: file.sha256,
+                    },
+                )
+                .collect(),
+        }
+    }
+}
+
 /// `rightkit-cloudflare-setup`, making its calls through the host's [`Outbound`].
 pub struct CloudflareSetupProvisioner<O, B> {
     pub outbound: O,

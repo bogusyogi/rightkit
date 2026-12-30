@@ -34,12 +34,12 @@ pub const ULTRA_MACOS_ROUTE: &str = "/parakeet/macos/ultra.tar.gz";
 
 /// SHA-256 (64 hex) of the whole release archive.
 pub const ULTRA_WINDOWS_SHA256: &str =
-    "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9";
+    "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e";
 pub const ULTRA_MACOS_SHA256: &str =
     "23610964221771e5a608c76d87d57802aecdacb549e27127c4d03b8feac2d4ee";
 
 /// Archive size in bytes (also pinned in `spec()`'s archive source).
-pub const ULTRA_WINDOWS_ARCHIVE_BYTES: Option<u64> = Some(316_610_098);
+pub const ULTRA_WINDOWS_ARCHIVE_BYTES: Option<u64> = Some(317_169_546);
 pub const ULTRA_MACOS_ARCHIVE_BYTES: Option<u64> = Some(391_192_167);
 
 /// Files that must exist in a complete Windows Ultra directory. The archive
@@ -90,13 +90,13 @@ const ULTRA_ARCHIVE_URL: &str = concat!(
 const ULTRA_FILES: &[SpecFile] = &[
     SpecFile {
         path: "config.json",
-        sha256: Some("0cfca69c4ae6930ecfa1ccc863f846a3e5a40e120d858161c31ece009dbe9734"),
-        size: Some(125),
+        sha256: Some("ea8bc6aff33d3c8f4eb3ce781596afb7cb434c40d02229fe1c246ecfbb7710c8"),
+        size: Some(131),
     },
     SpecFile {
         path: "encoder-model.onnx",
-        sha256: Some("e722a24615f5467496eea50a3f1cbb43636b7a0ec01999a1bfbe1656aaf5fd7b"),
-        size: Some(343814723),
+        sha256: Some("9e0a2b0ba99e3de4167cec7ae764ad2e1f591844ba7c94b9a8a1068bf6041a10"),
+        size: Some(343818153),
     },
     SpecFile {
         path: "decoder_joint-model.onnx",
@@ -247,7 +247,7 @@ const ULTRA_FILES: &[SpecFile] = &[
 ];
 
 #[cfg(not(target_os = "macos"))]
-const ULTRA_SIZE_HINT_BYTES: u64 = 363322003;
+const ULTRA_SIZE_HINT_BYTES: u64 = 363325439;
 #[cfg(target_os = "macos")]
 const ULTRA_SIZE_HINT_BYTES: u64 = 432894292;
 

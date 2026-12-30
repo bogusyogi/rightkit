@@ -171,6 +171,8 @@ export interface ProviderRedirect {
 
 /** The generated `RecoveryMachine` (`recovery.rs`, Contracts 1.2 + 1.4 + R9). */
 export interface RecoveryMachineHandle {
+  /** The account the Cloudflare proof named. */
+  accountId(): string;
   cfAnswer(status: number, body: string): void;
   prfSaltHex?(): string;
   accountAnswer(status: number, body: string): string;

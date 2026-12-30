@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking: `BUNDLE_DIR`, and the Worker host's `BUNDLE` bucket, hold the `dist` of `@rightkit/cloudflare-workers` as published. The hand-made `manifest.json` of one Worker is no longer read.
+
+## 0.3.0
+
+- The `server` feature and the program `rightkit-account-service`: the service on a server of its own, with SQLite, a ticket key made at the first start, and the vault Worker bundle in a folder. The settings have the Worker host's names.
+
 ## 0.2.0
 
 - Breaking: `AccountConfig::app` and `ProvisionRequest::app` name the app served (`WARD` or `PRANA`). Tickets, password checks, the vault claim and the Cloudflare names all come from it, and one app's sessions are refused by another's service. The Worker host requires the `APP_PROFILE` setting. `VAULT_APP` is gone.

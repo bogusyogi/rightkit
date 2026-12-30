@@ -182,6 +182,11 @@ features = "control,in-app-shot,wv2-0_39"
 [workspace.rightkit-automation]
 features = "desktop-context"
 
+# The native server and its tests are off by default: the default host is the Cloudflare Worker.
+
+[workspace.rightkit-account-service]
+features = "server"
+
 # Two regression tests stand in for another computer and for installed programs; the stand-ins are off by default.
 
 [workspace.rightkit-chat-bridge-adapters]
@@ -710,8 +715,8 @@ kind = "go"
 toolchain = "go1.27.5"
 extra_reads = ["crates/rightkit-qa/src/embedded/mod.rs", "crates/rightkit-qa-host/src/service/session.rs", "crates/rightkit-tauri-shell/src/devtools.rs"]
 build = [
-  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}"] },
-  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}"] },
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}", "bin/right-model{exe}"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-upload{exe}", "bin/right-package{exe}", "bin/right-direct{exe}", "bin/right-listings{exe}", "bin/right-model{exe}"] },
 ]
 tests = ["go vet ./...", "go test ./..."]
 

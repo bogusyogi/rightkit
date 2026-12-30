@@ -534,13 +534,13 @@ pub struct ParakeetUltraPins {
 const PARAKEET_ULTRA_WINDOWS_FILES: &[SpecFile] = &[
     SpecFile {
         path: "config.json",
-        sha256: Some("0cfca69c4ae6930ecfa1ccc863f846a3e5a40e120d858161c31ece009dbe9734"),
-        size: Some(125),
+        sha256: Some("ea8bc6aff33d3c8f4eb3ce781596afb7cb434c40d02229fe1c246ecfbb7710c8"),
+        size: Some(131),
     },
     SpecFile {
         path: "encoder-model.onnx",
-        sha256: Some("e722a24615f5467496eea50a3f1cbb43636b7a0ec01999a1bfbe1656aaf5fd7b"),
-        size: Some(343_814_723),
+        sha256: Some("9e0a2b0ba99e3de4167cec7ae764ad2e1f591844ba7c94b9a8a1068bf6041a10"),
+        size: Some(343_818_153),
     },
     SpecFile {
         path: "decoder_joint-model.onnx",
@@ -574,10 +574,10 @@ const PARAKEET_ULTRA_WINDOWS_FILES: &[SpecFile] = &[
 /// `parakeet_tdt_ultra_static1500_fp16int4_20261022/`. The archive also carries a
 /// 1,252-byte `manifest.json` that is deliberately not listed (the store writes its own).
 pub const PARAKEET_ULTRA_WINDOWS_PINS: Option<ParakeetUltraPins> = Some(ParakeetUltraPins {
-    archive_sha256: "0ad7f5a2a6911ccb5315c53602f2ab14a37aa9ffd8446b2e69d20a73745d59b9",
-    archive_size: 316_610_098,
+    archive_sha256: "f9193ee291319eb29f65417a587ef3335184d8eb55b2a5bbd3e5e8d06a10fb1e",
+    archive_size: 317_169_546,
     files: PARAKEET_ULTRA_WINDOWS_FILES,
-    installed_size_bytes: 363_322_003,
+    installed_size_bytes: 363_325_439,
 });
 
 const PARAKEET_ULTRA_MACOS_FILES: &[SpecFile] = &[

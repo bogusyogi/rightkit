@@ -75,11 +75,7 @@ func (s *Service) Publish(plan *Plan, apply bool) (*Result, error) {
 	if plan.Repository != "" {
 		return s.publishGitHub(plan, apply)
 	}
-	token, err := s.Token("cloudflare")
-	if err != nil {
-		return nil, err
-	}
-	access, err := r2Keys(s.Client, s.Cloudflare, token)
+	store, err := s.open(plan.Bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +86,6 @@ func (s *Service) Publish(plan *Plan, apply bool) (*Result, error) {
 			return nil, err
 		}
 	}
-	store := &storage{client: s.Client, endpoint: s.R2, bucket: plan.Bucket, keys: access, wait: s.Wait}
 	feed, err := s.feed(plan)
 	if err != nil {
 		return nil, err

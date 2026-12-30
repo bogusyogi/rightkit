@@ -527,3 +527,16 @@ test("G47: a past failure that is back is refused, and an open one is listed onl
   assert.deepEqual(problems([], { R2: "owner" }), ["R2: R2 holds again"]);
   assert.deepEqual(problems([], { R3: "owner" }), ["R3: R3 is listed as open but has no check in regressions.json"]);
 });
+
+test("G48: tests behind a feature that no build turns on are refused, and pass once .gate.toml names it", (t) => {
+  const crate = {
+    ...RIGHTKIT,
+    "crates/rightkit-a/Cargo.toml": '[package]\nname = "rightkit-a"\nversion = "0.1.0"\n[features]\nserver = []\n',
+    "crates/rightkit-a/src/lib.rs": "",
+    "crates/rightkit-a/tests/server.rs": '#![cfg(feature = "server")]\n#[test]\nfn answers() {}\n',
+  };
+  const refused = run("feature-tests-run", t, { ...crate, ".gate.toml": "" });
+  assert.equal(refused.length, 1);
+  assert.match(refused[0].problem, /rightkit-a: the gate never runs the tests behind server/);
+  assert.deepEqual(run("feature-tests-run", t, { ...crate, ".gate.toml": '[workspace.rightkit-a]\nfeatures = "server"\n' }), []);
+});
