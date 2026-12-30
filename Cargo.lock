@@ -16445,7 +16445,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",

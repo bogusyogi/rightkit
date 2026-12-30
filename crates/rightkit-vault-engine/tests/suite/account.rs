@@ -6,7 +6,7 @@ use rightkit_password_vault::engine::{CommandSet, DeviceKeyStore, Sink, VaultCom
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_engine::account::{
     AccountCommands, Worker, WorkerCall, ACCOUNT_BROWSER_BEGIN, ACCOUNT_BROWSER_FINISH,
-    ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
+    ACCOUNT_BROWSER_OPEN, ACCOUNT_CREATE, ACCOUNT_SIGN_IN,
 };
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -53,7 +53,7 @@ impl Transport for Service {
             (
                 200,
                 json!({ "account_id": "made-up-account", "access_ticket": "t", "ticket_expires_at": 1,
-                    "sync_worker_url": self.vault_at }),
+                    "level1_session": "made-up-session", "sync_worker_url": self.vault_at }),
             )
         };
         Ok((answer.0, answer.1.to_string().into_bytes()))
@@ -165,11 +165,7 @@ fn come_back(port: &str, query: &str) -> std::io::Result<String> {
 
 #[test]
 fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password() {
-    for (vault_at, refusal) in [
-        (None, "no_vault"),
-        // The stand-in for the sync server refuses the ticket: the sign-in itself went through.
-        (Some("https://vault.example.workers.dev"), "login_refused"),
-    ] {
+    for vault_at in [None, Some("https://vault.example.workers.dev")] {
         let dir = std::env::temp_dir().join(format!(
             "rk-browser-{}-{}",
             std::process::id(),
@@ -193,9 +189,19 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
                 .call(method, &params, false, &sink)
                 .map_err(|e| e.code.to_string())
         };
-        let finish = || call(ACCOUNT_BROWSER_FINISH, json!({ "password": MASTER }));
+        let finish = || call(ACCOUNT_BROWSER_FINISH, json!({}));
+        let open = || call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+        assert_eq!(
+            open().err().as_deref(),
+            Some("signed_out"),
+            "nobody signed in"
+        );
         assert_eq!(finish().err().as_deref(), Some("browser"), "none was begun");
 
+        let new = call(ACCOUNT_BROWSER_BEGIN, json!({ "new": true })).unwrap_or_default();
+        assert!(new["page"]
+            .as_str()
+            .is_some_and(|p| p.contains("/sign-in/app/new?redirect_uri=")));
         let begun = call(ACCOUNT_BROWSER_BEGIN, json!({})).unwrap_or_default();
         let page = begun["page"].as_str().unwrap_or_default().to_string();
         assert!(page.starts_with(
@@ -212,8 +218,18 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
             let own = come_back(&port, &format!("code=made-up-code&state={state}"));
             (other, own)
         });
-        assert_eq!(finish().err().as_deref(), Some(refusal));
+        let finished = finish();
         assert!(browser.join().is_ok_and(|(_, own)| own.is_ok()));
+        if vault_at.is_none() {
+            // Said before a master password is asked for.
+            assert_eq!(finished.err().as_deref(), Some("no_vault"));
+            assert_eq!(open().err().as_deref(), Some("signed_out"));
+        } else {
+            assert_eq!(finished.ok(), Some(json!({ "account": "made-up-account" })));
+            // The stand-in for the sync server refuses every password: each try has a ticket of its own.
+            assert_eq!(open().err().as_deref(), Some("login_refused"));
+            assert_eq!(open().err().as_deref(), Some("login_refused"));
+        }
 
         let sent = service.sent.lock().map(|s| s.clone()).unwrap_or_default();
         let asked = sent.first().cloned().unwrap_or_default();
@@ -222,6 +238,10 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
             "https://ward.orthiclabs.com/api/account/v1/login/app"
         );
         assert!(asked.1.contains("made-up-code") && !asked.1.contains("stolen"));
+        let again = sent.iter().filter(|(url, body)| {
+            url.ends_with("/login/again") && body.contains("made-up-session")
+        });
+        assert_eq!(again.count(), if vault_at.is_some() { 2 } else { 0 });
         assert!(sent.iter().all(|(_, body)| !body.contains(MASTER)));
         assert!(!dir.join("vault").exists(), "nothing was written");
         let _removed = std::fs::remove_dir_all(&dir).is_ok();

@@ -6,60 +6,80 @@ import { EngineError } from "./engine.js";
 const PAGE = "https://ward.example.test/sign-in/app";
 
 /** The engine is what decides; this stands in for its answers only. */
-function engine(refuseAt?: string) {
+function engine(refuse: Record<string, string> = {}) {
   const calls: string[] = [];
   const answer = async <T>(name: string, value: T): Promise<T> => {
     calls.push(name);
-    if (name === refuseAt) throw new EngineError("login_refused", "refused");
+    const code = refuse[name];
+    if (code !== undefined) throw new EngineError(code, "refused");
     return value;
   };
   return {
     calls,
+    refuse,
     vault: {
-      accountBrowserBegin: () => answer("begin", { page: PAGE }),
+      accountBrowserBegin: (isNew?: boolean) => answer(isNew ? "begin new" : "begin", { page: PAGE }),
       accountBrowserFinish: () => answer("finish", { account: "made-up-account" }),
+      accountBrowserOpen: () => answer("open", { account: "made-up-account" }),
       unlock: () => answer("unlock", {}),
     },
   };
 }
 
-test("the browser is opened after the engine listens, and the vault is unlocked and the password dropped", async () => {
+test("the browser comes first, then the master password, which is dropped once the vault is open", async () => {
   const { calls, vault } = engine();
-  let opened = 0;
-  const form = createAccountForm({ vault, open: (page) => { calls.push(page); }, onUnlocked: () => { opened += 1; } });
+  let unlocked = 0;
+  const form = createAccountForm({ vault, open: (page) => { calls.push(page); }, onUnlocked: () => { unlocked += 1; } });
+  await form.start(true);
+  assert.deepEqual(form.getState(), { password: "", step: "password", refusal: undefined });
+  await form.open();
   form.type("made-up master words");
-  await form.signIn();
-  assert.deepEqual(calls, ["begin", PAGE, "finish", "unlock"]);
-  assert.equal(opened, 1);
+  await form.open();
+  assert.deepEqual(calls, ["begin new", PAGE, "finish", "open", "unlock"], "an empty password asks nothing");
+  assert.equal(unlocked, 1);
   assert.equal(form.getState().password, "");
 });
 
-test("a refusal keeps what was typed and gives the engine's code", async () => {
-  const { vault } = engine("finish");
+test("a wrong master password is tried again here, and a sign-in that ran out goes back to the start", async () => {
+  const { calls, refuse, vault } = engine({ open: "login_refused" });
   const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => assert.fail("nothing was unlocked") });
+  await form.start();
+  form.type("not the one");
+  await form.open();
+  assert.deepEqual(form.getState(), { password: "", step: "password", refusal: "login_refused" });
+  refuse["open"] = "signed_out";
   form.type("made-up master words");
-  await form.signIn();
-  assert.deepEqual(form.getState(), { password: "made-up master words", step: "form", refusal: "login_refused" });
+  await form.open();
+  assert.deepEqual(form.getState(), { password: "", step: "start", refusal: "signed_out" });
+  assert.equal(calls.filter((c) => c === "begin").length, 1, "the browser was opened once");
 });
 
-test("pressing again starts over, and the end of the first says nothing", async () => {
-  let refuseFirst = (_: Error): void => undefined;
-  let waits = 0;
+test("an account without a vault says so before a master password is asked for", async () => {
+  const { vault } = engine({ finish: "no_vault" });
+  const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => undefined });
+  await form.start();
+  assert.deepEqual(form.getState(), { password: "", step: "start", refusal: "no_vault" });
+});
+
+test("starting again or leaving silences the wait before it", async () => {
+  const ends: Array<(e: Error) => void> = [];
   const vault = {
     accountBrowserBegin: async () => ({ page: PAGE }),
-    accountBrowserFinish: () => {
-      waits += 1;
-      return waits === 1 ? new Promise<never>((_, reject) => { refuseFirst = reject; }) : new Promise<never>(() => undefined);
-    },
+    accountBrowserFinish: () => new Promise<never>((_, reject) => { ends.push(reject); }),
+    accountBrowserOpen: async () => ({ account: "a" }),
     unlock: async () => undefined,
   };
   const form = createAccountForm({ vault, open: () => undefined, onUnlocked: () => undefined });
-  const first = form.signIn();
-  await new Promise((resolve) => { setImmediate(resolve); });
-  void form.signIn();
-  await new Promise((resolve) => { setImmediate(resolve); });
-  assert.equal(waits, 2);
-  refuseFirst(new EngineError("browser", "ended"));
+  const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+  const first = form.start();
+  await settle();
+  const second = form.start();
+  await settle();
+  ends[0]?.(new EngineError("browser", "ended"));
   await first;
-  assert.deepEqual(form.getState(), { password: "", step: "browser", refusal: undefined });
+  assert.equal(form.getState().step, "browser");
+  form.cancel();
+  ends[1]?.(new EngineError("browser", "ended"));
+  await second;
+  assert.deepEqual(form.getState(), { password: "", step: "start", refusal: undefined });
 });
