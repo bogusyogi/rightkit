@@ -88,10 +88,11 @@ impl<H: ShareHost> Supervisor<H> {
         let identity = self
             .held_identity()
             .ok_or_else(|| self.host.text(Text::WaitingForIdentity))?;
-        Service::start_secret(
+        Service::start_secret_checked(
             config,
             &identity,
             Arc::new(move |event| self.on_event(event)),
+            Arc::new(move |fingerprint: &str| self.host.lan_standing(fingerprint)),
         )
         .map_err(|e| self.host.error_words(&e))
     }

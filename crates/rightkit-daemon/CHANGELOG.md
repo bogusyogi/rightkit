@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.18
+
+- Fix: restart loops now end (Pulse #570). `resident_supervisor` retries an engine that used up its runs `EXHAUSTED_RETRIES` times, each after twice the wait, then stays `Exhausted` until `restart`. `supervision` sits out `crash_latch::LATCHES_BEFORE_GIVING_UP` latches (each twice as long), then exits `crash_latch::EXIT_GAVE_UP`, which `resident_supervisor` does not restart. `ui_supervisor` lifts a latch on its own twice (each wait doubled), then holds it until `retry` or the daily try; a window that stays up starts the count again.
+- Giving up is not for good: after the last retry there is one start every `REVIVE_EVERY` (24 h; `revive_every` replaces it), and one at once when the program file changes. A start that stays up ends the state; one that fails waits again, with no quick retries. `ResidentSupervisor::next_try_ms` and `UiSupervisor::next_try` say when the next start comes, and `ResidentSupervisor::published` adds "next try in N h" to the status words. `CrashLatch::cooldown` and `CrashLatch::gave_up` say how long the last latch is and whether it was the final one; a caller of `CrashLatch` that never clears it must ask `gave_up`, since no latch follows the last. No public type changed its shape.
+- Fixed: an engine taken over from another host that stays up starts the count of its runs again.
+
 ## 0.9.17
 
 - Re-exported `verify_peer_uid_in` and `verify_parent_signed` from `rightkit-daemon-lan` 0.1.1.

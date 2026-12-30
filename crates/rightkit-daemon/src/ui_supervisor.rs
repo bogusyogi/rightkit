@@ -3,6 +3,7 @@
 //! retire a copy left over from an earlier run. The host builds the command line, names the
 //! events and files, words the states and keeps the records.
 
+use crate::resident_supervisor::REVIVE_EVERY;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -148,11 +149,23 @@ struct Supervision {
     launched: Option<Instant>,
     launched_ms: u64,
     stall: Option<Cooldown>,
+    /// Latches released on their own since the window last stayed up.
+    releases: u32,
+    /// The one start after giving up: an exit latches again at once.
+    probing: bool,
+    /// The program file's change time when the latch closed.
+    latched_program: Option<SystemTime>,
 }
+
+/// How many times a latch lifts on its own, each after twice the wait of the one before. After
+/// the last one there is one start every `revive_every`, and one at once when the program file
+/// changes (an update).
+const LATCH_RELEASES: u32 = 2;
 
 pub struct UiSupervisor<H: UiHost + 'static> {
     host: H,
     config: UiConfig,
+    revive_every: Duration,
     owner: OwnerPipe,
     child: Mutex<Option<OwnedChild>>,
     supervision: OnceLock<Mutex<Supervision>>,
@@ -193,6 +206,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         Self {
             host,
             config,
+            revive_every: REVIVE_EVERY,
             owner: OwnerPipe::new(owner_domain),
             child: Mutex::new(None),
             supervision: OnceLock::new(),
@@ -234,6 +248,9 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
                 launched: None,
                 launched_ms: 0,
                 stall: None,
+                releases: 0,
+                probing: false,
+                latched_program: None,
             })
         }))
     }
@@ -307,7 +324,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             None => state.restarts.started(at),
         };
         match state.restarts.exited(generation, at) {
-            RestartOutcome::Restart(permit) => {
+            RestartOutcome::Restart(permit) if !state.probing => {
                 state.permit = Some(permit);
                 false
             }
@@ -320,6 +337,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
                 self.host.log("hub_latched", &[("reason", reason.as_str())]);
                 state.latched = Some(latch);
                 state.latched_at = Some(now);
+                state.latched_program = self.program_time();
                 true
             }
         }
@@ -396,6 +414,35 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         }
     }
 
+    /// Replaces [`REVIVE_EVERY`].
+    pub const fn revive_every(mut self, every: Duration) -> Self {
+        self.revive_every = every;
+        self
+    }
+
+    /// How long until a latch lifts on its own; `None` when nothing is latched, or the process
+    /// refused to run.
+    pub fn next_try(&self) -> Option<Duration> {
+        let state = self.supervision();
+        state.latched?;
+        let since = state.latched_at?.elapsed();
+        Some(self.latch_wait(state.releases).saturating_sub(since))
+    }
+
+    fn latch_wait(&self, releases: u32) -> Duration {
+        if releases >= LATCH_RELEASES {
+            self.revive_every
+        } else {
+            self.config.latch_cooldown * 2u32.pow(releases)
+        }
+    }
+
+    fn program_time(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.host.locate()?)
+            .and_then(|meta| meta.modified())
+            .ok()
+    }
+
     /// Lifts a latch and tries again at once.
     pub fn retry(&'static self) {
         let was_latched = {
@@ -405,6 +452,8 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             state.restarts.reset_budget();
             state.next_start = None;
             state.permit = None;
+            state.releases = 0;
+            state.probing = false;
             was_latched
         };
         self.host
@@ -580,6 +629,8 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         {
             let mut state = self.supervision();
             state.latched = None;
+            state.releases = 0;
+            state.probing = false;
             state.restarts.reset_budget();
             state.next_start = None;
             state.permit = None;
@@ -608,6 +659,8 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             Some((Look::Exited(_), _)) => *child = None,
             None => {}
         }
+        // What ran before is gone: its start time says nothing about what answers now.
+        self.supervision().launched = None;
         let _stop_flag = stop_flag;
         if self.signal_event(&show) {
             return true;
@@ -711,6 +764,17 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         self.announce();
     }
 
+    /// A process that stayed up for `exit_window` starts the count of latches again.
+    fn settle(&self, state: &mut Supervision, now: Instant) {
+        if state
+            .launched
+            .is_some_and(|at| now.saturating_duration_since(at) >= self.config.exit_window)
+        {
+            state.releases = 0;
+            state.probing = false;
+        }
+    }
+
     fn start_if_gone(&self, reason: &str) {
         let mut child = lock(&self.child);
         if self.quitting.load(Ordering::Relaxed) || self.stopping.load(Ordering::SeqCst) {
@@ -720,7 +784,10 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
         let mut state = self.supervision();
         if let Some(running) = child.as_mut() {
             let code = match self.look(running) {
-                Look::Running => return,
+                Look::Running => {
+                    self.settle(&mut state, now);
+                    return;
+                }
                 Look::Exited(code) => code,
                 Look::Unknown(_) => return,
             };
@@ -765,18 +832,26 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
             }
         }
         if state.latched.is_some() {
-            let cooled = state
-                .latched_at
-                .is_some_and(|at| now.saturating_duration_since(at) >= self.config.latch_cooldown);
-            if !cooled {
+            let given_up = state.releases >= LATCH_RELEASES;
+            let wait = self.latch_wait(state.releases);
+            let due = state.latched_at.is_some_and(|at| {
+                now.saturating_duration_since(at) >= wait
+                    || (given_up && self.program_time() != state.latched_program)
+            });
+            if !due {
                 return;
             }
             state.latched = None;
             state.latched_at = None;
+            if given_up {
+                state.probing = true;
+            } else {
+                state.releases += 1;
+            }
             state.restarts.reset_budget();
             state.next_start = None;
             state.permit = None;
-            let cooldown = self.config.latch_cooldown.as_secs();
+            let cooldown = wait.as_secs();
             self.host.log(
                 "hub_latch_released",
                 &[("cooldown_s", &cooldown.to_string())],
@@ -785,6 +860,7 @@ impl<H: UiHost + 'static> UiSupervisor<H> {
                 .record("hub.latch_released", &[("cooldown_s", cooldown as i64)]);
         }
         if self.listening() {
+            self.settle(&mut state, now);
             return;
         }
         if state.next_start.is_some_and(|at| now < at)
@@ -1001,5 +1077,175 @@ mod tests {
         let status =
             <std::process::ExitStatus as std::os::windows::process::ExitStatusExt>::from_raw(76);
         assert_eq!(classify(Ok(Some(status))), Look::Exited(Some(76)));
+    }
+}
+
+#[cfg(test)]
+mod gives_up_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct Dying {
+        program: PathBuf,
+        spawns: AtomicUsize,
+        /// The next start stays up for about five seconds before it leaves with exit code 1.
+        lives: AtomicBool,
+    }
+
+    impl UiHost for &'static Dying {
+        fn locate(&self) -> Option<PathBuf> {
+            Some(self.program.clone())
+        }
+        fn knows_section(&self, _: &str) -> bool {
+            true
+        }
+        fn command(&self, path: &Path, _: Option<&str>, _: bool) -> Command {
+            let mut command = rightkit_child_process::command_std(path);
+            if self.lives.swap(false, Ordering::SeqCst) {
+                command.args(["/c", "ping -n 6 127.0.0.1 >nul & exit 1"]);
+            } else {
+                command.args(["/c", "exit", "1"]);
+            }
+            command
+        }
+        fn spawned(&self, _: u32) {
+            self.spawns.fetch_add(1, Ordering::SeqCst);
+        }
+        fn stderr_sink(&self) -> Option<Box<dyn FnOnce(ChildStderr)>> {
+            None
+        }
+        fn heartbeat(&self) -> Option<Heartbeat> {
+            None
+        }
+        fn heartbeat_expected(&self) -> bool {
+            false
+        }
+        fn before_stall_check(&self) {}
+        fn describe(&self, _: Latch) -> String {
+            String::new()
+        }
+        fn latched(&self, _: Latch) {}
+        fn status_changed(&self) {}
+        fn record(&self, _: &str, _: &[(&str, i64)]) {}
+        fn log(&self, _: &str, _: &[(&str, &str)]) {}
+        fn os_error(&self, _: &str, _: &windows::core::Error, _: &str) {}
+    }
+
+    fn wait_for(host: &Dying, spawns: usize, within: Duration) {
+        let end = Instant::now() + within;
+        while host.spawns.load(Ordering::SeqCst) < spawns && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(host.spawns.load(Ordering::SeqCst), spawns);
+    }
+
+    type Ui = &'static UiSupervisor<&'static Dying>;
+
+    fn dying(
+        show_event: &'static str,
+        quit_event: &'static str,
+        exit_window: Duration,
+        revive: Duration,
+    ) -> (tempfile::TempDir, PathBuf, &'static Dying, Ui) {
+        let temp = tempfile::tempdir().unwrap();
+        // A real program under its own name that leaves with exit code 1 at once.
+        let program = temp
+            .path()
+            .join(format!("dying-{}.exe", std::process::id()));
+        let system = std::env::var_os("SystemRoot").unwrap();
+        std::fs::copy(Path::new(&system).join(r"System32\cmd.exe"), &program).unwrap();
+        let host: &'static Dying = Box::leak(Box::new(Dying {
+            program: program.clone(),
+            spawns: AtomicUsize::new(0),
+            lives: AtomicBool::new(false),
+        }));
+        let ui: &'static UiSupervisor<&'static Dying> = Box::leak(Box::new(
+            UiSupervisor::new(
+                host,
+                UiConfig {
+                    exe_name: "dying.exe",
+                    show_event,
+                    quit_event,
+                    ready_section: "overview",
+                    window_class: "none",
+                    window_titles: &[],
+                    exit_spawner_rejected: 76,
+                    exit_refused: 79,
+                    supervisor_thread: "test-ui",
+                    retry_thread: "test-ui-retry",
+                    tick: Duration::from_millis(20),
+                    restart_spacing: Duration::from_millis(20),
+                    latch_exits: 2,
+                    exit_window,
+                    latch_cooldown: Duration::from_millis(100),
+                    forwarded_within: Duration::ZERO,
+                    heartbeat_stale: Duration::from_secs(90),
+                    stall_spacing: Duration::from_secs(600),
+                    reap_bound: Duration::from_secs(5),
+                    exit_bound: Duration::from_secs(1),
+                },
+                "rightkit.test.command.v1",
+            )
+            .revive_every(revive),
+        ));
+        (temp, program, host, ui)
+    }
+
+    fn touch(program: &Path) {
+        std::fs::File::options()
+            .append(true)
+            .open(program)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_window_that_keeps_dying_is_given_up_then_gets_one_start_per_period_and_per_update() {
+        let (_temp, program, host, ui) = dying(
+            "Local\\rightkit.test.gives_up.show.",
+            "Local\\rightkit.test.gives_up.quit.",
+            Duration::from_secs(60),
+            Duration::from_secs(3),
+        );
+        ui.supervise();
+        // Three rounds of two starts, then nothing until the period.
+        wait_for(host, 6, Duration::from_secs(15));
+        std::thread::sleep(Duration::from_secs(1));
+        wait_for(host, 6, Duration::ZERO);
+        assert!(ui.next_try().is_some());
+        // One start per period and no quick retries after it.
+        wait_for(host, 7, Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(1500));
+        wait_for(host, 7, Duration::ZERO);
+        // The program file changes: one start at once.
+        touch(&program);
+        wait_for(host, 8, Duration::from_secs(1));
+        ui.terminate();
+    }
+
+    #[test]
+    fn a_window_that_stays_up_starts_the_count_again() {
+        let (_temp, program, host, ui) = dying(
+            "Local\\rightkit.test.stays_up.show.",
+            "Local\\rightkit.test.stays_up.quit.",
+            Duration::from_secs(3),
+            Duration::from_secs(3600),
+        );
+        ui.supervise();
+        wait_for(host, 6, Duration::from_secs(15));
+        // Given up, once the sixth exit was seen: only then does a touch count as an update.
+        let end = Instant::now() + Duration::from_secs(10);
+        while ui.next_try().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ui.next_try().is_some(), "it never gave up");
+        // This time it stays up past the window.
+        host.lives.store(true, Ordering::SeqCst);
+        touch(&program);
+        wait_for(host, 7, Duration::from_secs(5));
+        // Its later exit is a first one: it is started again, not held for the period.
+        wait_for(host, 8, Duration::from_secs(15));
+        ui.terminate();
     }
 }

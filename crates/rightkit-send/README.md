@@ -6,6 +6,8 @@ received files that are never executable. Blocking sockets and threads; no async
 
 Status: `0.4.0` (unpublished). Rust API only: no C ABI is exported and no xcframework is in this repository.
 
+The wire, identity, discovery and `hub` modules live in `rightkit-send-core`; this crate re-exports them.
+
 ## What it owns
 
 - `Service`: starts sharing, keeps the device list, receives after the owner answers, sends

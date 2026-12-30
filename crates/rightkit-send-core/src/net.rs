@@ -102,7 +102,7 @@ impl Identity {
 /// [`Identity`] whose private key is wiped from memory when it is dropped (Pulse issue #664).
 ///
 /// The key is held in a [`Zeroizing`] buffer and there is no `Clone`, so no copy is made that this
-/// crate does not also wipe. [`Service::start_secret`](crate::Service::start_secret) takes one and
+/// crate does not also wipe. [`Service::start_secret`](https://docs.rs/rightkit-send) takes one and
 /// keeps the key only in zeroizing buffers of its own. Limit: the TLS library (rustls over ring)
 /// builds its own signing key from the bytes and does not wipe that. [`ZeroizingIdentity::to_identity`]
 /// makes a plain [`Identity`] copy, which does not wipe either.
@@ -168,7 +168,7 @@ impl ZeroizingIdentity {
     }
 
     /// A plain [`Identity`] with a copy of the key that is not wiped on drop. For a caller that
-    /// still needs the old type; prefer [`Service::start_secret`](crate::Service::start_secret).
+    /// still needs the old type; prefer [`Service::start_secret`](https://docs.rs/rightkit-send).
     pub fn to_identity(&self) -> Identity {
         Identity {
             cert_der: self.cert_der.clone(),
@@ -208,11 +208,13 @@ fn user_agent() -> String {
 
 /// The text rustls gives when a peer's certificate is not the one its
 /// fingerprint names (set by `PinVerifier`). Used to classify the failure.
-pub(crate) const MISMATCH_MESSAGE: &str = "the device's certificate does not match its fingerprint";
+#[doc(hidden)]
+pub const MISMATCH_MESSAGE: &str = "the device's certificate does not match its fingerprint";
 
 /// Whether an I/O error from a connection is the fingerprint mismatch that
 /// `PinVerifier` raises, as opposed to any other failure.
-pub(crate) fn is_identity_mismatch(error: &io::Error) -> bool {
+#[doc(hidden)]
+pub fn is_identity_mismatch(error: &io::Error) -> bool {
     error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<rustls::Error>())
