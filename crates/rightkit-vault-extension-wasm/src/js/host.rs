@@ -145,7 +145,10 @@ impl Client {
         let Some(token) = get(result, "session").as_string() else {
             return;
         };
-        let _ = js_sys::Reflect::delete_property(result.unchecked_ref(), &"session".into());
+        let _ = js_sys::Reflect::delete_property(
+            result.unchecked_ref::<js_sys::Object>(),
+            &"session".into(),
+        );
         self.session.read.set(true);
         *self.session.token.borrow_mut() = Some(token.clone());
         if let Some(area) = self.storage() {
