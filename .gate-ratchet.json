@@ -47,7 +47,8 @@
     "crates/rightkit-transcript": 5
   },
   "p9_crate_src_loc": {
-    "crates/rightkit-agent-server": 206497,
+    "crates/rightkit-agent-engine-core": 20279,
+    "crates/rightkit-agent-server": 206572,
     "crates/rightkit-browser": 21108,
     "crates/rightkit-device-link-core": 20148,
     "crates/rightkit-dictation-inference": 21714,
