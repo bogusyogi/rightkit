@@ -25,8 +25,8 @@ use crate::tool_dispatch_plumbing::{
 };
 use crate::tool_policy::{
     effective_rule_match_for_call, evaluate_tool_guardrails, extract_command_arg, extract_path_arg,
-    names_another, pre_tool_approval_reason, shell_call_of, trigger_arguments, RuleArguments,
-    RuleValues, ToolGuardrailAction, ToolGuardrailDecision,
+    pre_tool_approval_reason, shell_call_of, trigger_arguments, RuleArguments, RuleValues,
+    ToolGuardrailAction, ToolGuardrailDecision,
 };
 use crate::tool_result_store::ToolResultStore;
 use crate::transcript::{tool_result_trust, Transcript};
@@ -52,7 +52,7 @@ use rightkit_agent_engine_runtime_middleware::{
 };
 use rightkit_agent_policy::{
     parse_capability, PermissionDecision, PermissionEngine, PermissionMode, PermissionVerdict,
-    RuleSource, RuleStore, WorkspaceTrust,
+    RuleStore, WorkspaceTrust,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
