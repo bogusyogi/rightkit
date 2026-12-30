@@ -134,7 +134,6 @@ pub struct AccountCommands<T> {
     inner: Arc<dyn CommandSet>,
     transport: T,
     browser: Mutex<InBrowser>,
-    unlisted: Mutex<Option<Unlisted>>,
 }
 
 /// A sign-in in the browser: begun and not yet waited for, or being waited for.
@@ -147,21 +146,12 @@ struct InBrowser {
     session: Option<Zeroizing<String>>,
 }
 
-/// A vault this process brought here and whose computer is not on the account's device list yet, because the connection
-/// went in between. The next try goes on from here; it does not bring the vault again.
-struct Unlisted {
-    account: String,
-    device_id: Value,
-    enroll: Value,
-}
-
 impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
     pub fn new(inner: Arc<dyn CommandSet>, transport: T) -> Self {
         Self {
             inner,
             transport,
             browser: Mutex::default(),
-            unlisted: Mutex::default(),
         }
     }
 
@@ -222,14 +212,6 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
     }
 
     fn needs_no_vault(&self, emit: &Sink) -> JobResult<()> {
-        // A vault this sign-in brought and has not finished with is no other vault.
-        if self
-            .unlisted
-            .lock()
-            .is_ok_and(|unlisted| unlisted.is_some())
-        {
-            return Ok(());
-        }
         let status = self.inner.call("vault.status", &json!({}), false, emit)?;
         if status.get("exists").and_then(Value::as_bool) == Some(false) {
             Ok(())
@@ -401,56 +383,32 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
         )?;
         let state: Value = serde_json::from_slice(&state)
             .map_err(|_| refuse("service_error", "the sync server's answer is not readable"))?;
-        let lost = |_| refuse("service_error", "the sign-in could not go on");
-        let mut unlisted = self.unlisted.lock().map_err(lost)?;
-        if unlisted
-            .as_ref()
-            .is_some_and(|u| u.account != signed.account_id)
-        {
-            return Err(refuse("exists", "this device already has a vault"));
-        }
-        if unlisted.is_none() {
-            let written = self.inner.call(
-                "vault.sync.sign_in",
-                &json!({ "account": signed.account_id, "password": password, "state": state }),
-                false,
-                emit,
-            )?;
-            *unlisted = Some(Unlisted {
-                account: signed.account_id.clone(),
-                device_id: written.get("device_id").cloned().unwrap_or_default(),
-                enroll: written.get("enroll").cloned().unwrap_or_default(),
-            });
-        }
-        let Some(here) = unlisted.as_ref() else {
-            return Err(refuse("service_error", "the sign-in could not go on"));
-        };
-        // The answer to an earlier try may be what got lost.
-        let listed = state["roster"].as_array().is_some_and(|roster| {
-            roster
-                .iter()
-                .any(|entry| !here.device_id.is_null() && entry["device"] == here.device_id)
-        });
-        if !listed {
-            post(
-                "/v2/auth/enroll",
-                Some(&session.session),
-                here.enroll.clone(),
-                "enrolment",
-            )?;
-        }
+        // The server and the settings come first: whatever fails up to here leaves no vault behind, and the next try
+        // starts afresh.
+        let begun = self.inner.call(
+            "vault.sync.sign_in_begin",
+            &json!({ "account": signed.account_id, "password": password, "state": state }),
+            false,
+            emit,
+        )?;
+        post(
+            "/v2/auth/enroll",
+            Some(&session.session),
+            begun.get("enroll").cloned().unwrap_or_default(),
+            "enrolment",
+        )?;
         self.inner.call(
             "vault.sync.configure",
             &json!({ "host": host }),
             false,
             emit,
         )?;
-        let device_id = here.device_id.clone();
-        *unlisted = None;
+        self.inner
+            .call("vault.sync.sign_in_finish", &json!({}), false, emit)?;
         Ok(json!({
             "signed_in": true,
             "account": signed.account_id,
-            "device_id": device_id,
+            "device_id": begun.get("device_id"),
         }))
     }
 }

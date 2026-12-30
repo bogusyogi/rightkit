@@ -765,6 +765,8 @@ mod tests {
             "vault.sync.join_countersign",
             "vault.sync.join_finish",
             "vault.sync.sign_in",
+            "vault.sync.sign_in_begin",
+            "vault.sync.sign_in_finish",
             "vault.recovery.kit",
             "vault.recovery.status",
             "vault.recovery.setup",

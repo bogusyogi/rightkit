@@ -66,10 +66,12 @@ export function createAccountForm({ vault, open, onUnlocked }: AccountSources) {
     open: async (): Promise<void> => {
       if (form.step !== "password" || form.password === "") return;
       const { password } = form;
+      const mine = ++latest;
       set({ step: "opening", refusal: undefined });
       try {
         await vault.accountBrowserOpen(password);
       } catch (e) {
+        if (mine !== latest) return;
         const refusal = codeOf(e);
         // Something else brought a vault meanwhile: its own screen comes next.
         if (refusal === "exists") {

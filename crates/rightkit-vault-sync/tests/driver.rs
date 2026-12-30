@@ -802,10 +802,17 @@ fn a_new_device_signs_in_with_the_password_alone() -> R {
     );
     assert!(!new.file("rkpv").exists());
 
-    let signed = new.run("vault.sync.sign_in", ask(PASSPHRASE))?;
+    assert!(new.try_run("vault.sync.sign_in_finish", json!({})).is_err());
+    // A first try that never reached the server leaves nothing here and does not stop the second.
+    new.run("vault.sync.sign_in_begin", ask(PASSPHRASE))?;
+    assert!(!new.file("rkpv").exists());
+    let signed = new.run("vault.sync.sign_in_begin", ask(PASSPHRASE))?;
     let entry: RosterEntry =
         serde_json::from_value(signed["enroll"]["entry"].clone()).map_err(|e| e.to_string())?;
     server.roster_append(&entry).map_err(|e| format!("{e:?}"))?;
+    assert!(!new.file("rkpv").exists());
+    new.run("vault.sync.sign_in_finish", json!({}))?;
+    assert!(new.try_run("vault.sync.sign_in_finish", json!({})).is_err());
     new.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
     new.sync()?;
     assert_eq!(new.titles()?, ["Synced"]);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- `vault.sync.sign_in_begin` and `vault.sync.sign_in_finish`: a host puts the new device on the server before anything is written here, so a lost connection leaves no vault behind. `vault.sync.sign_in` does both at once, as before.
+
 ## 0.3.1
 
 - `Challenge::with_app` and `RecoveryChallenge::with_app` sign under another app's proof domain.

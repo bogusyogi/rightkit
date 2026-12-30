@@ -248,10 +248,12 @@ fn a_sign_in_through_the_browser_waits_for_its_own_answer_and_sends_no_password(
     }
 }
 
-/// The commands behind the account's: a vault that `vault.sync.sign_in` brings.
+/// The commands behind the account's: a vault is here once `vault.sync.sign_in_finish` wrote it.
 #[derive(Default)]
 struct Window {
     asked: Mutex<Vec<String>>,
+    /// Says that there is no vault even then.
+    forgets: bool,
 }
 
 impl CommandSet for Window {
@@ -262,10 +264,12 @@ impl CommandSet for Window {
     fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
         let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
         asked.push(method.to_owned());
-        let brought = asked.iter().any(|m| m == "vault.sync.sign_in");
+        let brought = !self.forgets && asked.iter().any(|m| m == "vault.sync.sign_in_finish");
         Ok(match method {
             "vault.status" => json!({ "exists": brought }),
-            "vault.sync.sign_in" => json!({ "device_id": "dev-made-up", "enroll": { "entry": 1 } }),
+            "vault.sync.sign_in_begin" => {
+                json!({ "device_id": "dev-made-up", "enroll": { "entry": 1 } })
+            }
             _ => json!({}),
         })
     }
@@ -276,8 +280,6 @@ impl CommandSet for Window {
 struct Lossy {
     account: Service,
     enrolments: Arc<Mutex<u32>>,
-    /// The first enrolment went through; only its answer was lost.
-    kept: bool,
 }
 
 impl Transport for Lossy {
@@ -296,8 +298,7 @@ impl Worker for Lossy {
         } else if call.url.ends_with("/v2/auth/prove") {
             json!({ "session": "made-up-short-session", "expires_at": 4_102_444_800_u64 })
         } else if call.url.ends_with("/v2/auth/header") {
-            let listed = self.kept && *enrolments > 0;
-            json!({ "roster": if listed { json!([{ "device": "dev-made-up" }]) } else { json!([]) } })
+            json!({ "roster": [] })
         } else if call.url.ends_with("/v2/auth/enroll") {
             *enrolments += 1;
             if *enrolments == 1 {
@@ -313,7 +314,7 @@ impl Worker for Lossy {
 
 /// Signs in at the site: the browser comes back with this sign-in's state.
 fn through_the_browser(
-    call: &dyn Fn(&str, Value) -> Result<Value, String>,
+    call: &(dyn Fn(&str, Value) -> Result<Value, String>),
 ) -> Result<Value, String> {
     let begun = call(ACCOUNT_BROWSER_BEGIN, json!({}))?;
     let page = begun["page"].as_str().unwrap_or_default().to_owned();
@@ -333,19 +334,25 @@ fn through_the_browser(
     finished
 }
 
+fn with_a_vault() -> Service {
+    Service {
+        vault_at: Some("https://vault.example.workers.dev"),
+        ..Service::default()
+    }
+}
+
 #[test]
-fn a_connection_lost_at_the_last_step_is_made_good_by_the_next_try() {
-    for kept in [false, true] {
-        let window = Arc::new(Window::default());
+fn a_connection_lost_at_the_last_step_leaves_no_vault_and_the_next_try_works() {
+    for forgets in [false, true] {
+        let window = Arc::new(Window {
+            forgets,
+            ..Window::default()
+        });
         let server = Lossy {
-            account: Service {
-                vault_at: Some("https://vault.example.workers.dev"),
-                ..Service::default()
-            },
-            kept,
+            account: with_a_vault(),
             ..Lossy::default()
         };
-        let commands = AccountCommands::new(window.clone(), server.clone());
+        let commands = AccountCommands::new(window.clone(), server);
         let sink: Sink = Arc::new(|_| {});
         let call = |method: &str, params: Value| {
             commands
@@ -353,35 +360,83 @@ fn a_connection_lost_at_the_last_step_is_made_good_by_the_next_try() {
                 .map_err(|e| e.code.to_string())
         };
         let open = || call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+        let asked = || window.asked.lock().map(|a| a.clone()).unwrap_or_default();
         assert!(through_the_browser(&call).is_ok());
         assert!(open().is_err(), "the enrolment's answer is lost");
+        assert!(!asked().iter().any(|m| m == "vault.sync.sign_in_finish"));
         assert_eq!(
             open().map(|v| v["device_id"].clone()),
-            Ok(json!("dev-made-up")),
-            "kept: {kept}"
+            Ok(json!("dev-made-up"))
         );
-        let asked = window.asked.lock().map(|a| a.clone()).unwrap_or_default();
-        let times = |method: &str| asked.iter().filter(|m| *m == method).count();
-        assert_eq!(times("vault.sync.sign_in"), 1, "the vault is brought once");
-        assert_eq!(times("vault.sync.configure"), 1);
+        let steps: Vec<String> = asked().into_iter().rev().take(3).collect();
         assert_eq!(
-            server.enrolments.lock().map(|e| *e).ok(),
-            Some(if kept { 1 } else { 2 })
+            steps,
+            [
+                "vault.sync.sign_in_finish",
+                "vault.sync.configure",
+                "vault.sync.sign_in_begin"
+            ]
         );
-        // The sign-in is used up, and the vault that is here now is in the way of another.
-        assert_eq!(open().err().as_deref(), Some("exists"));
+        // The sign-in is used up even where no vault is in the way.
+        let next = if forgets { "signed_out" } else { "exists" };
+        assert_eq!(open().err().as_deref(), Some(next));
+    }
+}
+
+/// Holds its answer to the browser's code until it is told to go on.
+struct Held {
+    service: Service,
+    reached: std::sync::mpsc::Sender<()>,
+    go_on: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Transport for Held {
+    fn post(&self, request: &Request) -> Result<(u16, Vec<u8>), String> {
+        self.reached.send(()).map_err(|e| e.to_string())?;
+        let go_on = self.go_on.lock().map_err(|e| e.to_string())?;
+        go_on.recv().map_err(|e| e.to_string())?;
+        self.service.post(request)
+    }
+}
+
+impl Worker for Held {
+    fn call(&self, call: &WorkerCall<'_>) -> Result<(u16, Vec<u8>), String> {
+        self.service.call(call)
     }
 }
 
 #[test]
-fn leaving_the_sign_in_ends_the_wait_and_keeps_nothing() {
+fn an_answer_that_comes_after_the_person_left_is_not_kept() {
+    let (reached, arrived) = std::sync::mpsc::channel();
+    let (release, go_on) = std::sync::mpsc::channel();
     let commands = AccountCommands::new(
         Arc::new(Window::default()),
-        Service {
-            vault_at: Some("https://vault.example.workers.dev"),
-            ..Service::default()
+        Held {
+            service: with_a_vault(),
+            reached,
+            go_on: Mutex::new(go_on),
         },
     );
+    let sink: Sink = Arc::new(|_| {});
+    let call = |method: &str, params: Value| {
+        commands
+            .call(method, &params, false, &sink)
+            .map_err(|e| e.code.to_string())
+    };
+    std::thread::scope(|threads| {
+        let finished = threads.spawn(|| through_the_browser(&call));
+        assert!(arrived.recv().is_ok());
+        assert!(call(ACCOUNT_BROWSER_CANCEL, json!({})).is_ok());
+        assert!(release.send(()).is_ok());
+        assert!(finished.join().is_ok_and(|f| f.is_err()));
+    });
+    let open = call(ACCOUNT_BROWSER_OPEN, json!({ "password": MASTER }));
+    assert_eq!(open.err().as_deref(), Some("signed_out"));
+}
+
+#[test]
+fn leaving_the_sign_in_ends_the_wait_and_keeps_nothing() {
+    let commands = AccountCommands::new(Arc::new(Window::default()), with_a_vault());
     let sink: Sink = Arc::new(|_| {});
     let call = |method: &str, params: Value| {
         commands
