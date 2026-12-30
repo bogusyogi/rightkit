@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Breaking: `useAccountForm` goes to the browser first (`start`, with `true` for a new account) and asks for the master password after it (`open`). `step` is `start`, `browser`, `password` or `opening`. Needs `rightkit-vault-engine` 0.7.0.
+
 ## 0.5.0
 
 - Breaking: `useAccountForm` signs in through the person's own browser (`open`), with the master password only. The form for an address, an account password and a new account is gone, with `accountCreate`, `accountSignIn` and `AccountEntry`: accounts are made at the site. Needs `rightkit-vault-engine` 0.6.1.
