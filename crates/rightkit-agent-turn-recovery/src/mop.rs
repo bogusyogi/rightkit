@@ -9,7 +9,7 @@
 
 use rightkit_agent_engine_protocol::ToolCall;
 use rightkit_cache::prefix::fnv1a_64;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// The closing of the line the shell tool puts before the diff of the files a command changed
 /// (`[<host label>: changed by this command]`, the label is the host's shell notice label).
@@ -123,6 +123,11 @@ pub struct ToolLoopDetector {
     pending: HashMap<String, u64>,
     /// Latest result fingerprint seen per shape.
     last_result: HashMap<u64, u64>,
+    /// Reads recorded by [`Self::record_late_reads`] and not yet judged: call id -> shape and tool.
+    unjudged_reads: HashMap<String, (u64, String)>,
+    /// Shapes and result fingerprints of the reads judged so far.
+    read_shapes: HashSet<u64>,
+    read_results: HashSet<u64>,
 }
 
 impl Default for ToolLoopDetector {
@@ -141,6 +146,9 @@ impl Default for ToolLoopDetector {
             warned_kind: false,
             pending: HashMap::new(),
             last_result: HashMap::new(),
+            unjudged_reads: HashMap::new(),
+            read_shapes: HashSet::new(),
+            read_results: HashSet::new(),
         }
     }
 }
@@ -184,14 +192,53 @@ impl ToolLoopDetector {
         false
     }
 
-    /// Read-only view of the per-shape sliding-window counter. Exposed
-    /// so the sibling idempotency axis (parity P-3) can re-use the
-    /// same shape counts without duplicating bookkeeping.
-    pub fn shape_counts_view(&self) -> &HashMap<u64, usize> {
-        &self.shape_counts
+    /// Forget the repeats of `shape`: the caller knows the workspace changed between them.
+    pub(crate) fn forget_shape(&mut self, shape: u64) {
+        self.shapes.retain(|s| *s != shape);
+        self.shape_counts.remove(&shape);
     }
 
     pub fn record(&mut self, calls: &[ToolCall]) -> Option<LoopSignal> {
+        self.record_calls(calls, |_| false)
+    }
+
+    /// `loop_distinct`: [`Self::record`], but a read is not counted against its tool yet.
+    /// [`Self::judge_read`] counts it once its result says whether it brought anything. A repeat
+    /// of one call still counts at once.
+    pub(crate) fn record_late_reads(
+        &mut self,
+        calls: &[ToolCall],
+        is_read: impl Fn(&ToolCall) -> bool,
+    ) -> Option<LoopSignal> {
+        self.record_calls(calls, is_read)
+    }
+
+    /// Judge the result of a read recorded by [`Self::record_late_reads`]. It is productive when it
+    /// succeeded, its arguments were not used before and its result is not one an earlier read
+    /// gave. Any other counts as a call of its tool. Nothing happens for a call that is not such a
+    /// read.
+    pub(crate) fn judge_read(&mut self, call_id: &str, result: &str, is_error: bool) {
+        let Some((shape, name)) = self.unjudged_reads.remove(call_id) else {
+            return;
+        };
+        for seen in [&mut self.read_shapes, &mut self.read_results] {
+            if seen.len() >= RESULT_TRACKING_MAX {
+                seen.clear();
+            }
+        }
+        let new_arguments = self.read_shapes.insert(shape);
+        let new_result = !is_error && self.read_results.insert(signature(result));
+        let productive = new_arguments && new_result;
+        // A productive read takes its place in the window, so the calls around it keep their
+        // distance, but under no tool's name.
+        self.record_tool_name(if productive { String::new() } else { name });
+    }
+
+    fn record_calls(
+        &mut self,
+        calls: &[ToolCall],
+        is_read: impl Fn(&ToolCall) -> bool,
+    ) -> Option<LoopSignal> {
         for call in calls {
             let shape = signature(&tool_call_shape(call));
             if self.pending.len() >= RESULT_TRACKING_MAX {
@@ -202,7 +249,15 @@ impl ToolLoopDetector {
             }
             self.pending.insert(call.id.clone(), shape);
             self.record_shape(shape);
-            self.record_tool_name(call.name.clone());
+            if is_read(call) {
+                if self.unjudged_reads.len() >= RESULT_TRACKING_MAX {
+                    self.unjudged_reads.clear();
+                }
+                self.unjudged_reads
+                    .insert(call.id.clone(), (shape, call.name.clone()));
+            } else {
+                self.record_tool_name(call.name.clone());
+            }
         }
 
         let max_shape = self.shape_counts.values().copied().max().unwrap_or(0);
@@ -255,9 +310,12 @@ impl ToolLoopDetector {
         }
     }
 
+    /// An empty name fills a place in the window and counts for no tool.
     fn record_tool_name(&mut self, name: String) {
         self.tool_names.push_back(name.clone());
-        *self.tool_name_counts.entry(name).or_insert(0) += 1;
+        if !name.is_empty() {
+            *self.tool_name_counts.entry(name).or_insert(0) += 1;
+        }
         while self.tool_names.len() > self.window_size {
             if let Some(old) = self.tool_names.pop_front() {
                 decrement_count(&mut self.tool_name_counts, &old);
@@ -308,5 +366,102 @@ fn canonical_value_shape(value: &serde_json::Value) -> String {
                 .join(",")
         ),
         _ => value.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod late_read_tests {
+    use super::*;
+
+    fn call(n: usize, name: &str, arguments: &str) -> ToolCall {
+        ToolCall {
+            extra_content: None,
+            id: format!("call-{n}"),
+            name: name.into(),
+            arguments_json: arguments.into(),
+        }
+    }
+
+    fn is_read(call: &ToolCall) -> bool {
+        call.name != "shell"
+    }
+
+    /// Record one call and its result; the signal the record gave.
+    fn step(
+        detector: &mut ToolLoopDetector,
+        n: usize,
+        name: &str,
+        arguments: &str,
+        result: &str,
+        is_error: bool,
+    ) -> Option<LoopSignal> {
+        let call = call(n, name, arguments);
+        let signal = detector.record_late_reads(std::slice::from_ref(&call), is_read);
+        detector.judge_read(&call.id, result, is_error);
+        signal
+    }
+
+    fn span(n: usize) -> String {
+        format!("{{\"path\":\"a.rs\",\"offset\":{n}}}")
+    }
+
+    fn stopped(signal: &Option<LoopSignal>) -> bool {
+        matches!(signal, Some(LoopSignal::HardStop(_)))
+    }
+
+    #[test]
+    fn reads_of_different_spans_neither_warn_nor_stop() {
+        let mut detector = ToolLoopDetector::default();
+        for n in 0..200 {
+            let signal = step(
+                &mut detector,
+                n,
+                "read_file",
+                &span(n),
+                &format!("line {n}"),
+                false,
+            );
+            assert_eq!(signal, None, "read {n}");
+        }
+    }
+
+    #[test]
+    fn the_same_read_still_warns_and_stops() {
+        let mut detector = ToolLoopDetector::default();
+        let signals: Vec<_> = (0..5)
+            .map(|n| step(&mut detector, n, "read_file", &span(1), "same", false))
+            .collect();
+        assert!(matches!(signals[2], Some(LoopSignal::Warn(_))));
+        assert!(stopped(&signals[4]));
+    }
+
+    #[test]
+    fn different_reads_that_fail_or_bring_the_same_answer_still_stop() {
+        for (result, is_error) in [("no matches", false), ("not found", true)] {
+            let mut detector = ToolLoopDetector::default();
+            let stopped_at = (0..60).find(|n| {
+                stopped(&step(
+                    &mut detector,
+                    *n,
+                    "search",
+                    &span(*n),
+                    result,
+                    is_error,
+                ))
+            });
+            assert!(stopped_at.is_some(), "{result}");
+        }
+    }
+
+    #[test]
+    fn a_tool_that_changes_things_counts_as_before() {
+        let mut late = ToolLoopDetector::default();
+        let mut plain = ToolLoopDetector::default();
+        for n in 0..45 {
+            let call = call(n, "shell", &span(n));
+            let calls = std::slice::from_ref(&call);
+            assert_eq!(late.record_late_reads(calls, is_read), plain.record(calls));
+        }
+        assert!(stopped(&plain.record(&[call(99, "shell", "{}")])));
     }
 }

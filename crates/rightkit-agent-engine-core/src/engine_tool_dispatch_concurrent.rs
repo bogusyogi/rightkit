@@ -113,11 +113,14 @@ impl SessionEngine {
             process_id: result.process_id.clone(),
         };
         self.emit(|seq| ProtocolEvent::ToolResultAdded {
-            session_id: sid,
+            session_id: sid.clone(),
             seq,
             created_at: now_iso(),
             result: result_msg,
         });
+        if let Some(tasks) = self.accept_todo_tool_result(&call, is_error) {
+            self.emit_accepted_todo_task_graph(&sid, tasks);
+        }
         if let Err(repair) = self.checkpoint_sentinel(&call, &result).await {
             self.transcript
                 .push_nudge(format!("[Sentinel repair] {repair}"));
@@ -354,12 +357,8 @@ impl SessionEngine {
             .filter(|call| admitted_concurrent_ids.contains(&call.id))
             .map(|c| (*c).clone())
             .collect();
-        let available_tool_names: HashSet<String> = self
-            .tools
-            .all()
-            .iter()
-            .map(|tool| tool.name().to_string())
-            .collect();
+        let available_tool_names: HashSet<String> =
+            self.tools.tool_names().map(str::to_string).collect();
         let skill_ceiling_observations = calls
             .iter()
             .flat_map(|call| {
@@ -541,6 +540,7 @@ impl SessionEngine {
                     )
                     .with_content_provenance(content_provenance.clone())
                     .with_file_service(file_service)
+                    .with_tool_call_id(call.id.clone())
                     .with_mcp_channel(mcp_channel.clone())
                     .with_tool_result_dir(tool_result_dir)
                     .with_skill_dirs(skill_dirs)
@@ -682,6 +682,7 @@ impl SessionEngine {
 
         // Record all results sequentially (requires &mut self for transcript + emit).
         let mut durable_task_graph_changed = false;
+        let mut latest_accepted_todos = None;
         for (call, result, hook_error, hook_report) in results {
             // Record the post-execution mutation list before the engine has
             // any chance to forget. The post-edit guard and the unbacked-
@@ -742,6 +743,9 @@ impl SessionEngine {
             };
             // A failed archive is a typed failure, not a clean observation.
             let is_error = result.is_error || store_failed;
+            if let Some(tasks) = self.accept_todo_tool_result(&call, is_error) {
+                latest_accepted_todos = Some(tasks);
+            }
             self.transcript.push_tool_result_with_output(
                 &call.id,
                 &summary,
@@ -785,22 +789,9 @@ impl SessionEngine {
             self.emit_durable_task_graph(&sid);
         }
 
-        // Mirror the latest todo_write call into the task graph so the UI and any
-        // persistence layer reflect the agent's current plan.
-        if let Some(call) = calls.iter().rev().find(|c| c.name == "todo_write") {
-            let args: serde_json::Value =
-                serde_json::from_str(&call.arguments_json).unwrap_or(serde_json::Value::Null);
-            let tasks = rightkit_agent_coding_tools::todo_write::task_nodes_from_args(&args, "t");
-            if !tasks.is_empty() {
-                let summary = format!("{} todos", tasks.len());
-                self.emit(|seq| ProtocolEvent::TaskGraphUpdated {
-                    session_id: sid.clone(),
-                    seq,
-                    created_at: now_iso(),
-                    summary,
-                    tasks,
-                });
-            }
+        // Publish the latest accepted plan, never the last proposed call.
+        if let Some(tasks) = latest_accepted_todos {
+            self.emit_accepted_todo_task_graph(&sid, tasks);
         }
     }
 }

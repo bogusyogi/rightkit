@@ -742,6 +742,7 @@ pub fn shell_call_of(call: &ToolCall) -> Option<ToolCall> {
     let args = serde_json::from_str(&call.arguments_json).ok()?;
     let command = rightkit_agent_coding_tools::tool_statement::shell_command(&call.name, &args)?;
     Some(ToolCall {
+        extra_content: None,
         id: call.id.clone(),
         name: "shell".into(),
         arguments_json: serde_json::json!({ "command": command }).to_string(),
@@ -865,6 +866,7 @@ mod command_argument_tests {
 
     fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
         ToolCall {
+            extra_content: None,
             id: "c1".into(),
             name: name.into(),
             arguments_json: arguments.to_string(),

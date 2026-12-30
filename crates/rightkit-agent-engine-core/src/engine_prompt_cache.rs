@@ -35,6 +35,11 @@ fn pending_estimates() -> std::sync::MutexGuard<'static, std::collections::HashM
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Drop the estimate of a session that leaves memory.
+pub(crate) fn forget_pending_estimate(session_id: &str) {
+    pending_estimates().remove(session_id);
+}
+
 /// Whether sending one request first and waiting for its first token pays before parallel workers
 /// share a prefix. The thresholds are measured figures (MSR-0), so neither has a default: a field
 /// left `None` means the policy is not configured and the answer is always no.
@@ -69,18 +74,20 @@ impl SessionEngine {
     /// Phase 1: snapshot the provider request about to be sent. `wire` is the
     /// exact provider-visible message list (system tier first), `tool_defs`
     /// the tool block serialized for this request, `routing_key` the
-    /// provider-side cache routing key.
+    /// provider-side cache routing key and `meters` the measure of each message of `wire`.
     pub(super) fn record_prompt_cache_request(
         &mut self,
         wire: &[TranscriptMessage],
+        meters: &[crate::message_meter::MessageMeter],
         tool_defs: &[serde_json::Value],
         routing_key: Option<&str>,
         promoted_tools: &std::collections::HashSet<String>,
     ) {
-        let visible: Vec<&TranscriptMessage> = wire
+        let (visible, hashes): (Vec<&TranscriptMessage>, Vec<u64>) = wire
             .iter()
-            .filter(|message| !is_volatile_tail(message))
-            .collect();
+            .zip(meters.iter().map(|meter| meter.visible_hash))
+            .filter(|(message, _)| !is_volatile_tail(message))
+            .unzip();
         let system_len = visible
             .iter()
             .take_while(|message| matches!(message, TranscriptMessage::System { .. }))
@@ -92,10 +99,7 @@ impl SessionEngine {
                 _ => None,
             })
             .collect();
-        let message_hashes: Vec<u64> = visible[system_len..]
-            .iter()
-            .map(|message| provider_visible_message_hash(message))
-            .collect();
+        let message_hashes = hashes[system_len..].to_vec();
 
         // Placement signature: the provider marks the end of the stable system
         // tier and the tool block, so those boundaries moving is a placement
@@ -237,7 +241,7 @@ impl SessionEngine {
     }
 }
 
-fn provider_visible_message_hash(message: &TranscriptMessage) -> u64 {
+pub(crate) fn provider_visible_message_hash(message: &TranscriptMessage) -> u64 {
     let mut hash = Fnv::default();
     match message {
         TranscriptMessage::System { content, .. } => {

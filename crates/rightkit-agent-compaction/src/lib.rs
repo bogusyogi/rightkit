@@ -12,6 +12,8 @@ pub mod default_compaction;
 pub mod host_options;
 pub mod image_eviction;
 pub mod llm;
+#[doc(hidden)]
+pub mod message_meter;
 pub mod outcome;
 pub mod pinned_context;
 pub mod prompt_cache_break;

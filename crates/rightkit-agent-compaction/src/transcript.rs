@@ -1,19 +1,92 @@
 //! The session transcript — the ordered list of messages the engine maintains.
 
+use crate::message_meter::MessageMeter;
 use rightkit_agent_engine_protocol::{
     ContentTrust, OutputRef, ToolCall, TranscriptMessage, TrustEnvelope,
 };
+use std::sync::OnceLock;
 
 /// An append-only (except for compaction) record of a session's messages.
 #[derive(Debug, Default, Clone)]
 pub struct Transcript {
     messages: Vec<TranscriptMessage>,
+    /// One cell per message, filled when its measure is first asked for and emptied when the
+    /// message changes, so a request measures only what is new.
+    meters: Vec<OnceLock<MessageMeter>>,
     next_id: usize,
 }
 
 impl Transcript {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn add(&mut self, message: TranscriptMessage) {
+        self.messages.push(message);
+        self.meters.push(OnceLock::new());
+    }
+
+    fn meter(&self, index: usize) -> MessageMeter {
+        *self.meters[index].get_or_init(|| MessageMeter::of(&self.messages[index]))
+    }
+
+    fn all_meters(&self) -> impl Iterator<Item = MessageMeter> + '_ {
+        (0..self.messages.len()).map(|index| self.meter(index))
+    }
+
+    /// `estimate_transcript_tokens` of the whole transcript.
+    pub(crate) fn estimated_tokens(&self) -> u32 {
+        self.all_meters()
+            .fold(0, |total, meter| total.saturating_add(meter.tokens))
+    }
+
+    /// The same estimate with inline image data blanked.
+    pub(crate) fn estimated_tokens_without_images(&self) -> u32 {
+        self.all_meters().fold(0, |total, meter| {
+            total.saturating_add(meter.tokens_without_images)
+        })
+    }
+
+    pub(crate) fn inline_images(&self) -> u64 {
+        self.all_meters().map(|meter| meter.inline_images).sum()
+    }
+
+    /// The length of `request` as a JSON array, when it is this transcript as it stands and holds
+    /// no inline image (whose data the meters leave out): then the meters already have it.
+    pub(crate) fn json_array_len_of(&self, request: &[TranscriptMessage]) -> Option<u64> {
+        if !std::ptr::eq(request, self.messages.as_slice()) || self.inline_images() != 0 {
+            return None;
+        }
+        let (items, count) = self
+            .all_meters()
+            .fold((0u64, 0u64), |(bytes, count), meter| {
+                (bytes + meter.json_bytes_without_images as u64, count + 1)
+            });
+        Some(items + count.saturating_sub(1) + 2)
+    }
+
+    /// Measures of a request made from this transcript. A message the request carries as it
+    /// stands here is not measured again; one that was rewritten or added is.
+    pub(crate) fn request_meters(&self, request: &[TranscriptMessage]) -> Vec<MessageMeter> {
+        let mut next = 0;
+        request
+            .iter()
+            .map(|sent| {
+                let own = (next..self.messages.len())
+                    .find(|index| self.messages[*index].id() == sent.id());
+                match own {
+                    Some(index) => {
+                        next = index + 1;
+                        if crate::message_meter::same_text(&self.messages[index], sent) {
+                            self.meter(index)
+                        } else {
+                            MessageMeter::of(sent)
+                        }
+                    }
+                    None => MessageMeter::of(sent),
+                }
+            })
+            .collect()
     }
 
     fn fresh_id(&mut self, prefix: &str) -> String {
@@ -23,7 +96,7 @@ impl Transcript {
 
     pub fn push_system(&mut self, content: impl Into<String>) -> &TranscriptMessage {
         let id = self.fresh_id("sys");
-        self.messages.push(TranscriptMessage::System {
+        self.add(TranscriptMessage::System {
             id,
             created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
@@ -34,7 +107,7 @@ impl Transcript {
 
     pub fn push_user(&mut self, content: impl Into<String>) -> &TranscriptMessage {
         let id = self.fresh_id("usr");
-        self.messages.push(TranscriptMessage::User {
+        self.add(TranscriptMessage::User {
             id,
             created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
@@ -60,7 +133,7 @@ impl Transcript {
         created_at: String,
     ) -> &TranscriptMessage {
         let id = self.fresh_id("nudge");
-        self.messages.push(TranscriptMessage::User {
+        self.add(TranscriptMessage::User {
             id,
             created_at,
             content: content.into(),
@@ -73,7 +146,7 @@ impl Transcript {
 
     pub fn push_pinned_user(&mut self, content: impl Into<String>) -> &TranscriptMessage {
         let id = self.fresh_id("usr");
-        self.messages.push(TranscriptMessage::User {
+        self.add(TranscriptMessage::User {
             id,
             created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
@@ -91,7 +164,7 @@ impl Transcript {
         tool_calls: Vec<ToolCall>,
     ) -> &TranscriptMessage {
         let id = self.fresh_id("ast");
-        self.messages.push(TranscriptMessage::Assistant {
+        self.add(TranscriptMessage::Assistant {
             id,
             created_at: rightkit_agent_engine_protocol::now_iso(),
             content: content.into(),
@@ -110,6 +183,9 @@ impl Transcript {
         origin: Option<rightkit_agent_engine_protocol::MessageOrigin>,
     ) {
         let Some(origin) = origin else { return };
+        if let Some(meter) = self.meters.last_mut() {
+            *meter = OnceLock::new();
+        }
         if let Some(TranscriptMessage::Assistant {
             origin: slot @ None,
             ..
@@ -154,7 +230,7 @@ impl Transcript {
                 _ => None,
             });
         let trust = tool_result_trust(tool_name.as_deref().unwrap_or(&tool_call_id), &summary);
-        self.messages.push(TranscriptMessage::Tool {
+        self.add(TranscriptMessage::Tool {
             id,
             created_at: rightkit_agent_engine_protocol::now_iso(),
             tool_call_id,
@@ -174,9 +250,11 @@ impl Transcript {
 
     /// Update an existing streaming assistant without copying prior history.
     pub fn assistant_mut(&mut self, assistant_id: &str) -> Option<&mut TranscriptMessage> {
-        self.messages.iter_mut().rev().find(|message| {
+        let index = self.messages.iter().rposition(|message| {
             matches!(message, TranscriptMessage::Assistant { id, .. } if id == assistant_id)
-        })
+        })?;
+        self.meters[index] = OnceLock::new();
+        self.messages.get_mut(index)
     }
 
     pub fn len(&self) -> usize {
@@ -189,6 +267,7 @@ impl Transcript {
 
     /// Replace the messages with a compacted set (used by the compactor).
     pub fn replace(&mut self, messages: Vec<TranscriptMessage>) {
+        self.meters = vec![OnceLock::new(); messages.len()];
         self.messages = messages;
     }
 
@@ -204,6 +283,7 @@ impl Transcript {
             _ => return None,
         };
         self.messages.truncate(pos);
+        self.meters.truncate(pos);
         Some(text)
     }
 
@@ -243,6 +323,7 @@ impl Transcript {
             )
             .nth(nth_from_end)
             .map(|(pos, _)| pos)?;
+        self.meters.truncate(pos);
         Some(self.messages.split_off(pos))
     }
 
@@ -258,12 +339,14 @@ impl Transcript {
             );
         if reasoning_only {
             self.messages.pop();
+            self.meters.pop();
         }
     }
 
     /// Append messages (redo of a rewind).
     pub fn extend_messages(&mut self, messages: Vec<TranscriptMessage>) {
         self.messages.extend(messages);
+        self.meters.resize_with(self.messages.len(), OnceLock::new);
     }
 }
 
@@ -321,6 +404,91 @@ pub fn loop_warning_nudge(
 /// True for a message pushed by [`Transcript::push_nudge`]: the harness said it, not the person.
 pub fn is_nudge(message: &TranscriptMessage) -> bool {
     matches!(message, TranscriptMessage::User { id, .. } if id.starts_with("nudge-"))
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+    use crate::compactor::estimate_transcript_tokens;
+
+    fn check(transcript: &Transcript) {
+        assert_eq!(transcript.meters.len(), transcript.messages.len());
+        assert_eq!(
+            transcript.estimated_tokens(),
+            estimate_transcript_tokens(transcript.messages())
+        );
+    }
+
+    #[test]
+    fn the_measure_follows_every_change() {
+        let mut transcript = Transcript::new();
+        transcript.push_system("system");
+        transcript.push_user("first question");
+        check(&transcript);
+        transcript.push_assistant("", None, Vec::new());
+        let id = transcript.messages().last().unwrap().id().to_string();
+        check(&transcript);
+        if let Some(TranscriptMessage::Assistant { content, .. }) = transcript.assistant_mut(&id) {
+            content.push_str("an answer that arrived later and is much longer than before");
+        }
+        check(&transcript);
+        transcript.push_tool_result("c", "output", false);
+        let tail = transcript
+            .take_tail_from_user_matching(|text| text == "first question", 0)
+            .unwrap();
+        check(&transcript);
+        transcript.extend_messages(tail);
+        check(&transcript);
+        transcript.push_assistant(" ", None, Vec::new());
+        transcript.pop_reasoning_only_assistant(0);
+        check(&transcript);
+        transcript.trim_before_last_user();
+        check(&transcript);
+        let kept = transcript.messages()[..1].to_vec();
+        transcript.replace(kept);
+        check(&transcript);
+    }
+
+    #[test]
+    fn the_held_json_length_is_the_written_one() {
+        let mut transcript = Transcript::new();
+        assert_eq!(transcript.json_array_len_of(transcript.messages()), Some(2));
+        transcript.push_system("system \"quoted\"\n");
+        transcript.push_user("zażółć");
+        transcript.push_tool_result("c", "output", false);
+        let written = serde_json::to_string(transcript.messages()).unwrap().len() as u64;
+        assert_eq!(
+            transcript.json_array_len_of(transcript.messages()),
+            Some(written)
+        );
+        // A copy may have been edited: it is written out.
+        let copy = transcript.messages().to_vec();
+        assert_eq!(transcript.json_array_len_of(&copy), None);
+    }
+
+    #[test]
+    fn a_request_is_measured_as_it_is_sent() {
+        let mut transcript = Transcript::new();
+        transcript.push_system("system");
+        transcript.push_user("question");
+        transcript.push_tool_result("c", "a long output of the tool", false);
+        let mut request = transcript.messages().to_vec();
+        if let TranscriptMessage::Tool { summary, .. } = &mut request[2] {
+            *summary = "cleared".into();
+        }
+        request.insert(
+            1,
+            TranscriptMessage::System {
+                id: "overlay".into(),
+                created_at: String::new(),
+                content: "added for this request".into(),
+                pinned: false,
+            },
+        );
+        let measured = transcript.request_meters(&request);
+        let direct: Vec<MessageMeter> = request.iter().map(MessageMeter::of).collect();
+        assert_eq!(measured, direct);
+    }
 }
 
 #[cfg(test)]

@@ -41,7 +41,7 @@ pub struct RepeatObservation {
 
 struct SessionTurnState {
     turn_key: usize,
-    counts: HashMap<String, u32>,
+    counts: HashMap<u64, u32>,
 }
 
 static STATE: Mutex<Option<HashMap<String, SessionTurnState>>> = Mutex::new(None);
@@ -62,7 +62,8 @@ impl RepeatDetector {
         tool_name: &str,
         args: &serde_json::Value,
     ) -> RepeatObservation {
-        let signature = call_signature(tool_name, args);
+        // The hash, not the text: the arguments of a write are the whole file.
+        let signature = crate::mop::signature(&call_signature(tool_name, args));
         let mut guard = STATE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -84,6 +85,19 @@ impl RepeatDetector {
         RepeatObservation {
             repeated: *count > 1,
             occurrence: *count,
+        }
+    }
+}
+
+impl RepeatDetector {
+    /// Drop a session's record. The last turn of a session that never runs again otherwise stays.
+    pub fn forget_session(session_id: &str) {
+        if let Some(sessions) = STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_mut()
+        {
+            sessions.remove(session_id);
         }
     }
 }
@@ -128,5 +142,23 @@ fn canonicalize_json(value: &serde_json::Value, out: &mut String) {
         other => {
             out.push_str(&other.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retired_session_leaves_no_record_and_another_keeps_its_own() {
+        let args = serde_json::json!({ "path": "a.rs" });
+        for session in ["repeat-retired", "repeat-kept"] {
+            RepeatDetector::observe(7, session, "read_file", &args);
+        }
+        crate::engine::retire_session_compaction_state("repeat-retired");
+        let retired = RepeatDetector::observe(7, "repeat-retired", "read_file", &args);
+        assert!(!retired.repeated);
+        let kept = RepeatDetector::observe(7, "repeat-kept", "read_file", &args);
+        assert_eq!(kept.occurrence, 2);
     }
 }

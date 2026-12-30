@@ -230,12 +230,17 @@ impl SessionEngine {
                 .ok()
                 .and_then(|args| tool.durable_write_kind(&args))
         }) {
-            Some(kind) => rightkit_agent_policy::enforce_durable_write_provenance(
-                verdict,
-                kind,
-                &self.content_provenance,
-            ),
-            None => verdict,
+            Some(kind)
+                if self.permission_mode != PermissionMode::Bypass
+                    || rightkit_agent_policy::asks_in_bypass(kind) =>
+            {
+                rightkit_agent_policy::enforce_durable_write_provenance(
+                    verdict,
+                    kind,
+                    &self.content_provenance,
+                )
+            }
+            _ => verdict,
         };
 
         // Command classification is escalation-only & must also fence cached
@@ -265,13 +270,21 @@ impl SessionEngine {
             } else {
                 rightkit_agent_policy::ShellDialect::Posix
             };
-            let shell_verdict = engine.evaluate_shell_command_in(
+            let shell_verdict = engine.evaluate_shell_command_at(
                 PermissionMode::AutoSafe,
                 self.workspace_trust,
                 &command,
                 dialect,
                 // A scheduled script runs later, in a sandbox of the scheduler that is not checked here.
                 self.os_sandbox_enforced && call.name != "schedule_cron",
+                // A call with a folder of its own, or a later one, may run elsewhere.
+                (call.name != "schedule_cron"
+                    && !shell
+                        .as_ref()
+                        .unwrap_or(call)
+                        .arguments_json
+                        .contains("\"workdir\""))
+                .then_some(self.workspace_root.as_path()),
             );
             if shell_verdict.decision != PermissionDecision::Allow {
                 final_verdict = shell_verdict;
@@ -496,6 +509,7 @@ mod policy_request_tests {
     #[test]
     fn each_file_of_a_patch_has_its_own_request() {
         let call = ToolCall {
+            extra_content: None,
             id: "c1".into(),
             name: "apply_patch".into(),
             arguments_json: serde_json::json!({
@@ -515,6 +529,7 @@ mod policy_request_tests {
     #[test]
     fn only_a_declared_argument_can_satisfy_a_condition_of_an_allow() {
         let call = ToolCall {
+            extra_content: None,
             id: "c1".into(),
             name: "write_file".into(),
             arguments_json: r#"{"path":"secret","file":"src/ok","env":"test"}"#.into(),

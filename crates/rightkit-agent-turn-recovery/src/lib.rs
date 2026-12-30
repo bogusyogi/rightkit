@@ -37,7 +37,6 @@ pub mod stall_guardrail;
 pub mod stall_strategy;
 pub mod tool_await;
 pub mod tool_dispatch_plumbing;
-pub mod tool_loop_idempotency;
 pub mod tool_policy;
 pub mod transcript_plumbing;
 pub mod verify_fanout;

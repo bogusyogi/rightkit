@@ -21,11 +21,29 @@ pub const POST_COMPACTION_CONTINUATION_STRINGS: &[&str] = &[
 ];
 
 /// Formats a transcript message for LLM consumption (or statistical digest).
+/// Of a call's arguments the start says which file or command; the rest is mostly file text.
+const MAX_CALL_ARGUMENT_BYTES: usize = 400;
+
 pub fn format_message_for_summarizer(msg: &TranscriptMessage) -> String {
     match msg {
         TranscriptMessage::System { content, .. } => format!("[System] {}", content),
         TranscriptMessage::User { content, .. } => format!("[User] {}", content),
-        TranscriptMessage::Assistant { content, .. } => format!("[Assistant] {}", content),
+        TranscriptMessage::Assistant {
+            content,
+            tool_calls,
+            ..
+        } => {
+            let mut text = format!("[Assistant] {}", content);
+            for call in tool_calls {
+                // Without the calls a summary cannot say what was edited or run.
+                text.push_str(&format!(
+                    "\n[Call] {} {}",
+                    call.name,
+                    truncate_utf8(&call.arguments_json, MAX_CALL_ARGUMENT_BYTES)
+                ));
+            }
+            text
+        }
         TranscriptMessage::Tool {
             summary, is_error, ..
         } => {

@@ -248,6 +248,12 @@ pub trait LlmClient: Send + Sync {
         rightkit_agent_coding_tools::registry::PromotedToolState::new()
     }
 
+    /// Whether a request for no output is accepted and costs only the cache read. Elsewhere such a
+    /// request may be refused, or taken as one without a limit.
+    fn can_request_no_output(&self) -> bool {
+        false
+    }
+
     /// Identity of the model route the NEXT request will use (model id, or an
     /// opaque route fingerprint). The prompt-cache break detector compares it
     /// across requests so a live model switch is classified as an expected
@@ -261,6 +267,12 @@ pub trait LlmClient: Send + Sync {
     /// engine stamps it on the assistant message so a later request to a different model can
     /// tell which turns were written by someone else.
     fn message_origin(&self) -> Option<rightkit_agent_engine_protocol::MessageOrigin> {
+        None
+    }
+
+    /// The provider's own signed or encrypted form of the thinking in `reply`, when it sent one. The
+    /// engine stores it with the reply, for the host to hand back when the session is resumed.
+    fn native_reasoning(&self, _reply: &TranscriptMessage) -> Option<serde_json::Value> {
         None
     }
 }

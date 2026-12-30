@@ -508,6 +508,117 @@ pub fn render_followup_injection_bounded(
     Some(lines.join("\n"))
 }
 
+/// True when a verifier found the edit wrong, or the run was fenced. A check that could not run is not
+/// a failure.
+pub(crate) fn check_failed(report: &super::FanoutReport) -> bool {
+    report.is_fenced()
+        || !actionable_findings(report).is_empty()
+        || report.outcomes.iter().any(|outcome| {
+            outcome.requirement.is_required()
+                && matches!(outcome.status, VerifierStatus::Failed { .. })
+        })
+}
+
+/// Longest failed block. A large result keeps only its last 2,000 bytes in the transcript, and the
+/// block has to be among them.
+const MAX_CHECK_BLOCK_BYTES: usize = 1_700;
+
+/// Longest reason a "not run" entry carries.
+const MAX_NOT_RUN_REASON_BYTES: usize = 160;
+
+/// The check's verdict as the last edit's result carries it: one line when nothing failed.
+/// `optional_gaps_known` leaves out why an optional verifier could not run, as the model was told
+/// before. `on_unchanged_line` says which findings sit on a line the edit did not touch.
+pub(crate) fn render_check_block(
+    report: &super::FanoutReport,
+    optional_gaps_known: bool,
+    on_unchanged_line: &dyn Fn(&VerifiedFinding) -> bool,
+) -> String {
+    let mut passed: Vec<String> = Vec::new();
+    let mut not_run: Vec<String> = Vec::new();
+    let mut known_gaps: Vec<String> = Vec::new();
+    for outcome in &report.outcomes {
+        let id = outcome.verifier.to_string();
+        let (list, entry) = match &outcome.status {
+            VerifierStatus::Failed { .. } => continue,
+            VerifierStatus::Clean => (&mut passed, id),
+            VerifierStatus::Unavailable { .. }
+                if optional_gaps_known && !outcome.requirement.is_required() =>
+            {
+                (&mut known_gaps, id)
+            }
+            VerifierStatus::Unavailable { reason } => {
+                let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+                let reason = crate::post_turn_gate::bound_text(&reason, MAX_NOT_RUN_REASON_BYTES);
+                (&mut not_run, format!("{id} ({reason})"))
+            }
+        };
+        if !list.contains(&entry) {
+            list.push(entry);
+        }
+    }
+
+    let mut lines: Vec<String> = actionable_findings(report)
+        .into_iter()
+        .map(|finding| {
+            let mark = if on_unchanged_line(finding) {
+                " [on a line this edit did not change, so it may be older]"
+            } else {
+                ""
+            };
+            format!("- {}{mark}", render_finding_line(finding))
+        })
+        .collect();
+    // A verifier that failed without a finding of its own still says why.
+    lines.extend(report.outcomes.iter().filter_map(|outcome| {
+        let VerifierStatus::Failed { reason } = &outcome.status else {
+            return None;
+        };
+        let explained = actionable_findings(report)
+            .iter()
+            .any(|finding| finding.source == outcome.verifier.0);
+        let reason = crate::post_turn_gate::bound_text(reason, MAX_FINDING_MESSAGE_BYTES);
+        (!explained).then(|| format!("- {}", render_outcome_line(outcome, &reason)))
+    }));
+    if !lines.is_empty() {
+        let not_run = not_run_line(&not_run);
+        let mut block = String::from("[check] failed:");
+        let mut shown = 0;
+        for line in &lines {
+            if shown > 0 && block.len() + line.len() > MAX_CHECK_BLOCK_BYTES {
+                break;
+            }
+            block.push('\n');
+            block.push_str(line);
+            shown += 1;
+        }
+        if shown < lines.len() {
+            block.push_str(&format!("\n({} more not shown)", lines.len() - shown));
+        }
+        if let Some(not_run) = not_run {
+            block.push_str(&format!("\n{not_run}"));
+        }
+        return block;
+    }
+
+    if !passed.is_empty() {
+        let mut line = format!("[check] passed: {}", passed.join(", "));
+        if let Some(not_run) = not_run_line(&not_run) {
+            line.push_str(&format!(". {not_run}"));
+        }
+        return line;
+    }
+    not_run.extend(known_gaps);
+    if not_run.is_empty() {
+        return "[check] not run: no check applies to these files".to_string();
+    }
+    format!("[check] not run: {}", not_run.join(", "))
+}
+
+fn not_run_line(entries: &[String]) -> Option<String> {
+    (!entries.is_empty()).then(|| format!("Not run: {}", entries.join(", ")))
+}
+
 /// The aggregate tri-state for the whole fan-out, for gate logic one level
 /// up. `Failed` dominates; "nothing ran or nothing produced a verdict" is
 /// `Unavailable`, never `Clean`.
@@ -594,5 +705,98 @@ mod tests {
         let fields = observation_fields(&report);
         assert_ne!(fields["aggregate"].as_str(), "clean");
         assert_eq!(fields["requiredGap"].as_str(), "true");
+    }
+
+    fn finding(message: &str) -> VerifiedFinding {
+        VerifiedFinding {
+            source: VerifierId::LSP.into(),
+            path: PathBuf::from("a.rs"),
+            range: Some(super::super::FindingRange::point(4, 0)),
+            severity: FindingSeverity::Error,
+            category: super::super::FindingCategory::Lsp,
+            message: message.into(),
+            content_hash: None,
+            fixability: super::super::FindingFixability::Manual,
+        }
+    }
+
+    fn failed_report(findings: Vec<VerifiedFinding>) -> FanoutReport {
+        FanoutReport {
+            findings: findings.clone(),
+            ..report_with(vec![VerifierOutcome::failed(
+                VerifierId::lsp(),
+                None,
+                "errors".into(),
+                findings,
+            )])
+        }
+    }
+
+    fn unavailable(id: &str, requirement: VerifierRequirement) -> VerifierOutcome {
+        VerifierOutcome {
+            requirement,
+            ..VerifierOutcome::unavailable(VerifierId(id.into()), None, "no\nserver".into())
+        }
+    }
+
+    #[test]
+    fn a_passed_check_is_one_line_that_names_each_verifier_once() {
+        let clean = |id: &str| VerifierOutcome::clean(VerifierId(id.into()), None);
+        let report = report_with(vec![clean("config"), clean("config"), clean("format")]);
+        let block = render_check_block(&report, false, &|_| false);
+        assert_eq!(block, "[check] passed: config, format");
+        assert!(!check_failed(&report));
+    }
+
+    #[test]
+    fn a_check_that_did_not_run_says_why_and_is_not_a_failure() {
+        let required = report_with(vec![unavailable("mypy", VerifierRequirement::Required)]);
+        let block = render_check_block(&required, true, &|_| false);
+        assert_eq!(block, "[check] not run: mypy (no server)");
+        assert!(!check_failed(&required) && has_required_gap(&required));
+
+        let optional = report_with(vec![
+            VerifierOutcome::clean(VerifierId::config(), None),
+            unavailable("lsp", VerifierRequirement::Optional),
+        ]);
+        assert_eq!(
+            render_check_block(&optional, false, &|_| false),
+            "[check] passed: config. Not run: lsp (no server)"
+        );
+        // Told once: the next line is short and still claims nothing for it.
+        assert_eq!(
+            render_check_block(&optional, true, &|_| false),
+            "[check] passed: config"
+        );
+        let nothing = render_check_block(&report_with(Vec::new()), false, &|_| false);
+        assert!(nothing.starts_with("[check] not run: "), "{nothing}");
+    }
+
+    #[test]
+    fn a_failed_check_lists_findings_marks_old_lines_and_stays_within_the_kept_tail() {
+        let report = failed_report(vec![finding("new error"), finding("old error")]);
+        let block = render_check_block(&report, false, &|finding| {
+            finding.message.starts_with("old")
+        });
+        assert!(block.starts_with("[check] failed:\n- a.rs:5:1 "), "{block}");
+        let old = block.lines().find(|line| line.contains("old error"));
+        assert!(old.is_some_and(|line| line.contains("did not change")));
+        assert_eq!(block.matches("did not change").count(), 1);
+        assert!(check_failed(&report));
+
+        let many = (0..60)
+            .map(|index| finding(&format!("{index} {}", "x".repeat(100))))
+            .collect();
+        let block = render_check_block(&failed_report(many), false, &|_| false);
+        assert!(block.len() < 2_000, "{}", block.len());
+        assert!(block.ends_with("more not shown)"), "{block}");
+    }
+
+    #[test]
+    fn a_failure_without_findings_is_shown() {
+        let report = failed_report(Vec::new());
+        let block = render_check_block(&report, false, &|_| false);
+        assert!(block.starts_with("[check] failed:"), "{block}");
+        assert!(block.contains("errors") && check_failed(&report));
     }
 }

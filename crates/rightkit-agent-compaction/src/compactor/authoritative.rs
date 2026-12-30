@@ -318,6 +318,13 @@ pub(super) fn canonicalize_authoritative_rebuild(
 /// message survives it except the session's pinned system messages, live and on replay.
 pub const PLAN_CLEAR_RETAINED_TURNS: u32 = u32::MAX;
 
+/// Marks a `retained_turns` that counts messages, not user turns: `RETAINED_MESSAGES | n` keeps the
+/// newest `n` messages. It travels in the stored boundary, so live and replayed cuts agree.
+const RETAINED_MESSAGES: usize = 1 << 30;
+
+/// What a compaction made for its price keeps: the newest eight messages.
+pub(crate) const PRICED_TAIL: usize = RETAINED_MESSAGES | 8;
+
 /// Drops what an "approve and clear context" boundary archives. A rebuild on its own keeps
 /// obligations, skill reads and pinned messages from before its cut, so they are removed first.
 pub(super) fn drop_cleared_context(messages: &[TranscriptMessage]) -> Vec<TranscriptMessage> {
@@ -397,8 +404,8 @@ pub(super) fn tail_budget_message_count(messages: &[TranscriptMessage]) -> usize
 /// `compaction_tail_byte_budget` on, no more of the newest messages than fit
 /// `RECENT_TAIL_BYTE_BUDGET`. Zero turns (pressure) keeps nothing. A tool
 /// block straddling the cut is kept whole by `partition_authoritative_messages`,
-/// so no tool result is orphaned. The quoted-tool-data user message is not a
-/// user turn.
+/// so no tool result is orphaned. Only what the user typed
+/// starts a turn.
 pub(super) fn recent_turn_message_count(messages: &[TranscriptMessage], turns: usize) -> usize {
     if turns == 0 {
         // Pressure: the window is exhausted, so nothing is kept verbatim. A fixed byte tail here
@@ -408,13 +415,13 @@ pub(super) fn recent_turn_message_count(messages: &[TranscriptMessage], turns: u
         // needs a tail sized from the model's window, which this function does not know.
         return 0;
     }
+    if turns & !(RETAINED_MESSAGES - 1) == RETAINED_MESSAGES {
+        return (turns & (RETAINED_MESSAGES - 1)).min(messages.len());
+    }
     let user_indices: Vec<usize> = messages
         .iter()
         .enumerate()
-        .filter_map(|(i, message)| {
-            matches!(message, TranscriptMessage::User { id, .. } if !id.starts_with(PRESERVED_TOOL_DATA_ID_PREFIX))
-                .then_some(i)
-        })
+        .filter_map(|(i, message)| is_typed(message).then_some(i))
         .collect();
     let turn_count = match user_indices.len().checked_sub(turns) {
         Some(start_turn) => messages.len().saturating_sub(user_indices[start_turn]),
@@ -435,11 +442,34 @@ pub fn partition_recent_turns(
     partition_authoritative_messages(messages, recent_messages)
 }
 
+/// The user's latest message, however far back; compaction always keeps it.
+pub(crate) fn latest_request(messages: &[TranscriptMessage]) -> Option<&TranscriptMessage> {
+    latest_user_index_before(messages, messages.len()).map(|index| &messages[index])
+}
+
+/// Most of the user's latest message that the summarizer is shown.
+const MAX_REQUEST_BYTES: usize = 4_000;
+
 pub fn bounded_summarizer_input(
     messages: &[TranscriptMessage],
     originals: &[TranscriptMessage],
+    request: Option<&TranscriptMessage>,
 ) -> Vec<TranscriptMessage> {
     let mut bounded = messages.to_vec();
+    if let Some(TranscriptMessage::User { content, .. }) = request {
+        bounded.insert(
+            0,
+            TranscriptMessage::System {
+                id: "compaction-request".into(),
+                created_at: now_iso(),
+                content: format!(
+                    "The user's latest message, for the Goal. It stays in the conversation word for word after your summary, so never call it missing:\n{}",
+                    truncate_utf8(content, MAX_REQUEST_BYTES)
+                ),
+                pinned: false,
+            },
+        );
+    }
     for message in &mut bounded {
         if let TranscriptMessage::Tool { summary, .. } = message {
             if summary.len() > MAX_TOOL_EVIDENCE_PER_RESULT_BYTES {
@@ -802,6 +832,27 @@ impl Compactor {
         .await
     }
 
+    /// The price of carrying the history asked for this one. A tail sized for a full window would
+    /// leave little to fold in a session this small, so only the newest messages are kept.
+    pub async fn prepare_authoritative_for_price(
+        &self,
+        transcript: &Transcript,
+        summarizer: Arc<dyn FallibleSummarizer>,
+        session_id: &str,
+        workspace_root: &std::path::Path,
+        escalation_trigger_tokens: u32,
+    ) -> Result<Option<PreparedAuthoritativeCompaction>, CompactError> {
+        self.prepare_authoritative_keeping(
+            transcript,
+            summarizer,
+            session_id,
+            workspace_root,
+            escalation_trigger_tokens,
+            PRICED_TAIL,
+        )
+        .await
+    }
+
     pub(super) async fn prepare_authoritative_keeping(
         &self,
         transcript: &Transcript,
@@ -935,12 +986,24 @@ impl Compactor {
                 // (cleared) either way -- a stale entry must not linger to
                 // be checked again next time.
                 let cached = self.prefired.lock().unwrap().take();
+                let early = self
+                    .summary_from_early(transcript, &pruned, &removed_messages, summarizer.as_ref())
+                    .await?;
                 match cached {
-                    Some(prefired) if self.prefire_still_valid(transcript, &prefired) => {
+                    _ if early.is_some() => early.unwrap_or_default(),
+                    // It covers only what the usual tail leaves out.
+                    Some(prefired)
+                        if keep_recent == self.keep_recent
+                            && self.prefire_still_valid(transcript, &prefired) =>
+                    {
                         prefired.summary
                     }
                     _ => {
-                        let summarizer_input = bounded_summarizer_input(&pruned, &removed_messages);
+                        let summarizer_input = bounded_summarizer_input(
+                            &pruned,
+                            &removed_messages,
+                            latest_request(transcript.messages()),
+                        );
                         summarizer
                             .try_summarize(&summarizer_input, summarizer_prior)
                             .await?
@@ -1065,6 +1128,7 @@ impl Compactor {
         transcript: &mut Transcript,
         prepared: PreparedAuthoritativeCompaction,
     ) {
+        self.forget_early();
         transcript.replace(prepared.replacement);
     }
 

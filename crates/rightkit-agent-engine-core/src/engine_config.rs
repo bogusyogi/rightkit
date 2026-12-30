@@ -13,6 +13,9 @@ pub struct SessionEngineConfig {
     /// 0 means unlimited.
     pub max_worker_tool_calls: usize,
     pub budget_ceiling_usd: f64,
+    /// The limit was asked for this very run: a model without a price must not run under it. A
+    /// limit that is only a general setting leaves models without a price alone (local ones have none).
+    pub budget_needs_price: bool,
     /// Reasoning effort hint passed to the provider ("low", "medium", "high", and on models that
     /// accept them "xhigh" and "max"). Each provider adapter shapes it for its own API: the
     /// Anthropic adapter sends it as `output_config.effort` beside adaptive thinking
@@ -51,9 +54,7 @@ pub struct SessionEngineConfig {
     /// Directory for archived sub-trajectories. If not set, uses `tool_result_dir`.
     pub fold_archive_dir: Option<std::path::PathBuf>,
     /// Unified threshold config for the loop-guard family
-    /// (`MopDetector`, `ToolLoopDetector`, and the new idempotency
-    /// axis from `tool_loop_idempotency`). All thresholds for all
-    /// three live in one block — see `LoopDetectorConfig`. Defaults
+    /// (`MopDetector`, `ToolLoopDetector`), see `LoopDetectorConfig`. Defaults
     /// are byte-identical to the pre-P-3 hard-coded call sites.
     pub loop_detector_config: LoopDetectorConfig,
     pub denial_tracker:
@@ -82,6 +83,7 @@ impl Default for SessionEngineConfig {
             auto_post_edit_diagnostics: true,
             max_worker_tool_calls: 4,
             budget_ceiling_usd: 0.0,
+            budget_needs_price: false,
             effort: None,
             permission_rules: None,
             skill_dirs: Vec::new(),

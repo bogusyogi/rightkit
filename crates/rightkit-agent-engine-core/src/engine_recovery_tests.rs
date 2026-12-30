@@ -86,6 +86,7 @@ fn engine(name: &str, replies: Vec<Reply>) -> SessionEngine {
 
 fn call(id: &str, arguments: &str) -> ToolCall {
     ToolCall {
+        extra_content: None,
         id: id.into(),
         name: "write_file".into(),
         arguments_json: arguments.into(),
@@ -594,6 +595,7 @@ fn a_replayed_context_clear_brings_nothing_back() {
         "",
         None,
         vec![ToolCall {
+            extra_content: None,
             id: "read".into(),
             name: "read_file".into(),
             arguments_json: r#"{"path":"AGENTS.md"}"#.into(),
@@ -1260,6 +1262,7 @@ async fn a_stop_at_an_approval_card_cancels_it_and_still_counts_the_reply() {
 async fn a_subagent_call_over_the_limit_keeps_its_call_and_one_result() {
     let spawn = |id: &str| {
         LlmStreamEvent::ToolCall(ToolCall {
+            extra_content: None,
             id: id.into(),
             name: "spawn_subagent".into(),
             arguments_json: format!(r#"{{"task":"{id}"}}"#),
@@ -1571,6 +1574,7 @@ async fn a_project_verifier_starts_after_an_edit() {
 #[tokio::test]
 async fn a_stopped_turn_starts_no_project_verifier_and_says_the_edit_is_unverified() {
     let ask = ToolCall {
+extra_content: None,
         id: "ask".into(),
         name: "ask_user".into(),
         arguments_json: r#"{"questions":[{"question":"Go?","header":"Go","options":[{"label":"Yes","description":"y"},{"label":"No","description":"n"}]}]}"#.into(),
@@ -1899,6 +1903,7 @@ async fn a_stop_ends_the_wait(
         let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
         let interrupt_tx = Arc::new(interrupt_tx);
         let waiting = ToolCall {
+            extra_content: None,
             id: "waits".into(),
             name: tool_name.into(),
             arguments_json: arguments.into(),
@@ -2018,4 +2023,192 @@ async fn a_stop_at_an_approval_card_of_a_completed_reply_runs_nothing() {
     assert!(matches!(outcome, Err(EngineError::Interrupted)));
     assert!(!stop.await.expect("watcher"), "the card is denied");
     assert!(!root.join("one.txt").exists(), "the call never ran");
+}
+
+/// One reply that writes `body` to `file`, then text replies, with `check_in_edit` as
+/// given, through both dispatch paths.
+async fn checked_write(test: &str, file: &str, body: &str, on: bool) -> Vec<SessionEngine> {
+    let arguments = serde_json::json!({ "path": file, "content": body }).to_string();
+    let mut engines = Vec::new();
+    for (path, reply_of) in [
+        ("streamed", streamed as fn(Vec<ToolCall>) -> Reply),
+        ("completed", completed as fn(Vec<ToolCall>) -> Reply),
+    ] {
+        let mut replies = vec![reply_of(vec![call("edit", &arguments)])];
+        // Enough for the turn and both completion re-checks.
+        replies.extend((0..3).map(|_| streamed_text("done")));
+        let mut engine = engine(&format!("{test}-{path}"), replies);
+        engine.check_in_edit = on;
+        engine.submit_user_message("go").await.expect("turn");
+        engines.push(engine);
+    }
+    engines
+}
+
+const SEPARATE_CHECK_MESSAGE: &str = "[post-edit verification]";
+
+#[tokio::test]
+async fn a_passed_check_is_one_line_of_the_edits_own_result() {
+    for engine in checked_write("check-pass", "a.json", "{}", true).await {
+        let result = results(&engine, "edit").remove(0);
+        assert!(result.contains("\n\n[check] passed: config"), "{result}");
+        assert!(!said(&engine).contains(SEPARATE_CHECK_MESSAGE));
+        let events = observed(&engine);
+        assert_eq!(events.matches(r#""id":"pvf-"#).count(), 1, "{events}");
+        assert!(events.contains(r#""shownIn":"tool_result""#), "{events}");
+        // What a resumed session reads back is what the model saw.
+        assert!(events.contains("[check] passed: config"), "{events}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_check_is_in_the_result_and_still_holds_the_completion() {
+    for engine in checked_write("check-fail", "a.json", "{ \"a\": ", true).await {
+        let result = results(&engine, "edit").remove(0);
+        assert!(result.contains("[check] failed:"), "{result}");
+        let messages = engine.transcript().messages();
+        let edit = messages.iter().position(
+            |message| matches!(message, TranscriptMessage::Tool { tool_call_id, .. } if tool_call_id == "edit"),
+        );
+        let next = &messages[edit.expect("the result") + 1];
+        assert!(
+            matches!(next, TranscriptMessage::Assistant { .. }),
+            "{next:?}"
+        );
+        assert!(observed(&engine).contains("pvf-recheck-2"));
+    }
+}
+
+#[tokio::test]
+async fn a_check_that_did_not_run_asks_for_no_further_turn() {
+    for engine in checked_write("check-none", "a.txt", "text", true).await {
+        let result = results(&engine, "edit").remove(0);
+        assert!(result.contains("[check] not run: "), "{result}");
+        assert!(!said(&engine).contains(SEPARATE_CHECK_MESSAGE));
+        assert!(!observed(&engine).contains("pvf-recheck"));
+    }
+}
+
+#[tokio::test]
+async fn without_the_switch_a_result_carries_no_check() {
+    for engine in checked_write("check-off", "a.json", "{ \"a\": ", false).await {
+        assert!(!said(&engine).contains("[check]"));
+        assert!(said(&engine).contains(SEPARATE_CHECK_MESSAGE));
+    }
+}
+
+/// A stop while the check of a finished edit runs.
+#[test]
+fn an_edit_whose_check_was_cut_short_is_recorded_once() {
+    let mut engine = engine("check-cut", Vec::new());
+    let edit = two_writes().remove(0);
+    let done = rightkit_agent_coding_tools::ToolResult::ok("wrote one.txt");
+    engine.unrecorded_edit = Some(super::edit_check::UnrecordedEdit::new(&edit, None, &done));
+    let mut recorded = std::collections::HashMap::new();
+    engine.record_unrecorded_edit("s", &mut recorded);
+    engine.record_unrecorded_edit("s", &mut recorded);
+    // No turn began, so the engine adds that there is no task contract yet.
+    let shown = results(&engine, "one");
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].starts_with("wrote one.txt"), "{shown:?}");
+    assert!(recorded.contains_key("one"));
+}
+
+/// A stopped batch is not a completed answer. The adjacent normal control
+/// covers completion and both previously admitted, read-only results.
+#[tokio::test]
+async fn tool_loop_stop_is_typed_and_preserves_preceding_reads() {
+    for streamed in [false, true] {
+        for count in [2_usize, 3] {
+            let name = format!("typed-tool-loop-stop-{streamed}-{count}");
+            let mut replies: Vec<Reply> = (0..count)
+                .map(|i| {
+                    let call = ToolCall {
+                        extra_content: None,
+                        id: format!("r{i}"),
+                        name: "read_file".into(),
+                        arguments_json: format!(
+                            r#"{{"path":"notes.txt","offset":{},"limit":1}}"#,
+                            i + 1
+                        ),
+                    };
+                    if streamed {
+                        Reply::Events(
+                            vec![
+                                LlmStreamEvent::ToolCall(call),
+                                LlmStreamEvent::Finished(Some("tool_calls".into())),
+                            ],
+                            None,
+                        )
+                    } else {
+                        Reply::Complete(LlmResponse {
+                            tool_calls: vec![call],
+                            finish_reason: Some("tool_calls".into()),
+                            ..Default::default()
+                        })
+                    }
+                })
+                .collect();
+            replies.push(if streamed {
+                streamed_text("fixture complete")
+            } else {
+                Reply::Complete(LlmResponse::text("fixture complete"))
+            });
+            let mut harness = engine(&name, replies);
+            let mut tools = ToolRegistry::new();
+            tools.register(Box::new(
+                rightkit_agent_coding_tools::read_file::ReadFileTool,
+            ));
+            harness.tools = Arc::new(tools);
+            harness.loop_detector_config.kind_warn_threshold = 2;
+            harness.loop_detector_config.kind_stop_threshold = 3;
+            std::fs::write(
+                harness.workspace_root.join("notes.txt"),
+                "row-one\nrow-two\nrow-three\n",
+            )
+            .unwrap();
+
+            let result = harness
+                .submit_user_message("Read the requested rows.")
+                .await;
+            assert!(results(&harness, "r0")
+                .iter()
+                .any(|x| x.contains("row-one")));
+            assert!(results(&harness, "r1")
+                .iter()
+                .any(|x| x.contains("row-two")));
+            assert!(results(&harness, "r2").is_empty());
+            let events = harness.conduit.events_after(0);
+            let failed = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        ProtocolEvent::RunFailed { kind, .. } if kind == "tool_loop_stalled"
+                    )
+                })
+                .count();
+            let final_assistant = events.iter().any(|event| {
+                matches!(
+                    event,
+                    ProtocolEvent::AssistantMessageCompleted {
+                        phase: rightkit_agent_engine_protocol::AssistantMessagePhase::Final,
+                        ..
+                    }
+                )
+            });
+            if count == 3 {
+                assert!(
+                    matches!(result, Err(EngineError::ToolLoopStalled)),
+                    "{name}"
+                );
+                assert_eq!(failed, 1, "{name}");
+                assert!(!final_assistant, "{name}");
+            } else {
+                assert_eq!(result.unwrap(), "fixture complete", "{name}");
+                assert_eq!(failed, 0, "{name}");
+                assert!(final_assistant, "{name}");
+            }
+        }
+    }
 }

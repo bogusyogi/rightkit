@@ -126,6 +126,10 @@ impl ProviderBoundarySender {
     }
 
     fn fold_latest(&self, update: ProviderBoundaryUpdate) {
+        // The receiver may have gone since the queue was found full.
+        if self.tx.is_closed() {
+            return;
+        }
         let mut latest = match self.coalesced.lock() {
             Ok(latest) => latest,
             Err(poisoned) => poisoned.into_inner(),
@@ -162,6 +166,17 @@ impl ProviderBoundaryReceiver {
         };
         pending.extend(std::mem::take(&mut *latest).into_values());
         pending
+    }
+}
+
+impl Drop for ProviderBoundaryReceiver {
+    /// The sender shares the overflow cell and may outlive the session: a tool registry waiting
+    /// there will never be read again.
+    fn drop(&mut self) {
+        self.coalesced
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 }
 
@@ -455,9 +470,16 @@ impl ProviderBoundaryProjection {
     /// promotion boundary. Later requests then retain every old update at its
     /// original position while ordinary messages grow after it.
     pub fn append_promoted_to_transcript(&self, transcript: &mut crate::transcript::Transcript) {
-        let mut messages = transcript.messages().to_vec();
+        // `inject_into` reads only the system messages, so only those are copied.
+        let mut messages: Vec<TranscriptMessage> = transcript
+            .messages()
+            .iter()
+            .filter(|message| matches!(message, TranscriptMessage::System { .. }))
+            .cloned()
+            .collect();
+        let existing = messages.len();
         self.inject_into(&mut messages);
-        for message in messages.into_iter().skip(transcript.messages().len()) {
+        for message in messages.into_iter().skip(existing) {
             if let TranscriptMessage::System { content, .. } = message {
                 transcript.push_system(content);
             }
