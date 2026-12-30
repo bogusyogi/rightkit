@@ -36,6 +36,8 @@ pub fn account_pw_verifier(email: &str, password: &str) -> Result<Zeroizing<Stri
 pub struct AccountRequest {
     pub url: String,
     pub body: Zeroizing<String>,
+    /// Send the account site's session cookie along. Only where the session itself is the credential.
+    pub with_session: bool,
 }
 
 impl core::fmt::Debug for AccountRequest {
@@ -48,6 +50,7 @@ fn request<T: Serialize>(path: &str, body: &T) -> Result<AccountRequest> {
     Ok(AccountRequest {
         url: format!("{}{path}", app().account_base),
         body: Zeroizing::new(serde_json::to_string(body).map_err(|_| CoreError::internal())?),
+        with_session: false,
     })
 }
 
@@ -78,6 +81,7 @@ fn sent(request: client::Request) -> AccountRequest {
     AccountRequest {
         url: request.url,
         body: Zeroizing::new(request.body),
+        with_session: false,
     }
 }
 
@@ -160,6 +164,84 @@ fn client_refusal(error: ClientError) -> CoreError {
     }
 }
 
+/// `POST /session`: is this browser signed in at the account site, and as whom?
+pub fn session() -> Result<AccountRequest> {
+    Ok(AccountRequest {
+        with_session: true,
+        ..request("/session", &serde_json::json!({}))?
+    })
+}
+
+/// `POST /login/bind` with the Cloudflare proof alone: the vault's account becomes that of the signed-in person.
+pub fn bind_session_with_recovery(recovery_session: &str) -> Result<AccountRequest> {
+    Ok(AccountRequest {
+        with_session: true,
+        ..request(
+            "/login/bind",
+            &serde_json::json!({ "recovery_session": recovery_session }),
+        )?
+    })
+}
+
+/// Where a browser stands at the account site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionState {
+    WithVault,
+    WithoutVault,
+    SignedOut,
+    EmailUnverified,
+    RateLimited,
+    /// The account site did not answer the service, or shop sign-in is not set up.
+    IdentityUnavailable,
+    Offline,
+}
+
+impl SessionState {
+    /// The refusal in our own sentence; for a signed-in state there is none.
+    pub fn error(self) -> Option<CoreError> {
+        let (code, message) = match self {
+            Self::WithVault | Self::WithoutVault => return None,
+            Self::SignedOut => (Code::SignIn, "Sign in to your account first."),
+            Self::EmailUnverified => (
+                Code::SignIn,
+                "Confirm your email address first. Open the link we sent you.",
+            ),
+            Self::RateLimited => (
+                Code::Throttled,
+                "Too many attempts. Wait a minute and try again.",
+            ),
+            Self::IdentityUnavailable | Self::Offline => (Code::Sync, app().service_silent),
+        };
+        Some(CoreError::new(code, message))
+    }
+}
+
+/// The answer to [`session`]. An answer that is not understood is never "signed out".
+pub fn read_session(status: u16, body: &str) -> (SessionState, Option<SignedIn>) {
+    if status == 200 {
+        return match read_login(status, body) {
+            Ok(signed_in) if signed_in.email.is_some() => {
+                let state = if signed_in.sync_worker.is_some() {
+                    SessionState::WithVault
+                } else {
+                    SessionState::WithoutVault
+                };
+                (state, Some(signed_in))
+            }
+            _ => (SessionState::IdentityUnavailable, None),
+        };
+    }
+    let state = match (status, refusal_code(body).as_deref()) {
+        (0, _) => SessionState::Offline,
+        (401, Some("signed_out")) => SessionState::SignedOut,
+        (403, Some("email_unverified")) => SessionState::EmailUnverified,
+        (429, _) => SessionState::RateLimited,
+        _ => SessionState::IdentityUnavailable,
+    };
+    (state, None)
+}
+
 pub fn provision(body: &Provision<'_>) -> Result<AccountRequest> {
     request("/cf/provision", body)
 }
@@ -181,7 +263,7 @@ pub fn cf_prove(
 
 /// The service's refusals are `{"error":{"code","message"}}`. Only the code is read, and only to pick one of our own
 /// sentences: the service's words are never shown.
-fn refusal(status: u16, body: &str) -> CoreError {
+fn refusal_code(body: &str) -> Option<String> {
     #[derive(Deserialize)]
     struct Body {
         error: Refused,
@@ -190,11 +272,14 @@ fn refusal(status: u16, body: &str) -> CoreError {
     struct Refused {
         code: String,
     }
-    let code = (body.len() <= MAX_ANSWER_BYTES)
+    (body.len() <= MAX_ANSWER_BYTES)
         .then(|| serde_json::from_str::<Body>(body).ok())
         .flatten()
-        .map(|b| b.error.code);
-    match code.as_deref() {
+        .map(|b| b.error.code)
+}
+
+fn refusal(status: u16, body: &str) -> CoreError {
+    match refusal_code(body).as_deref() {
         Some("ticket_refused") => {
             return CoreError::new(
                 Code::SignIn,
@@ -255,6 +340,8 @@ pub struct SignedIn {
     pub ticket_expires_at: u64,
     pub level1_session: Zeroizing<String>,
     pub session_expires_at: u64,
+    /// The address signed in at the account site; only [`session`] gives it.
+    pub email: Option<String>,
 }
 
 pub fn read_login(status: u16, body: &str) -> Result<SignedIn> {
@@ -270,6 +357,7 @@ pub fn read_login(status: u16, body: &str) -> Result<SignedIn> {
         ticket_expires_at: a.ticket_expires_at,
         level1_session: Zeroizing::new(a.level1_session),
         session_expires_at: a.session_expires_at,
+        email: a.email,
     })
 }
 
@@ -333,6 +421,49 @@ mod tests {
         let verifier = account_pw_verifier("ward-dev@example.com", "made up password")?;
         assert_eq!(verifier.len(), 64);
         assert!(r.body.contains(verifier.as_str()));
+        Ok(())
+    }
+
+    #[test]
+    fn each_answer_about_the_account_site_has_one_meaning() -> Result<()> {
+        let request = session()?;
+        assert!(request.with_session);
+        assert!(request.url.ends_with("/api/account/v1/session"));
+        assert!(!login_email("a@example.com", "made up password", None)?.with_session);
+
+        let with = r#"{"account_id":"acct_1","access_ticket":"t","ticket_expires_at":9,"level1_session":"s","session_expires_at":9,"email":"a@example.com","sync_worker_url":"https://w.example.workers.dev"}"#;
+        let without = with.replace(r#","sync_worker_url":"https://w.example.workers.dev""#, "");
+        let nameless = with.replace(r#""email":"a@example.com","#, "");
+        let refused = |code: &str| format!(r#"{{"error":{{"code":"{code}"}}}}"#);
+        for (status, body, state) in [
+            (200, with.to_string(), SessionState::WithVault),
+            (200, without, SessionState::WithoutVault),
+            (200, nameless, SessionState::IdentityUnavailable),
+            (200, "<html>".to_string(), SessionState::IdentityUnavailable),
+            (401, refused("signed_out"), SessionState::SignedOut),
+            (401, String::new(), SessionState::IdentityUnavailable),
+            (
+                403,
+                refused("email_unverified"),
+                SessionState::EmailUnverified,
+            ),
+            (
+                403,
+                refused("origin_refused"),
+                SessionState::IdentityUnavailable,
+            ),
+            (429, refused("rate_limited"), SessionState::RateLimited),
+            (502, String::new(), SessionState::IdentityUnavailable),
+            (0, String::new(), SessionState::Offline),
+        ] {
+            let (read, signed_in) = read_session(status, &body);
+            assert_eq!(read, state, "{status} {body}");
+            assert_eq!(
+                signed_in.is_some(),
+                read.error().is_none(),
+                "{status} {body}"
+            );
+        }
         Ok(())
     }
 

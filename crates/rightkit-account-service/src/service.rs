@@ -552,7 +552,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
 
     /// The login of the shop customer this browser is signed in as. The id is the key, never the
     /// address, which the customer can change. Every use of the cookie passes here.
-    async fn shop_identity(&self, browser: Browser<'_>) -> Result<String> {
+    async fn shop_identity(&self, browser: Browser<'_>) -> Result<(String, String)> {
         let sessions = self.sessions.as_deref().ok_or(Error::new(
             501,
             "provider_not_available",
@@ -566,10 +566,13 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
             .customer(browser.cookie.unwrap_or(""))
             .await?
             .ok_or(Error::new(401, "signed_out", "sign in first"))?;
-        Ok(format!("sellright:{}:{customer}", sessions.store()))
+        Ok((
+            format!("sellright:{}:{}", sessions.store(), customer.id),
+            customer.email,
+        ))
     }
 
-    /// `POST /session`: the same answer as `/login/email`, for a signed-in shop customer.
+    /// `POST /session`: the same answer as `/login/email`, for a signed-in shop customer, with the `email` to show them.
     async fn session(
         &self,
         browser: Browser<'_>,
@@ -577,8 +580,12 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         now_ms: i64,
     ) -> Result<(u16, Value)> {
         self.sign_in_ceiling(from, now_ms).await?;
-        let login_identity = self.shop_identity(browser).await?;
-        self.sign_in_as(login_identity, now_ms).await
+        let (login_identity, email) = self.shop_identity(browser).await?;
+        let (status, mut reply) = self.sign_in_as(login_identity, now_ms).await?;
+        if let Some(map) = reply.as_object_mut() {
+            map.insert("email".to_owned(), json!(email));
+        }
+        Ok((status, reply))
     }
 
     /// Free a shop login for the vault moving to it: signing in once already made an account for
@@ -683,7 +690,7 @@ impl<S: AccountStore, O: Outbound, P: Provisioner> AccountService<S, O, P> {
         let new = if to_shop {
             Account {
                 account_id: String::new(),
-                login_identity: self.shop_identity(browser).await?,
+                login_identity: self.shop_identity(browser).await?.0,
                 sync_worker_url: None,
                 password_check: None,
                 totp_seed: None,

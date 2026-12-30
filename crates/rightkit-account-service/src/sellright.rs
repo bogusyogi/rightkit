@@ -14,6 +14,14 @@ const MAX_COOKIE_BYTES: usize = 512;
 const MAX_REPLY_BYTES: usize = 16 * 1024;
 const TIMEOUT_MS: u64 = 5_000;
 const MAX_ID_BYTES: usize = 128;
+const MAX_EMAIL_BYTES: usize = 254;
+
+/// Who a session belongs to: the store's customer id, and the address to show them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Customer {
+    pub id: String,
+    pub email: String,
+}
 
 /// Signed-in customers of one store.
 #[async_trait(?Send)]
@@ -23,7 +31,7 @@ pub trait Sessions {
 
     /// The customer a request's `Cookie` header is signed in as. `None` only when nobody is
     /// signed in; not knowing is an error.
-    async fn customer(&self, cookie_header: &str) -> Result<Option<String>>;
+    async fn customer(&self, cookie_header: &str) -> Result<Option<Customer>>;
 }
 
 /// [`Sessions`] answered by `GET {identity_origin}/v1/shop/auth/me`.
@@ -103,7 +111,7 @@ impl<O: Outbound> Sessions for SellRightSessions<O> {
         &self.store
     }
 
-    async fn customer(&self, cookie_header: &str) -> Result<Option<String>> {
+    async fn customer(&self, cookie_header: &str) -> Result<Option<Customer>> {
         let Some(token) = session_cookie(cookie_header, self.cookie) else {
             return Ok(None);
         };
@@ -147,6 +155,16 @@ impl<O: Outbound> Sessions for SellRightSessions<O> {
                 "confirm your email address first",
             ));
         }
-        Ok(Some(id.to_owned()))
+        let email = me
+            .get("email")
+            .and_then(Value::as_str)
+            .filter(|e| {
+                !e.is_empty() && e.len() <= MAX_EMAIL_BYTES && !e.chars().any(char::is_control)
+            })
+            .ok_or_else(Error::upstream)?;
+        Ok(Some(Customer {
+            id: id.to_owned(),
+            email: email.to_owned(),
+        }))
     }
 }

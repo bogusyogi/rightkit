@@ -1410,7 +1410,10 @@ fn a_shop_session_gets_what_an_email_login_gets_and_only_its_cookie_is_forwarded
     let (status, body) = harness.session("sr_admin=secret; sr_cust=tok1; other=private");
     assert_eq!(status, 200, "{body}");
     let names = |v: &Value| v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>());
-    assert_eq!(names(&body), names(&email));
+    let mut expected = email.clone();
+    set(&mut expected, "email", json!("a@example.com"));
+    assert_eq!(names(&body), names(&expected));
+    assert_eq!(string(&body, "email")?, "a@example.com");
     let session = string(&body, "level1_session")?;
     assert!(Ticket::decode(LEVEL1_SESSION_DOMAIN, &session).is_some());
 
@@ -1723,7 +1726,10 @@ fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
     assert!(sessions("other").is_none());
     let sessions = sessions("__Host-sr_cust").ok_or("no sessions")?;
     let both = "sr_cust=planted; __Host-sr_cust=mine";
-    assert_eq!(run(sessions.customer(both))?.as_deref(), Some("cus1"));
+    assert_eq!(
+        run(sessions.customer(both))?.map(|c| c.id).as_deref(),
+        Some("cus1")
+    );
     assert_eq!(run(sessions.customer("sr_cust=planted"))?, None);
     Ok(())
 }

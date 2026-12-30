@@ -2,7 +2,7 @@
 // tested in Rust (`signup_tests.rs`); the machine here stands in for it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { driveSignUp, recoverOpenVault, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
+import { accountHttp, driveSignUp, recoverOpenVault, signInSession, type SignInMachineHandle, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
 
 test("a request is carried to its answer method and a redirect is passed back", async () => {
   const view = { stage: "provisioning" };
@@ -46,4 +46,21 @@ test("recoverOpenVault only pumps Rust-driven beginOpen/stepOpen requests withou
     ["http", "https://w.example/v2/auth/recover", "{}", "rt"],
     ["step", 200, "ans-1"],
   ]);
+});
+
+test("the account site's cookie goes only with the request the core marks", async () => {
+  const sent: unknown[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => { sent.push(init.credentials); return new Response("{}"); }) as typeof fetch;
+  try {
+    const machine = {
+      sessionRequest: () => JSON.stringify({ url: "https://a.example/session", bearer: null, body: "{}", withSession: true }),
+      sessionAnswer: () => JSON.stringify({ state: "signed_out", email: null, syncAddress: null }),
+    } as unknown as SignInMachineHandle;
+    assert.equal((await signInSession(machine, accountHttp)).state, "signed_out");
+    await accountHttp("https://w.example/v2/auth/prove", "{}", "ticket");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(sent, ["include", "omit"]);
 });

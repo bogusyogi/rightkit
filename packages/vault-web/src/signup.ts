@@ -7,12 +7,16 @@ export interface SignUpView {
   readonly email: string;
   readonly syncAddress: string | null;
   readonly localOnly: boolean;
+  /** Signed in at the account site: send a refused sign-in there, never ask for a password here. */
+  readonly fromSession: boolean;
   readonly error: string | null;
   readonly keysHeld: boolean;
 }
 
 export type SignUpAction =
   | { readonly kind: "view" }
+  /** Start as the person signed in at the account site. */
+  | { readonly kind: "session" }
   | { readonly kind: "account"; readonly email: string; readonly password: string }
   | { readonly kind: "master_password"; readonly password: string }
   | { readonly kind: "sheet_saved" }
@@ -38,6 +42,8 @@ export interface SignUpReply {
 /** The generated `SignUpMachine`. Every method answers `{ view, effect, checkpoint }` as JSON. */
 export interface SignUpMachineHandle {
   view(): string;
+  session(): string;
+  sessionAnswer(status: number, body: string): string;
   account(email: string, password: string): string;
   masterPassword(password: string): string;
   signupAnswer(status: number, body: string): string;
@@ -65,15 +71,15 @@ export interface SignUpMachineStatic {
   new (clientId: string, redirectUri: string, workerHashesJson: string, checkpoint: string | undefined): SignUpMachineHandle;
 }
 
-/** One POST. Status 0 means there was no answer. */
-export type AccountHttp = (url: string, body: string, bearer?: string) => Promise<{ status: number; body: string }>;
+/** One POST. Status 0 means there was no answer. `withSession` sends the account site's cookie; the core asks for it. */
+export type AccountHttp = (url: string, body: string, bearer?: string, withSession?: boolean) => Promise<{ status: number; body: string }>;
 
-export const accountHttp: AccountHttp = async (url, body, bearer) => {
+export const accountHttp: AccountHttp = async (url, body, bearer, withSession) => {
   try {
     const answer = await fetch(url, { // An empty body is a read.
     method: body === "" ? "GET" : "POST",
     headers: { ...(body === "" ? {} : { "Content-Type": "application/json" }), ...(bearer === undefined ? {} : { Authorization: `Bearer ${bearer}` }) },
-    ...(body === "" ? {} : { body }), credentials: "omit", redirect: "error" });
+    ...(body === "" ? {} : { body }), credentials: withSession === true ? "include" : "omit", redirect: "error" });
     return { status: answer.status, body: await answer.text() };
   } catch {
     return { status: 0, body: "" };
@@ -83,13 +89,14 @@ export const accountHttp: AccountHttp = async (url, body, bearer) => {
 interface Answer {
   view: SignUpView;
   checkpoint: string | null;
-  effect: { kind: string; url?: string; body?: string; tabKey?: string; sealed?: string };
+  effect: { kind: string; url?: string; body?: string; tabKey?: string; sealed?: string; withSession?: boolean };
 }
 
 export async function driveSignUp(machine: SignUpMachineHandle, action: SignUpAction, http: AccountHttp, nowSeconds: () => number): Promise<SignUpReply> {
   let raw: string;
   switch (action.kind) {
     case "view": raw = machine.view(); break;
+    case "session": raw = machine.session(); break;
     case "account": raw = machine.account(action.email, action.password); break;
     case "master_password": raw = machine.masterPassword(action.password); break;
     case "sheet_saved": raw = machine.sheetSaved(); break;
@@ -107,9 +114,10 @@ export async function driveSignUp(machine: SignUpMachineHandle, action: SignUpAc
   for (;;) {
     const { view, checkpoint, effect } = JSON.parse(raw) as Answer;
     forgetRedirect ||= effect.kind === "forget_redirect";
-    if (effect.kind === "sign_up" || effect.kind === "sign_in" || effect.kind === "provision") {
-      const answer = await http(effect.url ?? "", effect.body ?? "");
-      raw = effect.kind === "sign_up" ? machine.signupAnswer(answer.status, answer.body)
+    if (effect.kind === "session" || effect.kind === "sign_up" || effect.kind === "sign_in" || effect.kind === "provision") {
+      const answer = await http(effect.url ?? "", effect.body ?? "", undefined, effect.withSession);
+      raw = effect.kind === "session" ? machine.sessionAnswer(answer.status, answer.body)
+        : effect.kind === "sign_up" ? machine.signupAnswer(answer.status, answer.body)
         : effect.kind === "sign_in" ? machine.signInAnswer(answer.status, answer.body)
         : machine.provisionAnswer(answer.status, answer.body);
       continue;
@@ -124,7 +132,16 @@ export async function driveSignUp(machine: SignUpMachineHandle, action: SignUpAc
 }
 
 /** The generated `SignInMachine` (`signin.rs`). Each request is `{ url, bearer, body }` as JSON. */
+/** Where this browser stands at the account site, and as whom. The words and the next screen are the app's. */
+export interface AccountSession {
+  readonly state: "with_vault" | "without_vault" | "signed_out" | "email_unverified" | "rate_limited" | "identity_unavailable" | "offline";
+  readonly email: string | null;
+  readonly syncAddress: string | null;
+}
+
 export interface SignInMachineHandle {
+  sessionRequest(): string;
+  sessionAnswer(status: number, body: string): string;
   accountRequest(email: string, password: string, totp: string): string;
   bindEmailRequest?(email: string, password: string, totpSeed: string | undefined): string;
   accountAnswer(status: number, body: string): string;
@@ -158,6 +175,7 @@ export interface RecoveryMachineHandle {
   prfSaltHex?(): string;
   accountAnswer(status: number, body: string): string;
   bindEmailRequest(email: string, password: string, totpSeed: string | undefined): string;
+  bindSessionRequest(): string;
   bindAnswer(status: number, body: string): string;
   beginOpenWithCode(recoveryCode: string, newPassword: string): string;
   beginOpenWithPrf(output: Uint8Array, newPassword: string): string;
@@ -173,8 +191,20 @@ export interface RecoveryMachineStatic {
 }
 
 async function post(request: string, http: AccountHttp): Promise<{ status: number; body: string }> {
-  const { url, bearer, body } = JSON.parse(request) as { url: string; bearer: string | null; body: string };
-  return http(url, body, bearer ?? undefined);
+  const { url, bearer, body, withSession } = JSON.parse(request) as { url: string; bearer: string | null; body: string; withSession?: boolean };
+  return http(url, body, bearer ?? undefined, withSession);
+}
+
+/** Level 1 from the account site's session: who is signed in here, and has that account a vault? */
+export async function signInSession(machine: SignInMachineHandle, http: AccountHttp): Promise<AccountSession> {
+  const answer = await post(machine.sessionRequest(), http);
+  return JSON.parse(machine.sessionAnswer(answer.status, answer.body)) as AccountSession;
+}
+
+/** R9 recovery: give the vault to the person signed in at the account site. */
+export async function recoverBindSession(machine: RecoveryMachineHandle, http: AccountHttp): Promise<{ syncAddress: string | null }> {
+  const answer = await post(machine.bindSessionRequest(), http);
+  return JSON.parse(machine.bindAnswer(answer.status, answer.body)) as { syncAddress: string | null };
 }
 
 /** Level 1: finds the vault's address. */
