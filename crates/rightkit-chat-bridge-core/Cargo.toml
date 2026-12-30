@@ -47,3 +47,8 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
+
+[dev-dependencies]
+# Test builds only (`resolver` keeps dev-dependency features out of release builds): the
+# regression tests stand in for another computer and for installed programs.
+rightkit-chat-bridge-core = { path = ".", features = ["test-overrides"] }

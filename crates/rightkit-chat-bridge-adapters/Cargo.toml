@@ -47,4 +47,7 @@ rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../
 windows = { workspace = true }
 
 [dev-dependencies]
+# Test builds only (`resolver` keeps dev-dependency features out of release builds): the
+# regression tests stand in for another computer.
+rightkit-chat-bridge-adapters = { path = ".", features = ["test-overrides"] }
 rightkit-chat-bridge-core = { version = "0.1.1", path = "../rightkit-chat-bridge-core", features = ["test-support"] }
