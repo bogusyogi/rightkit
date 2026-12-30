@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { builtSources, changedSince, featureList, finished, freshen, loop, testPrograms, told } from "./crate-loop.mjs";
+import { builtSources, changedSince, cratesOf, featureList, finished, freshen, loop, run, selection, testPrograms, told, writeList } from "./crate-loop.mjs";
 
 const root = path.resolve("/w");
 const pkg = (name, ...deps) => ({ name, id: `id-${name}`, manifest_path: path.join(root, "crates", name, "Cargo.toml"), dependencies: deps.map((d) => ({ name: d })) });
@@ -52,12 +52,15 @@ test("only what differs from the kept build looks new to Cargo", () => {
   git("add", "-A");
   const target = path.join(dir, "target");
   fs.mkdirSync(target);
-  assert.equal(freshen(dir, target).kept, false);
+  assert.equal(freshen(dir, target, "k").kept, false);
   const year = (file) => fs.statSync(path.join(dir, file)).mtime.getUTCFullYear();
   assert.ok(year("one/a.rs") > 2020);
   const hash = (file) => git("hash-object", file).toString().trim();
-  fs.writeFileSync(path.join(target, "crate-loop-sources.json"), JSON.stringify({ "one/a.rs": hash("one/a.rs"), "two/b.rs": "other" }));
-  assert.deepEqual(freshen(dir, target), { kept: true, changed: 1 });
+  const now = { "one/a.rs": hash("one/a.rs"), "two/b.rs": hash("two/b.rs") };
+  writeList(target, "k", { ...now, "two/b.rs": "other" }, now);
+  assert.equal(freshen(dir, target, "other selection").kept, false);
+  assert.ok(year("one/a.rs") > 2020, "what one selection built says nothing for another");
+  assert.deepEqual(freshen(dir, target, "k"), { kept: true, changed: 1 });
   assert.equal(year("one/a.rs"), 2020);
   assert.equal(year("one"), 2020);
   assert.ok(year("two/b.rs") > 2020 && year("two") > 2020);
@@ -87,4 +90,40 @@ test("clippy's own lines say what a lint-only run finished", () => {
 
 test("a part that does not exist is refused before anything runs", async () => {
   await assert.rejects(loop({ crates: [], root: ".", target: "/nonexistent", out: "/nonexistent", part: "both" }), /--part is one of/);
+});
+
+test("a stuck program is ended at its limit and its log names the stuck test", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-loop-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = path.join(dir, "log");
+  const stuck = 'console.log("test hangs has been running for over 60 seconds"); setInterval(() => {}, 1000);';
+  const { code, seconds } = await run(process.execPath, ["-e", stuck], { cwd: dir, env: process.env, log, limit: 1500 });
+  assert.equal(code, 124);
+  assert.ok(seconds < 20);
+  assert.match(told(fs.readFileSync(log, "utf8")), /test hangs has been running[\s\S]*not finished after 1\.5 s/);
+});
+
+test("the two halves of the tests are every crate once", () => {
+  const crates = ["c", "a", "e", "b", "d"];
+  assert.deepEqual(cratesOf("tests-1", crates), ["a", "c", "e"]);
+  assert.deepEqual(cratesOf("tests-2", crates), ["b", "d"]);
+  for (const part of ["all", "lint", "docs"]) assert.deepEqual(cratesOf(part, crates), crates);
+});
+
+test("a selection is its part, its crates and their features, in any order", () => {
+  const key = selection("all", ["a", "b"], ["a/x"]);
+  assert.equal(key, selection("all", ["b", "a"], ["a/x"]));
+  for (const other of [selection("lint", ["a", "b"], ["a/x"]), selection("all", ["a"], ["a/x"]), selection("all", ["a", "b"], [])]) assert.notEqual(key, other);
+});
+
+test("a build from another branch's file takes that file from every other list", (t) => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "crate-loop-lists-"));
+  t.after(() => fs.rmSync(target, { recursive: true, force: true }));
+  const main = { "crates/a/src/lib.rs": "main", "crates/d/src/lib.rs": "1" }, branch = { ...main, "crates/a/src/lib.rs": "branch" };
+  writeList(target, "one", main, main);
+  writeList(target, "two", branch, branch);
+  const lists = JSON.parse(fs.readFileSync(path.join(target, "crate-loop-sources.json"), "utf8"));
+  assert.deepEqual(lists, { one: { "crates/d/src/lib.rs": "1" }, two: branch });
+  for (let n = 0; n < 20; n++) writeList(target, `k${n}`, branch, branch);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(target, "crate-loop-sources.json"), "utf8"))).length, 12);
 });

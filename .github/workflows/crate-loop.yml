@@ -25,11 +25,11 @@ permissions:
 jobs:
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
-    # Windows starts and links programs slowest, so its three parts run at the same time, each on a kept build of its own.
+    # Windows starts and links programs slowest, so its four parts run at the same time, each on a kept build of its own.
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.system == 'windows' && '["tests", "lint", "docs"]' || '["all"]') }}
+        part: ${{ fromJSON(inputs.system == 'windows' && '["tests-1", "tests-2", "lint", "docs"]' || '["all"]') }}
     runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
     timeout-minutes: 45
     defaults:
@@ -87,7 +87,7 @@ jobs:
           restore-keys: |
             crate-loop-2-${{ inputs.system }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Show Cargo only what changed since the kept build
-        run: node "$LOOP" fresh
+        run: node "$LOOP" fresh --crates "$CRATES" --part "$PART"
       - name: Install the Linux system libraries that these crates link
         if: ${{ inputs.system == 'linux' }}
         run: |
@@ -152,7 +152,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SYSTEM: ${{ inputs.system }}
         run: |
-          for part in all tests lint docs; do
+          for part in all tests-1 tests-2 lint docs; do
             gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-2-$SYSTEM-$part-" --sort created_at --order desc --limit 50 --json id --jq '.[1:][].id' \
               | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done
           done
