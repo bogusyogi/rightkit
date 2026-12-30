@@ -730,7 +730,7 @@ pub(super) async fn serve(
     // not resume on its next turn (issue 476); it is behind the switch until
     // that is measured again.
     let idle_eviction_policy = crate::api_clients::idle_eviction_policy_from_env();
-    let _idle_eviction_loop = crate::daemon::idle_eviction::IdleEvictionLoop::start(
+    let _idle_eviction_loop = crate::idle_eviction::IdleEvictionLoop::start(
         std::time::Duration::from_secs(60),
         move || {
             rightkit_agent_telemetry::record_wakeup();
@@ -739,7 +739,7 @@ pub(super) async fn serve(
                 idle_eviction_policy,
                 crate::daemon::residency::IdleEvictionMinutes::Off
             ) {
-                crate::daemon::idle_eviction::claim_idle_root_sessions(&idle_state);
+                crate::idle_eviction::claim_idle_root_sessions(&idle_state);
             }
             let report = crate::api_clients::run_daemon_idle_eviction_sweep(
                 &idle_state,
@@ -1053,20 +1053,6 @@ pub(super) async fn serve(
     // Python install.
     #[cfg(windows)]
     rightkit_agent_coding_tools::sandbox::release_pinned_read_roots();
-}
-
-/// Cap on the post-shutdown drain. Long enough for a real request to finish,
-/// short enough that a never-ending stream cannot strand the process.
-pub(crate) const SHUTDOWN_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// The longest a daemon that accepted a stop may take to exit by itself: its ordered shutdown
-/// steps (forced at `DEFAULT_SHUTDOWN_EXIT_GRACE`), then the drain (forced at
-/// `SHUTDOWN_DRAIN_TIMEOUT`), plus slack. A caller that escalates to signals sooner cuts short a
-/// shutdown that is still inside its own contract (issue 504).
-pub(crate) fn shutdown_exit_bound() -> std::time::Duration {
-    crate::daemon::shutdown::DEFAULT_SHUTDOWN_EXIT_GRACE
-        + SHUTDOWN_DRAIN_TIMEOUT
-        + std::time::Duration::from_secs(2)
 }
 
 /// DL-011 ordered shutdown phases: runtime, then (primary daemon only) API and persistence, then

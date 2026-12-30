@@ -102,13 +102,14 @@ use rightkit_agent_orchestration::coding::{
     ExecutionStrategy, JudgeSource,
 };
 use rightkit_agent_recipes::RecipeStore;
+pub(crate) use rightkit_agent_server_log::append_event_via_storage_authority;
 use rightkit_agent_skills::{CommandAction, CommandResult, SlashCommand};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use crate::api_benchmarks::benchmark_routes;
 use crate::api_clients::client_routes;
@@ -275,52 +276,3 @@ pub use api_state::{
     DaemonSettingsStore, DaemonState, EngineConfig, LiveSession, PendingElicitation,
     PendingElicitationCleanup, SharedStorage,
 };
-
-/// Canonical composition-root ingress for durable event writes.
-///
-/// Stored events carry the schema version they were written under as a trailing `"v"` field. A row
-/// from an older build has none and reads as version 1, the shape written today, so no row needs
-/// rewriting; a later change to an event's shape bumps the number and branches on it.
-///
-/// The stamp is a storage-shape convention of the host: it is written only when the host option
-/// `stamp_event_schema_version` is on, and every other host keeps the payload byte for byte.
-pub(crate) fn stamp_event_schema_version(payload: &str) -> String {
-    // Both writers of an event's row come through here, so both store the same text.
-    let payload = rightkit_agent_engine_core::secret_redaction::mask_for_log(payload);
-    let payload = payload.as_ref();
-    if !crate::host_options::stamp_event_schema_version() {
-        return payload.to_string();
-    }
-    let trimmed = payload.trim_end();
-    match trimmed.strip_suffix('}') {
-        Some(body) if trimmed.starts_with('{') && !body.trim_end().ends_with('{') => format!(
-            "{body},\"v\":{}}}",
-            rightkit_agent_engine_protocol::event::EVENT_ENVELOPE_SCHEMA_V1
-        ),
-        _ => payload.to_string(),
-    }
-}
-
-/// API projections provide event data, but they do not select or call a
-/// storage writer directly. Keeping sequence assignment/replay handling here
-/// makes the host-composed `SharedStorage` writer the sole durable authority.
-pub(crate) fn append_event_via_storage_authority(
-    storage: &mut rightkit_agent_engine_storage::Storage,
-    session_id: &str,
-    seq: i64,
-    kind: &str,
-    payload: &str,
-) -> Result<(), String> {
-    let payload = stamp_event_schema_version(payload);
-    let payload = payload.as_str();
-    if seq >= 1 {
-        storage
-            .append_event_at_seq(session_id, seq, kind, payload)
-            .map_err(|error| error.to_string())
-    } else {
-        storage
-            .append_event(session_id, kind, payload)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    }
-}

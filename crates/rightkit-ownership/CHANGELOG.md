@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.19
+
+- Register the new server capability owners and their dependency boundaries.
+
 ## 0.4.18
 
 - Register the decomposed packages, including the existing workflow store, process core and server TUI.

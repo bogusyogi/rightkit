@@ -493,6 +493,6 @@ async fn execute_plugin_command(
 fn plugin_command_adapter(
 ) -> Result<std::sync::Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
     {
-        crate::main_runtime::governed_child_process_launcher()
+        rightkit_agent_server_config::governed_child_process_launcher()
     }
 }

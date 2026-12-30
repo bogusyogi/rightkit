@@ -205,46 +205,6 @@ pub(crate) fn set_provider_off(provider: &str, off: bool) -> Result<(), String> 
     set_listed("disabled-providers", provider, off)
 }
 
-pub(crate) fn provider_is_off(config: &rightkit_agent_config::HostConfig, provider: &str) -> bool {
-    config
-        .model
-        .disabled_providers
-        .iter()
-        .any(|off| off == provider)
-}
-
-pub(crate) fn model_is_off(
-    config: &rightkit_agent_config::HostConfig,
-    provider: &str,
-    model: &str,
-) -> bool {
-    let qualified = format!("{provider}/{model}");
-    config.model.disabled.iter().any(|off| {
-        // `model` may already carry the provider it is asked of.
-        *off == qualified || (off == model && model.split('/').next() == Some(provider))
-    })
-}
-
-/// Why this route may not be used, with the command that allows it again.
-pub(crate) fn switched_off(
-    config: &rightkit_agent_config::HostConfig,
-    provider: &str,
-    model: &str,
-) -> Option<String> {
-    let app = crate::host_identity::app();
-    if provider_is_off(config, provider) {
-        return Some(format!(
-            "provider `{provider}` is turned off; turn it on with `{app} provider enable {provider} --yes`"
-        ));
-    }
-    model_is_off(config, provider, model).then(|| {
-        let name = model
-            .strip_prefix(&format!("{provider}/"))
-            .unwrap_or(model);
-        format!("model `{provider}/{name}` is turned off; turn it on with `{app} model enable {provider}/{name} --yes`")
-    })
-}
-
 #[cfg(test)]
 mod model_switch_tests {
     use super::{edit_config_text, model_is_off, switched_off};

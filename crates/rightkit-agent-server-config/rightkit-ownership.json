@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-config",
+  "capabilities": [
+    {
+      "capability": "agent-server-config",
+      "summary": "Agent server model selection, provider authentication and governed process launch.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners."
+      ]
+    }
+  ]
+}

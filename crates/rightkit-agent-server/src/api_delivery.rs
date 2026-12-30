@@ -1924,8 +1924,11 @@ async fn run_launched_command<S: AsRef<str>>(
         .map_err(|error| format!("workspace {workspace_root}: {error}"))
         .and_then(|root| {
             let folders = vec![root.clone()];
-            crate::main_runtime::governed_child_process_launcher_settled(folders, named_folder)
-                .map(|adapter| (adapter, root.to_string_lossy().into_owned()))
+            rightkit_agent_server_config::governed_child_process_launcher_settled(
+                folders,
+                named_folder,
+            )
+            .map(|adapter| (adapter, root.to_string_lossy().into_owned()))
         });
     let (adapter, root) = match launcher {
         Ok(launcher) => launcher,

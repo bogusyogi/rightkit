@@ -7,6 +7,9 @@ use crate::cli::{
     RecipeCommand, RemoteCommand, ScheduleCommand, SessionCommand, SkillCommand, SpecCommand,
     ToolsetCommand,
 };
+use crate::inline_host_init::{
+    inline_host_initializer, trust_workspace, workspace_trust_for, InlineHostState,
+};
 use crate::startup::generate_token;
 use crate::{
     api_recipes, api_specs, api_toolsets, audit, doctor, evo_db, learning, mcp_server, observation,
@@ -18,15 +21,16 @@ use rightkit_agent_recipes::{
     validate_recipe_with_catalog, InstalledRecipe, Recipe, RecipeRun, RecipeRunStatus,
     RecipeSource, RecipeStore, RecipeVerdict,
 };
+pub(crate) use rightkit_agent_server_config::*;
 use rightkit_daemon::loopback::{LoopbackRecord, RecordLabels};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 use crate::api::lock_recover;
+pub use crate::cli::InputFormat;
 use axum::extract::{Path as AxumPath, Query as AxumQuery, State as AxumState};
 use axum::http::HeaderMap;
 use axum::response::Json as AxumJson;
-use clap::ValueEnum;
 use futures_util::{Stream, StreamExt};
 use hosted_run_session::{run_error_exit, select_run_output_mode, RunOutputMode};
 use rightkit_agent_engine_core::conduit::{
@@ -118,9 +122,7 @@ pub(crate) use main_runtime_output::*;
 #[path = "main_runtime_vendor_turn.rs"]
 mod main_runtime_vendor_turn;
 pub(crate) use main_runtime_vendor_turn::*;
-#[path = "main_runtime_daemon_resolve.rs"]
-mod main_runtime_daemon_resolve;
-pub(crate) use main_runtime_daemon_resolve::*;
+pub(crate) use rightkit_agent_server_supervision::discovery::*;
 #[path = "main_runtime_daemon_status.rs"]
 mod main_runtime_daemon_status;
 use main_runtime_daemon_status::*;

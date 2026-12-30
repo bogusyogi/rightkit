@@ -73,7 +73,7 @@ MCP config: {}",
         };
         if let Some(provider) = provider {
             output.push_str(
-                &crate::main_runtime::session_auth_report(
+                &rightkit_agent_server_config::session_auth_report(
                     provider,
                     &live_session.id,
                     &live_session.workspace_root,

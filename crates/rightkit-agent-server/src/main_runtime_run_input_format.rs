@@ -1,17 +1,5 @@
 use super::*;
 
-/// CLI flag selector for the prompt input channel used by `{app} run`.
-/// `text` (default) keeps the existing positional-prompt behavior untouched;
-/// `stream-json` reads JSONL events from stdin and drives the run from them
-/// (FEATURE-MATRIX par §#32 + #35 — inbound complement to `--stream-json`).
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, ValueEnum)]
-#[clap(rename_all = "kebab-case")]
-pub enum InputFormat {
-    #[default]
-    Text,
-    StreamJson,
-}
-
 /// Verb for [`RunInputEvent::Control`]. Today only `abort` is honored at the
 /// run layer; `ping` is reserved for future liveness/heartbeat use and
 /// round-trips cleanly so scripts written today keep working tomorrow.

@@ -247,7 +247,7 @@ impl rightkit_hooks::agent_hooks::ProcessLaunchAdapter for DaemonHookProcessLaun
         envs: Vec<(&'static str, String)>,
         context: rightkit_sandbox::execution::ProcessLaunchContext,
     ) -> Result<std::process::Output, String> {
-        let launcher = crate::main_runtime::governed_child_process_launcher()
+        let launcher = rightkit_agent_server_config::governed_child_process_launcher()
             .map_err(|error| format!("hook process admission denied: {error}"))?;
         run_hook_process(
             launcher.as_ref(),
@@ -272,7 +272,7 @@ impl rightkit_hooks::agent_hooks::ProcessLaunchAdapter for DaemonHookProcessLaun
         if crate::harness_options::run_tests() && command == crate::completion_tests::STOP_GATE {
             return Ok(crate::completion_tests::answer_stop(&stdin).await);
         }
-        let launcher = crate::main_runtime::governed_child_process_launcher()
+        let launcher = rightkit_agent_server_config::governed_child_process_launcher()
             .map_err(|error| format!("hook process admission denied: {error}"))?;
         run_hook_process(
             launcher.as_ref(),
@@ -366,7 +366,7 @@ pub(in super::super) fn native_provider_fallback_route(
     disable_thinking: bool,
     fallback_models: Vec<String>,
 ) -> crate::provider_client::ProviderRoute {
-    let (base_url, api_key) = crate::main_runtime::provider_base_url(provider_id)
+    let (base_url, api_key) = rightkit_agent_server_config::provider_base_url(provider_id)
         .map(|base_url| {
             (
                 base_url.to_string(),

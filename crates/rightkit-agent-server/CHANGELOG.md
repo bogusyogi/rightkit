@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- Separate host identity, CLI declarations, model routing, memory context, event storage and process supervision. Commands and HTTP routes still use the same concrete session state.
+
 ## 0.7.1
 
 - The terminal interface moved to the new crate `rightkit-agent-server-tui`; this crate re-exports it under the same paths. Needs `rightkit-agent-server-contract` 0.1.1, which now holds the rewind types.

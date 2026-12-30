@@ -1187,8 +1187,9 @@ pub(crate) async fn run_managed_process_with_timeout(
     if !workspace.starts_with(&sandbox_root) {
         folders.push(workspace.clone());
     }
-    let adapter = crate::main_runtime::governed_child_process_launcher_settled(folders, None)
-        .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
+    let adapter =
+        rightkit_agent_server_config::governed_child_process_launcher_settled(folders, None)
+            .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
     let mut child = adapter
         .spawn(CommandLaunchSpec {
             program: program.to_string(),
@@ -1313,8 +1314,9 @@ pub(crate) async fn run_managed_process_bounded_diff(
     if !workspace.starts_with(&sandbox_root) {
         folders.push(workspace.clone());
     }
-    let adapter = crate::main_runtime::governed_child_process_launcher_settled(folders, None)
-        .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
+    let adapter =
+        rightkit_agent_server_config::governed_child_process_launcher_settled(folders, None)
+            .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
     let mut child = adapter
         .spawn(CommandLaunchSpec {
             program: program.to_string(),

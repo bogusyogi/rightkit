@@ -13,16 +13,10 @@ use axum::{
 use serde::Deserialize;
 
 use crate::api::DaemonState;
+use crate::live_commands::SideQuestionCommand;
 
 const MAX_QUESTION_BYTES: usize = 16 * 1024;
 const ANSWER_TIMEOUT_SECS: u64 = 300;
-
-/// A side question handed to the live engine task, which answers it between turns.
-#[derive(Debug)]
-pub struct SideQuestionCommand {
-    pub question: String,
-    pub response: tokio::sync::oneshot::Sender<Result<String, String>>,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
