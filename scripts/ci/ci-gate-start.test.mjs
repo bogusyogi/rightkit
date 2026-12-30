@@ -25,7 +25,7 @@ const tree = "b".repeat(40);
 const parent = "c".repeat(40);
 const read = () => { throw new Error("a gate start reads no file"); };
 
-test("a dispatch with expected_tree and no unit selector is a gate start; with a selector it is the fixture path, unchanged", () => {
+test("only a tree without selectors resolves to a gate start", () => {
   assert.deepEqual(resolveDispatchRequest({ expectedTree: tree, read }), { kind: "gate", tree });
   assert.deepEqual(resolveDispatchRequest({ units: "", unitsFile: "", exceptionId: "", expectedTree: ` ${tree} `, read }), { kind: "gate", tree });
   const fixture = { kind: "select", tokens: "rust:rightkit-decimal", source: "units" };
@@ -569,4 +569,14 @@ test("ci gate jobs install the published v0.6.44 release and bind cache identity
     const restore = steps.find((step) => step.name === "Restore the gate and its build store");
     assert.ok(restore.with.key.includes(GATE_RELEASE_VERSION + "-" + GATE_RELEASE_COMMIT + "-"), job + ": cache pins release and commit");
   }
+});
+
+test("hosted CI guidance leaves all retired selectors empty", () => {
+  const inputs = parseYaml(CI_TEXT).on.workflow_dispatch.inputs;
+  for (const key of ["units", "units_file", "all_units_exception"]) {
+    assert.match(inputs[key].description, /Leave empty and use gate remote/);
+  }
+  const instructions = fs.readFileSync(path.join(ROOT, "ci/units/README.md"), "utf8");
+  assert.match(instructions, /gate remote \. --commit HEAD/);
+  assert.doesNotMatch(instructions, /Exactly one is required/);
 });

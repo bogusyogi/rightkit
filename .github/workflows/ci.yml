@@ -24,17 +24,17 @@ on:
         required: false
         default: ""
       units:
-        description: "Space separated gate tokens (rust:<crate> npm:<dir> ...). Set exactly one of units, units_file, all_units_exception"
+        description: "Retired selector. Leave empty and use gate remote."
         type: string
         required: false
         default: ""
       units_file:
-        description: "Committed ci/units/<name>.json holding { units: [...] }"
+        description: "Retired unit list. Leave empty and use gate remote."
         type: string
         required: false
         default: ""
       all_units_exception:
-        description: "Strict exception: id of an unexpired entry of ci/all-units-exceptions.json (runs every unit)"
+        description: "Retired exception. Leave empty and use gate remote."
         type: string
         required: false
         default: ""
