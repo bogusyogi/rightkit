@@ -326,6 +326,19 @@ export class CiphertextStore {
     });
   }
 
+  /**
+   * Run `step` on a core that holds everything stored. Refused as `stale` when another tab wrote the vault since this
+   * store read it: what that tab saved would be missing without a word.
+   */
+  onWhole<R>(step: () => R): Promise<R> {
+    return this.alone(async () => {
+      const seen = this.seen;
+      const held = (await this.readMetaNow())?.vaultId;
+      if (seen === undefined || held !== seen.vaultId || (await this.generationNow()) !== seen.generation) throw staleError();
+      return step();
+    });
+  }
+
   private clearNow(): Promise<void> {
     return this.backend.write(STORE_NAMES.map((store): StoreOp => ({ op: "clear", store })));
   }

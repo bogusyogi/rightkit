@@ -37,6 +37,8 @@ pub enum Code {
     Throttled,
     /// A held step ran out of time or was taken out of order.
     Expired,
+    /// The folder of a synced vault keeps its name.
+    FolderSynced,
     /// No recovery code is in the text given.
     RecoveryCodeMissing,
     /// The text given holds two or more different recovery codes.
@@ -75,6 +77,7 @@ impl Code {
             Code::SignIn => "sign_in",
             Code::Throttled => "throttled",
             Code::Expired => "expired",
+            Code::FolderSynced => "folder_synced",
             Code::RecoveryCodeMissing => "recovery_code_missing",
             Code::RecoveryCodesDiffer => "recovery_codes_differ",
             Code::FieldInvalid => "field_invalid",

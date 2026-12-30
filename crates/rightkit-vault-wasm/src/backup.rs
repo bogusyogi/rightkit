@@ -85,6 +85,13 @@ impl Core {
             &file,
         )
         .ok_or_else(CoreError::internal)?;
+        // `restore_backup` reads no larger one: a file nobody can bring back here is worse than none.
+        if bytes.len() > MAX_PERSISTED_BYTES {
+            return Err(CoreError::new(
+                Code::Memory,
+                "This vault is too large for a backup in the browser. Make it in the desktop app.",
+            ));
+        }
         Ok(BackupFile {
             bytes,
             name: format!("{prefix}-backup-{now}{}", backup::EXTENSION),

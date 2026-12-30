@@ -10,6 +10,7 @@
 - `importPreview`; `importFile` takes `folders` (`keep` or `flatten`).
 - `checkUp`: `[{id, issues}]`.
 - `manage` takes `rename_folder`.
+- `rename_folder` of a vault that syncs is refused (`folder_synced`): sync does not carry a folder's name yet. A backup too large to be restored in a browser is not made there (`memory`).
 
 ## 0.9.0
 

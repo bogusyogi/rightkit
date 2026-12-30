@@ -225,6 +225,11 @@ fn a_folder_is_renamed_and_the_agent_one_is_not() -> Result<()> {
         .vault_mut()
         .add_collection(AGENT_COLLECTION)
         .map_err(crate::error::from_vault)?;
+    let synced = json!({"do": "rename_folder", "id": first, "name": "Elsewhere", "server": true});
+    assert_eq!(
+        core.manage(&synced.to_string(), 1.0).map_err(|e| e.code()),
+        Err(Code::FolderSynced)
+    );
     assert!(rename(&mut core, &agent.id, "Mine").is_err());
     assert!(rename(&mut core, &first, AGENT_COLLECTION).is_err());
     Ok(())

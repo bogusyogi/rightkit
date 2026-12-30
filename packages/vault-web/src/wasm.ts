@@ -317,7 +317,8 @@ export type ManageAction =
   | { readonly do: "purge_due"; readonly server: boolean }
   | { readonly do: "add_folder"; readonly name: string }
   /** A device that already holds the folder keeps the name it has. */
-  | { readonly do: "rename_folder"; readonly id: string; readonly name: string }
+  /** `server` is the worker's to say, whatever the page sends: a synced vault's folder keeps its name. */
+  | { readonly do: "rename_folder"; readonly id: string; readonly name: string; readonly server?: boolean }
   | { readonly do: "move"; readonly id: string; readonly folder: string };
 
 export interface ManageResult {
