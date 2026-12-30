@@ -39,7 +39,7 @@ mod sync_ffi;
 pub use sync_ffi::*;
 
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 7;
+pub const ABI_VERSION: i32 = 8;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 

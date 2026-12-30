@@ -1,5 +1,5 @@
-//! The order of the steps a phone takes to get into an account, and the C ABI over it: sign-up, the master password,
-//! the forgotten password, and pairing with another device. A host passes what the person typed, keeps the keys that
+//! The order of the steps a phone takes to get into an account, and the C ABI over it: the website sign-in, the master
+//! password, the forgotten password, and pairing with another device. A host passes what the person typed, keeps the keys that
 //! come back in its key store and draws the screen named. The files are written here.
 
 use std::ffi::c_char;
@@ -8,48 +8,67 @@ use std::path::Path;
 use rightkit_vault_provider::net::{Http, Https};
 use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin};
 use rightkit_vault_provider::{cloudflare, lock, phone, signin, Failure};
-use rightkit_vault_sync::wire::base64_encode;
-use serde::Deserialize;
+use rightkit_vault_sync::wire::{base64_decode, base64_encode};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{clear, json_bytes, publish, run, text, RkvpBuffer};
 
-/// Who is signing in at level 1.
-#[derive(Deserialize)]
-struct Credentials {
-    email: String,
-    account_password: String,
-    #[serde(default)]
-    totp: Option<String>,
+/// The account the website sign-in answered (`site_finish`), as the host carries it to the step that opens the vault.
+/// Encoded, not encrypted: the host keeps it in memory only and never shows or logs it.
+#[derive(Serialize, Deserialize)]
+struct SignedIn {
+    account_id: String,
+    worker_origin: Option<String>,
+    ticket: String,
 }
 
-impl Credentials {
-    fn log_in(&self, http: &dyn Http, master: Option<&str>) -> Result<signin::Account, Failure> {
-        signin::log_in(
-            http,
-            &signin::Login {
-                email: &self.email,
-                account_password: &self.account_password,
-                totp: self.totp.as_deref(),
-            },
-            master,
-        )
+impl Drop for SignedIn {
+    fn drop(&mut self) {
+        self.ticket.zeroize();
+    }
+}
+
+impl SignedIn {
+    fn seal(account: signin::Account) -> Result<Zeroizing<String>, Failure> {
+        let record = SignedIn {
+            account_id: account.account_id,
+            worker_origin: account.worker_origin,
+            ticket: account.ticket.as_str().to_string(),
+        };
+        let plain = serde_json::to_vec(&record).map_err(|_| Failure::internal("sign-in record"))?;
+        Ok(Zeroizing::new(base64_encode(&Zeroizing::new(plain))))
+    }
+
+    fn open(sealed: &str) -> Result<signin::Account, Failure> {
+        let refused = || Failure::malformed("sign in on the website again");
+        let plain = Zeroizing::new(base64_decode(sealed).ok_or_else(refused)?);
+        let mut record: SignedIn = serde_json::from_slice(&plain).map_err(|_| refused())?;
+        Ok(signin::Account {
+            account_id: std::mem::take(&mut record.account_id),
+            worker_origin: record.worker_origin.take(),
+            ticket: Zeroizing::new(std::mem::take(&mut record.ticket)),
+        })
     }
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
-    SignUp {
-        email: String,
-        account_password: String,
+    /// Starts the sign-in at the site, in the person's own browser.
+    SiteBegin,
+    /// The address the browser came back to, and the record [`Request::SiteBegin`] answered.
+    SiteFinish {
+        returned_url: String,
+        pending: String,
     },
+    /// Opens the vault of the account [`Request::SiteFinish`] answered. A wrong master password can be tried again with
+    /// the same `signed_in`.
     SignIn {
         vault_path: String,
         state_path: String,
-        #[serde(flatten)]
-        login: Credentials,
+        signed_in: String,
         master_password: String,
     },
     /// Starts the Cloudflare sign-in (`rightkit_vault_provider::cloudflare`).
@@ -69,14 +88,6 @@ enum Request {
         proof: String,
         recovery_code: String,
         new_password: String,
-    },
-    /// Replace a forgotten level-1 email/password login using the Cloudflare `recovery_session` (Contracts v1.4).
-    RecoverBindEmail {
-        proof: String,
-        email: String,
-        account_password: String,
-        #[serde(default)]
-        totp_seed: Option<String>,
     },
     /// Removes this device's vault files (sign-out).
     Wipe {
@@ -103,22 +114,29 @@ fn done(enrolled: &signin::Enrolled) -> Value {
 
 fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
     match request {
-        Request::SignUp {
-            email,
-            account_password,
+        Request::SiteBegin => {
+            let begun = signin::site_begin()?;
+            Ok(
+                json!({ "screen": "site_begun", "url": begun.page, "pending": begun.pending.as_str() }),
+            )
+        }
+        Request::SiteFinish {
+            returned_url,
+            pending,
         } => {
-            let account_password = Zeroizing::new(account_password);
-            let account_id = signin::sign_up(http, &email, &account_password)?;
-            Ok(json!({ "screen": "signed_up", "account_id": account_id }))
+            let pending = Zeroizing::new(pending);
+            let account = signin::site_finish(http, &returned_url, &pending)?;
+            let signed_in = SignedIn::seal(account)?;
+            Ok(json!({ "screen": "signed_in", "signed_in": signed_in.as_str() }))
         }
         Request::SignIn {
             vault_path,
             state_path,
-            login,
+            signed_in,
             master_password,
         } => {
             let master = Zeroizing::new(master_password);
-            let account = login.log_in(http, Some(&master))?;
+            let account = SignedIn::open(&Zeroizing::new(signed_in))?;
             let files = signin::Files {
                 vault: Path::new(&vault_path),
                 state: Path::new(&state_path),
@@ -175,33 +193,6 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
                 &files,
             )?))
         }
-        Request::RecoverBindEmail {
-            proof,
-            email,
-            account_password,
-            totp_seed,
-        } => {
-            let account_password = Zeroizing::new(account_password);
-            let proof = cloudflare::open_proof(&proof)?;
-            let cf = signin::cloudflare_proof(
-                http,
-                &proof.oauth_code,
-                &proof.code_verifier,
-                &proof.redirect_uri,
-            )?;
-            let bound = signin::bind_email_with_recovery(
-                http,
-                &cf.recovery_session,
-                &email,
-                &account_password,
-                totp_seed.as_deref(),
-            )?;
-            Ok(json!({
-                "screen": "bound",
-                "account_id": bound.account_id,
-                "worker_origin": bound.worker_origin,
-            }))
-        }
         Request::Wipe {
             vault_path,
             state_path,
@@ -219,8 +210,7 @@ fn reply(result: Result<Value, Failure>) -> Value {
     )
 }
 
-/// One step of getting in (`op`: `sign_up`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `recover_bind_email`,
-/// `wipe`). `out` is `{screen, ...}`; a refusal is the
+/// One step of getting in (`op`: `site_begin`, `site_finish`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `wipe`). `out` is `{screen, ...}`; a refusal is the
 /// screen `refused` with `code` and `message`. Blocks for the requests and the password derivation: never on the main
 /// thread.
 ///
@@ -271,21 +261,15 @@ struct Join(PhoneJoin);
 struct JoinRequest {
     vault_path: String,
     state_path: String,
-    #[serde(flatten)]
-    login: Credentials,
+    signed_in: String,
     invitation: String,
 }
 
 impl Join {
     fn begin(http: &dyn Http, request: JoinRequest) -> Result<Join, Failure> {
-        let login = signin::Login {
-            email: &request.login.email,
-            account_password: &request.login.account_password,
-            totp: request.login.totp.as_deref(),
-        };
-        PhoneJoin::begin(
+        PhoneJoin::begin_as(
             http,
-            &login,
+            &SignedIn::open(&Zeroizing::new(request.signed_in))?,
             &request.invitation,
             Path::new(&request.vault_path),
             Path::new(&request.state_path),
@@ -328,7 +312,7 @@ fn drawn(screen: JoinScreen) -> Value {
     }
 }
 
-/// Starts a pairing: signs in at level 1, reads the invitation and sends this device's request. `out_join` is the
+/// Starts a pairing for the account `site_finish` answered: reads the invitation and sends this device's request. `out_join` is the
 /// handle for `rkvp_join_step`, NULL when `out` is the screen `refused`.
 ///
 /// # Safety

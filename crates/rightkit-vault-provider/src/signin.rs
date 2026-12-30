@@ -9,7 +9,8 @@
 
 use std::path::Path;
 
-use rightkit_account_client::{self as client, ClientError, Request, Transport};
+use base64ct::{Base64UrlUnpadded, Encoding};
+use rightkit_account_client::{self as client, AppSignIn, ClientError, Request, Transport, WARD};
 
 use rightkit_password_vault::{RecoveryMethod, RecoveryWrap, Vault, AGENT_COLLECTION};
 use rightkit_vault_sync::header::Header;
@@ -128,6 +129,48 @@ pub fn log_in(
     })
 }
 
+/// A sign-in under way in the person's own browser: open `page`, and keep `pending` until the browser comes back.
+/// `pending` is what only this sign-in knows; a host never shows or logs it.
+pub struct SiteSignIn {
+    pub page: String,
+    pub pending: Zeroizing<String>,
+}
+
+/// Starts a level-1 sign-in at the site. The page comes back to the address only the phone's app can claim.
+pub fn site_begin() -> Result<SiteSignIn, Failure> {
+    let mut random = Zeroizing::new([0u8; 64]);
+    getrandom::fill(random.as_mut_slice()).map_err(|_| Failure::internal("random source"))?;
+    Ok(SiteSignIn {
+        page: AppSignIn::on_a_phone(&WARD, &random).page(),
+        pending: Zeroizing::new(Base64UrlUnpadded::encode_string(random.as_slice())),
+    })
+}
+
+/// Ends the sign-in [`site_begin`] started: `returned` is the address the browser came back to. An account without a
+/// vault is refused here, before anybody types a master password.
+pub fn site_finish(http: &dyn Http, returned: &str, pending: &str) -> Result<Account, Failure> {
+    let not_ours = || Failure::caller_refused("that is not the sign-in this app started");
+    let mut random = Zeroizing::new([0u8; 64]);
+    let read = Base64UrlUnpadded::decode(pending, random.as_mut_slice()).map(<[u8]>::len);
+    if read != Ok(64) {
+        return Err(not_ours());
+    }
+    let request = AppSignIn::on_a_phone(&WARD, &random)
+        .finish(returned)
+        .map_err(|_| not_ours())?;
+    let (status, body) = Post(http)
+        .post(&request)
+        .map_err(|_| Failure::new("unreachable", "the server could not be reached"))?;
+    let signed = client::read_sign_in(status, &body).map_err(account_refused)?;
+    let account = Account {
+        account_id: signed.account_id,
+        worker_origin: signed.sync_worker_url,
+        ticket: Zeroizing::new(signed.access_ticket),
+    };
+    worker(&account)?;
+    Ok(account)
+}
+
 /// What a Cloudflare recovery proof (`/recover/cf-prove`, Contracts v1.4) returns.
 pub struct CloudflareProof {
     pub account_id: String,
@@ -205,7 +248,7 @@ pub struct Enrolled {
     pub new_recovery_code: Option<Zeroizing<String>>,
 }
 
-fn worker(account: &Account) -> Result<&str, Failure> {
+pub(crate) fn worker(account: &Account) -> Result<&str, Failure> {
     let origin = account
         .worker_origin
         .as_deref()

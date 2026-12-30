@@ -147,7 +147,7 @@ impl Http for Cloud {
         body: Option<&Value>,
     ) -> Result<(u16, Value), Failure> {
         let mut approver = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if url.ends_with("/login/email") {
+        if url.ends_with("/login/email") || url.ends_with("/login/app") {
             return Ok((
                 200,
                 json!({
@@ -181,6 +181,62 @@ impl Http for Cloud {
         };
         Ok((status, Value::Null))
     }
+}
+
+/// The browser's way in: the page's own state comes back with a code.
+fn returned(begun: &Value) -> R<String> {
+    let state = field(begun, "url")?
+        .split_once("&state=")
+        .ok_or("no state")?
+        .1;
+    Ok(format!(
+        "https://ward.orthiclabs.com/signed-in/app?code=made-up&state={state}"
+    ))
+}
+
+fn signed_in(cloud: &Cloud) -> R<String> {
+    let begun = answer(cloud, Request::SiteBegin)?;
+    let done = answer(
+        cloud,
+        Request::SiteFinish {
+            returned_url: returned(&begun)?,
+            pending: field(&begun, "pending")?.to_string(),
+        },
+    )?;
+    assert_eq!(done.get("screen"), Some(&json!("signed_in")));
+    Ok(field(&done, "signed_in")?.to_string())
+}
+
+#[test]
+fn only_the_answer_of_this_phones_own_sign_in_is_taken() -> R {
+    let cloud = approving(&Vault::create_in_memory(
+        PASSWORD,
+        "Personal",
+        KdfParams::minimum(),
+    )?)?;
+    let first = answer(&cloud, Request::SiteBegin)?;
+    let second = answer(&cloud, Request::SiteBegin)?;
+    let pending = field(&first, "pending")?;
+    assert!(!field(&first, "url")?.contains(pending));
+    for (url, pending) in [
+        (returned(&second)?, pending),
+        (
+            returned(&first)?.replace("https://ward.", "https://other."),
+            pending,
+        ),
+        (returned(&first)?, "bm90LW91cnM"),
+        (returned(&first)?, ""),
+    ] {
+        let refused = answer(
+            &cloud,
+            Request::SiteFinish {
+                returned_url: url,
+                pending: pending.to_string(),
+            },
+        );
+        assert_eq!(refused.err().map(|f| f.code), Some("caller_refused"));
+    }
+    Ok(())
 }
 
 /// The relay, the account service and the approving device of `vault`'s account.
@@ -218,8 +274,7 @@ fn android_joins_to_the_same_vault_and_screens_as_the_c_path() -> R {
         serde_json::from_value(json!({
             "vault_path": c_path,
             "state_path": state_path(&c_path),
-            "email": "ward-dev@example.com",
-            "account_password": "a made up account password",
+            "signed_in": signed_in(&c_cloud)?,
             "invitation": invitation,
         }))?,
     )?;
@@ -300,8 +355,7 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
         serde_json::from_value(json!({
             "vault_path": path,
             "state_path": dir.path().join("phone.sync"),
-            "email": "ward-dev@example.com",
-            "account_password": "a made up account password",
+            "signed_in": signed_in(&cloud)?,
             "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
         }))?,
     )?;
@@ -334,8 +388,7 @@ fn the_third_wrong_code_ends_the_pairing() -> R {
         serde_json::from_value(json!({
             "vault_path": dir.path().join("phone.rkpv"),
             "state_path": dir.path().join("phone.sync"),
-            "email": "ward-dev@example.com",
-            "account_password": "a made up account password",
+            "signed_in": signed_in(&cloud)?,
             "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
         }))?,
     )?;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** ABI 8. A phone signs in at the site: `site_begin` and `site_finish` answer `signed_in`, which `sign_in` and `rkvp_join_begin` take in place of an email and a password. `sign_up` and `recover_bind_email` are gone: accounts are made and mended at the site.
+- Requires `rightkit-vault-provider` 0.1.5.
+
 ## 0.3.2
 
 - `cf_begin` and `cf_finish`; pairing calls the shared `rightkit-vault-provider::pairing` behind the same symbols, and a refused step carries `open_screen`.

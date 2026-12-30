@@ -7,7 +7,7 @@ import Observation
 
 /// What Rust says to draw, and on `done` what to keep.
 public struct VaultPhoneScreen: Decodable, Equatable, Sendable {
-    /// `signed_up`, `waiting_offer`, `confirm_code`, `waiting_bundle`, `done`, `bound`, `wiped` or `refused`.
+    /// `waiting_offer`, `confirm_code`, `waiting_bundle`, `done`, `wiped` or `refused`.
     public let screen: String
     public let code: String?
     public let newRecoveryCode: String?
@@ -42,23 +42,15 @@ public struct VaultPairingStep: Equatable, Sendable {
     public let code: String?
 }
 
-/// What level 1 asks for.
-public struct VaultAccountLogin: Sendable {
-    public var email: String
-    public var accountPassword: String
-    public var totp: String
+/// A sign-in at the site that Rust started: open `url` in the system's web sheet and hand back where it lands.
+public struct VaultSiteSignIn: Sendable {
+    public let url: URL
+    let pending: String
+}
 
-    public init(email: String = "", accountPassword: String = "", totp: String = "") {
-        self.email = email
-        self.accountPassword = accountPassword
-        self.totp = totp
-    }
-
-    var fields: [String: Any] {
-        var out: [String: Any] = ["email": email, "account_password": accountPassword]
-        if !totp.isEmpty { out["totp"] = totp }
-        return out
-    }
+/// The account the site signed in. Opaque and secret; kept in memory, good for opening the vault or for a pairing.
+public struct VaultSignedIn: Sendable {
+    let sealed: String
 }
 
 /// A Cloudflare sign-in Rust started: open `url` in the system's web sheet and hand back where it lands.
@@ -72,12 +64,18 @@ public struct VaultCloudflareProof: Sendable {
     let sealed: String
 }
 
-private struct CloudflareReply: Decodable {
+private struct BrowserReply: Decodable {
     let screen: String
     let url: String?
     let pending: String?
     let proof: String?
+    let signedIn: String?
     let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case screen, url, pending, proof, message
+        case signedIn = "signed_in"
+    }
 }
 
 @available(iOS 17.0, macOS 14.0, *)
@@ -114,20 +112,37 @@ public final class VaultPhoneAccount {
         return ["vault_path": vaultURL.path, "state_path": vaultURL.appendingPathExtension("sync").path]
     }
 
-    public func signUp(email: String, accountPassword: String) async {
-        await run { ["op": "sign_up", "email": email, "account_password": accountPassword] }
+    /// Starts the sign-in at the site. The page, its address of return and what only this sign-in knows are Rust's.
+    public func beginSiteSignIn() async throws -> VaultSiteSignIn {
+        let reply = try await browser(["op": "site_begin"])
+        guard reply.screen == "site_begun", let url = reply.url.flatMap(URL.init(string:)),
+              let pending = reply.pending else {
+            throw ProviderError.failed(reply.message ?? "incomplete answer")
+        }
+        return VaultSiteSignIn(url: url, pending: pending)
     }
 
-    public func signIn(_ login: VaultAccountLogin, masterPassword: String) async {
+    /// Where the web sheet landed. Rust refuses an answer that is not this sign-in's, and an account without a vault.
+    public func finishSiteSignIn(_ signIn: VaultSiteSignIn, returnedURL: URL) async throws -> VaultSignedIn {
+        let reply = try await browser(["op": "site_finish", "pending": signIn.pending,
+                                       "returned_url": returnedURL.absoluteString])
+        guard reply.screen == "signed_in", let sealed = reply.signedIn else {
+            throw ProviderError.failed(reply.message ?? "incomplete answer")
+        }
+        return VaultSignedIn(sealed: sealed)
+    }
+
+    /// Opens the vault of the account that is signed in. After a wrong master password the same `account` is good again.
+    public func openVault(_ account: VaultSignedIn, masterPassword: String) async {
         await run {
-            try self.files().merging(login.fields) { a, _ in a }
-                .merging(["op": "sign_in", "master_password": masterPassword]) { a, _ in a }
+            try self.files().merging(["op": "sign_in", "signed_in": account.sealed,
+                                      "master_password": masterPassword]) { a, _ in a }
         }
     }
 
     /// Starts the Cloudflare sign-in a recovery needs. State, verifier and scopes are Rust's.
     public func beginCloudflareSignIn(clientID: String, redirectURI: String) async throws -> VaultCloudflareSignIn {
-        let reply = try await cloudflare(["op": "cf_begin", "client_id": clientID, "redirect_uri": redirectURI])
+        let reply = try await browser(["op": "cf_begin", "client_id": clientID, "redirect_uri": redirectURI])
         guard reply.screen == "cf_begun", let url = reply.url.flatMap(URL.init(string:)),
               let pending = reply.pending else {
             throw ProviderError.failed(reply.message ?? "incomplete answer")
@@ -138,7 +153,7 @@ public final class VaultPhoneAccount {
     /// Where the web sheet landed. Rust refuses an answer that is not this sign-in's or that granted nothing.
     public func finishCloudflareSignIn(_ signIn: VaultCloudflareSignIn,
                                        callbackURL: URL) async throws -> VaultCloudflareProof {
-        let reply = try await cloudflare(["op": "cf_finish", "pending": signIn.pending,
+        let reply = try await browser(["op": "cf_finish", "pending": signIn.pending,
                                           "callback_url": callbackURL.absoluteString])
         guard reply.screen == "cf_proved", let proof = reply.proof else {
             throw ProviderError.failed(reply.message ?? "incomplete answer")
@@ -147,11 +162,11 @@ public final class VaultPhoneAccount {
     }
 
     /// A step that draws nothing: `screen` stays as it is.
-    private func cloudflare(_ request: [String: Any]) async throws -> CloudflareReply {
+    private func browser(_ request: [String: Any]) async throws -> BrowserReply {
         let data = try JSONSerialization.data(withJSONObject: request)
         let library = self.library
         let reply = try await Task.detached { try library.phoneAccount(requestJSON: data) }.value
-        return try JSONDecoder().decode(CloudflareReply.self, from: reply)
+        return try JSONDecoder().decode(BrowserReply.self, from: reply)
     }
 
     /// A forgotten master password. The Cloudflare proof supplies the account and its Worker (Contracts v1.4).
@@ -168,31 +183,14 @@ public final class VaultPhoneAccount {
         }
     }
 
-    /// Replace a forgotten level-1 email/password login or authenticator, with the Cloudflare proof alone.
-    public func recoverBindEmail(proof: VaultCloudflareProof, email: String, accountPassword: String,
-                                 totpSeed: String? = nil) async {
-        await run {
-            var payload: [String: Any] = [
-                "op": "recover_bind_email",
-                "proof": proof.sealed,
-                "email": email,
-                "account_password": accountPassword,
-            ]
-            if let totpSeed, !totpSeed.isEmpty {
-                payload["totp_seed"] = totpSeed
-            }
-            return payload
-        }
-    }
-
-    public func pair(_ login: VaultAccountLogin, invitation: String) async {
+    public func pair(_ account: VaultSignedIn, invitation: String) async {
         cancel()
         let current = generation
         pairingCall = true
         defer { if current == generation { pairingCall = false } }
         do {
-            let request = try JSONSerialization.data(withJSONObject: try files().merging(login.fields) { a, _ in a }
-                .merging(["invitation": invitation]) { a, _ in a })
+            let request = try JSONSerialization.data(withJSONObject: try files()
+                .merging(["signed_in": account.sealed, "invitation": invitation]) { a, _ in a })
             let library = self.library
             let begun = try await Task.detached { try library.joinBegin(requestJSON: request) }.value
             // Owned at once: a begin that was cancelled meanwhile closes its handle on the way out.

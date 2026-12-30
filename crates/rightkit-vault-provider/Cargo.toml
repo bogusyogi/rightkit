@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-provider"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, and create and sign passkeys through rightkit-passkeys. Safe Rust only; the app's boundary (JNI, C ABI, JSON envelope) is the app's own."
@@ -24,7 +24,7 @@ rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vaul
 rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, features = ["driver", "http", "mirror", "worker-auth"], optional = true }
 rightkit-http = { version = "0.4.5", path = "../rightkit-http", optional = true }
 getrandom = { version = "0.4", optional = true }
-rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+rightkit-account-client = { version = "0.1.4", path = "../rightkit-account-client", optional = true }
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false, optional = true }
 rightkit-passkeys = { version = "0.2.7", path = "../rightkit-passkeys" }
 base64ct = { version = "1.8", features = ["alloc"] }

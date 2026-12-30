@@ -1297,14 +1297,14 @@ final class VaultViewModelsTests: XCTestCase {
     // MARK: Cloudflare sign-in is Rust's
 
     @MainActor
-    func testCloudflareSignInHandsRustTheAddressAndRebindsWithItsProofAlone() async throws {
+    func testCloudflareSignInHandsRustTheAddressAndRecoversWithItsProofAlone() async throws {
         let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
         let library = FakePhoneVaultLibrary()
         library.accountReplies = [
             #"{"screen":"cf_begun","url":"https://dash.cloudflare.com/oauth2/auth?x=1","pending":"made-up-pending"}"#,
             #"{"screen":"refused","message":"Cloudflare did not grant access"}"#,
             #"{"screen":"cf_proved","proof":"made-up-proof"}"#,
-            #"{"screen":"bound","account_id":"acct_made_up"}"#,
+            #"{"screen":"refused","message":"made up"}"#,
         ]
         let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
         let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session,
@@ -1321,16 +1321,50 @@ final class VaultViewModelsTests: XCTestCase {
         } catch {}
         let proof = try await account.finishCloudflareSignIn(signIn, callbackURL: landed)
         XCTAssertNil(account.screen)
-        await account.recoverBindEmail(proof: proof, email: "pat@example.com", accountPassword: "made up words")
-        XCTAssertNil(account.error)
+        await account.recover(proof: proof, recoveryCode: "made-up-code", newPassword: "made up words")
+        XCTAssertEqual(account.error, "made up")
 
         let sent = try library.accountRequests.map {
             try XCTUnwrap(try JSONSerialization.jsonObject(with: $0) as? [String: String])
         }
-        XCTAssertEqual(sent.map { $0["op"] }, ["cf_begin", "cf_finish", "cf_finish", "recover_bind_email"])
+        XCTAssertEqual(sent.map { $0["op"] }, ["cf_begin", "cf_finish", "cf_finish", "recover"])
         XCTAssertEqual(sent[2]["pending"], "made-up-pending")
         XCTAssertEqual(sent[2]["callback_url"], landed.absoluteString)
         XCTAssertEqual(sent[3]["proof"], "made-up-proof")
+    }
+
+    // MARK: Website sign-in is Rust's
+
+    @MainActor
+    func testAWebsiteSignInIsGoodForASecondTryOfTheMasterPassword() async throws {
+        let library = FakePhoneVaultLibrary()
+        library.accountReplies = [
+            #"{"screen":"site_begun","url":"https://ward.example.test/sign-in/app?state=s","pending":"made-up-pending"}"#,
+            #"{"screen":"refused","message":"not this one"}"#,
+            #"{"screen":"signed_in","signed_in":"made-up-account"}"#,
+            #"{"screen":"refused","message":"wrong master password"}"#,
+            #"{"screen":"refused","message":"wrong master password"}"#,
+        ]
+        let (account, _) = try makePhoneAccount(library)
+        let signIn = try await account.beginSiteSignIn()
+        let landed = try XCTUnwrap(URL(string: "https://ward.example.test/signed-in/app?code=c&state=s"))
+        do {
+            _ = try await account.finishSiteSignIn(signIn, returnedURL: landed)
+            XCTFail("a refused answer signs nobody in")
+        } catch {}
+        let signedIn = try await account.finishSiteSignIn(signIn, returnedURL: landed)
+        XCTAssertNil(account.screen, "the browser's half draws nothing")
+        await account.openVault(signedIn, masterPassword: "made up words")
+        XCTAssertEqual(account.error, "wrong master password")
+        await account.openVault(signedIn, masterPassword: "other made up words")
+        let sent = try library.accountRequests.map {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: $0) as? [String: String])
+        }
+        XCTAssertEqual(sent.map { $0["op"] }, ["site_begin", "site_finish", "site_finish", "sign_in", "sign_in"])
+        XCTAssertEqual(sent[2]["pending"], "made-up-pending")
+        XCTAssertEqual(sent[2]["returned_url"], landed.absoluteString)
+        XCTAssertEqual(sent[3]["signed_in"], "made-up-account")
+        XCTAssertEqual(sent[4]["signed_in"], "made-up-account")
     }
 
     @MainActor
@@ -1366,7 +1400,7 @@ final class VaultViewModelsTests: XCTestCase {
                                        deviceKeys: InMemoryDeviceKeyStore(), defaults: try ownDefaults())
         let account = VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync)
 
-        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        await account.pair(VaultSignedIn(sealed: "made-up"), invitation: "made-up")
         XCTAssertEqual(account.pairing?.screen, "waiting_offer")
         await account.step()
         await account.step(code: "000000")
@@ -1418,7 +1452,7 @@ final class VaultViewModelsTests: XCTestCase {
         ]
         library.accountReplies = [#"{"screen":"refused","code":"vault_exists","message":"made up"}"#, #"{"screen":"wiped"}"#]
         let (account, _) = try makePhoneAccount(library)
-        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        await account.pair(VaultSignedIn(sealed: "made-up"), invitation: "made-up")
         let stepGate = DispatchSemaphore(value: 0)
         library.holdNextStep = stepGate
         let step = Task { await account.step() }
@@ -1427,7 +1461,7 @@ final class VaultViewModelsTests: XCTestCase {
 
         let signInGate = DispatchSemaphore(value: 0)
         library.holdNextAccount = signInGate
-        let signIn = Task { await account.signIn(VaultAccountLogin(email: "pat@example.com"), masterPassword: "made up words") }
+        let signIn = Task { await account.openVault(VaultSignedIn(sealed: "made-up"), masterPassword: "made up words") }
         await eventually { library.accountHeld }
         stepGate.signal()
         await step.value
@@ -1449,7 +1483,7 @@ final class VaultViewModelsTests: XCTestCase {
             #"{"screen":"done","account_id":"acct_late","worker_origin":"https://w.example.workers.dev","root_key_b64":"\#(key)","sign_seed_b64":"\#(key)","enc_seed_b64":"\#(key)"}"#,
         ]
         let (account, store) = try makePhoneAccount(library)
-        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        await account.pair(VaultSignedIn(sealed: "made-up"), invitation: "made-up")
 
         let gate = DispatchSemaphore(value: 0)
         library.holdNextStep = gate
@@ -1481,14 +1515,14 @@ final class VaultViewModelsTests: XCTestCase {
             #"{"screen":"waiting_offer"}"#,
         ]
         let (account, _) = try makePhoneAccount(library)
-        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        await account.pair(VaultSignedIn(sealed: "made-up"), invitation: "made-up")
 
         let gate = DispatchSemaphore(value: 0)
         library.holdNextStep = gate
         let step = Task { await account.step() }
         await eventually { library.held }
         account.cancel()
-        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up-again")
+        await account.pair(VaultSignedIn(sealed: "made-up"), invitation: "made-up-again")
         XCTAssertEqual(account.pairing?.screen, "waiting_offer")
 
         gate.signal()
@@ -1509,7 +1543,7 @@ final class VaultViewModelsTests: XCTestCase {
         let gate = DispatchSemaphore(value: 0)
         library.holdNextBegin = gate
         let pairing = Task {
-            await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+            await account.pair(VaultSignedIn(sealed: "made-up"), invitation: "made-up")
         }
         await eventually { library.held }
         account.cancel()
