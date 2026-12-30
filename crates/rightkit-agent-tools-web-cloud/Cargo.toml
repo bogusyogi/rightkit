@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools-web-cloud"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding tools for the browser, web fetch and search, cloud providers and tunnels."
@@ -43,8 +43,8 @@ regex = "1"
 rightkit-browser = { version = "0.3.19", path = "../rightkit-browser", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rightkit-agent-tool-spi = { version = "0.2.0", path = "../rightkit-agent-tool-spi" }
-rightkit-agent-tools-fs-exec = { version = "0.1.2", path = "../rightkit-agent-tools-fs-exec" }
-rightkit-agent-tools-vcs = { version = "0.1.2", path = "../rightkit-agent-tools-vcs" }
+rightkit-agent-tools-fs-exec = { version = "0.2.0", path = "../rightkit-agent-tools-fs-exec" }
+rightkit-agent-tools-vcs = { version = "0.2.0", path = "../rightkit-agent-tools-vcs" }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"

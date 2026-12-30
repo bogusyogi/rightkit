@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools-fs"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding tools for reading, editing and patching files: reads, writes, patches, line edits, undo, rich-file parsing and the format check."
