@@ -14,6 +14,6 @@ pub async fn read_rich_file(
     args: &Value,
     workspace_root: &Path,
 ) -> Option<ToolResult> {
-    let adapter = (crate::file_tool_host::FILE_TOOL_HOST.launch_adapter)();
+    let adapter = crate::file_tool_host::FILE_TOOL_HOST.launch_adapter;
     read_rich_file_with(adapter, path, args, workspace_root).await
 }

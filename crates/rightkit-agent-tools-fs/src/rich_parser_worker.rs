@@ -81,7 +81,7 @@ impl From<WorkerResponse> for ToolResult {
 /// return `None`, preserving the text reader fallback.
 #[doc(hidden)]
 pub async fn read_rich_file_with(
-    adapter: Arc<dyn ProcessLaunchAdapter>,
+    adapter: fn() -> Arc<dyn ProcessLaunchAdapter>,
     path: &Path,
     args: &Value,
     workspace_root: &Path,
@@ -110,7 +110,10 @@ fn is_supported_rich_path(path: &Path) -> bool {
     )
 }
 
-async fn run_worker(adapter: Arc<dyn ProcessLaunchAdapter>, request: WorkerRequest) -> ToolResult {
+async fn run_worker(
+    adapter: fn() -> Arc<dyn ProcessLaunchAdapter>,
+    request: WorkerRequest,
+) -> ToolResult {
     let encoded = match serde_json::to_vec(&request) {
         Ok(encoded) if encoded.len() <= MAX_REQUEST_BYTES => encoded,
         Ok(_) => return ToolResult::error("Rich parser request exceeds the safe input limit"),
@@ -141,7 +144,7 @@ async fn run_worker(adapter: Arc<dyn ProcessLaunchAdapter>, request: WorkerReque
         context,
         env,
     };
-    let mut child = match adapter.spawn(spec).await {
+    let mut child = match adapter().spawn(spec).await {
         Ok(child) => child,
         Err(error) => {
             return ToolResult::error(format!("Failed to start isolated rich parser: {error:?}"))

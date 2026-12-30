@@ -256,7 +256,7 @@ impl Tool for HostedReadFileTool {
         // fall through to the plain text read below.
         #[cfg(feature = "host")]
         if let Some(result) = crate::rich_parser_worker::read_rich_file_with(
-            (self.host.launch_adapter)(),
+            self.host.launch_adapter,
             &path,
             &args,
             &ctx.workspace_root,
