@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: the browser comes before the master password. `vault.account.browser_finish` takes nothing and waits for the sign-in at the site; `vault.account.browser_open {password}` then opens the vault, as often as it takes, until the sign-in ends (`signed_out`). An account without a vault is refused before a master password is asked for.
+- `vault.account.browser_begin {new: true}` opens the site at a new account, and the wait is long enough to make a vault there.
+- `vault.account.browser_cancel {}`: the person left the sign-in; nothing waits and nothing is kept.
+- This computer is put on the account's device list before the vault is written here: a lost connection leaves nothing behind, and the next try works.
+
 ## 0.6.1
 
 - `vault.account.browser_begin` and `vault.account.browser_finish`: a person whose account is the site's signs in through their browser.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."
@@ -54,7 +54,7 @@ rightkit-credentials = { version = "0.5.19", path = "../rightkit-credentials", o
 rightkit-job-queue = { version = "0.6.5", path = "../rightkit-job-queue", default-features = false, features = ["contract"], optional = true }
 rightkit-vault-connectors = { version = "0.2.1", path = "../rightkit-vault-connectors", optional = true }
 rightkit-vault-native-host = { version = "0.3.0", path = "../rightkit-vault-native-host", features = ["commands"], optional = true }
-rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", features = ["driver"], optional = true }
+rightkit-vault-sync = { version = "0.3.2", path = "../rightkit-vault-sync", features = ["driver"], optional = true }
 rightkit-vault-workload = { version = "0.3.0", path = "../rightkit-vault-workload", features = ["owner"], optional = true }
 rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["engine", "broker", "root-key"] }
 rightkit-vault-import = { version = "0.2.4", path = "../rightkit-vault-import" }
