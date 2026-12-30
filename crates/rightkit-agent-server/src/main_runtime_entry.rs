@@ -6,10 +6,6 @@ use super::*;
 #[path = "onboarding.rs"]
 pub(super) mod onboarding;
 
-// R6/R7/R37/R38/R40: the `--yes` gate (dry-run receipts, bypass refusal).
-#[path = "main_runtime_cli_gate.rs"]
-pub(super) mod cli_gate;
-
 // R1 to R4: `{app} contract`, the machine-readable manifest and the per-command effect table
 // (used only on a host that sets `host_options::cli_contract`).
 use rightkit_agent_server_cli::cli_contract;

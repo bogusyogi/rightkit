@@ -21,7 +21,7 @@ pub(super) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 /// Parsed view over the daemon's SSE session stream. Framing is `rightkit_http`'s
 /// decoder; this type only turns each event's `data` into JSON.
-pub(crate) struct DaemonEventStream {
+pub struct DaemonEventStream {
     pub(super) body: DaemonSseStream,
 }
 
@@ -36,7 +36,7 @@ impl DaemonEventStream {
     /// keep-alives) is never delivered by the decoder, and a `data:` payload that
     /// fails to parse as JSON is wire noise, not a transport error: it is skipped and
     /// the read continues.
-    pub(crate) async fn next_event(&mut self) -> Result<Option<Value>, String> {
+    pub async fn next_event(&mut self) -> Result<Option<Value>, String> {
         loop {
             match self.body.next().await {
                 Some(Ok(event)) => {
@@ -51,7 +51,7 @@ impl DaemonEventStream {
     }
 }
 
-pub(crate) struct DaemonSessionClient {
+pub struct DaemonSessionClient {
     pub(super) base_url: String,
     pub(super) token: String,
     pub(super) http: rightkit_http::AsyncClient,
@@ -75,7 +75,7 @@ pub(super) fn with_json_body(
 }
 
 impl DaemonSessionClient {
-    pub(crate) fn new(base_url: String, token: String) -> Self {
+    pub fn new(base_url: String, token: String) -> Self {
         let base_url = base_url.trim_end_matches('/').to_string();
         let http = rightkit_agent_daemon::http_client::daemon_client(&base_url)
             .expect("rightkit-http client builds with the platform verifier");
@@ -112,7 +112,7 @@ impl DaemonSessionClient {
     /// The daemon's context status in one read: why context is off, if it is, and who hosts
     /// Membrane's resident (R26: `pulse`, the daemon's own host id, `other`, `none`). The host is
     /// `None` from a daemon that predates the field.
-    pub(crate) async fn context_reason_and_host(
+    pub async fn context_reason_and_host(
         &self,
     ) -> Result<(Option<String>, Option<String>), String> {
         let response = self
@@ -133,14 +133,14 @@ impl DaemonSessionClient {
     }
 
     /// Who hosts Membrane's resident, as the daemon reports it now.
-    pub(crate) async fn context_host(&self) -> Option<String> {
+    pub async fn context_host(&self) -> Option<String> {
         self.context_reason_and_host()
             .await
             .ok()
             .and_then(|(_, host)| host)
     }
 
-    pub(crate) async fn hooks_status(&self) -> Result<Value, String> {
+    pub async fn hooks_status(&self) -> Result<Value, String> {
         let response = self
             .send(self.req(DaemonVerb::Get, "/hooks/status"))
             .await
@@ -160,10 +160,10 @@ impl DaemonSessionClient {
     }
 
     /// `GET /sessions/{id}/rewind/points`: prior user prompts, oldest first.
-    pub(crate) async fn rewind_points(
+    pub async fn rewind_points(
         &self,
         session_id: &str,
-    ) -> Result<Vec<crate::api_sessions::rewind::RewindPoint>, String> {
+    ) -> Result<Vec<rightkit_agent_server_contract::rewind::RewindPoint>, String> {
         let response = self
             .send(self.req(
                 DaemonVerb::Get,
@@ -181,16 +181,16 @@ impl DaemonSessionClient {
     }
 
     /// `POST /sessions/{id}/rewind` to `point`.
-    pub(crate) async fn rewind_to(
+    pub async fn rewind_to(
         &self,
         session_id: &str,
-        point: &crate::api_sessions::rewind::RewindPoint,
-        mode: crate::api_sessions::rewind::RewindMode,
-    ) -> Result<crate::api_sessions::rewind::RewindReport, String> {
+        point: &rightkit_agent_server_contract::rewind::RewindPoint,
+        mode: rightkit_agent_server_contract::rewind::RewindMode,
+    ) -> Result<rightkit_agent_server_contract::rewind::RewindReport, String> {
         let mode = match mode {
-            crate::api_sessions::rewind::RewindMode::Conversation => "conversation",
-            crate::api_sessions::rewind::RewindMode::Files => "files",
-            crate::api_sessions::rewind::RewindMode::Both => "both",
+            rightkit_agent_server_contract::rewind::RewindMode::Conversation => "conversation",
+            rightkit_agent_server_contract::rewind::RewindMode::Files => "files",
+            rightkit_agent_server_contract::rewind::RewindMode::Both => "both",
         };
         let body = json!({
             "point": {
@@ -220,10 +220,10 @@ impl DaemonSessionClient {
     }
 
     /// `POST /sessions/{id}/redo`. A refusal (409) is its `message`.
-    pub(crate) async fn redo(
+    pub async fn redo(
         &self,
         session_id: &str,
-    ) -> Result<crate::api_sessions::rewind::RewindReport, String> {
+    ) -> Result<rightkit_agent_server_contract::rewind::RewindReport, String> {
         let response = self
             .send(self.req_json(
                 DaemonVerb::Post,
@@ -244,7 +244,7 @@ impl DaemonSessionClient {
         format!("/sessions/{}{}", url_encode_component(session_id), suffix)
     }
 
-    pub(crate) async fn ensure_session(&self, session_id: &str, body: Value) -> Result<(), String> {
+    pub async fn ensure_session(&self, session_id: &str, body: Value) -> Result<(), String> {
         let response = self
             .send(self.req_json(DaemonVerb::Post, "/sessions", &body))
             .await
@@ -291,7 +291,7 @@ impl DaemonSessionClient {
         ))
     }
 
-    pub(super) async fn session_snapshot(&self, session_id: &str) -> Result<Option<Value>, String> {
+    pub async fn session_snapshot(&self, session_id: &str) -> Result<Option<Value>, String> {
         let response = self
             .send(self.req(
                 DaemonVerb::Get,
@@ -318,12 +318,12 @@ impl DaemonSessionClient {
 
     /// Submit with an idempotency nonce: the same nonce replays the first
     /// admission and never starts a second turn.
-    pub(crate) async fn submit_message_with_nonce(
+    pub async fn submit_message_with_nonce(
         &self,
         session_id: &str,
         prompt: &str,
         workspace_root: &str,
-        attachments: Option<Vec<crate::api::Attachment>>,
+        attachments: Option<Vec<rightkit_agent_server_contract::Attachment>>,
         sandbox_grant_prompts: Option<bool>,
         nonce: Option<&str>,
     ) -> Result<i64, String> {
@@ -352,11 +352,7 @@ impl DaemonSessionClient {
     /// Catch-up after `streamResyncRequired`: page `/events/replay` with
     /// `after=next` until `complete`, returning every event in order. Falls
     /// back to the unpaged `/events/history` when the daemon predates replay.
-    pub(crate) async fn events_after(
-        &self,
-        session_id: &str,
-        after: i64,
-    ) -> Result<Vec<Value>, String> {
+    pub async fn events_after(&self, session_id: &str, after: i64) -> Result<Vec<Value>, String> {
         self.replay_after(session_id, after)
             .await
             .map(|(events, _)| events)
@@ -364,7 +360,7 @@ impl DaemonSessionClient {
 
     /// [`Self::events_after`] with the seq the replay reached, which is past the last event
     /// returned when the daemon skipped rows it cannot decode.
-    pub(crate) async fn replay_after(
+    pub async fn replay_after(
         &self,
         session_id: &str,
         after: i64,
@@ -464,7 +460,7 @@ impl DaemonSessionClient {
 
     /// Open the live SSE stream from `after`. Reuses the client's shared
     /// `http` — no separate client is constructed for streaming.
-    pub(crate) async fn open_event_stream(
+    pub async fn open_event_stream(
         &self,
         session_id: &str,
         after: i64,
@@ -501,7 +497,7 @@ impl DaemonSessionClient {
     /// Backwards event history page: `GET /sessions/{id}/events/history`
     /// with `before`/`limit`. Used by surfaces that page older durable
     /// events above the retained SSE window.
-    pub(crate) async fn events_before(
+    pub async fn events_before(
         &self,
         session_id: &str,
         before: i64,
@@ -534,7 +530,7 @@ impl DaemonSessionClient {
     /// `providerId`, `effort`); daemon-side validation decides whether the
     /// switch is admissible (400 unknown provider/effort, 409 busy or
     /// qualified-route session).
-    pub(crate) async fn patch_route(&self, session_id: &str, route: &Value) -> Result<(), String> {
+    pub async fn patch_route(&self, session_id: &str, route: &Value) -> Result<(), String> {
         let response = self
             .send(self.req_json(
                 DaemonVerb::Patch,
@@ -554,12 +550,12 @@ impl DaemonSessionClient {
         }
     }
 
-    pub(crate) async fn interrupt(&self, session_id: &str) -> Result<(), String> {
+    pub async fn interrupt(&self, session_id: &str) -> Result<(), String> {
         self.post_empty(session_id, "/interrupt", "interrupt daemon session")
             .await
     }
 
-    pub(crate) async fn turn_is_active(&self, session_id: &str) -> Result<bool, String> {
+    pub async fn turn_is_active(&self, session_id: &str) -> Result<bool, String> {
         let snapshot = self
             .session_snapshot(session_id)
             .await?
@@ -570,7 +566,7 @@ impl DaemonSessionClient {
             .ok_or_else(|| "ServiceHost does not expose authoritative turn activity".to_string())
     }
 
-    pub(crate) async fn steer(&self, session_id: &str, text: &str) -> Result<(), String> {
+    pub async fn steer(&self, session_id: &str, text: &str) -> Result<(), String> {
         let response = self
             .send(self.req_json(
                 DaemonVerb::Post,
@@ -588,11 +584,7 @@ impl DaemonSessionClient {
 
     /// One read-only side question on the live session (`/side-question`): the answer text, or
     /// the reason it could not be given.
-    pub(crate) async fn side_question(
-        &self,
-        session_id: &str,
-        question: &str,
-    ) -> Result<String, String> {
+    pub async fn side_question(&self, session_id: &str, question: &str) -> Result<String, String> {
         let response = self
             .send(self.req_json(
                 DaemonVerb::Post,
@@ -602,7 +594,7 @@ impl DaemonSessionClient {
             .await
             .map_err(|error| format!("side question: {error}"))?;
         if !rightkit_agent_daemon::http_client::is_success(response.status) {
-            return Err(crate::api_side_question::refusal(response.status));
+            return Err(side_question_refusal(response.status));
         }
         response
             .json::<Value>()
@@ -616,12 +608,7 @@ impl DaemonSessionClient {
     /// Goal control over the daemon routes (`/goal`, `/goal/pause|resume|edit`).
     /// `op` is one of `get|set|edit|pause|resume|clear`; the JSON body is the
     /// route's own request (`{"text":..}` for set/edit).
-    pub(crate) async fn goal_op(
-        &self,
-        session_id: &str,
-        op: &str,
-        body: &Value,
-    ) -> Result<Value, String> {
+    pub async fn goal_op(&self, session_id: &str, op: &str, body: &Value) -> Result<Value, String> {
         let (suffix, request) = match op {
             "get" => (
                 "/goal",
@@ -692,7 +679,7 @@ impl DaemonSessionClient {
         }
     }
 
-    pub(crate) async fn respond_interaction(
+    pub async fn respond_interaction(
         &self,
         session_id: &str,
         suffix: &str,
@@ -705,7 +692,7 @@ impl DaemonSessionClient {
 
     /// [`respond_interaction`](Self::respond_interaction) with what the daemon answered; `null` when
     /// the answer has no JSON body.
-    pub(crate) async fn respond_interaction_with_answer(
+    pub async fn respond_interaction_with_answer(
         &self,
         session_id: &str,
         suffix: &str,
@@ -733,7 +720,7 @@ impl DaemonSessionClient {
     /// `id`, `title`, `model`, `status`, `costUsd`, and `parentSessionId`
     /// (non-null for sub-agents). This is the feed the TUI's `/sessions`
     /// picker projects; the daemon is the owner of what "a session" means.
-    pub(crate) async fn list_sessions(&self) -> Result<Vec<Value>, String> {
+    pub async fn list_sessions(&self) -> Result<Vec<Value>, String> {
         let response = self
             .send(self.req(DaemonVerb::Get, "/sessions"))
             .await
@@ -747,7 +734,7 @@ impl DaemonSessionClient {
     }
 
     /// Session maintenance through existing daemon lifecycle/export routes.
-    pub(crate) async fn session_action(
+    pub async fn session_action(
         &self,
         action: &str,
         session_id: &str,
@@ -806,7 +793,7 @@ impl DaemonSessionClient {
             .map_err(|error| format!("decode {action} response: {error}"))
     }
 
-    pub(crate) async fn adapt_insights(&self, body: &Value) -> Result<Value, String> {
+    pub async fn adapt_insights(&self, body: &Value) -> Result<Value, String> {
         let response = self
             .send(self.req_json(DaemonVerb::Post, "/runtime/context/adapt/insights", body))
             .await
@@ -819,11 +806,7 @@ impl DaemonSessionClient {
             .map_err(|error| format!("decode Adapt insights: {error}"))
     }
 
-    pub(crate) async fn worktree_action(
-        &self,
-        action: &str,
-        body: &Value,
-    ) -> Result<Value, String> {
+    pub async fn worktree_action(&self, action: &str, body: &Value) -> Result<Value, String> {
         let request = match action {
             "list" => self.req(
                 DaemonVerb::Get,
@@ -853,7 +836,7 @@ impl DaemonSessionClient {
     }
 
     /// Session rules plus every persistent rule, as `(pattern, effect)`.
-    pub(crate) async fn permission_rules(
+    pub async fn permission_rules(
         &self,
         session_id: &str,
     ) -> Result<Vec<(String, String)>, String> {
@@ -875,7 +858,7 @@ impl DaemonSessionClient {
     }
 
     /// Install an allow rule on the live session, then durably for the project.
-    pub(crate) async fn install_permission_rule(
+    pub async fn install_permission_rule(
         &self,
         session_id: &str,
         pattern: &str,
@@ -903,7 +886,7 @@ impl DaemonSessionClient {
         ).await
     }
 
-    pub(crate) async fn resolve_credential_request(
+    pub async fn resolve_credential_request(
         &self,
         session_id: &str,
         body: &Value,
@@ -912,7 +895,7 @@ impl DaemonSessionClient {
             .await
     }
 
-    pub(crate) async fn resolve_mcp_elicitation(
+    pub async fn resolve_mcp_elicitation(
         &self,
         session_id: &str,
         body: &Value,
@@ -926,7 +909,7 @@ impl DaemonSessionClient {
     /// session: each row names `subSessionId`, `role`, `status`, `model`,
     /// `elapsedMs`, `tokensIn/Out`, `cacheRead`, `toolUses`, `lastTools`.
     /// The TUI builds its agent tree by joining these to the session rows.
-    pub(crate) async fn get_session_agents(&self, session_id: &str) -> Result<Vec<Value>, String> {
+    pub async fn get_session_agents(&self, session_id: &str) -> Result<Vec<Value>, String> {
         let response = self
             .send(self.req(DaemonVerb::Get, &Self::session_path(session_id, "/agents")))
             .await
@@ -942,7 +925,7 @@ impl DaemonSessionClient {
             .map_err(|error| format!("decode daemon session agents: {error}"))
     }
 
-    pub(crate) async fn get_session_tasks(&self, session_id: &str) -> Result<Vec<Value>, String> {
+    pub async fn get_session_tasks(&self, session_id: &str) -> Result<Vec<Value>, String> {
         let response = self
             .send(self.req(DaemonVerb::Get, &Self::session_path(session_id, "/tasks")))
             .await
@@ -963,7 +946,7 @@ impl DaemonSessionClient {
             .unwrap_or_default())
     }
 
-    pub(crate) async fn list_execution_processes(&self) -> Result<Vec<Value>, String> {
+    pub async fn list_execution_processes(&self) -> Result<Vec<Value>, String> {
         let response = self
             .send(self.req(DaemonVerb::Get, "/execution/processes"))
             .await
@@ -981,7 +964,7 @@ impl DaemonSessionClient {
             .unwrap_or_default())
     }
 
-    pub(crate) async fn execution_process_logs(&self, id: &str) -> Result<String, String> {
+    pub async fn execution_process_logs(&self, id: &str) -> Result<String, String> {
         let response = self
             .send(self.req(
                 DaemonVerb::Get,
@@ -1006,7 +989,7 @@ impl DaemonSessionClient {
     }
 
     /// A070: `POST /execution/processes/{id}/attach` -> `(epoch, next input sequence)`.
-    pub(crate) async fn attach_execution_process(&self, id: &str) -> Result<(u64, u64), String> {
+    pub async fn attach_execution_process(&self, id: &str) -> Result<(u64, u64), String> {
         let response = self
             .send(self.req(
                 DaemonVerb::Post,
@@ -1031,7 +1014,7 @@ impl DaemonSessionClient {
         Ok((epoch, next))
     }
 
-    pub(crate) async fn write_execution_process_stdin(
+    pub async fn write_execution_process_stdin(
         &self,
         id: &str,
         input: &str,
@@ -1053,7 +1036,7 @@ impl DaemonSessionClient {
         Ok(())
     }
 
-    pub(crate) async fn resize_execution_process(
+    pub async fn resize_execution_process(
         &self,
         id: &str,
         rows: u16,
@@ -1073,7 +1056,7 @@ impl DaemonSessionClient {
         Ok(())
     }
 
-    pub(crate) async fn detach_execution_process(&self, id: &str) -> Result<(), String> {
+    pub async fn detach_execution_process(&self, id: &str) -> Result<(), String> {
         let response = self
             .send(self.req(
                 DaemonVerb::Post,
@@ -1087,7 +1070,7 @@ impl DaemonSessionClient {
         Ok(())
     }
 
-    pub(crate) async fn stop_execution_process(&self, id: &str) -> Result<(), String> {
+    pub async fn stop_execution_process(&self, id: &str) -> Result<(), String> {
         let response = self
             .send(self.req(
                 DaemonVerb::Post,
@@ -1101,11 +1084,7 @@ impl DaemonSessionClient {
         Ok(())
     }
 
-    pub(crate) async fn cancel_session_task(
-        &self,
-        session_id: &str,
-        task_id: &str,
-    ) -> Result<(), String> {
+    pub async fn cancel_session_task(&self, session_id: &str, task_id: &str) -> Result<(), String> {
         let path = format!("/tasks/{}/cancel", url_encode_component(task_id));
         let response = self
             .send(self.req(DaemonVerb::Post, &Self::session_path(session_id, &path)))
@@ -1122,7 +1101,7 @@ impl DaemonSessionClient {
     /// through the shared `COMMAND_REGISTRY` (P1-1), so the TUI host can run
     /// every registered command without re-implementing executors per surface.
     /// Returns the daemon's `CommandResult` JSON (`success`, `output`, `action`).
-    pub(crate) async fn execute_slash(
+    pub async fn execute_slash(
         &self,
         input: &str,
         active_session_id: Option<&str>,
@@ -1132,7 +1111,7 @@ impl DaemonSessionClient {
 
     /// [`Self::execute_slash`] with the caller's workspace, which a plugin
     /// command uses when the session is not stored yet.
-    pub(crate) async fn execute_slash_in(
+    pub async fn execute_slash_in(
         &self,
         input: &str,
         active_session_id: Option<&str>,
@@ -1180,16 +1159,15 @@ pub(super) fn absolutize_cli_path(path: &str) -> String {
         .unwrap_or_else(|_| path.to_string())
 }
 
-pub(super) fn daemon_session_create_body(
-    args: &RunArgs,
-    session_id: &str,
-    workspace_root: &str,
-) -> Value {
+pub fn daemon_session_create_body(args: &RunArgs, session_id: &str, workspace_root: &str) -> Value {
     // A headless run tells the session nobody is attached (after the user's own appended text).
     let append_system_prompt = if args.unattended {
         Some(match args.append_system_prompt.as_deref() {
-            Some(user) => format!("{user}\n\n{}", crate::main_runtime::unattended_run_note()),
-            None => crate::main_runtime::unattended_run_note().to_string(),
+            Some(user) => format!(
+                "{user}\n\n{}",
+                rightkit_agent_server_run::unattended_run_note()
+            ),
+            None => rightkit_agent_server_run::unattended_run_note().to_string(),
         })
     } else {
         args.append_system_prompt.clone()
@@ -1262,7 +1240,7 @@ pub(super) fn daemon_session_create_body(
     body
 }
 
-pub(super) fn daemon_event_seq(event: &Value) -> i64 {
+pub fn daemon_event_seq(event: &Value) -> i64 {
     event.get("seq").and_then(Value::as_i64).unwrap_or(0)
 }
 
@@ -1271,7 +1249,7 @@ pub(super) fn daemon_event_seq(event: &Value) -> i64 {
 /// deliberately (preserve-list item 4): `daemon_event_is_terminal` and
 /// `daemon_event_seq` operate on the raw payload so a per-event parse
 /// failure (item 2) never blocks terminal/cursor tracking.
-pub(super) fn daemon_event_kind(event: &Value) -> Option<&str> {
+pub fn daemon_event_kind(event: &Value) -> Option<&str> {
     event
         .get("$kind")
         .and_then(Value::as_str)
@@ -1279,7 +1257,7 @@ pub(super) fn daemon_event_kind(event: &Value) -> Option<&str> {
 }
 
 // A turn ends on `sessionTurnFinished` (issue 450), never on a completion.
-pub(super) fn daemon_event_is_terminal(event: &Value) -> bool {
+pub fn daemon_event_is_terminal(event: &Value) -> bool {
     matches!(
         daemon_event_kind(event),
         Some(
@@ -1295,7 +1273,7 @@ pub(super) fn daemon_event_is_terminal(event: &Value) -> bool {
 
 /// Flatten the session-rule and persistent-rule listings into
 /// `(pattern, effect)` pairs. Rows that lack either field are skipped.
-pub(crate) fn permission_rule_pairs(session: &Value, persistent: &Value) -> Vec<(String, String)> {
+pub fn permission_rule_pairs(session: &Value, persistent: &Value) -> Vec<(String, String)> {
     let row = |row: &Value| {
         Some((
             row.get("pattern")?.as_str()?.to_string(),
@@ -1320,14 +1298,14 @@ pub(crate) fn permission_rule_pairs(session: &Value, persistent: &Value) -> Vec<
 /// The rewind points of a `GET .../rewind/points` body.
 pub(crate) fn parse_rewind_points(
     body: &Value,
-) -> Result<Vec<crate::api_sessions::rewind::RewindPoint>, String> {
+) -> Result<Vec<rightkit_agent_server_contract::rewind::RewindPoint>, String> {
     let rows = body
         .as_array()
         .ok_or_else(|| "decode rewind points: not a list".to_string())?;
     Ok(rows
         .iter()
         .filter_map(|row| {
-            Some(crate::api_sessions::rewind::RewindPoint {
+            Some(rightkit_agent_server_contract::rewind::RewindPoint {
                 text: row.get("text")?.as_str()?.to_string(),
                 nth_from_end: usize::try_from(row.get("nthFromEnd")?.as_u64()?).ok()?,
                 created_at: row
@@ -1349,8 +1327,10 @@ pub(crate) fn parse_rewind_points(
 }
 
 /// The report of a rewind or redo reply.
-pub(crate) fn parse_rewind_report(body: &Value) -> crate::api_sessions::rewind::RewindReport {
-    crate::api_sessions::rewind::RewindReport {
+pub(crate) fn parse_rewind_report(
+    body: &Value,
+) -> rightkit_agent_server_contract::rewind::RewindReport {
+    rightkit_agent_server_contract::rewind::RewindReport {
         text: body
             .get("text")
             .and_then(Value::as_str)

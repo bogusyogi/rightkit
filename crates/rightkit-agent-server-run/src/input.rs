@@ -142,10 +142,7 @@ where
 
 /// Read one physical line without allowing its allocation to exceed protocol
 /// bound, while preserving normal line semantics for existing parser.
-pub(super) fn read_bounded_line<R: BufRead>(
-    reader: &mut R,
-    output: &mut String,
-) -> Result<usize, String> {
+pub fn read_bounded_line<R: BufRead>(reader: &mut R, output: &mut String) -> Result<usize, String> {
     let mut total = 0usize;
     let mut bytes = Vec::new();
     loop {
@@ -184,11 +181,6 @@ impl std::fmt::Display for InputParseError {
 }
 
 impl std::error::Error for InputParseError {}
-
-// NOTE: `BufRead` is intentionally NOT `use`'d here — it is found via the
-// parent `main_runtime.rs`'s `use std::io::{BufRead, Read, Write};` per the
-// include!-module rule that forbids re-importing parent symbols. Future
-// contributors: do NOT add a `use std::io::BufRead;` line to this file.
 
 #[cfg(test)]
 mod approval_response_tests {

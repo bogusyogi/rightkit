@@ -19,7 +19,7 @@ rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_providers-os-keyring", "agent_providers-host-env", "agent_router", "agent_router-os-keyring"] }
 rightkit-logs = { version = "0.4.5", path = "../rightkit-logs", features = ["tracing"], default-features = false }
-rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
 rightkit-agent-orchestration = { version = "0.4.0", path = "../rightkit-agent-orchestration" , features = ["coding", "coding-host"] }
 rightkit-agent-engine-storage = { version = "0.4.0", path = "../rightkit-agent-engine-storage", features = ["workflow"] }

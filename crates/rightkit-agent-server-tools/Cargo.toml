@@ -19,7 +19,7 @@ rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-
 rightkit-agent-engine-core = { version = "0.5.0", path = "../rightkit-agent-engine-core" }
 rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client", features = ["agent_host"] }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
-rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
 rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", features = ["tokio"] }

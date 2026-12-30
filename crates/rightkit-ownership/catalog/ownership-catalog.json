@@ -444,6 +444,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-client",
+      "capability": "agent-server-client",
+      "summary": "Agent daemon HTTP client, session replay, terminal streams, exports and remote actions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-config",
       "capability": "agent-server-config",
       "summary": "Agent server model selection, provider authentication and governed process launch.",
@@ -501,6 +511,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-run",
+      "capability": "agent-server-run",
+      "summary": "Headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
       ]
     },
     {

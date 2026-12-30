@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) async fn daemon_logs(session_id: &str) -> i32 {
+pub async fn daemon_logs(session_id: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -228,7 +228,7 @@ pub(super) fn conduct_create_session_body(
     })
 }
 
-pub(super) async fn daemon_conduct(
+pub async fn daemon_conduct(
     goal: &str,
     dry_run: bool,
     safe_mode: bool,
@@ -315,7 +315,7 @@ pub(super) async fn daemon_conduct(
     daemon_logs_until_terminal(&base_url, &token, &session_id).await
 }
 
-pub(super) async fn daemon_attach(session_id: &str) -> i32 {
+pub async fn daemon_attach(session_id: &str) -> i32 {
     // DL-014: the daemon-reachability step now flows through the shared
     // `LifecycleAuthority` (`Start { Background }`) instead of calling the
     // autostart coordinator directly; see
@@ -412,7 +412,7 @@ pub(super) fn parse_sse_json_event(line: &str) -> Option<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(payload).ok()
 }
 
-pub(super) fn terminal_sse_exit_code(line: &str) -> Option<i32> {
+pub fn terminal_sse_exit_code(line: &str) -> Option<i32> {
     let event = parse_sse_json_event(line)?;
     match event.get("$kind").and_then(|value| value.as_str()) {
         Some("assistantMessageCompleted") => {

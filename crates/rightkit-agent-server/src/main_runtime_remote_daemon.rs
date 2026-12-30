@@ -210,10 +210,3 @@ pub(super) async fn daemon_remote_json(label: &str, path: &str) -> i32 {
         }
     }
 }
-
-pub(super) fn print_json_value(value: serde_json::Value) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&value).unwrap_or_default()
-    );
-}

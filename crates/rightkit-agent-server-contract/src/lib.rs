@@ -10,5 +10,15 @@ pub mod store_write;
 pub mod tui_plugin_slots;
 pub mod tui_status_script;
 
+/// A message attachment on the daemon wire.
+#[derive(serde::Deserialize, serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    #[serde(rename = "type")]
+    pub attachment_type: String,
+    pub data: String,
+    pub mime_type: String,
+}
+
 #[cfg(test)]
 mod tests;

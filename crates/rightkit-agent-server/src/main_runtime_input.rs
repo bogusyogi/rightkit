@@ -1,6 +1,6 @@
 // CG-A07 — headless one-shot/stdin input normalized before run admission.
 //
-// `main_runtime_run_input_format.rs` already implements the JSONL
+// `rightkit-agent-server-run` already implements the JSONL
 // `stream-json` input channel (`InputFormat::StreamJson`,
 // `drive_jsonl_script`, `pick_initial_prompt`, `summarize_script`) for
 // `{app} run --input-format stream-json`. What's missing — and what

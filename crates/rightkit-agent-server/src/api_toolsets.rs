@@ -250,10 +250,7 @@ fn gateway_status(
 }
 
 pub(crate) fn resolve_toolset_profile(id: &str) -> Result<ToolsetProfile, StatusCode> {
-    builtin_toolset_profiles()
-        .into_iter()
-        .find(|profile| profile.id == id)
-        .ok_or(StatusCode::BAD_REQUEST)
+    builtin_toolset_profile(id).ok_or(StatusCode::BAD_REQUEST)
 }
 
 pub(crate) fn resolve_toolset_profile_with_config(

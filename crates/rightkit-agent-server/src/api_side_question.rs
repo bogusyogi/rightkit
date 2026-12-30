@@ -70,18 +70,6 @@ pub(crate) async fn answer(
     .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)
 }
 
-/// What the person reads when a side question was refused with `status`.
-pub(crate) fn refusal(status: u16) -> String {
-    match status {
-        404 => "the chat is not open here yet; send a message first".to_string(),
-        409 => "a turn is running; ask when it finishes".to_string(),
-        408 => "the model did not answer in time".to_string(),
-        422 => "the model gave no answer".to_string(),
-        400 => "the question is empty or too long".to_string(),
-        other => format!("HTTP {other}"),
-    }
-}
-
 pub(crate) fn side_question_request_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",

@@ -838,27 +838,6 @@ fn write_team_store(
     write_store_file(path, &raw)
 }
 
-#[cfg(test)]
-mod trust_read_tests {
-    use super::*;
-
-    #[test]
-    fn one_failed_read_is_tried_again_and_a_lasting_one_stays_an_error() {
-        let mut reads = 0;
-        let once = read_again_on_error(|| {
-            reads += 1;
-            (reads > 1).then_some(reads).ok_or_else(String::new)
-        });
-        assert_eq!(once, Ok(2));
-        let mut reads = 0;
-        let always = read_again_on_error::<()>(|| {
-            reads += 1;
-            Err("broken".to_string())
-        });
-        assert_eq!((always, reads), (Err("broken".to_string()), 3));
-    }
-}
-
 /// `\\?\C:\x` -> `C:\x`, `\\?\UNC\host\share` -> `\\host\share` (what `canonicalize` returns on
 /// Windows); any other path is returned unchanged.
 pub fn strip_verbatim_prefix(path: &str) -> String {
@@ -895,4 +874,25 @@ pub fn write_spec_store(path: &FsPath, store: &rightkit_evidence::SpecStore) -> 
 pub fn load_skillopt_store(path: &FsPath) -> rightkit_agent_learning::SkillOptimizationStore {
     crate::store_write::load_shared_store::<rightkit_agent_learning::SkillOptimizationStore>(path)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod trust_read_tests {
+    use super::*;
+
+    #[test]
+    fn one_failed_read_is_tried_again_and_a_lasting_one_stays_an_error() {
+        let mut reads = 0;
+        let once = read_again_on_error(|| {
+            reads += 1;
+            (reads > 1).then_some(reads).ok_or_else(String::new)
+        });
+        assert_eq!(once, Ok(2));
+        let mut reads = 0;
+        let always = read_again_on_error::<()>(|| {
+            reads += 1;
+            Err("broken".to_string())
+        });
+        assert_eq!((always, reads), (Err("broken".to_string()), 3));
+    }
 }

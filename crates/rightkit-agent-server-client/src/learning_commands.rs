@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) async fn cli_learning(command: LearningCommand) -> i32 {
+pub async fn cli_learning(command: LearningCommand) -> i32 {
     match command {
         LearningCommand::List => {
             return daemon_get_pretty_json("/runtime/learning", "learning list").await
@@ -14,11 +14,7 @@ pub(super) async fn cli_learning(command: LearningCommand) -> i32 {
     daemon_post_pretty_json(&path, body, label).await
 }
 
-pub(super) async fn cli_insights(
-    session_ids: Vec<String>,
-    scope: String,
-    min_recurrence: u32,
-) -> i32 {
+pub async fn cli_insights(session_ids: Vec<String>, scope: String, min_recurrence: u32) -> i32 {
     daemon_post_pretty_json(
         "/runtime/context/adapt/insights",
         serde_json::json!({
@@ -63,7 +59,7 @@ pub(super) fn learning_command_request(
     )
 }
 
-pub(super) async fn skill_lifecycle_action(
+pub async fn skill_lifecycle_action(
     slug: &str,
     action: &str,
     reason: Option<String>,
@@ -81,7 +77,7 @@ pub(super) async fn skill_lifecycle_action(
     .await
 }
 
-pub(super) async fn daemon_get_pretty_json(path: &str, label: &str) -> i32 {
+pub async fn daemon_get_pretty_json(path: &str, label: &str) -> i32 {
     match daemon_get_json_value(path, label).await {
         Ok(value) => {
             print_json_value(value);
@@ -91,10 +87,7 @@ pub(super) async fn daemon_get_pretty_json(path: &str, label: &str) -> i32 {
     }
 }
 
-pub(super) async fn daemon_get_json_value(
-    path: &str,
-    label: &str,
-) -> Result<serde_json::Value, i32> {
+pub async fn daemon_get_json_value(path: &str, label: &str) -> Result<serde_json::Value, i32> {
     // Bounded like `{app} ps`: a daemon that never answers must fail
     // loudly, not hang the command.
     let resolved = tokio::time::timeout(
@@ -150,7 +143,7 @@ pub(super) async fn daemon_get_json_value(
 /// One daemon call (`method` on `path`, JSON `body` when present) whose JSON reply is
 /// pretty-printed. Exit code 0 on a 2xx reply, 1 otherwise. Shared by the POST, PUT,
 /// PATCH and DELETE verbs of the CLI.
-pub(super) async fn daemon_json_request(
+pub async fn daemon_json_request(
     method: rightkit_http::Method,
     path: &str,
     body: Option<serde_json::Value>,
@@ -191,25 +184,21 @@ pub(super) async fn daemon_json_request(
     }
 }
 
-pub(super) async fn daemon_post_pretty_json(
-    path: &str,
-    body: serde_json::Value,
-    label: &str,
-) -> i32 {
+pub async fn daemon_post_pretty_json(path: &str, body: serde_json::Value, label: &str) -> i32 {
     daemon_json_request(rightkit_http::Method::Post, path, Some(body), label).await
 }
 
-pub(super) async fn daemon_delete_pretty_json(path: &str, label: &str) -> i32 {
+pub async fn daemon_delete_pretty_json(path: &str, label: &str) -> i32 {
     daemon_json_request(rightkit_http::Method::Delete, path, None, label).await
 }
 
-pub(super) fn read_json_file(path: &str) -> Result<serde_json::Value, String> {
+pub fn read_json_file(path: &str) -> Result<serde_json::Value, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read JSON file {path}: {e}"))?;
     serde_json::from_str(&content).map_err(|e| format!("Invalid JSON in {path}: {e}"))
 }
 
-pub(super) fn parse_skillopt_gates(gates: &[String]) -> Result<Vec<serde_json::Value>, String> {
+pub fn parse_skillopt_gates(gates: &[String]) -> Result<Vec<serde_json::Value>, String> {
     gates
         .iter()
         .map(|gate| {
@@ -239,7 +228,7 @@ pub(super) fn parse_skillopt_gates(gates: &[String]) -> Result<Vec<serde_json::V
         .collect()
 }
 
-pub(super) fn parse_rejected_edits(edits: &[String]) -> Result<Vec<serde_json::Value>, String> {
+pub fn parse_rejected_edits(edits: &[String]) -> Result<Vec<serde_json::Value>, String> {
     edits
         .iter()
         .map(|edit| {

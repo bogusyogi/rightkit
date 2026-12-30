@@ -106,7 +106,7 @@ pub(crate) fn run_exit_code_from_cli(code: CliExitCode) -> RunExitCode {
     }
 }
 
-pub(crate) fn run_exit_code_for_event(
+pub fn run_exit_code_for_event(
     event: &rightkit_agent_engine_protocol::ProtocolEvent,
 ) -> Option<RunExitCode> {
     match event {
@@ -157,7 +157,7 @@ pub(super) fn run_exit_code_from_failure_kind(kind: &str, error: &str) -> RunExi
 /// - `exit_on_error=false`: keep legacy behavior — on Ok return Success
 ///   (current code is 0); on Err return the inferred terminal code or
 ///   `fallback_for_err` (currently `RunExitCode::Generic`).
-pub(crate) fn final_run_exit_code(
+pub fn final_run_exit_code(
     result_is_ok: bool,
     exit_on_error: bool,
     first_typed: Option<RunExitCode>,

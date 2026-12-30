@@ -653,3 +653,10 @@ pub fn role_pack_toolset_profile(pack_toolset: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// Look up the built-in profile before applying host configuration.
+pub fn builtin_toolset_profile(id: &str) -> Option<ToolsetProfile> {
+    builtin_toolset_profiles()
+        .into_iter()
+        .find(|profile| profile.id == id)
+}

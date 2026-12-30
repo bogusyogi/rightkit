@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
+pub async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -53,7 +53,7 @@ pub(super) async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
     0
 }
 
-pub(super) async fn daemon_review_findings(session_id: &str, as_json: bool) -> i32 {
+pub async fn daemon_review_findings(session_id: &str, as_json: bool) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -211,7 +211,7 @@ pub(super) fn render_cli_transcript_markdown(
 }
 
 /// POST to the daemon and return the raw JSON response (no pretty-print).
-pub(super) async fn daemon_post_raw(
+pub async fn daemon_post_raw(
     path: &str,
     body: serde_json::Value,
 ) -> Result<serde_json::Value, String> {

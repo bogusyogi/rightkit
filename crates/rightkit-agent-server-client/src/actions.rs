@@ -49,7 +49,7 @@ pub(super) async fn daemon_logs_until_terminal(
     1
 }
 
-pub(super) async fn daemon_kill(session_id: &str) -> i32 {
+pub async fn daemon_kill(session_id: &str) -> i32 {
     let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
@@ -90,7 +90,7 @@ pub(super) async fn daemon_kill(session_id: &str) -> i32 {
 /// `{app} queue SESSION --message TEXT [--resume]`: put one message on the
 /// session's steering queue (`POST /sessions/{id}/steer` with `action: enqueue`).
 /// The daemon delivers it after the running turn; the call returns at once.
-pub(super) async fn daemon_queue(session_id: &str, message: &str, resume: bool) -> i32 {
+pub async fn daemon_queue(session_id: &str, message: &str, resume: bool) -> i32 {
     if message.trim().is_empty() {
         eprintln!(
             "`{app} queue` needs a non-empty --message",
@@ -172,7 +172,7 @@ pub(super) fn queue_refusal(status: u16, session_id: &str) -> String {
     }
 }
 
-pub(super) async fn daemon_handoff(session_id: &str) -> i32 {
+pub async fn daemon_handoff(session_id: &str) -> i32 {
     match fetch_daemon_handoff(session_id).await {
         Ok(payload) => {
             print_handoff_payload(&payload);
@@ -182,7 +182,7 @@ pub(super) async fn daemon_handoff(session_id: &str) -> i32 {
     }
 }
 
-pub(super) async fn daemon_app_open(session_id: &str) -> i32 {
+pub async fn daemon_app_open(session_id: &str) -> i32 {
     match fetch_daemon_handoff(session_id).await {
         Ok(_) => {}
         Err(message) => return daemon_error_exit(false, &message),

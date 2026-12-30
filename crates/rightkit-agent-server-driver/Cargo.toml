@@ -17,7 +17,7 @@ path = "src/lib.rs"
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
 rightkit-agent-server-host = { version = "0.7.2", path = "../rightkit-agent-server-host" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
-rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", features = ["execution"] }
 rightkit-agent-engine-storage = { version = "0.4.0", path = "../rightkit-agent-engine-storage", features = ["workflow"] }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", features = ["tokio"] }

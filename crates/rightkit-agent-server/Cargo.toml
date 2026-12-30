@@ -34,6 +34,8 @@ qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-client = { version = "0.1.0", path = "../rightkit-agent-server-client" }
+rightkit-agent-server-run = { version = "0.1.0", path = "../rightkit-agent-server-run" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-driver = { version = "0.1.0", path = "../rightkit-agent-server-driver" }
@@ -44,7 +46,7 @@ rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-s
 rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-cli = { version = "0.1.0", path = "../rightkit-agent-server-cli" }
 rightkit-agent-server-host = { version = "0.7.2", path = "../rightkit-agent-server-host" }
-rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-server-contract" }
+rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }
 rightkit-agent-server-tui = { version = "0.1.0", path = "../rightkit-agent-server-tui" }
 rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor" }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins" }
@@ -58,7 +60,7 @@ rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client"
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-logs = { version = "0.4.5", path = "../rightkit-logs", features = ["tracing"], default-features = false }
 rightkit-agent-telemetry = { version = "0.1.1", path = "../rightkit-agent-telemetry" }
-rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
 rightkit-agent-orchestration = { version = "0.4.0", path = "../rightkit-agent-orchestration" , features = ["coding", "coding-host"] }
 rightkit-agent-learning = { version = "0.2.0", path = "../rightkit-agent-learning" }

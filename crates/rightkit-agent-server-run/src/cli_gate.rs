@@ -26,7 +26,7 @@ fn receipt_schema() -> String {
 }
 
 /// The CLI name of a permission mode, as `--permission-mode` spells it.
-pub(crate) fn permission_mode_name(mode: rightkit_agent_policy::PermissionMode) -> &'static str {
+pub fn permission_mode_name(mode: rightkit_agent_policy::PermissionMode) -> &'static str {
     use rightkit_agent_policy::PermissionMode;
     match mode {
         PermissionMode::Plan => "plan",
@@ -43,7 +43,7 @@ fn print_receipt(receipt: &Value) {
 }
 
 /// A dry run: the receipt names the effect and the plan, nothing ran, exit 0.
-pub(crate) fn dry_run_exit(method: &str, effect: &str, plan: Value) -> i32 {
+pub fn dry_run_exit(method: &str, effect: &str, plan: Value) -> i32 {
     print_receipt(&json!({
         "schema_version": receipt_schema(),
         "method": method,
@@ -61,7 +61,7 @@ pub(crate) fn dry_run_exit(method: &str, effect: &str, plan: Value) -> i32 {
 
 /// A refusal before anything ran: the receipt on stdout, the error object on
 /// stderr, and the exit code of `code` (2 for the refusal classes).
-pub(crate) fn refuse_exit(method: &str, code: RunExitCode, reason: &str) -> i32 {
+pub fn refuse_exit(method: &str, code: RunExitCode, reason: &str) -> i32 {
     print_receipt(&json!({
         "schema_version": receipt_schema(),
         "method": method,
@@ -75,7 +75,7 @@ pub(crate) fn refuse_exit(method: &str, code: RunExitCode, reason: &str) -> i32 
 /// R38: `--permission-mode bypass` runs headless only in a workspace the user
 /// has trusted with `{app} trust` or trusts for this run, and only with
 /// `--yes` (or `--yolo`) named in the same call. Returns the refusal reason, or `None` when the call may go on.
-pub(crate) fn bypass_refusal(
+pub fn bypass_refusal(
     mode: Option<rightkit_agent_policy::PermissionMode>,
     yes: bool,
     trust: rightkit_agent_policy::WorkspaceTrust,
@@ -100,7 +100,7 @@ pub(crate) fn bypass_refusal(
 
 /// The session a `--request-id` names (R14): the same id is the same session
 /// on every path. A digest, so the id itself is not in the session id.
-pub(crate) fn request_session_id(request_id: &str) -> String {
+pub fn request_session_id(request_id: &str) -> String {
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
     hasher.update(format!("{}-run-request\n", crate::host_identity::app()).as_bytes());
     hasher.update(request_id.as_bytes());
@@ -110,7 +110,7 @@ pub(crate) fn request_session_id(request_id: &str) -> String {
 
 /// The permission mode a headless `run`, `exec` or `-p` uses (R8): the one
 /// named with `--permission-mode`, else `auto-safe`.
-pub(crate) fn effective_run_mode(
+pub fn effective_run_mode(
     named: Option<rightkit_agent_policy::PermissionMode>,
 ) -> rightkit_agent_policy::PermissionMode {
     named.unwrap_or(rightkit_agent_policy::PermissionMode::AutoSafe)
@@ -119,7 +119,7 @@ pub(crate) fn effective_run_mode(
 /// R8: a workspace with no trust record (and no trusted ancestor) refuses the
 /// run before any provider call, unless the caller passed `--trust-workspace`.
 /// Returns the refusal message, which names the two ways in.
-pub(crate) fn untrusted_workspace_refusal(
+pub fn untrusted_workspace_refusal(
     trust: rightkit_agent_policy::WorkspaceTrust,
     trust_workspace_flag: bool,
 ) -> Option<String> {
@@ -132,7 +132,7 @@ pub(crate) fn untrusted_workspace_refusal(
     )
 }
 
-pub(crate) fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'static str {
+pub fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'static str {
     match trust {
         rightkit_agent_policy::WorkspaceTrust::Trusted => "trusted",
         _ => "untrusted",
@@ -142,7 +142,7 @@ pub(crate) fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'sta
 /// The plan a `run` dry run reports: the route as given, the workspace and
 /// its trust, the permission mode, the tool selection and the optional budget
 /// cap. No daemon is contacted and no model is called to build it.
-pub(crate) fn run_plan(
+pub fn run_plan(
     args: &CliRunArgs,
     workspace_root: &str,
     trust: rightkit_agent_policy::WorkspaceTrust,
@@ -174,7 +174,7 @@ pub(crate) fn run_plan(
 
 /// The destroy verbs of R37, with the plan each would carry out. `None` for
 /// every other command.
-pub(crate) fn destroy_plan(command: &Command) -> Option<(&'static str, Value)> {
+pub fn destroy_plan(command: &Command) -> Option<(&'static str, Value)> {
     match command {
         Command::Session {
             command: SessionCommand::Delete { session_id },

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn same_cli_path(left: &str, right: &str) -> bool {
+pub fn same_cli_path(left: &str, right: &str) -> bool {
     fn normalize(raw: &str) -> String {
         let trimmed = raw.trim().trim_end_matches(['\\', '/']);
         std::fs::canonicalize(trimmed)
@@ -12,7 +12,7 @@ pub(super) fn same_cli_path(left: &str, right: &str) -> bool {
     !left.trim().is_empty() && normalize(left) == normalize(right)
 }
 
-pub(super) async fn daemon_session(command: SessionCommand) -> i32 {
+pub async fn daemon_session(command: SessionCommand) -> i32 {
     match command {
         SessionCommand::List { status, tag, json } => daemon_session_list(status, tag, json).await,
         SessionCommand::Search { query, limit } => daemon_session_search(&query, limit).await,
@@ -46,11 +46,7 @@ pub(super) fn sessions_json_envelope(listed: &str) -> String {
     .to_string()
 }
 
-pub(super) async fn daemon_session_list(
-    status: Option<String>,
-    tag: Option<String>,
-    json: bool,
-) -> i32 {
+pub async fn daemon_session_list(status: Option<String>, tag: Option<String>, json: bool) -> i32 {
     // DL-014: `{app} ps`/`{app} sessions` reach the daemon through
     // the shared `LifecycleAuthority` (`Start { Background }`) rather than
     // calling the autostart coordinator directly; see
@@ -305,7 +301,7 @@ pub(super) async fn daemon_session_set(
     }
 }
 
-pub(super) fn url_encode_component(input: &str) -> String {
+pub fn url_encode_component(input: &str) -> String {
     let mut out = String::new();
     for byte in input.bytes() {
         match byte {

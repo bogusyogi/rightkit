@@ -424,6 +424,15 @@ pub(crate) async fn resolve_provider_model_auth(
         .map_err(|_| "provider credential unavailable".to_string())
 }
 
+/// Whether onboarding can use this provider without requesting another credential.
+pub async fn has_provider_model_auth(provider: &str) -> bool {
+    resolve_provider_model_auth(provider)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
 /// Client version sent to the ChatGPT model catalog. The backend hides
 /// models whose minimum client version exceeds it, so it tracks a current
 /// Codex CLI release rather than the app's own version. Resolved (env

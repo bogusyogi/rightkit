@@ -1944,7 +1944,9 @@ impl SessionExecutionHost {
             Self::Inline(host) => {
                 crate::api_side_question::answer(&host.state, session_id, question.to_string())
                     .await
-                    .map_err(|status| crate::api_side_question::refusal(status.as_u16()))
+                    .map_err(|status| {
+                        rightkit_agent_server_client::side_question_refusal(status.as_u16())
+                    })
             }
             Self::Service(host) => host.client.side_question(session_id, question).await,
         }

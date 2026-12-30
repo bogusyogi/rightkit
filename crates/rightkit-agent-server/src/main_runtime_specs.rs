@@ -237,13 +237,6 @@ pub(super) fn cli_spec_store_path(store: Option<&str>) -> std::path::PathBuf {
         .unwrap_or_else(|| spec_store_path(&default_db_path_required()))
 }
 
-pub(super) fn default_cli_workspace() -> String {
-    std::env::current_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .display()
-        .to_string()
-}
-
 pub(super) fn print_spec_status(
     spec: &rightkit_evidence::FeatureSpec,
     task_count: usize,

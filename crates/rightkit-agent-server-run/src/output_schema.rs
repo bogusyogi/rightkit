@@ -1,39 +1,22 @@
 // `--output-schema` loader / validator / prompt-steering fragment for
 // `{app} run` (FEATURE-MATRIX par sect#214).
 //
-// Included into the `main_runtime` module via `include!`. Defines a
-// `pub(crate)` API consumed by `main_runtime_run_session.rs`:
-//   - `OutputSchema`              : compiled validator + cached JSON for steering
-//   - `validate_output_response`  : parse final text as JSON, validate
-//   - `schema_steering_append`    : system-prompt fragment for active steering
-//   - `prepare_output_schema`     : steer `append_system_prompt` + load validator
-//   - `validate_run_output`       : post-engine output gate
-//
-// Draft selection: the existing `{app}-recipes` crate does not
-// standardize on a specific JSON Schema draft and does not currently depend
-// on a JSON Schema validator crate (verified via ripgrep over the
-// workspace). We adopt the `jsonschema` 0.18 crate's default draft
-// negotiation (Draft 7 with auto-detection of `$schema`), which is the
-// most interoperable baseline for tool-side schema definitions matching
-// Codex / Claude Code CLI behavior. Bumping the draft is a single call-site
-// change once the recipes crate picks a canonical draft.
-
 use super::*;
 
 #[derive(Debug)]
-pub(crate) struct OutputSchema {
+pub struct OutputSchema {
     pub(super) compiled: jsonschema::Validator,
     pub(super) raw: serde_json::Value,
     pub(super) source_path: String,
 }
 
 impl OutputSchema {
-    pub(crate) fn source_path(&self) -> &str {
+    pub fn source_path(&self) -> &str {
         &self.source_path
     }
 }
 
-pub(super) fn load_output_schema(path: &str) -> Result<OutputSchema, String> {
+pub fn load_output_schema(path: &str) -> Result<OutputSchema, String> {
     let contents = std::fs::read_to_string(path)
         .map_err(|err| format!("[run] cannot read --output-schema file at {path}: {err}"))?;
     let raw: serde_json::Value = serde_json::from_str(&contents)
@@ -50,7 +33,7 @@ pub(super) fn load_output_schema(path: &str) -> Result<OutputSchema, String> {
 
 /// The schema's JSON for the session-create body, so the daemon can send it to the provider
 /// as native structured output. The file was already loaded and validated before this point.
-pub(super) fn output_schema_value(path: Option<&str>) -> Option<serde_json::Value> {
+pub fn output_schema_value(path: Option<&str>) -> Option<serde_json::Value> {
     let contents = std::fs::read_to_string(path?).ok()?;
     serde_json::from_str(&contents).ok()
 }
@@ -104,10 +87,7 @@ pub(super) fn parse_validated_output(
 /// Return one canonical JSON document for stdout after schema validation.
 /// Whitespace, indentation, & key order from model output are intentionally
 /// not part of this machine contract.
-pub(super) fn normalize_output_response(
-    schema: &OutputSchema,
-    response: &str,
-) -> Result<String, String> {
+pub fn normalize_output_response(schema: &OutputSchema, response: &str) -> Result<String, String> {
     let instance = parse_validated_output(schema, response)?;
     serde_json::to_string(&instance)
         .map_err(|error| format!("[run] cannot serialize schema-constrained output: {error}"))
@@ -116,7 +96,7 @@ pub(super) fn normalize_output_response(
 /// Extract final assistant text from a daemon protocol event. Only assistant
 /// transcript content is eligible for schema validation; tool summaries,
 /// reasoning, & control payloads must never be mistaken for final output.
-pub(super) fn assistant_message_text(
+pub fn assistant_message_text(
     event: &rightkit_agent_engine_protocol::ProtocolEvent,
 ) -> Option<&str> {
     match event {
@@ -142,7 +122,7 @@ Schema source: {path}\n\n\
     )
 }
 
-pub(super) fn prepare_output_schema(
+pub fn prepare_output_schema(
     output_schema: Option<String>,
     append_system_prompt: Option<String>,
 ) -> Result<(Option<String>, Option<OutputSchema>), (i32, String)> {

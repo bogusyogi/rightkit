@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-run",
+  "capabilities": [
+    {
+      "capability": "agent-server-run",
+      "summary": "Headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
+      ]
+    }
+  ]
+}
