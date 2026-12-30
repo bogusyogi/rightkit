@@ -12627,65 +12627,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-code-audit-commands"
-version = "0.4.1"
-dependencies = [
- "clap",
- "hex",
- "rightkit-code-audit-engine",
- "rightkit-code-audit-provider-sdk",
- "rightkit-evidence-application",
- "rightkit-evidence-commands",
- "rightkit-evidence-contracts",
- "rightkit-evidence-effects",
- "rightkit-evidence-report",
- "rightkit-policy-rules",
- "rightkit-review",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "rightkit-code-audit-engine"
-version = "0.2.4"
-dependencies = [
- "async-trait",
- "ed25519-dalek",
- "getrandom 0.4.3",
- "hex",
- "hmac",
- "image",
- "regex",
- "rightkit-agent-tools",
- "rightkit-agents",
- "rightkit-browser",
- "rightkit-cache",
- "rightkit-child-process",
- "rightkit-code-audit-provider-sdk",
- "rightkit-code-audit-providers-security",
- "rightkit-code-audit-review-runtime",
- "rightkit-evidence-contracts",
- "rightkit-evidence-effects",
- "rightkit-evidence-report",
- "rightkit-fs",
- "rightkit-ownership",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.2.0+spec-1.1.0",
- "walkdir",
-]
-
-[[package]]
 name = "rightkit-code-audit-provider-sdk"
 version = "0.1.3"
 dependencies = [
@@ -12702,48 +12643,6 @@ dependencies = [
  "sha2 0.11.1",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "rightkit-code-audit-providers-security"
-version = "0.1.0"
-dependencies = [
- "hex",
- "regex",
- "rightkit-evidence-contracts",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "toml 1.2.0+spec-1.1.0",
-]
-
-[[package]]
-name = "rightkit-code-audit-qualification"
-version = "0.2.0"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "rightkit-child-process",
- "rightkit-code-audit-engine",
- "rightkit-evidence-contracts",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "walkdir",
-]
-
-[[package]]
-name = "rightkit-code-audit-review-runtime"
-version = "0.1.0"
-dependencies = [
- "hex",
- "hmac",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -13819,42 +13718,6 @@ name = "rightkit-evidence"
 version = "0.1.1"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "rightkit-evidence-application"
-version = "0.4.1"
-dependencies = [
- "async-trait",
- "rightkit-agent-orchestration",
- "rightkit-code-audit-engine",
- "rightkit-code-audit-provider-sdk",
- "rightkit-evidence-contracts",
- "rightkit-evidence-report",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "rightkit-evidence-commands"
-version = "0.4.1"
-dependencies = [
- "clap",
- "hex",
- "rightkit-child-process",
- "rightkit-code-audit-engine",
- "rightkit-evidence-application",
- "rightkit-evidence-contracts",
- "rightkit-evidence-decisions",
- "rightkit-evidence-governance",
- "rightkit-policy-rules",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tokio-util",
 ]
 
 [[package]]
