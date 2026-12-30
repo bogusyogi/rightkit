@@ -27,12 +27,18 @@ pub trait AccountStore {
     async fn create(&self, account: &Account) -> Result<bool>;
     async fn by_login(&self, login_identity: &str) -> Result<Option<Account>>;
     async fn by_id(&self, account_id: &str) -> Result<Option<Account>>;
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>>;
+    /// The accounts whose vault is at `url` in the Cloudflare account `cloudflare_account`.
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>>;
     /// Replace how an account signs in. `false` if another account has that login.
     /// Also `false` if the stored account is no longer `was`.
     async fn set_login(&self, was: &Account, account: &Account) -> Result<bool>;
     /// Set the vault address. `false` if the account already has a different one.
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool>;
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool>;
     /// Record a one-use id. `false` if it was already recorded.
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool>;
     /// Count an attempt and return the time `key` is blocked until (past or `0`: not blocked).
@@ -90,8 +96,12 @@ pub mod sql {
            AND NOT EXISTS
            (SELECT 1 FROM accounts WHERE login_identity = ?2 AND account_id <> ?1)
          RETURNING account_id";
-    pub const SET_WORKER_URL: &str = "UPDATE accounts SET sync_worker_url = ?2
-         WHERE account_id = ?1 AND (sync_worker_url IS NULL OR sync_worker_url = ?2)
+    pub const SELECT_WORKER: &str = "SELECT account_id, login_identity,
+         sync_worker_url, password_check, totp_seed
+         FROM accounts WHERE sync_worker_url = ?1 AND cloudflare_account = ?2 LIMIT 16";
+    pub const SET_WORKER: &str = "UPDATE accounts SET sync_worker_url = ?2, cloudflare_account = ?3
+         WHERE account_id = ?1 AND (sync_worker_url IS NULL
+           OR (sync_worker_url = ?2 AND cloudflare_account = ?3))
          RETURNING account_id";
 }
 
@@ -108,6 +118,8 @@ pub struct MemoryAccountStore {
     accounts: Mutex<BTreeMap<String, Account>>,
     auth: MemorySyncStore,
     windows: Mutex<BTreeMap<String, Window>>,
+    /// The Cloudflare account of each account's vault.
+    cloudflare: Mutex<BTreeMap<String, String>>,
 }
 
 impl MemoryAccountStore {
@@ -148,11 +160,15 @@ impl AccountStore for MemoryAccountStore {
         Ok(self.accounts()?.get(account_id).cloned())
     }
 
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>> {
+        let cloudflare = self.cloudflare.lock().map_err(|_| Error::storage())?;
         Ok(self
             .accounts()?
             .values()
-            .filter(|a| a.sync_worker_url.as_deref() == Some(url))
+            .filter(|a| {
+                a.sync_worker_url.as_deref() == Some(url)
+                    && cloudflare.get(&a.account_id).map(String::as_str) == Some(cloudflare_account)
+            })
             .cloned()
             .collect())
     }
@@ -175,15 +191,26 @@ impl AccountStore for MemoryAccountStore {
         }
     }
 
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool> {
         let mut accounts = self.accounts()?;
-        match accounts.get_mut(account_id) {
-            Some(a) if a.sync_worker_url.as_deref().is_none_or(|old| old == url) => {
-                a.sync_worker_url = Some(url.to_owned());
-                Ok(true)
-            }
-            _ => Ok(false),
+        let mut cloudflare = self.cloudflare.lock().map_err(|_| Error::storage())?;
+        let Some(account) = accounts.get_mut(account_id) else {
+            return Ok(false);
+        };
+        let moved = account.sync_worker_url.as_deref().is_some_and(|old| {
+            old != url || cloudflare.get(account_id).map(String::as_str) != Some(cloudflare_account)
+        });
+        if moved {
+            return Ok(false);
         }
+        account.sync_worker_url = Some(url.to_owned());
+        cloudflare.insert(account_id.to_owned(), cloudflare_account.to_owned());
+        Ok(true)
     }
 
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {

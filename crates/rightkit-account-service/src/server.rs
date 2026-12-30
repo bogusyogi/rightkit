@@ -19,7 +19,7 @@ use axum::Router;
 use data_encoding::HEXLOWER;
 use rightkit_account_client::AppProfile;
 use rightkit_cloudflare_setup::{sha256_hex, WorkerBundle};
-use rightkit_db::rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
+use rightkit_db::rusqlite::{params, Connection, OptionalExtension, Params, Row, ToSql};
 use rightkit_db::{DbOptions, DurabilityProfile};
 use rightkit_http::netpolicy::AddressPolicy;
 use rightkit_http::{Client, ClientConfig, Method as HttpMethod, RetryPolicy};
@@ -84,6 +84,7 @@ pub struct ServerConfig {
     pub client_ip_header: HeaderName,
     pub app: &'static AppProfile,
     pub web_origin: String,
+    pub site_sign_in_only: bool,
     pub cf_client_id: String,
     pub cf_redirect_uris: Vec<String>,
     pub google_client_ids: Vec<String>,
@@ -156,6 +157,11 @@ impl ServerConfig {
             app: AppProfile::by_id(&need("APP_PROFILE")?)
                 .ok_or(ConfigError("APP_PROFILE", "is not a known app"))?,
             web_origin: origin("WEB_ORIGIN")?,
+            site_sign_in_only: match value("SITE_SIGN_IN_ONLY").as_deref() {
+                None => false,
+                Some("yes") => true,
+                Some(_) => return Err(ConfigError("SITE_SIGN_IN_ONLY", "is `yes` or left out")),
+            },
             cf_client_id: need("CF_CLIENT_ID")?,
             cf_redirect_uris: list("CF_REDIRECT_URIS"),
             google_client_ids: list("GOOGLE_CLIENT_IDS"),
@@ -243,13 +249,13 @@ impl SqliteAccountStore {
     }
 
     fn select(&self, column: &str, value: &str) -> Result<Vec<Account>> {
+        self.rows(&sql::select_by(column), params![value])
+    }
+
+    fn rows(&self, query: &str, values: impl Params) -> Result<Vec<Account>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare(&sql::select_by(column))
-            .map_err(storage)?;
-        let rows = statement
-            .query_map(params![value], account_of)
-            .map_err(storage)?;
+        let mut statement = connection.prepare(query).map_err(storage)?;
+        let rows = statement.query_map(values, account_of).map_err(storage)?;
         rows.collect::<rightkit_db::rusqlite::Result<_>>()
             .map_err(storage)
     }
@@ -296,8 +302,8 @@ impl AccountStore for SqliteAccountStore {
         Ok(self.select("account_id", account_id)?.into_iter().next())
     }
 
-    async fn by_worker_url(&self, url: &str) -> Result<Vec<Account>> {
-        self.select("sync_worker_url", url)
+    async fn by_worker(&self, url: &str, cloudflare_account: &str) -> Result<Vec<Account>> {
+        self.rows(sql::SELECT_WORKER, params![url, cloudflare_account])
     }
 
     async fn set_login(&self, was: &Account, account: &Account) -> Result<bool> {
@@ -316,8 +322,16 @@ impl AccountStore for SqliteAccountStore {
         )
     }
 
-    async fn set_worker_url(&self, account_id: &str, url: &str) -> Result<bool> {
-        self.wrote(sql::SET_WORKER_URL, params![account_id, url])
+    async fn set_worker(
+        &self,
+        account_id: &str,
+        url: &str,
+        cloudflare_account: &str,
+    ) -> Result<bool> {
+        self.wrote(
+            sql::SET_WORKER,
+            params![account_id, url, cloudflare_account],
+        )
     }
 
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
@@ -563,6 +577,7 @@ impl<O: Outbound + Clone + Send + Sync + 'static> Host<O> {
                 cf_client_id: config.cf_client_id.clone(),
                 cf_redirect_uris: config.cf_redirect_uris.clone(),
                 web_origin: config.web_origin.clone(),
+                site_sign_in_only: config.site_sign_in_only,
                 providers: vec![
                     OidcProvider::google(config.google_client_ids.clone()),
                     OidcProvider::apple(config.apple_client_ids.clone()),

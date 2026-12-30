@@ -12,6 +12,8 @@ All are `POST` with a JSON body. Shop sign-in is below. Errors are `{"error":{"c
 | `/login/email` | `{email, account_pw_verifier, totp_code?}` | `{account_id, sync_worker_url?, access_ticket, ticket_expires_at, level1_session, session_expires_at}` |
 | `/login/oauth` | `{provider: "google"\|"apple", id_token, nonce?}` | as `/login/email` |
 | `/login/bind` | `{level1_session}` or `{recovery_session}`, with `{email, account_pw_verifier, totp_seed?}` or `{provider, id_token, nonce?}` | as `/login/email` |
+| `/session/app` | the cookie, and `{redirect_uri, code_challenge, state}` from the address of the page an app opened | `{return_to}`: where to send the browser. Only after the person pressed a button that names the app: anybody can make a link to that page. A redirect that is not the app's own is refused |
+| `/login/app` | `{code, code_verifier, redirect_uri}` | as `/login/email`. The code works once, for a minute, for the app that began |
 | `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
 | `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?}` |
 
@@ -74,6 +76,8 @@ Error codes a client acts on: `account_exists`, `login_refused`, `totp_required`
 
 The Worker host (`wrangler.toml`) uses D1, `fetch`, and an R2 bucket bound as `BUNDLE` holding the `dist` of `@rightkit/cloudflare-workers`, version 0.2.0 or newer, as published: `manifest.json` and the folders beside it. It installs `vault-sync`; the package's other Workers may stay, and are not used.
 
+Only a member with the role `Super Administrator - All Privileges` in a Cloudflare account (read from `/memberships`), its owner here, sets a vault up in it or proves it: another member is refused with `not_the_owner` before anything is written, or with `not_proven`. A consent for several such accounts is refused with `choose_cloudflare_account`. The service keeps the id of the Cloudflare account with the vault's address, and takes a proof only from that account.
+
 The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through the host's outbound calls.
 
 ## Not yet proven on a real Cloudflare account
@@ -92,6 +96,8 @@ The OAuth scope names, the revoke endpoint, Worker-to-Worker claim over `workers
 | `BUNDLE_DIR` | the `dist` folder of `@rightkit/cloudflare-workers`, as for `BUNDLE` above |
 | `CLIENT_IP_HEADER` | required: the header the web server sets to the caller's address. A request without exactly one address in it is refused; the request limits rest on it |
 | `WEB_ORIGIN`, `CF_CLIENT_ID`, `CF_REDIRECT_URIS`, `GOOGLE_CLIENT_IDS`, `APPLE_CLIENT_IDS`, `IDENTITY_ORIGIN`, `IDENTITY_STORE`, `IDENTITY_STORE_HOST`, `IDENTITY_COOKIE` | as for the Worker host |
+
+`SITE_SIGN_IN_ONLY=yes` closes the routes for an address and password or a provider, for an app whose people sign in at its site.
 
 No setting is a secret. `GET /healthz` answers `{"ok":true}`; do not publish it. The program logs no request, address, cookie or token.
 

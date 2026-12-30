@@ -19,6 +19,8 @@ pub const CLEANUP_CRON: &str = "17 3 * * *";
 pub struct ProvisionRequest {
     /// Whose vault: the Worker, its database, bucket and settings are named for it.
     pub app: &'static AppProfile,
+    /// The id of the Cloudflare account it goes to, which the person owns.
+    pub cloudflare_account: String,
     /// File path to SHA-256 hex of the Worker bundle the client expects to be installed.
     pub bundle_hashes: BTreeMap<String, String>,
     /// Plain-text bindings.
@@ -152,7 +154,7 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
     }
     Ok(SetupPlan {
         owner_tag: app.owner_tag.to_owned(),
-        account_id: None,
+        account_id: Some(request.cloudflare_account.clone()),
         allow_paid_plan: false,
         workers: vec![WorkerSpec {
             name: app.worker_name.to_owned(),
@@ -276,6 +278,7 @@ mod tests {
         };
         let request = |app: &'static AppProfile| ProvisionRequest {
             app,
+            cloudflare_account: "0123456789abcdef0123456789abcdef".to_owned(),
             bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash.clone())]),
             vars: worker_vars(app, &"ab".repeat(32), "https://ward.example.com"),
             claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),

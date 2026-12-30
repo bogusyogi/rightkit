@@ -13,7 +13,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+mod app_sign_in;
 mod profile;
+pub use app_sign_in::AppSignIn;
 pub use profile::{AppProfile, PRANA, WARD};
 
 /// Where the service lives; [`Request::url`] is built on it.

@@ -353,12 +353,27 @@ async fn the_shared_statements_keep_their_rules() -> Outcome {
         "made from what is no longer there"
     );
     assert!(store.by_login("email:a@example.com").await?.is_none());
-    assert!(store.set_worker_url("acct_1", "https://w.example").await?);
     assert!(
-        !store
-            .set_worker_url("acct_1", "https://other.example")
+        store
+            .set_worker("acct_1", "https://w.example", "cf1")
             .await?
     );
+    for (url, cloudflare) in [
+        ("https://other.example", "cf1"),
+        ("https://w.example", "cf2"),
+    ] {
+        assert!(!store.set_worker("acct_1", url, cloudflare).await?);
+    }
+    assert!(
+        store
+            .set_worker("acct_1", "https://w.example", "cf1")
+            .await?
+    );
+    assert_eq!(store.by_worker("https://w.example", "cf1").await?.len(), 1);
+    assert!(store
+        .by_worker("https://w.example", "cf2")
+        .await?
+        .is_empty());
     assert!(
         !store.set_login(&shop, &was).await?,
         "a vault was recorded meanwhile"
