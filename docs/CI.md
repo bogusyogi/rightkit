@@ -364,7 +364,8 @@ the compiler errors and the failed tests.
 Owner's rule, 30 December 2026 (OD-52): "We are not going to wait for the crates to be ready to then start queuing the
 publish. If it is a new name, it starts getting published as soon as it comes to you in whatever shape or size or form."
 
-crates.io takes about one new crate name per 10 minutes from one account. A new version of a crate that is already there
+crates.io gives one account a new slot for a crate name every 10 minutes, and unused slots add up to a few: on
+30 December four names went out within 33 seconds after two hours without one. In a steady queue it is one per 10 minutes. A new version of a crate that is already there
 does not wait. On 30 December 46 new names held up a finished batch for most of a day.
 
 1. Whoever adds a crate sends its name and commit to the RightKit merger the same day, before the crate is finished. A split
