@@ -212,6 +212,9 @@ impl DurableObject for Mailbox {
             FromClient::Confirm { from, id } => self.confirm(&socket, &member, &from, &id)?,
             FromClient::Status { id } => self.status(&socket, &member, &id)?,
             FromClient::Removals { list } => self.remove(&socket, &list)?,
+            FromClient::Reject { from, id, reason } => {
+                self.reject(&socket, &member, &from, &id, reason)?
+            }
         }
         self.schedule().await
     }
@@ -582,13 +585,57 @@ impl Mailbox {
         Ok(())
     }
 
+    /// The receiver will never be able to take it, so it is dropped and the sender told why.
+    fn reject(
+        &self,
+        socket: &WebSocket,
+        member: &Member,
+        from: &str,
+        id: &str,
+        reason: Reason,
+    ) -> Result<()> {
+        if !matches!(
+            reason,
+            Reason::BadSignature | Reason::UnknownSender | Reason::DoesNotOpen | Reason::Removed
+        ) {
+            refuse(socket, Reason::Malformed, Some(id), None);
+            return Ok(());
+        }
+        let rows: Vec<Text> = self.rows(
+            "SELECT state AS value FROM messages WHERE sender = ? AND id = ? AND receiver = ?",
+            vec![from.into(), id.into(), member.address.as_str().into()],
+        )?;
+        let Some(row) = rows.first() else {
+            refuse(socket, Reason::NotYours, Some(id), None);
+            return Ok(());
+        };
+        if row.value != "held" {
+            return Ok(());
+        }
+        let why = serde_json::to_value(reason)?;
+        self.run(
+            "UPDATE messages SET state = 'refused', why = ?, envelope = NULL, bytes = 0, at = ? \
+             WHERE sender = ? AND id = ?",
+            vec![
+                why.as_str().unwrap_or_default().into(),
+                (now() as i64).into(),
+                from.into(),
+                id.into(),
+            ],
+        )?;
+        if let Some(sender) = self.connected(from).first() {
+            self.tell(sender, from, id, MessageState::Refused, Some(reason))?;
+        }
+        Ok(())
+    }
+
     fn status(&self, socket: &WebSocket, member: &Member, id: &str) -> Result<()> {
         if !is_id(id) {
             close(socket, "invalid frame");
             return Ok(());
         }
-        let rows: Vec<Text> = self.rows(
-            "SELECT state AS value FROM messages WHERE sender = ? AND id = ?",
+        let rows: Vec<Row> = self.rows(
+            "SELECT digest, state, why FROM messages WHERE sender = ? AND id = ?",
             vec![member.address.as_str().into(), id.into()],
         )?;
         say(
@@ -597,8 +644,8 @@ impl Mailbox {
                 id: id.to_owned(),
                 state: rows
                     .first()
-                    .map_or(MessageState::Unknown, |row| state_of(&row.value)),
-                reason: None,
+                    .map_or(MessageState::Unknown, |row| state_of(&row.state)),
+                reason: rows.first().and_then(|row| reason_of(row.why.as_deref())),
             },
         );
         Ok(())

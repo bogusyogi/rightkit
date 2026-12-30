@@ -179,21 +179,50 @@ async fn a_cloud_session_is_marked_as_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_receiver_takes_nothing_it_cannot_check() {
+async fn a_message_the_receiver_cannot_take_is_refused_and_not_sent_again() {
     let (a, b, worker) = pair();
+    let stranger = Party::device();
     let sender = start(&worker, &a, trust(&[&b], &a));
-    // The receiver does not know the sender.
-    let mut receiver = start(&worker, &b, trust(&[], &a));
-    let envelope = sender.client.seal(&peer(&b), b"who is this").unwrap();
-    let mut outcome = sender.client.send(envelope);
-    reaches(&mut outcome, Outcome::Held).await;
-    let why = tokio::time::timeout(WAIT, receiver.refused.recv())
-        .await
-        .unwrap();
-    assert_eq!(why.as_deref(), Some("the sender is not in the circle"));
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(*outcome.borrow(), Outcome::Held);
+    let wrong_sender_key = Trust {
+        computers: vec![Peer {
+            sign_key: stranger.keys.sign_public(),
+            ..peer(&a)
+        }],
+        ..trust(&[], &a)
+    };
+    let wrong_seal = Peer {
+        enc_key: stranger.keys.public().enc.clone(),
+        ..peer(&b)
+    };
+    let cases = [
+        (trust(&[], &a), peer(&b), Reason::UnknownSender),
+        (wrong_sender_key, peer(&b), Reason::BadSignature),
+        (trust(&[&a], &a), wrong_seal, Reason::DoesNotOpen),
+    ];
+    for (receiving, to, reason) in cases {
+        let mut receiver = start(&worker, &b, receiving);
+        let envelope = sender.client.seal(&to, b"cannot take").unwrap();
+        let mut outcome = sender.client.send(envelope);
+        reaches(
+            &mut outcome,
+            Outcome::Refused {
+                reason,
+                retry_after_secs: None,
+            },
+        )
+        .await;
+        let why = tokio::time::timeout(WAIT, receiver.refused.recv())
+            .await
+            .unwrap();
+        assert_eq!(why.as_deref(), Some(reason.to_string().as_str()));
+        assert!(receiver.received.try_recv().is_err());
+        drop(receiver);
+    }
+    // Nothing comes again.
+    let mut receiver = start(&worker, &b, trust(&[&a], &a));
+    tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(receiver.received.try_recv().is_err());
+    assert!(receiver.refused.try_recv().is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

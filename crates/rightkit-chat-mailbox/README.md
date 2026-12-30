@@ -13,6 +13,7 @@ bound in.
 | `held` | the mailbox keeps it; the receiver has not confirmed it |
 | `delivered` | the receiver confirmed that it stored it |
 | `expired` | nobody confirmed it in time, and it was dropped |
+| `refused` | dropped, with why: the receiver found the signature wrong, does not have the sender in its circle or cannot open it, or the sender's key was removed |
 | `unknown` | the mailbox does not know the id |
 
 Feature `client` also has the client: it sends, confirms after the [`Inbox`] has stored, reconnects with pauses that

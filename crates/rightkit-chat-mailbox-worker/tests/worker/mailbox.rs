@@ -361,3 +361,45 @@ fn a_removed_keys_messages_are_dropped_and_every_computer_gets_the_list() {
         serde_json::json!([{"state": "refused", "why": "removed", "envelope": null}])
     );
 }
+
+#[test]
+fn only_the_receiver_refuses_a_message_and_the_sender_learns_why() {
+    let (a, b, worker) = pair();
+    let mut sender = worker.connect(&a);
+    let id = new_id().unwrap();
+    let envelope = a.envelope(&b, &id, "x");
+    sender.send(&envelope);
+    assert_eq!(sender.read(), receipt(&id, State::Held));
+    let reject = |reason| FromClient::Reject {
+        from: a.address.clone(),
+        id: id.clone(),
+        reason,
+    };
+    sender.say(&reject(Reason::DoesNotOpen));
+    assert_eq!(refusal(sender.read()), refused(Reason::NotYours, Some(&id)));
+    drop(sender);
+
+    let mut receiver = worker.connect(&b);
+    assert_eq!(receiver.delivered_envelope().id, id);
+    // Only the three things a receiver can find, and a removed key.
+    receiver.say(&reject(Reason::Full));
+    assert_eq!(
+        refusal(receiver.read()),
+        refused(Reason::Malformed, Some(&id))
+    );
+    receiver.say(&reject(Reason::DoesNotOpen));
+    assert!(receiver.is_quiet());
+    drop(receiver);
+
+    let mut sender = worker.connect(&a);
+    let why = FromMailbox::Receipt {
+        id: id.clone(),
+        state: State::Refused,
+        reason: Some(Reason::DoesNotOpen),
+    };
+    assert_eq!(sender.read(), why);
+    sender.send(&envelope);
+    assert_eq!(sender.read(), why);
+    let mut receiver = worker.connect(&b);
+    assert!(receiver.is_quiet(), "dropped");
+}

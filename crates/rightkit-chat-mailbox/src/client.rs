@@ -461,16 +461,35 @@ impl Running {
                             .await?;
                         }
                     }
-                    Err(why) => self.inbox.not_taken(&envelope.from, &envelope.id, why),
+                    Err(Untaken::Never(reason)) => {
+                        self.inbox
+                            .not_taken(&envelope.from, &envelope.id, &reason.to_string());
+                        write(
+                            socket,
+                            &FromClient::Reject {
+                                from: envelope.from.clone(),
+                                id: envelope.id.clone(),
+                                reason,
+                            },
+                        )
+                        .await?;
+                    }
+                    Err(Untaken::NotNow(why)) => {
+                        self.inbox.not_taken(&envelope.from, &envelope.id, why)
+                    }
                 }
                 Ok(())
             }
-            FromMailbox::Receipt { id, state, .. } => {
+            FromMailbox::Receipt { id, state, reason } => {
                 let outcome = match state {
                     State::Held => Outcome::Held,
                     State::Delivered => Outcome::Delivered,
                     State::Expired => Outcome::Expired,
-                    State::Refused | State::Unknown => Outcome::Unknown,
+                    State::Refused => Outcome::Refused {
+                        reason: reason.unwrap_or(Reason::NotAdmitted),
+                        retry_after_secs: None,
+                    },
+                    State::Unknown => Outcome::Unknown,
                 };
                 self.settle(&id, outcome);
                 Ok(())
@@ -520,15 +539,15 @@ impl Running {
     }
 
     /// Checks the sender and opens the message.
-    fn open(&self, envelope: &Envelope) -> Result<Received, &'static str> {
+    fn open(&self, envelope: &Envelope) -> Result<Received, Untaken> {
         if envelope.to != self.identity.address() {
-            return Err("not for this computer");
+            return Err(Untaken::NotNow("not for this computer"));
         }
         let now = now();
         if envelope.sent_at > now + CLOCK_SKEW_SECS
             || now.saturating_sub(envelope.sent_at) > MAX_RETENTION_SECS + CLOCK_SKEW_SECS
         {
-            return Err("the time it was sent is not possible");
+            return Err(Untaken::NotNow("the time it was sent is not possible"));
         }
         let (sender_key, cloud) = match &envelope.chain {
             Some(chain) => {
@@ -538,38 +557,41 @@ impl Running {
                 let session = checker
                     .check(chain, envelope.sent_at)
                     .map_err(|no| match no {
-                        Refused::Removed => "the key was removed",
-                        _ => "the sender's credential is not valid",
+                        Refused::Removed => Untaken::Never(Reason::Removed),
+                        _ => Untaken::Never(Reason::UnknownSender),
                     })?;
                 if session.id != envelope.from {
-                    return Err("the credential is another sender's");
+                    return Err(Untaken::Never(Reason::BadSignature));
                 }
                 (session.keys.sign, true)
             }
             None => {
                 if self.trust.removed.contains_key(&envelope.from) {
-                    return Err("the key was removed");
+                    return Err(Untaken::Never(Reason::Removed));
                 }
                 let computer = self
                     .trust
                     .computers
                     .iter()
                     .find(|c| c.address == envelope.from)
-                    .ok_or("the sender is not in the circle")?;
+                    .ok_or(Untaken::Never(Reason::UnknownSender))?;
                 (computer.sign_key, false)
             }
         };
         if !envelope.is_well_formed(&sender_key) {
-            return Err("the signature is wrong");
+            return Err(Untaken::Never(Reason::BadSignature));
         }
+        let does_not_open = |_| Untaken::Never(Reason::DoesNotOpen);
         let text = seal::open(
             self.identity.keys().enc_seed(),
             &envelope.from,
             &envelope.to,
             &envelope.id,
-            &hex::decode(&envelope.encapsulated).map_err(|_| "not a sealed message")?,
-            &hex::decode(&envelope.sealed).map_err(|_| "not a sealed message")?,
-        )?;
+            &hex::decode(&envelope.encapsulated)
+                .map_err(|_| Untaken::Never(Reason::DoesNotOpen))?,
+            &hex::decode(&envelope.sealed).map_err(|_| Untaken::Never(Reason::DoesNotOpen))?,
+        )
+        .map_err(does_not_open)?;
         Ok(Received {
             id: envelope.id.clone(),
             from: envelope.from.clone(),
@@ -578,6 +600,14 @@ impl Running {
             text,
         })
     }
+}
+
+/// Why a delivered message was not stored by this client.
+enum Untaken {
+    /// It never can be: the mailbox drops it and tells the sender.
+    Never(Reason),
+    /// Left in the mailbox.
+    NotNow(&'static str),
 }
 
 async fn read(socket: &mut Socket) -> Result<FromMailbox, String> {

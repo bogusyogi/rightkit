@@ -5,7 +5,7 @@
 //! client   Hello     {who, signature}          signature over (mailbox host, nonce, address)
 //! mailbox  Welcome   | Refused
 //! client   Send      {envelope}                mailbox answers Receipt {held} or Refused
-//! mailbox  Deliver   {envelope}                client stores it, then Confirm {from, id}
+//! mailbox  Deliver   {envelope}                client stores it, then Confirm {from, id}, or Reject {reason} if it never can
 //! mailbox  Receipt   {id, state}               to the sender, `delivered` only after the receiver confirmed
 //! ```
 
@@ -121,6 +121,13 @@ pub enum FromClient {
         from: String,
         id: String,
     },
+    /// The receiver will never be able to take it: `reason` is `bad_signature`, `unknown_sender`, `does_not_open`
+    /// or `removed`. A receiver that only failed to store it says nothing, and it comes again.
+    Reject {
+        from: String,
+        id: String,
+        reason: Reason,
+    },
     Status {
         id: String,
     },
@@ -160,6 +167,12 @@ pub enum Reason {
     IdTaken,
     /// Nothing held for this receiver has that sender and id.
     NotYours,
+    /// The receiver found the sender's signature wrong.
+    BadSignature,
+    /// The sender is not in the receiver's circle.
+    UnknownSender,
+    /// The seal does not open with the receiver's key.
+    DoesNotOpen,
 }
 
 impl std::fmt::Display for Reason {
@@ -173,6 +186,9 @@ impl std::fmt::Display for Reason {
             Reason::Full => "the mailbox is full",
             Reason::IdTaken => "another message has this id",
             Reason::NotYours => "no such message is held for this receiver",
+            Reason::BadSignature => "the signature is wrong",
+            Reason::UnknownSender => "the sender is not in the receiver's circle",
+            Reason::DoesNotOpen => "it does not open with the receiver's key",
         })
     }
 }
