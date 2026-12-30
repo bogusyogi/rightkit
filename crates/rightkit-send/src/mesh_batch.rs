@@ -52,6 +52,10 @@ impl<H: MeshHost> BatchHost for Outgoing<H> {
         self.link.peer_hello(&self.target.device_id)
     }
 
+    fn hello_again(&self) -> PeerHello {
+        self.link.peer_hello_now(&self.target.device_id)
+    }
+
     fn send_live(&self, stage: SmallStage, item: &[u8]) -> Result<(), SmallFailure> {
         self.mesh
             .send_small_logged(self.link.as_ref(), &self.target, stage, item, true)
