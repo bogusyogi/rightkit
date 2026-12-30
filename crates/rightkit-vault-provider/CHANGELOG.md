@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `import_preview` and `import` answer `notes`: what the file holds that was left out, such as rows in the reserved agent folder.
+
 ## 0.2.0
 
 - `items`: a phone can now work with every item as the web vault does. It can browse, read, save and edit, trash, restore and delete, import another app's export, score a password and check the whole vault. Only `reveal` answers a secret, and the reserved agent collection is never touched.
