@@ -71,7 +71,7 @@ reads = ["scripts", ".github/workflows", "docs", ".gate.toml", "ci", "e2e-app", 
 [[check]]
 id = "ci-script-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/fixture-repo.test.mjs scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/check-live-consumer-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/ci-script-contracts.test.mjs scripts/ci/provision-chrome.test.mjs scripts/ci/measure-build.test.mjs scripts/ci/measure-build-workflow.test.mjs"
+cmd = "node --test scripts/ci/fixture-repo.test.mjs scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/check-live-consumer-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/ci-script-contracts.test.mjs scripts/ci/provision-chrome.test.mjs scripts/ci/crate-loop.test.mjs scripts/ci/measure-build.test.mjs scripts/ci/measure-build-workflow.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "package.json"]
 
 [[check]]
