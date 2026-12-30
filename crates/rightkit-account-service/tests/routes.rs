@@ -1350,12 +1350,13 @@ fn the_worker_hosts_set_up_creates_the_vault_and_its_schedule() -> Outcome {
     let made = api.made.borrow();
     for expected in [
         "POST /accounts/0123456789abcdef0123456789abcdef/d1/database",
-        "POST /accounts/0123456789abcdef0123456789abcdef/r2/buckets",
         "PUT /accounts/0123456789abcdef0123456789abcdef/workers/scripts/ward-vault",
         "PUT /accounts/0123456789abcdef0123456789abcdef/workers/scripts/ward-vault/schedules",
     ] {
         assert!(made.iter().any(|m| m == expected), "{expected} in {made:?}");
     }
+    // A new free account has no R2 and would be refused.
+    assert!(!made.iter().any(|m| m.contains("/r2/")), "{made:?}");
     Ok(())
 }
 

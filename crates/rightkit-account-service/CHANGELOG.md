@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- A new vault is set up without a file bucket. Cloudflare gives a bucket only to an account that has been through a checkout, so a set-up in a new free account always failed. Items sync as before; the vault's Worker refuses files with `blob_store_unavailable` until a bucket is bound.
+
 ## 0.7.0
 
 - `/login/again`: another access ticket for a sign-in that is still current, so a mistyped master password does not send the person back to the website.
