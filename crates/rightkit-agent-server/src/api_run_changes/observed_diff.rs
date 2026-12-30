@@ -260,12 +260,10 @@ pub(super) fn metadata_large(path: &Path) -> bool {
 }
 
 pub(super) fn looks_generated(path_in_workspace: &str) -> bool {
-    let s = format!("/{}", path_in_workspace.replace('\\', "/"));
-    s.contains("/node_modules/")
-        || s.contains("/target/")
-        || s.contains("/.git/")
-        || s.ends_with(".min.js")
-        || s.ends_with(".lock")
+    let mut folders = path_in_workspace.rsplit(['/', '\\']).skip(1);
+    folders.any(|name| matches!(name, "node_modules" | "target" | ".git"))
+        || path_in_workspace.ends_with(".min.js")
+        || path_in_workspace.ends_with(".lock")
 }
 pub(super) fn git_baseline(workspace_root: &str) -> GitBaselineSummary {
     let root = Path::new(workspace_root);
