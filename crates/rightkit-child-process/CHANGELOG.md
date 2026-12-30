@@ -2,6 +2,7 @@
 
 ## 0.5.24
 
+- The process-ownership core moved to the new crate `rightkit-child-process-core`; every public path here is unchanged.
 - On Unix a reader wakes when output arrives instead of sleeping: a short command no longer costs up to 20 ms.
 - A child that is likely to end soon is tied to its parent only if it still runs after a delay; until then a parent-death signal covers it.
 - Carried from CodeRight's harness comparison (branch `ooga` of bogusyogi/coderight). Not compiled.

@@ -460,6 +460,9 @@ features = "host-env,cookie-export,install,secret-fill"
 [workspace.rightkit-child-process]
 features = "tokio"
 
+[workspace.rightkit-child-process-core]
+features = "tokio"
+
 [workspace.rightkit-crash]
 features = "diagnostics,window-errors"
 
