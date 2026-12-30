@@ -26,6 +26,7 @@ type Match struct {
 	State   struct {
 		Value    *string `json:"value"`
 		Disabled bool    `json:"disabled"`
+		Focused  bool    `json:"focused"`
 	} `json:"state"`
 }
 
