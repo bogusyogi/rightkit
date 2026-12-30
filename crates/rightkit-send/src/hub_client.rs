@@ -130,6 +130,18 @@ fn notice_id(state: &Value) -> u64 {
     state["notice"]["id"].as_u64().unwrap_or(0)
 }
 
+/// Why this request's send never got a transfer.
+fn own_failure(state: &Value, request_id: &str) -> Option<String> {
+    state["sendFailures"][request_id]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// A hub that says why each request failed: its notices are for the screen, not for a send.
+fn names_failures(state: &Value) -> bool {
+    state["sendFailures"].is_object()
+}
+
 fn pause() {
     rightkit_wait::named("the hub to report the send progress").settle(POLL);
 }
@@ -228,8 +240,14 @@ impl Hub {
                 }
             }
             let Some(current) = id.clone() else {
+                if let Some(why) = own_failure(&now, request_id) {
+                    return Err(SendEnd::Notice(Some(why)));
+                }
                 if let Some((at, end)) = &ended {
                     if at.elapsed() > RETRY_GRACE {
+                        if names_failures(&now) {
+                            return Err(end.clone());
+                        }
                         if notice_id(&now) > notice_before
                             && let Some(text) = now["notice"]["text"].as_str()
                         {
@@ -239,7 +257,7 @@ impl Hub {
                     }
                     continue;
                 }
-                if notice_id(&now) > notice_before {
+                if !names_failures(&now) && notice_id(&now) > notice_before {
                     return Err(SendEnd::Notice(
                         now["notice"]["text"].as_str().map(str::to_string),
                     ));
@@ -314,7 +332,10 @@ impl Hub {
                     .map(str::to_string);
             }
             let Some(current) = id.as_deref() else {
-                if notice_id(&now) > notice_before {
+                if let Some(why) = own_failure(&now, request_id) {
+                    return Err(SendEnd::Notice(Some(why)));
+                }
+                if !names_failures(&now) && notice_id(&now) > notice_before {
                     return Err(SendEnd::Notice(
                         now["notice"]["text"].as_str().map(str::to_string),
                     ));

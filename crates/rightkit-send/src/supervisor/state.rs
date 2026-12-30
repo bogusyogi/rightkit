@@ -103,6 +103,16 @@ impl<H: ShareHost> Supervisor<H> {
                 })
                 .unwrap_or_default();
             object.insert("sendRequests".into(), Value::Object(requests));
+            let failures: serde_json::Map<String, Value> = self
+                .failures
+                .lock()
+                .map(|m| {
+                    m.iter()
+                        .map(|(r, why)| (r.clone(), Value::from(why.clone())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            object.insert("sendFailures".into(), Value::Object(failures));
             let kind = error.as_deref().map(|e| {
                 if e.contains(self.host.port_in_use_marker()) {
                     "port_in_use"

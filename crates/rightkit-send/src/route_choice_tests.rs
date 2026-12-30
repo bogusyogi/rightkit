@@ -43,10 +43,10 @@ use crate::{
 /// How long to watch for something that must not happen.
 const QUIET: Duration = Duration::from_millis(1500);
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new() -> Scratch {
+    pub(crate) fn new() -> Scratch {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
             "rightkit-send-routes-{}-{}",
@@ -64,7 +64,7 @@ impl Drop for Scratch {
     }
 }
 
-fn config(root: &Path, policy: Policy) -> Config {
+pub(crate) fn config(root: &Path, policy: Policy) -> Config {
     let save_dir = root.join("lan-save");
     std::fs::create_dir_all(&save_dir).expect("create save dir");
     Config {
@@ -83,7 +83,7 @@ fn config(root: &Path, policy: Policy) -> Config {
     }
 }
 
-fn files_under(folder: &Path, found: &mut Vec<PathBuf>) {
+pub(crate) fn files_under(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -94,7 +94,7 @@ fn files_under(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < until, "timed out waiting for {what}");
@@ -216,7 +216,7 @@ impl LanSide for LanOfA {
 }
 
 /// B's side of its router. Nothing is asked of it: see the device-link decline test.
-struct LanOfB;
+pub(crate) struct LanOfB;
 
 impl LanSide for LanOfB {
     fn lan_set_trust(&self, _: &str, _: TrustState) -> bool {
@@ -253,7 +253,7 @@ impl LanSide for LanOfB {
 }
 
 #[derive(Clone)]
-struct Computer {
+pub(crate) struct Computer {
     home: PathBuf,
     lan: &'static (dyn LanSide + Sync),
     log: Arc<Mutex<Vec<(String, Value)>>>,
@@ -285,7 +285,7 @@ impl TableHost for Computer {
     }
 }
 
-struct Host {
+pub(crate) struct Host {
     computer: Computer,
     trust: &'static MeshTrust<Computer>,
     table: &'static TransferTable<Computer, Option<AgentTag>>,
@@ -354,9 +354,12 @@ impl MeshHost for Host {
     fn worker_ended(&self, _: std::thread::Result<()>) {}
 }
 
-type Log = Arc<Mutex<Vec<(String, Value)>>>;
+pub(crate) type Log = Arc<Mutex<Vec<(String, Value)>>>;
 
-fn router(home: PathBuf, lan: &'static (dyn LanSide + Sync)) -> (&'static Mesh<Host>, Log) {
+pub(crate) fn router(
+    home: PathBuf,
+    lan: &'static (dyn LanSide + Sync),
+) -> (&'static Mesh<Host>, Log) {
     let log: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let computer = Computer {
         home,
