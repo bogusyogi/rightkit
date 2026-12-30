@@ -302,7 +302,7 @@ func Unpack(path, kind, dir string) error {
 		if err != nil {
 			continue
 		}
-		if out, err := exec.Command(tool, "x", "-t"+kind, "-y", "-o"+dir, "--", path).CombinedOutput(); err != nil {
+		if out, err := exec.Command(tool, "x", "-t"+kind, "-sns-", "-y", "-o"+dir, "--", path).CombinedOutput(); err != nil {
 			return fmt.Errorf("7-Zip: %s", strings.TrimSpace(string(out)))
 		}
 		return nil
