@@ -25,6 +25,16 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 struct Folder(PathBuf);
 
+/// `manifest.json` as `@rightkit/cloudflare-workers` publishes it, with one file.
+fn package(path: &str, code: &[u8]) -> String {
+    json!({"schema": "rightkit-cloudflare-workers/1", "name": "@rightkit/cloudflare-workers", "version": "0.2.0",
+        "workers": {"vault-sync": {"crate": "rightkit-vault-sync-worker", "crate_version": "0.3.0",
+            "main_module": path, "compatibility_date": "2026-04-01", "bindings": {"d1": [], "r2": []}, "crons": [],
+            "files": [{"path": path, "content_type": "application/javascript+module", "bytes": code.len(),
+                "sha256": sha256_hex(code)}]}}})
+    .to_string()
+}
+
 impl Folder {
     fn new() -> std::io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -34,13 +44,10 @@ impl Folder {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("bundle"))?;
+        std::fs::create_dir_all(dir.join("bundle/vault-sync"))?;
         let code = b"export default {}";
-        std::fs::write(dir.join("bundle/index.js"), code)?;
-        let manifest = json!({"main_module": "index.js", "compatibility_date": "2026-04-01",
-            "files": [{"path": "index.js", "content_type": "application/javascript+module",
-                "sha256": sha256_hex(code)}]});
-        std::fs::write(dir.join("bundle/manifest.json"), manifest.to_string())?;
+        std::fs::write(dir.join("bundle/vault-sync/index.js"), code)?;
+        std::fs::write(dir.join("bundle/manifest.json"), package("index.js", code))?;
         Ok(Self(dir))
     }
 
@@ -497,21 +504,19 @@ async fn one_folder_serves_one_app_and_a_whole_bundle() -> Outcome {
         _ => folder.setting(name),
     })?;
     assert!(serve_over(ward, Shop::default(), async {}).await.is_err());
-    std::fs::write(folder.0.join("bundle/index.js"), "changed")?;
+    std::fs::write(folder.0.join("bundle/vault-sync/index.js"), "changed")?;
     assert!(start(&folder, Shop::default()).await.is_err());
-    // A file outside the folder is refused though its hash is right.
+    // A file outside the Worker's folder is refused though its hash is right.
     let code = b"export default {}";
-    std::fs::write(folder.0.join("outside.js"), code)?;
-    let manifest = |path: &str| {
-        json!({"main_module": path, "compatibility_date": "2026-04-01", "files": [{"path": path,
-            "content_type": "application/javascript+module", "sha256": sha256_hex(code)}]})
-        .to_string()
-    };
+    std::fs::write(folder.0.join("bundle/outside.js"), code)?;
     let at = folder.0.join("bundle/manifest.json");
-    std::fs::write(&at, manifest("../outside.js"))?;
+    std::fs::write(&at, package("../outside.js", code))?;
     assert!(start(&folder, Shop::default()).await.is_err());
-    std::fs::write(folder.0.join("bundle/index.js"), code)?;
-    std::fs::write(&at, manifest("index.js"))?;
+    std::fs::write(folder.0.join("bundle/vault-sync/index.js"), code)?;
+    let other = package("index.js", code).replace("vault-sync", "relay");
+    std::fs::write(&at, other)?;
+    assert!(start(&folder, Shop::default()).await.is_err());
+    std::fs::write(&at, package("index.js", code))?;
     let (running, stop) = start(&folder, Shop::default()).await?;
     let _ = stop.send(());
     running.stopped().await?;

@@ -42,7 +42,25 @@ pub trait BundleSource {
     async fn load(&self) -> Result<WorkerBundle>;
 }
 
-/// `manifest.json` of the packaged vault Worker: the files a host keeps beside it.
+/// The vault Worker's name in `@rightkit/cloudflare-workers`, and the folder of its files there.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+const VAULT_WORKER: &str = "vault-sync";
+
+/// `manifest.json` of `@rightkit/cloudflare-workers`: the Workers it holds, by name.
+#[cfg(any(
+    all(feature = "server", not(target_arch = "wasm32")),
+    all(feature = "worker-host", target_arch = "wasm32")
+))]
+#[derive(serde::Deserialize)]
+struct Package {
+    schema: String,
+    workers: BTreeMap<String, Manifest>,
+}
+
+/// One Worker of the package: what it needs and its files.
 #[cfg(any(
     all(feature = "server", not(target_arch = "wasm32")),
     all(feature = "worker-host", target_arch = "wasm32")
@@ -73,7 +91,19 @@ pub(crate) struct ManifestFile {
 ))]
 impl Manifest {
     pub fn read(json: &[u8]) -> Result<Self> {
-        serde_json::from_slice(json).map_err(|_| Error::storage())
+        let mut package: Package = serde_json::from_slice(json).map_err(|_| Error::storage())?;
+        if package.schema != "rightkit-cloudflare-workers/1" {
+            return Err(Error::storage());
+        }
+        package
+            .workers
+            .remove(VAULT_WORKER)
+            .ok_or_else(Error::storage)
+    }
+
+    /// Where the package keeps `file`.
+    pub fn place(file: &ManifestFile) -> String {
+        format!("{VAULT_WORKER}/{}", file.path)
     }
 
     /// The bundle, given what each of [`Self::files`] holds, in order. The set-up checks the hashes.

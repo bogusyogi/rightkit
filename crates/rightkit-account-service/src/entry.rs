@@ -296,7 +296,7 @@ impl Outbound for FetchOutbound {
     }
 }
 
-/// The vault Worker bundle, in the `BUNDLE` bucket: `manifest.json` and the files it names.
+/// The vault Worker in the `BUNDLE` bucket, which holds the `dist` of `@rightkit/cloudflare-workers`.
 struct R2Bundle(Env);
 
 impl R2Bundle {
@@ -319,7 +319,7 @@ impl BundleSource for R2Bundle {
         let manifest = Manifest::read(&self.object("manifest.json").await?)?;
         let mut contents = Vec::with_capacity(manifest.files.len());
         for file in &manifest.files {
-            contents.push(self.object(&file.path).await?);
+            contents.push(self.object(&Manifest::place(file)).await?);
         }
         Ok(manifest.bundle(contents))
     }

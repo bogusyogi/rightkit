@@ -78,7 +78,7 @@ pub struct ServerConfig {
     /// Holds the database and the ticket key. Made private to this user. Back it up: without the key every vault has
     /// to be upgraded before it takes a ticket again.
     pub data_dir: PathBuf,
-    /// The packaged vault Worker with its `manifest.json`.
+    /// The `dist` folder of `@rightkit/cloudflare-workers`.
     pub bundle_dir: PathBuf,
     /// The header the site's web server puts the caller's address in, replacing what the caller sent.
     pub client_ip_header: HeaderName,
@@ -406,7 +406,7 @@ impl Outbound for NativeOutbound {
     }
 }
 
-/// The vault Worker bundle in a folder: `manifest.json` and the files it names.
+/// The vault Worker in a folder that holds the `dist` of `@rightkit/cloudflare-workers`.
 #[derive(Clone)]
 struct FolderBundle(Arc<Path>);
 
@@ -417,7 +417,8 @@ impl FolderBundle {
             Manifest::read(&std::fs::read(self.0.join("manifest.json")).map_err(missing)?)?;
         let mut contents = Vec::with_capacity(manifest.files.len());
         for file in &manifest.files {
-            let path = Path::new(&file.path);
+            let place = Manifest::place(file);
+            let path = Path::new(&place);
             // Only files inside the folder.
             if !path.components().all(|c| matches!(c, Component::Normal(_))) {
                 return Err(Error::storage());
