@@ -25,7 +25,7 @@ public enum RightKitResidentEvent: Sendable {
 
 public enum RightKitResidentFailure: Equatable, Sendable {
     case start(String)
-    case exhausted(restarts: Int)
+    case exhausted(restarts: Int, nextTry: Date)
 }
 
 public enum RightKitResidentState: Equatable, Sendable {
@@ -39,7 +39,7 @@ public enum RightKitResidentState: Equatable, Sendable {
     public var published: String {
         switch self {
         case .failed(.start(let reason)): "failed: \(reason)"
-        case .failed(.exhausted(let restarts)): "failed: the engine did not stay running after \(restarts) starts"
+        case .failed(.exhausted(let restarts, let nextTry)): "failed: the engine did not stay running after \(restarts) starts, next try in \(RightKitExhaustedRetry.wait(until: nextTry))"
         case .paused(let seconds): "paused: engine paused after crashes, retrying in \(seconds) s"
         case .stalled: "stalled: the engine is not answering"
         case .running: "running"
@@ -114,6 +114,9 @@ public final class RightKitResidentSupervisor {
     private var childStdin: Pipe?
     private var quitting = false
     private var restarts = 0
+    private var exhaustedRetries = 0
+    /// The program file's change date when the quick retries ran out.
+    private var gaveUpProgram: Date?
     private var childStartedAt = Date.distantPast
     private var restartTimer: Timer?
     private var restarting = false
@@ -176,6 +179,7 @@ public final class RightKitResidentSupervisor {
     public func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         if enabled {
+            forgetGivingUp()
             restarts = 0
             failure = nil
             claimHeldByOther = false
@@ -218,7 +222,8 @@ public final class RightKitResidentSupervisor {
             let exited = finished.terminationReason == .exit
             let clean = exited && finished.terminationStatus == 0
             let taken = exited && finished.terminationStatus == claimTakenExit
-            Task { @MainActor in self?.childExited(pid: pid, clean: clean, taken: taken) }
+            let gaveUp = exited && finished.terminationStatus == RightKitExhaustedRetry.gaveUpExit
+            Task { @MainActor in self?.childExited(pid: pid, clean: clean, taken: taken, gaveUp: gaveUp) }
         }
         do {
             try process.run()
@@ -239,7 +244,7 @@ public final class RightKitResidentSupervisor {
         publish()
     }
 
-    private func childExited(pid: pid_t, clean: Bool, taken: Bool) {
+    private func childExited(pid: pid_t, clean: Bool, taken: Bool, gaveUp: Bool) {
         guard let process = child, process.processIdentifier == pid else { return }
         child = nil
         childStdin = nil
@@ -261,17 +266,41 @@ public final class RightKitResidentSupervisor {
             publish()
             return
         }
-        if Date().timeIntervalSince(childStartedAt) >= configuration.stableAfter { restarts = 0 }
+        if Date().timeIntervalSince(childStartedAt) >= configuration.stableAfter {
+            restarts = 0
+            forgetGivingUp()
+        }
         restarts += 1
+        if gaveUp {
+            restarts = configuration.maxRestarts + 1
+            exhaustedRetries = RightKitExhaustedRetry.quickRetries
+        }
         guard restarts <= configuration.maxRestarts else {
-            failure = .exhausted(restarts: configuration.maxRestarts)
-            onEvent(.exhausted(retryInSeconds: Int(configuration.exhaustedRetryDelay)))
-            scheduleStart(after: configuration.exhaustedRetryDelay)
+            let delay = RightKitExhaustedRetry.delay(
+                afterRetries: exhaustedRetries, base: configuration.exhaustedRetryDelay)
+            if exhaustedRetries >= RightKitExhaustedRetry.quickRetries {
+                gaveUpProgram = programDate()
+            } else {
+                exhaustedRetries += 1
+            }
+            failure = .exhausted(restarts: configuration.maxRestarts, nextTry: Date().addingTimeInterval(delay))
+            onEvent(.exhausted(retryInSeconds: Int(delay)))
+            scheduleStart(after: delay)
             publish()
             return
         }
         scheduleStart(after: configuration.restartDelay)
         publish()
+    }
+
+    private func forgetGivingUp() {
+        exhaustedRetries = 0
+        gaveUpProgram = nil
+    }
+
+    private func programDate() -> Date? {
+        let path = configuration.executable.resolvingSymlinksInPath().path
+        return (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
     }
 
     private func scheduleStart(after delay: TimeInterval) {
@@ -383,6 +412,7 @@ public final class RightKitResidentSupervisor {
         guard isEnabled, !quitting, !restarting else { return }
         restartTimer?.invalidate()
         restartTimer = nil
+        forgetGivingUp()
         restarts = 0
         failure = nil
         claimHeldByOther = false
@@ -459,6 +489,12 @@ public final class RightKitResidentSupervisor {
 
     public func refresh() {
         guard isEnabled else { publish(); return }
+        // An update while waiting after giving up: one start at once.
+        if let known = gaveUpProgram, case .exhausted? = failure, let now = programDate(), now != known {
+            gaveUpProgram = now
+            startChild()
+            return
+        }
         if let engine = adopted, !adoptedAlive(engine) {
             adopted = nil
             onEvent(.adoptedExited)
