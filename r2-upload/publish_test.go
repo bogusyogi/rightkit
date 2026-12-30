@@ -107,6 +107,8 @@ func (w *world) r2(out http.ResponseWriter, r *http.Request, key string, body []
 			return
 		}
 		out.Header().Set("ETag", w.tags[key])
+	case r.Method == http.MethodGet:
+		w.get(out, key)
 	case refuse:
 		out.WriteHeader(http.StatusPreconditionFailed)
 		fmt.Fprint(out, `<Error><Code>PreconditionFailed</Code></Error>`)
