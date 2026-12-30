@@ -765,13 +765,7 @@ pub fn join_as(approver: &Device, new: &Device) -> R {
     let code = step(approver, approve, &there, "reveal", &shown["reveal"])?;
     assert_eq!(code["code"], shown["code"]);
     let draft = step(approver, approve, &there, "code", &shown["code"])?;
-    step(
-        new,
-        "vault.sync.join_confirm",
-        &here,
-        "code",
-        &code["code"],
-    )?;
+    step(new, "vault.sync.join_confirm", &here, "code", &code["code"])?;
     let signed = step(
         new,
         "vault.sync.join_countersign",
