@@ -447,6 +447,14 @@ fn small_failure_of(error: &MeshError) -> SmallFailure {
     }
 }
 
+fn hello_view(hello: PeerHello) -> PeerHelloView {
+    match hello {
+        PeerHello::Known { build, caps } => PeerHelloView::Known { build, caps },
+        PeerHello::Legacy => PeerHelloView::Legacy,
+        PeerHello::Unknown => PeerHelloView::Unknown,
+    }
+}
+
 impl MeshLink for HostLink {
     fn devices(&self) -> Vec<MeshDevice> {
         match self.trust.members() {
@@ -485,11 +493,17 @@ impl MeshLink for HostLink {
         let Some(mesh) = self.p.live.mesh() else {
             return PeerHelloView::Unknown;
         };
-        match mesh.peer_hello(&key) {
-            PeerHello::Known { build, caps } => PeerHelloView::Known { build, caps },
-            PeerHello::Legacy => PeerHelloView::Legacy,
-            PeerHello::Unknown => PeerHelloView::Unknown,
-        }
+        hello_view(mesh.peer_hello(&key))
+    }
+
+    fn peer_hello_now(&self, device_id: &str) -> PeerHelloView {
+        let Ok(key) = self.key_of(device_id) else {
+            return PeerHelloView::Unknown;
+        };
+        let Some(mesh) = self.p.live.mesh() else {
+            return PeerHelloView::Unknown;
+        };
+        hello_view(mesh.peer_hello_now(&key))
     }
 
     fn pairing_id(&self, device_id: &str) -> Option<String> {

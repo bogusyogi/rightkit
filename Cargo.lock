@@ -13320,8 +13320,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "iroh",
  "rightkit-agent-task-contract",
  "rightkit-agent-task-journal",
  "rightkit-chat-bridge",
@@ -14838,7 +14839,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
@@ -15866,7 +15867,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc 0.2.191",
  "rcgen",
