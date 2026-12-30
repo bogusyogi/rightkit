@@ -1308,7 +1308,7 @@ impl AttemptClient {
 #[derive(Clone)]
 pub(super) struct AnthropicOptions {
     pub(super) cache_retention: rightkit_llm::agent_providers::CacheRetention,
-    deferred_tools: DeferredTools,
+    pub(super) deferred_tools: DeferredTools,
     /// What the native client sends as `thinking.block_binding.prefix_mismatch_behavior`.
     pub prefix_mismatch: rightkit_llm::agent_providers::ThinkingBlockBinding,
 }

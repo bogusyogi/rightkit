@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ObservationBody {
+pub(crate) struct ObservationBody {
     observation: ExternalObservationInput,
     #[serde(default)]
     approval_granted: bool,

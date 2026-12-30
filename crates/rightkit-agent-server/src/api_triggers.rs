@@ -58,7 +58,7 @@ pub(crate) fn trigger_routes() -> Router<DaemonState> {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum TriggerProvider {
+pub(crate) enum TriggerProvider {
     Github,
     Generic,
 }

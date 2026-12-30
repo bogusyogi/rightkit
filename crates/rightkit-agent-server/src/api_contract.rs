@@ -24,7 +24,7 @@ pub(crate) use endpoints::*;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ApiContract {
+pub(crate) struct ApiContract {
     name: &'static str,
     version: u32,
     endpoints: &'static [ApiEndpoint],

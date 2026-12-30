@@ -994,18 +994,6 @@ fn rows_before_next_checkpoint(covered: i64, every: i64) -> i64 {
     every.max(covered / 4)
 }
 
-#[cfg(test)]
-mod checkpoint_interval_tests {
-    use super::rows_before_next_checkpoint;
-
-    #[test]
-    fn the_interval_grows_with_the_log_and_never_falls_below_the_setting() {
-        assert_eq!(rows_before_next_checkpoint(0, 256), 256);
-        assert_eq!(rows_before_next_checkpoint(1_000, 256), 256);
-        assert_eq!(rows_before_next_checkpoint(8_000, 256), 2_000);
-    }
-}
-
 /// Rows after the last checkpoint before the next one is taken.
 const RESUME_CHECKPOINT_EVERY: i64 = 256;
 
@@ -1270,4 +1258,16 @@ pub(super) fn append_interrupted_partial_reply(
         .clear_partial_reply(session_id)
         .map_err(|error| error.to_string())?;
     Ok(1)
+}
+
+#[cfg(test)]
+mod checkpoint_interval_tests {
+    use super::rows_before_next_checkpoint;
+
+    #[test]
+    fn the_interval_grows_with_the_log_and_never_falls_below_the_setting() {
+        assert_eq!(rows_before_next_checkpoint(0, 256), 256);
+        assert_eq!(rows_before_next_checkpoint(1_000, 256), 256);
+        assert_eq!(rows_before_next_checkpoint(8_000, 256), 2_000);
+    }
 }

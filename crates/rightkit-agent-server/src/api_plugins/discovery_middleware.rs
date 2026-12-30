@@ -37,41 +37,6 @@ fn same_plugin_middleware(
     registered == declared
 }
 
-#[cfg(test)]
-mod same_plugin_middleware_tests {
-    use super::same_plugin_middleware;
-    use rightkit_agent_engine_runtime_middleware::MiddlewareSource::{BuiltIn, LocalPlugin};
-    use rightkit_agent_engine_runtime_middleware::{MiddlewareDefinition, MiddlewareSource};
-
-    fn definition(id: &str, source: MiddlewareSource, enabled: bool) -> MiddlewareDefinition {
-        let template =
-            rightkit_agent_engine_runtime_middleware::RuntimeMiddlewareRegistry::default()
-                .middleware()
-                .into_iter()
-                .next()
-                .expect("a built-in middleware");
-        MiddlewareDefinition {
-            id: id.to_string(),
-            source,
-            enabled,
-            ..template
-        }
-    }
-
-    #[test]
-    fn only_a_change_of_plugin_middleware_is_a_reason_to_write() {
-        let builtin = definition("b", BuiltIn, true);
-        let plugin = definition("p", LocalPlugin, true);
-        let registered = [builtin, plugin.clone()];
-        assert!(same_plugin_middleware(&registered, &[plugin]));
-        assert!(!same_plugin_middleware(&registered, &[]));
-        let off = definition("p", LocalPlugin, false);
-        assert!(!same_plugin_middleware(&registered, &[off]));
-        let other = definition("q", LocalPlugin, true);
-        assert!(!same_plugin_middleware(&registered, &[other]));
-    }
-}
-
 /// A plugin id is one folder name: letters, digits, `-`, `_` and inner dots, never starting with
 /// a dot, so `.` and `..` cannot name a folder outside the plugin directory.
 pub(super) fn validate_plugin_id(id: &str) -> bool {
@@ -107,4 +72,39 @@ pub(super) fn copy_plugin_tree(src: &FsPath, dst: &FsPath) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod same_plugin_middleware_tests {
+    use super::same_plugin_middleware;
+    use rightkit_agent_engine_runtime_middleware::MiddlewareSource::{BuiltIn, LocalPlugin};
+    use rightkit_agent_engine_runtime_middleware::{MiddlewareDefinition, MiddlewareSource};
+
+    fn definition(id: &str, source: MiddlewareSource, enabled: bool) -> MiddlewareDefinition {
+        let template =
+            rightkit_agent_engine_runtime_middleware::RuntimeMiddlewareRegistry::default()
+                .middleware()
+                .into_iter()
+                .next()
+                .expect("a built-in middleware");
+        MiddlewareDefinition {
+            id: id.to_string(),
+            source,
+            enabled,
+            ..template
+        }
+    }
+
+    #[test]
+    fn only_a_change_of_plugin_middleware_is_a_reason_to_write() {
+        let builtin = definition("b", BuiltIn, true);
+        let plugin = definition("p", LocalPlugin, true);
+        let registered = [builtin, plugin.clone()];
+        assert!(same_plugin_middleware(&registered, &[plugin]));
+        assert!(!same_plugin_middleware(&registered, &[]));
+        let off = definition("p", LocalPlugin, false);
+        assert!(!same_plugin_middleware(&registered, &[off]));
+        let other = definition("q", LocalPlugin, true);
+        assert!(!same_plugin_middleware(&registered, &[other]));
+    }
 }

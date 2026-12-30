@@ -41,7 +41,7 @@ pub(crate) enum Change {
 
 /// Rewind to a point: the prompt as [`select_point`] gave it, and what the cut needs to
 /// check it again on the engine task.
-struct RewindTarget {
+pub(crate) struct RewindTarget {
     point: RewindPoint,
     live: Arc<LiveSession>,
     /// Where the removed messages go, kept for redo.
@@ -121,7 +121,7 @@ impl RewindRequest {
 
 /// What the most recent undo removed, so `POST /sessions/{id}/redo` can put it
 /// back. One per session; a new rewind replaces it; a new turn voids it.
-struct RedoStash {
+pub(crate) struct RedoStash {
     /// Engine-side messages the rewind removed (the chosen prompt onward).
     engine_tail: Vec<TranscriptMessage>,
     /// The same removal from the shared live transcript.

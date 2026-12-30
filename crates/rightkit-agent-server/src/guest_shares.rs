@@ -28,7 +28,7 @@ pub(crate) const DEFAULT_TTL_SECS: u64 = 60 * 60;
 
 // Not `Clone`: the one `deadline` sender goes with the entry, and that is what ends open streams.
 #[derive(Debug)]
-struct Share {
+pub(crate) struct Share {
     id: String,
     session_id: String,
     token_hash: String,

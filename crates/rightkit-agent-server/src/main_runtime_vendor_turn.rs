@@ -1242,12 +1242,12 @@ pub(super) fn preview_stderr(tail: &str) -> String {
 /// What one interactive vendor turn runs: the model override, the workspace, the prompt, the
 /// host session it belongs to and the permission mode.
 pub(super) struct VendorTurn {
-    effort: Option<String>,
-    model: Option<String>,
-    workspace: String,
-    prompt: String,
-    session_id: String,
-    permission_mode: rightkit_agent_policy::PermissionMode,
+    pub(super) effort: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) workspace: String,
+    pub(super) prompt: String,
+    pub(super) session_id: String,
+    pub(super) permission_mode: rightkit_agent_policy::PermissionMode,
 }
 
 /// Interactive vendor turn (TUI path): emits into the shared host event
