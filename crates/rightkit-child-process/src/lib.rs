@@ -5,7 +5,6 @@ mod bundled_app;
 mod bundled_helper;
 mod git_read;
 mod health;
-mod journal;
 mod launch;
 pub mod login_shell;
 mod power;
@@ -27,7 +26,6 @@ pub use bundled_helper::{
 };
 pub use git_read::{export_tree, git_program, run_git_read, run_git_read_with_stdin};
 pub use health::{HealthOutcome, HealthPolicy, HealthProbe, HealthTracker};
-pub use journal::{recover as recover_journal, JournalRecovery, WorkerJournal};
 pub use launch::{launch_app, launch_bundle, open_url};
 pub use power::{PowerAssertion, PowerKind};
 pub use quiet::run_or_stderr;
@@ -66,6 +64,7 @@ pub use rightkit_child_process_core::{owned_count, terminate_all_owned, Terminat
 pub use rightkit_child_process_core::{pid_liveness, PidLiveness};
 pub use rightkit_child_process_core::{process_table, ProcessEntry};
 pub use rightkit_child_process_core::{read_bounded, CapturedOutput, OutputCapture};
+pub use rightkit_child_process_core::{recover_journal, JournalRecovery, WorkerJournal};
 #[cfg(unix)]
 pub use rightkit_child_process_core::{resume_session, signal_session, suspend_session};
 pub use rightkit_child_process_core::{

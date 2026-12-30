@@ -12,6 +12,7 @@ mod exit_watch;
 mod foreign;
 #[cfg(unix)]
 mod identity;
+mod journal;
 mod liveness;
 #[cfg(any(unix, windows))]
 mod native_capture;
@@ -53,6 +54,7 @@ pub use foreign::{
 };
 #[cfg(unix)]
 pub use foreign::{resume_session, signal_session, suspend_session};
+pub use journal::{recover as recover_journal, JournalRecovery, WorkerJournal};
 pub use liveness::{pid_liveness, PidLiveness};
 #[cfg(any(unix, windows))]
 pub use native_capture::NativeOutputCapture;
