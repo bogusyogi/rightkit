@@ -40,7 +40,7 @@ mod sync_ffi;
 pub use sync_ffi::*;
 
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 9;
+pub const ABI_VERSION: i32 = 10;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 
@@ -625,6 +625,90 @@ pub unsafe extern "C" fn save_login<L: HostLayout>(
     })
 }
 
+/// The body of `rkvp_login_update_candidate`, with the host's layout. Writes `{"match": {id, title, revision} | null}`
+/// to `out`: the one login a save for `username` at the target may replace (see
+/// `rightkit_vault_provider::ops::login_update_candidate`). Writes nothing to the vault.
+///
+/// # Safety
+///
+/// `path`, `target_json` and `username` are NUL-terminated UTF-8 strings valid for the call; `root_key` points to
+/// `root_key_len` readable bytes valid for the call; `out` points to writable memory for one `RkvpBuffer`.
+pub unsafe extern "C" fn login_update_candidate<L: HostLayout>(
+    path: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    target_json: *const c_char,
+    username: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises NUL-terminated strings valid for the call.
+        let path = unsafe { text(path) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes at `root_key` valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        // SAFETY: as above, for the strings.
+        let target = unsafe { text(target_json) }?;
+        // SAFETY: as above.
+        let username = unsafe { text(username) }?;
+        let value =
+            ops::login_update_candidate(Path::new(path), &L::layout(), key, target, username)?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json_bytes(&value)?) }
+    })
+}
+
+/// The body of `rkvp_update_login`, with the host's layout. Replaces the password of the login `record_id` at
+/// `revision`, keeping the old one in the item's history, and writes `{"id"}` to `out`. `Status::ItemChanged`, with
+/// nothing written, when the item is no longer what was offered. The caller must have shown the person what is replaced
+/// and verified them.
+///
+/// # Safety
+///
+/// `path`, `target_json`, `record_id`, `username` and `password` are NUL-terminated UTF-8 strings valid for the call;
+/// `root_key` points to `root_key_len` readable bytes valid for the call; `out` points to writable memory for one
+/// `RkvpBuffer`.
+pub unsafe extern "C" fn update_login<L: HostLayout>(
+    path: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    target_json: *const c_char,
+    record_id: *const c_char,
+    revision: u64,
+    username: *const c_char,
+    password: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises NUL-terminated strings valid for the call.
+        let path = unsafe { text(path) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes at `root_key` valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        // SAFETY: as above, for the strings.
+        let target = unsafe { text(target_json) }?;
+        // SAFETY: as above.
+        let record = unsafe { text(record_id) }?;
+        // SAFETY: as above.
+        let username = unsafe { text(username) }?;
+        // SAFETY: as above.
+        let password = unsafe { text(password) }?;
+        let value = ops::update_login(
+            Path::new(path),
+            &L::layout(),
+            key,
+            target,
+            (record, revision),
+            username,
+            password,
+        )?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json_bytes(&value)?) }
+    })
+}
+
 /// The body of `rkvp_vault_items`, with the host's layout. Runs one request of `rightkit_vault_provider::items` on the
 /// vault at `path` and writes its JSON answer to `out`. The answer of `reveal` holds a secret; `rkvp_buffer_free` zeroes
 /// it. A request that writes holds the write lock. Answers `Status::Locked` when this thread holds an open handle.
@@ -842,6 +926,64 @@ macro_rules! export_layout_abi {
                     root_key_len,
                     target_json,
                     title,
+                    username,
+                    password,
+                    out,
+                )
+            }
+        }
+
+        /// `rkvp_login_update_candidate` of the header.
+        ///
+        /// # Safety
+        /// The pointers meet the contract of `rightkit_vault_provider_ffi::login_update_candidate`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_login_update_candidate(
+            path: *const ::std::ffi::c_char,
+            root_key: *const u8,
+            root_key_len: usize,
+            target_json: *const ::std::ffi::c_char,
+            username: *const ::std::ffi::c_char,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: login_update_candidate's exact pointer contracts are passed through.
+            unsafe {
+                $crate::login_update_candidate::<RkvpHostLayout>(
+                    path,
+                    root_key,
+                    root_key_len,
+                    target_json,
+                    username,
+                    out,
+                )
+            }
+        }
+
+        /// `rkvp_update_login` of the header.
+        ///
+        /// # Safety
+        /// The pointers meet the contract of `rightkit_vault_provider_ffi::update_login`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_update_login(
+            path: *const ::std::ffi::c_char,
+            root_key: *const u8,
+            root_key_len: usize,
+            target_json: *const ::std::ffi::c_char,
+            record_id: *const ::std::ffi::c_char,
+            revision: u64,
+            username: *const ::std::ffi::c_char,
+            password: *const ::std::ffi::c_char,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: update_login's exact pointer contracts are passed through.
+            unsafe {
+                $crate::update_login::<RkvpHostLayout>(
+                    path,
+                    root_key,
+                    root_key_len,
+                    target_json,
+                    record_id,
+                    revision,
                     username,
                     password,
                     out,

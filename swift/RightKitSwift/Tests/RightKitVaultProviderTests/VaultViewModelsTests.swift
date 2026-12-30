@@ -160,6 +160,16 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
         calls.append("saveLogin")
         return Data(savedJSON.utf8)
     }
+    var updateMatchJSON = #"{"match":null}"#
+    func loginUpdateCandidate(path: String, key: Data, targetJSON: String, username: String) throws -> Data {
+        calls.append("loginUpdateCandidate")
+        return Data(updateMatchJSON.utf8)
+    }
+    func updateLogin(path: String, key: Data, targetJSON: String, recordID: String, revision: UInt64,
+                     username: String, password: String) throws -> Data {
+        calls.append("updateLogin \(recordID) \(revision)")
+        return Data(#"{"id":"login_1"}"#.utf8)
+    }
     func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String, userVerified: Bool) throws -> Data {
         calls.append("createPasskey")
         return Data(createdPasskeyJSON.utf8)
@@ -173,8 +183,10 @@ private final class FullFakeVaultLibrary: VaultCopyItemLibrary, VaultCopyEnrolLi
     func generatePassword(optionsJSON: String) throws -> Data { calls.append("generate"); return Data(generatedJSON.utf8) }
     /// Set to make every other password a wrong one.
     var rightPassword: String?
+    var enrolFailure: ProviderError?
     func enrol(path: String, password: String) throws -> Data {
         calls.append("enrol")
+        if let enrolFailure { throw enrolFailure }
         if let rightPassword, password != rightPassword { throw ProviderError.needsApp(.vaultKeyMismatch) }
         return enrolledKey
     }
@@ -193,6 +205,8 @@ private actor RecordingIdentityStore: IdentityStoreClient {
         self.clearGate = clearGate
     }
 
+    var removalFails = false
+    func failRemoval(_ fails: Bool) { removalFails = fails }
     func isEnabled() async -> Bool { enabled }
     func replaceAll(_ records: [IdentityRecord]) async throws {
         await replaceGate?.pass()
@@ -201,6 +215,7 @@ private actor RecordingIdentityStore: IdentityStoreClient {
     }
     func removeAll() async throws {
         await clearGate?.pass()
+        if removalFails { throw ProviderError.unavailable }
         clears += 1
         events.append("clear")
     }
@@ -1925,14 +1940,21 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     func loginEntries(_ vault: Int, requestJSON: String) throws -> Data { Data() }
     var accountRequests: [Data] = []
     var accountReplies: [String] = []
+    var wipeFails = false
+    var unsentOnDisk = false
+    var holdNextSync: DispatchSemaphore?
+    var syncHeld = false
 
     func phoneAccount(requestJSON: Data) throws -> Data {
         accountRequests.append(requestJSON)
-        // As Rust does: "wipe" removes the vault and its sync state.
-        if let request = try JSONSerialization.jsonObject(with: requestJSON) as? [String: Any],
-           request["op"] as? String == "wipe" {
+        let asked = try JSONSerialization.jsonObject(with: requestJSON) as? [String: Any]
+        let wiping = ["wipe", "wipe_sent"].contains(asked?["op"] as? String)
+        // As Rust does: a refusal is a screen; "wipe_sent" removes nothing while something is unsent.
+        if wiping, wipeFails { return Data(#"{"screen":"refused","code":"internal","message":"made up"}"#.utf8) }
+        if asked?["op"] as? String == "wipe_sent", unsentOnDisk { return Data(#"{"screen":"unsent"}"#.utf8) }
+        if wiping {
             for key in ["vault_path", "state_path"] {
-                if let path = request[key] as? String { try? FileManager.default.removeItem(atPath: path) }
+                if let path = asked?[key] as? String { try? FileManager.default.removeItem(atPath: path) }
             }
         }
         if let gate = holdNextAccount {
@@ -1941,6 +1963,7 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
             gate.wait()
         }
         if !accountReplies.isEmpty { return Data(accountReplies.removeFirst().utf8) }
+        if wiping { return Data(#"{"screen":"wiped"}"#.utf8) }
         let root = Data(repeating: 0x33, count: 32).base64EncodedString()
         let sign = Data(repeating: 0x44, count: 32).base64EncodedString()
         let enc = Data(repeating: 0x55, count: 32).base64EncodedString()
@@ -1986,6 +2009,14 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     func installPhoneVault(requestJSON: Data, key: Data) throws {}
     func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
         syncRequests.append(requestJSON)
+        if let gate = holdNextSync {
+            holdNextSync = nil
+            syncHeld = true
+            gate.wait()
+            // As Rust does at the end of a pass: the sync state is written.
+            let asked = try JSONSerialization.jsonObject(with: requestJSON) as? [String: Any]
+            if let path = asked?["state_path"] as? String { try Data([9]).write(to: URL(fileURLWithPath: path)) }
+        }
         return Data(nextSyncReply.utf8)
     }
 }
@@ -1996,6 +2027,7 @@ private final class InMemoryDeviceKeyStore: VaultDeviceKeyPersistence, @unchecke
     private var states: [String: VaultPersistedDeviceState] = [:]
     var failNextSave = false
     var failSnapshots = false
+    var failClear = false
 
     func saveDeviceState(_ state: VaultPersistedDeviceState) throws {
         if failNextSave {
@@ -2023,6 +2055,7 @@ private final class InMemoryDeviceKeyStore: VaultDeviceKeyPersistence, @unchecke
     }
 
     func clearDeviceState(account: String) throws {
+        if failClear { throw ProviderError.unavailable }
         states.removeValue(forKey: account)
     }
 }
@@ -3114,4 +3147,450 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertFalse(library.calls.contains("createPasskey"))
     }
 }
+#endif
+
+#if canImport(Observation) && canImport(AuthenticationServices) && !os(watchOS)
+import AuthenticationServices
+
+// MARK: - A phone that fails part way
+
+@available(iOS 17.0, macOS 14.0, *)
+@MainActor
+final class VaultPhoneFaultTests: XCTestCase {
+    private let library = FakePhoneVaultLibrary()
+    private let keys = MockChooserKeyStore()
+    private let device = InMemoryDeviceKeyStore()
+    private let identities = RecordingIdentityStore()
+    private let vaultLibrary = FullFakeVaultLibrary()
+    private let key = Data(repeating: 3, count: 32)
+
+    private func vaultFile() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("vault.rkpv")
+        try Data([1]).write(to: url)
+        return url
+    }
+
+    private func ownDefaults() throws -> UserDefaults {
+        let name = "rightkit.test.fault.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return try XCTUnwrap(UserDefaults(suiteName: name))
+    }
+
+    private func makeSession(_ url: URL) -> VaultSessionLockController {
+        let library = vaultLibrary
+        let host = ProviderSyncHost(vaultURL: url, rootKeys: keys, store: identities) { url, keyReader in
+            VaultCopyIdentitySource(library: library, vaultURL: url, rootKey: keyReader)
+        }
+        return VaultSessionLockController(vaultURL: url, rootKeys: keys, syncHost: host, identityStore: identities,
+                                          enrolLibrary: library)
+    }
+
+    private func makePhone(_ url: URL, _ session: VaultSessionLockController, _ defaults: UserDefaults) -> VaultPhoneSync {
+        VaultPhoneSync(library: library, vaultURL: url, session: session, deviceKeys: device, defaults: defaults)
+    }
+
+    private func adopt(_ phone: VaultPhoneSync, _ account: String) async throws {
+        try await phone.adopt(account: account, origin: "https://w.example.workers.dev",
+                              signSeed: Data(repeating: 1, count: 32), encSeed: Data(repeating: 2, count: 32),
+                              rootKey: key)
+    }
+
+    func testAnUnlockThatFailsSaysWhy() async throws {
+        let session = makeSession(try vaultFile())
+        let cases: [(ProviderError, VaultUnlockFailure)] = [
+            (.needsApp(.vaultKeyMismatch), .wrongPassword),
+            (.failed("the vault library failed"), .storeUnreadable),
+            (.needsApp(.vaultUnreadable), .vaultDamaged),
+        ]
+        for (thrown, expected) in cases {
+            vaultLibrary.enrolFailure = thrown
+            let opened = await session.enrolWithPassphrase(password: "made up words")
+            XCTAssertFalse(opened)
+            XCTAssertEqual(session.unlockFailure, expected)
+            XCTAssertEqual(session.phase, .locked)
+        }
+        vaultLibrary.enrolFailure = nil
+        let opened = await session.enrolWithPassphrase(password: "made up words")
+        XCTAssertTrue(opened)
+        XCTAssertNil(session.unlockFailure)
+    }
+
+    func testASignOutThatStopsPartWaySaysSoAndIsTakenUpAfterARestart() async throws {
+        let url = try vaultFile()
+        let defaults = try ownDefaults()
+        let session = makeSession(url)
+        let first = makePhone(url, session, defaults)
+        try await adopt(first, "acct_made_up")
+        library.wipeFails = true
+        do {
+            try await first.forget()
+            XCTFail("the files are still there")
+        } catch {
+            XCTAssertEqual(error as? VaultSignOutError, .incomplete([.vaultFiles]))
+        }
+        XCTAssertTrue(first.signOutUnfinished)
+        XCTAssertEqual(first.signOutError, .incomplete([.vaultFiles]))
+
+        let restarted = makePhone(url, self.makeSession(url), defaults)
+        XCTAssertTrue(restarted.signOutUnfinished && restarted.isSetUp)
+        library.wipeFails = false
+        try await restarted.forget()
+        XCTAssertFalse(restarted.signOutUnfinished || restarted.isSetUp)
+        XCTAssertNil(restarted.signOutError)
+        XCTAssertFalse(makePhone(url, self.makeSession(url), defaults).signOutUnfinished)
+    }
+
+    func testAPhoneWhoseVaultIsGoneCanBeSetUpAgain() async throws {
+        let url = try vaultFile()
+        let defaults = try ownDefaults()
+        try await adopt(makePhone(url, makeSession(url), defaults), "acct_old")
+        // As a sign-out of an earlier version left it: the address, and no vault.
+        try FileManager.default.removeItem(at: url)
+        let stranded = makePhone(url, makeSession(url), defaults)
+        XCTAssertTrue(stranded.signOutUnfinished)
+        try Data([2]).write(to: url)
+        try await adopt(stranded, "acct_new")
+        XCTAssertTrue(stranded.isSetUp)
+        XCTAssertFalse(stranded.signOutUnfinished)
+        XCTAssertNil(try device.loadDeviceState(account: "acct_old"))
+    }
+
+    func testNamesLeftInAutoFillAreReportedAndDoNotStopANewSetUp() async throws {
+        let url = try vaultFile()
+        let defaults = try ownDefaults()
+        let phone = makePhone(url, makeSession(url), defaults)
+        try await adopt(phone, "acct_made_up")
+        await identities.failRemoval(true)
+        do {
+            try await phone.forget()
+            XCTFail("the names are still offered")
+        } catch {
+            XCTAssertEqual(error as? VaultSignOutError, .incomplete([.autoFillNames]))
+        }
+        XCTAssertTrue(phone.signOutUnfinished)
+        XCTAssertFalse(phone.isSetUp)
+        try Data([2]).write(to: url)
+        try await adopt(phone, "acct_new")
+        XCTAssertFalse(phone.signOutUnfinished)
+    }
+
+    func testNothingIsRemovedWhileChangesAreUnsent() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"pending_ops":1}"#
+        do {
+            try await phone.sendThenForget()
+            XCTFail("one change is not on the server")
+        } catch {
+            XCTAssertEqual(error as? VaultSignOutError, .notSent)
+        }
+        // A locked vault runs no pass, whatever the last one said.
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0}"#
+        await phone.sync()
+        await session.lock()
+        do {
+            try await phone.sendThenForget()
+            XCTFail("no pass ran")
+        } catch {
+            XCTAssertEqual(error as? VaultSignOutError, .notSent)
+        }
+        XCTAssertTrue(phone.isSetUp)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+        let open = await session.enrolWithPassphrase(password: "made up words")
+        XCTAssertTrue(open)
+        try await phone.sendThenForget()
+        XCTAssertFalse(phone.isSetUp)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testALoginOfTheSameUserNameIsOfferedForUpdateAndNothingIsWrittenFirst() async throws {
+        let url = try vaultFile()
+        keys.present = true
+        let backend = VaultCopyBackend(library: vaultLibrary, vaultURL: url, rootKeys: keys, writes: true)
+        let request = PasswordSaveRequest(serviceURL: "https://example.com", title: "", user: "person",
+                                          password: "made up words")
+        vaultLibrary.updateMatchJSON = #"{"match":{"id":"login_1","title":"Site","revision":4}}"#
+        let offered = try await backend.savePasswordOrOfferUpdate(request)
+        let candidate = PasswordUpdateCandidate(recordID: "login_1", title: "Site", revision: 4)
+        XCTAssertEqual(offered, .canUpdate(candidate))
+        XCTAssertFalse(vaultLibrary.calls.contains("saveLogin"))
+        let updated = try await backend.updatePassword(request, replacing: candidate)
+        XCTAssertEqual(updated, "login_1")
+        XCTAssertEqual(vaultLibrary.calls.last, "updateLogin login_1 4")
+
+        vaultLibrary.updateMatchJSON = #"{"match":null}"#
+        let saved = try await backend.savePasswordOrOfferUpdate(request)
+        XCTAssertEqual(saved, .saved("login_2"))
+        XCTAssertEqual(VaultCopyStatus.providerError(14), .itemChanged)
+    }
+
+    private func eventually(_ condition: () -> Bool) async {
+        for _ in 0..<2000 where !condition() {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+    }
+
+    private func refused(_ expected: VaultSignOutError, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            XCTFail("expected \(expected)")
+        } catch {
+            XCTAssertEqual(error as? VaultSignOutError, expected)
+        }
+    }
+
+    func testAPassWithAProblemOrAnUnfinishedRecoveryIsNotAllSent() async throws {
+        let url = try vaultFile()
+        let phone = makePhone(url, makeSession(url), try ownDefaults())
+        try await phone.adopt(account: "acct_made_up", origin: "https://w.example.workers.dev",
+                              signSeed: Data(repeating: 1, count: 32), encSeed: Data(repeating: 2, count: 32),
+                              rootKey: key,
+                              pendingRecovery: VaultPendingRecoveryCodes(oldCode: "RPR1-OLD", newCode: "RPR1-NEW"))
+        for reply in [
+            // The unfinished one first: a pass that says `recovered` ends the recovery.
+            #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"recovered":false}"#,
+            #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"recovered":true,"problem":"made up"}"#,
+        ] {
+            library.nextSyncReply = reply
+            await refused(.notSent) { try await phone.sendThenForget() }
+        }
+        XCTAssertTrue(phone.isSetUp && FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testWhatRustFindsUnsentAtTheWipeKeepsEverything() async throws {
+        let url = try vaultFile()
+        let phone = makePhone(url, makeSession(url), try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0}"#
+        library.unsentOnDisk = true
+        await refused(.notSent) { try await phone.sendThenForget() }
+        XCTAssertTrue(phone.isSetUp && !phone.signOutUnfinished)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNotNil(try device.loadDeviceState(account: "acct_made_up"))
+    }
+
+    func testAPassThatAnswersAfterASignOutChangesNothing() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        let rotated = Data(repeating: 9, count: 32).base64EncodedString()
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"root_key_b64":"\#(rotated)"}"#
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextSync = gate
+        let pass = Task { await phone.sync() }
+        await eventually { library.syncHeld }
+        let out = Task { try await phone.forget() }
+        await eventually { phone.signOutUnfinished }
+        gate.signal()
+        try await out.value
+        await pass.value
+        XCTAssertFalse(session.isUnlocked)
+        XCTAssertEqual(phone.state, .never)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.appendingPathExtension("sync").path))
+    }
+
+    func testALockDuringAPassThatBringsANewRootKeyStaysLocked() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        // Face ID is on: a key is stored, and it is the old one.
+        try keys.store(Data(repeating: 3, count: 32))
+        let fresh = Data(repeating: 9, count: 32)
+        let rotated = fresh.base64EncodedString()
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"root_key_b64":"\#(rotated)"}"#
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextSync = gate
+        let pass = Task { await phone.sync() }
+        await eventually { library.syncHeld }
+        await session.lock()
+        gate.signal()
+        await pass.value
+        XCTAssertFalse(session.isUnlocked)
+        XCTAssertEqual(keys.storedKey, fresh, "Face ID would open nothing with the old key")
+    }
+
+    func testASessionUnlockedAgainDuringAPassTakesTheNewRootKey() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        // Face ID is on: a key is stored, and it is the old one.
+        try keys.store(Data(repeating: 3, count: 32))
+        let fresh = Data(repeating: 9, count: 32)
+        let rotated = fresh.base64EncodedString()
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"root_key_b64":"\#(rotated)"}"#
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextSync = gate
+        let pass = Task { await phone.sync() }
+        await eventually { library.syncHeld }
+        await session.lock()
+        let opened = await session.unlockWithBiometry(reason: "Unlock")
+        XCTAssertTrue(opened && session.isUnlocked)
+        gate.signal()
+        await pass.value
+        XCTAssertTrue(session.isUnlocked)
+        let held = try await session.withActiveRootKey { $0 }
+        XCTAssertEqual(held, fresh)
+        XCTAssertEqual(keys.storedKey, fresh, "Face ID would open nothing with the old key")
+    }
+
+    func testAFailedSetUpKeepsTheAccountUntilItsKeysAreCleared() async throws {
+        let url = try vaultFile()
+        let phone = makePhone(url, makeSession(url), try ownDefaults())
+        device.failClear = true
+        do {
+            try await phone.adopt(account: "acct_made_up", origin: "https://w.example.workers.dev",
+                                  signSeed: Data(repeating: 1, count: 32), encSeed: Data(repeating: 2, count: 32),
+                                  rootKey: Data([1]))
+            XCTFail("a short root key is no set-up")
+        } catch {}
+        XCTAssertTrue(phone.isSetUp && phone.signOutUnfinished)
+        device.failClear = false
+        try await phone.forget()
+        XCTAssertNil(try device.loadDeviceState(account: "acct_made_up"))
+        XCTAssertFalse(phone.isSetUp)
+    }
+
+    func testAnotherAccountIsRefusedWhileTheOldKeysCannotBeCleared() async throws {
+        let url = try vaultFile()
+        let defaults = try ownDefaults()
+        try await adopt(makePhone(url, makeSession(url), defaults), "acct_old")
+        try FileManager.default.removeItem(at: url)
+        let phone = makePhone(url, makeSession(url), defaults)
+        device.failClear = true
+        try Data([2]).write(to: url)
+        await refused(.incomplete([.deviceKeys])) { try await self.adopt(phone, "acct_new") }
+        XCTAssertTrue(phone.isSetUp && phone.signOutUnfinished)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(try device.loadDeviceState(account: "acct_new"))
+        device.failClear = false
+        try Data([2]).write(to: url)
+        try await adopt(phone, "acct_new")
+        XCTAssertNil(try device.loadDeviceState(account: "acct_old"))
+    }
+
+    func testARevocationThatRemovesOnlyPartSaysWhatIsLeft() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        library.nextSyncReply = #"{"code":"self_revoked","message":"removed","revoked":true}"#
+        library.wipeFails = true
+        await refused(.incomplete([.vaultFiles])) { try await phone.sendThenForget() }
+        XCTAssertEqual(session.phase, .revoked)
+    }
+
+    #if os(macOS)
+    func testASecondTapIsIgnoredAndASwipedFailureEndsTheRequest() async throws {
+        let controller = FaultController(nibName: nil, bundle: nil)
+        var codes: [Int] = []
+        controller.cancelSystemRequest = { codes.append($0.code) }
+        let backend = VaultCopyBackend(library: vaultLibrary, vaultURL: try vaultFile(), rootKeys: keys)
+        let gate = ReadGate()
+        controller.requests.run(backend, stale: nil) { _ in
+            await gate.pass()
+            throw ProviderError.refused("made up")
+        }
+        await gate.reached()
+        controller.requests.run(backend, stale: nil) { _ in { XCTFail("the second tap is not answered") } }
+        await eventually { !controller.shown.isEmpty }
+        XCTAssertEqual(controller.shown, [])
+        await gate.open()
+        await eventually { controller.close != nil }
+        XCTAssertEqual(controller.shown, [.refused])
+        controller.viewDidDisappear()
+        XCTAssertEqual(codes, [ASExtensionError.Code.failed.rawValue], "swiped away is closed")
+        controller.close?()
+        XCTAssertEqual(codes.count, 1)
+    }
+
+    func testAFailedRequestIsShownAndEndsOnceWhenClosed() async throws {
+        let controller = FaultController(nibName: nil, bundle: nil)
+        var codes: [Int] = []
+        controller.cancelSystemRequest = { codes.append($0.code) }
+        let backend = VaultCopyBackend(library: vaultLibrary, vaultURL: try vaultFile(), rootKeys: keys)
+        controller.requests.run(backend, stale: nil) { _ in throw ProviderError.refused("made up") }
+        await eventually { controller.close != nil }
+        XCTAssertEqual(controller.shown, [.refused])
+        XCTAssertEqual(codes, [], "the request stays open while the person reads")
+        controller.close?()
+        controller.close?()
+        XCTAssertEqual(codes, [ASExtensionError.Code.failed.rawValue])
+    }
+
+    func testAnOfferedUpdateIsWrittenOnceAndOnlyWhenChosen() async throws {
+        let controller = FaultController(nibName: nil, bundle: nil)
+        let backend = OfferingBackend()
+        controller.backend = backend
+        var codes: [Int] = []
+        controller.cancelSystemRequest = { codes.append($0.code) }
+        var finished = 0
+        let request = PasswordSaveRequest(serviceURL: "https://example.com", title: "", user: "person",
+                                          password: "made up words")
+        controller.save(request) { finished += 1 }
+        await eventually { controller.update != nil }
+        XCTAssertEqual(backend.writes, [])
+        controller.update?()
+        controller.update?()
+        // Too late: the write has started.
+        controller.abandon?()
+        await eventually { finished == 1 }
+        XCTAssertEqual(backend.writes, ["update"])
+        XCTAssertEqual(finished, 1)
+        XCTAssertEqual(codes, [])
+    }
+    #endif
+}
+
+#if os(macOS)
+private final class OfferingBackend: CredentialBackend, @unchecked Sendable {
+    var writes: [String] = []
+    func fillPassword(_ request: PasswordFillRequest) async throws -> PasswordFill { throw ProviderError.unavailable }
+    func assertPasskey(_ request: PasskeyAssertRequest) async throws -> PasskeyAssertion { throw ProviderError.unavailable }
+    func registerPasskey(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistration {
+        throw ProviderError.unavailable
+    }
+    func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] { [] }
+    func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome {
+        .canUpdate(PasswordUpdateCandidate(recordID: "login_1", title: "Site", revision: 4))
+    }
+    func updatePassword(_ request: PasswordSaveRequest,
+                        replacing candidate: PasswordUpdateCandidate) async throws -> String {
+        writes.append("update")
+        return candidate.recordID
+    }
+}
+
+@available(macOS 14.0, *)
+private final class FaultController: VaultProviderController {
+    var backend: CredentialBackend?
+    var shown: [VaultProviderFailure] = []
+    var close: (() -> Void)?
+    var update: (() -> Void)?
+    var abandon: (() -> Void)?
+    override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)) }
+    override func makeEnvironment() -> ProviderEnvironment? {
+        backend.map { ProviderEnvironment(backend: $0, identitySync: nil) }
+    }
+    override var offersPasswordUpdate: Bool { true }
+    override func presentPasswordUpdate(site: String, userName: String, title: String, onUpdate: @escaping () -> Void,
+                                        onSaveNew: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        update = onUpdate
+        abandon = onCancel
+    }
+    override func presentFailure(_ failure: VaultProviderFailure, during task: VaultProviderTask,
+                                 onClose: @escaping () -> Void) {
+        shown.append(failure)
+        close = onClose
+    }
+}
+#endif
 #endif

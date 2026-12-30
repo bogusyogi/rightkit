@@ -173,6 +173,35 @@ pub fn identity(item: &ItemSummary) -> Value {
     })
 }
 
+/// The one saved login a new password for `username` may replace: `Some` only when exactly one login offered to the
+/// target has that very user name and a password, and it has one live revision. None, or several, means a new login.
+pub fn update_candidate(
+    vault: &Vault,
+    layout: &Layout,
+    target: &Target,
+    username: &str,
+) -> Result<Option<ItemSummary>, Failure> {
+    let scope = scope(target)?;
+    if username.is_empty() {
+        return Ok(None);
+    }
+    let mut found = store::visible_items(vault)?.into_iter().filter(|item| {
+        item_matches(&scope, item, layout)
+            && item.username.as_deref() == Some(username)
+            && item.secret_fields.contains(&layout.login_password_field)
+    });
+    let (Some(only), None) = (found.next(), found.next()) else {
+        return Ok(None);
+    };
+    let one_revision = vault.heads(&only.id)?.len() == 1;
+    Ok(one_revision.then_some(only))
+}
+
+/// The bounds on the user name and password of a saved login.
+pub(crate) fn fits(username: &str, password: &str) -> bool {
+    username.len() <= MAX_USERNAME && !password.is_empty() && password.len() <= MAX_PASSWORD
+}
+
 /// Builds the draft of a new login for a target. Validates the fields first; nothing is written here.
 pub fn new_login_draft(
     vault: &Vault,
@@ -188,12 +217,7 @@ pub fn new_login_draft(
         ("", Scope::Web { origin }) => origin.trim_start_matches("https://"),
         (given, _) => given,
     };
-    if title.is_empty()
-        || title.len() > MAX_TITLE
-        || username.len() > MAX_USERNAME
-        || password.is_empty()
-        || password.len() > MAX_PASSWORD
-    {
+    if title.is_empty() || title.len() > MAX_TITLE || !fits(username, password) {
         return Err(Failure::malformed("login fields"));
     }
     let mut origins = Vec::new();

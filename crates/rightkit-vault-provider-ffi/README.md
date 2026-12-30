@@ -10,7 +10,7 @@ The host builds its own static library (`crate-type = ["staticlib"]`) that depen
 rightkit_vault_provider_ffi::export_layout_abi!(layout);
 ```
 
-`layout` is a `fn() -> rightkit_vault_provider_ffi::Layout`. The macro defines `rkvp_vault_open`, `rkvp_save_login` and `rkvp_passkey_create`, the three calls that need those names. The other calls are exported by this crate.
+`layout` is a `fn() -> rightkit_vault_provider_ffi::Layout`. The macro defines `rkvp_vault_open`, `rkvp_save_login` and `rkvp_passkey_create` among the calls that need those names. The other calls are exported by this crate.
 
 The C header is `include/rightkit_vault_provider_ffi.h`. It lists every call and status code and the rules for buffers, threads and the root key. A caller compares `rkvp_abi_version()` with `RKVP_ABI_VERSION` before any other call.
 

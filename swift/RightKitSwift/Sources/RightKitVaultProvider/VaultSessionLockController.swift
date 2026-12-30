@@ -20,6 +20,40 @@ public enum VaultSessionPhase: Equatable, Sendable {
     case revoked
 }
 
+/// Why the last attempt to unlock did not open the vault. It carries nothing that would help guess a password.
+public enum VaultUnlockFailure: Equatable, Sendable {
+    /// The vault was read and this password does not open it.
+    case wrongPassword
+    /// There is no vault copy on this device.
+    case vaultMissing
+    /// The vault, or the key kept for it, could not be read just now. The password was not judged; try again.
+    case storeUnreadable
+    /// The vault file is damaged or was written by a newer version. No password helps.
+    case vaultDamaged
+    /// Face ID, Touch ID or the passcode check did not succeed.
+    case verificationFailed
+
+    /// What the vault core's answer to a password means.
+    init(enrolling error: Error) {
+        switch error as? ProviderError {
+        case .needsApp(.vaultKeyMismatch)?: self = .wrongPassword
+        case .needsApp(.vaultUnreadable)?: self = .vaultDamaged
+        case .needsApp(.notEnrolled)?: self = .vaultMissing
+        default: self = .storeUnreadable
+        }
+    }
+
+    var words: String {
+        switch self {
+        case .wrongPassword: return "That password did not unlock the vault."
+        case .vaultMissing: return "No vault found on this device."
+        case .storeUnreadable: return "The vault on this device could not be read. Try again."
+        case .vaultDamaged: return "The vault on this device is damaged or was written by a newer version."
+        case .verificationFailed: return "Biometric verification did not succeed."
+        }
+    }
+}
+
 /// Manages biometric/passphrase unlock, background and inactivity auto-lock, root-key zeroization,
 /// and `ProviderSyncHost` synchronization for Apple vault apps. All policy and state transitions
 /// live here in RightKit (Rule 2.1).
@@ -31,6 +65,9 @@ public final class VaultSessionLockController {
     public private(set) var isAutoFillEnabled: Bool?
     public private(set) var isAskingBiometry = false
     public private(set) var lastError: String?
+    /// The reason the last unlock attempt failed; nil while none has, and after one was cancelled. `lastError` has words
+    /// for it.
+    public private(set) var unlockFailure: VaultUnlockFailure?
     public private(set) var lastIdentitySyncOutcome: IdentitySyncOutcome?
     public var backgroundGraceSeconds: TimeInterval
     public var inactivityTimeoutSeconds: TimeInterval
@@ -280,6 +317,7 @@ public final class VaultSessionLockController {
     @discardableResult
     public func unlockWithBiometry(reason: String = "Unlock your vault") async -> Bool {
         guard !isAskingBiometry else { return false }
+        unlockFailure = nil
         guard signOutsPending == 0 else {
             lastError = "Sign-out is still finishing."
             return false
@@ -291,7 +329,7 @@ public final class VaultSessionLockController {
         lockIfOpen()
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) else {
             phase = .unpaired
-            lastError = "No vault found on this device."
+            fail(.vaultMissing)
             return false
         }
         guard rootKeys.isStored(for: vaultURL) else {
@@ -314,7 +352,7 @@ public final class VaultSessionLockController {
             guard releasedKey?.count == 32 else {
                 zeroizeOptional(&releasedKey)
                 phase = .locked
-                lastError = "Invalid root key length."
+                fail(.storeUnreadable)
                 return false
             }
             // Transfer sole ownership of releasedKey into activeRootKey without CoW aliasing.
@@ -353,16 +391,16 @@ public final class VaultSessionLockController {
                 lastError = "Unlock with your master password."
             case .verificationFailed:
                 phase = .locked
-                lastError = "Biometric verification did not succeed."
+                fail(.verificationFailed)
             default:
                 phase = .locked
-                lastError = "Could not unlock the vault."
+                fail(.storeUnreadable)
             }
             return false
         } catch {
             guard lockGeneration == generation else { return false }
             phase = .locked
-            lastError = "Could not unlock the vault."
+            fail(.storeUnreadable)
             return false
         }
     }
@@ -381,6 +419,7 @@ public final class VaultSessionLockController {
         var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
         defer { zeroizeOptional(&ownedKey) }
         lastError = nil
+        unlockFailure = nil
         // Renewing is only for a vault of the same account that was here.
         let sameVault = vaultURL.map { VaultAccount.isKept(at: $0, by: sealedVault) } ?? false
         if !sameVault { discardStoredKeys() }
@@ -413,6 +452,15 @@ public final class VaultSessionLockController {
         try await adoptInstalledVault(rootKey: rootKey, restore: false)
     }
 
+    /// Takes the root key another device rotated, which a sync pass brought. A session locked meanwhile stays locked:
+    /// only the key stored for Face ID or Touch ID is replaced, or it would open nothing. One that the person has
+    /// unlocked again takes the key, or it would go on with one that opens nothing.
+    func adoptRotatedRootKey(_ rootKey: Data) async throws {
+        if isUnlocked { return try await adoptInstalledVault(rootKey: rootKey) }
+        guard let key = WipedKey(rootKey) else { return }
+        try await inOrder { try self.renewStoredKey(key.bytes, restore: false) }
+    }
+
     /// `restore` stores the key again where a change of the enrolled faces or fingers took the stored one away.
     private func adoptInstalledVault(rootKey: Data, restore: Bool) async throws {
         guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
@@ -424,6 +472,7 @@ public final class VaultSessionLockController {
         var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
         defer { zeroizeOptional(&ownedKey) }
         lastError = nil
+        unlockFailure = nil
         try renewStoredKey(rootKey, restore: restore)
         if let syncHost, let syncKey = WipedKey(rootKey) {
             _ = try await runSerializedRefresh(expectedGeneration: generation) {
@@ -444,6 +493,7 @@ public final class VaultSessionLockController {
     @discardableResult
     public func enrolWithPassphrase(password: String) async -> Bool {
         guard !isAskingBiometry else { return false }
+        unlockFailure = nil
         guard signOutsPending == 0 else {
             lastError = "Sign-out is still finishing."
             return false
@@ -455,15 +505,31 @@ public final class VaultSessionLockController {
         lockIfOpen()
         let wasInvalidated = phase == .biometricsInvalidated
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) else {
-            lastError = "No local vault file to enrol."
+            fail(.vaultMissing)
             return false
         }
         let generation = lockGeneration
         phase = .unlocking
         lastError = nil
+        let resting: VaultSessionPhase = wasInvalidated ? .biometricsInvalidated : .locked
+        // A C string cannot carry either: such a password opens nothing.
+        guard !password.isEmpty, !password.utf8.contains(0) else {
+            phase = resting
+            fail(.wrongPassword)
+            return false
+        }
+        var unwrappedKey: Data?
+        defer { zeroizeOptional(&unwrappedKey) }
         do {
-            var unwrappedKey: Data? = try enrolLibrary.enrol(path: vaultURL.path, password: password)
-            defer { zeroizeOptional(&unwrappedKey) }
+            unwrappedKey = try enrolLibrary.enrol(path: vaultURL.path, password: password)
+        } catch {
+            guard lockGeneration == generation else { return false }
+            phase = resting
+            fail(VaultUnlockFailure(enrolling: error))
+            return false
+        }
+        // From here on the password was right: what fails is the reading or keeping of the key.
+        do {
             guard lockGeneration == generation else { return false }
             guard unwrappedKey?.count == 32 else { throw ProviderError.failed("the unwrapped key has the wrong length") }
             guard var handoffKey = unwrappedKey?.withUnsafeBytes({ Data($0) }) else { return false }
@@ -473,8 +539,8 @@ public final class VaultSessionLockController {
             return lockGeneration == generation && isUnlocked
         } catch {
             guard lockGeneration == generation else { return false }
-            phase = wasInvalidated ? .biometricsInvalidated : .locked
-            lastError = "That password did not unlock the vault."
+            phase = resting
+            fail(.storeUnreadable)
             return false
         }
     }
@@ -546,6 +612,13 @@ public final class VaultSessionLockController {
         inFlightSyncTask = task
         await task.value
         if let failure = failureBox.error { throw failure }
+    }
+
+    /// True when a sign-out could not take the account's names out of AutoFill and they can still be offered. A store
+    /// that is switched off offers none and cannot be cleared, so it does not count.
+    func autoFillNamesRemain() async -> Bool {
+        guard syncHost != nil, case .failed? = lastIdentitySyncOutcome else { return false }
+        return await identityStore.isEnabled()
     }
 
     /// Replaces a stored key, never leaving a stale one: a replacement that fails turns device unlock off. Throws only
@@ -645,6 +718,11 @@ public final class VaultSessionLockController {
         if phase != .unpaired && phase != .biometricsInvalidated && phase != .revoked {
             phase = .locked
         }
+    }
+
+    private func fail(_ failure: VaultUnlockFailure) {
+        unlockFailure = failure
+        lastError = failure.words
     }
 
     private func wipeActiveRootKey() {
