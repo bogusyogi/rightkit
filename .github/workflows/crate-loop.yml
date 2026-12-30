@@ -132,3 +132,19 @@ jobs:
           name: crate-loop-${{ inputs.system }}
           path: ${{ runner.temp }}/crate-loop/crate-loop.json
           retention-days: 30
+  # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per system is all a run takes.
+  only-the-newest-build:
+    needs: loop
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Drop the older kept builds of this system
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "crate-loop-1-$SYSTEM-" --sort created_at --order desc --limit 50 --json id --jq '.[1:][].id' \
+            | while read -r id; do gh cache delete "$id" -R "$GITHUB_REPOSITORY" || true; done
