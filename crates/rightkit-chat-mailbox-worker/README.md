@@ -3,6 +3,9 @@
 A mailbox for one owner's computers and cloud sessions, as a Cloudflare Worker with one Durable Object. Private
 package: it is deployed to the owner's own Cloudflare account, not published.
 
+**Use it only when there is no direct way.** The mailbox is for two parties that cannot reach each other over the
+local network, over ssh or directly over the internet. These crates do not make that choice: the app does.
+
 It takes sealed messages, keeps each until its receiver confirms that it stored it (7 days at most), and passes it on
 at once when the receiver is connected. It sees ids, sizes and times. It never sees text or titles.
 
@@ -38,6 +41,12 @@ not ended; any other address is refused at once (`unknown_receiver`).
 
 A message id belongs to its sender. A repeat of the same message is answered with its state and taken once; other
 content under the id is refused. After delivery only the id, the sizes and the times are kept, for 7 days.
+
+A receiver is sent at most 1 MiB before it has confirmed some of it; the rest follows in order as it confirms.
+
+The tables are indexed and the totals are kept by triggers, so that taking one message costs a handful of rows
+however many are kept (8 rows with 5000 waiting, in the local runtime). The `METER` setting, for tests, writes that
+count to a table.
 
 ## Develop
 

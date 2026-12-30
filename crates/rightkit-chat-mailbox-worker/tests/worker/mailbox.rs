@@ -436,3 +436,73 @@ fn only_a_known_address_can_be_sent_to() {
     sender.send(&envelope);
     assert_eq!(sender.read(), receipt(&envelope.id, State::Held));
 }
+
+#[test]
+fn one_send_reads_a_handful_of_rows_however_many_are_kept() {
+    let (a, b) = (Party::device(), Party::device());
+    let worker = Worker::start(
+        &circle(&[(&a, true), (&b, false)]),
+        &[
+            ("METER", "1"),
+            ("HELD_PER_SENDER", "100000"),
+            ("HELD_BYTES_PER_SENDER", "100000000"),
+            ("HELD_BYTES", "100000000"),
+            ("RECORDS_PER_SENDER", "100000"),
+        ],
+    );
+    let mut sender = worker.connect(&a);
+    worker.sql(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+         INSERT INTO messages (sender, id, receiver, quota, digest, envelope, bytes, state, at) \
+         SELECT '{a}', printf('%032x', i), '{b}', '{a}', 'd', '{{}}', 100, 'held', {at} FROM n",
+        a = a.address,
+        b = b.address,
+        at = now()
+    ));
+    let id = new_id().unwrap();
+    sender.send(&a.envelope(&b, &id, "one more"));
+    assert_eq!(sender.read(), receipt(&id, State::Held));
+    // The meter is written after the answer.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let reads = worker.sql("SELECT reads FROM meter")[0]["reads"]
+        .as_i64()
+        .unwrap();
+    assert!(reads < 60, "{reads} rows read for one send");
+}
+
+#[test]
+fn at_most_a_mebibyte_waits_on_the_receiver_and_order_is_kept() {
+    let (a, b, worker) = pair();
+    let mut sender = worker.connect(&a);
+    let text = "x".repeat(32 * 1024);
+    let ids: Vec<String> = (0..30).map(|_| new_id().unwrap()).collect();
+    for id in &ids {
+        sender.send(&a.envelope(&b, id, &text));
+        assert_eq!(sender.read(), receipt(id, State::Held));
+    }
+    let mut receiver = worker.connect(&b);
+    let mut got = receiver.deliveries();
+    let size = |e: &rightkit_chat_mailbox::protocol::Envelope| serde_json::to_vec(e).unwrap().len();
+    let first: usize = got.iter().map(size).sum();
+    assert!(
+        first <= 1024 * 1024,
+        "{first} bytes before any confirmation"
+    );
+    assert!(got.len() > 1 && got.len() < ids.len());
+    // A new message waits its turn behind what is held.
+    let last = new_id().unwrap();
+    sender.send(&a.envelope(&b, &last, "after"));
+    assert_eq!(sender.read(), receipt(&last, State::Held));
+    assert!(receiver.deliveries().is_empty());
+    let mut all = Vec::new();
+    while !got.is_empty() {
+        for envelope in &got {
+            receiver.confirm(envelope);
+            all.push(envelope.id.clone());
+        }
+        got = receiver.deliveries();
+    }
+    let mut expected = ids;
+    expected.push(last);
+    assert_eq!(all, expected);
+}

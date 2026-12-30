@@ -288,6 +288,24 @@ impl Link {
         quiet
     }
 
+    /// Every delivery that comes before the mailbox goes quiet.
+    pub fn deliveries(&mut self) -> Vec<Envelope> {
+        self.socket
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(700)))
+            .unwrap();
+        let mut got = Vec::new();
+        while let Ok(message) = self.socket.read() {
+            if let Message::Text(text) = message {
+                if let FromMailbox::Deliver { envelope } = serde_json::from_str(&text).unwrap() {
+                    got.push(*envelope);
+                }
+            }
+        }
+        self.socket.get_ref().set_read_timeout(Some(WAIT)).unwrap();
+        got
+    }
+
     /// The reason the mailbox gave for closing.
     pub fn end(&mut self) -> String {
         loop {

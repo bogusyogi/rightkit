@@ -4,6 +4,9 @@ Chat between computers, and cloud sessions, that have no direct way to each othe
 receiver's key and signed by the sender; a mailbox (`rightkit-chat-mailbox-worker`) keeps it until the receiver
 confirms that it has stored it, 7 days at most. The mailbox sees ids, sizes and times, never text.
 
+**Use it only when there is no direct way.** The mailbox is for two parties that cannot reach each other over the
+local network, over ssh or directly over the internet. These crates do not make that choice: the app does.
+
 `protocol` is what travels and what is signed; `seal` (feature `client`) is HPKE (RFC 9180) with X-Wing,
 HKDF-SHA256 and ChaCha20-Poly1305, the construction `rightkit-vault-sync` uses, with sender, receiver and message id
 bound in.
@@ -25,6 +28,15 @@ let client = Client::start(Config::new("https://mailbox.example", identity, trus
 let envelope = client.seal(&peer, b"text")?;
 let outcome = client.send(envelope); // Pending, Held, Delivered
 ```
+
+## What the app keeps over a restart
+
+- **Unsent envelopes:** keep each sealed envelope until its outcome is final and send that same one again, because a
+  newly sealed copy would arrive as a second message.
+- **The removal list:** keep what `Inbox::removals` hands over and give it back in `Trust::removed`, or a removed key
+  is accepted until the mailbox's lists arrive again.
+- **Receipts:** keep the last outcome of each message, because the mailbox tells a sender that was away only once
+  (`Inbox::receipt`); sending the same envelope again within 7 days asks for it.
 
 A message from a cloud session carries the session's credential (`rightkit-circle-key`). The receiver checks it itself
 and must treat the text as a cloud session's, never as the owner's word.

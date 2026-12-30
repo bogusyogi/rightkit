@@ -1,6 +1,6 @@
 //! The mailbox itself: one Durable Object that holds the messages and every connection.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use rightkit_chat_mailbox::protocol::{
@@ -20,6 +20,30 @@ const MAX_SOCKETS: usize = 256;
 const MAX_WAITING: usize = 32;
 const SIGN_IN_SECS: u64 = 10;
 const POLICY: u16 = 1008;
+/// The most a receiver is sent before it has confirmed some.
+const WINDOW_BYTES: i64 = 1024 * 1024;
+
+/// The indexes and the running totals, so that one message costs a handful of rows however many are kept.
+/// `totals` has one row for each quota and one, `*`, for everybody.
+const SCHEMA: &[&str] = &[
+    "CREATE INDEX IF NOT EXISTS messages_waiting ON messages (receiver, state, seq)",
+    "CREATE INDEX IF NOT EXISTS messages_quota ON messages (quota, state)",
+    "CREATE INDEX IF NOT EXISTS messages_due ON messages (state, at)",
+    "CREATE INDEX IF NOT EXISTS messages_age ON messages (at)",
+    "CREATE INDEX IF NOT EXISTS messages_untold ON messages (sender, seq) WHERE told = 0 AND state != 'held'",
+    "CREATE TABLE IF NOT EXISTS totals (quota TEXT PRIMARY KEY, held INTEGER NOT NULL DEFAULT 0, \
+     held_bytes INTEGER NOT NULL DEFAULT 0, records INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TRIGGER IF NOT EXISTS messages_added AFTER INSERT ON messages BEGIN \
+     INSERT OR IGNORE INTO totals (quota) VALUES (NEW.quota), ('*'); \
+     UPDATE totals SET records = records + 1, held = held + (NEW.state = 'held'), \
+     held_bytes = held_bytes + NEW.bytes * (NEW.state = 'held') WHERE quota IN (NEW.quota, '*'); END",
+    "CREATE TRIGGER IF NOT EXISTS messages_done AFTER UPDATE OF state ON messages \
+     WHEN OLD.state = 'held' AND NEW.state != 'held' BEGIN \
+     UPDATE totals SET held = held - 1, held_bytes = held_bytes - OLD.bytes WHERE quota IN (OLD.quota, '*'); END",
+    "CREATE TRIGGER IF NOT EXISTS messages_forgotten AFTER DELETE ON messages BEGIN \
+     UPDATE totals SET records = records - 1, held = held - (OLD.state = 'held'), \
+     held_bytes = held_bytes - OLD.bytes * (OLD.state = 'held') WHERE quota IN (OLD.quota, '*'); END",
+];
 
 /// What the runtime keeps with a connection while the object sleeps.
 #[derive(Clone, Serialize, Deserialize)]
@@ -29,6 +53,9 @@ struct Seat {
     /// Unanswered until the party signs in; one try.
     nonce: Option<String>,
     member: Option<Member>,
+    /// The newest message sent on this connection, and the bytes of those still unconfirmed.
+    cursor: i64,
+    in_flight: i64,
 }
 
 #[derive(Deserialize)]
@@ -46,8 +73,23 @@ struct Gone {
 
 #[derive(Deserialize)]
 struct Held {
+    seq: i64,
+    bytes: i64,
     envelope: String,
 }
+
+/// A message about to stop waiting.
+#[derive(Deserialize)]
+struct Waiting {
+    seq: i64,
+    bytes: i64,
+    sender: String,
+    id: String,
+    receiver: String,
+}
+
+const WAITING: &str =
+    "SELECT seq, bytes, sender, id, receiver FROM messages WHERE state = 'held' AND ";
 
 #[derive(Deserialize)]
 struct Done {
@@ -57,9 +99,10 @@ struct Done {
 }
 
 #[derive(Deserialize)]
-struct Count {
-    n: i64,
-    bytes: i64,
+struct Total {
+    held: i64,
+    held_bytes: i64,
+    records: i64,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +121,9 @@ pub struct Mailbox {
     circle: Option<FixedList>,
     limits: Limits,
     checker: RefCell<Checker>,
+    /// Rows read since a frame came in. Written to the `meter` table when the `METER` setting is on.
+    reads: Cell<usize>,
+    meter: bool,
 }
 
 fn now() -> u64 {
@@ -131,6 +177,8 @@ impl DurableObject for Mailbox {
             circle,
             limits: Limits::from_settings(var),
             checker: RefCell::new(Checker::new(owners)),
+            reads: Cell::new(0),
+            meter: var("METER").is_some(),
         };
         mailbox.restore().expect("the mailbox's storage opens");
         mailbox
@@ -160,6 +208,8 @@ impl DurableObject for Mailbox {
             since: now(),
             nonce: Some(nonce.clone()),
             member: None,
+            cursor: 0,
+            in_flight: 0,
         })?;
         say(&pair.server, &FromMailbox::Challenge { nonce });
         self.schedule().await?;
@@ -206,6 +256,8 @@ impl DurableObject for Mailbox {
         if self.close_if_refused(&socket, now()) {
             return Ok(());
         }
+        self.reads.set(0);
+        let sending = matches!(message, FromClient::Send { .. });
         match message {
             FromClient::Hello { .. } => close(&socket, "already signed in"),
             FromClient::Send { envelope } => self.accept(&socket, &member, &envelope)?,
@@ -216,7 +268,14 @@ impl DurableObject for Mailbox {
                 self.reject(&socket, &member, &from, &id, reason)?
             }
         }
-        self.schedule().await
+        self.schedule().await?;
+        if self.meter && sending {
+            self.state.storage().sql().exec(
+                "INSERT INTO meter (one, reads) VALUES (1, ?1) ON CONFLICT(one) DO UPDATE SET reads = ?1",
+                vec![(self.reads.get() as i64).into()],
+            )?;
+        }
+        Ok(())
     }
 
     async fn websocket_close(&self, _: WebSocket, _: usize, _: String, _: bool) -> Result<()> {
@@ -230,7 +289,9 @@ impl DurableObject for Mailbox {
 
 impl Mailbox {
     fn run(&self, query: &str, values: Vec<SqlStorageValue>) -> Result<worker::SqlCursor> {
-        self.state.storage().sql().exec(query, values)
+        let cursor = self.state.storage().sql().exec(query, values)?;
+        self.reads.set(self.reads.get() + cursor.rows_read());
+        Ok(cursor)
     }
 
     fn rows<T: serde::de::DeserializeOwned>(
@@ -238,10 +299,19 @@ impl Mailbox {
         query: &str,
         values: Vec<SqlStorageValue>,
     ) -> Result<Vec<T>> {
-        self.run(query, values)?.to_array()
+        let cursor = self.state.storage().sql().exec(query, values)?;
+        let rows = cursor.to_array();
+        self.reads.set(self.reads.get() + cursor.rows_read());
+        rows
     }
 
     fn restore(&self) -> Result<()> {
+        if self.meter {
+            self.run(
+                "CREATE TABLE IF NOT EXISTS meter (one INTEGER PRIMARY KEY, reads INTEGER NOT NULL)",
+                vec![],
+            )?;
+        }
         self.run(
             "CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, \
              id TEXT NOT NULL, receiver TEXT NOT NULL, quota TEXT NOT NULL, digest TEXT NOT NULL, envelope TEXT, bytes INTEGER NOT NULL, \
@@ -252,6 +322,9 @@ impl Mailbox {
             "CREATE TABLE IF NOT EXISTS rate (quota TEXT PRIMARY KEY, minute INTEGER NOT NULL, n INTEGER NOT NULL)",
             vec![],
         )?;
+        for statement in SCHEMA {
+            self.run(statement, vec![])?;
+        }
         self.run(
             "CREATE TABLE IF NOT EXISTS sessions (address TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
             vec![],
@@ -360,24 +433,14 @@ impl Mailbox {
 
     /// Drops what a removed key left here, and says so to whoever sent it.
     fn drop_removed(&self) -> Result<()> {
-        let now = now() as i64;
         let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
         for id in ids {
-            let dropped: Vec<Dead> = self.rows(
-                "UPDATE messages SET state = 'refused', why = 'removed', envelope = NULL, bytes = 0, at = ?1 \
-                 WHERE state = 'held' AND (sender = ?2 OR quota = ?2) RETURNING sender, id",
-                vec![now.into(), id.into()],
+            let left: Vec<Waiting> = self.rows(
+                &format!("{WAITING} (sender = ?1 OR quota = ?1)"),
+                vec![id.into()],
             )?;
-            for row in dropped {
-                if let Some(sender) = self.connected(&row.sender).first() {
-                    self.tell(
-                        sender,
-                        &row.sender,
-                        &row.id,
-                        MessageState::Refused,
-                        Some(Reason::Removed),
-                    )?;
-                }
+            for message in left {
+                self.finish(message, MessageState::Refused, Some(Reason::Removed))?;
             }
         }
         Ok(())
@@ -385,20 +448,7 @@ impl Mailbox {
 
     /// What waited for this party: the messages to it, then the receipts for what it sent.
     fn catch_up(&self, socket: &WebSocket, address: &str) -> Result<()> {
-        let held: Vec<Held> = self.rows(
-            "SELECT envelope FROM messages WHERE receiver = ? AND state = 'held' ORDER BY seq",
-            vec![address.into()],
-        )?;
-        for row in held {
-            if let Ok(envelope) = serde_json::from_str::<Envelope>(&row.envelope) {
-                say(
-                    socket,
-                    &FromMailbox::Deliver {
-                        envelope: Box::new(envelope),
-                    },
-                );
-            }
-        }
+        self.pump(socket)?;
         let done: Vec<Done> = self.rows(
             "SELECT id, state, why FROM messages WHERE sender = ? AND state != 'held' AND told = 0 ORDER BY seq",
             vec![address.into()],
@@ -413,6 +463,81 @@ impl Mailbox {
             )?;
         }
         Ok(())
+    }
+
+    /// Sends the receiver what waits for it, oldest first, up to the window.
+    fn pump(&self, socket: &WebSocket) -> Result<()> {
+        loop {
+            let Some(mut seat) = seat(socket) else {
+                return Ok(());
+            };
+            let Some(member) = &seat.member else {
+                return Ok(());
+            };
+            if seat.in_flight >= WINDOW_BYTES {
+                return Ok(());
+            }
+            let rows: Vec<Held> = self.rows(
+                "SELECT seq, bytes, envelope FROM messages WHERE receiver = ? AND state = 'held' AND seq > ? \
+                 ORDER BY seq LIMIT 8",
+                vec![member.address.as_str().into(), seat.cursor.into()],
+            )?;
+            let mut sent = false;
+            for row in rows {
+                if seat.in_flight > 0 && seat.in_flight + row.bytes > WINDOW_BYTES {
+                    break;
+                }
+                if let Ok(envelope) = serde_json::from_str::<Envelope>(&row.envelope) {
+                    say(
+                        socket,
+                        &FromMailbox::Deliver {
+                            envelope: Box::new(envelope),
+                        },
+                    );
+                    seat.in_flight += row.bytes;
+                }
+                seat.cursor = row.seq;
+                sent = true;
+            }
+            socket.serialize_attachment(&seat)?;
+            if !sent {
+                return Ok(());
+            }
+        }
+    }
+
+    /// A message stopped waiting: its receiver's window has that much room again.
+    fn release(&self, message: &Waiting) -> Result<()> {
+        for socket in self.connected(&message.receiver) {
+            if let Some(mut seat) = seat(&socket) {
+                if message.seq <= seat.cursor {
+                    seat.in_flight = (seat.in_flight - message.bytes).max(0);
+                    socket.serialize_attachment(&seat)?;
+                }
+            }
+            self.pump(&socket)?;
+        }
+        Ok(())
+    }
+
+    /// Takes a waiting message off the queue without delivering it, or as delivered, and says so.
+    fn finish(&self, message: Waiting, state: MessageState, why: Option<Reason>) -> Result<()> {
+        let why_text = why.map(serde_json::to_value).transpose()?;
+        let why_text = why_text.as_ref().and_then(|v| v.as_str());
+        let state_text = serde_json::to_value(state)?;
+        self.run(
+            "UPDATE messages SET state = ?, why = ?, envelope = NULL, bytes = 0, at = ? WHERE seq = ?",
+            vec![
+                state_text.as_str().unwrap_or_default().into(),
+                why_text.into(),
+                (now() as i64).into(),
+                message.seq.into(),
+            ],
+        )?;
+        if let Some(sender) = self.connected(&message.sender).first() {
+            self.tell(sender, &message.sender, &message.id, state, why)?;
+        }
+        self.release(&message)
     }
 
     fn tell(
@@ -525,12 +650,7 @@ impl Mailbox {
             },
         );
         for receiver in self.connected(&envelope.to) {
-            say(
-                &receiver,
-                &FromMailbox::Deliver {
-                    envelope: Box::new(envelope.clone()),
-                },
-            );
+            self.pump(&receiver)?;
         }
         Ok(())
     }
@@ -570,49 +690,55 @@ impl Mailbox {
     }
 
     fn is_full(&self, quota: &str, bytes: i64) -> Result<bool> {
-        let count = |query: &str, values: Vec<SqlStorageValue>| -> Result<Count> {
-            let mut rows: Vec<Count> = self.rows(query, values)?;
-            rows.pop()
-                .ok_or_else(|| Error::RustError("no count".into()))
+        let total = |quota: &str| -> Result<Total> {
+            let mut rows: Vec<Total> = self.rows(
+                "SELECT held, held_bytes, records FROM totals WHERE quota = ?",
+                vec![quota.into()],
+            )?;
+            Ok(rows.pop().unwrap_or(Total {
+                held: 0,
+                held_bytes: 0,
+                records: 0,
+            }))
         };
-        let held = count(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM messages WHERE quota = ? AND state = 'held'",
-            vec![quota.into()],
+        let own = total(quota)?;
+        Ok(own.held >= self.limits.held_per_sender
+            || own.held_bytes + bytes > self.limits.held_bytes_per_sender
+            || own.records >= self.limits.records_per_sender
+            || total("*")?.held_bytes + bytes > self.limits.held_bytes)
+    }
+
+    /// The message `from` sent as `id` to this receiver, while it waits. Refuses when there never was one.
+    fn waiting(
+        &self,
+        socket: &WebSocket,
+        member: &Member,
+        from: &str,
+        id: &str,
+    ) -> Result<Option<Waiting>> {
+        let mut rows: Vec<Waiting> = self.rows(
+            &format!("{WAITING} sender = ? AND id = ? AND receiver = ?"),
+            vec![from.into(), id.into(), member.address.as_str().into()],
         )?;
-        let records = count(
-            "SELECT COUNT(*) AS n, 0 AS bytes FROM messages WHERE quota = ?",
-            vec![quota.into()],
+        if let Some(row) = rows.pop() {
+            return Ok(Some(row));
+        }
+        // Done already, or not this receiver's at all.
+        let known: Vec<One> = self.rows(
+            "SELECT seq AS value FROM messages WHERE sender = ? AND id = ? AND receiver = ?",
+            vec![from.into(), id.into(), member.address.as_str().into()],
         )?;
-        let all = count(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM messages WHERE state = 'held'",
-            vec![],
-        )?;
-        Ok(held.n >= self.limits.held_per_sender
-            || held.bytes + bytes > self.limits.held_bytes_per_sender
-            || records.n >= self.limits.records_per_sender
-            || all.bytes + bytes > self.limits.held_bytes)
+        if known.is_empty() {
+            refuse(socket, Reason::NotYours, Some(id), None);
+        }
+        Ok(None)
     }
 
     fn confirm(&self, socket: &WebSocket, member: &Member, from: &str, id: &str) -> Result<()> {
-        let rows: Vec<Text> = self.rows(
-            "SELECT state AS value FROM messages WHERE sender = ? AND id = ? AND receiver = ?",
-            vec![from.into(), id.into(), member.address.as_str().into()],
-        )?;
-        let Some(row) = rows.first() else {
-            refuse(socket, Reason::NotYours, Some(id), None);
-            return Ok(());
-        };
-        if row.value != "held" {
-            return Ok(());
+        match self.waiting(socket, member, from, id)? {
+            Some(message) => self.finish(message, MessageState::Delivered, None),
+            None => Ok(()),
         }
-        self.run(
-            "UPDATE messages SET state = 'delivered', envelope = NULL, bytes = 0, at = ? WHERE sender = ? AND id = ?",
-            vec![(now() as i64).into(), from.into(), id.into()],
-        )?;
-        if let Some(sender) = self.connected(from).first() {
-            self.tell(sender, from, id, MessageState::Delivered, None)?;
-        }
-        Ok(())
     }
 
     /// The receiver will never be able to take it, so it is dropped and the sender told why.
@@ -631,32 +757,10 @@ impl Mailbox {
             refuse(socket, Reason::Malformed, Some(id), None);
             return Ok(());
         }
-        let rows: Vec<Text> = self.rows(
-            "SELECT state AS value FROM messages WHERE sender = ? AND id = ? AND receiver = ?",
-            vec![from.into(), id.into(), member.address.as_str().into()],
-        )?;
-        let Some(row) = rows.first() else {
-            refuse(socket, Reason::NotYours, Some(id), None);
-            return Ok(());
-        };
-        if row.value != "held" {
-            return Ok(());
+        match self.waiting(socket, member, from, id)? {
+            Some(message) => self.finish(message, MessageState::Refused, Some(reason)),
+            None => Ok(()),
         }
-        let why = serde_json::to_value(reason)?;
-        self.run(
-            "UPDATE messages SET state = 'refused', why = ?, envelope = NULL, bytes = 0, at = ? \
-             WHERE sender = ? AND id = ?",
-            vec![
-                why.as_str().unwrap_or_default().into(),
-                (now() as i64).into(),
-                from.into(),
-                id.into(),
-            ],
-        )?;
-        if let Some(sender) = self.connected(from).first() {
-            self.tell(sender, from, id, MessageState::Refused, Some(reason))?;
-        }
-        Ok(())
     }
 
     fn status(&self, socket: &WebSocket, member: &Member, id: &str) -> Result<()> {
@@ -736,21 +840,12 @@ impl Mailbox {
     /// Drops what waited too long, and forgets what was done long enough ago.
     fn expire(&self, now: u64) -> Result<()> {
         let oldest = now.saturating_sub(self.limits.retention_secs) as i64;
-        let late: Vec<Dead> = self.rows(
-            "SELECT sender, id FROM messages WHERE state = 'held' AND at <= ?",
-            vec![oldest.into()],
-        )?;
-        for row in late {
-            self.run(
-                "UPDATE messages SET state = 'expired', envelope = NULL, bytes = 0, at = ? WHERE sender = ? AND id = ?",
-                vec![(now as i64).into(), row.sender.as_str().into(), row.id.as_str().into()],
-            )?;
-            if let Some(sender) = self.connected(&row.sender).first() {
-                self.tell(sender, &row.sender, &row.id, MessageState::Expired, None)?;
-            }
+        let late: Vec<Waiting> = self.rows(&format!("{WAITING} at <= ?"), vec![oldest.into()])?;
+        for message in late {
+            self.finish(message, MessageState::Expired, None)?;
         }
         self.run(
-            "DELETE FROM messages WHERE state != 'held' AND at <= ?",
+            "DELETE FROM messages WHERE state IN ('delivered', 'expired', 'refused') AND at <= ?",
             vec![oldest.into()],
         )?;
         self.run(
@@ -799,10 +894,4 @@ impl Mailbox {
             None => Ok(()),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct Dead {
-    sender: String,
-    id: String,
 }

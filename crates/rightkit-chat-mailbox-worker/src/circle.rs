@@ -3,6 +3,7 @@
 use rightkit_chat_mailbox::protocol::{hello_bytes, is_id, Reason, Who};
 use rightkit_circle_key::{verify_signature, Checker, Refused};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// A connected party.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,5 +136,20 @@ impl Circle for FixedList {
 
 pub(crate) fn chain_digest(chain: &rightkit_circle_key::Chain) -> String {
     let bytes = serde_json::to_vec(chain).unwrap_or_default();
-    hex::encode(rightkit_circle_key::encode("chain", &[&bytes]))
+    hex::encode(Sha256::digest(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chain_digest;
+    use rightkit_circle_key::{Chain, CloudGrant, Keys, Sign};
+
+    /// It is kept with each WebSocket, where Cloudflare allows about 2 KB in all.
+    #[test]
+    fn a_credential_is_kept_as_a_digest() {
+        let owner = Keys::generate().unwrap();
+        let grant = CloudGrant::issue(&owner, &owner.sign_public(), "g".into(), 1, 100);
+        let chain = Chain::issue(&owner, &grant, owner.public(), 1, 100).unwrap();
+        assert_eq!(chain_digest(&chain).len(), 64);
+    }
 }
