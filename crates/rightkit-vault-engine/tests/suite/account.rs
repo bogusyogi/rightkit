@@ -261,9 +261,13 @@ impl CommandSet for Window {
         Vec::new()
     }
 
-    fn call(&self, method: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+    fn call(&self, method: &str, params: &Value, _: bool, _: &Sink) -> JobResult<Value> {
         let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        asked.push(method.to_owned());
+        let forgotten = params.get("write").and_then(Value::as_bool) == Some(false);
+        asked.push(format!(
+            "{method}{}",
+            if forgotten { " forget" } else { "" }
+        ));
         let brought = !self.forgets && asked.iter().any(|m| m == "vault.sync.sign_in_finish");
         Ok(match method {
             "vault.status" => json!({ "exists": brought }),
@@ -364,6 +368,10 @@ fn a_connection_lost_at_the_last_step_leaves_no_vault_and_the_next_try_works() {
         assert!(through_the_browser(&call).is_ok());
         assert!(open().is_err(), "the enrolment's answer is lost");
         assert!(!asked().iter().any(|m| m == "vault.sync.sign_in_finish"));
+        assert_eq!(
+            asked().last().map(String::as_str),
+            Some("vault.sync.sign_in_finish forget")
+        );
         assert_eq!(
             open().map(|v| v["device_id"].clone()),
             Ok(json!("dev-made-up"))

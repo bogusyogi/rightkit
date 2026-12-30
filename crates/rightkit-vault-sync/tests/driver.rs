@@ -802,20 +802,44 @@ fn a_new_device_signs_in_with_the_password_alone() -> R {
     );
     assert!(!new.file("rkpv").exists());
 
-    assert!(new.try_run("vault.sync.sign_in_finish", json!({})).is_err());
     // A first try that never reached the server leaves nothing here and does not stop the second.
-    new.run("vault.sync.sign_in_begin", ask(PASSPHRASE))?;
+    let first_try = new.run("vault.sync.sign_in_begin", ask(PASSPHRASE))?;
     assert!(!new.file("rkpv").exists());
     let signed = new.run("vault.sync.sign_in_begin", ask(PASSPHRASE))?;
     let entry: RosterEntry =
         serde_json::from_value(signed["enroll"]["entry"].clone()).map_err(|e| e.to_string())?;
     server.roster_append(&entry).map_err(|e| format!("{e:?}"))?;
     assert!(!new.file("rkpv").exists());
-    new.run("vault.sync.sign_in_finish", json!({}))?;
-    assert!(new.try_run("vault.sync.sign_in_finish", json!({})).is_err());
+    // The first try's device was never put on the list: it cannot finish with the second one's keys.
+    let finish =
+        |device: &Value| new.try_run("vault.sync.sign_in_finish", json!({ "device_id": device }));
+    assert!(finish(&first_try["device_id"]).is_err());
+    assert!(!new.file("rkpv").exists());
+    assert!(finish(&signed["device_id"]).is_ok());
+    assert!(finish(&signed["device_id"]).is_err());
     new.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
     new.sync()?;
     assert_eq!(new.titles()?, ["Synced"]);
+    Ok(())
+}
+
+#[test]
+fn a_sign_in_that_is_forgotten_cannot_be_finished() -> R {
+    let server = MemServer::default();
+    provisioned(&server)?;
+    let new = Device::new("forgotten", &server)?;
+    let begun = new.run(
+        "vault.sync.sign_in_begin",
+        json!({ "account": "acct_drivertest", "password": PASSPHRASE, "state": sign_in_state(&server) }),
+    )?;
+    let device = begun["device_id"].clone();
+    new.run(
+        "vault.sync.sign_in_finish",
+        json!({ "device_id": device, "write": false }),
+    )?;
+    let late = new.try_run("vault.sync.sign_in_finish", json!({ "device_id": device }));
+    assert!(late.is_err());
+    assert!(!new.file("rkpv").exists());
     Ok(())
 }
 

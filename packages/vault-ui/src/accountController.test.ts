@@ -112,3 +112,21 @@ test("leaving before the page is known opens no browser", async () => {
   await going;
   assert.ok(!calls.includes(PAGE));
 });
+
+test("a try that fails after the person left does not bring the password back", async () => {
+  const { vault } = engine();
+  let fail: (e: Error) => void = () => undefined;
+  const form = createAccountForm({
+    vault: { ...vault, accountBrowserOpen: () => new Promise((_, reject) => { fail = reject; }) },
+    open: () => undefined,
+    onUnlocked: () => undefined,
+  });
+  await form.start();
+  form.type("made-up master words");
+  const opening = form.open();
+  form.cancel();
+  fail(new EngineError("wrong_password", "no"));
+  await opening;
+  assert.equal(form.getState().step, "start");
+  assert.equal(form.getState().refusal, undefined);
+});

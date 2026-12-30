@@ -22,8 +22,8 @@
 //! without one is told so (`no_vault`), before anybody types a master password.
 //!
 //! Signing in proves the master password to the person's own sync server (C2), takes the vault header and device list
-//! from it, has `vault.sync.sign_in` write the vault and enrol this computer, and points sync there. The routes and
-//! bodies are those of `rightkit-vault-sync`'s `account_device` module, the reference for them.
+//! from it, enrols this computer, points sync there and writes the vault last (`vault.sync.sign_in_begin`, `_finish`). The
+//! routes and bodies are those of `rightkit-vault-sync`'s `account_device` module, the reference for them.
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -391,20 +391,34 @@ impl<T: Transport + Worker + Send + Sync> AccountCommands<T> {
             false,
             emit,
         )?;
-        post(
+        let finish = |write: bool| {
+            self.inner.call(
+                "vault.sync.sign_in_finish",
+                &json!({ "device_id": begun.get("device_id"), "write": write }),
+                false,
+                emit,
+            )
+        };
+        let enrolled = post(
             "/v2/auth/enroll",
             Some(&session.session),
             begun.get("enroll").cloned().unwrap_or_default(),
             "enrolment",
-        )?;
-        self.inner.call(
-            "vault.sync.configure",
-            &json!({ "host": host }),
-            false,
-            emit,
-        )?;
-        self.inner
-            .call("vault.sync.sign_in_finish", &json!({}), false, emit)?;
+        )
+        .and_then(|_| {
+            self.inner.call(
+                "vault.sync.configure",
+                &json!({ "host": host }),
+                false,
+                emit,
+            )
+        });
+        if let Err(failure) = enrolled {
+            // The device keys and the sealed vault are not kept for a try that is over.
+            let _ = finish(false);
+            return Err(failure);
+        }
+        finish(true)?;
         Ok(json!({
             "signed_in": true,
             "account": signed.account_id,

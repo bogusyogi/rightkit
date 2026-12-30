@@ -278,7 +278,7 @@ pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Val
         return sign_in_begin(host, params);
     }
     if method == "vault.sync.sign_in_finish" {
-        return sign_in_finish(host);
+        return sign_in_finish(host, params);
     }
     let id = text(params, "session")?;
     let mut guard = host
@@ -756,6 +756,7 @@ fn install(
 /// A sign-in whose device the server does not know yet. Nothing of it is on this device.
 pub(super) struct SigningIn {
     account: String,
+    device: String,
     file: Vec<u8>,
     seeds: Zeroizing<[u8; 64]>,
     client: SyncClient,
@@ -765,20 +766,25 @@ pub(super) struct SigningIn {
 /// posts `enroll` afterwards.
 fn sign_in(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     let mut answer = sign_in_begin(host, params)?;
-    sign_in_finish(host)?;
+    sign_in_finish(host, &answer)?;
     answer["signed_in"] = json!(true);
     Ok(answer)
 }
 
-/// `vault.sync.sign_in_finish {}`: writes the vault of the last `sign_in_begin` and leaves it locked. Sync brings the
-/// items.
-fn sign_in_finish(host: &Arc<SyncHost>) -> JobResult<Value> {
+/// `vault.sync.sign_in_finish {device_id, write?}`: writes the vault of the `sign_in_begin` that answered `device_id` and
+/// leaves it locked. Sync brings the items. Another sign-in that began since is not touched: its device is not the one
+/// the caller enrolled. `write: false` forgets the sign-in and writes nothing.
+fn sign_in_finish(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    let device = text(params, "device_id")?;
     let signing_in = host
         .signing_in
         .lock()
         .map_err(|_| refuse("error", "the sign-in state is unavailable"))?
-        .take()
-        .ok_or_else(|| refuse("invalid", "no sign-in has begun"))?;
+        .take_if(|s| s.device == device)
+        .ok_or_else(|| refuse("invalid", "that sign-in is not the one that is open"))?;
+    if params.get("write").and_then(Value::as_bool) == Some(false) {
+        return Ok(json!({ "signed_in": false }));
+    }
     if host.vault_path.exists() {
         return Err(refuse(
             "vault_exists",
@@ -844,6 +850,7 @@ fn sign_in_begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         .lock()
         .map_err(|_| refuse("error", "the sign-in state is unavailable"))? = Some(SigningIn {
         account: account.clone(),
+        device: device.as_str().to_string(),
         file,
         seeds,
         client,
