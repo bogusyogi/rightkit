@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// Zip extracts regular files under private, collision-free names.
+// Zip extracts regular files.
 func Zip(file io.ReaderAt, size int64, dir string) error {
 	archive, err := zip.NewReader(file, size)
 	if err != nil {
@@ -27,7 +27,7 @@ func Zip(file io.ReaderAt, size int64, dir string) error {
 		if err != nil {
 			return err
 		}
-		err = save(dir, i, entry.Name, body)
+		err = save(dir, i, entry.Name, entry.Mode(), body)
 		body.Close()
 		if err != nil {
 			return err
@@ -36,7 +36,7 @@ func Zip(file io.ReaderAt, size int64, dir string) error {
 	return nil
 }
 
-// Gzip unpacks a .tar.gz with its folders, because an app's signature covers the files beside its program, or the one file of a plain .gz.
+// Gzip unpacks a .tar.gz, or the one file of a plain .gz.
 func Gzip(file io.Reader, dir string) error {
 	plain, err := gzip.NewReader(file)
 	if err != nil {
@@ -55,15 +55,6 @@ func Gzip(file io.Reader, dir string) error {
 		return err
 	}
 	archive := tar.NewReader(out)
-	folders := filepath.Join(dir, "folders")
-	if err := os.Mkdir(folders, 0o700); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(folders)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
 	for i := 0; ; i++ {
 		header, err := archive.Next()
 		if errors.Is(err, io.EOF) {
@@ -75,18 +66,8 @@ func Gzip(file io.Reader, dir string) error {
 			}
 			return err
 		}
-		switch header.Typeflag {
-		case tar.TypeSymlink:
-			if place(root, header.Name) == nil {
-				_ = root.Symlink(header.Linkname, filepath.FromSlash(header.Name))
-			}
-		case tar.TypeReg:
-			if err := saveInPlace(root, header, archive); errors.Is(err, errNoPlace) {
-				err = save(dir, i, header.Name, archive)
-				if err != nil {
-					return err
-				}
-			} else if err != nil {
+		if header.Typeflag == tar.TypeReg {
+			if err := save(dir, i, header.Name, header.FileInfo().Mode(), archive); err != nil {
 				return err
 			}
 		}
@@ -95,32 +76,21 @@ func Gzip(file io.Reader, dir string) error {
 	return os.Remove(inner)
 }
 
-var errNoPlace = errors.New("the entry has no place of its own in the folder")
-
-func place(root *os.Root, name string) error {
-	return root.MkdirAll(filepath.Dir(filepath.FromSlash(name)), 0o700)
-}
-
-// saveInPlace writes an entry where the archive says. root keeps it inside the folder.
-func saveInPlace(root *os.Root, header *tar.Header, body io.Reader) error {
-	if strings.ContainsAny(header.Name, `:\`) || place(root, header.Name) != nil {
-		return errNoPlace
-	}
-	out, err := root.OpenFile(filepath.FromSlash(header.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, header.FileInfo().Mode().Perm()|0o600)
-	if err != nil {
-		return errNoPlace
-	}
-	_, err = io.Copy(out, body)
-	return errors.Join(err, out.Close())
-}
-
-// save writes an archive entry under a name of our own, so no entry can write outside the folder.
-func save(dir string, index int, name string, body io.Reader) error {
-	base := filepath.Base(filepath.FromSlash(strings.ReplaceAll(name, `\`, "/")))
-	out, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("%d-%s", index, strings.NewReplacer(":", "_", "/", "_").Replace(base))), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+// save writes an entry in its folder, as an app's signature covers the files there, or under a name of our own if it has no place inside.
+func save(dir string, index int, name string, mode os.FileMode, body io.Reader) error {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, body)
-	return errors.Join(err, out.Close())
+	defer root.Close()
+	name = filepath.FromSlash(strings.NewReplacer(":", "_", `\`, "/").Replace(name))
+	for _, at := range []string{name, fmt.Sprintf("%d-%s", index, filepath.Base(name))} {
+		var out *os.File
+		_ = root.MkdirAll(filepath.Dir(at), 0o700) // without its folder the file cannot be made either
+		if out, err = root.OpenFile(at, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm()|0o600); err == nil {
+			_, err = io.Copy(out, body)
+			return errors.Join(err, out.Close())
+		}
+	}
+	return err
 }

@@ -301,9 +301,10 @@ func TestStaysSmall(t *testing.T) {
 		"signing": {"sign"}, "right-direct": {"direct", "cmd/right-direct"}, "right-listings": {"listings", "cmd/right-listings"}, "right-model": {"model", "cmd/right-model"}} {
 		// right-upload has two destinations, R2 and GitHub Releases; right-package has a Mac half and a Windows half. Signing was part of
 		// right-package, at 1800, until right-direct needed it too. The archive package also names the kinds that 7-Zip opens.
+		// It keeps an app's folders, because the app's signature covers the files beside its program.
 		// right-upload asks each file for its signature before a token is read: the checking is a job of its own, the call is not.
 		// right-package checks each Windows PE or unsigned MSIX before signing: a job of its own.
-		most := map[string]int{"archive": 115, "signed": 900, "signinput": 420, "right-upload": 1780, "right-package": 1600, "msix": 550, "notices": 420, "signing": 400, "right-direct": 1000, "right-listings": 400, "right-model": 130}[job]
+		most := map[string]int{"archive": 121, "signed": 900, "signinput": 420, "right-upload": 1780, "right-package": 1600, "msix": 550, "notices": 420, "signing": 400, "right-direct": 1000, "right-listings": 400, "right-model": 130}[job]
 		lines := 0
 		for _, folder := range folders {
 			files, _ := filepath.Glob(folder + "/*.go")

@@ -44,7 +44,7 @@ func TestAnAppInATarKeepsItsFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"MacOS/A": "program", "Info.plist": "plist"} {
-		got, err := os.ReadFile(filepath.Join(dir, "folders", "A.app", "Contents", filepath.FromSlash(name)))
+		got, err := os.ReadFile(filepath.Join(dir, "A.app", "Contents", filepath.FromSlash(name)))
 		if err != nil || string(got) != want {
 			t.Errorf("%s: %q, %v", name, got, err)
 		}
