@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3
 
 - New example `command_cut_replay`: the cut and the alignment it replaces on the same recordings.
 - New example `kws_bench`: times the keyword spotter on the worker's schedule and counts what it detects, per switch.

@@ -13417,7 +13417,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "libc 0.2.191",
@@ -13453,7 +13453,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.3.7"
+version = "0.4.0"
 dependencies = [
  "cc",
  "half",
@@ -13525,7 +13525,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -16314,7 +16314,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "regex",
  "rightkit-fs",

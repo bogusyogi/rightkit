@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.12
 
 - A voice stop no longer runs the speech model a second time to find the command. The cut uses `cut_confirmed_command`, so the 400 ms limit is gone.
 

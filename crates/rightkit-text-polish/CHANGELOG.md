@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - New `find_command_start`: finds a misheard "zephyr stop" or "zephyr send" at the end of a transcript from the wake time, the word times and the sound of the words.
 
