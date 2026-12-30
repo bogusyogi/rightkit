@@ -6,7 +6,9 @@ use super::{
     worker_main::*,
 };
 
-const CONTROL_ALIGNMENT_BUDGET: Duration = Duration::from_millis(400);
+// A bound on a stuck search, not a latency target. The cut was qualified on the owner's recordings with no limit; 400 ms
+// ended 10 of 27 field searches on a busy Windows laptop, and the misheard command stayed in the text.
+const CONTROL_ALIGNMENT_BUDGET: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub(crate) struct ProbeRequest {
