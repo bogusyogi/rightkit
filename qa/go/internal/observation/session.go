@@ -45,10 +45,12 @@ type Session struct {
 	AppPID    int    `json:"app_pid"`
 	AppSHA256 string `json:"app_sha256"`
 	// AppCodeSHA256 is CodeDigest of a Mac app; empty for any other program.
-	AppCodeSHA256 string   `json:"app_code_sha256,omitempty"`
-	HelperSHA256  string   `json:"helper_sha256"`
-	Reset         string   `json:"reset"`
-	Baselines     []string `json:"baselines"`
+	AppCodeSHA256 string `json:"app_code_sha256,omitempty"`
+	HelperSHA256  string `json:"helper_sha256"`
+	// HelperCodeSHA256 is CodeDigest of a Mac right-ctl; empty for any other.
+	HelperCodeSHA256 string   `json:"helper_code_sha256,omitempty"`
+	Reset            string   `json:"reset"`
+	Baselines        []string `json:"baselines"`
 	// Beside are the programs in the app's folder, such as its engine.
 	Beside map[string]Program `json:"beside,omitempty"`
 	// HelpersEnded counts the processes the app had started, all gone at the close.
@@ -169,31 +171,45 @@ func Read(file, app, reset string, pid int, tests, passed []string) (*Session, e
 	var s Session
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err != nil || jsondoc.Check(data) != nil || dec.Decode(&s) != nil || s.Schema != Schema || s.WorkerPID != pid || pid <= 0 ||
+	if err != nil || jsondoc.Check(data) != nil || dec.Decode(&s) != nil {
+		return nil, bad
+	}
+	if err := s.Check(app, reset, pid, tests, passed); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// Check says whether s is a complete record of the session in which the process pid ran tests, as Read describes.
+func (s *Session) Check(app, reset string, pid int, tests, passed []string) error {
+	bad := errors.New("no matching session or baseline observation")
+	if s.Schema != Schema || s.WorkerPID != pid || pid <= 0 ||
 		s.App != app || s.AppPID <= 0 || s.Reset != reset || len(tests) == 0 ||
 		s.Profile == "" || !slices.Contains([]string{Closed, Unsuccessful}, s.Close) || !slices.Contains([]string{Verified, Unchanged, Unsuccessful}, s.Restore) ||
 		!slices.Contains([]string{Opened, NotChecked, NotRequired, Unsuccessful}, s.Reopen) {
-		return nil, bad
+		return bad
 	}
 	for _, sum := range []string{s.AppSHA256, s.HelperSHA256} {
 		if b, err := hex.DecodeString(sum); err != nil || len(b) != sha256.Size || strings.ToLower(sum) != sum {
-			return nil, bad
+			return bad
 		}
 	}
-	if b, err := hex.DecodeString(s.AppCodeSHA256); s.AppCodeSHA256 != "" && (err != nil || len(b) != sha256.Size || strings.ToLower(s.AppCodeSHA256) != s.AppCodeSHA256) {
-		return nil, bad
+	for _, sum := range []string{s.AppCodeSHA256, s.HelperCodeSHA256} {
+		if b, err := hex.DecodeString(sum); sum != "" && (err != nil || len(b) != sha256.Size || strings.ToLower(sum) != sum) {
+			return bad
+		}
 	}
 	seen := map[string]bool{}
 	for _, name := range s.Baselines {
 		if seen[name] || !slices.Contains(tests, name) {
-			return nil, bad
+			return bad
 		}
 		seen[name] = true
 	}
 	for _, name := range passed {
 		if !seen[name] {
-			return nil, bad
+			return bad
 		}
 	}
-	return &s, nil
+	return nil
 }

@@ -59,6 +59,7 @@ func (u *Suite) supervise(file string) error {
 	if runtime.GOOS == "darwin" {
 		// A signature added after the build changes only app_sha256. An app this cannot read must match Gate's file exactly.
 		u.observation.AppCodeSHA256, _ = observation.CodeDigest(u.config.AppExe)
+		u.observation.HelperCodeSHA256, _ = observation.CodeDigest(u.config.RightCtl)
 	}
 	controller := &supervision{}
 	u.config.control = controller
