@@ -15,16 +15,19 @@ mod error;
 mod events;
 mod goals;
 mod handoff;
+pub mod harness_options;
 mod inference;
 pub mod migrations;
 mod partial_reply;
 mod remote;
+mod resume_checkpoint;
 mod run_budget_state;
 mod session;
 mod soak_health;
 mod tasks;
 mod tool_invocations;
 mod transcript_export;
+mod user_rules;
 #[cfg(feature = "workflow")]
 mod workflow;
 
@@ -63,16 +66,18 @@ pub use cli_attestation::{
 };
 pub use cli_profile::CliAccountProfileRow;
 pub use compaction_archives::{
-    CompactionArchiveRow, MAX_COMPACTION_ARCHIVE_BYTES, MAX_COMPACTION_ARCHIVE_SESSION_BYTES,
+    is_compaction_bookkeeping, CompactionArchiveRow, MAX_COMPACTION_ARCHIVE_BYTES,
+    MAX_COMPACTION_ARCHIVE_SESSION_BYTES, SESSION_COMPACTED_EVENT_KIND,
 };
 pub use driver_host::{
     DriverBindingRow, DriverEventClaim, DriverEventInboxRow, SessionCapabilityLeaseRow,
 };
 pub use error::{set_product_name, Result, StorageError};
 pub use events::{
-    set_sqlite_op_observer, tool_call_origin_id, DecodedEvent, EventPage, EventPersistenceSnapshot,
-    EventPersistenceState, EventRow, PersistenceGapError, PersistenceStateError, QuarantineOutcome,
-    SessionMatch, SessionTail, SqliteOpKind, SqliteOpObserver, RESUME_PAGE_ROWS,
+    set_sqlite_op_observer, tool_call_origin_id, DecodedEvent, EventIntegrity, EventPage,
+    EventPersistenceSnapshot, EventPersistenceState, EventRow, PersistenceGapError,
+    PersistenceStateError, QuarantineOutcome, SessionMatch, SessionTail, SqliteOpKind,
+    SqliteOpObserver, RESUME_PAGE_ROWS,
 };
 pub use goals::{GoalRow, GoalStatus};
 pub use handoff::{
@@ -84,6 +89,7 @@ pub use inference::{
 };
 pub use partial_reply::PartialReply;
 pub use remote::{RemoteBindingRow, RemoteChannelRow, RemoteDeliveryRow};
+pub use resume_checkpoint::{ResumeCheckpoint, ResumeCheckpointLookup};
 pub use session::SessionRow;
 pub use soak_health::{
     freelist_count, integrity_ok, orphan_event_count, orphan_session_count, orphan_snapshot,
@@ -95,6 +101,7 @@ pub use tool_invocations::{
     ToolInvocationStoreRow, WorkspaceLeaseHolder,
 };
 pub use transcript_export::TranscriptExportCursor;
+pub use user_rules::{UserRuleChange, UserRuleRow, UserRuleScope};
 #[cfg(feature = "workflow")]
 pub use workflow::{
     parse_payload_json, HmacAdmittedTriggerEnvelope, JournalAppend, JournalAppendOutcome,
@@ -302,14 +309,37 @@ impl Storage {
             read_pool: Some(read_pool),
             seq_cache: std::collections::HashMap::new(),
         };
+        if harness_options::event_checksum() {
+            events::checksum::ensure_table(&storage.conn)?;
+        }
+        let scanned = if harness_options::bounded_resume() {
+            storage
+                .conn
+                .execute_batch(resume_checkpoint::OPEN_SCAN_SQL)?;
+            Some(storage.conn.query_row(
+                "SELECT COALESCE((SELECT verified_rowid FROM open_scan_state WHERE id = 1), 0), \
+                        COALESCE((SELECT MAX(rowid) FROM events), 0)",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?)
+        } else {
+            None
+        };
         // S:E11: salvage malformed journal records before any public replay
         // or session rehydration can read this database. Retain raw bytes in
         // events_quarantine through the existing recovery authority.
+        // With `bounded_resume` only the rows added since the last open are checked.
         let corrupt_sessions: Vec<String> = {
             let mut stmt = storage.conn.prepare(
-                "SELECT DISTINCT session_id FROM events WHERE NOT json_valid(payload_json)",
+                "SELECT DISTINCT session_id FROM events \
+                 WHERE rowid > ?1 AND NOT json_valid(payload_json)",
             )?;
-            let rows = stmt.query_map([], |row| row.get(0))?;
+            // The highest rowid falls when the newest rows are deleted; then check everything again.
+            let after = match scanned {
+                Some((verified, highest)) if verified <= highest => verified,
+                _ => i64::MIN,
+            };
+            let rows = stmt.query_map([after], |row| row.get(0))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         for session_id in corrupt_sessions {
@@ -320,6 +350,12 @@ impl Storage {
                 reason = outcome.reason,
                 "malformed durable events quarantined before replay"
             );
+        }
+        if let Some((_, highest)) = scanned {
+            storage.conn.execute(
+                "INSERT OR REPLACE INTO open_scan_state (id, verified_rowid) VALUES (1, ?1)",
+                [highest],
+            )?;
         }
         Ok(storage)
     }
@@ -343,6 +379,9 @@ impl Storage {
         let conn = rightkit_db::open_in_memory()?;
         conn.execute_batch("PRAGMA temp_store=MEMORY;")?;
         migrations::migrate(&conn, None)?;
+        if harness_options::event_checksum() {
+            events::checksum::ensure_table(&conn)?;
+        }
         Ok(Storage {
             conn,
             read_pool: None,

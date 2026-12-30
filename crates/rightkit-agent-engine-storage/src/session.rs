@@ -285,12 +285,20 @@ impl Storage {
         )? == 1)
     }
 
-    /// Insert (or replace) a session row.
+    /// Insert a session row, or set every column of `row` on the one there is. An update, not a
+    /// replacement: a resume writes the row again, and replacing it put `compaction_epoch`, which
+    /// `row` does not carry, back to 0.
     pub fn create_session(&self, row: &SessionRow) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO sessions \
+            "INSERT INTO sessions \
              (id, title, workspace_root, created_at, updated_at, parent_session_id, role, status, config_json, tags, recovery_marker) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+             ON CONFLICT(id) DO UPDATE SET \
+             title = excluded.title, workspace_root = excluded.workspace_root, \
+             created_at = excluded.created_at, updated_at = excluded.updated_at, \
+             parent_session_id = excluded.parent_session_id, role = excluded.role, \
+             status = excluded.status, config_json = excluded.config_json, \
+             tags = excluded.tags, recovery_marker = excluded.recovery_marker",
             (
                 &row.id,
                 &row.title,
@@ -435,6 +443,22 @@ impl Storage {
         Ok(out)
     }
 
+    /// The sessions whose status is none of `statuses`, oldest first: what a start has to settle, without
+    /// loading every chat the account keeps.
+    pub fn sessions_except(&self, statuses: &[&str]) -> Result<Vec<SessionRow>> {
+        let marks = vec!["?"; statuses.len()].join(",");
+        let sql = format!(
+            "SELECT {SESSION_COLS} FROM sessions WHERE COALESCE(status, '') NOT IN ({marks}) \
+             ORDER BY created_at ASC, id ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(statuses.iter()),
+            Self::map_session,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// All sub-agent sessions spawned by a given parent (the agent tree).
     pub fn child_sessions(&self, parent_id: &str) -> Result<Vec<SessionRow>> {
         let sql = format!(
@@ -448,6 +472,34 @@ impl Storage {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    /// The top of a session's family, and every stored session under it. Follows the parent links by
+    /// key, so the cost is the family's size and not the account's. A parent without a row is still
+    /// the top. Links that form a ring end the walk.
+    pub fn session_family(&self, id: &str) -> Result<(String, Vec<String>)> {
+        let mut top = id.to_string();
+        let mut seen = std::collections::HashSet::new();
+        let mut parent = self
+            .conn
+            .prepare("SELECT parent_session_id FROM sessions WHERE id = ?1")?;
+        while seen.insert(top.clone()) {
+            let above: Option<Option<String>> =
+                parent.query_row([&top], |row| row.get(0)).optional()?;
+            let Some(Some(above)) = above else { break };
+            top = above;
+        }
+        let mut below = self.conn.prepare(
+            "WITH RECURSIVE family(id) AS ( \
+                 SELECT ?1 UNION \
+                 SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id \
+             ) \
+             SELECT s.id FROM family f JOIN sessions s ON s.id = f.id",
+        )?;
+        let members = below
+            .query_map([&top], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok((top, members))
     }
 
     /// Rename a session (update its title and updated_at timestamp).
@@ -708,6 +760,13 @@ impl Storage {
             return Ok(DeleteOutcome::default());
         }
 
+        // The search index keeps a deleted row's words until a later merge unless it is told to
+        // take them out. The setting is stored with the index; setting it again changes nothing.
+        tx.execute(
+            "INSERT INTO events_fts(events_fts, rank) VALUES('secure-delete', 1)",
+            [],
+        )?;
+
         // 2. Children first, parents last. Each `DELETE … WHERE session_id
         //    IN (?, ?, …)` uses a manually-expanded parameter list sized
         //    to the id set, so the cascade order is auditable in the
@@ -820,6 +879,15 @@ impl Storage {
             )?;
         }
         tx.commit()?;
+        // `secure_delete` wipes the rows in the database, but their pages as they were are still
+        // in the write-ahead file: write it back and empty it, so a deleted chat's words are in
+        // no file. A reader can hold this up; the delete itself has already committed.
+        let emptied: rusqlite::Result<i64> =
+            self.conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0));
+        if !matches!(emptied, Ok(0)) {
+            tracing::warn!("a deleted session's text may remain in the write-ahead file until the next checkpoint");
+        }
         Ok(outcome)
     }
 
@@ -969,6 +1037,59 @@ mod delete_tests {
             ).unwrap();
             assert_eq!(actual.as_str(), *expected);
         }
+    }
+
+    #[test]
+    fn a_family_is_the_top_and_all_under_it_and_nothing_else() {
+        let store = Storage::open_in_memory().unwrap();
+        for (id, parent) in [
+            ("top", None),
+            ("child", Some("top")),
+            ("grandchild", Some("child")),
+            ("sibling", Some("top")),
+            ("other", None),
+            ("orphan", Some("gone")),
+            ("ring-a", Some("ring-b")),
+            ("ring-b", Some("ring-a")),
+        ] {
+            store.create_session(&row(id, parent)).unwrap();
+        }
+        let family = |id: &str| {
+            let (top, mut members) = store.session_family(id).unwrap();
+            members.sort();
+            (top, members.join(" "))
+        };
+        let whole = (
+            "top".to_string(),
+            "child grandchild sibling top".to_string(),
+        );
+        assert_eq!(family("grandchild"), whole);
+        assert_eq!(family("top"), whole);
+        assert_eq!(family("other"), ("other".into(), "other".into()));
+        assert_eq!(family("orphan"), ("gone".into(), "orphan".into()));
+        assert_eq!(family("ring-a").1, "ring-a ring-b");
+        assert_eq!(
+            family("never-stored"),
+            ("never-stored".into(), String::new())
+        );
+    }
+
+    #[test]
+    fn only_sessions_in_another_status_are_listed() {
+        let store = Storage::open_in_memory().unwrap();
+        for (id, status) in [
+            ("a", "running"),
+            ("b", "completed"),
+            ("c", ""),
+            ("d", "queued"),
+        ] {
+            let mut session = row(id, None);
+            session.status = status.to_string();
+            store.create_session(&session).unwrap();
+        }
+        let left = store.sessions_except(&["completed", ""]).unwrap();
+        let left: Vec<_> = left.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(left, ["a", "d"]);
     }
 
     fn row(id: &str, parent: Option<&str>) -> SessionRow {
@@ -1959,6 +2080,21 @@ mod compaction_epoch_tests {
         let s = Storage::open_in_memory().unwrap();
         s.create_session(&row("s")).unwrap();
         assert_eq!(s.compaction_epoch("s").unwrap(), 0);
+    }
+
+    #[test]
+    fn writing_the_session_row_again_keeps_its_epoch() {
+        let mut s = Storage::open_in_memory().unwrap();
+        s.create_session(&row("s")).unwrap();
+        s.commit_compaction("a", "s", "t", b"[]", 0, None, None)
+            .unwrap();
+        let resumed = SessionRow {
+            status: "running".into(),
+            ..row("s")
+        };
+        s.create_session(&resumed).unwrap();
+        assert_eq!(s.compaction_epoch("s").unwrap(), 1);
+        assert_eq!(s.get_session("s").unwrap().unwrap().status, "running");
     }
 
     #[test]

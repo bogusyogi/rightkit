@@ -27,6 +27,17 @@ pub enum StorageError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    /// Stored events do not match the checksums written with them (`event_checksum`). The
+    /// read is refused, so no caller works from damaged history.
+    #[error(
+        "event log of session {session_id} is damaged: checksum mismatch at seq {mismatched:?}, rows missing at seq {missing:?}"
+    )]
+    EventChecksum {
+        session_id: String,
+        mismatched: Vec<i64>,
+        missing: Vec<i64>,
+    },
+
     /// The database's `user_version` is higher than any schema version this
     /// binary knows how to apply — it was created (or migrated) by a newer
     /// the host app. Refuse to open rather than risk running stale code against
