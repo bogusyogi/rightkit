@@ -251,6 +251,7 @@ impl Recovery {
                 ticket_expires_at: proved.ticket_expires_at,
                 level1_session: existing_session.0,
                 session_expires_at: existing_session.1,
+                email: None,
             });
         } else if self.signed_in.is_none() {
             self.signed_in = Some(SignedIn {
@@ -260,6 +261,7 @@ impl Recovery {
                 ticket_expires_at: 0,
                 level1_session: Zeroizing::new(String::new()),
                 session_expires_at: 0,
+                email: None,
             });
         }
         Ok(())
@@ -286,6 +288,23 @@ impl Recovery {
             .as_deref()
             .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
         account::bind_email_with_recovery(session, email, account_password, totp_seed)
+    }
+
+    /// Give the vault to the person signed in at the account site, by the Cloudflare proof. Answered to
+    /// `bind_session_answer`.
+    pub fn bind_session_request(&self) -> Result<AccountRequest> {
+        let session = self
+            .recovery_session
+            .as_deref()
+            .ok_or_else(|| CoreError::invalid("Prove your Cloudflare account first."))?;
+        account::bind_session_with_recovery(session)
+    }
+
+    pub fn bind_session_answer(&mut self, status: u16, body: &str) -> Result<Option<String>> {
+        let signed = account::read_session_bind(status, body)?;
+        let address = signed.sync_worker.as_ref().map(|o| o.as_str().to_string());
+        self.signed_in = Some(signed);
+        Ok(address)
     }
 
     /// Consume the answer to `POST /login/bind`.

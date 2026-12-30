@@ -3038,7 +3038,7 @@ version = "0.1.1"
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "windows 0.62.2",

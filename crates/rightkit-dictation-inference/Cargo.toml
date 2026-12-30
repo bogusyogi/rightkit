@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-dictation-inference"
-version = "0.3.7"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Dictation inference: Parakeet TDT on CoreML and ONNX Runtime, Whisper, keyword spotting, VAD, calibration, file transcription and the ASR timeline, for a push-to-talk dictation engine."
@@ -19,7 +19,7 @@ cuda-bench = ["rightkit-asr/cuda", "rightkit-onnx/cuda"]
 
 [dependencies]
 rightkit-dictation-core = { version = "0.4.0", path = "../rightkit-dictation-core" }
-rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
+rightkit-text-polish = { version = "0.1.7", path = "../rightkit-text-polish" }
 rightkit-dictation-text-pipeline = { version = "0.3.0", path = "../rightkit-dictation-text-pipeline" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }

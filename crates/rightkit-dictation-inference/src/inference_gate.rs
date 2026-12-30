@@ -43,42 +43,6 @@ pub(crate) fn deadline_passed(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
-/// Deadline-bound acquisition, for OPTIONAL work (control-alignment cleanup) that runs on a
-/// worker that must not block past its own deadline. Waits at most until `deadline` (a deadline
-/// already passed makes one non-blocking attempt) and returns `None` when another decode still
-/// holds the gate, so the caller delivers without the optional work.
-pub(crate) fn lease_until(owner: &'static str, deadline: Instant) -> Option<InferenceLease> {
-    let wait_started = Instant::now();
-    let guard = gate().try_lock_until(deadline);
-    let waited = wait_started.elapsed();
-    crate::timeline_recorder::add_duration_ms(
-        |t| &mut t.inference_wait_ms,
-        waited.as_secs_f64() * 1_000.0,
-    );
-    let Some(guard) = guard else {
-        tracing::info!(
-            target: "inference_gate",
-            owner,
-            wait_ms = waited.as_millis() as u64,
-            "inference_wait_deadline_passed"
-        );
-        return None;
-    };
-    if waited.as_millis() > 0 {
-        tracing::info!(
-            target: "inference_gate",
-            owner,
-            wait_ms = waited.as_millis() as u64,
-            "inference_waited"
-        );
-    }
-    Some(InferenceLease {
-        _guard: guard,
-        owner,
-        acquired_at: Instant::now(),
-    })
-}
-
 /// Blocking acquisition, for decodes that MUST run (final, committed windows).
 /// Logs a wait only when there was one, so quiet operation stays quiet.
 pub(crate) fn lease(owner: &'static str) -> InferenceLease {

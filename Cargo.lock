@@ -10999,6 +10999,7 @@ dependencies = [
  "js-sys",
  "rightkit-account-client",
  "rightkit-cloudflare-setup",
+ "rightkit-db",
  "rightkit-vault-sync",
  "rightkit-vault-sync-server",
  "rsa",
@@ -12257,7 +12258,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "half",
  "hound",
@@ -12497,7 +12498,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.3.12"
+version = "0.3.13"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -12505,6 +12506,7 @@ dependencies = [
  "rightkit-chat-bridge-adapters",
  "rightkit-chat-bridge-core",
  "rightkit-child-process",
+ "rightkit-db",
  "rightkit-device-link-types",
  "rightkit-file-watch",
  "rightkit-fs",
@@ -12517,7 +12519,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
@@ -12543,7 +12545,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",
@@ -13418,7 +13420,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anyhow",
  "libc 0.2.191",
@@ -13454,7 +13456,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-inference"
-version = "0.3.7"
+version = "0.4.0"
 dependencies = [
  "cc",
  "half",
@@ -13526,7 +13528,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -13547,6 +13549,7 @@ dependencies = [
  "rightkit-onnx",
  "rightkit-sidecar",
  "rightkit-speech-client",
+ "rightkit-sys",
  "rightkit-text-polish",
  "rightkit-transcript-library",
  "rightkit-voice-commands",
@@ -16152,7 +16155,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc 0.2.191",
  "windows 0.62.2",
@@ -16315,7 +16318,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "regex",
  "rightkit-fs",
@@ -16633,6 +16636,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "hkdf",
+ "rightkit-db",
  "rightkit-http",
  "rightkit-password-vault",
  "rightkit-vault-sync",
@@ -16840,7 +16844,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "chacha20poly1305",
@@ -16853,6 +16857,7 @@ dependencies = [
  "rightkit-account-client",
  "rightkit-account-service",
  "rightkit-cloudflare-setup",
+ "rightkit-db",
  "rightkit-password-vault",
  "rightkit-vault-import",
  "rightkit-vault-sync",

@@ -15,6 +15,7 @@
 //! functions are run by `headless`, started from `<cli> chat bridge-serve`.
 
 use super::ReceiptState;
+use super::continuity;
 use super::control;
 use super::control::Request;
 use super::deliver_claude;
@@ -271,6 +272,14 @@ fn names(chat: &LocalSession, id: &str, by: ChatId) -> bool {
     }
 }
 
+/// The chat of `sessions` named `id` now, else the one that had that session id before `/clear`.
+fn named<'a>(sessions: &'a [LocalSession], id: &str, by: ChatId) -> Option<&'a LocalSession> {
+    sessions
+        .iter()
+        .find(|s| names(s, id, by))
+        .or_else(|| sessions.iter().find(|s| continuity::was(s, id)))
+}
+
 /// The chat `id` for a caller: from the snapshot when it lists it, else a lookup of that one chat
 /// (`roster::local_session_by_id_within`) waited for at most `wait`, never a sweep. A chat started
 /// since the last snapshot costs a few small reads; a stalled read costs `wait`, and the caller
@@ -284,13 +293,23 @@ pub(super) fn local_chat(
     by: ChatId,
 ) -> Result<Option<LocalSession>, roster::LookupTimedOut> {
     if !HUB_PROCESS.load(Ordering::Acquire) {
-        return Ok(roster::local_sessions(store)
-            .into_iter()
-            .find(|s| names(s, id, by)));
+        return Ok(named(&roster::local_sessions(store), id, by).cloned());
     }
     hub_chat(store, id, by, |store, id| {
         roster::local_session_by_id_within(store, id, wait)
     })
+}
+
+/// Whether the snapshot's row for a Claude chat is older than a `/clear` in it
+/// (`continuity::moved`).
+fn cleared_since(chat: &LocalSession) -> bool {
+    continuity::process_of(chat).is_some() && {
+        let dirs: Vec<std::path::PathBuf> = super::deliver_claude::sessions_dirs()
+            .into_iter()
+            .map(|(dir, _)| dir)
+            .collect();
+        continuity::moved(chat, &dirs)
+    }
 }
 
 /// `local_chat` in the hub: the snapshot, else `lookup` of that one chat.
@@ -304,10 +323,11 @@ fn hub_chat(
         .sessions()
         .iter()
         .find(|s| names(s, id, by))
+        .filter(|s| !cleared_since(s))
     {
         return Ok(Some(found.clone()));
     }
-    Ok(lookup(store, id)?.filter(|s| names(s, id, by)))
+    Ok(lookup(store, id)?.filter(|s| names(s, id, by) || continuity::was(s, id)))
 }
 
 /// `local_chat` for a reply's sender (`on_local_reply`, on a thread of its own): a chat the
@@ -1504,21 +1524,33 @@ pub fn handle_control(request: &Request) -> Value {
         None
     };
     let value = handle_control_inner(request);
-    // A delivery that kept the message nowhere: when the CLI already told its sender the hub
-    // had it, keep it in the chat's inbox (once) rather than lose it under that claim.
+    // A caller that stopped waiting told its sender `queued`: a message kept nowhere goes to the
+    // chat's inbox (once) rather than lose it under that claim, and the sender gets the end as a
+    // receipt update.
     if request.op == "deliver"
         && let Some(store) = store()
     {
+        let status = value["status"].as_str().unwrap_or("");
         let kept = value["ok"].as_bool() == Some(true)
-            && matches!(
-                value["status"].as_str(),
-                Some("delivered" | "queued" | "sent" | "held")
-            );
-        if !kept {
-            control::settle_unkept(store, request);
-        }
+            && matches!(status, "delivered" | "queued" | "sent" | "held");
+        report_abandoned(store, request, status, kept);
     }
     value
+}
+
+/// Send the sender how a `deliver` its caller stopped waiting for ended (`settle_delivery`).
+fn report_abandoned(store: &Store, request: &Request, status: &str, kept: bool) {
+    let Some(end) = control::settle_delivery(store, request, status, kept) else {
+        return;
+    };
+    let session = request.args["session"].as_str().unwrap_or("");
+    let Some(env) = request.args["envelope"]
+        .as_str()
+        .and_then(|text| links::decode_envelope_local(text).ok())
+    else {
+        return;
+    };
+    super::receipts::final_receipt(store, session, &env, end, "the send was answered queued");
 }
 
 fn handle_control_inner(request: &Request) -> Value {
@@ -1862,7 +1894,7 @@ pub(super) fn control_pass<H: ControlHost>(
         if !started {
             // No thread is free, so the reader answers busy itself, as `handle_control` would.
             if request.op == "deliver" {
-                control::settle_unkept(open, &request);
+                report_abandoned(open, &request, "", false);
             }
             control::reply(open, &request.id, &busy_answer());
             host.replied();

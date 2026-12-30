@@ -11,6 +11,7 @@ use super::ReceiptState;
 use super::Store;
 use super::brand;
 use super::codex_hook;
+use super::continuity;
 use super::deliver_once;
 use super::receipts;
 use super::roster;
@@ -30,11 +31,51 @@ pub const HELD_TOTAL: usize = 200;
 pub struct Held {
     pub session: String,
     pub env: Envelope,
+    /// The running process (pid and start) a chat between sessions ran in: the message is for the
+    /// chat listed next in that process. `None` for a stopped chat.
+    #[serde(default)]
+    pub process: Option<(u32, String)>,
 }
 
 /// Keep the post `env` for its stopped chat, last active at `last_active_ms`.
 pub fn keep_post(store: &Store, env: &Envelope, last_active_ms: u64, now_ms: u64) -> Receipt {
-    let session = env.to.session.as_str();
+    keep(
+        store,
+        env,
+        &env.to.session,
+        None,
+        (!env.even_if_stale && !roster::within_terminal_window(last_active_ms, now_ms)).then_some(
+            "That chat is stopped and has been idle more than 6 hours, so nothing was kept. \
+             Pass --even-if-stale to keep it until the chat is resumed.",
+        ),
+        "That chat is stopped. @product@ on its computer keeps the message and hands it over \
+         once when the same chat is resumed; it is dropped after 24 hours.",
+    )
+}
+
+/// Keep `env` for `chat`, which is between sessions (`continuity::between`): its process runs and
+/// lists no chat, as just after `/clear`.
+pub fn keep_for_return(store: &Store, env: &Envelope, chat: &LocalSession) -> Receipt {
+    keep(
+        store,
+        env,
+        &chat.id,
+        continuity::process_of(chat),
+        None,
+        "That chat is between sessions (as just after /clear). @product@ on its computer keeps \
+         the message and hands it over once when the same chat is listed again; it is dropped if \
+         the chat ends first, or after 24 hours.",
+    )
+}
+
+fn keep(
+    store: &Store,
+    env: &Envelope,
+    session: &str,
+    process: Option<(u32, String)>,
+    too_old: Option<&str>,
+    kept: &str,
+) -> Receipt {
     let answer = |receipt: Receipt| Receipt {
         msg_id: env.id.clone(),
         session: session.to_string(),
@@ -54,18 +95,15 @@ pub fn keep_post(store: &Store, env: &Envelope, last_active_ms: u64, now_ms: u64
         }
     }
     if store.peek_delivery(session, env) == store::Delivery::New {
-        if !env.even_if_stale && !roster::within_terminal_window(last_active_ms, now_ms) {
-            return refuse(
-                "That chat is stopped and has been idle more than 6 hours, so nothing was kept. \
-                 Pass --even-if-stale to keep it until the chat is resumed.",
-            );
+        if let Some(why) = too_old {
+            return refuse(why);
         }
         let held = store.list_records::<Held>(HELD_DIR);
         let of_chat = held.iter().filter(|(_, h)| h.session == session).count();
         if of_chat >= HELD_PER_CHAT || held.len() >= HELD_TOTAL {
             return refuse(
-                "That chat is stopped and too many messages already wait for it, so nothing \
-                 was kept.",
+                "That chat is not running and too many messages already wait for it, so \
+                 nothing was kept.",
             );
         }
     }
@@ -73,19 +111,13 @@ pub fn keep_post(store: &Store, env: &Envelope, last_active_ms: u64, now_ms: u64
         let record = Held {
             session: session.to_string(),
             env: env.clone(),
+            process,
         };
         match store.save_record(&store.record_path(HELD_DIR, &env.id), &record) {
-            Ok(()) => (
-                answer(Receipt::held(brand::branded(
-                    "That chat is stopped. @product@ on its computer keeps the message and \
-                     hands it over once when the same chat is resumed; it is dropped after 24 \
-                     hours.",
-                ))),
-                true,
-            ),
+            Ok(()) => (answer(Receipt::held(brand::branded(kept))), true),
             Err(e) => (
                 answer(Receipt::unknown(format!(
-                    "could not keep the message for the stopped chat: {e}"
+                    "could not keep the message for the chat: {e}"
                 ))),
                 false,
             ),
@@ -93,35 +125,49 @@ pub fn keep_post(store: &Store, env: &Envelope, last_active_ms: u64, now_ms: u64
     })
 }
 
-/// One pass over the held records: drop the expired, and `push` each whose chat `running` finds.
+/// One pass over the held records: drop the expired, drop those whose chat `ended`, and `push`
+/// each whose chat `running` finds.
 /// A record is claimed before the push, so no pass pushes it twice; a claim left by a pass that
 /// died, or by a push that kept the message nowhere, goes to the chat inbox instead of being
 /// pushed again.
 pub fn release(
     store: &Store,
     now_ms: u64,
-    running: impl Fn(&str) -> Option<LocalSession>,
+    running: impl Fn(&Held) -> Option<LocalSession>,
+    ended: impl Fn(&Held) -> bool,
     push: impl Fn(&LocalSession, &Envelope) -> (Receipt, bool),
 ) {
     for (path, held) in store.list_records::<Held>(RELEASING_DIR) {
-        if recover_claim(store, &held) {
+        if settle_claim(store, &held, &running, &ended) {
             store.remove_record(&path);
         }
     }
     let mut waiting = store.list_records::<Held>(HELD_DIR);
     waiting.sort_by_key(|(_, held)| held.env.ts);
     for (path, held) in waiting {
-        let Held { session, env } = &held;
-        if now_ms.saturating_sub(env.ts) > ENVELOPE_MAX_AGE_MS {
+        let Held { session, env, .. } = &held;
+        let expired = now_ms.saturating_sub(env.ts) > ENVELOPE_MAX_AGE_MS;
+        let chat = if expired { None } else { running(&held) };
+        if expired || (chat.is_none() && ended(&held)) {
             if std::fs::remove_file(&path).is_ok() {
-                let why = "the chat was not resumed within 24 hours; the message was dropped";
+                let (why, outcome) = if expired {
+                    (
+                        "the chat was not resumed within 24 hours; the message was dropped",
+                        receipts::EXPIRED,
+                    )
+                } else {
+                    (
+                        "the chat ended before it came back; the message was not delivered",
+                        receipts::REFUSED,
+                    )
+                };
                 let state = ReceiptState::Refused.as_str();
                 let _ = store.finish_delivery(session, &env.id, state, why);
-                receipts::stopped_outcome(store, session, env, receipts::EXPIRED, why);
+                receipts::stopped_outcome(store, session, env, outcome, why);
             }
             continue;
         }
-        let Some(chat) = running(session) else {
+        let Some(chat) = chat else {
             continue;
         };
         let claim = store.record_path(RELEASING_DIR, &env.id);
@@ -134,6 +180,10 @@ pub fn release(
         }
         let state = pushed.state.as_str();
         let _ = store.finish_delivery(session, &env.id, state, &pushed.detail);
+        // Under the chat's new session id too: a sender's retry that finds it there is a repeat.
+        if chat.id != *session && store.begin_delivery(&chat.id, env).is_ok() {
+            let _ = store.finish_delivery(&chat.id, &env.id, state, &pushed.detail);
+        }
         match pushed.state {
             ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Sent => {
                 let how = format!("handed to the resumed chat ({state})");
@@ -143,6 +193,10 @@ pub fn release(
                 let why = &pushed.detail;
                 receipts::stopped_outcome(store, session, env, receipts::REFUSED, why);
             }
+            // The chat did not take it. The push's own inbox write was skipped (holding the
+            // message made its delivery record), so write it here; the claim stays until then.
+            // Not for a chat with a new session id: that id had no record, so the push wrote it.
+            ReceiptState::Held if chat.id == *session && !recover_claim(store, &held) => continue,
             // Held in the chat inbox, or not known: the inbox reports its own release.
             _ => {}
         }
@@ -150,10 +204,50 @@ pub fn release(
     }
 }
 
+/// The claim a pass that died left behind. `false`: the claim has to stay. A chat that was
+/// between sessions gets the message under the id its process lists now, never only under the one
+/// it had, which nothing reads; while the process lists no chat the claim waits, and when the chat
+/// has ended it is dropped and its sender told.
+fn settle_claim(
+    store: &Store,
+    held: &Held,
+    running: &impl Fn(&Held) -> Option<LocalSession>,
+    ended: &impl Fn(&Held) -> bool,
+) -> bool {
+    if held.process.is_none() {
+        return recover_claim(store, held);
+    }
+    let Held { session, env, .. } = held;
+    // The pass that claimed it got as far as recording what the chat answered.
+    if let store::Delivery::Done { state, .. } = store.peek_delivery(session, env)
+        && state != ReceiptState::Held.as_str()
+    {
+        return true;
+    }
+    match running(held) {
+        Some(chat) => recover_claim(
+            store,
+            &Held {
+                session: chat.id,
+                ..held.clone()
+            },
+        ),
+        None if ended(held) => {
+            let why =
+                "the chat ended while the message was handed over; it may not have reached it";
+            let state = ReceiptState::Refused.as_str();
+            let _ = store.finish_delivery(session, &env.id, state, why);
+            receipts::stopped_outcome(store, session, env, receipts::REFUSED, why);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Put a claimed message in the chat inbox unless it already reached the chat or still waits to
 /// be pushed. `false`: the claim has to stay.
 pub fn recover_claim(store: &Store, held: &Held) -> bool {
-    let Held { session, env } = held;
+    let Held { session, env, .. } = held;
     if store.record_path(HELD_DIR, &env.id).exists() {
         return true;
     }
@@ -218,6 +312,7 @@ mod tests {
             store,
             now,
             |_| resumed.then(chat),
+            |_| false,
             |session, env| {
                 pushes.set(pushes.get() + 1);
                 let receipt = Receipt {
@@ -254,6 +349,7 @@ mod tests {
             store,
             now,
             |_| Some(chat()),
+            |_| false,
             |_, _| {
                 pushes.set(pushes.get() + 1);
                 (Receipt::unknown("could not say"), kept)

@@ -2,7 +2,7 @@
 // tested in Rust (`signup_tests.rs`); the machine here stands in for it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { driveSignUp, recoverOpenVault, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
+import { accountHttp, driveSignUp, recoverBindSession, recoverOpenVault, signInSession, type SignInMachineHandle, type RecoveryMachineHandle, type SignUpMachineHandle } from "./signup.js";
 
 test("a request is carried to its answer method and a redirect is passed back", async () => {
   const view = { stage: "provisioning" };
@@ -46,4 +46,35 @@ test("recoverOpenVault only pumps Rust-driven beginOpen/stepOpen requests withou
     ["http", "https://w.example/v2/auth/recover", "{}", "rt"],
     ["step", 200, "ans-1"],
   ]);
+});
+
+test("the account site's cookie goes only with the request the core marks", async () => {
+  const sent: unknown[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => { sent.push(init.credentials); return new Response("{}"); }) as typeof fetch;
+  try {
+    const machine = {
+      sessionRequest: () => JSON.stringify({ url: "https://a.example/session", bearer: null, body: "{}", withSession: true }),
+      sessionAnswer: () => JSON.stringify({ state: "signed_out", email: null, syncAddress: null }),
+    } as unknown as SignInMachineHandle;
+    assert.equal((await signInSession(machine, accountHttp)).state, "signed_out");
+    await accountHttp("https://w.example/v2/auth/prove", "{}", "ticket");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(sent, ["include", "omit"]);
+});
+
+test("moving a vault to the signed-in person sends the cookie and reads its own answer", async () => {
+  const log: unknown[][] = [];
+  const machine = {
+    bindSessionRequest: () => JSON.stringify({ url: "https://a.example/login/bind", bearer: null, body: "{}", withSession: true }),
+    bindSessionAnswer: (status: number, body: string) => { log.push(["bindSessionAnswer", status, body]); return JSON.stringify({ syncAddress: "https://w.example" }); },
+  } as unknown as RecoveryMachineHandle;
+  const moved = await recoverBindSession(machine, async (url, _body, bearer, withSession) => {
+    log.push(["http", url, bearer, withSession]);
+    return { status: 200, body: "ok" };
+  });
+  assert.equal(moved.syncAddress, "https://w.example");
+  assert.deepEqual(log, [["http", "https://a.example/login/bind", undefined, true], ["bindSessionAnswer", 200, "ok"]]);
 });

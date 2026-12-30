@@ -28,6 +28,9 @@ pub fn run() -> anyhow::Result<()> {
         std::process::exit(code);
     }
     init_tracing();
+    if cfg!(windows) && !rightkit_sys::process::prefer_over_other_programs() {
+        tracing::warn!("engine_priority_not_raised");
+    }
     // Sidecar postmortem: the shell can only dump its own process when it
     // notices the engine died. Install our own panic hook so a real dump of
     // THIS process lands in the shared crash dir before abort.

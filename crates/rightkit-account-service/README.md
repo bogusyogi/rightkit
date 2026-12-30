@@ -23,7 +23,7 @@ This service shares its host with a SellRight store (`/v1/*` is the store, `/api
 
 | Route | Body | Returns |
 |---|---|---|
-| `POST /session` | `{}` | as `/login/email` |
+| `POST /session` | `{}` | as `/login/email`, and the `email` signed in, to show the person |
 | `POST /login/bind` | `{recovery_session}` alone | as `/login/email`; the vault account now belongs to the signed-in customer |
 
 The app is served from a host of its own, never the store's: pages of one host can read each other. Both hosts must belong to one registrable domain, or the browser does not send the cookie. Both routes need `Origin` equal to `WEB_ORIGIN`, the app's; a missing one is refused. Any other route refuses a wrong `Origin` and takes a missing one, as the native apps send none. Answers carry CORS headers for that one origin. `IDENTITY_COOKIE` can name `__Host-sr_cust`, which no other host of the domain can plant. The service sends the store only the `sr_cust` cookie, to `GET /v1/shop/auth/me`, with `x-store-slug` and `x-forwarded-host` taken from its own settings, never from the caller. The account is `sellright:<store>:<customer id>`, never the address. A customer whose address is unconfirmed is refused. A store that does not answer is `502`, not signed out.

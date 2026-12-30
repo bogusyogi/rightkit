@@ -77,6 +77,10 @@ rsa = { version = "0.10", default-features = false, features = ["std", "encoding
 tokio = { version = "1", features = ["rt"] }
 rightkit-vault-sync-server = { version = "0.3.1", path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
 
+# The test server's SQLite: Windows has none of its own to link.
+[target.'cfg(windows)'.dev-dependencies]
+rightkit-db = { version = "0.5.14", path = "../rightkit-db", default-features = false, features = ["bundled"] }
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

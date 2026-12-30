@@ -25,7 +25,7 @@
 //! a run ends. A message goes persisted (`<id>.txt`), claimed (`claimed/<id>.<secs>.claimed`),
 //! emitted (`claimed/<id>.<secs>.sent`, after the output was written; the sender's `seen` receipt
 //! is sent then, and `claimed/<id>.pending` says the body is not confirmed yet) and confirmed
-//! (a later run finds the message header in the chat's transcript, `confirm_bodies`: the mark goes
+//! (a later run finds the whole body in the chat's transcript, `confirm_bodies`: the mark goes
 //! and the sender gets `picked-up`). A claim never emitted (crash, closed pipe) is
 //! given back to the inbox after 120 s, and so is a body still unconfirmed after 120 s when the
 //! transcript was read and did not show it (the harness threw the output away), once
@@ -163,7 +163,7 @@ pub struct HookActivity {
 
 /// A message a hook run holds: persisted -> claimed (`claimed/<id>.<secs>.claimed`, the claim time
 /// in the name so a crash leaves the age readable) -> emitted (`claimed/<id>.sent`, once the hook's
-/// output was written) -> confirmed (the transcript shows its header, `confirm_bodies`).
+/// output was written) -> confirmed (the transcript holds its whole body, `confirm_bodies`).
 pub struct Claimed {
     pub id: String,
     pub path: PathBuf,
@@ -175,8 +175,6 @@ pub struct Claims {
     pub held: Vec<Claimed>,
     pub refused: Vec<String>,
 }
-
-pub const SCAN_CHUNK: usize = 1024 * 1024;
 
 /// A body the Codex hook emitted that its chat's transcript did not show within
 /// `CLAIM_TIMEOUT_SECS` (see `confirm_bodies`).
