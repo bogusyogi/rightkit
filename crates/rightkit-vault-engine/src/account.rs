@@ -26,9 +26,8 @@ use std::time::Duration;
 use rightkit_account_client::{
     self as client, AppSignIn, ClientError, Request, SignedIn, Transport, WARD,
 };
-use rightkit_http::{Client, ClientConfig, Request as HttpRequest};
+use rightkit_http::{CancelToken, Client, ClientConfig, Request as HttpRequest};
 use rightkit_oauth::callback::{CallbackListener, CallbackOptions};
-use rightkit_oauth::CancelToken;
 use rightkit_password_vault::engine::{CommandSet, JobResult, Sink};
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, WorkerTarget};
 use serde_json::{json, Value};
