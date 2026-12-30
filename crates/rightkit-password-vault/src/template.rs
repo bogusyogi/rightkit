@@ -94,7 +94,7 @@ const API_CREDENTIAL_FIELDS: &[FieldSpec] = &[
 ];
 
 const SSH_KEY_FIELDS: &[FieldSpec] = &[
-    secret_req("private_key", FieldKind::Secret),
+    secret_req("private_key", FieldKind::Multiline),
     // The passphrase that unlocks the key.
     secret_opt("password", FieldKind::Secret),
     opt("public_key", FieldKind::Multiline),
@@ -184,7 +184,7 @@ const SERVER_FIELDS: &[FieldSpec] = &[
     req("host", FieldKind::Text),
     opt("port", FieldKind::Number),
     secret_opt("password", FieldKind::Secret),
-    secret_opt("private_key", FieldKind::Secret),
+    secret_opt("private_key", FieldKind::Multiline),
 ];
 
 const DATABASE_FIELDS: &[FieldSpec] = &[
@@ -199,7 +199,7 @@ const CERTIFICATE_FIELDS: &[FieldSpec] = &[
     req("domain", FieldKind::Text),
     opt("issuer", FieldKind::Text),
     opt("expires", FieldKind::Date),
-    secret_opt("private_key", FieldKind::Secret),
+    secret_opt("private_key", FieldKind::Multiline),
 ];
 
 const FEDERATED_SIGN_IN_FIELDS: &[FieldSpec] = &[
@@ -210,7 +210,7 @@ const FEDERATED_SIGN_IN_FIELDS: &[FieldSpec] = &[
 
 const CRYPTO_WALLET_FIELDS: &[FieldSpec] = &[
     secret_opt("recovery_phrase", FieldKind::Multiline),
-    secret_opt("private_key", FieldKind::Secret),
+    secret_opt("private_key", FieldKind::Multiline),
     secret_opt("password", FieldKind::Secret),
     secret_opt("pin", FieldKind::Secret),
     opt("address", FieldKind::Text),
