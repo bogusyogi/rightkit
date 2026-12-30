@@ -1,6 +1,6 @@
 # RightKitSwift changelog
 
-## Unreleased
+## 0.21.0 - 2026-12-30
 
 - Breaking (`RightKitVaultProvider`, `RightKitVaultProviderFFI`): vault provider ABI 9 (`rightkit-vault-provider-ffi` 0.5.0). `VaultCopyItemLibrary` requires `vaultItems(path:key:requestJSON:)`. New `VaultItemsModel`: every item kind, edit, trash, restore, delete, import, password strength and check-up.
 - `VaultProviderController.presentNoMatch(sites:oneTimeCodesOnly:onClose:)`: the host can say that the vault has nothing for this place. The default ends the request at once, as before.
