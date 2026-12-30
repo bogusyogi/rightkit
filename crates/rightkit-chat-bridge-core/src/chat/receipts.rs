@@ -508,34 +508,44 @@ pub fn hook_refused(store: &Store, msg_id: &str) {
     );
 }
 
+/// What a sender can do about a message the receiving chat holds or dropped.
+pub const HOLD_ADVICE: &str = "Approve it in that chat, or set its crossSessionInbound to accept";
+
 /// A chat's own notice about message `msg_id` (its `peer_message_status` frame, from the reply
-/// hub): `delivered` after a hold means released, `refused`, `denied` and `dropped` refused, and
-/// `expired` expired. Other statuses change nothing.
+/// hub): `delivered` after a hold means released, `held` is reported held, `refused`, `denied`,
+/// `dropped` and `expired` refused, each with the reason and what to do. Other statuses change
+/// nothing.
 pub fn from_chat_status(store: &Store, msg_id: &str, status: &str, reason: &str) {
     let state = match status {
         "delivered" => RELEASED,
-        "refused" | "denied" | "dropped" => REFUSED,
-        "expired" => EXPIRED,
+        "held" | "hold" => HELD,
+        "refused" | "denied" | "dropped" | "expired" => REFUSED,
         _ => return,
     };
     super::trace::resumed(
         store,
         msg_id,
         "claude_pickup_wait",
-        if state == RELEASED {
-            "reported_delivered"
-        } else if state == EXPIRED {
-            "expired"
-        } else {
-            "refused"
+        match status {
+            "delivered" => "reported_delivered",
+            "held" | "hold" => "held",
+            "expired" => "expired",
+            _ => "refused",
         },
     );
-    let detail = if reason.trim().is_empty() {
-        "the chat said so"
-    } else {
-        reason
+    let reason = reason.trim();
+    let detail = match status {
+        "delivered" if reason.is_empty() => "the chat said so".to_string(),
+        "delivered" => reason.to_string(),
+        "held" | "hold" => format!("Held for approval. {HOLD_ADVICE}. {reason}"),
+        "expired" => {
+            format!("Held and expired undelivered. {HOLD_ADVICE}, then send again. {reason}")
+        }
+        other => format!(
+            "The receiving chat reported it {other}; send again only if it should get it. {reason}"
+        ),
     };
-    note_route(store, msg_id, state, detail);
+    note_route(store, msg_id, state, detail.trim());
 }
 
 /// Report through the route saved for `msg_id` (the sender and the chat it went to).
@@ -846,5 +856,7 @@ pub fn take_notice(store: &Store, session: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+#[cfg(test)]
+mod notice_tests;
 #[cfg(test)]
 mod pickup_tests;
