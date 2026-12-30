@@ -945,6 +945,8 @@ pub mod tests {
         let file = outside.path().join("left-by-the-shell.txt");
         std::fs::write(&file, "found").unwrap();
         let args = json!({"path": file.to_str().unwrap()});
+        // The deny list applies on top, and on Windows a user's temporary folder lies in `AppData`.
+        let denied = file.components().any(|part| part.as_os_str() == "AppData");
         for (mode, readable) in [
             (PermissionMode::Ask, false),
             (PermissionMode::AutoSafe, true),
@@ -953,7 +955,13 @@ pub mod tests {
             let mut ctx = ctx(dir.path());
             ctx.permission_mode = mode;
             let result = ReadFileTool.execute(args.clone(), &ctx).await;
-            assert_eq!(result.content.contains("found"), readable, "{mode:?}");
+            let content = result.content;
+            assert_eq!(content.contains("found"), readable && !denied, "{mode:?}");
+            assert_eq!(
+                content.contains("deny-glob"),
+                readable && denied,
+                "{mode:?}"
+            );
         }
     }
 

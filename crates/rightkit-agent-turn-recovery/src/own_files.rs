@@ -407,7 +407,12 @@ mod tests {
         }
         // Not joined to `root`: in the long form that Windows gives it, `..` is resolved at once.
         assert!(!own.all_own(root, &[dir.path().join("../x")], true));
-        assert!(!own.all_own(root, &[PathBuf::from("/etc/hosts")], false));
+        let elsewhere = if cfg!(windows) {
+            r"C:\Windows\System32\drivers\etc\hosts"
+        } else {
+            "/etc/hosts"
+        };
+        assert!(!own.all_own(root, &[PathBuf::from(elsewhere)], false));
         std::thread::sleep(Duration::from_millis(40));
         std::fs::write(root.join("later.txt"), "the user's, between calls").unwrap();
         assert!(!own.all_own(root, &at(&["later.txt"]), false));
