@@ -13,7 +13,7 @@ use rightkit_circle_key::{
     new_id, verify_signature, Chain, Checker, Keys, Refused, Removed, Sign, Signed, CLOCK_SKEW_SECS,
 };
 use tokio::sync::{mpsc, watch};
-use tokio::time::{sleep, timeout, Instant};
+use tokio::time::{timeout, Instant};
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 

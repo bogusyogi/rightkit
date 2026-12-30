@@ -50,6 +50,16 @@ impl Party {
         }
     }
 
+    /// The same party again, to move into a stand-in mailbox.
+    pub fn copy(&self) -> Party {
+        Party {
+            keys: Keys::from_seeds(&self.seeds.0, &self.seeds.1).unwrap(),
+            seeds: self.seeds,
+            address: self.address.clone(),
+            chain: self.chain.clone(),
+        }
+    }
+
     pub fn who(&self) -> Who {
         match &self.chain {
             Some(chain) => Who::Cloud(chain.clone()),

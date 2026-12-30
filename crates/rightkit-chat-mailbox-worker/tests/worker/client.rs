@@ -39,13 +39,13 @@ impl Inbox for Keep {
 
 pub struct Running {
     pub client: Client,
-    received: mpsc::UnboundedReceiver<Received>,
-    refused: mpsc::UnboundedReceiver<String>,
-    removed: mpsc::UnboundedReceiver<Removed>,
+    pub received: mpsc::UnboundedReceiver<Received>,
+    pub refused: mpsc::UnboundedReceiver<String>,
+    pub removed: mpsc::UnboundedReceiver<Removed>,
 }
 
 impl Running {
-    async fn received(&mut self) -> Received {
+    pub async fn received(&mut self) -> Received {
         tokio::time::timeout(WAIT, self.received.recv())
             .await
             .expect("a message in time")
@@ -84,7 +84,7 @@ pub fn trust(computers: &[&Party], owner: &Party) -> Trust {
     }
 }
 
-fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Proxy) -> Running {
+pub fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Proxy) -> Running {
     let (stored, received) = mpsc::unbounded_channel();
     let (not_taken, refused) = mpsc::unbounded_channel();
     let (gone, removed) = mpsc::unbounded_channel();

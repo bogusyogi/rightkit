@@ -8,7 +8,8 @@ use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, Reason, State, Wh
 use rightkit_circle_key::{new_id, Removals};
 use rightkit_circle_list::Circle;
 use rightkit_vault_sync::{
-    recovery_device_seeds, Action, Config as VaultConfig, DeviceKeys, RosterEntry, SyncClient,
+    recovery_device_seeds, sign_in_device_keys, Action, Config as VaultConfig, DeviceKeys,
+    RosterEntry, SyncClient,
 };
 use tokio::sync::mpsc;
 use tungstenite::Message;
@@ -148,6 +149,8 @@ fn only_an_active_device_of_the_list_is_a_computer() {
     .unwrap();
     let recovery = DeviceKeys::from_seeds(&sign, &enc).unwrap();
     member.enroll_recovery(&recovery).unwrap();
+    let sign_in_entry = sign_in_device_keys(&[9; 32], ACCOUNT).unwrap();
+    member.enroll_sign_in_device(&sign_in_entry).unwrap();
     let mut entries = member.roster().entries().to_vec();
     append(&mut entries, Action::Enroll, &first.device, &second.device);
     let worker = start(&first.device, &entries, &[]);
@@ -166,6 +169,23 @@ fn only_an_active_device_of_the_list_is_a_computer() {
             }
         ));
     }
+    // Nor is the sign-in entry, which is in the list for signing in on a browser.
+    let sign_in_address = sign_in_entry.id().to_string();
+    let (_, answer) = worker.sign_in_with(
+        &sign_in_address,
+        Who::Device(sign_in_address.clone()),
+        |bytes| sign_in_entry.sign(bytes),
+    );
+    assert!(
+        matches!(
+            answer,
+            FromMailbox::Refused {
+                reason: Reason::NotAdmitted,
+                ..
+            }
+        ),
+        "{answer:?}"
+    );
     let address = recovery.id().to_string();
     let (_, answer) = worker.sign_in_with(&address, Who::Device(address.clone()), |bytes| {
         recovery.sign(bytes)
@@ -311,4 +331,76 @@ fn a_list_that_cannot_be_read_admits_nobody_and_drops_nothing() {
     std::thread::sleep(Duration::from_secs(25));
     let mut receiver = worker.connect(&first.party);
     assert_eq!(receiver.delivered_envelope().id, id);
+}
+
+/// What a removed computer's grant sent is dropped also after the session that sent it has ended.
+#[test]
+fn m5_removing_the_computer_that_granted_a_session_drops_what_it_sent() {
+    let (first, second) = (computer(), computer());
+    let mut entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[]);
+    let cloud = Cloud::new(&second.party, 3600);
+    let session = cloud.session(3);
+    let mut link = worker.connect(&session);
+    let id = new_id().unwrap();
+    link.send(&session.envelope(&worker, &first.party, &id, "left behind"));
+    assert_eq!(link.read(), receipt(&id, State::Held));
+    link.socket
+        .get_ref()
+        .set_read_timeout(Some(CHECK_WAIT))
+        .unwrap();
+    assert_eq!(link.end(), "credential ended");
+    // Past the alarm that forgets the session.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(
+        worker.sql("SELECT COUNT(*) AS n FROM sessions")[0]["n"],
+        0,
+        "the session is forgotten"
+    );
+    append(&mut entries, Action::Revoke, &first.device, &second.device);
+    worker.list(&entries);
+    std::thread::sleep(Duration::from_secs(21)); // past the age at which the list is read again
+    let mut receiver = worker.connect(&first.party);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(receiver.deliveries().is_empty(), "nothing of it arrives");
+    assert_eq!(
+        worker.sql("SELECT state, why FROM messages"),
+        serde_json::json!([{"state": "refused", "why": "removed"}])
+    );
+}
+
+#[test]
+fn l6_while_the_list_cannot_be_read_nothing_is_forgotten() {
+    let (first, second) = (computer(), computer());
+    let entries = first_list(&first, &[&second]);
+    let worker = start(&first.device, &entries, &[("CIRCLE_MAX_AGE_SECONDS", "3")]);
+    let mut link = worker.connect(&second.party);
+    // A removal old enough that it would be forgotten at the next look.
+    let old = now_ms() as u64 / 1000 - 91 * 24 * 3600;
+    link.say(&FromClient::Removals {
+        list: Removals {
+            seq: 1,
+            issued_at: old,
+            removed: vec!["a".repeat(32)],
+        }
+        .signed(&second.party.keys),
+    });
+    assert!(matches!(link.read(), FromMailbox::Removed { .. }));
+    worker.list(&[]);
+    // Asking keeps the same memory awake until the list is too old and the mailbox closes.
+    loop {
+        link.say(&FromClient::Status {
+            id: new_id().unwrap(),
+        });
+        match link.socket.read().expect("an answer or a close") {
+            Message::Close(_) => break,
+            _ => std::thread::sleep(Duration::from_secs(1)),
+        }
+    }
+    std::thread::sleep(Duration::from_secs(62));
+    assert_eq!(
+        worker.sql("SELECT COUNT(*) AS n FROM removed")[0]["n"],
+        1,
+        "kept"
+    );
 }

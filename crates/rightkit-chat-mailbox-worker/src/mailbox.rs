@@ -194,6 +194,11 @@ fn reason_of(why: Option<&str>) -> Option<Reason> {
     why.and_then(|why| serde_json::from_value(serde_json::Value::String(why.to_owned())).ok())
 }
 
+/// The time to sign in is over, whether or not the alarm that closes the connection has come.
+fn too_late(since: u64, now: u64) -> bool {
+    now.saturating_sub(since) >= SIGN_IN_SECS
+}
+
 fn is_open(socket: &WebSocket) -> bool {
     let socket: &worker::web_sys::WebSocket = socket.as_ref();
     socket.ready_state() == 1
@@ -631,7 +636,7 @@ impl Mailbox {
         nonce: &str,
         signature: &str,
     ) -> Result<()> {
-        if now().saturating_sub(seat.since) >= SIGN_IN_SECS {
+        if too_late(seat.since, now()) {
             close(socket, "sign-in timed out");
             return Ok(());
         }
@@ -1343,5 +1348,16 @@ impl Mailbox {
             }
             None => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{too_late, SIGN_IN_SECS};
+
+    #[test]
+    fn l7_a_hello_after_ten_seconds_is_too_late() {
+        assert!(!too_late(100, 100 + SIGN_IN_SECS - 1));
+        assert!(too_late(100, 100 + SIGN_IN_SECS));
     }
 }
