@@ -26,10 +26,15 @@ pub struct Backup {
 impl Backup {
     /// Whether `opened` (the vault's file once it has opened) is the vault this file's header names.
     pub fn header_matches(&self, opened: &[u8]) -> bool {
+        // A backup of a locked vault has no integrity value, and one made without a code no wrap for it. Neither says
+        // which vault this is; everything else must be there and equal.
+        let Some(mut named) = self.header.as_object().cloned() else {
+            return false;
+        };
+        named.remove("integrity");
+        named.remove("recoveryWrap");
         Header::from_file(opened).is_some_and(|held| {
-            held.vault_id == self.account
-                && Header::from_value(&self.header)
-                    .is_some_and(|named| named.stable_value() == held.stable_value())
+            held.vault_id == self.account && Value::Object(named) == held.stable_value()
         })
     }
 }

@@ -600,6 +600,16 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
             Arc::new(move || sync.is_backed_up())
         });
         copy.keep_current(engine.notice)?;
+        // A vault set aside takes its copy and key with it at once, not at the next look.
+        sync.on_vault_gone({
+            let copy = Arc::clone(&copy);
+            let notice = engine.notice;
+            Arc::new(move || {
+                if copy.refresh().is_err() {
+                    notice("the AutoFill copy of the old vault could not be removed");
+                }
+            })
+        });
         inner = hook(copy, inner);
     }
     if let Some(sync) = passkey_sync(config)? {
@@ -788,6 +798,7 @@ mod tests {
             "vault.sync.sign_in_begin",
             "vault.sync.sign_in_finish",
             "vault.sync.take_header",
+            "vault.sync.set_aside",
             "vault.recovery.kit",
             "vault.recovery.status",
             "vault.recovery.setup",

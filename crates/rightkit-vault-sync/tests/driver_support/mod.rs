@@ -42,6 +42,8 @@ pub struct Log {
     pub checkpoints: BTreeMap<DeviceId, SignedCheckpoint>,
     pub wraps: Vec<KeyWrap>,
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Attached files do not arrive.
+    pub refuse_files: bool,
     /// Another device's entries, which arrive just before the next one that is appended.
     pub late: Vec<RosterEntry>,
     /// The code every new device list entry is refused with.
@@ -399,7 +401,13 @@ impl FileStore for MemServer {
         held(&self.0).files.get(id).cloned().ok_or_else(missing)
     }
     fn put(&self, id: &str, _: &str, sealed: Vec<u8>) -> Answer<()> {
-        held(&self.0).files.insert(id.into(), sealed);
+        let mut log = held(&self.0);
+        if log.refuse_files {
+            return Err(TransportError::Unavailable {
+                retry_after_ms: None,
+            });
+        }
+        log.files.insert(id.into(), sealed);
         Ok(())
     }
     fn delete(&self, ids: &[String]) -> Answer<()> {
@@ -719,6 +727,13 @@ pub fn opens(device: &Device, password: &str) -> bool {
 /// Joins a new device by carrying every message by hand.
 pub fn join(approver: &Device, server: &MemServer) -> R<Device> {
     let new = Device::new("second", server)?;
+    join_as(approver, &new)?;
+    new.sync()?;
+    Ok(new)
+}
+
+/// [`join`] for a device the test made.
+pub fn join_as(approver: &Device, new: &Device) -> R {
     new.run(
         "vault.sync.configure",
         json!({ "host": "sync.example.com" }),
@@ -740,7 +755,7 @@ pub fn join(approver: &Device, server: &MemServer) -> R<Device> {
         device.run(method, params)
     };
     let shown = step(
-        &new,
+        new,
         "vault.sync.join_offer",
         &here,
         "offer",
@@ -750,15 +765,9 @@ pub fn join(approver: &Device, server: &MemServer) -> R<Device> {
     let code = step(approver, approve, &there, "reveal", &shown["reveal"])?;
     assert_eq!(code["code"], shown["code"]);
     let draft = step(approver, approve, &there, "code", &shown["code"])?;
-    step(
-        &new,
-        "vault.sync.join_confirm",
-        &here,
-        "code",
-        &code["code"],
-    )?;
+    step(new, "vault.sync.join_confirm", &here, "code", &code["code"])?;
     let signed = step(
-        &new,
+        new,
         "vault.sync.join_countersign",
         &here,
         "draft",
@@ -785,6 +794,5 @@ pub fn join(approver: &Device, server: &MemServer) -> R<Device> {
     last["password"] = json!(PASSPHRASE);
     let joined = new.run("vault.sync.join_finish", last)?;
     assert_eq!(joined["joined"], true);
-    new.sync()?;
-    Ok(new)
+    Ok(())
 }
