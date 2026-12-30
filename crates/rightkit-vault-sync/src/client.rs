@@ -51,7 +51,7 @@ use crate::keydist::{KeyBook, KeyBookMeta, KeyWrap, RotationDemand};
 use crate::ops::{OpDraft, OpKind, SignedOp, MAX_CIPHERTEXT};
 use crate::pairing::{ApproverSession, PairingOffer, PairingRequest};
 use crate::roster::{Action, Applied, Roster, RosterEntry};
-use crate::state::{derive, Derived, ItemView, Refusal, StoredOp};
+use crate::state::{derive, Derived, ItemView, Refusal, Revision, StoredOp};
 use crate::transport::{
     AppendOutcome, PushItem, PushOutcome, RefusalCode, SyncServer, TransportError,
 };
@@ -364,21 +364,13 @@ impl SyncClient {
     /// Items left without content, as (collection, item): the log served a revision emptied, and every operation that
     /// superseded it is refused here. The pass goes on; this is how it is told.
     pub fn items_without_content(&self) -> BTreeSet<(String, String)> {
-        let refused = &self.st.derived.refused;
-        let logged = || {
-            self.st
-                .ops
-                .iter()
-                .filter(|(id, s)| s.server_seq.is_some() && !refused.contains_key(*id))
-                .map(|(_, s)| &s.op)
-        };
-        let superseded: BTreeSet<&str> = logged()
-            .flat_map(|op| op.parents.iter().map(String::as_str))
-            .collect();
-        logged()
-            .filter(|op| op.kind == OpKind::Put && op.ciphertext.is_empty())
-            .filter(|op| !superseded.contains(op.revision.as_str()))
-            .map(|op| (op.collection.clone(), op.item.clone()))
+        let empty = |head: &Revision| head.kind == OpKind::Put && head.ciphertext.is_empty();
+        self.st
+            .derived
+            .items
+            .values()
+            .filter(|view| view.heads.iter().any(empty))
+            .map(|view| (view.collection.clone(), view.item.clone()))
             .collect()
     }
 
