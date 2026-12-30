@@ -4,10 +4,10 @@
 //! `rightkit_vault_provider::{signin, phone}` so iOS and Android share one verified Rust implementation.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rightkit_vault_provider::net::{Http, Https};
-use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin};
+use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin, Reached};
 use rightkit_vault_provider::{cloudflare, phone, signin, Failure};
 use rightkit_vault_sync::wire::base64_encode;
 use rightkit_vault_sync::SyncServer;
@@ -124,77 +124,130 @@ fn drawn(screen: JoinScreen) -> Value {
 }
 
 /// The one pairing in progress. It lives as long as the process: a phone that loses it starts again.
-static JOINING: Mutex<Option<PhoneJoin>> = Mutex::new(None);
+struct Joining {
+    /// Moves on every begin, close and wipe: a call that started under an older one keeps and installs nothing.
+    generation: u64,
+    join: Option<PhoneJoin>,
+    /// While a step has the pairing out: the screen that stays drawn.
+    stepping: Option<Value>,
+}
+
+impl Joining {
+    fn end(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.join = None;
+        self.stepping = None;
+        self.generation
+    }
+}
+
+/// Never held over a request.
+static JOINING: Mutex<Joining> = Mutex::new(Joining {
+    generation: 0,
+    join: None,
+    stepping: None,
+});
+
+fn joining() -> MutexGuard<'static, Joining> {
+    JOINING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn closed() -> Value {
+    json!({ "screen": "closed" })
+}
+
+/// The same reply as the C path: `open_screen` says the pairing goes on.
+fn refusal(failure: &Failure, open: Option<&Value>) -> Value {
+    let mut refused = json!({
+        "screen": "refused", "code": failure.code, "message": failure.detail,
+    });
+    if let (Some(open), Some(map)) = (open, refused.as_object_mut()) {
+        for (from, to) in [("screen", "open_screen"), ("code", "pairing_code")] {
+            if let Some(field) = open.get(from) {
+                map.insert(to.to_string(), field.clone());
+            }
+        }
+    }
+    refused
+}
+
+/// One step at a time; a second one is refused as `busy` while the pairing stays open.
+fn step_pairing(http: &dyn Http, code: Option<&str>) -> Result<Value, Failure> {
+    let (generation, mut join) = {
+        let mut state = joining();
+        if let Some(open) = &state.stepping {
+            let busy = Failure::new("busy", "a pairing step is already running");
+            return Ok(refusal(&busy, Some(open)));
+        }
+        let join = state
+            .join
+            .take()
+            .ok_or_else(|| Failure::new("not_found", "no pairing is open"))?;
+        state.stepping = Some(join.still_open().map_or(Value::Null, drawn));
+        (state.generation, join)
+    };
+    let reached = join.reach(http, code);
+    // Held from the check through the install, so that a close or wipe is wholly before or after it.
+    let mut state = joining();
+    if state.generation != generation {
+        return Ok(closed());
+    }
+    state.stepping = None;
+    let stepped = reached.and_then(|reached| match reached {
+        Reached::Screen(screen) => Ok(screen),
+        Reached::Bundle(bundle) => join.complete(&bundle),
+    });
+    Ok(match stepped {
+        Ok(screen) => {
+            if !matches!(screen, JoinScreen::Done(_)) {
+                state.join = Some(join);
+            }
+            drawn(screen)
+        }
+        Err(failure) => {
+            let open = join.still_open().map(drawn);
+            if open.is_some() {
+                state.join = Some(join);
+            }
+            refusal(&failure, open.as_ref())
+        }
+    })
+}
 
 /// Answers `{screen}`: `waiting_offer`, `confirm_code` (with `code` and `approver`), `waiting_bundle`, `closed`, or
 /// `done` with what [`sign_in`] answers. A refused step is `refused` with `code`, and, while the pairing is still
-/// open, `open_screen` (with `pairing_code` on `confirm_code`).
+/// open, `open_screen` (with `pairing_code` on `confirm_code`). A call the pairing was ended under answers `closed`.
 fn pair(
     http: &dyn Http,
     vault_path: &Path,
     request: PairingRequest,
     account_password: &str,
 ) -> Result<Value, Failure> {
-    let mut joining = JOINING.lock().unwrap_or_else(PoisonError::into_inner);
     match request {
         PairingRequest::Begin {
             email,
             totp,
             invitation,
         } => {
-            *joining = None;
+            let generation = joining().end();
             let login = signin::Login {
                 email: &email,
                 account_password,
                 totp: totp.as_deref().filter(|s| !s.is_empty()),
             };
             let state = state_path(vault_path);
-            *joining = Some(PhoneJoin::begin(
-                http,
-                &login,
-                &invitation,
-                vault_path,
-                &state,
-            )?);
+            let begun = PhoneJoin::begin(http, &login, &invitation, vault_path, &state);
+            let mut current = joining();
+            if current.generation != generation {
+                return Ok(closed());
+            }
+            current.join = Some(begun?);
             Ok(json!({ "screen": "waiting_offer" }))
         }
-        PairingRequest::Step { code } => {
-            let join = joining
-                .as_mut()
-                .ok_or_else(|| Failure::new("not_found", "no pairing is open"))?;
-            let stepped = join.step(http, code.as_deref());
-            let open = join.still_open();
-            Ok(match stepped {
-                Ok(screen) => {
-                    if matches!(screen, JoinScreen::Done(_)) {
-                        *joining = None;
-                    }
-                    drawn(screen)
-                }
-                // The same reply as the C path: `open_screen` says the pairing goes on.
-                Err(failure) => {
-                    let mut refused = json!({
-                        "screen": "refused", "code": failure.code, "message": failure.detail,
-                    });
-                    match (open, refused.as_object_mut()) {
-                        (Some(open), Some(map)) => {
-                            let open = drawn(open);
-                            for (from, to) in [("screen", "open_screen"), ("code", "pairing_code")]
-                            {
-                                if let Some(field) = open.get(from) {
-                                    map.insert(to.to_string(), field.clone());
-                                }
-                            }
-                        }
-                        _ => *joining = None,
-                    }
-                    refused
-                }
-            })
-        }
+        PairingRequest::Step { code } => step_pairing(http, code.as_deref()),
         PairingRequest::Close => {
-            *joining = None;
-            Ok(json!({ "screen": "closed" }))
+            joining().end();
+            Ok(closed())
         }
     }
 }
@@ -374,8 +427,11 @@ fn sync_pass_with(
     )
 }
 
-/// Remove the vault and sync state files on sign-out.
+/// Remove the vault and sync state files on sign-out, and end an open pairing with its secrets. A step still out
+/// drops them when it returns.
 pub fn wipe(vault_path: &Path) -> Result<Value, Failure> {
+    let mut pairing = joining();
+    pairing.end();
     phone::wipe(vault_path, &state_path(vault_path))?;
     Ok(json!({ "wiped": true }))
 }

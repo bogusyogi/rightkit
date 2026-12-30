@@ -85,7 +85,7 @@ private struct CloudflareReply: Decodable {
 @Observable
 public final class VaultPhoneAccount {
     public private(set) var screen: VaultPhoneScreen?
-    public private(set) var busy = false
+    public var busy: Bool { running || pairingCall }
     public private(set) var error: String?
     /// The pairing in progress, as Rust last named it; nil once it is over.
     public private(set) var pairing: VaultPairingStep?
@@ -93,7 +93,12 @@ public final class VaultPhoneAccount {
     @ObservationIgnored private let library: any PhoneVaultLibrary
     @ObservationIgnored private let phone: VaultPhoneSync
     @ObservationIgnored private let vaultURL: URL?
-    @ObservationIgnored private var join: OpaquePointer?
+    private var running = false
+    private var pairingCall = false
+    @ObservationIgnored private var join: OwnedJoin?
+    /// Moves on every cancel: an answer asked for under an older one changes nothing on screen and adopts nothing.
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var adoptions = 0
     @ObservationIgnored private var activeRecoveryCode: String?
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, phone: VaultPhoneSync) {
@@ -180,43 +185,63 @@ public final class VaultPhoneAccount {
 
     public func pair(_ login: VaultAccountLogin, invitation: String) async {
         cancel()
-        busy = true
-        defer { busy = false }
+        let current = generation
+        pairingCall = true
+        defer { if current == generation { pairingCall = false } }
         do {
             let request = try JSONSerialization.data(withJSONObject: try files().merging(login.fields) { a, _ in a }
                 .merging(["invitation": invitation]) { a, _ in a })
             let library = self.library
             let begun = try await Task.detached { try library.joinBegin(requestJSON: request) }.value
-            join = begun.handle
+            // Owned at once: a begin that was cancelled meanwhile closes its handle on the way out.
+            let opened = begun.handle.map { OwnedJoin($0, library: library) }
+            guard current == generation else { return }
+            join = opened
             try await show(begun.reply)
+            guard current == generation else { return }
             drawPairing()
         } catch {
-            self.error = "Could not start pairing."
+            if current == generation { self.error = "Could not start pairing." }
         }
     }
 
     /// Takes the pairing as far as it can go now; `code` is what the person read off the other device.
     public func step(code: String? = nil) async {
         guard let join, !busy else { return }
-        busy = true
-        defer { busy = false }
+        let current = generation
+        let adopted = adoptions
+        pairingCall = true
+        defer { if current == generation { pairingCall = false } }
         do {
-            let library = self.library
-            let handle = UncheckedHandle(join)
-            let reply = try await Task.detached { try library.joinStep(handle.value, code: code) }.value
+            let reply = try await Task.detached { try join.step(code: code) }.value
+            guard current == generation else { return discardLate(reply, adoptedBefore: adopted) }
             try await show(reply)
+            guard current == generation else { return }
             drawPairing()
         } catch {
-            self.error = "Pairing was refused."
+            if current == generation { self.error = "Pairing was refused." }
         }
     }
 
+    /// Ends the pairing on screen. A call still out keeps its handle alive and closes it when it returns.
     public func cancel() {
-        if let join { library.joinClose(join) }
+        generation += 1
+        pairingCall = false
         join = nil
         pairing = nil
         screen = nil
         error = nil
+    }
+
+    /// Rust writes the vault files inside the step that answers `done`. When that answer is for a cancelled pairing they
+    /// are removed, unless something has been adopted since or another request is writing them.
+    private func discardLate(_ reply: Data, adoptedBefore: Int) {
+        guard (try? JSONDecoder().decode(VaultPhoneScreen.self, from: reply))?.screen == "done",
+              !running, adoptions == adoptedBefore, var request = try? files() else { return }
+        request["op"] = "wipe"
+        guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
+        // Local file removal only; done here so that no new pairing starts in between.
+        _ = try? library.phoneAccount(requestJSON: data)
     }
 
     private func drawPairing() {
@@ -229,17 +254,14 @@ public final class VaultPhoneAccount {
         default:
             pairing = VaultPairingStep(screen: next.screen, code: next.code)
         }
-        if pairing == nil, let join {
-            library.joinClose(join)
-            self.join = nil
-        }
+        if pairing == nil { join = nil }
     }
 
     private func run(_ request: () throws -> [String: Any]) async {
         guard !busy else { return }
-        busy = true
+        running = true
         error = nil
-        defer { busy = false }
+        defer { running = false }
         do {
             var data = try JSONSerialization.data(withJSONObject: try request())
             defer { data.resetBytes(in: 0..<data.count) }
@@ -270,16 +292,29 @@ public final class VaultPhoneAccount {
             } else {
                 nil
             }
+        let current = generation
+        adoptions += 1
         try await phone.adopt(account: account, origin: origin, signSeed: sign, encSeed: enc, rootKey: root,
                               pendingRecovery: pendingRecovery)
-        if let join { library.joinClose(join) }
-        join = nil
+        if current == generation { join = nil }
     }
 }
 
-/// The pairing handle crosses to one background task at a time (`busy`).
-private struct UncheckedHandle: @unchecked Sendable {
-    let value: OpaquePointer
-    init(_ value: OpaquePointer) { self.value = value }
+/// The one owner of a pairing handle. It is closed once, when the last reference goes, and a running step holds one.
+private final class OwnedJoin: @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let library: any PhoneVaultLibrary
+
+    init(_ handle: OpaquePointer, library: any PhoneVaultLibrary) {
+        self.handle = handle
+        self.library = library
+    }
+
+    /// One at a time: `busy` on the main actor admits no second step of the same pairing.
+    func step(code: String?) throws -> Data {
+        try withExtendedLifetime(self) { try library.joinStep(handle, code: code) }
+    }
+
+    deinit { library.joinClose(handle) }
 }
 #endif

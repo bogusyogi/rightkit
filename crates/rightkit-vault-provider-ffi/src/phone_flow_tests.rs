@@ -17,6 +17,9 @@ const SLOT: &str = "00112233445566778899aabbccddeeff";
 const SECRET: &str = "ffeeddccbbaa99887766554433221100";
 const PASSWORD: &str = "made up words for a test vault";
 
+/// Android holds one pairing per process: the tests that use it take turns.
+static ANDROID: Mutex<()> = Mutex::new(());
+
 fn field<'a>(value: &'a Value, name: &str) -> R<&'a str> {
     value
         .get(name)
@@ -202,6 +205,7 @@ fn approving(vault: &Vault) -> R<Cloud> {
 fn android_joins_to_the_same_vault_and_screens_as_the_c_path() -> R {
     use rightkit_android::sync_flow::{sign_in_with, state_path};
 
+    let _turn = ANDROID.lock().unwrap_or_else(|e| e.into_inner());
     let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
     let account = vault.account().to_string();
     let invitation = format!("RPI1~{account}~{SLOT}~{SECRET}");
@@ -307,6 +311,7 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
         shown.get("code").and_then(Value::as_str),
         Some(held().code.as_str())
     );
+    assert_eq!(join.step(&cloud, None)?, shown, "the code stays on screen");
     assert!(join.step(&cloud, Some("not it")).is_err());
     assert!(!path.exists());
 
@@ -340,6 +345,124 @@ fn the_third_wrong_code_ends_the_pairing() -> R {
         assert_eq!(wrong.get("screen"), Some(&json!("refused")), "{wrong}");
         assert_eq!(wrong.get("open_screen").is_some(), open, "{wrong}");
     }
+    Ok(())
+}
+
+/// The same cloud, with calls made on the pairing while a relay read of one of its steps is still out.
+struct Meanwhile<'a> {
+    cloud: &'a Cloud,
+    path: &'a Path,
+    calls: Mutex<Vec<Value>>,
+    answers: Mutex<Vec<Value>>,
+}
+
+impl Http for Meanwhile<'_> {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), Failure> {
+        if method == "GET" {
+            let calls = std::mem::take(&mut *self.calls.lock().unwrap_or_else(|e| e.into_inner()));
+            for call in calls {
+                let answer = rightkit_android::sync_flow::sign_in_with(
+                    &Offline,
+                    self.path,
+                    &call.to_string(),
+                    "",
+                    "",
+                )?;
+                self.answers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(answer);
+            }
+        }
+        self.cloud.send(method, url, bearer, body)
+    }
+}
+
+#[test]
+fn android_close_during_a_step_returns_at_once_and_nothing_is_installed() -> R {
+    use rightkit_android::sync_flow::sign_in_with;
+
+    let _turn = ANDROID.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let cloud = approving(&vault)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("android.rkpv");
+    let http = Meanwhile {
+        cloud: &cloud,
+        path: &path,
+        calls: Mutex::new(Vec::new()),
+        answers: Mutex::new(Vec::new()),
+    };
+    let android = |request: Value| {
+        sign_in_with(
+            &http,
+            &path,
+            &request.to_string(),
+            "a made up account password",
+            "",
+        )
+    };
+    android(json!({
+        "op": "join_begin", "email": "ward-dev@example.com",
+        "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
+    }))?;
+    let shown = android(json!({ "op": "join_step" }))?;
+    let code = field(&shown, "code")?.to_string();
+    cloud
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .confirm()?;
+
+    *http.calls.lock().unwrap_or_else(|e| e.into_inner()) =
+        vec![json!({ "op": "join_step" }), json!({ "op": "join_close" })];
+    let late = android(json!({ "op": "join_step", "code": code }))?;
+
+    let answers = http.answers.lock().unwrap_or_else(|e| e.into_inner());
+    let [second, close] = answers.as_slice() else {
+        return Err("both calls answer while the step is out".into());
+    };
+    assert_eq!(second.get("code"), Some(&json!("busy")), "{second}");
+    assert_eq!(second.get("open_screen"), Some(&json!("confirm_code")));
+    assert_eq!(close.get("screen"), Some(&json!("closed")));
+    assert_eq!(late, json!({ "screen": "closed" }));
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn android_wipe_ends_an_open_pairing() -> R {
+    use rightkit_android::sync_flow::{sign_in_with, wipe};
+
+    let _turn = ANDROID.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let cloud = approving(&vault)?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("android.rkpv");
+    let android = |request: Value| {
+        sign_in_with(
+            &cloud,
+            &path,
+            &request.to_string(),
+            "a made up account password",
+            "",
+        )
+    };
+    android(json!({
+        "op": "join_begin", "email": "ward-dev@example.com",
+        "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
+    }))?;
+    wipe(&path).map_err(|f| f.code)?;
+    let after = android(json!({ "op": "join_step" }));
+    assert_eq!(after.err().map(|f| f.code), Some("not_found"));
     Ok(())
 }
 

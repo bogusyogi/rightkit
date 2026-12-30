@@ -1373,7 +1373,108 @@ final class VaultViewModelsTests: XCTestCase {
         await account.step(code: "000000")
         XCTAssertNil(account.pairing)
         XCTAssertEqual(account.error, "pairing was refused")
+        await eventually { library.joinsClosed == 1 }
         XCTAssertEqual(library.joinsClosed, 1)
+    }
+
+    @MainActor
+    private func eventually(_ condition: () -> Bool) async {
+        for _ in 0..<2000 where !condition() {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+    }
+
+    @MainActor
+    private func makePhoneAccount(_ library: FakePhoneVaultLibrary) throws
+        -> (VaultPhoneAccount, InMemoryDeviceKeyStore) {
+        let vaultURL = try makeTempDir().appendingPathComponent("vault.rkpv")
+        let session = VaultSessionLockController(vaultURL: vaultURL, rootKeys: MockChooserKeyStore(), syncHost: nil)
+        let store = InMemoryDeviceKeyStore()
+        let phoneSync = VaultPhoneSync(library: library, vaultURL: vaultURL, session: session, deviceKeys: store)
+        return (VaultPhoneAccount(library: library, vaultURL: vaultURL, phone: phoneSync), store)
+    }
+
+    @MainActor
+    func testCancelDuringAStepClosesTheHandleOnceAfterTheStepAndALateDoneAdoptsNothing() async throws {
+        let library = FakePhoneVaultLibrary()
+        let key = Data(repeating: 0x33, count: 32).base64EncodedString()
+        library.joinReplies = [
+            #"{"screen":"waiting_offer"}"#,
+            #"{"screen":"done","account_id":"acct_late","worker_origin":"https://w.example.workers.dev","root_key_b64":"\#(key)","sign_seed_b64":"\#(key)","enc_seed_b64":"\#(key)"}"#,
+        ]
+        let (account, store) = try makePhoneAccount(library)
+        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextStep = gate
+        let step = Task { await account.step() }
+        await eventually { library.held }
+        account.cancel()
+        XCTAssertFalse(account.busy)
+        XCTAssertEqual(library.joinsClosed, 0)
+
+        gate.signal()
+        await step.value
+        await eventually { library.joinsClosed == 1 }
+        XCTAssertEqual(library.joinsClosed, 1)
+        XCTAssertNil(account.screen)
+        XCTAssertNil(account.pairing)
+        XCTAssertNil(account.error)
+        XCTAssertNil(try store.loadDeviceState(account: "acct_late"))
+        let request = try XCTUnwrap(library.accountRequests.last)
+        let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: request) as? [String: Any])
+        XCTAssertEqual(sent["op"] as? String, "wipe")
+    }
+
+    @MainActor
+    func testAPairingStartedRightAfterCancelIsNotDisturbedByTheOldAnswer() async throws {
+        let library = FakePhoneVaultLibrary()
+        library.joinReplies = [
+            #"{"screen":"waiting_offer"}"#,
+            #"{"screen":"refused","code":"caller_refused","message":"old answer"}"#,
+            #"{"screen":"waiting_offer"}"#,
+        ]
+        let (account, _) = try makePhoneAccount(library)
+        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextStep = gate
+        let step = Task { await account.step() }
+        await eventually { library.held }
+        account.cancel()
+        await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up-again")
+        XCTAssertEqual(account.pairing?.screen, "waiting_offer")
+
+        gate.signal()
+        await step.value
+        await eventually { library.joinsClosed == 1 }
+        XCTAssertEqual(library.closedHandles, [1])
+        XCTAssertEqual(account.pairing?.screen, "waiting_offer")
+        XCTAssertNil(account.error)
+        XCTAssertFalse(account.busy)
+    }
+
+    @MainActor
+    func testCancelWhileAPairingBeginsLeavesNoHandleAndNoScreen() async throws {
+        let library = FakePhoneVaultLibrary()
+        library.joinReplies = [#"{"screen":"waiting_offer"}"#]
+        let (account, _) = try makePhoneAccount(library)
+
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextBegin = gate
+        let pairing = Task {
+            await account.pair(VaultAccountLogin(email: "pat@example.com"), invitation: "made-up")
+        }
+        await eventually { library.held }
+        account.cancel()
+        XCTAssertFalse(account.busy)
+
+        gate.signal()
+        await pairing.value
+        await eventually { library.joinsClosed == 1 }
+        XCTAssertEqual(library.joinsClosed, 1)
+        XCTAssertNil(account.screen)
+        XCTAssertNil(account.pairing)
     }
 
     // MARK: A6 — Phone Recovery Takeover Codes
@@ -1474,12 +1575,34 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
         """.utf8)
     }
     var joinReplies: [String] = []
-    var joinsClosed = 0
+    var closedHandles: [Int] = []
+    var joinsClosed: Int { closedHandles.count }
+    private var handles = 0
+    /// Set to keep the next call inside the library until signalled; `held` says it got there.
+    var holdNextBegin: DispatchSemaphore?
+    var holdNextStep: DispatchSemaphore?
+    var held = false
     func joinBegin(requestJSON: Data) throws -> (handle: OpaquePointer?, reply: Data) {
-        (OpaquePointer(bitPattern: 1), Data(joinReplies.removeFirst().utf8))
+        handles += 1
+        let handle = OpaquePointer(bitPattern: handles)
+        let reply = Data(joinReplies.removeFirst().utf8)
+        if let gate = holdNextBegin {
+            holdNextBegin = nil
+            held = true
+            gate.wait()
+        }
+        return (handle, reply)
     }
-    func joinStep(_ join: OpaquePointer, code: String?) throws -> Data { Data(joinReplies.removeFirst().utf8) }
-    func joinClose(_ join: OpaquePointer) { joinsClosed += 1 }
+    func joinStep(_ join: OpaquePointer, code: String?) throws -> Data {
+        let reply = Data(joinReplies.removeFirst().utf8)
+        if let gate = holdNextStep {
+            holdNextStep = nil
+            held = true
+            gate.wait()
+        }
+        return reply
+    }
+    func joinClose(_ join: OpaquePointer) { closedHandles.append(Int(bitPattern: join)) }
     func registerPasskey(path: String, key: Data, requestJSON: String, userVerified: Bool) throws -> Data { Data() }
     func queueSignal(vaultPath: String, signalJSON: String) throws {}
     func applySignals(vaultPath: String, key: Data) throws -> Data { Data(#"{"trashed":0}"#.utf8) }

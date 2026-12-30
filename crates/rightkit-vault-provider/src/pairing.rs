@@ -5,6 +5,7 @@
 //! The public helpers below are also used by the FFI's recovery and sync calls.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rightkit_vault_sync::wire::{base64_decode, base64_encode};
 use rightkit_vault_sync::{
@@ -27,6 +28,9 @@ const MAX_BUNDLE_BYTES: usize = 256 * 1024;
 const CODE_DIGITS: usize = 6;
 const PASTE_SLOT: &str = "paste";
 const INVITATION_TAG: &str = "RPI1";
+/// How long a pairing lives from its begin. The invitation carries no expiry, so this is the lifetime the approving
+/// side uses (`PAIRING_TTL` in `rightkit-vault-sync`'s driver).
+const PAIRING_TTL: Duration = Duration::from_secs(600);
 
 /// Pre-reserved initial capacity for secret-bearing JSON replies (pairing/recovery).
 const SECRET_JSON_INITIAL_CAP: usize = 4096;
@@ -783,6 +787,13 @@ pub enum JoinScreen {
     Done(Box<signin::Enrolled>),
 }
 
+/// What [`PhoneJoin::reach`] came to.
+pub enum Reached {
+    Screen(JoinScreen),
+    /// The approver's sealed bundle: [`PhoneJoin::complete`] installs it.
+    Bundle(String),
+}
+
 /// A pairing from the invitation to an installed vault. Dropping it ends it.
 pub struct PhoneJoin {
     pairing: Joiner,
@@ -800,6 +811,8 @@ pub struct PhoneJoin {
     /// A message to the relay was lost. The session has moved past it, so nothing can send it again.
     unsent: bool,
     over: bool,
+    /// On the monotonic clock; no step starts after it.
+    deadline: Instant,
 }
 
 /// A pairing step's refusal as a host reads it: only a wrong code is told apart.
@@ -834,6 +847,7 @@ impl PhoneJoin {
         vault_path: &Path,
         state_path: &Path,
     ) -> Result<PhoneJoin, Failure> {
+        let deadline = Instant::now() + PAIRING_TTL;
         if vault_path.exists() {
             return Err(Failure::new(
                 "vault_exists",
@@ -863,6 +877,7 @@ impl PhoneJoin {
             offered: None,
             unsent: false,
             over: false,
+            deadline,
         };
         if field(&begun, "account")? != join.account {
             return Err(Failure::new(
@@ -950,12 +965,41 @@ impl PhoneJoin {
     }
 
     /// Goes as far as it can. `typed` is the code the person read off the other device. After a refusal the pairing
-    /// stays open only for a wrong code or a relay that could not be read.
+    /// stays open only for a wrong code or a relay that could not be read, and ends for good at its deadline.
     pub fn step(&mut self, http: &dyn Http, typed: Option<&str>) -> Result<JoinScreen, Failure> {
+        match self.reach(http, typed)? {
+            Reached::Screen(screen) => Ok(screen),
+            Reached::Bundle(bundle) => self.complete(&bundle),
+        }
+    }
+
+    /// [`PhoneJoin::step`] up to the install, for a host that may end the pairing while the requests run: it writes no
+    /// file, so the host can ask whether the pairing is still wanted before [`PhoneJoin::complete`].
+    pub fn reach(&mut self, http: &dyn Http, typed: Option<&str>) -> Result<Reached, Failure> {
         if self.over {
             return Err(Failure::new("caller_refused", "pairing was refused"));
         }
-        let stepped = self.advance(http, typed);
+        if Instant::now() >= self.deadline {
+            self.over = true;
+            return Err(Failure::new(
+                "expired",
+                "the pairing took too long: start again",
+            ));
+        }
+        let reached = self.advance(http, typed);
+        self.settle(reached)
+    }
+
+    /// Writes the vault and its sync state from a [`Reached::Bundle`]. Sends nothing.
+    pub fn complete(&mut self, bundle: &str) -> Result<JoinScreen, Failure> {
+        if self.over {
+            return Err(Failure::new("caller_refused", "pairing was refused"));
+        }
+        let installed = self.install(bundle);
+        self.settle(installed)
+    }
+
+    fn settle<T>(&mut self, stepped: Result<T, Failure>) -> Result<T, Failure> {
         if let Err(failure) = &stepped {
             self.over =
                 self.unsent || !matches!(failure.code, "verification_required" | "unreachable");
@@ -963,35 +1007,40 @@ impl PhoneJoin {
         stepped
     }
 
-    fn advance(&mut self, http: &dyn Http, typed: Option<&str>) -> Result<JoinScreen, Failure> {
+    fn advance(&mut self, http: &dyn Http, typed: Option<&str>) -> Result<Reached, Failure> {
         if !self.confirmed {
             if let Some(code) = typed {
                 self.pairing.confirm_code(Ok(code)).map_err(refused)?;
                 self.confirmed = true;
+            } else if let Some((code, approver)) = &self.offered {
+                return Ok(Reached::Screen(JoinScreen::ConfirmCode {
+                    code: code.clone(),
+                    approver: approver.clone(),
+                }));
             } else {
                 let Some(offer) = self.next(http, "offer")? else {
-                    return Ok(JoinScreen::WaitingOffer);
+                    return Ok(Reached::Screen(JoinScreen::WaitingOffer));
                 };
                 let answered = self.pairing.receive_offer(Ok(&offer)).map_err(refused)?;
                 self.post(http, answered.get("relay_message"))?;
                 let code = field(&answered, "pairing_code")?.to_string();
                 let approver = field(&answered, "approver")?.to_string();
                 self.offered = Some((code.clone(), approver.clone()));
-                return Ok(JoinScreen::ConfirmCode { code, approver });
+                return Ok(Reached::Screen(JoinScreen::ConfirmCode { code, approver }));
             }
         }
         if !self.countersigned {
             let Some(draft) = self.next(http, "draft")? else {
-                return Ok(JoinScreen::WaitingBundle);
+                return Ok(Reached::Screen(JoinScreen::WaitingBundle));
             };
             let signed = self.pairing.countersign(Ok(&draft)).map_err(refused)?;
             self.post(http, signed.get("relay_message"))?;
             self.countersigned = true;
         }
-        let Some(bundle) = self.next(http, "bundle")? else {
-            return Ok(JoinScreen::WaitingBundle);
-        };
-        self.install(&bundle)
+        Ok(match self.next(http, "bundle")? {
+            Some(bundle) => Reached::Bundle(bundle),
+            None => Reached::Screen(JoinScreen::WaitingBundle),
+        })
     }
 
     fn install(&mut self, bundle: &str) -> Result<JoinScreen, Failure> {
@@ -1061,6 +1110,59 @@ mod tests {
         let serialized = serialize_secret_json(&sample)?;
         assert_eq!(grown.as_slice(), serialized.as_slice());
         assert!(serialized.len() > SECRET_JSON_INITIAL_CAP * 2);
+        Ok(())
+    }
+
+    /// The account service and a relay that holds nothing yet.
+    struct Quiet;
+
+    impl Http for Quiet {
+        fn send(
+            &self,
+            _: &str,
+            url: &str,
+            _: Option<&str>,
+            _: Option<&Value>,
+        ) -> Result<(u16, Value), Failure> {
+            let reply = if url.ends_with("/login/email") {
+                json!({
+                    "account_id": "acct_made_up",
+                    "sync_worker_url": "https://ward-sync.example.test",
+                    "access_ticket": "made-up-ticket",
+                    "ticket_expires_at": 1,
+                    "level1_session": "made-up-session",
+                    "session_expires_at": 1,
+                })
+            } else {
+                json!({ "messages": [] })
+            };
+            Ok((200, reply))
+        }
+    }
+
+    #[test]
+    fn a_pairing_past_its_deadline_is_expired_and_closed() -> Result<(), Failure> {
+        let vault = std::env::temp_dir().join("rk-pairing-deadline-unused.rkpv");
+        let password = ["a", "made", "up", "account", "password"].join(" ");
+        let mut join = PhoneJoin::begin(
+            &Quiet,
+            &signin::Login {
+                email: "pat@example.com",
+                account_password: &password,
+                totp: None,
+            },
+            "RPI1~acct_made_up~00112233445566778899aabbccddeeff~ffeeddccbbaa99887766554433221100",
+            &vault,
+            &vault.with_extension("sync"),
+        )?;
+        assert!(matches!(
+            join.step(&Quiet, None)?,
+            JoinScreen::WaitingOffer
+        ));
+        join.deadline = Instant::now();
+        let failed = join.step(&Quiet, None).err().map(|f| f.code);
+        assert_eq!(failed, Some("expired"));
+        assert!(join.still_open().is_none());
         Ok(())
     }
 }
