@@ -27,6 +27,9 @@ mod process_table;
 mod process_unix;
 #[cfg(windows)]
 mod process_windows;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use process_windows::os_error;
 mod registry;
 mod run;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

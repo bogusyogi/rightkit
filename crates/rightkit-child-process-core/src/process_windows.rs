@@ -40,7 +40,8 @@ fn raw(handle: &impl AsHandle) -> HANDLE {
     HANDLE(handle.as_handle().as_raw_handle() as _)
 }
 
-pub(crate) fn os_error(error: windows::core::Error) -> io::Error {
+#[doc(hidden)]
+pub fn os_error(error: windows::core::Error) -> io::Error {
     // windows captures GetLastError before cleanup can overwrite it.
     // HRESULT_FROM_WIN32 retains the original error in its low 16 bits.
     let code = error.code().0 as u32;
