@@ -2368,8 +2368,10 @@ final class DeviceUnlockTests: XCTestCase {
         let turningOn = Task { try await session.turnOnDeviceUnlock(reason: "On") }
         await gate.reached()
         await session.lock()
+        let tried = library.calls.filter { $0 == "enrol" }.count
         let again = await session.enrolWithPassphrase(password: "p")
         XCTAssertFalse(again)
+        XCTAssertEqual(library.calls.filter { $0 == "enrol" }.count, tried)
         await gate.open()
         do {
             try await turningOn.value
