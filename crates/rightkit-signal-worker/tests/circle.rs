@@ -150,6 +150,11 @@ impl Server {
         self.order(&line, "Listed");
     }
 
+    /// The path of the next request the stand-in provider got, within `wait`.
+    fn provider(&self, wait: Duration) -> Option<String> {
+        said(&self.lines, "Provider ", wait)
+    }
+
     fn send(&self, path: &str, headers: &[(&'static str, String)], body: &str) -> (u16, String) {
         let mut request = ureq::post(format!("http://{}{path}", self.host))
             .config()
@@ -262,6 +267,55 @@ fn a_removed_computer_loses_its_open_session() {
         }
     }
     assert_eq!(server.room(&computer).err(), Some(403));
+}
+
+fn closed(socket: &mut WebSocket<TcpStream>) {
+    socket.get_ref().set_read_timeout(Some(CHECK_WAIT)).unwrap();
+    loop {
+        match socket.read().expect("the Worker closes the session") {
+            Message::Close(_) => break,
+            _ => continue,
+        }
+    }
+}
+
+#[test]
+fn removing_a_computer_ends_its_session_and_revokes_its_turn_credentials() {
+    let mut owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    let mut host = server.room(&computer).expect("the computer joins");
+    let mut guest = server.join(&computer, &phone).expect("the phone joins");
+    assert_eq!(server.turn(&computer, &phone).0, 200);
+    let issued = server.provider(WAIT).expect("an issue");
+    assert!(issued.ends_with("/generate-ice-servers"), "{issued}");
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    closed(&mut host);
+    closed(&mut guest);
+    let revoked = server.provider(CHECK_WAIT).expect("a revocation");
+    assert!(revoked.ends_with("/credentials/user-1/revoke"), "{revoked}");
+}
+
+#[test]
+fn a_computer_removed_while_in_no_room_has_its_turn_credentials_revoked() {
+    let mut owner = owner();
+    let (computer, phone) = (Computer::new(), Computer::new());
+    let mut server = Server::start(&owner, "");
+    assert_eq!(server.bind(&owner.second, &computer, 1).0, 200);
+    assert_eq!(server.grant_to(&computer, &phone), 200);
+    assert_eq!(server.turn(&computer, &phone).0, 200);
+    server.provider(WAIT).expect("an issue");
+
+    append(&mut owner.list, Action::Revoke, &owner.first, &owner.second);
+    server.list(&owner.list);
+    let revoked = server
+        .provider(CHECK_WAIT)
+        .expect("a revocation, though nobody asked");
+    assert!(revoked.ends_with("/credentials/user-1/revoke"), "{revoked}");
 }
 
 #[test]

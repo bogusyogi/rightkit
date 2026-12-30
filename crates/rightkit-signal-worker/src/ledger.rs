@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use rightkit_circle_list::host::{Host, Setup, MAX_STATEMENT_BYTES};
 use rightkit_circle_list::EndpointStatement;
@@ -19,6 +20,8 @@ use crate::turn::{self, Held, Issue};
 use crate::{now, refused, signed_by};
 
 const PROVIDER: &str = "https://rtc.live.cloudflare.com/v1/turn/keys";
+/// How often live relay credentials are checked against the circle.
+const SWEEP_MS: u64 = 60_000;
 const KEPT_MS: i64 = 32 * 24 * 60 * 60 * 1000;
 
 #[derive(Deserialize)]
@@ -82,6 +85,13 @@ impl DurableObject for Ledger {
             circle,
             joins: RefCell::default(),
         }
+    }
+
+    async fn alarm(&self) -> Result<Response> {
+        self.open()?;
+        self.sweep().await?;
+        self.watch().await?;
+        Response::empty()
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
@@ -181,8 +191,8 @@ impl Ledger {
         };
         let time = now();
         let owner = self.is_owner(computer).await?;
-        if !owner && self.circle.is_some() {
-            self.revoke_all(computer).await?;
+        if self.circle.is_some() && (!owner || self.removed(id)) {
+            self.sweep().await?;
         }
         let allowed = owner
             && (id == computer
@@ -213,16 +223,32 @@ impl Ledger {
             .is_some_and(|circle| circle.removed(id))
     }
 
-    /// Ends the relay credentials a computer that is no longer an owner's still holds.
-    async fn revoke_all(&self, computer: &str) -> Result<()> {
-        let live: Vec<Session> = self
-            .run(
-                "SELECT * FROM session WHERE computer = ? AND state != ? AND expires > ?",
-                vec![computer.into(), turn::CLOSED.into(), now().into()],
-            )?
-            .to_array()?;
-        for session in live {
-            self.revoke(&session.id).await?;
+    fn live_sessions(&self) -> Result<Vec<Session>> {
+        self.run(
+            "SELECT * FROM session WHERE state != ? AND expires > ?",
+            vec![turn::CLOSED.into(), now().into()],
+        )?
+        .to_array()
+    }
+
+    /// Ends the relay credentials whose computer or phone the circle no longer allows.
+    async fn sweep(&self) -> Result<()> {
+        for session in self.live_sessions()? {
+            if !self.is_owner(&session.computer).await? || self.removed(&session.phone) {
+                self.revoke(&session.id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Looks again in a minute while any credential lives, so a removal nobody asks about ends it.
+    async fn watch(&self) -> Result<()> {
+        if self.circle.is_none() || self.live_sessions()?.is_empty() {
+            return Ok(());
+        }
+        let storage = self.state.storage();
+        if storage.get_alarm().await?.is_none() {
+            storage.set_alarm(Duration::from_millis(SWEEP_MS)).await?;
         }
         Ok(())
     }
@@ -384,6 +410,7 @@ impl Ledger {
             Ok(ttl) => ttl,
             Err(no) => return refused(no),
         };
+        self.watch().await?;
         let expires = now() + ttl * 1000;
         let tag = hex::encode(&Sha256::digest(ask.session.as_bytes())[..16]);
         let body = json!({ "ttl": ttl, "customIdentifier": tag }).to_string();
