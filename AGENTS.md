@@ -101,7 +101,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Run the one `gate` build before publish on the Mac & Dell, naming every crate, never per fix; when they are busy use RightKit CI or a cloud chat on Linux, & never wait in line behind apps (OD-35).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
 - Qualify each named package through `gate` before publish; never hand-format.
-- Publish a new crate name the moment it exists, in any state that compiles, as `0.0.1`: queue it the same day, never when the crate is ready; crates.io takes one new name per 10 minutes, updates go at once (OD-52, `docs/CI.md` "New names go out first").
+- Publish a new crate name the moment it reaches the merger, as `0.0.1`, in any state: no green, no tests, no Gate pass, never wait for the crate to be ready; crates.io takes one new name per 10 minutes, updates go at once (OD-52, `docs/CI.md` "New names go out first").
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
 - Publish each named package locally with `right-release publish-local` after its own gate build passes; CI only when Adrian asks (`docs/CI.md` "Publishing"); a green `main` is never required.
 
