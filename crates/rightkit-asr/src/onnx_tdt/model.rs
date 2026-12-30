@@ -32,6 +32,10 @@ pub struct OnnxAsrConfig {
     /// Mel frames per encoder invocation when the graph is static-shaped.
     #[serde(default)]
     pub static_window: Option<usize>,
+    /// The encoder gives correct output with DirectML graph fusion on, although its shape is static. Fusion breaks a
+    /// `Split` in the conformer's gated convolution; an export that uses two `Slice` nodes there may set this.
+    #[serde(default)]
+    pub dml_fusion_safe: bool,
     #[serde(default)]
     pub model_type: String,
     #[serde(default, alias = "tdt_durations")]
@@ -117,10 +121,16 @@ impl OnnxAsr {
         // the key would silently re-trigger the DirectML collapse. So commit
         // once on the hint, then ask the graph itself — the model cannot lie
         // about its own shape — and re-commit if the hint was wrong.
-        let mut encoder = options.build_encoder(&encoder_path, config.static_window.is_some())?;
+        let mut encoder = options.build_encoder(
+            &encoder_path,
+            config.static_window.is_some() && !config.dml_fusion_safe,
+        )?;
         let graph_window = encoder_static_window(&encoder);
         if graph_window.is_some() != config.static_window.is_some() {
-            encoder = options.build_encoder(&encoder_path, graph_window.is_some())?;
+            encoder = options.build_encoder(
+                &encoder_path,
+                graph_window.is_some() && !config.dml_fusion_safe,
+            )?;
         }
         // The graph wins, so decode pads to what the encoder actually declares.
         let static_window = graph_window.or(config.static_window);

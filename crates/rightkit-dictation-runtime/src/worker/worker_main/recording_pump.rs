@@ -43,7 +43,8 @@ impl Worker {
                 let silence_burst =
                     session.ingest(&chunk, &mut self.speech_vad, self.decision_clock.now());
                 if silence_burst {
-                    self.asr_executor.request_keep_warm_burst();
+                    self.asr_executor
+                        .request_keep_warm_burst(KEEP_WARM_BURST_PASSES);
                 }
                 let progress_step = SAMPLE_RATE as usize / 2;
                 if session.buffer.len() / progress_step != samples_before / progress_step {
