@@ -9,7 +9,7 @@ description = "Shared Tauri desktop shell for Right Suite apps: webview hardenin
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/bogusyogi/rightkit"
 readme = "README.md"
-include = ["build.rs", "src/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE", "CHANGELOG.md"]
+include = ["build.rs", "src/**", "tests/private/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE", "CHANGELOG.md"]
 
 [features]
 default = ["wv2-0_39", "viewer"]
