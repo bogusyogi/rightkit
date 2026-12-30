@@ -25,3 +25,19 @@ A roster entry carries no time, so the age is that of the caller's read. A store
 `host::Host` is the same list inside a Cloudflare Durable Object, reading the sync Worker's D1 (`CIRCLE_DB`), keeping the pin and statements in the object's storage. Settings are in the module's documentation.
 
 It builds natively and for `wasm32-unknown-unknown`.
+
+## What others must do before a deployment moves
+
+Prana (each device):
+- Sign an `EndpointStatement` with its roster key for the iroh endpoint id it uses on the relay, and for the key it signs signaling requests with.
+- Keep `number` rising across restarts and key changes.
+- `POST /circle` to the relay and to the signaling Worker, before first use and after a change. A Worker that never saw a statement neither admits that endpoint by the list nor keeps it out after a removal.
+
+`rightkit-cloudflare-setup`:
+- Bind the sync Worker's D1 database as `CIRCLE_DB` on the relay and signaling Workers.
+- Set `CIRCLE_ROOT`, `CIRCLE_ACCOUNT` and `CIRCLE_APP`.
+- Set them only once devices send statements: from then on `OWNERS` counts for nothing. Check `GET /health` says `moved: true`.
+
+`rightkit-vault-sync`:
+- Publish 0.3.0 before this crate can be published. The published 0.2.1 has the older list format and no sign-in entry.
+- Later, to prove a list is current: a signed time in the list.
