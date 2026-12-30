@@ -278,6 +278,13 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
         try await write("empty_trash", NoBody())
     }
 
+    /// Deletes for good what has been in the trash long enough. Only after a sync that finished: an item another device
+    /// restored is then known here.
+    @discardableResult
+    public func purgeDue() async throws -> VaultEmptiedTrash {
+        try await write("purge_due", NoBody())
+    }
+
     public func trashList() async throws -> VaultTrashList {
         try await ask("trash_list", NoBody())
     }
@@ -299,7 +306,8 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
     }
 
     private func write<Body: Encodable, Answer: Decodable>(_ op: String, _ body: Body) async throws -> Answer {
-        let answer: Answer = try await ask(op, body)
+        // Written is written: a lock that came in between does not make it a failure, or it would be saved twice.
+        let answer: Answer = try await run(op, body)
         // The open item may no longer be what is stored.
         hideSecrets()
         detail = nil
@@ -308,21 +316,25 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
     }
 
     private func ask<Body: Encodable, Answer: Decodable>(_ op: String, _ body: Body) async throws -> Answer {
+        let before = locks
+        let answer: Answer = try await run(op, body)
+        // A lock that came in between has cleared everything; nothing is put back.
+        guard locks == before else { throw ProviderError.needsApp(.notEnrolled) }
+        return answer
+    }
+
+    private func run<Body: Encodable, Answer: Decodable>(_ op: String, _ body: Body) async throws -> Answer {
         guard let vaultURL else { throw ProviderError.failed("Vault container is unavailable.") }
         try library.checkABI()
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         var request = try encoder.encode(ItemsRequest(op: op, body: body))
         defer { request.resetBytes(in: 0..<request.count) }
-        let before = locks
-        let answer: Answer = try await session.withActiveRootKey { key in
+        return try await session.withActiveRootKey { key in
             try VaultCopyAnswer.decode(Answer.self) {
                 try self.library.vaultItems(path: vaultURL.path, key: key, requestJSON: request)
             }
         }
-        // A lock that came in between has cleared everything; nothing is put back.
-        guard locks == before else { throw ProviderError.needsApp(.notEnrolled) }
-        return answer
     }
 }
 

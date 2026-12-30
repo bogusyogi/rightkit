@@ -28,7 +28,7 @@ rightkit-account-client = { version = "0.1.5", path = "../rightkit-account-clien
 rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false, optional = true }
 rightkit-passkeys = { version = "0.2.7", path = "../rightkit-passkeys" }
 rightkit-vault-health = { version = "0.2.1", path = "../rightkit-vault-health" }
-rightkit-vault-import = { version = "0.2.4", path = "../rightkit-vault-import" }
+rightkit-vault-import = { version = "0.2.5", path = "../rightkit-vault-import" }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"
 serde = { version = "1", features = ["derive"] }

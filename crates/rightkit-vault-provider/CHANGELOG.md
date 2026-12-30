@@ -3,6 +3,7 @@
 ## 0.2.0
 
 - `items`: a phone can now work with every item as the web vault does. It can browse, read, save and edit, trash, restore and delete, import another app's export, score a password and check the whole vault. Only `reveal` answers a secret, and the reserved agent collection is never touched.
+- `purge_due` deletes for good what has been in the trash for its time; the host asks after a finished sync.
 
 ## 0.1.5
 

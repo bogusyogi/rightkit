@@ -73,6 +73,7 @@ enum Op {
     Restore,
     Delete,
     EmptyTrash,
+    PurgeDue,
     TrashList,
     ImportPreview,
     Import,
@@ -84,7 +85,13 @@ impl Op {
     fn writes(self) -> bool {
         matches!(
             self,
-            Op::Save | Op::Trash | Op::Restore | Op::Delete | Op::EmptyTrash | Op::Import
+            Op::Save
+                | Op::Trash
+                | Op::Restore
+                | Op::Delete
+                | Op::EmptyTrash
+                | Op::PurgeDue
+                | Op::Import
         )
     }
 
@@ -294,7 +301,11 @@ pub fn run(session: &mut Session, request_json: &str, now: u64) -> Answer {
         }
         Op::EmptyTrash => {
             args::<NoArgs>(request_json)?;
-            empty_trash(vault, now)
+            empty_trash(vault, now, false)
+        }
+        Op::PurgeDue => {
+            args::<NoArgs>(request_json)?;
+            empty_trash(vault, now, true)
         }
         Op::TrashList => {
             args::<NoArgs>(request_json)?;
@@ -618,7 +629,10 @@ fn reveal(vault: &Vault, layout: &Layout, asked: &RevealArgs) -> Answer {
             "that secret is used by the vault and is never shown",
         ));
     }
-    visible(vault, &asked.id)?;
+    // No secret of a passkey is shown: one imported before records keeps its key under a name of its own.
+    if visible(vault, &asked.id)?.kind == ItemKind::Passkey {
+        return Err(Failure::unsupported("a passkey's key is never shown"));
+    }
     let secret = vault.reveal(&asked.id, &asked.field)?;
     secret_json(&RevealReply {
         value: secret.expose(),
@@ -805,9 +819,12 @@ struct Emptied {
 }
 
 // Not `Vault::empty_trash`: that one would delete the agent collection's trash too.
-fn empty_trash(vault: &mut Vault, now: u64) -> Answer {
+/// `overdue`: only what has been there for the time the trash keeps things. A host asks for that after a sync that
+/// finished, so that a restore on another device is known here.
+fn empty_trash(vault: &mut Vault, now: u64, overdue: bool) -> Answer {
     let due: Vec<String> = visible_trash(vault)?
         .into_iter()
+        .filter(|t| !overdue || t.trashed_at.saturating_add(TRASH_RETENTION_SECS) <= now)
         .map(|t| t.summary.id)
         .collect();
     let asked = due.len();
@@ -1196,35 +1213,88 @@ mod tests {
     #[test]
     fn the_agent_collection_is_never_seen_or_changed() -> TestResult {
         let f = Fixture::new()?;
-        let id = {
+        let draft = |title: &str, folder: &str| ItemDraft {
+            id: None,
+            collection: folder.to_string(),
+            kind: ItemKind::Login,
+            title: title.to_string(),
+            username: Some("agent@example.com".to_string()),
+            origins: vec!["https://agent.example.com".to_string()],
+            fields: BTreeMap::new(),
+            secrets: BTreeMap::from([(
+                "password".to_string(),
+                SecretString::new("password1".to_string()),
+            )]),
+            meta: None,
+            keep_history: true,
+        };
+        let (hidden, id, gone) = {
             let mut session = Session::open(&f.path(), &synthetic(), &f.key)?;
             let hidden = session.vault.add_collection(AGENT_COLLECTION)?.id;
-            let saved = session.vault.save(
-                ItemDraft {
-                    id: None,
-                    collection: hidden,
-                    kind: ItemKind::Note,
-                    title: "agent only".to_string(),
-                    username: None,
-                    origins: Vec::new(),
-                    fields: BTreeMap::new(),
-                    secrets: BTreeMap::new(),
-                    meta: None,
-                    keep_history: true,
-                },
-                NOW,
-            )?;
-            saved.id
+            let id = session.vault.save(draft("agent only", &hidden), NOW)?.id;
+            let gone = session.vault.save(draft("agent gone", &hidden), NOW)?.id;
+            session.vault.trash(&gone, NOW)?;
+            (hidden, id, gone)
         };
-        let page = f.text(&json!({"op": "browse"}))?;
-        assert!(!page.contains("agent only") && !page.contains(AGENT_COLLECTION));
-        for op in ["item", "form", "trash", "restore", "delete"] {
-            assert_eq!(
-                f.code(json!({"op": op, "id": id})),
-                Some("not_found"),
-                "{op}"
-            );
+        for request in [
+            json!({"op": "browse"}),
+            json!({"op": "trash_list"}),
+            json!({"op": "check_up"}),
+        ] {
+            let answer = f.text(&request)?;
+            for told in ["agent only", "agent gone", AGENT_COLLECTION, &id, &gone] {
+                assert!(!answer.contains(told), "{request}: {told}");
+            }
         }
+        let refused =
+            |request: Value| assert_eq!(f.code(request.clone()), Some("not_found"), "{request}");
+        for op in ["item", "form", "trash"] {
+            refused(json!({"op": op, "id": id}));
+        }
+        refused(json!({"op": "reveal", "id": id, "field": "password"}));
+        for op in ["restore", "delete"] {
+            refused(json!({"op": op, "id": gone}));
+        }
+        refused(
+            json!({"op": "save", "draft": {"kind": "login", "title": "x", "collection": hidden}}),
+        );
+        f.ask(json!({"op": "empty_trash"}))?;
+        // The same account, imported by the owner, is a new item of the owner's.
+        let csv = "name,url,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state\nAgent,https://agent.example.com,agent@example.com,password1,,,,,,,,,,,,,,,\n";
+        let content = Base64::encode_string(csv.as_bytes());
+        let request = |op: &str| json!({"op": op, "source": "nordpass", "content_b64": content});
+        let preview = f.ask(request("import_preview"))?;
+        assert_eq!(*at(&preview, "/already_present"), 0);
+        assert_eq!(*at(&preview, "/other_content"), 0);
+        assert_eq!(*at(&f.ask(request("import"))?, "/saved"), 1);
+        let session = Session::open(&f.path(), &synthetic(), &f.key)?;
+        assert_eq!(session.vault.get(&id)?.title, "agent only");
+        assert!(session
+            .vault
+            .trashed()?
+            .iter()
+            .any(|t| t.summary.id == gone));
+        Ok(())
+    }
+
+    #[test]
+    fn only_what_is_overdue_in_the_trash_is_purged() -> TestResult {
+        let f = Fixture::new()?;
+        let id = f.login("Example")?;
+        f.ask(json!({"op": "trash", "id": id}))?;
+        assert_eq!(
+            *at(&f.ask(json!({"op": "purge_due"}))?, "/items"),
+            json!([])
+        );
+        let later = call(
+            &f.path(),
+            &synthetic(),
+            &f.key,
+            &json!({"op": "purge_due"}).to_string(),
+            NOW + TRASH_RETENTION_SECS,
+        )?;
+        assert!(String::from_utf8(later.to_vec())?.contains(&id));
+        assert_eq!(*at(&f.ask(json!({"op": "browse"}))?, "/trashed"), 0);
         Ok(())
     }
 

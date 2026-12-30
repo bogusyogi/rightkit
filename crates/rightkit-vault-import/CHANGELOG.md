@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Items of the reserved agent collection no longer count as the owner's copy: they do not make an import skip a row, and a plan does not count them.
+
 ## 0.2.4
 
 - Credential Exchange SSH keys are written as the standard's `keyType` and unencrypted PKCS#8 `privateKey` (a protected key is opened with the item's passphrase) and read back into OpenSSH text. One that cannot be converted stays in labelled fields and is reported.

@@ -140,7 +140,7 @@ int32_t rkvp_save_login(const char *path, const uint8_t *root_key, size_t root_k
                        const char *title, const char *username, const char *password, RkvpBuffer *out);
 
 // Defined by export_layout_abi!. One request over every item of the vault at `path`; request_json.op is "browse", "item",
-// "reveal", "forms", "form", "save", "trash", "restore", "delete", "empty_trash", "trash_list", "import_preview",
+// "reveal", "forms", "form", "save", "trash", "restore", "delete", "empty_trash", "purge_due", "trash_list", "import_preview",
 // "import", "strength" or "check_up". The answer is JSON; only "reveal" answers a secret.
 int32_t rkvp_vault_items(const char *path, const uint8_t *root_key, size_t root_key_len, const char *request_json,
                          RkvpBuffer *out);
