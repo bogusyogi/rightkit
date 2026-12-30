@@ -23,6 +23,11 @@ public protocol VaultCopyLibrary: Sendable {
 
     func saveLogin(path: String, key: Data, targetJSON: String, title: String, username: String,
                    password: String) throws -> Data
+    /// `{match: {id, title, revision} | null}`: the one login of the target that a save for `username` may replace.
+    func loginUpdateCandidate(path: String, key: Data, targetJSON: String, username: String) throws -> Data
+    /// `{id}`: the password of that login replaced, the old one kept in its history.
+    func updateLogin(path: String, key: Data, targetJSON: String, recordID: String, revision: UInt64,
+                     username: String, password: String) throws -> Data
     func createPasskey(path: String, key: Data, callerJSON: String, creationJSON: String,
                        userVerified: Bool) throws -> Data
 }
@@ -62,6 +67,15 @@ public protocol PhoneVaultLibrary: VaultCopyLibrary {
 }
 
 public extension VaultCopyLibrary {
+    /// A library without these calls only ever saves a new login.
+    func loginUpdateCandidate(path: String, key: Data, targetJSON: String, username: String) throws -> Data {
+        throw ProviderError.unavailable
+    }
+    func updateLogin(path: String, key: Data, targetJSON: String, recordID: String, revision: UInt64,
+                     username: String, password: String) throws -> Data {
+        throw ProviderError.unavailable
+    }
+
     /// Preserve custom hosts' existing behavior. The bundled RightKit FFI overrides this with the
     /// native one-shot selected reader and retains no full vault session.
     func selectedPasswordFill(path: String, key: Data, recordID: String, serviceURL: String,

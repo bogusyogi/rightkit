@@ -37,6 +37,8 @@ public enum ProviderError: Error, Equatable, Sendable {
     /// A definite refusal (origin mismatch, user mismatch, the core said no, the answer did not match the request).
     /// Never retried on another path.
     case refused(String)
+    /// The login offered for an update changed, or another like it appeared, before it was written. Nothing was written.
+    case itemChanged
     /// This path cannot answer now (the engine is not running or is locked). Another path may.
     case unavailable
     /// Something failed that is not a refusal and not the person's doing.
@@ -172,6 +174,32 @@ public struct PasswordSaveRequest: Equatable, Sendable {
     }
 }
 
+/// The one saved login a new password may replace, as the vault core named it. No secret. `revision` is the version
+/// the person was offered: an update of any other is refused.
+public struct PasswordUpdateCandidate: Decodable, Equatable, Sendable {
+    public let recordID: String
+    public let title: String
+    public let revision: UInt64
+
+    public init(recordID: String, title: String, revision: UInt64) {
+        self.recordID = recordID
+        self.title = title
+        self.revision = revision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case recordID = "id"
+        case title, revision
+    }
+}
+
+public enum PasswordSaveOutcome: Equatable, Sendable {
+    /// A new login was saved, with this record id.
+    case saved(String)
+    /// Nothing was written yet: the person chooses between updating this login and saving a new one.
+    case canUpdate(PasswordUpdateCandidate)
+}
+
 /// One way to serve a request. A vault-copy path reads the sealed copy; an engine path asks the running engine, with the
 /// vault copy as the fallback when the engine cannot answer.
 public protocol CredentialBackend: Sendable {
@@ -189,6 +217,11 @@ public protocol CredentialBackend: Sendable {
     func oneTimeCode(recordID: String, serviceURL: String) async throws -> String
     /// Saves a new login and answers its record id. Never overwrites one.
     func savePassword(_ request: PasswordSaveRequest) async throws -> String
+    /// Saves a new login, unless exactly one login of the site has this user name: then writes nothing and names it.
+    func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome
+    /// Replaces the password of `candidate`, keeping the old one in its history, and answers its record id. Only after
+    /// the person chose it. Throws `.itemChanged` when it is no longer what was offered.
+    func updatePassword(_ request: PasswordSaveRequest, replacing candidate: PasswordUpdateCandidate) async throws -> String
 }
 
 /// A path that does none of these says so; another path may.
@@ -198,6 +231,13 @@ public extension CredentialBackend {
     }
     func oneTimeCode(recordID: String, serviceURL: String) async throws -> String { throw ProviderError.unavailable }
     func savePassword(_ request: PasswordSaveRequest) async throws -> String { throw ProviderError.unavailable }
+    /// A path that cannot look for a login to update saves a new one.
+    func savePasswordOrOfferUpdate(_ request: PasswordSaveRequest) async throws -> PasswordSaveOutcome {
+        .saved(try await savePassword(request))
+    }
+    func updatePassword(_ request: PasswordSaveRequest, replacing candidate: PasswordUpdateCandidate) async throws -> String {
+        throw ProviderError.unavailable
+    }
 }
 
 /// Proves the person is present and verified for one request: biometrics, or the account password on a Mac. It is called

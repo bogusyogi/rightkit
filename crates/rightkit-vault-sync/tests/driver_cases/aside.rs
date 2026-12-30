@@ -258,6 +258,14 @@ fn a_delete_made_offline_is_unsent_and_a_delete_from_the_server_is_not() -> R {
     other.sync_off()?;
     other.run("vault.delete", json!({ "id": id }))?;
     assert!(set_aside(&other)?.1);
+
+    // Made and deleted before the server heard of it: nothing is missing there.
+    let third = first_device(&MemServer::default())?;
+    third.sync()?;
+    third.sync_off()?;
+    let id = third.save(None, &third.first_collection()?, "never known")?;
+    third.run("vault.delete", json!({ "id": id }))?;
+    assert!(!set_aside(&third)?.1);
     Ok(())
 }
 

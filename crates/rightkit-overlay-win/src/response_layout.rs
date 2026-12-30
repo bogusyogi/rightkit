@@ -616,6 +616,8 @@ fn inline_into(c: &[char], em: bool, st: bool, link: Option<&str>, out: &mut Vec
     let mut buf = String::new();
     // Marks with no closing run from some point on: none of their later openers has one either.
     let mut unclosed: Vec<(char, usize)> = Vec::new();
+    // Addresses are searched for their `)` up to here, and it is not before this index.
+    let mut searched = 0usize;
     let mut i = 0usize;
     while i < c.len() {
         let ch = c[i];
@@ -671,7 +673,7 @@ fn inline_into(c: &[char], em: bool, st: bool, link: Option<&str>, out: &mut Vec
             }
             '!' if c.get(i + 1) == Some(&'[') => {
                 // An image is never fetched; its alt text and reference stay as written.
-                if let Some((_, _, after)) = link_at(c, i + 1) {
+                if let Some((_, _, after)) = link_at(c, i + 1, &mut searched) {
                     buf.extend(c[i..after].iter());
                     i = after;
                 } else {
@@ -680,7 +682,7 @@ fn inline_into(c: &[char], em: bool, st: bool, link: Option<&str>, out: &mut Vec
                 }
             }
             '[' => {
-                if let Some((label, url, after)) = link_at(c, i) {
+                if let Some((label, url, after)) = link_at(c, i, &mut searched) {
                     push_run(out, &buf, em, st, false, link);
                     buf.clear();
                     inline_into(label, em, st, Some(url.as_str()), out);
@@ -748,18 +750,22 @@ fn find_closer(c: &[char], first: usize, ch: char, d: usize) -> Option<usize> {
     None
 }
 
-/// `[label](address)` at `open`: the label, the address and the index after it.
-fn link_at(c: &[char], open: usize) -> Option<(&[char], String, usize)> {
+/// `[label](address)` at `open`: the label, the address and the index after it. `searched` carries the search for the
+/// address's `)` from one opener to a later one, so many unfinished links do not each read the same text again.
+fn link_at<'a>(
+    c: &'a [char],
+    open: usize,
+    searched: &mut usize,
+) -> Option<(&'a [char], String, usize)> {
     let close = c[open + 1..].iter().position(|x| matches!(x, '[' | ']'))? + open + 1;
     if c[close] == '[' || c.get(close + 1) != Some(&'(') {
         return None;
     }
-    let end = c[close + 2..]
-        .iter()
-        .take(MAX_ADDRESS + 1)
-        .position(|x| *x == ')')?
-        + close
-        + 2;
+    let limit = (close + 2 + MAX_ADDRESS + 1).min(c.len());
+    let from = (close + 2).max(*searched).min(limit);
+    let found = c[from..limit].iter().position(|x| *x == ')');
+    *searched = found.map_or(limit, |at| from + at).max(*searched);
+    let end = from + found?;
     let url: String = c[close + 2..end].iter().collect();
     if url.is_empty() || url.chars().any(char::is_whitespace) || !link_target_ok(&url) {
         return None;

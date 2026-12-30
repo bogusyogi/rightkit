@@ -68,6 +68,39 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         }.id
     }
 
+    /// Saves a new login, unless exactly one login of the origin has this user name: then nothing is written and that
+    /// login is named, for the person to choose. One verification of the person covers the look and the save.
+    public func saveLoginOrOfferUpdate(_ login: NewLogin) async throws -> PasswordSaveOutcome {
+        try library.checkABI()
+        try VaultCopyAnswer.refuseNUL(login.title, login.username, login.password)
+        let target = try Self.encode(SaveTarget(webOrigin: login.origin.origin, originFrameworkVerified: true))
+        var key = try await releaseKey(reason: reasons.saveLogin)
+        defer { key.resetBytes(in: 0..<key.count) }
+        do {
+            let answer = try VaultCopyAnswer.decode(UpdateAnswer.self) {
+                try library.loginUpdateCandidate(path: vaultURL.path, key: key, targetJSON: target,
+                                                 username: login.username)
+            }
+            if let found = answer.match { return .canUpdate(found) }
+        } catch ProviderError.unavailable {
+            // This library cannot look for one: a new login, as before.
+        }
+        return .saved(try await saveLogin(login, rootKey: key))
+    }
+
+    /// Replaces the password of the login the person chose to update; the old one stays in the item's history.
+    public func updateLogin(_ login: NewLogin, replacing candidate: PasswordUpdateCandidate) async throws -> String {
+        try library.checkABI()
+        try VaultCopyAnswer.refuseNUL(candidate.recordID, login.username, login.password)
+        let target = try Self.encode(SaveTarget(webOrigin: login.origin.origin, originFrameworkVerified: true))
+        var key = try await releaseKey(reason: reasons.saveLogin)
+        defer { key.resetBytes(in: 0..<key.count) }
+        return try VaultCopyAnswer.decode(SavedAnswer.self) {
+            try library.updateLogin(path: vaultURL.path, key: key, targetJSON: target, recordID: candidate.recordID,
+                                    revision: candidate.revision, username: login.username, password: login.password)
+        }.id
+    }
+
     /// Creates a passkey in the vault and returns the registration the system needs. `verifiedOrigin` is the page the
     /// request came from, as the platform reported it. The person is verified by the root-key read before the create.
     public func createPasskey(_ request: PasskeyRegistrationRequest,
@@ -130,6 +163,8 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
 
 // The answers are at file scope because Swift refuses a type declared inside a generic context.
 private struct SavedAnswer: Decodable { let id: String }
+
+private struct UpdateAnswer: Decodable { let match: PasswordUpdateCandidate? }
 
 private struct CreatedAnswer: Decodable { let response_json: String }
 

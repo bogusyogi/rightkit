@@ -21,7 +21,7 @@ fn now() -> Result<std::time::Duration, Failure> {
         .map_err(|_| Failure::internal("the clock is before 1970"))
 }
 
-fn seeds(sign_b64: &str, enc_b64: &str) -> Result<Zeroizing<[u8; 64]>, Failure> {
+pub(crate) fn seeds(sign_b64: &str, enc_b64: &str) -> Result<Zeroizing<[u8; 64]>, Failure> {
     let refused = || Failure::malformed("device seeds");
     let mut both = Zeroizing::new([0u8; 64]);
     let (sign, enc) = both.split_at_mut(32);
