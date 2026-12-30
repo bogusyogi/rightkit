@@ -22,8 +22,8 @@ fn a_locked_window_is_refused_every_command_while_the_extension_is_open() -> R {
         "vault.travel.status",
     ];
     for method in SYNC_METHODS {
-        // Made for a locked window (`forgot.rs`).
-        if *method == "vault.sync.take_header" {
+        // Made for a locked window (`forgot.rs`, `aside.rs`).
+        if ["vault.sync.take_header", "vault.sync.set_aside"].contains(method) {
             continue;
         }
         let answer = first.try_run(method, json!({}));

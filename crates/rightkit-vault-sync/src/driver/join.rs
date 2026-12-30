@@ -319,6 +319,11 @@ pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Val
 }
 
 impl Join {
+    /// Whether it can still be finished.
+    pub(super) fn open(&self) -> bool {
+        self.started.elapsed() <= PAIRING_TTL
+    }
+
     /// The next message of the approver after the last one consumed, if it has arrived and is the `expected` kind.
     /// The cursor moves only when the caller has used the message ([`Join::consumed`]).
     fn poll(&self, expected: &str) -> JobResult<Option<(u64, String)>> {

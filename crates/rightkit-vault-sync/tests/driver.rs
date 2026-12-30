@@ -27,6 +27,8 @@ use driver_only::{MemKey, NoAgent};
 
 #[path = "driver_cases/forgot.rs"]
 mod forgotten_password;
+#[path = "driver_cases/aside.rs"]
+mod set_aside;
 
 #[path = "driver_cases/locks.rs"]
 mod locked_window;

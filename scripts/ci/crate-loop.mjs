@@ -13,12 +13,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crateList, gateFeatures } from "./measure-build.mjs";
 
-// Each test process needs its own directory under the canonical system temp root.
-export function testTempPrefix(root) {
-  // Leave room for a daemon socket within the macOS 103-byte path limit.
-  return path.join(root, "rk-");
-}
-
 const SOURCES = "crate-loop-sources.json";
 // The slowest one known, the vault's password tests, takes 190 s in a debug build.
 const TEST_LIMIT = 600_000;
@@ -69,6 +63,33 @@ export function writeList(target, key, files, now) {
   const { [key]: _, ...others } = readLists(target);
   const still = Object.entries(others).slice(-11).map(([other, list]) => [other, Object.fromEntries(Object.entries(list).filter(([file, hash]) => now[file] === hash))]);
   fs.writeFileSync(path.join(target, SOURCES), JSON.stringify(Object.fromEntries([...still, [key, files]])));
+}
+
+const HASH = /[-/\\\\]([0-9a-f]{16})(?=[./\\\\"]|$)/g;
+
+/** The units a run used, by the 16-digit hash in the paths that Cargo's JSON names: compiled now or found fresh. */
+export function usedUnits(text) {
+  const used = new Set();
+  for (const line of text.split("\n")) if (line.startsWith("{")) for (const m of line.matchAll(HASH)) used.add(m[1]);
+  return used;
+}
+
+/** Takes out of the profile folder what no unit of this run is: a kept build that began as another list's would carry that one's
+ * files for ever, and GitHub keeps 10 GB in all. Too much taken only means that it compiles again. Returns the entries removed. */
+export function prune(profile, used) {
+  let removed = 0;
+  const drop = (entry) => { fs.rmSync(entry, { recursive: true, force: true }); removed++; };
+  const list = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []);
+  for (const folder of ["deps", "build", ".fingerprint"]) {
+    for (const entry of list(path.join(profile, folder))) {
+      const full = path.join(profile, folder, entry.name);
+      const hash = /-([0-9a-f]{16})(?:\.|$)/.exec(entry.name)?.[1];
+      if (hash) { if (!used.has(hash)) drop(full); continue; }
+      // Cargo's newer layout: build/<package>/<hash>.
+      if (entry.isDirectory()) for (const unit of list(full)) if (/^[0-9a-f]{16}$/.test(unit.name) && !used.has(unit.name)) drop(path.join(full, unit.name));
+    }
+  }
+  return removed;
 }
 
 /** Cargo goes by a file's time, and a checkout gives every file the time of now. Each file that is what it was at the kept build gets
@@ -197,16 +218,17 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
   const built = does("tests") ? await step("tests-build", ["build", "--locked", "--tests", "--keep-going", json, ...named]) : "";
   const linted = does("lint") ? await step("clippy", ["clippy", "--locked", "--all-targets", "--no-deps", "--keep-going", json, ...named, "--", "-D", "warnings"]) : "";
   const now = tracked(root);
-  const keep = (told, logs) => writeList(target, key, builtSources(kept, now, finished(told, logs, metadata.packages), metadata.packages, root), now);
+  const keep = (json, logs) => writeList(target, key, builtSources(kept, now, finished(json, logs, metadata.packages), metadata.packages, root), now);
   if (part !== "docs") keep(built || linted, linted);
 
+  let spoken = built + linted;
   const programs = testPrograms(built, metadata.packages);
   const started = performance.now(), queue = [...programs], results = [];
   await Promise.all(Array.from({ length: Math.min(lanes, programs.length) }, async () => {
     while (queue.length > 0) {
       const program = queue.shift();
       // In the user's own temporary folder, by its long name: a sandboxed child may not read another drive's folders.
-      const tmp = fs.mkdtempSync(testTempPrefix(fs.realpathSync.native(os.tmpdir())));
+      const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "cl-"));
       const log = path.join(out, `${program.crate}-${program.name.replace(/[^A-Za-z0-9_-]+/g, "-")}.log`);
       const r = await run(program.exe, [], { cwd: program.dir, env: { ...process.env, CARGO_MANIFEST_DIR: program.dir, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, log, limit: TEST_LIMIT });
       results.push({ crate: program.crate, program: program.name, ...r });
@@ -221,7 +243,10 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
   if (does("docs")) {
     const examples = await step("doc-examples", ["test", "--locked", "--doc", "--no-fail-fast", json, ...named]);
     if (part === "docs") keep(examples, "");
+    spoken += `\n${examples}`;
   }
+  // After a failed build the units behind it are not named, so nothing is taken then.
+  if (steps.every((s) => s.name === "tests" || s.code === 0)) console.log(`${prune(path.join(target, "debug"), usedUnits(spoken))} files of other builds left out of the kept one`);
   const result = { schema: "rightkit.crate-loop/1", part, crates, steps, programs: results.sort((a, b) => b.seconds - a.seconds) };
   fs.writeFileSync(path.join(out, "crate-loop.json"), `${JSON.stringify(result, null, 2)}\n`);
   return { result, failed };

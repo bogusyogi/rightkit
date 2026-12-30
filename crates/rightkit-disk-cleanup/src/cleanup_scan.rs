@@ -3303,3 +3303,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/private/cleanup_scan.rs"]
+mod regressions;

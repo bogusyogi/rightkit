@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-chat-bridge"
-version = "0.3.13"
+version = "0.3.14"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Chat between AI chats: envelopes, linked computers and the device link, native delivery into running Claude and Codex chats (hooks, desktop), receipts, the chat skill and hook installer. The host app supplies its brand and state folder."
@@ -24,7 +24,7 @@ test-overrides = ["rightkit-chat-bridge-core/test-overrides", "rightkit-chat-bri
 reply-watch = ["rightkit-chat-bridge-core/reply-watch", "rightkit-chat-bridge-adapters/reply-watch"]
 
 [dependencies]
-rightkit-chat-bridge-core = { version = "0.1.1", path = "../rightkit-chat-bridge-core" }
+rightkit-chat-bridge-core = { version = "0.1.2", path = "../rightkit-chat-bridge-core" }
 rightkit-chat-bridge-adapters = { version = "0.1.1", path = "../rightkit-chat-bridge-adapters" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1" }
@@ -46,5 +46,5 @@ rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../
 
 [dev-dependencies]
 rightkit-db = { version = "0.5.3", features = ["bundled"], path = "../rightkit-db" }
-rightkit-chat-bridge-core = { version = "0.1.1", path = "../rightkit-chat-bridge-core", features = ["test-support"] }
+rightkit-chat-bridge-core = { version = "0.1.2", path = "../rightkit-chat-bridge-core", features = ["test-support"] }
 rightkit-chat-bridge-adapters = { version = "0.1.1", path = "../rightkit-chat-bridge-adapters", features = ["test-support"] }

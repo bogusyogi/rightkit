@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- The bridge names itself 0.3.14.
+
 ## 0.1.1
 
 - Fixed (bogusyogi/prana#906, #622): a hold told after the send window left the sender at `sent`, and an expired hold was its own state. Both now reach the sender as `held` or `refused` with the reason and what to do; `peer_message_hold` frames count as holds.

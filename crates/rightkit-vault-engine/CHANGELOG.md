@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- The window's methods include `vault.sync.set_aside` (`rightkit-vault-sync` 0.3.7): the vault of a removed device or a restored backup is moved aside, so it can sign in again. The AutoFill copy and its key go before the answer.
+
 ## 0.8.1
 
 - A forgotten master password is reset at the site and then taken into the vault already here: `vault.account.browser_begin {forgot: true}` (the window must be locked, the account must be this vault's), then `browser_finish` and `browser_open` as before. Nothing is replaced and no device is enrolled; an open extension stays open. The password goes only to the sync server the vault already has (`other_server`), and a lock, cancel, new sign-in or shutdown during `browser_open` refuses it (`locked_meanwhile`). `vault.account.reset_page {}` gives the page.

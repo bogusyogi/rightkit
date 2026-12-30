@@ -2734,3 +2734,7 @@ pub fn move_chats(from: &str, to: &str, dry_run: bool) -> Result<Value, Fail> {
 pub fn account_label(id: &str) -> String {
     crate::names::label(id)
 }
+
+#[cfg(test)]
+#[path = "../tests/private/desktop.rs"]
+mod running_slot;
