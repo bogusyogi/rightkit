@@ -217,3 +217,30 @@ fn import_legacy_missing_file_is_not_marked_and_bad_input_errors() {
         LegacyImport::NoLegacyFile
     );
 }
+
+// rk-test: pure
+#[test]
+fn a_skipped_window_is_neither_read_nor_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = saved(false);
+    let before = WindowStateStore::new(dir.path().to_owned());
+    before.save_state("main", state.clone()).unwrap();
+    before.save_state("popup-0", state.clone()).unwrap();
+
+    let store = WindowStateStore::new(dir.path().to_owned()).skipping(vec!["popup-".into()]);
+    assert!(store.saved("popup-0").is_none());
+    assert!(store.saved("main").is_some());
+    store.save_state("popup-1", state.clone()).unwrap();
+    store.save_state("main", state).unwrap();
+
+    let file = WindowStateStore::new(dir.path().to_owned());
+    assert!(
+        file.saved("popup-0").is_none(),
+        "the earlier entry left the file"
+    );
+    assert!(
+        file.saved("popup-1").is_none(),
+        "a skipped window is not saved"
+    );
+    assert!(file.saved("main").is_some());
+}

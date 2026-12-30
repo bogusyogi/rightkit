@@ -61,7 +61,7 @@
     "crates/rightkit-mail-engine": 24397,
     "crates/rightkit-password-vault": 20644,
     "crates/rightkit-qa": 49793,
-    "crates/rightkit-tauri-shell": 69522,
+    "crates/rightkit-tauri-shell": 69495,
     "crates/rightkit-video-project": 21290
   }
 }
