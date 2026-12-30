@@ -495,9 +495,21 @@ async fn one_folder_serves_one_app_and_a_whole_bundle() -> Outcome {
     assert!(serve_over(ward, Shop::default(), async {}).await.is_err());
     std::fs::write(folder.0.join("bundle/index.js"), "changed")?;
     assert!(start(&folder, Shop::default()).await.is_err());
-    let manifest = folder.0.join("bundle/manifest.json");
-    let outside = std::fs::read_to_string(&manifest)?.replace("index.js", "../data/ticket.key");
-    std::fs::write(&manifest, outside)?;
+    // A file outside the folder is refused though its hash is right.
+    let code = b"export default {}";
+    std::fs::write(folder.0.join("outside.js"), code)?;
+    let manifest = |path: &str| {
+        json!({"main_module": path, "compatibility_date": "2026-04-01", "files": [{"path": path,
+            "content_type": "application/javascript+module", "sha256": sha256_hex(code)}]})
+        .to_string()
+    };
+    let at = folder.0.join("bundle/manifest.json");
+    std::fs::write(&at, manifest("../outside.js"))?;
     assert!(start(&folder, Shop::default()).await.is_err());
+    std::fs::write(folder.0.join("bundle/index.js"), code)?;
+    std::fs::write(&at, manifest("index.js"))?;
+    let (running, stop) = start(&folder, Shop::default()).await?;
+    let _ = stop.send(());
+    running.stopped().await?;
     Ok(())
 }

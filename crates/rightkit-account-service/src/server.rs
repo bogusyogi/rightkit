@@ -446,7 +446,8 @@ impl BundleSource for FolderBundle {
 
 /// Write a file whole, or not at all, where none is. A crash part-way leaves no half of one.
 fn write_new(dir: &Path, name: &str, content: &[u8]) -> std::io::Result<()> {
-    let draft = dir.join(format!("{name}.new"));
+    // One for each process: two that start at once must not share a draft.
+    let draft = dir.join(format!("{name}.{}.new", std::process::id()));
     match std::fs::remove_file(&draft) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
         _ => {}
@@ -505,8 +506,13 @@ fn ticket_seed(data_dir: &Path, no_accounts: bool) -> std::io::Result<[u8; 32]> 
     }
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(std::io::Error::other)?;
-    write_new(data_dir, TICKET_KEY_FILE, HEXLOWER.encode(&seed).as_bytes())?;
-    Ok(seed)
+    match write_new(data_dir, TICKET_KEY_FILE, HEXLOWER.encode(&seed).as_bytes()) {
+        // Another start was first: its key is the one.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            ticket_seed(data_dir, false)
+        }
+        written => written.map(|()| seed),
+    }
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {

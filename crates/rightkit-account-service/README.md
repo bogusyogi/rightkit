@@ -103,22 +103,26 @@ No setting is a secret. `GET /healthz` answers `{"ok":true}`; do not publish it.
 **The web server.** Only it may reach `LISTEN`: whoever else can may choose the address the limits count, so close the port to every other program and network. Pass the path on unchanged. Behind Cloudflare the caller's address is in `CF-Connecting-IP`, and is true only from Cloudflare's own addresses; nginx's `$remote_addr` would be Cloudflare's, and strangers would share one limit.
 
 ```nginx
-# With `set_real_ip_from` for each of Cloudflare's ranges, and:
+# http:
+limit_conn_zone $binary_remote_addr zone=account:1m;
+
+# server, with `set_real_ip_from` for each of Cloudflare's ranges:
 real_ip_header CF-Connecting-IP;
+client_header_timeout 10s;
 
 location /api/account/ {
+    # LISTEN. With nginx in a container: the host's address on that container's network, not 127.0.0.1.
     proxy_pass http://127.0.0.1:8790;
     proxy_set_header X-Real-IP $remote_addr;   # CLIENT_IP_HEADER=X-Real-IP
     client_max_body_size 40k;
-    client_header_timeout 10s;
     client_body_timeout 10s;
     proxy_read_timeout 300s;
-    limit_conn_status 503;
+    limit_conn account 20;
 }
 ```
 
 The program has no limit on idle connections of its own; the web server's stand in for it.
 
-**The user and the service.** Run it as a user of its own without a login, which owns `DATA_DIR` and nothing else. Restart it when it ends. Give it five minutes to stop (`TimeoutStopSec=300`): a set-up under way finishes and gives its Cloudflare permission back, even when its caller has left. Killed before that, the permission stays until the person removes it in the Cloudflare dashboard.
+**The user and the service.** Run it as a user of its own without a login, which owns `DATA_DIR` and nothing else. `DATA_DIR` needs a file system with hard links, as Linux's own are. Restart it when it ends. Give it five minutes to stop (`TimeoutStopSec=300`): a set-up under way finishes and gives its Cloudflare permission back, even when its caller has left. Killed before that, the permission stays until the person removes it in the Cloudflare dashboard.
 
-**Backup.** Back up `ticket.key` once and the accounts often, to a private place. Copying `accounts.sqlite` while the program runs loses the newest accounts; use `sqlite3 accounts.sqlite ".backup copy.sqlite"`, or stop the program first. To restore, stop it, put `app`, `ticket.key` and `accounts.sqlite` back together, remove `accounts.sqlite-wal` and `-shm`, and start. Without the right key every vault has to be upgraded before it takes a ticket again, so the program does not start when the key is missing beside accounts.
+**Backup.** Back up `app` and `ticket.key` once and the accounts often, to a private place. Copying `accounts.sqlite` while the program runs loses the newest accounts; use `sqlite3 accounts.sqlite ".backup copy.sqlite"`, or stop the program first. To restore, stop it, put `app`, `ticket.key` and the copy, named `accounts.sqlite`, back together, owned by the service's user, remove `accounts.sqlite-wal` and `-shm`, and start. Without the right key every vault has to be upgraded before it takes a ticket again, so the program does not start when the key is missing beside accounts.
