@@ -217,6 +217,27 @@ impl SessionState {
     }
 }
 
+/// The answer to [`bind_session_with_recovery`].
+pub fn read_session_bind(status: u16, body: &str) -> Result<SignedIn> {
+    if status == 200 {
+        return read_login(status, body);
+    }
+    Err(match refusal_code(body).as_deref() {
+        Some("account_exists") => CoreError::new(
+            Code::Conflict,
+            "The account you are signed in to already has a vault.",
+        ),
+        Some("ticket_refused") => CoreError::new(
+            Code::SignIn,
+            "That took too long. Connect Cloudflare again.",
+        ),
+        _ => read_session(status, body)
+            .0
+            .error()
+            .unwrap_or_else(|| refusal(0, "")),
+    })
+}
+
 /// The answer to [`session`]. An answer that is not understood is never "signed out".
 pub fn read_session(status: u16, body: &str) -> (SessionState, Option<SignedIn>) {
     if status == 200 {
@@ -465,6 +486,21 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_refused_move_to_the_signed_in_person_says_why() {
+        let refused = |code: &str| format!(r#"{{"error":{{"code":"{code}"}}}}"#);
+        for (status, code, words) in [
+            (401, "signed_out", "Sign in to your account"),
+            (401, "ticket_refused", "took too long"),
+            (403, "email_unverified", "Confirm your email"),
+            (409, "account_exists", "already has a vault"),
+            (502, "upstream_error", "did not answer"),
+        ] {
+            let error = read_session_bind(status, &refused(code)).map_err(|e| e.message());
+            assert!(error.is_err_and(|m| m.contains(words)), "{code}");
+        }
     }
 
     #[test]

@@ -1712,7 +1712,7 @@ fn the_host_only_cookie_name_shuts_out_a_planted_plain_one() -> Outcome {
     let world = World::default();
     world.shop.sessions.borrow_mut().insert(
         "__Host-sr_cust=mine".to_owned(),
-        json!({"id": "cus1", "emailVerified": true}),
+        json!({"id": "cus1", "email": "a@example.com", "emailVerified": true}),
     );
     let sessions = |name: &str| {
         SellRightSessions::new(

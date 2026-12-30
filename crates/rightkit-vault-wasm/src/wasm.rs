@@ -1108,7 +1108,7 @@ impl RecoveryMachine {
         request_json(&r.url, None, &r.body)
     }
 
-    /// Give the vault to the person signed in at the account site; give the answer to `bindAnswer`.
+    /// Give the vault to the person signed in at the account site; give the answer to `bindSessionAnswer`.
     #[wasm_bindgen(js_name = bindSessionRequest)]
     pub fn bind_session_request(&self) -> Result<JsString, JsError> {
         session_request_json(&self.inner.bind_session_request().map_err(thrown)?)
@@ -1117,6 +1117,16 @@ impl RecoveryMachine {
     #[wasm_bindgen(js_name = bindAnswer)]
     pub fn bind_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
         let address = self.inner.bind_answer(status, body).map_err(thrown)?;
+        let out = serde_json::json!({ "syncAddress": address });
+        Ok(JsString::from(out.to_string().as_str()))
+    }
+
+    #[wasm_bindgen(js_name = bindSessionAnswer)]
+    pub fn bind_session_answer(&mut self, status: u16, body: &str) -> Result<JsString, JsError> {
+        let address = self
+            .inner
+            .bind_session_answer(status, body)
+            .map_err(thrown)?;
         let out = serde_json::json!({ "syncAddress": address });
         Ok(JsString::from(out.to_string().as_str()))
     }

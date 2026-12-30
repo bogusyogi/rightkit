@@ -336,3 +336,22 @@ fn a_session_without_a_person_or_with_a_vault_starts_no_sign_up() -> Result<()> 
     }
     Ok(())
 }
+
+/// A set-up stored before this version still goes on with the account password.
+#[test]
+fn a_checkpoint_from_before_the_session_path_still_opens() -> Result<()> {
+    let (mut s, _) = at_sheet()?;
+    s.sheet_saved()?;
+    let kept = s.checkpoint()?.ok_or_else(CoreError::internal)?;
+    let mut old: serde_json::Value =
+        serde_json::from_str(&kept).map_err(|_| CoreError::internal())?;
+    let removed = old.as_object_mut().and_then(|o| o.remove("from_session"));
+    assert!(removed.is_some());
+    let mut s = SignUp::resume(config(), &old.to_string())?;
+    assert!(!s.view().from_session);
+    assert!(
+        matches!(s.connect()?, Effect::None),
+        "asks for the password"
+    );
+    Ok(())
+}

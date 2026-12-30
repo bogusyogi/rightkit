@@ -397,6 +397,23 @@ mod tests {
     }
 
     #[test]
+    fn the_account_sites_session_leads_to_the_vaults_challenge() -> Result<()> {
+        let mut s = SignIn::default();
+        let out = s.session_answer(401, r#"{"error":{"code":"signed_out"}}"#);
+        assert_eq!((out.state, out.email), (SessionState::SignedOut, None));
+        assert!(s.challenge_request().is_err());
+        let login = json!({"account_id": ACCOUNT, "sync_worker_url": ORIGIN, "email": "a@example.com",
+            "access_ticket": "ticket-made-up", "ticket_expires_at": 9});
+        let out = s.session_answer(200, &login.to_string());
+        assert_eq!(out.state, SessionState::WithVault);
+        assert_eq!(out.email.as_deref(), Some("a@example.com"));
+        assert_eq!(out.sync_address.as_deref(), Some(ORIGIN));
+        let first = s.challenge_request()?;
+        assert_eq!(first.url, format!("{ORIGIN}/v2/auth/challenge"));
+        Ok(())
+    }
+
+    #[test]
     fn either_session_answer_is_read_and_a_refusal_is_not() -> Result<()> {
         for (status, body, taken) in [
             (200, r#"{"session":"s","expires_at":9}"#, true),

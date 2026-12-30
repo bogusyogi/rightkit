@@ -10,7 +10,7 @@ The WebAssembly binding of the RightPass vault core, for the web vault (W3-06). 
 
 | pkg.d.ts | Rust (`Core` or free function) | Notes |
 | --- | --- | --- |
-| `abi_version()` | `ABI_VERSION` | 9 |
+| `abi_version()` | `ABI_VERSION` | 10 |
 | `kdf_capacity_kib()` | `kdf_capacity_kib()` | 212 992 KiB: the 256 MiB ceiling less a 48 MiB reserve |
 | `generate_password(optionsJson)` | `generate_password` | a missing option keeps the generator's default |
 | `VaultCore.create(password, kdfJson, deviceId, nowSeconds)` | `Core::create` | returns `{ core, resultJson }`, `resultJson` = `{ "kit", "persisted" }` |

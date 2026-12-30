@@ -176,6 +176,7 @@ export interface RecoveryMachineHandle {
   accountAnswer(status: number, body: string): string;
   bindEmailRequest(email: string, password: string, totpSeed: string | undefined): string;
   bindSessionRequest(): string;
+  bindSessionAnswer(status: number, body: string): string;
   bindAnswer(status: number, body: string): string;
   beginOpenWithCode(recoveryCode: string, newPassword: string): string;
   beginOpenWithPrf(output: Uint8Array, newPassword: string): string;
@@ -204,7 +205,7 @@ export async function signInSession(machine: SignInMachineHandle, http: AccountH
 /** R9 recovery: give the vault to the person signed in at the account site. */
 export async function recoverBindSession(machine: RecoveryMachineHandle, http: AccountHttp): Promise<{ syncAddress: string | null }> {
   const answer = await post(machine.bindSessionRequest(), http);
-  return JSON.parse(machine.bindAnswer(answer.status, answer.body)) as { syncAddress: string | null };
+  return JSON.parse(machine.bindSessionAnswer(answer.status, answer.body)) as { syncAddress: string | null };
 }
 
 /** Level 1: finds the vault's address. */

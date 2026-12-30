@@ -24,8 +24,8 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
   writes `pkg/wasm-build.json` (pins and SHA-256). It needs the pinned `wasm-bindgen` CLI and installs nothing.
 - **`startVaultWorker(deps)`** (`worker.ts`): the worker's command set (`protocol.ts`): the vault (`status`, `enroll`,
   `unlock`, `unlock_prf`, `lock`, `browse`, `query_metadata`, `get_item`, `collections`, `save_item`, `delete_item`,
-  `import_file`, `prepare_reveal`, `totp`, `generate`), sign-up (`signup`, `recovery_sheet`), sign-in (`sign_in`,
-  `sign_in_prove`) and `sync.pass`, `sync.set_origin`, `sync.get_origin`. Each write is persisted before the caller
+  `import_file`, `prepare_reveal`, `totp`, `generate`), sign-up (`signup`, `recovery_sheet`), sign-in (`sign_in_session`,
+  `sign_in`, `sign_in_prove`), moving a vault to the signed-in person (`recover_bind_session`) and `sync.pass`, `sync.set_origin`, `sync.get_origin`. Each write is persisted before the caller
   hears success; a failed write drops the session so memory and storage never diverge.
 - **`createSyncFetch(origin)`** (`sync-fetch.ts`): the synchronous request the sync core waits on, a synchronous
   `XMLHttpRequest` (workers only). It accepts only `/v1/` and `/v2/` paths, refuses an answer from another origin, caps an
