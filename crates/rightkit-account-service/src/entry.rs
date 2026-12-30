@@ -180,6 +180,17 @@ impl AccountStore for D1AccountStore {
         row.map(|r| r.blocked_until as i64)
             .ok_or_else(Error::storage)
     }
+
+    async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {
+        let row: Option<Blocked> = self
+            .first(
+                sql::COUNT_WINDOW,
+                &[text(key), number(now_ms), number(limit)],
+            )
+            .await?;
+        row.map(|r| r.blocked_until as i64)
+            .ok_or_else(Error::storage)
+    }
 }
 
 struct FetchOutbound;
