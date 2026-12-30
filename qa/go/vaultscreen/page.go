@@ -42,8 +42,9 @@ func WaitUntil(what string, timeout time.Duration, probe func() (bool, error)) e
 }
 
 type found struct {
-	count uint64
-	texts []string
+	count   uint64
+	texts   []string
+	focused bool
 }
 
 func read(page Page, css string) (found, error) {
@@ -56,6 +57,9 @@ func read(page Page, css string) (found, error) {
 		Matches *[]struct {
 			Text      string `json:"text"`
 			Truncated bool   `json:"truncated"`
+			State     struct {
+				Focused bool `json:"focused"`
+			} `json:"state"`
 		} `json:"matches"`
 	}
 	if err := json.Unmarshal(answer, &reply); err != nil || reply.Count == nil || reply.Matches == nil {
@@ -67,6 +71,7 @@ func read(page Page, css string) (found, error) {
 			return found{}, fmt.Errorf("read %s: the text was truncated", css)
 		}
 		out.texts = append(out.texts, m.Text)
+		out.focused = out.focused || m.State.Focused
 	}
 	return out, nil
 }
@@ -109,6 +114,22 @@ func TypeSecret(s *rightctl.Session, css, secret string) error {
 	return nil
 }
 
+// TypeSecretWhole is TypeSecret, and returns once all of secret is in the field. Typed keys arrive one after another
+// while a click acts at once, so a click right after typing can take the last keys elsewhere. The Tab behind them leaves
+// the field only when they are in.
+func TypeSecretWhole(s *rightctl.Session, css, secret string, limit time.Duration) error {
+	if err := TypeSecret(s, css, secret); err != nil {
+		return err
+	}
+	if err := Press(s, "Tab"); err != nil {
+		return err
+	}
+	return WaitUntil("the typed field to be left", limit, func() (bool, error) {
+		on, err := IsFocused(s, css)
+		return !on, err
+	})
+}
+
 // Press sends one key or chord, such as "Tab" or "cmd+a".
 func Press(page Page, key string) error {
 	if _, err := page.Do("key", map[string]any{"key": key}); err != nil {
@@ -117,10 +138,11 @@ func Press(page Page, key string) error {
 	return nil
 }
 
-// IsFocused reports whether the element at css holds keyboard focus.
+// IsFocused reports whether the element at css holds keyboard focus. The page says so itself: `:focus` matches nothing in
+// a window that is not the front one, and a tester's window is hidden.
 func IsFocused(page Page, css string) (bool, error) {
-	count, err := Count(page, css+":focus")
-	return count > 0, err
+	at, err := read(page, css)
+	return at.focused, err
 }
 
 // TabTo presses Tab until css holds keyboard focus, within stops presses.
