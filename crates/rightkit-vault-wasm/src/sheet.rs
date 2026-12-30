@@ -17,7 +17,7 @@ pub const SIGN_IN_ADDRESS: &str = WARD.sign_in_address;
 /// The plain words. Sign-up shows them and the sheet carries them.
 pub const WARNING: [&str; 4] = [
     "This code is only for a forgotten master password.",
-    "Nobody can reset that password for you, not Orthic and not Cloudflare.",
+    "Nobody can reset that password for you, not Orthic Labs and not Cloudflare.",
     "Using the code also needs you to prove your Cloudflare account.",
     "You do not need it to sign in on a new browser.",
 ];
