@@ -138,7 +138,7 @@ pub fn release(
     push: impl Fn(&LocalSession, &Envelope) -> (Receipt, bool),
 ) {
     for (path, held) in store.list_records::<Held>(RELEASING_DIR) {
-        if recover_claim(store, &held) {
+        if settle_claim(store, &held, &running, &ended) {
             store.remove_record(&path);
         }
     }
@@ -201,6 +201,46 @@ pub fn release(
             _ => {}
         }
         store.remove_record(&claim);
+    }
+}
+
+/// The claim a pass that died left behind. `false`: the claim has to stay. A chat that was
+/// between sessions gets the message under the id its process lists now, never only under the one
+/// it had, which nothing reads; while the process lists no chat the claim waits, and when the chat
+/// has ended it is dropped and its sender told.
+fn settle_claim(
+    store: &Store,
+    held: &Held,
+    running: &impl Fn(&Held) -> Option<LocalSession>,
+    ended: &impl Fn(&Held) -> bool,
+) -> bool {
+    if held.process.is_none() {
+        return recover_claim(store, held);
+    }
+    let Held { session, env, .. } = held;
+    // The pass that claimed it got as far as recording what the chat answered.
+    if let store::Delivery::Done { state, .. } = store.peek_delivery(session, env)
+        && state != ReceiptState::Held.as_str()
+    {
+        return true;
+    }
+    match running(held) {
+        Some(chat) => recover_claim(
+            store,
+            &Held {
+                session: chat.id,
+                ..held.clone()
+            },
+        ),
+        None if ended(held) => {
+            let why =
+                "the chat ended while the message was handed over; it may not have reached it";
+            let state = ReceiptState::Refused.as_str();
+            let _ = store.finish_delivery(session, &env.id, state, why);
+            receipts::stopped_outcome(store, session, env, receipts::REFUSED, why);
+            true
+        }
+        None => false,
     }
 }
 

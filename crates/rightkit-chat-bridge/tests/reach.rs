@@ -397,6 +397,66 @@ fn a_live_chat_stays_reachable_idle_and_across_clear() {
         );
     }
 
+    // 6. The hub dies between claiming a held message and pushing it: the claim it leaves goes
+    //    to the id the process lists now, waits while it lists none, and is dropped with it.
+    use chat::stopped::{HELD_DIR, Held, RELEASING_DIR};
+    let die_while_releasing = |text: &str| {
+        let (path, held) = here
+            .store
+            .list_records::<Held>(HELD_DIR)
+            .into_iter()
+            .find(|(_, h)| h.env.body.contains(text))
+            .expect("held");
+        let claim = here.store.record_path(RELEASING_DIR, &held.env.id);
+        here.store.save_record(&claim, &held).expect("claim");
+        std::fs::remove_file(path).expect("claimed");
+    };
+    let copies = |id: &str, text: &str| {
+        here.store
+            .read_inbox(id)
+            .iter()
+            .filter(|m| m.env.body.contains(text))
+            .count()
+    };
+    let claims = || here.store.list_records::<Held>(RELEASING_DIR).len();
+    let first = "66666666-0000-0000-0000-000000000001";
+    let second = "66666666-0000-0000-0000-000000000002";
+    let mut crashed = Chat::start(&here.root, "crasher", first, 0);
+    let _ = here.peers();
+    std::fs::remove_file(crashed.registry()).expect("the gap");
+    let held = here.send("crasher", "claimed-then-crashed");
+    check(
+        held.as_ref().is_ok_and(|o| o.status == "held"),
+        format!("held in the gap: {held:?}"),
+    );
+    die_while_releasing("claimed-then-crashed");
+    here.pass();
+    check(
+        claims() == 1 && copies(first, "claimed-then-crashed") == 0,
+        "the claim waits while the process lists no chat".to_string(),
+    );
+    crashed.register(second, 0);
+    here.pass();
+    here.pass();
+    check(
+        copies(second, "claimed-then-crashed") == 1 && copies(first, "claimed-then-crashed") == 0,
+        format!(
+            "recovered under the new id: {} new, {} old",
+            copies(second, "claimed-then-crashed"),
+            copies(first, "claimed-then-crashed")
+        ),
+    );
+    check(claims() == 0, "the claim is gone".to_string());
+    std::fs::remove_file(crashed.registry()).expect("the gap");
+    let _ = here.send("crasher", "claimed-then-ended");
+    die_while_releasing("claimed-then-ended");
+    crashed.end();
+    here.pass();
+    check(
+        claims() == 0 && copies(second, "claimed-then-ended") == 0,
+        format!("a claim of an ended chat is dropped: {}", claims()),
+    );
+
     let _ = std::fs::remove_dir_all(&here.root);
     assert!(failed.is_empty(), "{failed:#?}");
 }
