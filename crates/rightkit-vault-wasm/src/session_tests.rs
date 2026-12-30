@@ -164,6 +164,11 @@ fn a_newer_code_beats_one_another_device_numbered_higher_by_counting() -> TestRe
         rightkit_vault_sync::recovery_wraps::stamp(root.expose(), here.account(), &elsewhere, 7)
             .ok_or("no wrap")?;
     let code = here.new_recovery_code()?;
+    here.adopt_served_wraps(std::slice::from_ref(&served));
+    // A recovery's new code too, whatever the server shows: it is numbered by its time.
+    here.supersede_served_codes(&[]);
+    let number = here.recovery_wrap_value().and_then(|w| here.number_of(&w));
+    assert!(number.is_some_and(|n| n > 1_700_000_000));
     here.adopt_served_wraps(&[served]);
     assert!(Core::recover(&here.persisted_json()?, code, secret(OTHER)).is_ok());
     Ok(())

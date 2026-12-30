@@ -46,7 +46,7 @@ fn digest(label: &[u8], value: &[u8]) -> [u8; 32] {
 
 impl Core {
     /// `madeAt` of a wrap the root key vouches for. `None` also when the vault is locked.
-    fn number_of(&self, wrap: &Value) -> Option<u64> {
+    pub(super) fn number_of(&self, wrap: &Value) -> Option<u64> {
         let root = self.vault.export_root_key().ok()?;
         recovery_wraps::verified(root.expose(), self.account(), wrap)
     }
@@ -129,10 +129,10 @@ impl Core {
             })
             .filter_map(|w| self.number_of(w))
             .max();
-        if let (Some(newest), Some(held)) = (newest, self.number_of(&mine)) {
-            if let Ok(renumbered) = self.numbered(&mine, newest.max(held).saturating_add(1)) {
-                self.recovery_wrap = Some(renumbered.to_string());
-            }
+        let known = newest.max(self.number_of(&mine));
+        let next = recovery_wraps::next_number(known, wall_seconds());
+        if let Ok(renumbered) = self.numbered(&mine, next) {
+            self.recovery_wrap = Some(renumbered.to_string());
         }
     }
 
