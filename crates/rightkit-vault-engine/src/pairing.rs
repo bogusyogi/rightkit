@@ -326,13 +326,11 @@ impl BrowserPairing {
                 // Who the native host says it is; not part of what the extension signed.
                 let said = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or("-");
                 let host = format!("{} {}", said("browser"), said("extension"));
-                let mut asked = body.params.clone();
-                if let Some(map) = asked.as_object_mut() {
-                    // The window shows it beside the browser's name.
-                    map.insert("code".into(), Value::String(code_of(key)));
-                }
-                let result = handle
-                    .as_extension(key, &host, session, || popup.run(&handle, call, &asked))?;
+                // The window and the pop-up both show the code, so the person can tell two browsers apart.
+                let code = code_of(key);
+                let result = handle.as_extension(key, &host, &code, session, || {
+                    popup.run(&handle, call, &body.params)
+                })?;
                 Ok(json!({ "result": result }))
             }
         }

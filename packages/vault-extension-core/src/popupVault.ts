@@ -42,8 +42,10 @@ export function createPopupVault(api: Pick<PopupBrowser, "runtime">) {
   return {
     unlock: async (): Promise<void> => void (await ask("popup.unlock")),
     // Asks the app's window for the master password, which is never typed into the browser. Ask again for the answer.
-    unlockInApp: async (): Promise<"waiting" | "open" | "refused"> =>
-      (await ask<{ state: "waiting" | "open" | "refused" }>("popup.unlock_in_app")).state,
+    // `code` is this browser's pairing code, which the window shows beside its request.
+    unlockInApp: () => ask<{ state: "waiting" | "open" | "refused"; code: string }>("popup.unlock_in_app"),
+    // The same code, to show while a fill waits for the window's approval.
+    code: async (): Promise<string> => (await ask<{ code: string }>("popup.status")).code,
     lock: async (): Promise<void> => void (await ask("popup.lock")),
     // Whether the extension stays unlocked when the computer locks or sleeps and after the browser restarts.
     keepUnlocked: async (): Promise<boolean> => (await ask<{ extension: boolean }>("popup.keep_unlocked")).extension,

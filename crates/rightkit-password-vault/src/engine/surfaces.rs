@@ -74,6 +74,8 @@ pub(super) struct Serving {
     pub(super) browser: Option<String>,
     /// What the native host says started it: the browser family and the extension id.
     pub(super) host: Option<String>,
+    /// The browser's pairing code, which the person compares with what the window shows.
+    pub(super) code: Option<String>,
     pub(super) session: Option<SessionDigest>,
 }
 
@@ -124,6 +126,12 @@ pub(super) fn own<R>(what: EngineUse, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// `f` with no claim to the engine's own access, on a thread that has one.
+pub(super) fn disown<R>(f: impl FnOnce() -> R) -> R {
+    let _before = Disown(OWN.with(|own| own.replace(None)));
+    f()
+}
+
 pub(super) fn owns() -> bool {
     OWN.with(|own| own.get().is_some())
 }
@@ -163,6 +171,7 @@ struct Session {
     digest: SessionDigest,
     browser: String,
     host: String,
+    code: String,
     seen: Instant,
 }
 
@@ -172,7 +181,6 @@ struct Ask {
     digest: SessionDigest,
     browser: String,
     host: String,
-    /// The pairing code, to tell browsers apart.
     code: String,
     refused: bool,
     at: Instant,
@@ -232,7 +240,14 @@ impl Surfaces {
         found.map(|s| s.seen = now).is_some()
     }
 
-    fn insert(&mut self, digest: SessionDigest, browser: &str, host: &str, now: Instant) {
+    fn insert(
+        &mut self,
+        digest: SessionDigest,
+        browser: &str,
+        host: &str,
+        code: &str,
+        now: Instant,
+    ) {
         self.drop_browser(browser);
         if self.sessions.len() >= MAX_SESSIONS {
             self.sessions.remove(0);
@@ -241,14 +256,21 @@ impl Surfaces {
             digest,
             browser: browser.to_string(),
             host: host.to_string(),
+            code: code.to_string(),
             seen: now,
         });
     }
 
     /// A new session for `browser`, in place of any it had.
-    pub(super) fn add(&mut self, browser: &str, host: &str, now: Instant) -> JobResult<String> {
+    pub(super) fn add(
+        &mut self,
+        browser: &str,
+        host: &str,
+        code: &str,
+        now: Instant,
+    ) -> JobResult<String> {
         let token = random_token()?;
-        self.insert(digest_of(&token), browser, host, now);
+        self.insert(digest_of(&token), browser, host, code, now);
         Ok(token)
     }
 
@@ -281,12 +303,7 @@ impl Surfaces {
 
     /// Where the asking extension stands: `open`, `waiting` or `refused`. A first ask also answers the token that
     /// will be its session if the person agrees.
-    fn ask(
-        &mut self,
-        who: &Serving,
-        code: &str,
-        now: Instant,
-    ) -> JobResult<(&'static str, Option<String>)> {
+    fn ask(&mut self, who: &Serving, now: Instant) -> JobResult<(&'static str, Option<String>)> {
         if self.admits(Some(who), now) {
             return Ok(("open", None));
         }
@@ -294,7 +311,7 @@ impl Surfaces {
             let at = if ask.refused { "refused" } else { "waiting" };
             return Ok((at, None));
         }
-        let (Some(browser), Some(host)) = (&who.browser, &who.host) else {
+        let (Some(browser), Some(host), Some(code)) = (&who.browser, &who.host, &who.code) else {
             return Err(forbidden("only the pop-up may ask to be unlocked"));
         };
         let token = random_token()?;
@@ -308,7 +325,7 @@ impl Surfaces {
             digest: digest_of(&token),
             browser: browser.clone(),
             host: host.clone(),
-            code: code.to_string(),
+            code: code.clone(),
             refused: false,
             at: now,
         });
@@ -398,6 +415,7 @@ impl VaultCommands {
         let waiting = who
             .as_ref()
             .is_some_and(|who| surfaces.asked_by(who, now).is_some_and(|a| !a.refused));
+        let own_code = who.as_ref().and_then(|who| who.code.clone());
         match who {
             None => {
                 out.insert(
@@ -407,19 +425,22 @@ impl VaultCommands {
             }
             Some(who) => {
                 // A browser that restarted lost its token: the same paired key, started the same way, gets a new one.
-                if let (Some(browser), Some(host)) = (who.browser, who.host) {
+                if let (Some(browser), Some(host), Some(code)) = (who.browser, who.host, who.code) {
                     if !open
                         && !waiting
                         && held
                         && keep.extension
                         && surfaces.has_browser(&browser, &host)
                     {
-                        let token = surfaces.add(&browser, &host, now)?;
+                        let token = surfaces.add(&browser, &host, &code, now)?;
                         out.insert("session".into(), Value::String(token));
                         open = true;
                     }
                 }
                 out.insert("waiting".into(), Value::Bool(waiting));
+                if let Some(code) = own_code {
+                    out.insert("code".into(), Value::String(code));
+                }
                 out.insert(
                     "keep_unlocked".into(),
                     json!({ "extension": keep.extension }),
@@ -451,6 +472,7 @@ impl VaultCommands {
                 Some(json!({
                     "request": r.id,
                     "browser": session.host.split(' ').next().unwrap_or_default(),
+                    "code": session.code,
                     "site": r.site,
                     "kind": r.kind,
                     "expires_in": r.expires_in,
@@ -494,17 +516,16 @@ impl VaultCommands {
     }
 
     /// `vault.extension.ask`: a locked pop-up asks for the master password to be typed in the app's window.
-    pub(super) fn ask_extension(&self, slot: &Option<Vault>, params: &Value) -> JobResult<Value> {
+    pub(super) fn ask_extension(&self, slot: &Option<Vault>) -> JobResult<Value> {
         let who =
             serving_now().ok_or_else(|| forbidden("only the pop-up may ask to be unlocked"))?;
         if slot.is_none() {
             return Err(vault_error(Error::NotFound));
         }
-        let code = params.get("code").and_then(Value::as_str).unwrap_or("");
-        let (at, token) = state(&self.surfaces).ask(&who, code, Instant::now())?;
+        let (at, token) = state(&self.surfaces).ask(&who, Instant::now())?;
         Ok(match token {
-            Some(token) => json!({ "state": at, "session": token }),
-            None => json!({ "state": at }),
+            Some(token) => json!({ "state": at, "code": who.code, "session": token }),
+            None => json!({ "state": at, "code": who.code }),
         })
     }
 
@@ -526,17 +547,18 @@ impl VaultCommands {
             state(&self.surfaces).pending(request, now)?.refused = true;
             return Ok(json!({}));
         }
-        let (digest, browser, host) = {
+        let (digest, browser, host, code) = {
             let mut surfaces = state(&self.surfaces);
             let ask = surfaces.pending(request, now)?;
-            (ask.digest, ask.browser.clone(), ask.host.clone())
+            let (browser, host) = (ask.browser.clone(), ask.host.clone());
+            (ask.digest, browser, host, ask.code.clone())
         };
         let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
         vault
             .unlock(text(params, "password")?)
             .map_err(vault_error)?;
         self.attach_index(vault);
-        state(&self.surfaces).insert(digest, &browser, &host, Instant::now());
+        state(&self.surfaces).insert(digest, &browser, &host, &code, Instant::now());
         Ok(json!({}))
     }
 
@@ -711,7 +733,7 @@ pub(super) fn open_extension_for_test(
     commands: &VaultCommands,
     browser: &str,
 ) -> JobResult<String> {
-    state(&commands.surfaces).add(browser, "chromium made-up", Instant::now())
+    state(&commands.surfaces).add(browser, "chromium made-up", "000000", Instant::now())
 }
 
 #[cfg(test)]

@@ -159,6 +159,11 @@ fn protection_for(found: Fingerprint) -> Option<Protection> {
     }
 }
 
+/// The protection to enrol with, or the refusal while the reader is away.
+fn enrol_protection(found: Fingerprint) -> Result<Protection, DeviceError> {
+    protection_for(found).ok_or(DeviceError::Unavailable)
+}
+
 /// What the person is asked for to unlock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -349,7 +354,7 @@ impl DeviceUnlock {
     /// replaced, and is lost if this fails (the password and the Secret Key still unlock). May prompt.
     pub(crate) fn enroll_root(&self, root: &Key) -> Result<(), DeviceError> {
         // Asked before anything is removed: it cannot be turned on while the reader is away.
-        let protection = protection_for(fingerprint()).ok_or(DeviceError::Unavailable)?;
+        let protection = enrol_protection(fingerprint())?;
         // The old record goes first: once the old key is deleted it could only fail.
         self.remove_record()?;
         // A key from an earlier enrolment is never reused: its protection level and history are unknown.
@@ -466,6 +471,10 @@ mod tests {
         assert_eq!(protection_for(Fingerprint::Absent), absent);
         // A reader that is only away chooses nothing.
         assert_eq!(protection_for(Fingerprint::NotNow), None);
+        assert!(matches!(
+            enrol_protection(Fingerprint::NotNow),
+            Err(DeviceError::Unavailable)
+        ));
         for (mechanism, protection, method) in [
             ("secure-enclave", Protection::BiometryCurrentSet, "touch_id"),
             ("secure-enclave", Protection::UserPresence, "mac_password"),

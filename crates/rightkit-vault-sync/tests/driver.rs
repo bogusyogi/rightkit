@@ -12,7 +12,7 @@ use rightkit_password_vault::engine::{
     VaultCommands, VaultHandle,
 };
 use rightkit_password_vault::KdfParams;
-use rightkit_vault_sync::driver::{DriverConfig, SyncHost};
+use rightkit_vault_sync::driver::{DriverConfig, SyncHost, SYNC_METHODS};
 use rightkit_vault_sync::{
     chain_link, AppendOutcome, DeviceId, FileStore, Hash, KeyWrap, OpPage, PushItem, PushOutcome,
     RefusalCode, Roster, RosterEntry, ServerOp, SignedCheckpoint, StoredFile, SyncServer,
@@ -487,6 +487,26 @@ impl DeviceKeyStore for MemKey {
     }
 }
 
+/// The vault handle a hook is given, so that an extension session can be made.
+type Kept = Arc<Mutex<Option<VaultHandle>>>;
+
+struct Keeps(Kept);
+
+impl AgentHook for Keeps {
+    fn call(
+        &self,
+        _: &Caller<'_>,
+        method: &str,
+        _: &Value,
+        _: &VaultAccess<'_>,
+    ) -> JobResult<Value> {
+        Err(JobError::new("unknown_method", method))
+    }
+    fn attach_vault(&self, handle: VaultHandle) {
+        *held(&self.0) = Some(handle);
+    }
+}
+
 struct NoAgent;
 
 impl AgentHook for NoAgent {
@@ -509,6 +529,7 @@ struct Device {
     store: Store,
     key: MemKey,
     commands: Arc<dyn CommandSet>,
+    handle: Kept,
 }
 
 impl Device {
@@ -543,13 +564,15 @@ impl Device {
             connect: Arc::new(move |_, _, _, _| Ok(Box::new(server.clone()))),
         });
         let kdf = KdfParams::minimum();
+        let handle = Kept::default();
         let vault = VaultCommands::new(vault_file, kdf, Box::new(key.clone()))
-            .with_agent(host.hook(Arc::new(NoAgent)));
+            .with_agent(host.hook(Arc::new(Keeps(Arc::clone(&handle)))));
         Ok(Device {
             folder,
             store,
             key,
             commands: host.commands(Arc::new(vault)),
+            handle,
         })
     }
 
@@ -570,6 +593,25 @@ impl Device {
             Err(format!("sync did not finish: {status}"))
         }
     }
+    /// Runs `method` as the pop-up of one paired browser.
+    fn popup(&self, session: Option<&str>, method: &str, params: Value) -> R<Value> {
+        let handle = held(&self.handle).clone().ok_or("no vault handle")?;
+        handle.as_extension("browser-key", "chromium made-up", "000000", session, || {
+            self.run(method, params)
+        })
+    }
+
+    /// The extension asks and the window takes the password: the session it answers is open.
+    fn open_extension(&self) -> R<String> {
+        let asked = self.popup(None, "vault.extension.ask", json!({}))?;
+        let status = self.run("vault.status", json!({}))?;
+        self.run(
+            "vault.extension.unlock",
+            json!({ "request": status["extension_requests"][0]["request"], "password": PASSPHRASE }),
+        )?;
+        text(&asked, "session")
+    }
+
     fn first_collection(&self) -> R<String> {
         let listed = self.run("vault.collections", json!({}))?;
         text(&listed["collections"][0], "id")
@@ -718,6 +760,71 @@ fn join(approver: &Device, server: &MemServer) -> R<Device> {
     assert_eq!(joined["joined"], true);
     new.sync()?;
     Ok(new)
+}
+
+#[test]
+fn a_locked_window_is_refused_every_command_while_the_extension_is_open() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    first.open_extension()?;
+    first.run("vault.lock", json!({}))?;
+    // These answer without the vault, as they do when it is locked.
+    let without_the_vault = [
+        "vault.sync.status",
+        "vault.backup.status",
+        "vault.travel.status",
+    ];
+    for method in SYNC_METHODS {
+        let answer = first.try_run(method, json!({}));
+        if without_the_vault.contains(method) {
+            let answer = answer.map_err(|e| format!("{method}: {}", e.code))?;
+            if *method == "vault.sync.status" {
+                assert_eq!(answer["code"], "locked", "{answer}");
+            }
+        } else {
+            let code = answer.err().map(|e| e.code);
+            assert_eq!(code.as_deref(), Some("locked"), "{method}");
+        }
+    }
+    Ok(())
+}
+
+/// Waits for the other device to see `title`, which only a running sync on the first can bring.
+fn arrives(second: &Device, title: &str) -> R {
+    for _ in 0..200 {
+        second.sync()?;
+        if second.titles()?.iter().any(|t| t == title) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(format!("{title} did not arrive"))
+}
+
+#[test]
+fn sync_starts_from_an_extension_alone_and_goes_on_after_a_window_lock() -> R {
+    let server = MemServer::default();
+    let first = first_device(&server)?;
+    let second = join(&first, &server)?;
+    let collection = first.first_collection()?;
+    let login = |title: &str| {
+        json!({ "collection": collection, "kind": "login", "title": title,
+            "origins": [], "fields": {}, "secrets": { "password": "made-up" } })
+    };
+    // Everything locked, then only the extension opened.
+    first.run("vault.lock", json!({}))?;
+    let session = first.open_extension()?;
+    first.popup(Some(&session), "vault.save", login("extension alone"))?;
+    arrives(&second, "extension alone")?;
+    // Both open, then the window locks.
+    first.run("vault.unlock", json!({ "password": PASSPHRASE }))?;
+    first.run("vault.lock", json!({}))?;
+    first.popup(
+        Some(&session),
+        "vault.save",
+        login("after the window locked"),
+    )?;
+    arrives(&second, "after the window locked")
 }
 
 #[test]
@@ -2509,6 +2616,7 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
         store,
         key,
         commands: host.commands(Arc::new(vault)),
+        handle: Kept::default(),
     };
 
     dev.run(

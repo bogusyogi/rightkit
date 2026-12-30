@@ -26,8 +26,8 @@
 //! browser that had a session.
 //!
 //! There is no master password here: it is never typed into the browser. `popup.unlock_in_app` answers
-//! `{state: "waiting", session}` and puts a request before the window; asked again with that session it answers
-//! `waiting`, `refused` or `open`.
+//! `{state: "waiting", code, session}` and puts a request before the window, which shows the same pairing `code`;
+//! asked again with that session it answers `waiting`, `refused` or `open`.
 use std::sync::Arc;
 
 use rightkit_password_vault::engine::{CommandSet, JobResult, Sink, VaultHandle};
@@ -80,13 +80,8 @@ const CALLS: &[PopupCall] = &[
         &["on"],
     ),
     call("popup.unlock", "vault.unlock_device", None, &[]),
-    // Asks the app's window for the master password. `code` is the pairing code the engine adds.
-    call(
-        "popup.unlock_in_app",
-        "vault.extension.ask",
-        None,
-        &["code"],
-    ),
+    // Asks the app's window for the master password.
+    call("popup.unlock_in_app", "vault.extension.ask", None, &[]),
     call("popup.lock", "vault.lock", None, &[]),
     call("popup.search", "vault.search", None, &[]),
     call("popup.item", "vault.get", None, &["id"]),

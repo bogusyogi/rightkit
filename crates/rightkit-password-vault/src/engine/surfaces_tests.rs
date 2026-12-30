@@ -62,13 +62,7 @@ fn open_extension(commands: &VaultCommands, browser: &str) -> JobResult<String> 
 }
 
 fn ask(commands: &VaultCommands, browser: &str, session: Option<&str>) -> JobResult<Value> {
-    popup(
-        commands,
-        browser,
-        session,
-        "vault.extension.ask",
-        json!({ "code": "000000" }),
-    )
+    popup(commands, browser, session, "vault.extension.ask", json!({}))
 }
 
 /// The requests as the window's status shows them.
@@ -99,7 +93,10 @@ fn the_window_opens_a_locked_extension_with_the_password_and_not_itself() -> Job
     let token = asked["session"].as_str().unwrap_or_default();
     assert_eq!(asked["state"], json!("waiting"));
     assert!(!extension_open(c, token));
-    assert_eq!(ask(c, "one", Some(token))?, json!({ "state": "waiting" }));
+    assert_eq!(
+        ask(c, "one", Some(token))?,
+        json!({ "state": "waiting", "code": "000000" })
+    );
     let waiting = requests(c)?;
     assert_eq!(waiting.len(), 1);
     let wrong = approve(c, &waiting[0], "not the password");
@@ -108,7 +105,10 @@ fn the_window_opens_a_locked_extension_with_the_password_and_not_itself() -> Job
     approve(c, &waiting[0], PASSWORD)?;
     assert!(extension_open(c, token));
     assert!(!window_open(c));
-    assert_eq!(ask(c, "one", Some(token))?, json!({ "state": "open" }));
+    assert_eq!(
+        ask(c, "one", Some(token))?,
+        json!({ "state": "open", "code": "000000" })
+    );
     let again = approve(c, &waiting[0], PASSWORD);
     assert_eq!(refused(again), Some("not_found".to_string()));
     Ok(())
@@ -132,7 +132,10 @@ fn a_request_is_for_one_session_and_can_be_refused_or_run_out() -> JobResult<()>
     assert_eq!(refused(own), Some("forbidden".to_string()));
     assert!(state(&c.surfaces).is_anothers("two", &one));
     c.dispatch("vault.extension.refuse", &json!({ "request": waiting[0] }))?;
-    assert_eq!(ask(c, "one", Some(&one))?, json!({ "state": "refused" }));
+    assert_eq!(
+        ask(c, "one", Some(&one))?,
+        json!({ "state": "refused", "code": "000000" })
+    );
     assert!(requests(c)?.is_empty());
     assert!(!extension_open(c, &one));
     let two = token(ask(c, "two", None)?);
@@ -186,6 +189,7 @@ fn popup_from(
     let who = Serving {
         browser: Some(browser.to_string()),
         host: Some(host.to_string()),
+        code: Some("000000".to_string()),
         session: session.map(digest_of),
     };
     serving(who, || commands.dispatch(method, &params))
@@ -491,7 +495,10 @@ fn a_locked_window_answers_only_browser_site_and_kind_for_an_open_extension() ->
         .flat_map(|m| m.keys())
         .collect();
     names.sort();
-    assert_eq!(names, ["browser", "expires_in", "kind", "request", "site"]);
+    assert_eq!(
+        names,
+        ["browser", "code", "expires_in", "kind", "request", "site"]
+    );
     assert_eq!(shown["browser"], json!("chromium"));
     assert_eq!(shown["kind"], json!("code"));
     let told = shown.to_string();

@@ -216,6 +216,25 @@ const WATCHING_METHODS: &[&str] = &[
     "vault.travel.status",
 ];
 
+/// What a locked window may still ask while the extension holds the keys: what answers without the vault. Every other
+/// method of [`SYNC_METHODS`], one added later included, is refused as by a locked vault. With nothing open, each
+/// method answers as it always has.
+const LOCKED_WINDOW_METHODS: &[&str] = &[
+    "vault.sync.status",
+    "vault.backup.status",
+    "vault.travel.status",
+];
+
+/// These change the server, the backup folder or what is on this device. Where there is a vault they need the window
+/// open.
+const SETTINGS_METHODS: &[&str] = &[
+    "vault.sync.configure",
+    "vault.sync.set_token",
+    "vault.backup.configure",
+    "vault.travel.leave",
+    "vault.travel.return",
+];
+
 /// How often a recovery code's device is put on the device list again after another device changed the list first.
 const RECOVERY_TRIES: usize = 3;
 
@@ -445,6 +464,8 @@ enum Cmd {
     },
     /// The vault changed somewhere this driver does not watch.
     Reconcile,
+    /// The window locked while the keys stay held: what it was doing by hand ends.
+    WindowLocked,
     Stop,
 }
 
@@ -913,7 +934,11 @@ impl SyncHost {
     /// The status the window reads: the actor's, plus the configured host (also while sync is off) and whether a token
     /// is stored.
     fn status_report(&self) -> Value {
-        let mut status = self.status_value();
+        self.with_settings(self.status_value())
+    }
+
+    /// `status` with the configured host and whether a token is stored.
+    fn with_settings(&self, mut status: Value) -> Value {
         if let Some(map) = status.as_object_mut() {
             map.insert("token_present".to_string(), json!(self.token_present()));
             if map.get("host").is_none_or(Value::is_null) {
@@ -1063,6 +1088,27 @@ impl SyncHost {
         }
     }
 
+    fn window_open(&self) -> bool {
+        self.vault_handle()
+            .is_some_and(|handle| handle.window_open())
+    }
+
+    fn keys_held(&self) -> bool {
+        self.vault_handle()
+            .is_some_and(|handle| handle.any_surface_open())
+    }
+
+    /// Whether the window may ask `method` now.
+    fn admit(&self, method: &str) -> JobResult<()> {
+        if self.window_open() || LOCKED_WINDOW_METHODS.contains(&method) {
+            return Ok(());
+        }
+        if self.keys_held() || (SETTINGS_METHODS.contains(&method) && self.vault_path.exists()) {
+            return Err(refuse("locked", "the vault is locked"));
+        }
+        Ok(())
+    }
+
     /// Why a window method cannot run now: locked, or sync is off.
     fn not_running(&self) -> JobError {
         let unlocked = match self.vault_handle() {
@@ -1082,6 +1128,8 @@ impl SyncHost {
 
     /// One of [`SYNC_METHODS`].
     fn window_call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Value> {
+        // Judged on the asker's own thread, before anything is handed to another.
+        host.admit(method)?;
         if JOIN_METHODS.contains(&method) {
             return join::call(host, method, params);
         }
@@ -1089,6 +1137,13 @@ impl SyncHost {
             return recovery::call(host, method, params);
         }
         match method {
+            "vault.sync.status" if !host.window_open() && host.keys_held() => {
+                SyncHost::ensure_started(host);
+                let mut locked =
+                    off_status(false, "locked", "sync runs while the vault is unlocked");
+                locked["configured"] = json!(host.server_host().is_some());
+                return Ok(host.with_settings(locked));
+            }
             "vault.sync.configure" => return SyncHost::configure(host, params),
             "vault.sync.set_token" => return host.set_token(params),
             "vault.travel.status" => return Ok(travel::status(host)),
@@ -1358,7 +1413,9 @@ impl AgentHook for SyncHook {
             .host
             .vault_handle()
             .is_some_and(|handle| handle.any_surface_open());
-        if !held {
+        if held {
+            self.host.send(Cmd::WindowLocked);
+        } else {
             self.host.stop();
         }
     }
@@ -1716,12 +1773,18 @@ impl Actor {
                 params,
                 reply,
             } => {
-                let result = self.window(&method, &params);
+                let result = self.for_window(
+                    || refuse("locked", "the vault is locked"),
+                    |actor| actor.window(&method, &params),
+                );
                 let _sent = reply.send(result).is_ok();
                 false
             }
             Cmd::Recovery { code, reply } => {
-                let result = self.recovery_code(&code);
+                let result = self.for_window(
+                    || (refuse("locked", "the vault is locked"), false),
+                    |actor| actor.recovery_code(&code),
+                );
                 let _sent = reply.send(result).is_ok();
                 false
             }
@@ -1732,8 +1795,33 @@ impl Actor {
                 self.changed();
                 true
             }
+            Cmd::WindowLocked => {
+                self.pairing = None;
+                false
+            }
             Cmd::Stop => false,
         }
+    }
+
+    /// Serves what the window asked as the window, never as the engine: refused with `locked` once it has locked.
+    fn for_window<R, E>(
+        &mut self,
+        locked: impl FnOnce() -> E,
+        f: impl FnOnce(&mut Actor) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let handle = self.handle.clone();
+        let result = handle.as_caller(|| {
+            if handle.window_open() {
+                f(self)
+            } else {
+                Err(locked())
+            }
+        });
+        // A lock that came while the window was served is the window's: the passes go on while the keys are held.
+        if self.mirror.locked && handle.any_surface_open() {
+            self.mirror.locked = false;
+        }
+        result
     }
 
     fn changed(&mut self) {

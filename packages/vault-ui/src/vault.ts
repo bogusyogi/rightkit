@@ -67,6 +67,8 @@ export interface ExtensionApproval {
   browser: "chromium" | "firefox";
   site: string;
   kind: "code" | "card" | "address";
+  /** The pairing code of that browser. */
+  code: string;
   expires_in: number;
 }
 export interface ExtensionRequest {

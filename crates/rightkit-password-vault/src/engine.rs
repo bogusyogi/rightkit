@@ -517,12 +517,14 @@ impl VaultHandle {
         &self,
         browser: &str,
         host: &str,
+        code: &str,
         session: Option<&str>,
         f: impl FnOnce() -> R,
     ) -> R {
         let who = Serving {
             browser: Some(browser.to_string()),
             host: Some(host.to_string()),
+            code: Some(code.to_string()),
             session: session.map(surfaces::digest_of),
         };
         surfaces::serving(who, f)
@@ -547,6 +549,18 @@ impl VaultHandle {
     /// Whether any surface holds the keys open.
     pub fn any_surface_open(&self) -> bool {
         surfaces::state(&self.surfaces).any()
+    }
+
+    /// Whether the asker on this thread is the window and it is open. False while the thread serves the extension.
+    pub fn window_open(&self) -> bool {
+        surfaces::serving_now().is_none()
+            && surfaces::state(&self.surfaces).admits(None, Instant::now())
+    }
+
+    /// Runs `f` for the window that asked, on a thread that otherwise works as the engine: its vault access is
+    /// judged by the window's lock, as on the caller's own thread.
+    pub fn as_caller<R>(&self, f: impl FnOnce() -> R) -> R {
+        surfaces::disown(f)
     }
 
     pub fn access(&self) -> VaultAccess<'_> {
@@ -1198,6 +1212,7 @@ impl VaultCommands {
         let who = Serving {
             browser: None,
             host: None,
+            code: None,
             session: params
                 .get("session")
                 .and_then(Value::as_str)
@@ -1307,7 +1322,7 @@ impl VaultCommands {
                 }
                 Ok(status)
             }
-            "vault.extension.ask" => self.ask_extension(slot, params),
+            "vault.extension.ask" => self.ask_extension(slot),
             "vault.extension.unlock" | "vault.extension.refuse" => {
                 self.answer_extension(caller, slot, method, params)
             }
@@ -1824,11 +1839,14 @@ impl VaultCommands {
                         device.open(vault, root).map_err(device_error)?;
                         self.attach_index(vault);
                     }
-                    match surfaces::serving_now().and_then(|who| who.browser.zip(who.host)) {
-                        Some((browser, host)) => {
+                    let asker = surfaces::serving_now()
+                        .and_then(|who| Some((who.browser?, who.host?, who.code?)));
+                    match asker {
+                        Some((browser, host, code)) => {
                             session = Some(surfaces::state(&self.surfaces).add(
                                 &browser,
                                 &host,
+                                &code,
                                 Instant::now(),
                             )?);
                         }
