@@ -1,7 +1,7 @@
 // Typed messages between the UI thread and the crypto worker. This is the whole surface the UI has onto the vault:
 // ids, search hits and, for `prepare_reveal`, one field a person asked to see. Key bytes have no message.
-import type { RecoverySheetData, SignUpAction, SignUpReply } from "./signup.js";
-import type { BrowsePage, BrowseQuery, ImportFileReport } from "./wasm.js";
+import type { ProviderRedirect, RecoverySheetData, RecoveryUnlock, SignUpAction, SignUpReply } from "./signup.js";
+import type { BrowsePage, BrowseQuery, ImportFileReport, RecoveryPasskeyOptions } from "./wasm.js";
 import type { ItemDraft, ItemSummary, PasswordOptions, SearchHit, SyncStatus } from "./types.js";
 
 /** Bounds enforced on both sides. Anything larger is refused before it is parsed. */
@@ -50,8 +50,10 @@ export interface CommandMap {
   recovery_sheet: { params: Record<string, never>; result: RecoverySheetData };
   /** Level-1 sign-in: finds the vault's address. */
   sign_in: { params: { email: string; password: string; totp: string }; result: { syncAddress: string | null } };
-  /** Level-1 OAuth sign-in (Google / Apple): finds the vault's address. */
-  sign_in_oauth: { params: { provider: string; idToken: string; nonce?: string }; result: { syncAddress: string | null } };
+  /** "Continue with Google / Apple": where to send this tab, and the sealed record to keep. `provider` is `google` or `apple`. */
+  sign_in_provider_begin: { params: { provider: string; clientId: string; redirectUri: string }; result: ProviderRedirect };
+  /** The provider's answer (`location.search + location.hash`), checked once against the sealed record. */
+  sign_in_provider_returned: { params: { callback: string; tabKey: string; sealed: string }; result: { syncAddress: string | null } };
   /** Level-1 email/password rebind under the active level-1 session. */
   sign_in_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** Level 2: proves the master password to the vault's server, joins the vault and syncs it down. */
@@ -61,7 +63,10 @@ export interface CommandMap {
   /** R9 recovery: exchange the Cloudflare OAuth callback for a recovery session/ticket and PRF salt. */
   recover_cf_returned: { params: { query: string; tabKey: string; sealed: string }; result: { ok: true; prfSaltHex: string } };
   /** Change master password (C2 Worker rotate when synced, local commit when unsynced). */
-  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true } };
+  change_password: { params: { currentPassword: string; newPassword: string }; result: { changed: true; passwordChanged: boolean; syncOwed: boolean } };
+  /** The new recovery code of a password reset, until `recovery_code_saved`: it survives a reload. */
+  recovery_code_pending: { params: Record<string, never>; result: { code: string | null } };
+  recovery_code_saved: { params: Record<string, never>; result: { saved: true } };
   /** Generate a Base32 TOTP seed and otpauth URI in Rust for account authenticator enrolment. */
   totp_enroll_prepare: { params: { email: string; issuer: string }; result: { seed: string; uri: string } };
   /** Verify a 6-digit TOTP code against a Base32 seed in Rust. */
@@ -69,7 +74,12 @@ export interface CommandMap {
   /** R9 recovery: bind a replacement email/password login under the recovery ticket. */
   recover_bind_email: { params: { email: string; password: string; totpSeed?: string }; result: { syncAddress: string | null } };
   /** R9 + Contracts 1.2 recovery: unlock via recovery code or PRF, rotate Worker proof key, enroll, and return rotated RPR1- code. */
-  recover_complete: { params: { method: "code" | "prf"; secret: string; newPassword: string }; result: { account: string; newRecoveryCode: string } };
+  recover_complete: { params: RecoveryUnlock & { readonly newPassword: string }; result: { account: string; newRecoveryCode: string } };
+  /** With the vault open: create options for a recovery passkey. Refused for a vault that does not sync. */
+  recovery_passkey_begin: { params: Record<string, never>; result: RecoveryPasskeyOptions };
+  /** The new passkey's 32-byte PRF output. The buffer is zeroed on every path. */
+  recovery_passkey_finish: { params: { output: Uint8Array }; result: { enabled: true } };
+  recovery_passkey_status: { params: Record<string, never>; result: { enabled: boolean } };
   /** One step of sign-up. `checkpoint` is what the last reply asked to keep; it is read only when no setup is under way. */
   signup: { params: { action: SignUpAction; checkpoint?: string }; result: SignUpReply };
   /** Import another manager's export file. `bytes` is zeroed by the worker once read. */

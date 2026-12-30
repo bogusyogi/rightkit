@@ -15,6 +15,7 @@ use data_encoding::BASE64URL_NOPAD;
 use rightkit_cloudflare_setup::ConsentRequest;
 use rightkit_password_vault::{PendingPassword, RecoveryMethod, RecoveryWrap, RootKey, Vault};
 use rightkit_vault_sync::header::Header;
+use rightkit_vault_sync::header_sync::{published, SignedHeader};
 use rightkit_vault_sync::recovery::{canonicalize, generate_code};
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, RecoveryChallenge, WorkerTarget};
 use rightkit_vault_sync::{
@@ -46,6 +47,17 @@ pub enum RecoveryUnlock {
     PasskeyPrf(Zeroizing<Vec<u8>>),
 }
 
+impl RecoveryUnlock {
+    /// The recovery passkey's PRF output as the browser gave it.
+    pub fn passkey(output: Vec<u8>) -> Result<RecoveryUnlock> {
+        let output = Zeroizing::new(output);
+        if output.len() != 32 {
+            return Err(CoreError::invalid("The passkey output is not 32 bytes."));
+        }
+        Ok(RecoveryUnlock::PasskeyPrf(output))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct CfRedirectRecord {
     state: String,
@@ -73,6 +85,7 @@ impl PendingPasswordRotate {
         origin: &PinnedOrigin,
         challenge_status: u16,
         challenge_body: &str,
+        now: u64,
     ) -> Result<(Self, WorkerRequest)> {
         if challenge_status != 200 {
             return Err(worker_refusal(challenge_status));
@@ -86,6 +99,10 @@ impl PendingPasswordRotate {
         let body = challenge
             .rotate_body(&pending, target)
             .map_err(|_| CoreError::internal())?;
+        // In the vault before the Worker is told, so a lost answer leaves a change that can still be finished.
+        core.vault_mut()
+            .record_password_change(&pending, now)
+            .map_err(from_vault)?;
         Ok((
             PendingPasswordRotate { pending },
             WorkerRequest {
@@ -98,6 +115,7 @@ impl PendingPasswordRotate {
 
     /// Commit the prepared password change locally after `POST /v2/auth/rotate` succeeded.
     pub fn commit(self, core: &mut Core, rotate_status: u16) -> Result<()> {
+        // Another answer ends nothing by itself: the pending change is settled by the salt the Worker names.
         if !(200..300).contains(&rotate_status) {
             return Err(worker_refusal(rotate_status));
         }
@@ -168,8 +186,9 @@ impl Recovery {
     /// Start same-tab Cloudflare OAuth PKCE for `/recover/cf-prove`.
     pub fn cf_consent(cloudflare_client_id: &str, redirect_uri: &str) -> Result<CfRedirect> {
         let consent = ConsentRequest::new().map_err(|_| CoreError::internal())?;
+        // Recovery only reads: it never asks for the set-up's write scopes.
         let url = consent
-            .authorize_url(cloudflare_client_id, redirect_uri)
+            .recovery_url(cloudflare_client_id, redirect_uri)
             .map_err(|_| CoreError::invalid("This build cannot connect to Cloudflare."))?;
         let record = CfRedirectRecord {
             state: consent.state,
@@ -485,6 +504,11 @@ impl Recovery {
         vault
             .unlock_with_root_key(RootKey::from_bytes(root_key.expose()))
             .map_err(from_vault)?;
+        // The record the server holds counts as seen, so the reset header is published over it: a browser that never
+        // saw one would otherwise take it for an older header of its own and leave the old password wrap served.
+        if let Ok(record) = serde_json::from_value::<SignedHeader>(state.record.clone()) {
+            published(&mut vault, &record).map_err(|_| CoreError::internal())?;
+        }
         let pending = vault
             .prepare_password_reset(&new_password)
             .map_err(from_vault)?;
@@ -611,7 +635,11 @@ impl Recovery {
             roster_hash: hex_encode(&entry.hash()),
             generation: 0,
         };
-        let core = Core::over(vault, device_id, Some(wrap_json), 0);
+        let mut core = Core::over(vault, device_id, Some(wrap_json), 0);
+        core.supersede_served_codes(&state.recovery_wraps);
+        core.adopt_served_wraps(&state.recovery_wraps);
+        // Stored with the vault, before any pass publishes its wrap over the old code's.
+        core.keep_unshown_recovery_code(fresh_code)?;
         let text = |v: serde_json::Result<String>| v.map_err(|_| CoreError::internal());
         self.joining = Some(Made {
             persisted: core.persisted_json()?,

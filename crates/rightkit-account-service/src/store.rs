@@ -36,14 +36,42 @@ pub trait AccountStore {
     async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool>;
     /// Count an attempt and return the time `key` is blocked until (past or `0`: not blocked).
     async fn count_attempt(&self, key: &str, now_ms: i64) -> Result<i64>;
-    async fn clear_attempts(&self, key: &str) -> Result<()>;
+    /// Count a request against a ceiling of `limit` a minute and return the time `key` is blocked
+    /// until (past or `0`: not blocked). The request over the limit blocks for a minute; the block
+    /// does not double.
+    async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64>;
+    /// The time a ceiling's `key` is blocked until, without counting anything. `0`: no row.
+    async fn blocked_until(&self, key: &str) -> Result<i64>;
 }
 
 /// SQL for SQL-backed hosts. The one-use and throttle statements are the sync server's.
 pub mod sql {
     pub use rightkit_vault_sync_server::worker_auth::sql::{
-        CLEAR_ATTEMPTS, COUNT_ATTEMPT, INSERT_ONCE, PRUNE_ATTEMPTS, PRUNE_ONCE,
+        COUNT_ATTEMPT, INSERT_ONCE, PRUNE_ATTEMPTS, PRUNE_ONCE,
     };
+
+    /// `?1` key, `?2` now in ms, `?3` requests allowed in 60 s. The next one blocks for 60 s.
+    /// Rows share the attempt table, and so its pruning; `level` is unused.
+    pub const COUNT_WINDOW: &str =
+        "INSERT INTO v2_proof_throttle (key, window_start, failures, level, blocked_until)
+         VALUES (?1, ?2, 1, 0, 0)
+         ON CONFLICT (key) DO UPDATE SET
+           window_start = CASE
+             WHEN blocked_until > ?2 THEN window_start
+             WHEN ?2 - window_start >= 60000 OR failures >= ?3 THEN ?2
+             ELSE window_start END,
+           failures = CASE
+             WHEN blocked_until > ?2 THEN failures
+             WHEN ?2 - window_start >= 60000 THEN 1
+             WHEN failures >= ?3 THEN 0
+             ELSE failures + 1 END,
+           blocked_until = CASE
+             WHEN blocked_until > ?2 THEN blocked_until
+             WHEN ?2 - window_start < 60000 AND failures >= ?3 THEN ?2 + 60000
+             ELSE blocked_until END
+         RETURNING blocked_until";
+
+    pub const BLOCKED_UNTIL: &str = "SELECT blocked_until FROM v2_proof_throttle WHERE key = ?1";
 
     pub const INSERT_ACCOUNT: &str = "INSERT INTO accounts
            (account_id, login_identity, sync_worker_url, password_check, totp_seed)
@@ -63,11 +91,19 @@ pub mod sql {
          RETURNING account_id";
 }
 
+/// One ceiling's row, as [`sql::COUNT_WINDOW`] keeps it.
+struct Window {
+    start: i64,
+    count: i64,
+    blocked_until: i64,
+}
+
 /// In-memory store for tests.
 #[derive(Default)]
 pub struct MemoryAccountStore {
     accounts: Mutex<BTreeMap<String, Account>>,
     auth: MemorySyncStore,
+    windows: Mutex<BTreeMap<String, Window>>,
 }
 
 impl MemoryAccountStore {
@@ -154,7 +190,35 @@ impl AccountStore for MemoryAccountStore {
         Ok(self.auth.count_proof_attempt(key, now_ms).await?)
     }
 
-    async fn clear_attempts(&self, key: &str) -> Result<()> {
-        Ok(self.auth.clear_proof_attempts(key).await?)
+    async fn blocked_until(&self, key: &str) -> Result<i64> {
+        let windows = self.windows.lock().map_err(|_| Error::storage())?;
+        Ok(windows.get(key).map_or(0, |row| row.blocked_until))
+    }
+
+    async fn count_window(&self, key: &str, limit: i64, now_ms: i64) -> Result<i64> {
+        let mut windows = self.windows.lock().map_err(|_| Error::storage())?;
+        let Some(row) = windows.get_mut(key) else {
+            let first = Window {
+                start: now_ms,
+                count: 1,
+                blocked_until: 0,
+            };
+            windows.insert(key.to_owned(), first);
+            return Ok(0);
+        };
+        if row.blocked_until > now_ms {
+            return Ok(row.blocked_until);
+        }
+        if now_ms.saturating_sub(row.start) >= 60_000 {
+            row.start = now_ms;
+            row.count = 1;
+        } else if row.count >= limit {
+            row.blocked_until = now_ms.saturating_add(60_000);
+            row.start = now_ms;
+            row.count = 0;
+        } else {
+            row.count = row.count.saturating_add(1);
+        }
+        Ok(row.blocked_until)
     }
 }

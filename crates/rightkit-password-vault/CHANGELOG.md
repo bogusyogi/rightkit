@@ -2,6 +2,8 @@
 
 ## 0.4.0 (breaking: file format 3)
 
+- A password change is recorded before it is final: `settle_password_change`, `password_change_pending`; until it is settled either password opens the vault.
+- `import_revision_after` keeps the ancestry of a compacted revision, so a later edit is not shown as a conflict. Argon2's memory is wiped after use.
 - Breaking: `Vault::create`, `create_in_memory` and `create_record_store` (random account id) are behind the `test-vaults` feature; products use the `_for_account` forms.
 - Added: `Vault::adopt_header`, taking the password wrap and root key another device wrote.
 - Contracts 1.1: the vault id is the level-1 `account_id` (`create_for_account`, `create_record_store_for_account`; engine `vault.create` requires `account_id`). `worker_rotate_transcript` and its vector. A password change can be prepared and committed (`prepare_password_change`, `prepare_password_reset`, `commit_password`).

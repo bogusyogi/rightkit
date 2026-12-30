@@ -17,7 +17,7 @@ record-store = ["rightkit-password-vault/record-store"]
 # Explicit backend for package Gate and native hosts that use RightKit SQLCipher.
 record-store-libtomcrypt = ["record-store", "rightkit-password-vault/record-store-libtomcrypt"]
 # `phone`: the vault a phone keeps: installed at pairing or recovery, then kept in step with the user's sync server.
-sync = ["dep:rightkit-vault-sync", "dep:rightkit-http", "dep:getrandom", "dep:rightkit-account-client"]
+sync = ["dep:rightkit-vault-sync", "dep:rightkit-http", "dep:getrandom", "dep:rightkit-account-client", "dep:rightkit-cloudflare-setup"]
 
 [dependencies]
 rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["root-key", "selected-read"] }
@@ -25,6 +25,7 @@ rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", defa
 rightkit-http = { version = "0.4.5", path = "../rightkit-http", optional = true }
 getrandom = { version = "0.4", optional = true }
 rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false, optional = true }
 rightkit-passkeys = { version = "0.2.7", path = "../rightkit-passkeys" }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"

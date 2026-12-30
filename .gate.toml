@@ -762,8 +762,10 @@ tests = ["go vet ./...", "go test ./...", "go test -count=1 ./uichecks"]
 [workspace.vault-extension-core]
 dir = "packages/vault-extension-core"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/rightkit-vault-extension-wasm"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
+# The Rust core compiles here; the tests and the pack find it built.
+build = [{ cmd = "node scripts/wasm.mjs build" }]
 tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-vault-extension-core.tgz\"", outputs = ["rightkit-vault-extension-core.tgz"] },

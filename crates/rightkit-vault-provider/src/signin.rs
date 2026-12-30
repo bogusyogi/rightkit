@@ -18,7 +18,7 @@ use rightkit_vault_sync::mirror::Mirror;
 use rightkit_vault_sync::session::sign_in as device_sign_in;
 use rightkit_vault_sync::worker_auth::{parse_session, Challenge, RecoveryChallenge, WorkerTarget};
 use rightkit_vault_sync::{
-    enroll_body, generate_recovery_code, header_body, recovery, sign_in_browser,
+    enroll_body, generate_recovery_code, header_body, recovery, recovery_wraps, sign_in_browser,
     sign_in_device_keys, Config, DeviceKeys, SignInState, SyncClient,
 };
 use serde_json::{json, Value};
@@ -516,8 +516,21 @@ pub fn recover(
     let fresh_canonical = recovery::canonicalize(&fresh_code)
         .map_err(|_| Failure::internal("recovery code format"))?;
     let fresh_wrap = vault.recovery_wrap(RecoveryMethod::Code, fresh_canonical.as_bytes())?;
+    // Sealed as the newest one: another device joins what the server holds with its own and keeps the newest.
+    let root = vault.export_root_key()?;
+    let next = state
+        .recovery_wraps
+        .iter()
+        .filter_map(|served| recovery_wraps::verified(root.expose(), &account.account_id, served))
+        .max();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let next = recovery_wraps::next_number(next, now);
     let fresh_wrap_val = serde_json::to_value(&fresh_wrap)
-        .map_err(|_| Failure::internal("recovery wrap encoding"))?;
+        .ok()
+        .and_then(|wrap| recovery_wraps::stamp(root.expose(), &account.account_id, &wrap, next))
+        .ok_or(Failure::internal("recovery wrap encoding"))?;
     let mut updated_wraps: Vec<Value> = state
         .recovery_wraps
         .iter()
