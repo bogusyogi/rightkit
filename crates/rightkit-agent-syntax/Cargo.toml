@@ -1,0 +1,20 @@
+[package]
+name = "rightkit-agent-syntax"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Language selection and tree-sitter parsing shared by the agent coding tools."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bogusyogi/rightkit"
+readme = "README.md"
+keywords = ["agents", "coding", "tree-sitter", "parsing"]
+categories = ["development-tools"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+tree-sitter = { version = "0.27" }
+tree-sitter-go = { version = "0.25" }
+tree-sitter-javascript = { version = "0.25" }
+tree-sitter-python = { version = "0.25" }
+tree-sitter-rust = { version = "0.24" }
+tree-sitter-typescript = { version = "0.23" }

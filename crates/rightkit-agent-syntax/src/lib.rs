@@ -1,7 +1,9 @@
 //! Tree-sitter parsing shared by the symbol lookup and the test-change detector.
 
 use std::path::Path;
-use tree_sitter::{Language, Node, Parser, Tree};
+#[doc(hidden)]
+pub use tree_sitter::Node;
+use tree_sitter::{Language, Parser, Tree};
 
 /// Largest source file parsed.
 pub const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;

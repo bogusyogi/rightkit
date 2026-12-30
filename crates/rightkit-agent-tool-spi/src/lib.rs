@@ -42,7 +42,8 @@ pub mod observed_version;
 pub mod output_compaction;
 pub mod harness_options;
 pub mod path_access;
-pub mod syntax;
+#[doc(hidden)]
+pub use rightkit_agent_syntax as syntax;
 pub mod test_change_flag;
 #[cfg(feature = "host")]
 pub mod process_resource_authority;

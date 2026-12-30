@@ -12,7 +12,7 @@ use crate::tool_trait::ToolResult;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tree_sitter::Node;
+use rightkit_agent_syntax::Node;
 
 pub const LANGUAGES: &str = "Rust, Python, Go, JavaScript, TypeScript";
 
