@@ -42,8 +42,7 @@ pub struct PairingRequest {
     pub account: String,
     #[serde(with = "hex_32")]
     pub sign_key: [u8; 32],
-    #[serde(with = "hex_32")]
-    pub enc_key: [u8; 32],
+    pub enc_key: crate::hybrid::KemKey,
     pub commit: String,
 }
 
@@ -62,10 +61,10 @@ pub struct PairingReveal {
     pub nonce_new: [u8; NONCE_BYTES],
 }
 
-fn key_bytes(sign_key: &[u8; 32], enc_key: &[u8; 32]) -> Vec<u8> {
+fn key_bytes(sign_key: &[u8; 32], enc_key: &crate::hybrid::KemKey) -> Vec<u8> {
     let mut v = Vec::with_capacity(64);
     v.extend_from_slice(sign_key);
-    v.extend_from_slice(enc_key);
+    v.extend_from_slice(enc_key.as_bytes());
     v
 }
 
@@ -136,7 +135,7 @@ impl NewDeviceSession {
         let request = PairingRequest {
             account: account.to_string(),
             sign_key,
-            enc_key,
+            enc_key: enc_key.clone(),
             commit: pairing_commit(&key_bytes(&sign_key, &enc_key), &nonce_new, None),
         };
         Ok((
@@ -234,9 +233,6 @@ impl ApproverSession {
     ) -> Result<(ApproverSession, PairingOffer)> {
         if !valid_name(&request.account) {
             return Err(Error::Pairing("the request names no valid account"));
-        }
-        if request.sign_key == request.enc_key {
-            return Err(Error::Pairing("the request reuses one key twice"));
         }
         let offer = PairingOffer {
             approver: approver.clone(),

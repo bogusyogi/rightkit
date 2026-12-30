@@ -15,7 +15,7 @@ import type { CapturedLogin, ItemSummary, VaultStatus } from "./vault.js";
 const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
 const locked = () => new EngineError("locked", "locked: the vault is locked");
 const refused = () => new EngineError("engine", "engine: broken");
-const OPEN: VaultStatus = { exists: true, unlocked: true, has_secret_key: true };
+const OPEN: VaultStatus = { exists: true, unlocked: true };
 const SHUT: VaultStatus = { ...OPEN, unlocked: false };
 const item = (over: Partial<ItemSummary> = {}): ItemSummary => ({
   id: "i1", collection: "c1", kind: "login", title: "t", username: null, origins: [], fields: {}, secret_fields: [],
@@ -140,11 +140,11 @@ test("a made hotp code shows only up to the revision that saved it", () => {
   assert.equal(visibleHotp(made, 5), undefined);
 });
 
-test("unlock keeps the typed password only when the engine asks for the key", async () => {
-  let answer: () => Promise<VaultStatus> = async () => { throw new EngineError("secret_key_needed", "secret_key_needed: key"); };
+test("unlock drops the typed password whatever the answer, and says why", async () => {
+  let answer: () => Promise<VaultStatus> = async () => { throw new EngineError("unlock_failed", "unlock_failed: no"); };
   let unlocked = 0;
   const unlock = createUnlock({
-    vault: { create: async () => ({ account: "a", secret_key: "k" }), unlock: () => answer(), unlockDevice: async () => { throw new EngineError("device_busy", "device_busy: x"); } },
+    vault: { create: async () => ({ account: "a" }), unlock: () => answer(), unlockDevice: async () => { throw new EngineError("device_busy", "device_busy: x"); } },
     status: SHUT,
     onUnlocked: () => { unlocked += 1; },
   });
@@ -153,10 +153,7 @@ test("unlock keeps the typed password only when the engine asks for the key", as
     await unlock.submit(false);
   };
   await submit();
-  assert.deepEqual([unlock.getState().password, unlock.getState().needKey, unlock.getState().busy, unlocked], ["test-password", true, false, 0]);
-  answer = async () => { throw new EngineError("unlock_failed", "unlock_failed: no"); };
-  await submit();
-  assert.deepEqual([unlock.getState().password, unlock.getState().error], ["", { reason: "wrong" }]);
+  assert.deepEqual([unlock.getState().password, unlock.getState().error, unlocked], ["", { reason: "wrong" }, 0]);
   answer = async () => { throw refused(); };
   await submit();
   assert.deepEqual([unlock.getState().password, unlock.getState().error], ["", { reason: "other", message: "Broken" }]);
@@ -167,12 +164,12 @@ test("unlock keeps the typed password only when the engine asks for the key", as
   assert.deepEqual([unlock.getState().password, unlocked], ["", 1]);
 });
 
-test("create makes no call on a mismatch and holds the kit until acknowledged", async () => {
+test("create makes no call on a mismatch and opens the vault it made", async () => {
   let creates = 0;
   let unlocked = 0;
   const unlock = createUnlock({
-    vault: { create: async () => { creates += 1; return { account: "a", secret_key: "k" }; }, unlock: async () => OPEN, unlockDevice: async () => OPEN },
-    status: { exists: false, unlocked: false, has_secret_key: false },
+    vault: { create: async () => { creates += 1; return { account: "a" }; }, unlock: async () => OPEN, unlockDevice: async () => OPEN },
+    status: { exists: false, unlocked: false },
     onUnlocked: () => { unlocked += 1; },
   });
   unlock.setPassword("one");
@@ -181,10 +178,7 @@ test("create makes no call on a mismatch and holds the kit until acknowledged", 
   assert.deepEqual([creates, unlock.getState().error], [0, { reason: "mismatch" }]);
   unlock.setConfirm("one");
   await unlock.submit(true);
-  assert.deepEqual([creates, unlocked, unlock.getState().kit?.account], [1, 0, "a"]);
-  assert.deepEqual([unlock.getState().password, unlock.getState().confirm], ["", ""]);
-  unlock.acknowledgeKit();
-  assert.deepEqual([unlocked, unlock.getState().kit], [1, undefined]);
+  assert.deepEqual([creates, unlocked, unlock.getState().password, unlock.getState().confirm], [1, 1, "", ""]);
 });
 
 test("the generator asks nothing with no character class and copies a user name plainly", async () => {

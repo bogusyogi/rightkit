@@ -1,0 +1,168 @@
+//! The sealed copy of the vault that a macOS AutoFill extension reads from the app's App Group container,
+//! plus optional synchronization of the vault root key into the shared Data Protection Keychain access group
+//! (behind Touch ID / biometry) so the extension can open the copy without asking for the master password.
+//!
+//! The copy is the vault as it is stored, sealed: no key is written to the App Group file. The engine is the
+//! copy's one writer. It looks every [`EVERY`] while it runs and writes only when the vault changed; a locked
+//! vault leaves the last copy where it is, and a vault that is gone takes its copy and synced root key with it.
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rightkit_password_vault::engine::{JobResult, VaultHandle};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::window::WindowModule;
+use crate::{lock, refuse, vault_error, Slot};
+
+/// How often the engine looks for a change.
+pub const EVERY: Duration = Duration::from_secs(5);
+
+/// Where a macOS App Group keeps `file` for the person whose home folder is `home`.
+pub fn group_container_file(home: &Path, group: &str, file: &str) -> PathBuf {
+    home.join("Library/Group Containers").join(group).join(file)
+}
+
+/// Synchronizes the vault root key into the shared Keychain access group read by the AutoFill extension.
+pub trait AutofillKeySync: Send + Sync {
+    fn store_root_key(&self, key: &[u8; 32]) -> Result<(), String>;
+    fn remove_root_key(&self) -> Result<(), String>;
+}
+
+pub struct AutofillCopy {
+    target: PathBuf,
+    /// The vault file: when it is gone, so is the copy.
+    source: PathBuf,
+    vault: Slot,
+    written: std::sync::Mutex<Option<[u8; 32]>>,
+    key_sync: Option<Arc<dyn AutofillKeySync>>,
+    synced_key: std::sync::Mutex<Option<[u8; 32]>>,
+}
+
+impl AutofillCopy {
+    pub fn new(source: PathBuf, target: PathBuf) -> Arc<AutofillCopy> {
+        Self::new_with_key_sync(source, target, None)
+    }
+
+    pub fn new_with_key_sync(
+        source: PathBuf,
+        target: PathBuf,
+        key_sync: Option<Arc<dyn AutofillKeySync>>,
+    ) -> Arc<AutofillCopy> {
+        Arc::new(AutofillCopy {
+            target,
+            source,
+            vault: Slot::default(),
+            written: std::sync::Mutex::new(None),
+            key_sync,
+            synced_key: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Brings the copy (and optional shared-Keychain root key) up to date. Returns whether anything changed.
+    pub fn refresh(&self) -> JobResult<bool> {
+        let mut written = lock(&self.written);
+        if !self.source.exists() {
+            *written = None;
+            let mut synced_key = lock(&self.synced_key);
+            let mut removed_key = false;
+            if let Some(sync) = &self.key_sync {
+                if synced_key.take().is_some() {
+                    let _ = sync.remove_root_key();
+                    removed_key = true;
+                } else {
+                    let _ = sync.remove_root_key();
+                }
+            }
+            let removed_file = match std::fs::remove_file(&self.target) {
+                Ok(()) => true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => return Err(refuse("autofill_copy", e.to_string())),
+            };
+            return Ok(removed_file || removed_key);
+        }
+        let snapshot = self.vault.get()?.access().with(|vault| {
+            if vault.is_unlocked() {
+                let bytes = vault.to_bytes().map_err(vault_error)?;
+                let root_key = if self.key_sync.is_some() {
+                    Some(vault.export_root_key().map_err(vault_error)?)
+                } else {
+                    None
+                };
+                Ok(Some((bytes, root_key)))
+            } else {
+                Ok(None)
+            }
+        })?;
+        let Some((bytes, root_key)) = snapshot else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        if *written != Some(digest) || !self.target.exists() {
+            if let Some(folder) = self.target.parent() {
+                rightkit_fs::ensure_private_dir(folder)
+                    .map_err(|e| refuse("autofill_copy", e.to_string()))?;
+            }
+            rightkit_fs::atomic_write_private(&self.target, &bytes)
+                .map_err(|e| refuse("autofill_copy", e.to_string()))?;
+            *written = Some(digest);
+            changed = true;
+        }
+        if let (Some(sync), Some(key)) = (&self.key_sync, root_key) {
+            let key_bytes = key.expose();
+            let key_digest: [u8; 32] = Sha256::digest(key_bytes).into();
+            let mut synced_key = lock(&self.synced_key);
+            if *synced_key != Some(key_digest) {
+                sync.store_root_key(key_bytes)
+                    .map_err(|e| refuse("autofill_keychain", e))?;
+                *synced_key = Some(key_digest);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Keeps the copy current until the process ends. `notice` is told the first time it cannot.
+    pub fn keep_current(self: &Arc<Self>, notice: fn(&str)) -> Result<(), String> {
+        let copy = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("rightkit-autofill-copy".into())
+            .spawn(move || {
+                let mut told = false;
+                loop {
+                    std::thread::sleep(EVERY);
+                    match copy.refresh() {
+                        Ok(_) => told = false,
+                        Err(e) if e.code == "locked" => {}
+                        Err(e) if !told => {
+                            notice(&format!(
+                                "the AutoFill copy could not be written: {}",
+                                e.code
+                            ));
+                            told = true;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Only the vault is taken from the window's command set.
+impl WindowModule for AutofillCopy {
+    fn methods(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn call(&self, _method: &str, _params: &Value) -> JobResult<Value> {
+        Err(refuse("unknown_method", "unknown method"))
+    }
+
+    fn attach(&self, handle: VaultHandle) {
+        self.vault.set(handle);
+    }
+}

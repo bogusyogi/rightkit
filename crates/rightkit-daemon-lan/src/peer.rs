@@ -540,6 +540,19 @@ mod unix {
         }
     }
 
+    /// Multi-user Unix admission (Ward `wardd`, P7.1): the peer is accepted only when its kernel-verified
+    /// uid is known and listed in `allowed_uids`. Fails closed when `allowed_uids` is empty.
+    pub(crate) fn accept_uid_in(
+        id: PeerIdentity,
+        allowed_uids: &[u32],
+    ) -> Result<PeerIdentity, PeerError> {
+        if id.uid.is_some_and(|u| allowed_uids.contains(&u)) {
+            Ok(id)
+        } else {
+            Err(PeerError::Mismatch(id))
+        }
+    }
+
     /// Verify the peer of a connected Unix stream is the current user.
     ///
     /// macOS and the BSDs use `getpeereid`; Linux and Android use `SO_PEERCRED`. The
@@ -552,12 +565,21 @@ mod unix {
     pub fn verify_peer_is_current_user(stream: &UnixStream) -> Result<PeerIdentity, PeerError> {
         accept_uid(peer_identity(stream)?, current_euid())
     }
+
+    /// Verify the peer of a connected Unix stream has an effective uid in `allowed_uids`.
+    /// Fails closed when `allowed_uids` is empty or the platform has no peer-credential query.
+    pub fn verify_peer_uid_in(
+        stream: &UnixStream,
+        allowed_uids: &[u32],
+    ) -> Result<PeerIdentity, PeerError> {
+        accept_uid_in(peer_identity(stream)?, allowed_uids)
+    }
 }
 
 #[cfg(unix)]
 pub(crate) use unix::current_euid;
 #[cfg(unix)]
-pub use unix::verify_peer_is_current_user;
+pub use unix::{verify_peer_is_current_user, verify_peer_uid_in};
 
 // ---------------------------------------------------------------------------
 // Windows

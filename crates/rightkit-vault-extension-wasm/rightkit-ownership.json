@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-extension-wasm",
+  "capabilities": [
+    {
+      "capability": "vault-extension-wasm",
+      "summary": "The decisions of the password-vault browser extension compiled to WebAssembly: frame and origin checks, lockdown, fill planning, message routing, popup views and request signing; built into @rightkit/vault-extension-core; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 //! What crosses the tool surface. Every tool answers one [`ToolOutcome`]: a status, identifiers, and
-//! at most redacted connector output, a receipt view or an opaque signature. There is no field that
-//! can carry a credential, a grant ID or a raw vault payload, and the engine's answers are parsed into
+//! at most redacted connector output, a receipt view, this agent's grants or what a grant gives: a local proxy's
+//! address and token, a short-lived token minted for the agent, or an approved command's output. There is no field
+//! that carries a stored credential or a raw vault payload, and the engine's answers are parsed into
 //! these types so a field this crate does not name is dropped, not forwarded.
 
 use std::fmt;
@@ -76,6 +77,51 @@ impl ServiceInfo {
     }
 }
 
+/// One of this agent's grants. It names what may be done, never the credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantInfo {
+    pub grant_id: String,
+    pub service: String,
+    #[serde(rename = "use")]
+    pub use_kind: String,
+    #[serde(default)]
+    pub tier: u8,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub methods: Vec<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_seconds: Option<u64>,
+    #[serde(default)]
+    pub uses_left: u64,
+    #[serde(default)]
+    pub active: bool,
+}
+
+impl GrantInfo {
+    pub(crate) fn cleaned(self) -> GrantInfo {
+        let words = |list: Vec<String>, max: usize| -> Vec<String> {
+            list.iter().take(16).map(|w| bounded(w, max)).collect()
+        };
+        GrantInfo {
+            grant_id: bounded(&self.grant_id, 128),
+            service: bounded(&self.service, 64),
+            use_kind: bounded(&self.use_kind, 16),
+            host: bounded(&self.host, 253),
+            methods: words(self.methods, 8),
+            paths: words(self.paths, 512),
+            command: self.command.map(|c| bounded(&c, 4000)),
+            ..self
+        }
+    }
+}
+
 /// The redacted audit receipt of one call. It names the principal, the operation, the target, the
 /// decision, the time and the outcome category. It never holds a grant ID, a parameter value, a
 /// header, a body or an environment.
@@ -143,7 +189,7 @@ pub struct ToolOutcome {
     /// The allow-listed, redacted subset of a service's response. `service_call` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
-    /// True when a list in `result` was cut at its bound.
+    /// True when a list in `result`, or a command's output, was cut at its bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
     /// `list_services` only.
@@ -152,9 +198,42 @@ pub struct ToolOutcome {
     /// `receipt_get` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<ReceiptView>,
-    /// `ssh_sign` only: the signature, never a key.
+    /// The grant to use: `grant_request` and `auth_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
+    pub grant_id: Option<String>,
+    /// Six digits the owner's prompt shows too. Tell them to the user while a request waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// `grant_list` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants: Option<Vec<GrantInfo>>,
+    /// `grant_show` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<GrantInfo>,
+    /// `grant_proxy`: the loopback address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// `grant_proxy`: the host the proxy forwards to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// `grant_proxy`: the proxy's own token. `grant_token`: the minted short-lived token. Never a stored secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// `grant_token`: when the minted token lapses, as the service wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_expires_at: Option<String>,
+    /// `grant_run`. Absent when a signal or the time limit ended the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timed_out: Option<bool>,
+    /// `grant_fill`: the field was filled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled: Option<bool>,
     /// Set to `true` when the caller sent an `idempotency_key`: the engine runs a call at most once
     /// per key, so a repeated key never re-runs it (it answers `duplicate_key`). It does not replay
     /// the first result, and an ambiguous outcome of a mutating call is still the owner's decision.
@@ -175,7 +254,19 @@ impl ToolOutcome {
             truncated: None,
             services: None,
             receipt: None,
-            signature: None,
+            grant_id: None,
+            code: None,
+            grants: None,
+            grant: None,
+            address: None,
+            host: None,
+            token: None,
+            token_expires_at: None,
+            exit_code: None,
+            stdout: None,
+            stderr: None,
+            timed_out: None,
+            filled: None,
             idempotency_honoured: None,
         }
     }

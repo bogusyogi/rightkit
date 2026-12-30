@@ -4,8 +4,8 @@ import Foundation
 
 /// How well the stored key is bound to the person's biometry.
 public enum RootKeyProtection: Int, Comparable, Sendable {
-    /// The item carries `.userPresence` (biometry or the device passcode) and the store evaluates a biometrics-only policy
-    /// first and hands that authenticated context to the Keychain read. A person without Face ID or Touch ID cannot use it.
+    /// The item carries `.userPresence` and the store evaluates the device-owner policy first, so Face ID or Touch ID with
+    /// the device passcode as the fallback opens it.
     case userPresenceWithBiometricGate = 1
     /// The item is created with `.biometryCurrentSet`: only the enrolled fingers or face open it, and a change of the
     /// enrolled set invalidates it.

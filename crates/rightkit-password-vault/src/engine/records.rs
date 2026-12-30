@@ -23,6 +23,9 @@ pub(super) const METHODS: &[&str] = &[
     "vault.trash.restore",
     "vault.trash.purge",
     "vault.templates",
+    "vault.forms",
+    "vault.form",
+    "vault.item_type.new",
     "vault.search",
     "vault.hotp",
     "vault.recovery_code.status",
@@ -126,6 +129,18 @@ pub(super) fn username(params: &Value) -> JobResult<Value> {
     };
     let value = passphrase::generate_username(style).map_err(vault_error)?;
     Ok(json!({ "value": value }))
+}
+
+pub(super) fn pin(params: &Value) -> JobResult<Value> {
+    let length = match params.get("length") {
+        None | Some(Value::Null) => 6usize,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| refuse("invalid", "`length` must be a small integer"))?,
+    };
+    let value = crate::pin::generate_pin(length).map_err(vault_error)?;
+    Ok(json!({ "value": value.expose() }))
 }
 
 fn patch(vault: &Vault, params: &Value) -> JobResult<ItemPatch> {
@@ -258,6 +273,20 @@ pub(super) fn call(vault: &mut Vault, method: &str, params: &Value) -> JobResult
         "vault.templates" => {
             let all = template::templates();
             Ok(json!({ "templates": all.iter().map(template_json).collect::<Vec<_>>() }))
+        }
+        "vault.forms" => Ok(json!({ "forms": crate::form::forms() })),
+        "vault.form" => {
+            let id = owner_item(vault, params)?;
+            let summary = vault.get(id).map_err(vault_error)?;
+            Ok(json!(crate::form::form_of(summary.kind, &summary.meta)))
+        }
+        "vault.item_type.new" => {
+            let id = owner_item(vault, params)?;
+            let summary = vault.get(id).map_err(vault_error)?;
+            let meta =
+                crate::form::from_definition(&summary.id, &summary.meta).map_err(vault_error)?;
+            let form = crate::form::form_of(crate::ItemKind::Record, &meta);
+            Ok(json!({ "meta": meta, "form": form }))
         }
         "vault.search" => {
             let query = match params.get("query") {

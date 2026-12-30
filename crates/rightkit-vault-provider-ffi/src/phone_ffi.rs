@@ -1,0 +1,308 @@
+//! The C ABI over `rightkit_vault_provider::phone` and `signals`: the vault a phone keeps and syncs, the one-time code
+//! of a login and the passkey signals a website sends.
+
+use std::ffi::c_char;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rightkit_vault_provider::{ops, phone, signals, Failure};
+use rightkit_vault_sync::wire::base64_decode;
+use serde::Deserialize;
+use serde_json::json;
+use zeroize::Zeroizing;
+
+use crate::{
+    bytes, clear, json_bytes, publish, run, session, text, HostLayout, RkvpBuffer, RkvpVault,
+};
+
+fn now() -> Result<std::time::Duration, Failure> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Failure::internal("the clock is before 1970"))
+}
+
+fn seeds(sign_b64: &str, enc_b64: &str) -> Result<Zeroizing<[u8; 64]>, Failure> {
+    let refused = || Failure::malformed("device seeds");
+    let mut both = Zeroizing::new([0u8; 64]);
+    let (sign, enc) = both.split_at_mut(32);
+    for (into, from) in [(sign, sign_b64), (enc, enc_b64)] {
+        let decoded = Zeroizing::new(base64_decode(from).ok_or_else(refused)?);
+        if decoded.len() != into.len() {
+            return Err(refused());
+        }
+        into.copy_from_slice(&decoded);
+    }
+    Ok(both)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnlockHeader {
+    account: String,
+    header_json: String,
+    password: String,
+}
+
+/// The Account Root Key the master password opens in a bundle's public header, written to `out_root_key`. For a device
+/// recovering access. The caller zeroes its copy of the request and frees the key with `rkvp_buffer_free`.
+///
+/// # Safety
+///
+/// `request_json` is a NUL-terminated UTF-8 string; `out_root_key` points to writable memory for one `RkvpBuffer`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_unlock_header(
+    request_json: *const c_char,
+    out_root_key: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out_root_key` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out_root_key) };
+    run(|| {
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let raw = unsafe { text(request_json) }?;
+        let input: UnlockHeader =
+            serde_json::from_str(raw).map_err(|_| Failure::malformed("unlock request"))?;
+        let password = Zeroizing::new(input.password);
+        let root = phone::unlock_header(&input.header_json, &input.account, &password)?;
+        // SAFETY: `out_root_key` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out_root_key, root) }
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Install {
+    vault_path: String,
+    state_path: String,
+    account: String,
+    header_json: String,
+    snapshot_json: String,
+    sign_seed_b64: String,
+    enc_seed_b64: String,
+}
+
+/// Writes the vault file and sync state of a device that has just paired or recovered.
+///
+/// # Safety
+///
+/// `request_json` is a NUL-terminated UTF-8 string; `root_key` points to `root_key_len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_phone_install(
+    request_json: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+) -> i32 {
+    run(|| {
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let raw = unsafe { text(request_json) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        let input: Install =
+            serde_json::from_str(raw).map_err(|_| Failure::malformed("install request"))?;
+        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+        phone::install(
+            Path::new(&input.vault_path),
+            Path::new(&input.state_path),
+            &phone::Enrolment {
+                account: &input.account,
+                header_json: &input.header_json,
+                device_seeds: &device_seeds,
+                snapshot_json: &input.snapshot_json,
+            },
+            key,
+        )
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sync {
+    vault_path: String,
+    state_path: String,
+    account: String,
+    origin: String,
+    #[serde(default)]
+    manual: bool,
+    sign_seed_b64: String,
+    enc_seed_b64: String,
+    #[serde(default)]
+    recovery: Option<phone::Recovery>,
+}
+
+/// One sync pass of the phone's vault over HTTPS. Blocks for the length of the requests: call it off the main thread,
+/// and never while this thread holds an open vault handle. `out` is the status JSON of `phone::sync`.
+///
+/// # Safety
+///
+/// `request_json` is a NUL-terminated UTF-8 string; `root_key` points to `root_key_len` readable bytes; `out` points to
+/// writable memory for one `RkvpBuffer`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_phone_sync(
+    request_json: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let raw = unsafe { text(request_json) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        let input: Sync =
+            serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
+        let device_seeds = seeds(&input.sign_seed_b64, &input.enc_seed_b64)?;
+        let server = phone::server_for(&input.origin, &input.account, &device_seeds)?;
+        let now_ms = u64::try_from(now()?.as_millis())
+            .map_err(|_| Failure::internal("the clock is out of range"))?;
+        let status = phone::sync(
+            Path::new(&input.vault_path),
+            Path::new(&input.state_path),
+            &phone::Pass {
+                account: &input.account,
+                manual: input.manual,
+                now_ms,
+                recovery: input.recovery,
+            },
+            key,
+            &device_seeds,
+            &server,
+        )?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json_bytes(&status)?) }
+    })
+}
+
+/// The current one-time code of a login as JSON `{code, valid_for_seconds}`, only for a site the login is saved for.
+/// The caller must have verified the person; `rkvp_buffer_free` zeroes the code.
+///
+/// # Safety
+///
+/// `vault` is a live handle; `record_id` and `service_url` are NUL-terminated UTF-8 strings; `out` points to writable
+/// memory for one `RkvpBuffer`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_one_time_code(
+    vault: *const RkvpVault,
+    record_id: *const c_char,
+    service_url: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises a live handle.
+        let session = unsafe { session(vault) }?;
+        // SAFETY: the caller promises NUL-terminated strings valid for the call.
+        let record = unsafe { text(record_id) }?;
+        // SAFETY: as above.
+        let service = unsafe { text(service_url) }?;
+        let json = session.one_time_code_json(record, service, now()?.as_secs())?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json) }
+    })
+}
+
+/// The logins a person may pick a value from (see `Session::login_entries_json`). Names only.
+///
+/// # Safety
+///
+/// `vault` is a live handle; `request_json` is a NUL-terminated UTF-8 string; `out` points to writable memory for one
+/// `RkvpBuffer`.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_login_entries(
+    vault: *const RkvpVault,
+    request_json: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises a live handle.
+        let session = unsafe { session(vault) }?;
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let request = unsafe { text(request_json) }?;
+        let json = Zeroizing::new(session.login_entries_json(request)?);
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json) }
+    })
+}
+
+/// Writes down a passkey signal (see `rightkit_vault_provider::signals`). Needs no key: the app applies it later.
+///
+/// # Safety
+///
+/// `vault_path` and `signal_json` are NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn rkvp_signal_queue(
+    vault_path: *const c_char,
+    signal_json: *const c_char,
+) -> i32 {
+    run(|| {
+        // SAFETY: the caller promises NUL-terminated strings valid for the call.
+        let path = unsafe { text(vault_path) }?;
+        // SAFETY: as above.
+        let signal = unsafe { text(signal_json) }?;
+        signals::queue(Path::new(path), signal)
+    })
+}
+
+/// The body of `rkvp_signals_apply`, with the host's layout. Applies the queued signals and writes `{"trashed": n}`.
+///
+/// # Safety
+///
+/// `vault_path` is a NUL-terminated UTF-8 string; `root_key` points to `root_key_len` readable bytes; `out` points to
+/// writable memory for one `RkvpBuffer`.
+pub unsafe extern "C" fn signals_apply<L: HostLayout>(
+    vault_path: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises a NUL-terminated string valid for the call.
+        let path = unsafe { text(vault_path) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        let trashed = signals::apply(Path::new(path), &L::layout(), key, now()?.as_secs())?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json_bytes(&json!({ "trashed": trashed }))?) }
+    })
+}
+
+/// The body of `rkvp_passkey_register`, with the host's layout: a passkey for the system's own registration request
+/// (see `ops::register_passkey`). `user_verified` must be 1.
+///
+/// # Safety
+///
+/// `vault_path` and `request_json` are NUL-terminated UTF-8 strings; `root_key` points to `root_key_len` readable
+/// bytes; `out` points to writable memory for one `RkvpBuffer`.
+pub unsafe extern "C" fn passkey_register<L: HostLayout>(
+    vault_path: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    request_json: *const c_char,
+    user_verified: u8,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+    unsafe { clear(out) };
+    run(|| {
+        // SAFETY: the caller promises NUL-terminated strings valid for the call.
+        let path = unsafe { text(vault_path) }?;
+        // SAFETY: the caller promises `root_key_len` readable bytes valid for the call.
+        let key = unsafe { bytes(root_key, root_key_len) }?;
+        // SAFETY: as above, for the strings.
+        let request = unsafe { text(request_json) }?;
+        let value = ops::register_passkey(
+            Path::new(path),
+            &L::layout(),
+            key,
+            request,
+            user_verified == 1,
+        )?;
+        // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json_bytes(&value)?) }
+    })
+}

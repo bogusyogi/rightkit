@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-connectors"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Typed service connectors for the RightPass broker: GitHub pull requests, Stripe invoice reads and owner-defined custom actions, each one fixed host, method and path template, policy-gated, request-forgery guarded, with allow-listed redacted responses and a receipt per call."
@@ -13,12 +13,16 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [dependencies]
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", default-features = false }
-rightkit-password-vault = { version = "0.3.0", path = "../rightkit-password-vault", default-features = false }
+rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", default-features = false }
 thiserror = "2"
+base64 = "0.23"
+# RS256 for a GitHub App token request.
+ring = "0.17"
+sha2 = "0.11"
 zeroize = "1.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "no thread, timer, listener or resident state of its own: a call builds one request, sends it through one rightkit-http Client created for that call (its single DNS-lookup thread ends when getaddrinfo returns) and drops everything when the call returns."
+continuous_reason = "a connector call holds nothing after it returns. `proxy::Proxy` runs a loopback listener thread only while the caller holds it and stops it on drop; `pinned::run` waits for the one program it started."

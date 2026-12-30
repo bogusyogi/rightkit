@@ -214,3 +214,28 @@ use `session-bind` capable OpenSSH (8.9 or newer; Apple's `ssh` is) for host con
 6. Not compiled. APIs to check first: `ed25519_dalek::Signature::from_slice` and `VerifyingKey::verify_strict`,
    `p256::ecdsa::{SigningKey::from_slice, VerifyingKey::to_encoded_point, Signature::{from_slice, to_bytes}}`, `sha2` 0.11
    output as `AsRef<[u8]>`, `usize::split_at_checked` (Rust 1.80+).
+
+## 7. The system agent (audit P6.7, contract C6 seam 2): what the engine wires
+
+Built and tested in this crate (`src/system.rs`, `tests/openssh.rs`): the socket, the peer check, the protocol, the
+confirm-every-signature rule and the prompt text. It supersedes the Unix half of section 4 for this endpoint only; the
+per-principal agent endpoints (`engine/src/ssh.rs`) are unchanged.
+
+1. **Switch.** An engine config switch for the system agent, off by default. On: keep
+   `SystemAgent::start(path, keys, approver)?` alive. Off, or engine exit: drop it. Use a path such as
+   `<ssh root>/system.agent.sock` (a principal id cannot contain `.`, so it cannot collide). Report
+   `Occupied` as the `conflict` state and `Unsupported` as `unsupported`. Restart it if `is_running()` is false.
+2. **`KeySource`**, over the owner's vault through the agent hook: every `SshKey` item as a `KeyEntry` (the
+   owner's keys, not a principal's pairing); `Err(Refusal::Locked)` when the vault is locked or agents are halted by a
+   lock; `with_secret` reads the seed for one call.
+3. **`Approver`**: file an `ssh_sign` entry in the window's approval queue showing `prompt.lines()`, block until
+   decided with a deadline of at most 120 s, and answer `Unavailable` as soon as the vault locks or no window can show
+   it.
+4. **Lock (R3).** Nothing else is needed for refusal: a locked `KeySource` lists and signs nothing, and the key is read
+   again after the approval.
+5. **Owner's side.** Show `path()` and tell the owner to set `IdentityAgent <path>` in `~/.ssh/config` or export
+   `SSH_AUTH_SOCK`. Keys need `exposable: true`; the default constraints also require session binding (OpenSSH 8.9+).
+6. **Receipts.** The signer writes none. Record in `approve` (what was asked and answered) and in `with_secret` (a
+   signature was made). A refusal by key policy happens before both and leaves no record.
+7. **Windows** stays the engine's named pipe (section 4); `start` answers `Unsupported`. A system pipe there must apply
+   the same confirm-every-signature rule itself.

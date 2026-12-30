@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-cloudflare-setup"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Cloudflare Workers setup client: OAuth PKCE sign-in, SHA-256 verified bundle upload, D1/R2/Durable Objects provisioning, TURN key management, var updates, and ownership tagging without wrangler or Node."
@@ -13,7 +13,6 @@ include = ["src/**", "examples/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", 
 
 [features]
 default = ["secrets"]
-# Store Cloudflare OAuth tokens and generated Worker secrets in the OS credential store.
 secrets = ["rightkit-oauth/secrets", "dep:rightkit-credentials"]
 
 [[example]]
@@ -21,14 +20,21 @@ name = "cf_setup"
 required-features = ["secrets"]
 
 [dependencies]
+getrandom = "0.4"
+sha2 = "0.11"
+data-encoding = "2"
+hex = { version = "0.4" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154" }
+
+# The blocking transport, sign-in and token storage are native only. Elsewhere `apply_over` takes the host's calls.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rightkit-http = { path = "../rightkit-http", version = "0.4.5", features = ["gzip"] }
 rightkit-oauth = { path = "../rightkit-oauth", version = "0.11.3", default-features = false }
 rightkit-credentials = { path = "../rightkit-credentials", version = "0.5.18", optional = true }
-getrandom = "0.4"
-hex = "0.4"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-sha2 = "0.11"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 tempfile = "3"

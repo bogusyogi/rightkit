@@ -149,7 +149,12 @@ pub(crate) fn derive(
             refused.insert(id, Refusal::WrongAccount);
             continue;
         }
-        if stored.op.check_shape().is_err() {
+        let shape_ok = if stored.server_seq.is_some() {
+            stored.op.check_shape_compacted().is_ok()
+        } else {
+            stored.op.check_shape().is_ok()
+        };
+        if !shape_ok {
             refused.insert(id, Refusal::BadShape);
             continue;
         }
@@ -272,6 +277,11 @@ pub(crate) fn derive(
         };
         let op = &stored.op;
         if referenced.contains(op.revision.as_str()) {
+            continue;
+        }
+        // Only a superseded pulled Put may lose its ciphertext; a live head without ciphertext is refused.
+        if op.kind == OpKind::Put && op.ciphertext.is_empty() {
+            refused.insert(id.clone(), Refusal::BadShape);
             continue;
         }
         let view = items

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- `create_for_login` makes an alias for a login's origin and gives the fields to store with it (`alias_provider`, `alias_id`); `alias_id` reads them back. `Provider::ALL`, `Provider::id` and `Provider::from_id` list and name the providers for a host.
+
 ## 0.1.0
 
 - First release (RightPass RP-C54). `create` and `remove` for three providers, each with one fixed host: SimpleLogin (`app.simplelogin.io`), Addy.io (`app.addy.io`) and Fastmail masked email (`api.fastmail.com`). Provider set per RP-D08.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.7
+
+- `ExchangedPasskey`, `PasskeyCredential::from_exchange` and `to_exchange`: the FIDO Credential Exchange passkey members (PKCS#8 key, `hmacCredentials`, DEFLATE largeBlob). A device-bound credential is not exported; an algorithm other than ES256 is `UnsupportedAlgorithm`.
+- Plugin: a creation against a locked vault asks `vault.passkey.unlock` once, after the OS signature verified; the status call Windows polls is unchanged. The vault connection sends that method with a 120 second deadline.
+- Plugin: several matching passkeys open an account chooser (`Prompter::choose`, on Windows one Yes/No/Cancel box per account, closed if Windows cancels the request) instead of declining.
+- Plugin (`win::sync_passkeys`): gives Windows the passkey list from `vault.passkey.all`, at server start and before it leaves. It needs `user_handle` in that answer and changes nothing without it.
+- `PasskeyCredential::rename` sets the user name and display name, for the current-user-details signal and an owner edit.
+- `CreationExtensions::from_json`, `RequestExtensions::from_json` and `ClientExtensionResults::to_json`: the WebAuthn JSON form of `credProps`, `prf` and `largeBlob`.
+
 ## 0.2.6
 
 - `plugin::win` (`com::read_operation`): requires `request.request_type == 1` (`WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR`) and returns `Refusal::Unsupported` (`NTE_NOT_SUPPORTED`) for any other request type.

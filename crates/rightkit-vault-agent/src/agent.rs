@@ -14,7 +14,7 @@
 //!
 //! | Method | Params | Answer |
 //! | --- | --- | --- |
-//! | `vault.agent.hello` | `{principal_id, principal_token, harness?, client?}` | `{principal_id, display_name, status}` |
+//! | `vault.agent.hello` | `{principal_id \| public_key, principal_token?, harness?, client?}` | `{principal_id, display_name, status, challenge}`; principals paired with a `public_key` sign every later request with `auth` (`wire`); principals without a `public_key` authenticate with `principal_token` |
 //! | `vault.agent.services` | `{filter?}` | `{services: [{alias, connector, actions[], expires_at?}]}` |
 //! | `vault.agent.call` | `{service, action, args?, task_id, idempotency_key?}` | `{status, request_id?, result?: {value, truncated, http_status}, receipt_id?, error_code?, expires_at?}` |
 //! | `vault.agent.request` | `{service, operation, target?, task_id, reason, duration_seconds?}` (an agent-sent `plan` is ignored) | `{status, request_id?, receipt_id?, error_code?, expires_at?}` |
@@ -115,6 +115,18 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+mod grants;
+mod system_ssh;
+
+use grants::{
+    destination_of, grant_from, matching_code, strike, Asked, GrantIssue, StoredApproval, Terms,
+    UseKind, DEFAULT_GRANT_SECONDS, MAX_GRANT_SECONDS, SUSPEND_AFTER,
+};
+pub use grants::{FillRequest, FillSink};
+
+use rightkit_vault_ssh::SystemAgent;
+use std::ops::Deref;
+use std::sync::Weak;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -141,6 +153,11 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::owner_check::{Approval, OwnerCheck, OwnerRefusal, SystemOwnerCheck};
+use crate::wire;
+use rightkit_vault_connectors::proxy::Proxy;
+use rightkit_vault_connectors::{HttpUpstream, Upstream};
+
 /// Title of the sealed item that holds principals, grants and idempotency keys.
 pub const STATE_TITLE: &str = "rightpass-agent-state";
 /// Title of the sealed item that holds the receipts log.
@@ -150,6 +167,8 @@ pub const RECEIPTS_TITLE: &str = "rightpass-agent-receipts";
 /// migrated in place by [`migrate`] and no grant record is dropped.
 const FORMAT_VERSION: u32 = 2;
 const POLICY_VERSION: u32 = 1;
+/// The longest a minted token is left alive before it is revoked.
+const TOKEN_LIFE_SECS: u64 = 15 * 60;
 
 /// A pending request lives this long, in seconds.
 const PENDING_TTL_SECS: u64 = 600;
@@ -168,8 +187,6 @@ const MAX_ALIASES: usize = 32;
 const MAX_CUSTOM: usize = 64;
 const MAX_ARGS: usize = 32;
 const MAX_ARG_BYTES: usize = 32 * 1024;
-const MAX_GRANT_SECONDS: u64 = 24 * 60 * 60;
-const DEFAULT_GRANT_SECONDS: u64 = 300;
 const MAX_USES: u64 = 1000;
 const GRANT_KEEP_SECS: u64 = 24 * 60 * 60;
 const GRANT_MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
@@ -575,6 +592,12 @@ struct PrincipalRecord {
     peer: PeerExpectation,
     status: PrincipalStatus,
     aliases: Vec<AliasBinding>,
+    /// The agent's Ed25519 public key (`wire`). A principal without one is paired again before it uses a grant.
+    #[serde(default)]
+    public_key: Option<String>,
+    /// Denials and unexpected destinations since it was paired. `SUSPEND_AFTER` of them suspend it.
+    #[serde(default)]
+    strikes: u32,
     /// Vault `SshKey` item ids this principal's SSH endpoint may list and sign with. An old record has none.
     #[serde(default)]
     ssh_keys: Vec<String>,
@@ -597,6 +620,16 @@ struct StoredGrant {
     /// The last time a use of this grant reached the service (or failed after it was sent). Absent before format 2.
     #[serde(default)]
     last_used_at: Option<u64>,
+    #[serde(default)]
+    terms: Terms,
+    /// What the agent said it was for.
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    approval: Option<StoredApproval>,
+    /// The item's destination when the grant was made. A grant whose item points elsewhere now is void.
+    #[serde(default)]
+    destination: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -625,6 +658,9 @@ struct Persisted {
     /// Keys used and pruned, by principal: `TOMB_CHARS` characters each, oldest first. A key here is never run again.
     #[serde(default)]
     pruned_keys: BTreeMap<String, String>,
+    /// The owner switched the system SSH agent on. Sealed, so a marker file alone lists no key.
+    #[serde(default)]
+    system_ssh: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -653,6 +689,11 @@ struct ReceiptRecord {
     status: RStatus,
     http_status: Option<u16>,
     at: u64,
+    /// The chain value of the receipt before this one, and this one's: see `chain_of`.
+    #[serde(default)]
+    prev: String,
+    #[serde(default)]
+    chain: String,
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -698,9 +739,35 @@ struct Pending {
     /// An SSH sign confirmation (`connector` "ssh", `resource_id` the key item): approving it makes no grant, it
     /// only releases the waiting signer.
     ssh: bool,
+    /// A grant for `proxy`, `token`, `run` or `fill`. `None` for a connector call.
+    asked: Option<Box<Asked>>,
+    /// The grant the owner's approval made.
+    grant_id: Option<String>,
+    /// What an SSH prompt says, one checked or marked fact to a line, none cut.
+    lines: Vec<String>,
+    /// One write through a proxy, waiting for the owner.
+    write: Option<Box<Write>>,
+}
+
+/// One connection that said hello: who it claims to be, what its requests are signed over and the last `seq`.
+#[derive(Debug, Clone)]
+struct Binding {
+    principal: String,
+    challenge: String,
+    seq: u64,
 }
 
 /// A request that the owner confirms on its own. Approving it makes no grant.
+#[derive(Debug, Clone)]
+struct Write {
+    query: String,
+    body: String,
+    content_type: String,
+    /// Whether that is all of it, as the owner must see it to approve.
+    complete: bool,
+    spent: bool,
+}
+
 #[derive(Debug, Clone)]
 struct Once {
     plan: RequestPlan,
@@ -712,6 +779,21 @@ struct Deferred {
     receipt_id: String,
     status: RStatus,
     http_status: Option<u16>,
+}
+
+/// Who answers for the owner.
+enum OwnerAnswer {
+    Ask(Arc<dyn OwnerCheck>),
+    Password(JobResult<bool>),
+}
+
+#[derive(Default)]
+struct Hosts {
+    owner: Option<Arc<dyn OwnerCheck>>,
+    fill: Option<Arc<dyn FillSink>>,
+    upstream: Option<Arc<dyn Upstream>>,
+    trust_peer: bool,
+    token_life: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -726,7 +808,7 @@ struct Inner {
     dirty_receipts: bool,
     pending: Vec<Pending>,
     /// Connection id to the principal bound by `hello`.
-    bindings: BTreeMap<u64, String>,
+    bindings: BTreeMap<u64, Binding>,
     rate: BTreeMap<String, VecDeque<u64>>,
     /// Receipt outcomes that could not be written (locked, disk): applied at the next write.
     deferred: Vec<Deferred>,
@@ -859,7 +941,16 @@ fn add_receipt(inner: &mut Inner, now: u64, seed: ReceiptSeed<'_>) -> JobResult<
         status: seed.status,
         http_status: None,
         at: now,
+        prev: inner
+            .receipts
+            .last()
+            .map(|r| r.chain.clone())
+            .unwrap_or_default(),
+        chain: String::new(),
     });
+    if let Some(r) = inner.receipts.last_mut() {
+        r.chain = chain_of(r);
+    }
     inner
         .receipts
         .retain(|r| now.saturating_sub(r.at) < RECEIPT_RETENTION_SECS);
@@ -869,6 +960,38 @@ fn add_receipt(inner: &mut Inner, now: u64, seed: ReceiptSeed<'_>) -> JobResult<
     }
     inner.dirty_receipts = true;
     Ok(receipt_id)
+}
+
+/// A receipt's chain value: over the one before it and everything about it that never changes. The outcome
+/// (`status`, `http_status`) is written after the fact and is not part of it.
+fn chain_of(r: &ReceiptRecord) -> String {
+    sha_hex(&[
+        "receipt",
+        &r.prev,
+        &r.receipt_id,
+        &r.request_id,
+        &r.task_id,
+        &r.principal_id,
+        &r.service,
+        &r.connector,
+        &r.action,
+        &r.target,
+        &r.method,
+        &r.path,
+        r.decision.as_deref().unwrap_or(""),
+        &r.at.to_string(),
+    ])
+}
+
+/// Whether no receipt was changed, removed from the middle or moved. The oldest ones leave as the log fills, so the
+/// first one kept is taken at its word; receipts written before there was a chain are passed over.
+fn chain_holds(receipts: &[ReceiptRecord]) -> bool {
+    let chained: Vec<&ReceiptRecord> = receipts.iter().skip_while(|r| r.chain.is_empty()).collect();
+    chained.iter().all(|r| r.chain == chain_of(r))
+        && chained.windows(2).all(|w| match w {
+            [before, after] => after.prev == before.chain,
+            _ => true,
+        })
 }
 
 /// Drops the oldest receipts until the encoded log fits in one vault item.
@@ -1124,7 +1247,26 @@ pub struct AgentConfig {
     pub halt_marker: Option<PathBuf>,
 }
 
-pub struct AgentEngine {
+/// The engine. It is shared with the proxies it starts, which is why its state sits behind one `Arc`.
+pub struct AgentEngine(Arc<Core>);
+
+impl Deref for AgentEngine {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        &self.0
+    }
+}
+
+/// The state of [`AgentEngine`]; its public methods are called on the engine.
+pub struct Core {
+    /// What the host set after construction.
+    hosts: Mutex<Hosts>,
+    /// The system SSH agent while the owner's switch is on.
+    system_ssh: Mutex<Option<SystemAgent>>,
+    /// Minted tokens still alive: the grant, and the sender whose drop revokes the token.
+    tokens: Mutex<Vec<(String, std::sync::mpsc::Sender<()>)>>,
+    /// Running loopback proxies by grant id.
+    proxies: Mutex<BTreeMap<String, Proxy>>,
     gateway: Arc<Gateway>,
     clock: Clock,
     /// Bumped by a lock, a revocation and a halt. A call that began before a bump cannot read its secret.
@@ -1137,6 +1279,8 @@ pub struct AgentEngine {
     /// Set once `halted` reflects a known state: an owner halt or resume, or the sealed state read at an unlock. A
     /// process that starts locked does not know the stored halt until the next unlock.
     halt_known: AtomicBool,
+    /// Set once persisted minted-token leases from an earlier process run have been reconciled on unlock (ISS-16).
+    leases_reconciled: AtomicBool,
     halt_marker: Option<PathBuf>,
     skipped_definitions: usize,
     inner: Mutex<Inner>,
@@ -1169,19 +1313,99 @@ impl AgentEngine {
             .halt_marker
             .as_ref()
             .is_some_and(|path| path.try_exists().unwrap_or(true));
-        Ok(AgentEngine {
+        Ok(AgentEngine(Arc::new(Core {
+            hosts: Mutex::new(Hosts::default()),
+            proxies: Mutex::new(BTreeMap::new()),
+            tokens: Mutex::new(Vec::new()),
+            system_ssh: Mutex::new(None),
             gateway: Arc::new(gateway),
             clock,
             epoch: Arc::new(AtomicU64::new(0)),
             halted: AtomicBool::new(marked),
             halt_unsynced: AtomicBool::new(marked),
             halt_known: AtomicBool::new(marked),
+            leases_reconciled: AtomicBool::new(false),
             halt_marker: config.halt_marker,
             skipped_definitions: skipped,
             inner: Mutex::new(Inner::default()),
             decided: Condvar::new(),
             vault: Mutex::new(None),
-        })
+        })))
+    }
+
+    /// How the owner is checked before a request is approved or an agent paired. The default is
+    /// [`SystemOwnerCheck`] with no password check, which refuses on a system without an OS prompt.
+    pub fn with_owner_check(self, check: Arc<dyn OwnerCheck>) -> Self {
+        lock(&self.hosts).owner = Some(check);
+        self
+    }
+
+    /// How `vault.grant.fill` types a value. Without one it answers `no_filler`.
+    pub fn with_fill_sink(self, sink: Arc<dyn FillSink>) -> Self {
+        lock(&self.hosts).fill = Some(sink);
+        self
+    }
+
+    /// Where the proxy and token minting send. The default is HTTPS to public addresses.
+    pub fn with_upstream(self, upstream: Arc<dyn Upstream>) -> Self {
+        lock(&self.hosts).upstream = Some(upstream);
+        self
+    }
+
+    /// Revoke minted tokens sooner than the 15 minutes they are capped at.
+    pub fn with_token_life(self, life: Duration) -> Self {
+        lock(&self.hosts).token_life = Some(life);
+        self
+    }
+
+    /// For a host that identifies its agents itself (the workload broker: OS user, executable and OIDC token):
+    /// a principal paired without a key is used on its OS identity.
+    pub fn trusting_peer_identity(self) -> Self {
+        lock(&self.hosts).trust_peer = true;
+        self
+    }
+}
+
+impl Core {
+    fn may_hold_grants(&self, rec: &PrincipalRecord) -> bool {
+        rec.peer.user.is_some() && (rec.public_key.is_some() || lock(&self.hosts).trust_peer)
+    }
+
+    fn upstream(&self) -> Arc<dyn Upstream> {
+        lock(&self.hosts)
+            .upstream
+            .clone()
+            .unwrap_or_else(|| Arc::new(HttpUpstream))
+    }
+
+    fn token_life(&self) -> Duration {
+        lock(&self.hosts)
+            .token_life
+            .unwrap_or(Duration::from_secs(TOKEN_LIFE_SECS))
+            .min(Duration::from_secs(TOKEN_LIFE_SECS))
+    }
+
+    fn fill_sink(&self) -> Option<Arc<dyn FillSink>> {
+        lock(&self.hosts).fill.clone()
+    }
+
+    /// The host's check, or the system's with the vault's own master password check.
+    fn owner_check(&self, access: &VaultAccess<'_>, password: Option<&str>) -> OwnerAnswer {
+        if let Some(host) = lock(&self.hosts).owner.clone() {
+            return OwnerAnswer::Ask(host);
+        }
+        let Some(password) = password else {
+            return OwnerAnswer::Ask(Arc::new(SystemOwnerCheck::with_password(Arc::new(|_| {
+                false
+            }))));
+        };
+        // The vault checks its own password; the vault lock is held for the derivation, as at an unlock.
+        let right = access.with(|vault| match vault.confirm_password(password) {
+            Ok(()) => Ok(true),
+            Err(VaultError::UnlockFailed) => Ok(false),
+            Err(e) => Err(ve(e)),
+        });
+        OwnerAnswer::Password(right)
     }
 
     /// How many custom connector definitions were not loaded.
@@ -1199,15 +1423,18 @@ impl AgentEngine {
     ) -> JobResult<R> {
         access.with(|vault| {
             let now = (self.clock)();
-            let mut guard = lock(&self.inner);
-            let inner = &mut *guard;
             if now == 0 {
                 return Err(refuse("unavailable", "the clock is not available"));
             }
             if !vault.is_unlocked() {
-                inner.loaded = false;
+                lock(&self.inner).loaded = false;
                 return Err(refuse("locked", "the vault is locked"));
             }
+            if !self.leases_reconciled.swap(true, Ordering::AcqRel) {
+                self.reconcile_leases_in_vault(vault);
+            }
+            let mut guard = lock(&self.inner);
+            let inner = &mut *guard;
             // The dirty flags are cleared before the load, which may set them (a migrated state, recovered receipts).
             inner.dirty_state = false;
             inner.dirty_receipts = false;
@@ -1267,7 +1494,7 @@ impl AgentEngine {
     }
 }
 
-impl AgentEngine {
+impl Core {
     /// The owner's global kill switch. Every agent method is refused until [`AgentEngine::resume`]; queued
     /// approvals, live bindings and queued SSH waits are cleared, and an in-flight call cannot read its secret.
     /// Owner-side only: call it from the host's owner path, never from an agent method. It takes the vault lock
@@ -1282,6 +1509,7 @@ impl AgentEngine {
             guard.pending.clear();
             guard.bindings.clear();
         }
+        self.drop_proxies(|_| false);
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.decided.notify_all();
         let marked = self.halt_marker.as_ref().is_some_and(|path| {
@@ -1388,6 +1616,40 @@ impl AgentEngine {
     }
 }
 
+fn suspended() -> JobError {
+    refuse(
+        "suspended",
+        "the agent is suspended until the owner pairs it again",
+    )
+}
+
+fn key_required() -> JobError {
+    refuse("key_required", "a pairing needs the agent's public key")
+}
+
+/// SHA-256 of what an approval of `p` approves.
+fn statement_of(p: &Pending) -> String {
+    sha_hex(&[
+        "approve",
+        &p.request_id,
+        &p.principal_id,
+        &p.resource_id,
+        &p.plan_hash,
+        &p.host,
+        &p.method,
+        &p.path,
+    ])
+}
+
+/// Cut to at most `max` bytes, on a character.
+fn cut(text: &mut String, max: usize) {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+}
+
 /// The halt refusal, for every agent method.
 fn halted() -> JobError {
     refuse("halted", "agent access is halted by the owner")
@@ -1463,7 +1725,7 @@ fn authenticate(inner: &mut Inner, caller: &Caller<'_>) -> JobResult<PrincipalRe
     let id = inner
         .bindings
         .get(&caller.conn)
-        .cloned()
+        .map(|b| b.principal.clone())
         .ok_or_else(|| refuse("no_session", "say hello first"))?;
     let record = inner
         .data
@@ -1477,6 +1739,9 @@ fn authenticate(inner: &mut Inner, caller: &Caller<'_>) -> JobResult<PrincipalRe
                 .peer
                 .is(&rec.peer.executable, rec.peer.user.as_deref()) =>
         {
+            if rec.strikes >= SUSPEND_AFTER {
+                return Err(suspended());
+            }
             Ok(rec)
         }
         _ => {
@@ -1486,12 +1751,20 @@ fn authenticate(inner: &mut Inner, caller: &Caller<'_>) -> JobResult<PrincipalRe
     }
 }
 
-fn bind(inner: &mut Inner, conn: u64, principal_id: &str) -> JobResult<()> {
+fn bind(inner: &mut Inner, conn: u64, principal_id: &str) -> JobResult<String> {
     if !inner.bindings.contains_key(&conn) && inner.bindings.len() >= MAX_BINDINGS {
         return Err(denied());
     }
-    inner.bindings.insert(conn, principal_id.to_string());
-    Ok(())
+    let challenge = random_hex("ch_", 16)?;
+    inner.bindings.insert(
+        conn,
+        Binding {
+            principal: principal_id.to_string(),
+            challenge: challenge.clone(),
+            seq: 0,
+        },
+    );
+    Ok(challenge)
 }
 
 fn light_limit(inner: &mut Inner, rec: &PrincipalRecord, now: u64) -> JobResult<()> {
@@ -1512,6 +1785,7 @@ struct Filing<'a> {
     requested_seconds: Option<u64>,
     hash: String,
     once: Option<RequestPlan>,
+    asked: Option<Asked>,
 }
 
 /// Queue a request for the owner, or return the one already queued for the same plan (de-dup).
@@ -1562,6 +1836,10 @@ fn file_pending(inner: &mut Inner, now: u64, f: Filing<'_>) -> Result<(String, u
         grant_expires_at: None,
         once: f.once.map(|plan| Box::new(Once { plan, spent: false })),
         ssh: false,
+        asked: f.asked.map(Box::new),
+        grant_id: None,
+        lines: Vec::new(),
+        write: None,
     });
     Ok((request_id, expires_at))
 }
@@ -1657,7 +1935,7 @@ impl EngineSecrets<'_> {
     }
 }
 
-impl AgentEngine {
+impl Core {
     fn run_call(
         &self,
         access: &VaultAccess<'_>,
@@ -1674,7 +1952,14 @@ impl AgentEngine {
 
         // Phase 1, under the locks: who, how often, which grant, then spend the use and write the receipt
         // before anything is sent. A crash after this point leaves a `started` receipt and a spent use.
-        let step = self.write(access, |_vault, inner, now| {
+        let step = self.write(access, |vault, inner, now| {
+            // A grant whose item now points somewhere else is gone before it can be used.
+            let before = inner.data.grants.len();
+            inner
+                .data
+                .grants
+                .retain(|g| destination_of(vault, &g.grant.resource_id) == g.destination);
+            inner.dirty_state |= inner.data.grants.len() != before;
             self.decide_call(inner, caller, now, &a)
         })?;
         let ticket = match step {
@@ -1787,7 +2072,7 @@ impl AgentEngine {
         a: &CallArgs,
     ) -> JobResult<Step> {
         let rec = authenticate(inner, caller)?;
-        if rec.peer.user.is_none() {
+        if !self.may_hold_grants(&rec) {
             return Ok(Step::Done(answer(
                 "denied",
                 None,
@@ -1990,7 +2275,12 @@ impl AgentEngine {
                 .data
                 .grants
                 .iter()
-                .filter(|g| g.grant.principal_id == rec.id)
+                .filter(|g| g.grant.principal_id == rec.id && g.terms.kind == UseKind::Call)
+                .filter(|g| {
+                    g.terms.idle_seconds.is_none_or(|idle| {
+                        now.saturating_sub(g.last_used_at.unwrap_or(g.created_at)) <= idle
+                    })
+                })
                 .map(|g| g.grant.clone())
                 .collect()
         };
@@ -2083,6 +2373,7 @@ impl AgentEngine {
                         requested_seconds: None,
                         hash,
                         once: each_use.then_some(plan),
+                        asked: None,
                     },
                 );
                 match filed {
@@ -2160,14 +2451,19 @@ impl AgentEngine {
 // The other agent methods.
 // ---------------------------------------------------------------------------------------------------
 
-impl AgentEngine {
+impl Core {
     fn hello(
         &self,
         access: &VaultAccess<'_>,
         caller: &Caller<'_>,
         params: &Value,
     ) -> JobResult<Value> {
-        let id = ident(params, "principal_id", 128)?.to_string();
+        // By id, or by the public key the agent holds: a client that registered a key does not know its id.
+        let id = opt_ident(params, "principal_id", 128)?;
+        let key = text(params, "public_key").filter(|k| wire::is_public_key(k));
+        if id.is_none() == key.is_none() {
+            return Err(invalid());
+        }
         let token = text(params, "principal_token");
         self.write(access, |_vault, inner, _now| {
             if inner.data.halted {
@@ -2177,7 +2473,11 @@ impl AgentEngine {
                 .data
                 .principals
                 .iter()
-                .find(|p| p.id == id && p.status == PrincipalStatus::Active)
+                .filter(|p| p.status == PrincipalStatus::Active)
+                .find(|p| match &id {
+                    Some(id) => &p.id == id,
+                    None => p.public_key.as_deref() == key,
+                })
                 .cloned();
             let Some(rec) = record else {
                 return Err(denied());
@@ -2188,11 +2488,18 @@ impl AgentEngine {
             {
                 return Err(denied());
             }
-            // The program and the OS user are shared by every agent of this user, so the token is what says which
-            // principal this is. Checked after them: a wrong program learns nothing about the pairing.
-            check_token(rec.token_sha256.as_deref(), token)?;
-            bind(inner, caller.conn, &rec.id)?;
+            // Principals without a per-agent signing key must prove the pairing's capability token.
+            // Principals with a public_key prove ownership on every subsequent call via `signed()`,
+            // and if they also supply a capability token we verify it too.
+            if rec.public_key.is_none() || token.is_some() {
+                check_token(rec.token_sha256.as_deref(), token)?;
+            }
+            if rec.strikes >= SUSPEND_AFTER {
+                return Err(suspended());
+            }
+            let challenge = bind(inner, caller.conn, &rec.id)?;
             Ok(json!({
+                "challenge": challenge,
                 "principal_id": rec.id,
                 "display_name": rec.display_name,
                 "status": "active",
@@ -2220,7 +2527,43 @@ impl AgentEngine {
             {
                 return Err(denied());
             }
-            bind(inner, conn, principal_id)
+            let _ = bind(inner, conn, principal_id)?;
+            Ok(())
+        })
+    }
+
+    /// Refuses a request on a paired key's connection unless that key signed it, with a `seq` not used before.
+    /// A connection that has not said hello, and a principal without a key, pass here: what comes next refuses them.
+    fn signed(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        method: &str,
+        params: &Value,
+    ) -> JobResult<()> {
+        self.write(access, |_vault, inner, _now| {
+            let Some(binding) = inner.bindings.get_mut(&caller.conn) else {
+                return Ok(());
+            };
+            let key = inner
+                .data
+                .principals
+                .iter()
+                .find(|p| p.id == binding.principal)
+                .and_then(|p| p.public_key.as_deref());
+            let Some(key) = key else {
+                return Ok(());
+            };
+            match wire::verify(key, &binding.principal, &binding.challenge, method, params) {
+                Some(seq) if seq > binding.seq => {
+                    binding.seq = seq;
+                    Ok(())
+                }
+                _ => Err(refuse(
+                    "unsigned",
+                    "the request is not signed by this agent",
+                )),
+            }
         })
     }
 
@@ -2239,11 +2582,13 @@ impl AgentEngine {
                 if filter.as_deref().is_some_and(|f| !b.alias.starts_with(f)) {
                     continue;
                 }
-                let Some(connector) = self.gateway.connector(&b.connector) else {
+                let connector = self.gateway.connector(&b.connector);
+                if connector.is_none() && !b.connector.is_empty() {
                     continue;
-                };
-                let actions: Vec<String> =
-                    connector.actions().iter().map(|a| a.name.clone()).collect();
+                }
+                let actions: Vec<String> = connector
+                    .map(|c| c.actions().iter().map(|a| a.name.clone()).collect())
+                    .unwrap_or_default();
                 let expires_at = inner
                     .data
                     .grants
@@ -2291,10 +2636,14 @@ impl AgentEngine {
         } else {
             reason
         };
-        let requested = opt_u64(params, "duration_seconds")?.map(|s| s.clamp(1, MAX_GRANT_SECONDS));
-        self.write(access, |_vault, inner, now| {
+        let requested =
+            opt_u64(params, "duration_seconds")?.map(|s| s.clamp(1, DEFAULT_GRANT_SECONDS));
+        let budget = UseKind::Call.default_uses();
+        let uses = opt_u64(params, "uses")?.map_or(budget, |n| n.clamp(1, budget));
+        let idle_seconds = opt_u64(params, "idle_seconds")?.filter(|s| *s > 0);
+        self.write(access, |vault, inner, now| {
             let rec = authenticate(inner, caller)?;
-            if rec.peer.user.is_none() {
+            if !self.may_hold_grants(&rec) {
                 return Ok(answer("denied", None, None, Some("repair_required"), None));
             }
             if !rate_take(inner, format!("{}:heavy", rec.id), now, HEAVY_PER_WINDOW) {
@@ -2338,6 +2687,8 @@ impl AgentEngine {
                 .data
                 .grants
                 .iter()
+                .filter(|g| g.terms.kind == UseKind::Call && grants::live(g, now))
+                .filter(|g| destination_of(vault, &g.grant.resource_id) == g.destination)
                 .map(|g| &g.grant)
                 .find(|g| {
                     g.principal_id == rec.id
@@ -2349,8 +2700,8 @@ impl AgentEngine {
                         && g.allowed_methods.iter().any(|m| m == &facts.method)
                         && g.path_templates.iter().any(|t| t == &facts.path)
                 })
-                .map(|g| g.expires_at);
-            if let Some(expires_at) = existing {
+                .map(|g| (g.expires_at, g.id.clone()));
+            if let Some((expires_at, grant_id)) = existing {
                 let receipt = add_receipt(
                     inner,
                     now,
@@ -2368,7 +2719,9 @@ impl AgentEngine {
                         status: RStatus::Ok,
                     },
                 )?;
-                return Ok(answer("ok", None, Some(&receipt), None, Some(expires_at)));
+                let mut out = answer("ok", None, Some(&receipt), None, Some(expires_at));
+                out["grant_id"] = json!(grant_id);
+                return Ok(out);
             }
             let filed = file_pending(
                 inner,
@@ -2383,6 +2736,17 @@ impl AgentEngine {
                     requested_seconds: requested,
                     hash: plan_hash(&rec.id, &binding.item_id, &facts),
                     once: None,
+                    asked: Some(Asked {
+                        terms: Terms {
+                            field: binding.secret_field.clone(),
+                            idle_seconds,
+                            ..Terms::default()
+                        },
+                        host: facts.host.clone(),
+                        methods: vec![facts.method.clone()],
+                        paths: vec![facts.path.clone()],
+                        uses,
+                    }),
                 },
             );
             match filed {
@@ -2404,13 +2768,18 @@ impl AgentEngine {
                             status: RStatus::ApprovalRequired,
                         },
                     )?;
-                    Ok(answer(
+                    let mut out = answer(
                         "approval_required",
                         Some(&pending_id),
                         Some(&receipt),
                         None,
                         Some(expires_at),
-                    ))
+                    );
+                    out["code"] = json!(matching_code(
+                        &pending_id,
+                        &plan_hash(&rec.id, &binding.item_id, &facts)
+                    ));
+                    Ok(out)
                 }
                 Err(code) => Ok(answer("unavailable", None, None, Some(code), None)),
             }
@@ -2503,14 +2872,24 @@ impl AgentEngine {
 /// The agent's view of a request's state.
 fn state_answer(p: &Pending) -> Value {
     match p.state {
-        ReqState::Pending => answer(
-            "approval_required",
-            Some(&p.request_id),
-            None,
-            None,
-            Some(p.expires_at),
-        ),
-        ReqState::Approved => answer("ok", Some(&p.request_id), None, None, p.grant_expires_at),
+        ReqState::Pending => {
+            let mut out = answer(
+                "approval_required",
+                Some(&p.request_id),
+                None,
+                None,
+                Some(p.expires_at),
+            );
+            out["code"] = json!(matching_code(&p.request_id, &p.plan_hash));
+            out
+        }
+        ReqState::Approved => {
+            let mut out = answer("ok", Some(&p.request_id), None, None, p.grant_expires_at);
+            if let Some(id) = &p.grant_id {
+                out["grant_id"] = json!(id);
+            }
+            out
+        }
         ReqState::Denied => answer("denied", Some(&p.request_id), None, Some("denied"), None),
         ReqState::Cancelled => answer("cancelled", Some(&p.request_id), None, None, None),
         ReqState::Expired => answer("expired", Some(&p.request_id), None, Some("expired"), None),
@@ -2540,7 +2919,7 @@ fn parse_aliases(value: Option<&Value>) -> JobResult<Option<Vec<AliasSpec>>> {
     for entry in list {
         let spec = AliasSpec {
             alias: ident(entry, "alias", 64)?.to_string(),
-            connector: ident(entry, "connector", 64)?.to_string(),
+            connector: opt_ident(entry, "connector", 64)?.unwrap_or_default(),
             item_id: ident(entry, "item_id", 128)?.to_string(),
             secret_field: opt_ident(entry, "secret_field", 64)?
                 .unwrap_or_else(|| "token".to_string()),
@@ -2688,6 +3067,7 @@ fn bound_entry(
     let paired = inner.data.principals.iter().any(|p| {
         p.id == principal
             && p.status == PrincipalStatus::Active
+            && p.strikes < SUSPEND_AFTER
             && p.peer.user.is_some()
             && p.ssh_keys.iter().any(|k| k == key_id)
     });
@@ -2859,11 +3239,15 @@ fn file_ssh_pending(
         grant_expires_at: None,
         once: None,
         ssh: true,
+        asked: None,
+        grant_id: None,
+        lines: Vec::new(),
+        write: None,
     });
     Ok(())
 }
 
-impl AgentEngine {
+impl Core {
     fn vault_handle(&self) -> Option<VaultHandle> {
         lock(&self.vault).clone()
     }
@@ -2909,28 +3293,6 @@ impl AgentEngine {
         .unwrap_or_default()
     }
 
-    /// The signer for one active principal: it lists and signs only the keys paired to that principal, and
-    /// re-checks the pairing on every call. `None` for an unknown or revoked principal, or a locked vault.
-    pub fn ssh_signer(self: &Arc<Self>, principal: &str) -> Option<Arc<dyn SshSigner>> {
-        let active = self
-            .ssh_write(|_vault, inner, _now| {
-                Ok(inner.data.principals.iter().any(|p| {
-                    p.id == principal
-                        && p.status == PrincipalStatus::Active
-                        && p.peer.user.is_some()
-                }))
-            })
-            .ok()?;
-        if !active {
-            return None;
-        }
-        let signer: Arc<dyn SshSigner> = Arc::new(PrincipalSigner {
-            engine: Arc::clone(self),
-            principal: principal.to_string(),
-        });
-        Some(signer)
-    }
-
     /// Block until the owner decides the queued SSH confirmation `request_id`, its deadline passes, or a lock or
     /// revocation removes it. Holds only the state lock, and only to read the queue: the `Condvar` releases it
     /// while waiting. The entry is removed whatever the outcome.
@@ -2966,6 +3328,30 @@ impl AgentEngine {
     }
 }
 
+impl AgentEngine {
+    /// The signer for one active principal: it lists and signs only the keys paired to that principal, and
+    /// re-checks the pairing on every call. `None` for an unknown or revoked principal, or a locked vault.
+    pub fn ssh_signer(self: &Arc<Self>, principal: &str) -> Option<Arc<dyn SshSigner>> {
+        let active = self
+            .ssh_write(|_vault, inner, _now| {
+                Ok(inner.data.principals.iter().any(|p| {
+                    p.id == principal
+                        && p.status == PrincipalStatus::Active
+                        && p.peer.user.is_some()
+                }))
+            })
+            .ok()?;
+        if !active {
+            return None;
+        }
+        let signer: Arc<dyn SshSigner> = Arc::new(PrincipalSigner {
+            engine: Arc::clone(self),
+            principal: principal.to_string(),
+        });
+        Some(signer)
+    }
+}
+
 /// The `SshSigner` of one principal. It holds no key and no vault lock: every call goes through
 /// `AgentEngine::ssh_write`, which takes the vault lock for the closure only.
 struct PrincipalSigner {
@@ -2987,6 +3373,7 @@ impl SshSigner for PrincipalSigner {
                     .find(|p| {
                         p.id == self.principal
                             && p.status == PrincipalStatus::Active
+                            && p.strikes < SUSPEND_AFTER
                             && p.peer.user.is_some()
                     })
                     .ok_or(Refusal::UnknownKey)?;
@@ -3102,9 +3489,9 @@ impl SshSigner for PrincipalSigner {
     }
 }
 
-impl AgentEngine {
+impl Core {
     fn approvals(&self, access: &VaultAccess<'_>, caller: &Caller<'_>) -> JobResult<Value> {
-        self.window(access, caller, |_vault, inner, _now| {
+        self.window(access, caller, |vault, inner, _now| {
             let items: Vec<Value> = inner
                 .pending
                 .iter()
@@ -3119,8 +3506,51 @@ impl AgentEngine {
                         let (query, body, complete) = shown_once(&once.plan);
                         json!({ "query": query, "body": body, "complete": complete })
                     });
+                    let item = vault.get(&p.resource_id).ok().map(|i| i.title);
+                    let asked = p.asked.as_deref();
+                    let kind = asked.map_or(UseKind::Call, |a| a.terms.kind);
+                    let code = matching_code(&p.request_id, &p.plan_hash);
+                    // What the engine knows, apart from what the agent says.
+                    let checked = json!({
+                        "agent": who.map(|r| r.display_name.clone()),
+                        "prompt": p.lines,
+                        "item": item,
+                        "field": asked.map(|a| a.terms.field.clone()),
+                        "use": if p.ssh { "ssh_sign" } else { kind.name() },
+                        "tier": kind.tier(),
+                        "host": p.host,
+                        "methods": asked.map_or_else(|| vec![p.method.clone()], |a| a.methods.clone()),
+                        "paths": asked.map_or_else(|| vec![p.path.clone()], |a| a.paths.clone()),
+                        "command": asked.and_then(|a| a.terms.command.as_ref()).map(|c| c.line()),
+                        "command_directory": asked.and_then(|a| a.terms.command.as_ref()).map(|c| c.cwd.clone()),
+                        "command_variable": asked.and_then(|a| a.terms.command.as_ref()).map(|c| c.variable.clone()),
+                        "command_sha256": asked.and_then(|a| a.terms.command.as_ref()).map(|c| c.sha256.clone()),
+                        "auth_header": asked.filter(|a| a.terms.kind == UseKind::Proxy).map(|a| a.terms.auth_header.clone()),
+                        "auth_prefix": asked.filter(|a| a.terms.kind == UseKind::Proxy).map(|a| a.terms.auth_prefix.clone()),
+                        "fill_target": asked.and_then(|a| a.terms.fill_target.clone()),
+                        "permissions": asked.map(|a| a.terms.permissions.clone()),
+                        "repositories": asked.map(|a| a.terms.repositories.clone()),
+                        "idle_seconds": asked.and_then(|a| a.terms.idle_seconds),
+                        "duration_seconds": if p.ssh || p.once.is_some() {
+                            None
+                        } else {
+                            Some(p.requested_seconds.unwrap_or(DEFAULT_GRANT_SECONDS))
+                        },
+                        "uses": if p.ssh || p.once.is_some() {
+                            1
+                        } else {
+                            asked.map_or(kind.default_uses(), |a| a.uses)
+                        },
+                    });
                     json!({
-                        "once": once,
+                        "code": code,
+                        "checked": checked,
+                        "stated": { "reason": p.reason, "claimed_target": p.claimed_target },
+                        "default": "deny",
+                        "once": once.or_else(|| p.write.as_ref().map(|w| json!({
+                            "query": w.query, "body": w.body, "complete": w.complete,
+                            "content_type": w.content_type,
+                        }))),
                         "request_id": p.request_id,
                         "plan_hash": p.plan_hash,
                         "principal_id": p.principal_id,
@@ -3152,6 +3582,7 @@ impl AgentEngine {
         access: &VaultAccess<'_>,
         caller: &Caller<'_>,
         params: &Value,
+        approval: Option<(Approval, String)>,
     ) -> JobResult<Value> {
         let request_id = ident(params, "request_id", 128)?.to_string();
         let approve = match text(params, "decision") {
@@ -3162,7 +3593,8 @@ impl AgentEngine {
         let plan_hash_given = text(params, "plan_hash").map(str::to_string);
         let duration = opt_u64(params, "duration_seconds")?;
         let uses = opt_u64(params, "uses")?;
-        self.window(access, caller, move |_vault, inner, now| {
+        let allow_output = params.get("allow_output").and_then(Value::as_bool) == Some(true);
+        self.window(access, caller, move |vault, inner, now| {
             let p = inner
                 .pending
                 .iter()
@@ -3192,6 +3624,8 @@ impl AgentEngine {
             if !approve {
                 settle(inner, &request_id, ReqState::Denied, now, None);
                 add_receipt(inner, now, seed(RStatus::Denied, "denied_by_owner"))?;
+                strike(inner, &p.principal_id);
+                self.end_if_suspended(inner, &p.principal_id);
                 return Ok(json!({ "request_id": request_id, "status": "denied" }));
             }
             // The approval is bound to the exact plan the owner was shown.
@@ -3201,10 +3635,19 @@ impl AgentEngine {
                     "the approval does not match the request",
                 ));
             }
+            // The owner was checked for this exact plan, and nothing was locked or revoked while they answered.
+            let Some((approval, statement)) = approval.clone() else {
+                return Err(refuse("owner_refused", "the owner was not checked"));
+            };
+            if statement != statement_of(&p) {
+                return Err(refuse("plan_mismatch", "the approval does not match the request"));
+            }
             if p.ssh {
                 // An SSH confirmation: no grant. It releases the one waiting signer, and only while the
                 // principal is still active and still paired to this key.
-                let live = inner.data.principals.iter().any(|r| {
+                let live = p.principal_id == system_ssh::SYSTEM_PRINCIPAL
+                    && lock(&self.system_ssh).is_some()
+                    || inner.data.principals.iter().any(|r| {
                     r.id == p.principal_id
                         && r.status == PrincipalStatus::Active
                         && r.ssh_keys.iter().any(|k| k == &p.resource_id)
@@ -3242,11 +3685,32 @@ impl AgentEngine {
                             && b.connector == p.connector
                     })
             });
-            if !still_paired {
+            // A write through a proxy rides on a grant, which is checked again when it is sent.
+            if p.write.is_none() && !still_paired {
                 return Err(refuse(
                     "revoked",
                     "the principal or the alias is no longer paired",
                 ));
+            }
+            if let Some(write) = &p.write {
+                if !write.complete {
+                    return Err(refuse(
+                        "not_shown_in_full",
+                        "the request is too long or has hidden characters, so it cannot be approved",
+                    ));
+                }
+                if uses.is_some_and(|n| n != 1) {
+                    return Err(invalid());
+                }
+                let expires_at = now.saturating_add(SETTLED_KEEP_SECS);
+                settle(inner, &request_id, ReqState::Approved, now, Some(expires_at));
+                add_receipt(inner, now, seed(RStatus::Ok, "approved_by_owner"))?;
+                return Ok(json!({
+                    "request_id": request_id,
+                    "status": "approved",
+                    "expires_at": expires_at,
+                    "uses": 1,
+                }));
             }
             if let Some(once) = &p.once {
                 // The owner cannot approve text the window could not show in full, whatever the window sends.
@@ -3275,36 +3739,57 @@ impl AgentEngine {
                     "uses": 1,
                 }));
             }
+            let kind = p.asked.as_ref().map_or(UseKind::Call, |a| a.terms.kind);
             let seconds = duration
                 .or(p.requested_seconds)
                 .unwrap_or(DEFAULT_GRANT_SECONDS);
-            let budget = uses.unwrap_or(1);
+            let budget = uses.unwrap_or_else(|| {
+                p.asked
+                    .as_ref()
+                    .map_or_else(|| kind.default_uses(), |a| a.uses)
+            });
             if seconds == 0 || seconds > MAX_GRANT_SECONDS || budget == 0 || budget > MAX_USES {
                 return Err(invalid());
             }
             let expires_at = now.saturating_add(seconds);
-            let grant = Grant {
-                id: random_hex("gr_", 16)?,
-                principal_id: p.principal_id.clone(),
-                resource_id: p.resource_id.clone(),
-                operation: Operation::ConnectorCall,
-                audience: p.host.clone(),
-                allowed_methods: vec![p.method.clone()],
-                path_templates: vec![p.path.clone()],
-                expires_at,
-                use_budget: u32::try_from(budget).map_err(|_| invalid())?,
-                approval_mode: ApprovalMode::Standing,
-                policy_version: POLICY_VERSION,
-                max_response_bytes: GRANT_MAX_RESPONSE_BYTES,
-                network_profile: "public-https".to_string(),
-            };
-            inner.data.grants.push(StoredGrant {
-                grant,
-                alias: p.alias.clone(),
-                plan_hash: p.plan_hash.clone(),
-                created_at: now,
-                last_used_at: None,
+            let id = random_hex("gr_", 16)?;
+            let mut asked = p.asked.as_deref().cloned().unwrap_or_else(|| Asked {
+                terms: Terms {
+                    field: inner
+                        .data
+                        .principals
+                        .iter()
+                        .filter(|r| r.id == p.principal_id)
+                        .flat_map(|r| &r.aliases)
+                        .find(|b| b.alias == p.alias)
+                        .map(|b| b.secret_field.clone())
+                        .unwrap_or_default(),
+                    ..Terms::default()
+                },
+                host: p.host.clone(),
+                methods: vec![p.method.clone()],
+                paths: vec![p.path.clone()],
+                uses: budget,
             });
+            asked.terms.show_output = asked.terms.kind == UseKind::Run && allow_output;
+            let stored = grant_from(
+                &p,
+                &asked,
+                GrantIssue {
+                    id: id.clone(),
+                    expires_at,
+                    uses: budget,
+                    now,
+                    destination: destination_of(vault, &p.resource_id),
+                    approval: StoredApproval::new(
+                        approval,
+                        now,
+                        matching_code(&p.request_id, &p.plan_hash),
+                        statement,
+                    ),
+                },
+            )?;
+            inner.data.grants.push(stored);
             inner
                 .data
                 .grants
@@ -3317,14 +3802,122 @@ impl AgentEngine {
                 now,
                 Some(expires_at),
             );
+            if let Some(entry) = inner.pending.iter_mut().find(|e| e.request_id == request_id) {
+                entry.grant_id = Some(id.clone());
+            }
             add_receipt(inner, now, seed(RStatus::Ok, "approved_by_owner"))?;
             Ok(json!({
                 "request_id": request_id,
                 "status": "approved",
+                "grant_id": id,
                 "expires_at": expires_at,
                 "uses": budget,
             }))
         })
+    }
+
+    /// An approval asks the owner first, with no lock held, then decides. A denial needs no check.
+    fn decide_checked(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        if text(params, "decision") != Some("approve") {
+            return self.decide(access, caller, params, None);
+        }
+        let request_id = ident(params, "request_id", 128)?.to_string();
+        let shown = text(params, "plan_hash").map(str::to_string);
+        let found = self.window(access, caller, |_vault, inner, now| {
+            Ok(inner
+                .pending
+                .iter()
+                .find(|p| p.request_id == request_id && p.state == ReqState::Pending)
+                .filter(|p| now < p.expires_at && shown.as_deref() == Some(p.plan_hash.as_str()))
+                .map(|p| {
+                    let who = inner
+                        .data
+                        .principals
+                        .iter()
+                        .find(|r| r.id == p.principal_id)
+                        .map_or("the system SSH agent", |r| r.display_name.as_str());
+                    let mut reason = format!(
+                        "Approve {who}: {} {}, code {}",
+                        if p.ssh { "SSH sign" } else { &p.action },
+                        p.host,
+                        matching_code(&p.request_id, &p.plan_hash)
+                    );
+                    cut(&mut reason, 200);
+                    (reason, statement_of(p))
+                }))
+        })?;
+        // Nothing to approve: `decide` says why.
+        let Some((reason, statement)) = found else {
+            return self.decide(access, caller, params, None);
+        };
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        let approval = self.confirm_owner(access, &reason, &statement, params)?;
+        if self.epoch.load(Ordering::SeqCst) != epoch {
+            return Err(refuse(
+                "locked",
+                "the vault locked or access changed while you were asked",
+            ));
+        }
+        self.decide(access, caller, params, Some((approval, statement)))
+    }
+
+    fn confirm_owner(
+        &self,
+        access: &VaultAccess<'_>,
+        reason: &str,
+        statement: &str,
+        params: &Value,
+    ) -> JobResult<Approval> {
+        let password = text(params, "password");
+        let answer = match self.owner_check(access, password) {
+            OwnerAnswer::Ask(check) => check.confirm(reason, statement, password),
+            OwnerAnswer::Password(right) => {
+                if right? {
+                    Ok(Approval {
+                        method: "password".to_string(),
+                        signature: None,
+                    })
+                } else {
+                    Err(OwnerRefusal::PasswordWrong)
+                }
+            }
+        };
+        answer.map_err(|e| refuse(e.code(), "the owner check did not pass"))
+    }
+
+    /// Pairing gives an agent a way in, so the owner is checked for it too.
+    fn pair_checked(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        // Locked, or an agent's connection: refused before any prompt.
+        self.window(access, caller, |_vault, _inner, _now| Ok(()))?;
+        let mut asked = params.clone();
+        if let Some(object) = asked.as_object_mut() {
+            object.remove("password");
+        }
+        let statement = sha_hex(&["pair", &wire::canonical(&asked)]);
+        let mut reason = format!(
+            "Pair the agent {} with Ward",
+            clean_text(text(params, "display_name").unwrap_or(""), 80)
+        );
+        cut(&mut reason, 200);
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        self.confirm_owner(access, &reason, &statement, params)?;
+        if self.epoch.load(Ordering::SeqCst) != epoch {
+            return Err(refuse(
+                "locked",
+                "the vault locked or access changed while you were asked",
+            ));
+        }
+        self.pair(access, caller, params)
     }
 
     fn principals(&self, access: &VaultAccess<'_>, caller: &Caller<'_>) -> JobResult<Value> {
@@ -3368,9 +3961,11 @@ impl AgentEngine {
                         })).collect::<Vec<_>>(),
                         "ssh_keys": r.ssh_keys,
                         "paired_at": r.paired_at,
-                        "re_pair_required": r.status == PrincipalStatus::Active && r.token_sha256.is_none(),
+                        "re_pair_required": r.status == PrincipalStatus::Active && r.token_sha256.is_none() && r.public_key.is_none(),
                         "revoked_at": r.revoked_at,
-                        "connected": inner.bindings.values().any(|id| id == &r.id),
+                        "connected": inner.bindings.values().any(|b| b.principal == r.id),
+                        "public_key": r.public_key,
+                        "suspended": r.strikes >= SUSPEND_AFTER,
                         "grants": grants,
                     })
                 })
@@ -3412,6 +4007,11 @@ impl AgentEngine {
             Some(Value::String(u)) if valid_user(u) => u.clone(),
             Some(_) => return Err(invalid()),
         };
+        let public_key = match text(params, "public_key") {
+            Some(k) if wire::is_public_key(k) => Some(k.to_string()),
+            Some(_) => return Err(invalid()),
+            None => None,
+        };
         let aliases = parse_aliases(params.get("aliases"))?;
         let ssh_keys = parse_ssh_keys(params.get("ssh_keys"))?;
         let existing = opt_ident(params, "principal_id", 128)?;
@@ -3436,12 +4036,14 @@ impl AgentEngine {
             let mut bindings = Vec::new();
             if let Some(specs) = &aliases {
                 for s in specs {
-                    if self.gateway.connector(&s.connector).is_none() {
+                    let generic = s.connector.is_empty();
+                    if !generic && self.gateway.connector(&s.connector).is_none() {
                         return Err(invalid());
                     }
-                    // Only an API credential item, and only a field it really has.
+                    // Only an API credential item (or, with no connector, a login), and only a field it really has.
                     let item = vault.get(&s.item_id).map_err(|_| invalid())?;
-                    if item.kind != ItemKind::ApiCredential
+                    if !(item.kind == ItemKind::ApiCredential
+                        || generic && item.kind == ItemKind::Login)
                         || !item.secret_fields.iter().any(|f| f == &s.secret_field)
                     {
                         return Err(invalid());
@@ -3470,6 +4072,13 @@ impl AgentEngine {
                         .iter_mut()
                         .find(|r| r.id == id && r.status == PrincipalStatus::Active)
                         .ok_or_else(invalid)?;
+                    if public_key.is_some() {
+                        rec.public_key = public_key;
+                    }
+                    if rec.public_key.is_none() && !lock(&self.hosts).trust_peer {
+                        return Err(key_required());
+                    }
+                    rec.strikes = 0;
                     rec.display_name = display_name;
                     rec.harness = harness;
                     rec.peer = peer;
@@ -3484,10 +4093,13 @@ impl AgentEngine {
                         rec.token_sha256 = Some(token_digest(&token));
                     }
                     // A changed pairing is a new identity check: every connection says hello again.
-                    inner.bindings.retain(|_, p| p != &id);
+                    inner.bindings.retain(|_, b| b.principal != id);
                     id
                 }
                 None => {
+                    if public_key.is_none() && !lock(&self.hosts).trust_peer {
+                        return Err(key_required());
+                    }
                     if inner.data.principals.len() >= MAX_PRINCIPALS {
                         return Err(refuse("limit", "too many paired principals"));
                     }
@@ -3499,6 +4111,8 @@ impl AgentEngine {
                         peer,
                         status: PrincipalStatus::Active,
                         aliases: bindings,
+                        public_key,
+                        strikes: 0,
                         ssh_keys: ssh_keys.unwrap_or_default(),
                         paired_at: now,
                         revoked_at: None,
@@ -3548,7 +4162,8 @@ impl AgentEngine {
                     p.settled_at = now;
                 }
             }
-            inner.bindings.retain(|_, p| p != &id);
+            inner.bindings.retain(|_, b| b.principal != id);
+            self.drop_proxies(|grant| inner.data.grants.iter().any(|g| g.grant.id == grant));
             inner.dirty_state = true;
             Ok(json!({ "principal_id": id, "status": "revoked", "grants_removed": removed }))
         })
@@ -3584,6 +4199,16 @@ impl AgentHook for AgentEngine {
         params: &Value,
         vault: &VaultAccess<'_>,
     ) -> JobResult<Value> {
+        // The system SSH agent's switch, which the host routes here (C6).
+        if method == system_ssh::GET || method == system_ssh::SET {
+            let out = self.0.system_ssh_method(vault, caller, method, params);
+            self.decided.notify_all();
+            return out;
+        }
+        // The grant methods (C6). The engine routes them here whichever endpoint they came in on.
+        if method.starts_with("vault.grant.") {
+            return self.0.grant_method(vault, caller, method, params);
+        }
         // Defence in depth: the broker's method table already keeps the agent label off the window's
         // methods, and a connection that said hello is refused them again inside the window methods.
         if AGENT_WINDOW_METHODS.contains(&method) {
@@ -3592,15 +4217,24 @@ impl AgentHook for AgentEngine {
             }
             let out = match method {
                 "vault.agent.approvals" => self.approvals(vault, caller),
-                "vault.agent.decide" => self.decide(vault, caller, params),
+                "vault.agent.decide" => self.decide_checked(vault, caller, params),
                 "vault.agent.principals" => self.principals(vault, caller),
-                "vault.agent.pair" => self.pair(vault, caller, params),
+                "vault.agent.pair" => self.pair_checked(vault, caller, params),
                 "vault.agent.revoke" => self.revoke(vault, caller, params),
                 "vault.agent.receipts" => self.receipts(vault, caller, params),
                 "vault.agent.grants" => self.grant_list(vault, caller),
                 "vault.agent.halt" | "vault.agent.resume" => {
                     if lock(&self.inner).bindings.contains_key(&caller.conn) {
                         return Err(forbidden());
+                    }
+                    // Lifting a halt gives every agent back what it had: the owner is checked. Halting is not.
+                    if method == "vault.agent.resume" {
+                        self.confirm_owner(
+                            vault,
+                            "Let agents use Ward again",
+                            &sha_hex(&["resume"]),
+                            params,
+                        )?;
                     }
                     let stored = if method == "vault.agent.halt" {
                         self.halt()
@@ -3619,6 +4253,9 @@ impl AgentHook for AgentEngine {
         if AGENT_METHODS.contains(&method) {
             if caller.channel != Channel::Agent {
                 return Err(forbidden());
+            }
+            if method != "vault.agent.hello" {
+                self.signed(vault, caller, method, params)?;
             }
             return match method {
                 "vault.agent.hello" => self.hello(vault, caller, params),
@@ -3653,6 +4290,8 @@ impl AgentHook for AgentEngine {
         inner.dirty_receipts = false;
         inner.pending.clear();
         inner.bindings.clear();
+        drop(inner);
+        self.drop_proxies(|_| false);
         self.decided.notify_all();
     }
 
@@ -3664,6 +4303,7 @@ impl AgentHook for AgentEngine {
     /// Only the SSH side uses it, and only inside `ssh_write`.
     fn attach_vault(&self, handle: VaultHandle) {
         *lock(&self.vault) = Some(handle);
+        self.0.restore_system_ssh();
     }
 }
 
@@ -3722,6 +4362,8 @@ mod tests {
             status: RStatus::Denied,
             http_status: None,
             at: 1,
+            prev: String::new(),
+            chain: String::new(),
         };
         let mut log = vec![long.clone(); RECEIPT_CAP];
         log.push(ReceiptRecord {

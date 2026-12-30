@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17
+
+- Re-exported `verify_peer_uid_in` and `verify_parent_signed` from `rightkit-daemon-lan` 0.1.1.
+
 ## 0.9.16
 
 - The loopback host, LAN discovery and the local host, transport and peer checks moved to `rightkit-daemon-lan` 0.1.0 (bogusyogi/rightkit#2960). Every path and feature name is unchanged: this crate re-exports them.

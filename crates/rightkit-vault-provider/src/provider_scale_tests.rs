@@ -97,7 +97,7 @@ fn provider_fill_refuses_reserved_trashed_deleted_and_missing_items() -> TestRes
     let layout = synthetic();
     let path = scratch.0.join("snapshot.rkpv");
     let secret = format!("fixture-only-{NOW}");
-    let (mut vault, _) = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
+    let mut vault = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
     let personal = vault
         .collections()?
         .into_iter()
@@ -206,7 +206,7 @@ fn synthetic_cold_and_warm_provider_fill_at_scale() -> TestResult {
         let layout = synthetic();
         let path = scratch.0.join("snapshot.rkpv");
         let secret = format!("scale-qualification-only-{items}");
-        let (mut vault, _) = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
         let collection = vault
             .collections()?
             .into_iter()
@@ -387,7 +387,7 @@ fn record_store_chooser_index_updates_incrementally_and_fails_closed_on_hot_jour
     let beta_origin = "https://beta.example.test";
     let gamma_origin = "https://gamma.example.test";
 
-    let (mut vault, _kit) =
+    let mut vault =
         Vault::create_record_store(&vault_path, &secret, "Personal", KdfParams::minimum())?;
     let collection = vault
         .collections()?
@@ -609,7 +609,7 @@ fn restored_record_store_supports_exact_first_passkey_assertion_after_restore() 
     let layout = synthetic();
     let restored_path = scratch.0.join("restored.rkpv");
     let secret = format!("provider-passkey-restore-{NOW}");
-    let (mut vault, _kit) = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
+    let mut vault = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
     let collection = vault
         .collections()?
         .into_iter()

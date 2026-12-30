@@ -67,6 +67,7 @@ export interface PasswordChangeOptions {
 }
 
 export interface PasswordChangeState {
+  current: string;
   password: string;
   confirmation: string;
   busy: boolean;
@@ -74,22 +75,23 @@ export interface PasswordChangeState {
 }
 
 export function createPasswordChange({ vault, guard, words, onChanged }: PasswordChangeOptions) {
-  const store = createStore<PasswordChangeState>({ password: "", confirmation: "", busy: false, notice: undefined });
-  const drop = () => store.set({ password: "", confirmation: "" });
+  const store = createStore<PasswordChangeState>({ current: "", password: "", confirmation: "", busy: false, notice: undefined });
+  const drop = () => store.set({ current: "", password: "", confirmation: "" });
   return {
     get: store.get,
     subscribe: store.subscribe,
     start: () => {},
     stop: drop,
+    setCurrent: (current: string) => store.set({ current }),
     setPassword: (password: string) => store.set({ password }),
     setConfirmation: (confirmation: string) => store.set({ confirmation }),
-    ready: () => store.get().password.length > 0 && store.get().confirmation.length > 0,
+    ready: () => store.get().current.length > 0 && store.get().password.length > 0 && store.get().confirmation.length > 0,
     submit: async () => {
       store.set({ busy: true, notice: undefined });
-      const { password, confirmation } = store.get();
+      const { current, password, confirmation } = store.get();
       await guard(async () => {
         // The typed passwords leave state on success and on refusal alike.
-        const changed = await changeConfirmedPassword((next) => vault.changePassword(next), password, confirmation, drop);
+        const changed = await changeConfirmedPassword((next) => vault.changePassword(current, next), password, confirmation, drop);
         if (!changed) { store.set({ notice: { tone: "bad", text: words.mismatch } }); return; }
         store.set({ notice: { tone: "info", text: words.changed } });
         onChanged();

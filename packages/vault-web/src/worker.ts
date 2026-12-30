@@ -4,12 +4,12 @@
 //
 // The app's worker entry calls `startVaultWorker` with the wasm bindings it loaded and a store backend (IndexedDB in a
 // browser). Nothing here imports the wasm module or opens a database by path.
+import { accountHttp, driveSignUp, recoverBindEmail, recoverCfReturned, recoverOpenVault, signInAccount, signInBindEmail, signInJoin, signInOAuth, signInProve, type AccountHttp, type RecoveryMachineHandle, type RecoveryMachineStatic, type SignInMachineHandle, type SignUpMachineHandle, type SignUpReply } from "./signup.js";
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
-import { CoreError, type RecoveryPrepared, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
+import { CoreError, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
 import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
-import { normalizeSyncOrigin } from "./enroll/transport.js";
 import { type EnrollDatabase, EnrollStoreError, withEnrollStore } from "./enroll/store.js";
 import { prfContextOf, type PrfRecord } from "./enroll/types.js";
 
@@ -29,16 +29,25 @@ export interface VaultWorkerDeps {
   readonly nowSeconds?: () => number;
   /** A new device id for an enrolled browser. Injected so a test can fix it. */
   readonly newDeviceId?: () => string;
-  /** The sync server's origin, `https://host`. Without one the sync and recovery commands refuse. */
-  readonly syncOrigin?: string;
   /** Makes the synchronous fetch for an origin. Injected so a test can answer without a network. */
   readonly makeSyncFetch?: (origin: string) => SyncFetch;
   /** Epoch milliseconds for the sync core's clock. Injected so a test can fix it. */
   readonly nowMs?: () => number;
   /** The enrollment database holding the passkey (PRF) record for `unlock_prf`. Opened per read, never kept open. */
   readonly enrollDatabase?: EnrollDatabase;
+  readonly signUp?: SignUpWorkerConfig;
   /** Custom passkey record reader for tests (used instead of `enrollDatabase` when supplied). */
   readonly readPrf?: () => Promise<PrfRecord | undefined>;
+}
+
+/** What sign-up needs from the app. */
+export interface SignUpWorkerConfig {
+  readonly cloudflareClientId: string;
+  readonly redirectUri: string;
+  /** The SHA-256 of each part of the sync Worker this build ships, as JSON. */
+  readonly workerHashesJson: string;
+  /** Injected so a test can answer without a network. */
+  readonly http?: AccountHttp;
 }
 
 interface IndexRow {
@@ -62,6 +71,9 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
   let sync: SyncAdapter | undefined;
   let rolledBack = false;
   let passing = false;
+  let machine: SignUpMachineHandle | undefined;
+  let signIn: SignInMachineHandle | undefined;
+  let recovery: { staticHandle: RecoveryMachineStatic; instance: RecoveryMachineHandle } | undefined;
 
   async function theStore(): Promise<CiphertextStore> {
     store ??= new CiphertextStore(await deps.openBackend());
@@ -132,38 +144,21 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     }
   }
 
-  async function hasStoredPrf(): Promise<boolean> {
-    if (deps.readPrf) {
-      return (await deps.readPrf()) !== undefined;
-    }
-    if (deps.enrollDatabase) {
-      try {
-        return await withEnrollStore(deps.enrollDatabase, async (s) => (await s.readPrf()) !== undefined);
-      } catch {
-        // Fail safe: if the enroll store cannot be read, do not offer empty-vault reset.
-        return true;
-      }
-    }
-    return false;
-  }
-
-  async function canResetEmpty(): Promise<boolean> {
-    if (core !== undefined) return false;
-    if (!(await (await theStore()).isLocalEmptyVault())) return false;
-    return !(await hasStoredPrf());
-  }
-
   const status = async (): Promise<WorkerStatus> => {
-    const meta = await (await theStore()).readMeta();
-    const hasVault = meta !== undefined;
-    const unlocked = core !== undefined;
-    // A damaged record must not hide the vault: it only means no reset is offered.
-    const canResetEmptyVault = hasVault && !unlocked ? await canResetEmpty().catch(() => false) : false;
+    const db = await theStore();
+    const meta = await db.readMeta();
+    const sealed = core === undefined ? undefined : (await db.readSync()).syncOrigin;
+    let syncAddress: string | undefined;
+    try {
+      syncAddress = sealed === undefined ? undefined : core?.openSyncAddress(sealed);
+    } catch {
+      // A record this vault did not seal is not an address: the sync refuses it too.
+    }
     return {
-      hasVault,
-      unlocked,
-      ...(canResetEmptyVault ? { canResetEmptyVault: true } : {}),
+      hasVault: meta !== undefined,
+      unlocked: core !== undefined,
       ...(account ? { account } : {}),
+      ...(syncAddress === undefined ? {} : { syncAddress }),
     };
   };
 
@@ -179,15 +174,15 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     account = vaultId;
   }
 
-  async function requireOrigin(): Promise<string> {
-    if (deps.syncOrigin !== undefined) return deps.syncOrigin;
+  /** The sealed address as stored. Only the core opens it (P0.4). */
+  async function requireAddress(): Promise<string> {
     const stored = (await (await theStore()).readSync()).syncOrigin;
     if (stored === undefined) throw new CoreError("invalid", "Sync is not set up in this build.");
     return stored;
   }
 
   /** This vault's sync, opened on first use after unlock from the browser's stored records. */
-  async function syncFor(adapter: VaultCoreAdapter, origin: string): Promise<SyncAdapter> {
+  async function syncFor(adapter: VaultCoreAdapter): Promise<SyncAdapter> {
     if (sync) return sync;
     const db = await theStore();
     const meta = await db.readMeta();
@@ -195,7 +190,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     if (meta === undefined || records.deviceKeys === undefined || records.pin === undefined) {
       throw new CoreError("invalid", "This browser is not a device of an account yet.");
     }
-    const opened = adapter.openSync(meta, records.deviceKeys, records.pin, records.syncState, origin);
+    const opened = adapter.openSync(meta, records.deviceKeys, records.pin, records.syncState, await requireAddress());
     if (core !== adapter) {
       opened.dispose();
       throw new CoreError("locked", "The vault is locked.");
@@ -218,15 +213,14 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     if (passing) throw new CoreError("busy", "A sync is already running.");
     passing = true;
     try {
-      const origin = await requireOrigin();
-      const opened = await syncFor(adapter, origin);
+      const opened = await syncFor(adapter);
       // Set once the step has returned: the core has taken the queue, so memory and storage must not diverge.
       let taken = false;
       let report: R;
       try {
         report = await (await theStore()).syncStep(() => {
           if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
-          const result = run(opened, makeSyncFetch(origin), nowMs());
+          const result = run(opened, makeSyncFetch(opened.origin), nowMs());
           taken = true;
           return result;
         });
@@ -243,6 +237,32 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     } finally {
       passing = false;
     }
+  }
+
+  /** The vault sign-up, sign-in, or recovery made is stored in one write and kept open. */
+  async function keepSignedUp(running: Pick<SignUpMachineHandle, "takeVault">): Promise<string | undefined> {
+    const made = await wasm.takeSignedUp(running);
+    if (made === undefined) return undefined;
+    try {
+      if (core) throw new CoreError("invalid", "A vault is already open.");
+      const db = await theStore();
+      await db.beginJoined(made.meta, made.deviceKeys, made.pin);
+      if (made.address !== undefined) await db.setSyncOrigin(made.address);
+    } catch (error) {
+      made.adapter.dispose();
+      throw error;
+    }
+    adopt(made.adapter, made.meta.vaultId);
+    return made.newRecoveryCode;
+  }
+
+  /** The first sync of a new vault. The core decides the passes and whether sign-up is done. */
+  async function firstSync(running: SignUpMachineHandle, http: AccountHttp): Promise<SignUpReply> {
+    const adapter = requireCore();
+    await (await theStore()).setSyncOrigin(adapter.syncAddress(running));
+    const report = await syncStep(adapter, (opened, fetch, now) => opened.firstSync(running, fetch, now));
+    if (report.status["code"] !== "ok") throw new CoreError("sync", "The first sync did not finish. Try again.");
+    return driveSignUp(running, { kind: "view" }, http, nowSeconds);
   }
 
   type Handlers = { [C in CommandName]: (params: CommandMap[C]["params"]) => Promise<CommandMap[C]["result"]> };
@@ -277,15 +297,15 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
         throw error;
       }
       adopt(made.adapter, persisted.meta.vaultId);
-      return { account: persisted.meta.vaultId, kit: made.result.kit };
+      return { account: persisted.meta.vaultId };
     },
 
-    async unlock({ password, secretKey }) {
+    async unlock({ password }) {
       if (core) return status();
       bounded(password, LIMITS.passwordChars, "The password");
       const persisted = await (await theStore()).readVault();
       if (!persisted) throw new CoreError("invalid", "This browser holds no vault. Enroll first.");
-      const adapter = await wasm.openVault(persisted, password, secretKey?.trim() || undefined);
+      const adapter = await wasm.openVault(persisted, password);
       if (core) {
         adapter.dispose();
         return status();
@@ -338,11 +358,6 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return status();
     },
 
-    async reset_empty_vault() {
-      if (!(await canResetEmpty())) return { reset: false };
-      return { reset: await (await theStore()).wipeLocalEmptyVault() };
-    },
-
     async query_metadata({ query, limit }) {
       requireCore();
       return search(query, limit ?? LIMITS.searchHits);
@@ -367,6 +382,135 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return saved.item;
     },
 
+    async browse(query) {
+      return requireCore().browse(query);
+    },
+
+    async recovery_sheet() {
+      if (machine === undefined) throw new CoreError("invalid", "There is no sign-up under way.");
+      return requireCore().recoverySheet(machine);
+    },
+
+    async sign_in({ email, password, totp }) {
+      signIn?.free();
+      signIn = await wasm.signInMachine();
+      return signInAccount(signIn, email, password, totp, deps.signUp?.http ?? accountHttp);
+    },
+
+    async sign_in_oauth({ provider, idToken, nonce }) {
+      signIn?.free();
+      signIn = await wasm.signInMachine();
+      const staticHandle = wasm.signInStatic ? await wasm.signInStatic() : undefined;
+      return signInOAuth(signIn, staticHandle, provider, idToken, nonce, deps.signUp?.http ?? accountHttp);
+    },
+
+    async sign_in_bind_email({ email, password, totpSeed }) {
+      if (signIn === undefined) throw new CoreError("invalid", "Sign in to your account first.");
+      return signInBindEmail(signIn, email, password, totpSeed, deps.signUp?.http ?? accountHttp);
+    },
+
+    async sign_in_prove({ password }) {
+      if (signIn === undefined) throw new CoreError("invalid", "Sign in to your account first.");
+      if (core) throw new CoreError("invalid", "A vault is already open.");
+      const http = deps.signUp?.http ?? accountHttp;
+      await signInProve(signIn, password, http);
+      await signInJoin(signIn, password, http);
+      await keepSignedUp(signIn);
+      const adapter = requireCore();
+      // The items come by sync. A pass that fails now is tried again by the background sync.
+      for (let pass = 0; pass < 2; pass += 1) {
+        const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now));
+        if (report.status["code"] !== "ok") break;
+      }
+      return { account: account ?? "" };
+    },
+
+    async recover_cf_consent() {
+      const config = deps.signUp;
+      if (config === undefined) throw new CoreError("invalid", "Cloudflare recovery is not set up in this build.");
+      if (wasm.recoveryMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      recovery?.instance.free();
+      recovery = await wasm.recoveryMachine();
+      return JSON.parse(recovery.staticHandle.cfConsent(config.cloudflareClientId, config.redirectUri)) as { url: string; tabKey: string; sealed: string };
+    },
+
+    async recover_cf_returned({ query, tabKey, sealed }) {
+      const config = deps.signUp;
+      if (config === undefined) throw new CoreError("invalid", "Cloudflare recovery is not set up in this build.");
+      if (wasm.recoveryMachine === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      recovery ??= await wasm.recoveryMachine();
+      await recoverCfReturned(recovery.staticHandle, recovery.instance, query, tabKey, sealed, config.redirectUri, config.http ?? accountHttp);
+      const prfSaltHex = recovery.instance.prfSaltHex?.() ?? "";
+      return { ok: true, prfSaltHex };
+    },
+
+    async change_password({ currentPassword, newPassword }) {
+      const adapter = requireCore();
+      bounded(currentPassword, LIMITS.passwordChars, "The current password");
+      bounded(newPassword, LIMITS.passwordChars, "The new password");
+      const hasSync = (await (await theStore()).readSync()).syncOrigin !== undefined;
+      if (hasSync) {
+        await syncStep(adapter, (opened, fetch, now) => opened.changePassword(currentPassword, newPassword, fetch, now));
+      } else {
+        await persist(adapter.changePasswordLocal(currentPassword, newPassword));
+      }
+      return { changed: true };
+    },
+
+    async totp_enroll_prepare({ email, issuer }) {
+      if (wasm.totpEnrollPrepare === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return wasm.totpEnrollPrepare(email, issuer);
+    },
+
+    async totp_enroll_verify({ seed, code }) {
+      if (wasm.totpEnrollVerify === undefined) throw new CoreError("abi", "The vault core and this web build do not match.");
+      return { valid: await wasm.totpEnrollVerify(seed, code, nowSeconds()) };
+    },
+
+    async recover_bind_email({ email, password, totpSeed }) {
+      if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
+      return recoverBindEmail(recovery.instance, email, password, totpSeed, deps.signUp?.http ?? accountHttp);
+    },
+
+    async recover_complete({ method, secret, newPassword }) {
+      if (recovery === undefined) throw new CoreError("invalid", "Prove your Cloudflare account first.");
+      if (core) throw new CoreError("invalid", "A vault is already open.");
+      const http = deps.signUp?.http ?? accountHttp;
+      await recoverOpenVault(recovery.instance, method, secret, newPassword, http);
+      const newRecoveryCode = await keepSignedUp(recovery.instance) ?? "";
+      const adapter = requireCore();
+      for (let pass = 0; pass < 2; pass += 1) {
+        const report = await syncStep(adapter, (opened, fetch, now) => opened.pass(fetch, now));
+        if (report.status["code"] !== "ok") break;
+      }
+      recovery.instance.free();
+      recovery = undefined;
+      return { account: account ?? "", newRecoveryCode };
+    },
+
+    async signup({ action, checkpoint }) {
+      const config = deps.signUp;
+      if (config === undefined) throw new CoreError("invalid", "Sign-up is not set up in this build.");
+      machine ??= await wasm.startSignUp(config.cloudflareClientId, config.redirectUri, config.workerHashesJson, checkpoint);
+      const http = config.http ?? accountHttp;
+      if (action.kind === "first_sync") return firstSync(machine, http);
+      const reply = await driveSignUp(machine, action, http, nowSeconds);
+      await keepSignedUp(machine);
+      return reply;
+    },
+
+    async import_file({ source, bytes }) {
+      const adapter = requireCore();
+      try {
+        const { report, delta: changes } = adapter.importFile(source, bytes, nowSeconds());
+        await persist(changes);
+        rebuildIndex(adapter);
+        return report;
+      } finally {
+        bytes.fill(0);
+      }
+    },
+
     async delete_item({ id }) {
       const adapter = requireCore();
       const removed = adapter.remove(id, nowSeconds());
@@ -387,115 +531,16 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       return { value: await wasm.generatePassword(options) };
     },
 
-    async acknowledge_revision({ revisionId }) {
-      const adapter = requireCore();
-      // The core refuses a revision that is not queued, and then nothing is written.
-      await persist(adapter.acknowledge(revisionId));
-      return { acknowledged: true };
-    },
-
     async "sync.pass"() {
       // The core reports `auth` for an unanswered sign-in too, so only an answer of 401 or 403 counts as the server's refusal.
       let serverRefused = false;
-      const report = await syncStep(requireCore(), (opened, fetch, now) =>
+      const report = await syncStep(requireCore(), (opened, send, now) =>
         opened.pass((post, path, bearer, body) => {
-          const reply = fetch(post, path, bearer, body);
+          const reply = send(post, path, bearer, body);
           if (reply?.status === 401 || reply?.status === 403) serverRefused = true;
           return reply;
         }, now));
       return { status: report.status, serverRefused, roster: report.roster };
-    },
-
-    async "sync.prepare_owner_claim"() {
-      const adapter = requireCore();
-      const db = await theStore();
-      const meta = await db.readMeta();
-      if (meta === undefined) throw new CoreError("invalid", "No vault is stored in this browser.");
-      const records = await db.readSync();
-      // Refuse a browser that already joined an account via pairing/recovery or holds an inconsistent sync record.
-      if (records.pin !== undefined) {
-        const sameRootAtSeq1 =
-          records.deviceKeys !== undefined &&
-          records.pin.rootDevice === meta.deviceId &&
-          records.pin.rosterSeq === 1;
-        if (!sameRootAtSeq1) {
-          throw new CoreError("invalid", "This browser already belongs to an enrolled vault.");
-        }
-      } else if (records.deviceKeys !== undefined) {
-        throw new CoreError("invalid", "This browser already holds device keys without a roster pin.");
-      }
-      const prepared = adapter.prepareOwnerClaim(
-        records.deviceKeys ? meta.deviceId : undefined,
-        records.deviceKeys,
-      );
-      if (!records.deviceKeys || meta.deviceId !== prepared.deviceId || !records.pin) {
-        await db.saveOwnerClaim({ ...meta, deviceId: prepared.deviceId }, prepared.deviceKeys, prepared.pin);
-      }
-      return {
-        account: prepared.account,
-        deviceId: prepared.deviceId,
-        ownerRootSignKey: prepared.ownerRootSignKey,
-        entryJson: prepared.entryJson,
-      };
-    },
-
-    async "sync.verify_ownership"({ origin }) {
-      const adapter = requireCore();
-      const normalized = normalizeSyncOrigin(origin);
-      if (normalized === undefined) throw new CoreError("invalid", "The sync server address must be a bare https origin.");
-      const db = await theStore();
-      const meta = await db.readMeta();
-      const records = await db.readSync();
-      if (meta === undefined || records.deviceKeys === undefined) return { verified: false };
-      const verified = adapter.verifyOwnership(meta, records.deviceKeys, normalized, makeSyncFetch(normalized));
-      return { verified };
-    },
-
-    async "sync.set_origin"({ origin }) {
-      const normalized = normalizeSyncOrigin(origin);
-      if (normalized === undefined) throw new CoreError("invalid", "The sync server address must be a bare https origin.");
-      await (await theStore()).setSyncOrigin(normalized);
-      return { origin: normalized };
-    },
-
-    async "sync.get_origin"() {
-      if (deps.syncOrigin !== undefined) return { origin: deps.syncOrigin };
-      const stored = (await (await theStore()).readSync()).syncOrigin ?? null;
-      return { origin: stored };
-    },
-
-    async "recovery.prepare"({ account: recoveredAccount, code, bundle, anchor, kitGeneration, password, kit }) {
-      if (core) throw new CoreError("invalid", "A vault is already open.");
-      bounded(password, LIMITS.passwordChars, "The password");
-      bounded(code, LIMITS.recoveryChars, "The recovery code");
-      bounded(kit, LIMITS.recoveryChars, "The Emergency Kit");
-      bounded(bundle, LIMITS.bundleChars, "The recovery data");
-      const db = await theStore();
-      const started = await wasm.startRecovery(code, recoveredAccount);
-      let prepared: RecoveryPrepared;
-      try {
-        started.acceptBundle(bundle, anchor, kitGeneration);
-        prepared = started.prepare(password, kit);
-      } finally {
-        started.dispose();
-      }
-      // Written before this returns, so the entry is sent only for a browser that can finish.
-      await db.beginRecovery(prepared.meta, prepared.deviceKeys, prepared.pin, prepared.record);
-      return { entryJson: prepared.entryJson, statementJson: prepared.statementJson, newVerifier: prepared.newVerifier };
-    },
-
-    async "recovery.finish"({ acceptMissing }) {
-      const adapter = requireCore();
-      const record = (await (await theStore()).readSync()).recoveryRecord;
-      if (record === undefined) throw new CoreError("invalid", "No recovery is in progress on this browser.");
-      const report = await syncStep(adapter, (opened, fetch, now) => opened.finishRecovery(record, acceptMissing === true, fetch, now));
-      return { finished: report.finished, missingKeys: report.missingKeys, newCode: report.newRecoveryCode };
-    },
-
-    async "recovery.saved"() {
-      requireCore();
-      await (await theStore()).endRecovery();
-      return { ended: true };
     },
   };
 

@@ -9,8 +9,8 @@ use rightkit_password_vault::{ItemKind, ItemMeta, Origin, SecretString};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    DuplicateGroup, Flagged, ImportBatch, ImportReport, ImportedItem, Limits, PasswordFlag,
-    RegisterAgain, Rejected, SourceFormat, SourceRef, TypeCount, Unmapped,
+    DuplicateGroup, Flagged, ImportBatch, ImportReport, ImportedAttachment, ImportedItem, Limits,
+    PasswordFlag, RegisterAgain, Rejected, SourceFormat, SourceRef, TypeCount, Unmapped,
 };
 
 const MAX_KEY_CHARS: usize = 100;
@@ -49,6 +49,7 @@ pub(crate) struct Work {
     pub origins: Vec<String>,
     pub fields: BTreeMap<String, String>,
     pub secrets: BTreeMap<String, SecretString>,
+    pub attachments: Vec<ImportedAttachment>,
     pub folder: Option<String>,
     pub meta: ItemMeta,
     pub unmapped: Vec<String>,
@@ -81,6 +82,7 @@ impl Work {
             origins: Vec::new(),
             fields: BTreeMap::new(),
             secrets: BTreeMap::new(),
+            attachments: Vec::new(),
             folder: None,
             meta: ItemMeta::default(),
             unmapped: Vec::new(),
@@ -334,6 +336,7 @@ impl Collector {
             origins,
             fields,
             secrets: work.secrets,
+            attachments: work.attachments,
             folder: work.folder.filter(|f| !f.is_empty()),
             meta: work.meta,
         });

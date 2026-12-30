@@ -13,7 +13,7 @@ export interface SyncReply {
   readonly retryAfter?: number;
 }
 
-/** What the core calls. `null` means there was no answer at all. */
+/** What the core calls, with a URL on the pinned origin. `null` means there was no answer at all. */
 export type SyncFetch = (post: boolean, path: string, bearer: string | null, body: Uint8Array | null) => SyncReply | null;
 
 /** The part of `XMLHttpRequest` this file uses. The browser's own class satisfies it. */
@@ -88,7 +88,9 @@ export function createSyncFetch(origin: string, XhrCtor: SyncXhrCtor = XMLHttpRe
     }
   }
 
-  return (post, path, bearer, body) => {
+  return (post, target, bearer, body) => {
+    // The core hands a whole URL built on its pinned origin; a bare API path is the same request.
+    const path = target.startsWith(`${base}/`) ? target.slice(base.length) : target;
     if (!API_PATH.test(path) || path.includes("..") || path.includes("\\") || path.includes("//")) return null;
     const first = attempt(post, path, bearer, body);
     if (!first.retryable) return first.reply;

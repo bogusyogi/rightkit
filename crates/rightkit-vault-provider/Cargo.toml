@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-provider"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, and create and sign passkeys through rightkit-passkeys. Safe Rust only; the app's boundary (JNI, C ABI, JSON envelope) is the app's own."
@@ -16,16 +16,27 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 record-store = ["rightkit-password-vault/record-store"]
 # Explicit backend for package Gate and native hosts that use RightKit SQLCipher.
 record-store-libtomcrypt = ["record-store", "rightkit-password-vault/record-store-libtomcrypt"]
+# `phone`: the vault a phone keeps: installed at pairing or recovery, then kept in step with the user's sync server.
+sync = ["dep:rightkit-vault-sync", "dep:rightkit-http", "dep:getrandom", "dep:rightkit-account-client"]
 
 [dependencies]
-rightkit-password-vault = { version = "0.3.7", path = "../rightkit-password-vault", features = ["root-key", "selected-read"] }
-rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
+rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["root-key", "selected-read"] }
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, features = ["driver", "http", "mirror", "worker-auth"], optional = true }
+rightkit-http = { version = "0.4.5", path = "../rightkit-http", optional = true }
+getrandom = { version = "0.4", optional = true }
+rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+rightkit-passkeys = { version = "0.2.7", path = "../rightkit-passkeys" }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 zeroize = "1.9"
+
+[dev-dependencies]
+rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["root-key", "selected-read", "test-vaults"] }
+tempfile = "3.27"
+ed25519-dalek = "3"
 
 [package.metadata.rightkit]
 continuous = false

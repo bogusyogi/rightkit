@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.2
+- Added agent CLI grant subcommands and signed request support over `rightkit-vault-agent` 0.3.0 and `rightkit-password-vault` 0.4.0.
+
 ## 0.2.1
 - Security: an inject to a file names its absolute path and whether it is overwritten in the owner request (`owner::ask_to_write`), writes that path only, never through a symbolic link, and refuses what is not a regular file. `write_private` with `overwrite` replaces the file instead of truncating it. Needs an engine that answers `names_target`. Not compiled. (audit 021-1)
 

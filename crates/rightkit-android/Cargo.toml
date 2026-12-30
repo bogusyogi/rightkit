@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-android"
-version = "0.3.11"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Android bridge for Right Suite apps: the UniFFI surface and JNI context capture (JavaVM, application Context, app-private paths), the Keystore bridge for rightkit-credentials, a debug logcat sink, and the Gradle library module that packages the native library and generated Kotlin bindings."
@@ -36,8 +36,9 @@ bindgen = ["uniffi/cli"]
 # Initialises rustls-platform-verifier (used by rightkit-http) from the captured JavaVM and
 # Context during `init`. UNVERIFIED on a device; shares the jni 0.22 major with rustls-platform-verifier 0.7; see README.
 platform-verifier = ["dep:rustls-platform-verifier"]
-# The JNI answer helpers of a phone password provider (`vault_jni`), over rightkit-vault-provider.
-vault-jni = ["dep:rightkit-vault-provider", "dep:serde_json", "dep:zeroize"]
+# The JNI answer helpers of a phone password provider (`vault_jni`), over rightkit-vault-provider, and the phone's own
+# vault creation and password unlock (`phone`), over rightkit-password-vault.
+vault-jni = ["dep:rightkit-password-vault", "dep:rightkit-vault-provider", "dep:rightkit-vault-sync", "dep:rightkit-fs", "dep:serde", "dep:rightkit-account-client", "dep:rightkit-http", "dep:rightkit-crypto", "dep:serde_json", "dep:zeroize"]
 
 [[bin]]
 name = "uniffi-bindgen"
@@ -50,7 +51,16 @@ url = { version = "2", optional = true }
 uniffi = "0.32"
 jni = "0.22.4"
 thiserror = "2"
-rightkit-vault-provider = { version = "0.1.0", path = "../rightkit-vault-provider", optional = true }
+rightkit-vault-provider = { version = "0.1.4", path = "../rightkit-vault-provider", features = ["sync"], optional = true }
+rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["root-key"], optional = true }
+# The printed recovery code; no HTTP and no sync thread.
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+# The account client only (verifier, sign-up, sign-in), its HTTP, and the seal over the pending recovery code.
+rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+rightkit-http = { version = "0.4.1", path = "../rightkit-http", optional = true }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 serde_json = { version = "1", optional = true }
 zeroize = { version = "1.9", optional = true }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }

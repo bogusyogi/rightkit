@@ -30,9 +30,10 @@ pub struct SessionChallenge {
     pub expires_at: u64,
 }
 
-/// `str account`, `str device`, `bytes challenge` (32), `str audience`, `u64 expires_at` after the domain.
+/// `u64 suite` (0x0002), `str account`, `str device`, `bytes challenge` (32), `str audience`, `u64 expires_at` after the domain.
 pub fn session_bytes(account: &str, device: &DeviceId, asked: &SessionChallenge) -> Vec<u8> {
     let mut e = Enc::new(DOMAIN);
+    e.u64(u64::from(crate::hybrid::SUITE_HYBRID));
     e.str(account);
     e.str(device.as_str());
     e.bytes(&asked.challenge);
@@ -147,7 +148,7 @@ mod tests {
         let bytes = session_bytes("acct_1", &device, &asked());
         assert_eq!(
             hex_encode(&sha256(&bytes)),
-            "c86a44af2ad47c3f3ce984b0f20a5d85f9ecee434cbcaac235a4905773f586a0"
+            "a3180307677647327ecf32bde56ec4020e8ba97eef35e6a43093eaccd29eb148"
         );
         Ok(())
     }

@@ -46,6 +46,7 @@ pub(crate) struct CheckpointAt {
 impl SignedCheckpoint {
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut e = Enc::new(SIGN_DOMAIN);
+        e.u64(u64::from(crate::hybrid::SUITE_HYBRID));
         e.str(&self.account);
         e.str(self.device.as_str());
         e.u64(self.counter);

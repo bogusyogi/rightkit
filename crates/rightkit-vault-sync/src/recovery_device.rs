@@ -1,7 +1,7 @@
 //! The recovery code as a device of the account.
 //!
-//! A person who has lost every device holds the password, the Secret Key and the recovery code. The code signs in to
-//! the server (`recovery`), and the password with the Secret Key opens the vault's root key. What is still missing is a
+//! A person who has lost every device holds the password and the recovery code. The code signs in to
+//! the server (`recovery`), and the password opens the vault's root key. What is still missing is a
 //! device that may enroll the new one and to which the collection keys are wrapped. This module makes that device out
 //! of the code and the root key together, so neither the code alone nor a device that once knew the root key can act
 //! as it.
@@ -9,7 +9,7 @@
 //! ```text
 //! ikm   = Enc.bytes(canonical code) || Enc.bytes(root key)
 //! seed  = HKDF-SHA256(salt = none, ikm, info = str(domain) || str(account))
-//!         domain = "rightkit-vault-sync/recovery-device/1 sign" for Ed25519, "... enc" for X25519
+//!         domain = "rightkit-vault-sync/recovery-device/1 sign" for Ed25519, "... enc" for X-Wing
 //! ```
 //!
 //! It is an ordinary entry of the roster: a member enrolls it, key wraps go to it as to every active device, and
@@ -17,7 +17,7 @@
 //! ([`PairingProof::RECOVERY`]) that a real pairing, whose nonces are random, does not produce, so every device can show
 //! it as what it is. One use enrolls one device; that device then revokes it and enrolls the next code's.
 //!
-//! No primitive is new: the same HKDF, Ed25519 and X25519 as the rest of the crate. It has had no specialist review.
+//! No primitive is new: the same HKDF, Ed25519 and X-Wing as the rest of the crate. It has had no specialist review.
 use std::collections::BTreeSet;
 
 use hkdf::Hkdf;
@@ -101,7 +101,7 @@ pub fn recovery_device_seeds(
     Ok((seed(SIGN_DOMAIN)?, seed(ENC_DOMAIN)?))
 }
 
-fn enrollment(
+pub(crate) fn enrollment(
     roster: &Roster,
     signer: &DeviceKeys,
     subject: &DeviceKeys,
@@ -109,6 +109,7 @@ fn enrollment(
     pairing: PairingProof,
 ) -> RosterEntry {
     let mut entry = RosterEntry {
+        suite: crate::hybrid::SUITE_HYBRID,
         account: roster.account().to_string(),
         seq: roster.head_seq() + 1,
         prev_hash: roster.head_hash(),
@@ -179,7 +180,7 @@ impl SyncClient {
         Ok(entry)
     }
 
-    /// Take over the collection keys that were wrapped to `recovery`. Each wrap is verified as this device's own would
+    /// Take over the collection keys that were wrapped to `recovery` (a recovery code's device or the sign-in device). Each wrap is verified as this device's own would
     /// be; one that does not open is passed over. Returns the keys, as collection and epoch, that a device of this account
     /// wrapped and that this device still does not hold: a recovery that ignores them loses what they open.
     pub fn adopt_recovery_wraps(
@@ -187,7 +188,7 @@ impl SyncClient {
         recovery: &DeviceKeys,
         wraps: &[KeyWrap],
     ) -> Result<BTreeSet<(String, u64)>> {
-        if !self.roster().is_recovery(recovery.id()) {
+        if !self.roster().is_recovery(recovery.id()) && !self.roster().is_sign_in(recovery.id()) {
             return Err(Error::NotEnrolled);
         }
         let mut refused = BTreeSet::new();
@@ -213,7 +214,7 @@ mod tests {
     #[test]
     fn the_keys_match_an_independent_computation() -> Result<()> {
         let keys = recovery_device_keys(CODE, &[9; 32], ACCOUNT)?;
-        assert_eq!(keys.id().as_str(), "0967304664c0e5024de9f9fc66de065e");
+        assert_eq!(keys.id().as_str(), "9b909517a2f8998ad44eaa9b65d69258");
         for (code, root, account) in [
             (
                 "RPR1-1123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ",

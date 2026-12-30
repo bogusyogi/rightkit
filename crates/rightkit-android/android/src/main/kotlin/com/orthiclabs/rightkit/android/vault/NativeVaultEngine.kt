@@ -53,4 +53,21 @@ public object NativeVaultEngine : VaultEngine {
         password: String,
     ): NativeCall =
         answer { NativeVault.nativeSaveLogin(rootKey, targetJson, title, username, password) }
+
+    public fun accountSignIn(requestJson: String, accountPassword: String, masterPassword: String): NativeCall =
+        answer { NativeVault.nativeAccountSignIn(requestJson, accountPassword, masterPassword) }
+
+    public fun accountRecover(
+        requestJson: String,
+        accountPassword: String,
+        recoveryCode: String,
+        newPassword: String,
+    ): NativeCall =
+        answer { NativeVault.nativeAccountRecover(requestJson, accountPassword, recoveryCode, newPassword) }
+
+    public fun syncPass(rootKey: ByteArray, deviceSeeds: ByteArray, requestJson: String): NativeCall =
+        answer { NativeVault.nativeSyncPass(rootKey, deviceSeeds, requestJson) }
+
+    public fun accountWipe(): NativeCall =
+        answer { NativeVault.nativeAccountWipe() }
 }

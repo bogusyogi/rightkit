@@ -7,6 +7,7 @@ Create and remove email aliases at three providers (SimpleLogin, Addy.io and Fas
 ## What it does
 
 - `create(transport, provider, &token, &CreateRequest { for_domain, note }, approval)` returns an `Alias` (`provider`, `id`, `address`, `enabled`).
+- `create_for_login(transport, provider, &token, origin, approval)` makes an alias for a login's site and returns it with the two plain fields to store on the login; the address is its username. `alias_id(provider_field, id_field)` reads them back for a removal.
 - `remove(transport, provider, &token, &alias_id, approval)` deletes the alias.
 - `OwnerApproval` is taken by value. It is a type only the host's owner path constructs, through `OwnerApproval::granted_by_owner()`. It has no serde, `Clone` or `Default`, and an agent has no route to it. This is enforced by the host's call sites, not by the type system alone: the agent-facing code must never call the constructor.
 

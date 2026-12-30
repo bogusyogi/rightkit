@@ -4,6 +4,9 @@
  * pasted message is read. A pairing message is public data the person carries between two devices.
  */
 
+import type { JoinState } from "./joinController.js";
+import type { PairingState } from "./pairingController.js";
+
 /** A pairing message, kept as the JSON it is: the engine reads it, the host only carries it. */
 export type PairingMessage = Record<string, unknown>;
 
@@ -67,7 +70,7 @@ export function classifyPairingError(code: string, message = ""): PairingFailure
 
 /* Joining, as the new device. */
 
-export type JoinStep = "start" | "request" | "offer" | "code" | "draft" | "signature" | "bundle" | "password";
+export type JoinStep = JoinState["step"];
 
 export type JoinEvent = "begun" | "offer" | "confirmed" | "drafted" | "signed" | "bundled";
 
@@ -97,7 +100,7 @@ export function joinPolls(step: JoinStep, relayed: boolean): "offer" | "draft" |
 
 /* Pairing, as the approving device. */
 
-export type PairStep = "request" | "invite" | "waiting" | "offer" | "reveal" | "code" | "draft" | "bundle" | "done";
+export type PairStep = PairingState["step"];
 
 export type PairEvent =
   | { type: "invited" }

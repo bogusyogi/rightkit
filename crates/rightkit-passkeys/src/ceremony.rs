@@ -19,7 +19,9 @@ use crate::extensions::{
 
 /// The AAGUID this authenticator reports: all zero. With `none` attestation a client may zero it anyway
 /// (WebAuthn 6.5.1), and an all-zero AAGUID claims no identity. No AAGUID is registered yet;
-/// replace this constant when one is registered (a product decision, not a code one).
+/// replace this constant when one is registered (a product decision, not a code one). It is the one place: the
+/// ceremonies, the plugin's registration and its answer check all read it. A platform that refuses a non-zero AAGUID
+/// (the Swift provider does) has to change in the same release.
 pub const AAGUID: [u8; 16] = [0u8; 16];
 
 const FLAG_UP: u8 = 0x01;

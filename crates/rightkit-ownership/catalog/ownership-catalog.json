@@ -13,6 +13,28 @@
       ]
     },
     {
+      "package": "rightkit-account-client",
+      "capability": "level-one-account-client",
+      "summary": "Client of the level-1 account service: account password verifier, sign-up and sign-in over a caller-supplied transport; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-account-service",
+      "capability": "level-one-account-service",
+      "summary": "Level-1 account service for a user-owned vault: email or Google/Apple sign-in, TOTP, short-lived access and recovery tickets, one-time Cloudflare provisioning with token revocation; stores a login and a Worker address only; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-adapt",
       "capability": "governed-behavioral-learning",
       "summary": "Governed behavioural learning from agent transcripts (taste preferences and insights), deterministic and model-free.; declaration-only detection (no precise implementation fingerprint)",
@@ -5983,6 +6005,17 @@
       "package": "rightkit-vault-engine",
       "capability": "vault-engine",
       "summary": "Engine-process modules around the vault command set: import and export, health, passkey service, browser lock signal, SSH agent endpoints, agent wiring to those endpoints, lock on session and power events; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-extension-wasm",
+      "capability": "vault-extension-wasm",
+      "summary": "The decisions of the password-vault browser extension compiled to WebAssembly: frame and origin checks, lockdown, fill planning, message routing, popup views and request signing; built into @rightkit/vault-extension-core; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

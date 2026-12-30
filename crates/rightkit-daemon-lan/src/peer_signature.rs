@@ -153,6 +153,25 @@ pub fn verify_peer(
     verify_peer_process(Some(peer), &expectation(policy))
 }
 
+/// Is the process that launched this one (our parent process) code-signed by one of the
+/// identities `policy` names?
+///
+/// * **macOS** - `SecCodeCopyGuestWithAttributes` with `kSecGuestAttributePid` on `getppid()`,
+///   checked against the policy's requirements, then `getppid()` confirmed unchanged so the pid
+///   was not reused meanwhile.
+/// * **Windows** - walks the process snapshot for our parent pid, verifies `parent.created <= own.created`,
+///   holds the parent's image open with `FILE_SHARE_READ`, re-checks the path, and verifies its
+///   Authenticode leaf signer against `policy`.
+/// * **Elsewhere** - returns [`SignatureError::Unsupported`].
+pub fn verify_parent_signed(policy: &PeerPolicy) -> Result<(), SignatureError> {
+    if policy.signers.is_empty() {
+        return Err(SignatureError::NotSigned(
+            "the policy names no signing identity".to_string(),
+        ));
+    }
+    platform::check_parent(&policy.signers)
+}
+
 /// The [`HostExpectation`] that encodes `policy`: the optional executable pins plus a verifier
 /// that runs the platform signature check. Used by [`verify_peer`] and by
 /// `CallContext::verify_peer_signed`.
@@ -455,6 +474,73 @@ mod platform {
         last
     }
 
+    pub(super) fn check_parent(signers: &[SigningIdentity]) -> Result<(), SignatureError> {
+        use std::os::unix::process::parent_id;
+
+        let parent = parent_id();
+        let pid = i32::try_from(parent)
+            .ok()
+            .filter(|pid| *pid > 1)
+            .ok_or_else(|| {
+                SignatureError::Unverifiable("the parent process is gone".to_string())
+            })?;
+        let mut requirements = signers.iter().filter_map(|s| match s {
+            SigningIdentity::MacTeamId(team) => Some(mac_requirement(team)),
+            SigningIdentity::MacDeveloperId {
+                team_id,
+                identifier,
+            } => Some(mac_developer_id_requirement(team_id, identifier)),
+            _ => None,
+        });
+        let Some(first) = requirements.next() else {
+            return Err(SignatureError::Unsupported(
+                "the policy names no macOS team identifier",
+            ));
+        };
+        let mut attributes = GuestAttributes::new();
+        attributes.set_pid(pid);
+        let guest = SecCode::copy_guest_with_attribues(None, &attributes, Flags::NONE).map_err(
+            |error| {
+                SignatureError::Unverifiable(format!(
+                    "parent code object not found (OSStatus {}): {error}",
+                    error.code()
+                ))
+            },
+        )?;
+        let verify_req = |req: Option<&str>| -> Result<(), SignatureError> {
+            let Some(text) = req else {
+                return Err(SignatureError::Unverifiable(
+                    "the configured macOS signing identity is malformed".into(),
+                ));
+            };
+            let requirement: SecRequirement = text.parse().map_err(|error| {
+                SignatureError::Unverifiable(format!("requirement did not compile: {error}"))
+            })?;
+            guest
+                .check_validity(Flags::NONE, &requirement)
+                .map_err(|error| {
+                    SignatureError::NotSigned(format!(
+                        "code requirement not satisfied (OSStatus {}): {error}",
+                        error.code()
+                    ))
+                })
+        };
+        let mut last = verify_req(first.as_deref());
+        for requirement in requirements {
+            if last.is_ok() {
+                break;
+            }
+            last = verify_req(requirement.as_deref());
+        }
+        last?;
+        if parent_id() != parent {
+            return Err(SignatureError::Unverifiable(
+                "the parent process exited while it was being checked".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// `SecCodeCopyGuestWithAttributes(kSecGuestAttributeAudit)` then `SecCodeCheckValidity`
     /// against the configured requirement.
     fn verify_audit_token(
@@ -515,6 +601,18 @@ mod tests {
         assert!(mac_developer_id_requirement("ABC1234567", "").is_none());
         assert!(mac_developer_id_requirement("ABC1234567", "x\" or true").is_none());
     }
+
+    #[test]
+    fn parent_signature_check_refuses_unsigned_test_runner() {
+        let policy = super::PeerPolicy::signed_by(super::SigningIdentity::MacTeamId(
+            "6KLGD3LLKF".to_string(),
+        ))
+        .or_signed_by(super::SigningIdentity::WindowsCommonName(
+            "Damned Ventures LLC".to_string(),
+        ));
+        assert!(super::verify_parent_signed(&policy).is_err());
+        assert!(super::verify_parent_signed(&super::PeerPolicy::default()).is_err());
+    }
 }
 
 #[cfg(windows)]
@@ -569,6 +667,117 @@ mod platform {
             ));
         }
         let signer = authenticode(&host.executable, None)?;
+        if names.iter().any(|n| signer_matches(&signer.common_name, n)) {
+            Ok(())
+        } else {
+            Err(SignatureError::NotSigned(format!(
+                "signed by another publisher ({})",
+                signer.common_name
+            )))
+        }
+    }
+
+    pub(super) fn check_parent(signers: &[SigningIdentity]) -> Result<(), SignatureError> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::path::PathBuf;
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let names: Vec<&str> = signers
+            .iter()
+            .filter_map(|s| match s {
+                SigningIdentity::WindowsCommonName(cn) => Some(cn.as_str()),
+                _ => None,
+            })
+            .collect();
+        if names.is_empty() {
+            return Err(SignatureError::Unsupported(
+                "the policy names no Windows signer",
+            ));
+        }
+        let open_proc = |pid: u32| -> Result<(u64, PathBuf, OwnedHandle), SignatureError> {
+            let gone = || SignatureError::Unverifiable("the parent process is gone".to_string());
+            unsafe {
+                let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if raw.is_null() {
+                    return Err(gone());
+                }
+                let held = OwnedHandle::from_raw_handle(raw);
+                let zero = FILETIME {
+                    dwLowDateTime: 0,
+                    dwHighDateTime: 0,
+                };
+                let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+                if GetProcessTimes(raw, &mut created, &mut exited, &mut kernel, &mut user) == 0 {
+                    return Err(gone());
+                }
+                let mut buffer = vec![0u16; 32_768];
+                let mut length = buffer.len() as u32;
+                if QueryFullProcessImageNameW(raw, 0, buffer.as_mut_ptr(), &mut length) == 0 {
+                    return Err(gone());
+                }
+                Ok((
+                    (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
+                    PathBuf::from(OsString::from_wide(
+                        buffer.get(..length as usize).unwrap_or(&[]),
+                    )),
+                    held,
+                ))
+            }
+        };
+        let own = std::process::id();
+        let (own_created, _, _own_handle) = open_proc(own)?;
+        let parent_pid = unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return Err(SignatureError::Unverifiable(
+                    "could not list processes".to_string(),
+                ));
+            }
+            let snapshot = OwnedHandle::from_raw_handle(snapshot);
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+            let mut found = None;
+            while more != 0 {
+                if entry.th32ProcessID == own {
+                    found = Some(entry.th32ParentProcessID);
+                    break;
+                }
+                more = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+            }
+            found.ok_or_else(|| {
+                SignatureError::Unverifiable("the parent process is gone".to_string())
+            })?
+        };
+        let (parent_created, parent_image, _parent_handle) = open_proc(parent_pid)?;
+        if parent_created > own_created {
+            return Err(SignatureError::Unverifiable(
+                "the parent process was replaced".to_string(),
+            ));
+        }
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&parent_image)
+            .map_err(|e| {
+                SignatureError::Unverifiable(format!("parent image could not be opened: {e}"))
+            })?;
+        if open_proc(parent_pid)?.1 != parent_image {
+            return Err(SignatureError::Unverifiable(
+                "the parent image changed while being checked".to_string(),
+            ));
+        }
+        let signer = authenticode_with_handle(&parent_image, None, Some(&held), None)?;
         if names.iter().any(|n| signer_matches(&signer.common_name, n)) {
             Ok(())
         } else {
@@ -1078,6 +1287,12 @@ mod platform {
     ) -> Result<(), SignatureError> {
         Err(SignatureError::Unsupported(
             "no peer code-signature verification on this platform",
+        ))
+    }
+
+    pub(super) fn check_parent(_signers: &[SigningIdentity]) -> Result<(), SignatureError> {
+        Err(SignatureError::Unsupported(
+            "no parent code-signature verification on this platform",
         ))
     }
 }

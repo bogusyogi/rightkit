@@ -9,6 +9,7 @@
 //   rightkit-lint duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]
 //   rightkit-lint admission [--root <dir>] [--json]
 //   rightkit-lint deadcode check [--root <dir>] [--baseline <file>]
+//   rightkit-lint web-logic [--root <dir>]
 //
 // admission checks every crate and npm package against its rightkit-ownership.json, the one admission
 // source; manifest rightkit metadata is optional and never admits a unit (W1 blocker 1, 7 December 2026).
@@ -27,7 +28,7 @@ import { runDocs } from "../lib/docs.mjs";
 import { runDeadcode } from "../lib/deadcode.mjs";
 
 const USAGE =
-  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | deadcode check [--root <dir>] [--baseline <file>] | admission [--root <dir>] [--json] | duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]";
+  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | deadcode check [--root <dir>] [--baseline <file>] | admission [--root <dir>] [--json] | web-logic [--root <dir>] | duplicates [--root <dir>] [--workspace <dir>] [--crate-prefix <p>] [--transitive]";
 
 function parseSub(argv) {
   const [command, ...rest] = argv;
@@ -107,6 +108,16 @@ async function runAdmission(argv) {
   return result.findings.length ? 1 : 0;
 }
 
+async function runWebLogic(argv) {
+  if (argv.length !== 0 && !(argv.length === 2 && argv[0] === "--root")) throw usageError(USAGE);
+  const { checkWebLogic } = await import("../lib/web-logic.mjs");
+  const { findings, unused } = checkWebLogic(argv.length ? path.resolve(argv[1]) : process.cwd());
+  for (const f of findings) process.stdout.write(`${f.file}:${f.line}: ${f.rule} belongs in Rust or in a named loader\n`);
+  for (const u of unused) process.stdout.write(`${u.file}: the ${u.rule} allowance is unused; remove it\n`);
+  process.stdout.write(`rightkit-lint web-logic: ${findings.length} finding(s), ${unused.length} unused allowance(s)\n`);
+  return findings.length || unused.length ? 1 : 0;
+}
+
 function runDuplicates(argv) {
   const script = fileURLToPath(new URL("../lib/duplicate-sweep.py", import.meta.url));
   const python = process.platform === "win32" ? "python" : "python3";
@@ -119,6 +130,7 @@ async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === "duplicates") return runDuplicates(argv.slice(1));
   if (argv[0] === "comments" || argv[0] === "docs" || argv[0] === "deadcode") return runSub(argv[0], argv.slice(1));
+  if (argv[0] === "web-logic") return runWebLogic(argv.slice(1));
   if (argv[0] === "admission") return runAdmission(argv.slice(1));
   const options = parse(argv);
   if (!options) {

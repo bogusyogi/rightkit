@@ -34,7 +34,7 @@ const locked = () => new EngineError("locked", "locked: the vault is locked");
 const refused = () => new EngineError("engine", "engine: broken");
 const never = () => assert.fail("the vault must not lock");
 const guard = createViewGuard(never);
-const OPEN: VaultStatus = { exists: true, unlocked: true, has_secret_key: true };
+const OPEN: VaultStatus = { exists: true, unlocked: true };
 const capture: CapturedLogin = { id: "cap", origin: "https://a.test", username: "u", password: "test-value", title: "", at: 0 };
 
 test("the health check holds the engine's reply as text", async () => {

@@ -13,8 +13,11 @@ use crate::secret::{fill_random, SecretString};
 
 /// Words in the list: six dice rolls give one word.
 const WORDS: usize = 7776;
-static LIST: LazyLock<Vec<&'static str>> =
-    LazyLock::new(|| include_str!("eff_large_wordlist.txt").lines().collect());
+static LIST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    include_str!("../data/eff_large_wordlist.txt")
+        .lines()
+        .collect()
+});
 /// The largest multiple of `WORDS` that fits in two bytes: values at or above it are rejected.
 const LIMIT: usize = 65_536 - 65_536 % WORDS;
 const MIN_WORDS: u8 = 3;

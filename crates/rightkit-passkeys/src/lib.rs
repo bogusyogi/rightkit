@@ -12,7 +12,9 @@
 //! * [`PasskeyCredential`]: the stored passkey and its versioned, unknown-field-preserving JSON record.
 //! * Client extensions: `credProps`, `prf` (WebAuthn Level 3 PRF, HMAC-SHA-256 over a
 //!   per-credential secret) and `largeBlob` (up to 2048 bytes). Inputs and outputs are typed; outputs come
-//!   back in [`ClientExtensionResults`], never in `authenticatorData`.
+//!   back in [`ClientExtensionResults`], never in `authenticatorData`. [`CreationExtensions::from_json`],
+//!   [`RequestExtensions::from_json`] and [`ClientExtensionResults::to_json`] are their WebAuthn JSON form.
+//! * [`ExchangedPasskey`]: a passkey as FIDO Credential Exchange carries it, to and from [`PasskeyCredential`].
 //!
 //! ## Rules this core enforces
 //!
@@ -51,8 +53,10 @@ mod ceremony;
 mod context;
 mod credential;
 mod error;
+mod exchange;
 mod extensions;
 pub mod plugin;
+mod webauthn_json;
 
 pub use ceremony::{
     candidates, chooser_entries, create, create_with, der_signature_from_raw, get,
@@ -65,6 +69,7 @@ pub use credential::{
     MAX_USER_HANDLE_LEN, MIN_CREDENTIAL_ID_LEN, RECORD_VERSION,
 };
 pub use error::PasskeyError;
+pub use exchange::{ExchangedHmac, ExchangedLargeBlob, ExchangedPasskey};
 pub use extensions::{
     ClientExtensionResults, CreationExtensions, CreationPrf, CredProps, LargeBlobRequest,
     LargeBlobResult, PrfEval, PrfOutput, PrfRequest, PrfResults, RequestExtensions,

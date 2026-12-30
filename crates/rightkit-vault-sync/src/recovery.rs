@@ -149,7 +149,7 @@ impl RecoveryKeys {
         hex_encode(&self.verifier_bytes())
     }
 
-    /// Sign `"rightpass-recovery/1 proof\0" || message`.
+    /// Sign [`recovery_proof_bytes`] of `message`.
     pub fn sign_proof(&self, message: &str) -> Result<Vec<u8>> {
         if message.len() > MAX_MESSAGE_BYTES {
             return Err(Error::Invalid {
@@ -157,11 +157,21 @@ impl RecoveryKeys {
                 reason: "too long",
             });
         }
-        let mut bytes = Vec::with_capacity(PROOF_PREFIX.len() + message.len());
-        bytes.extend_from_slice(PROOF_PREFIX);
-        bytes.extend_from_slice(message.as_bytes());
-        Ok(self.signing.sign(&bytes).to_bytes().to_vec())
+        Ok(self
+            .signing
+            .sign(&recovery_proof_bytes(message))
+            .to_bytes()
+            .to_vec())
     }
+}
+
+/// What a recovery proof signs: `"rightpass-recovery/1 proof\0"`, the suite id (u16 big-endian), the message. The
+/// server verifies these same bytes.
+pub fn recovery_proof_bytes(message: &str) -> Vec<u8> {
+    let mut bytes = PROOF_PREFIX.to_vec();
+    bytes.extend_from_slice(&crate::hybrid::SUITE_HYBRID.to_be_bytes());
+    bytes.extend_from_slice(message.as_bytes());
+    bytes
 }
 
 #[cfg(test)]
@@ -204,12 +214,10 @@ mod tests {
                 let sig = Signature::from_slice(&sig_bytes).ok();
                 assert!(vk.is_some() && sig.is_some());
                 if let (Some(vk), Some(sig)) = (vk, sig) {
-                    let mut signed = PROOF_PREFIX.to_vec();
-                    signed.extend_from_slice(msg.as_bytes());
+                    let signed = recovery_proof_bytes(msg);
                     assert!(vk.verify(&signed, &sig).is_ok());
                     // Forged message must fail verification.
-                    let mut forged = PROOF_PREFIX.to_vec();
-                    forged.extend_from_slice(b"challenge-nonce-100");
+                    let forged = recovery_proof_bytes("challenge-nonce-100");
                     assert!(vk.verify(&forged, &sig).is_err());
                 }
             }

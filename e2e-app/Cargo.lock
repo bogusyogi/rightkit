@@ -5970,7 +5970,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.11"
+version = "0.4.0"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -6187,7 +6187,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.18"
+version = "0.5.19"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -6211,7 +6211,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.16"
+version = "0.9.17"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -6229,7 +6229,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon-lan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -6608,7 +6608,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.14"
+version = "0.4.15"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -6851,7 +6851,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sync-keys"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",

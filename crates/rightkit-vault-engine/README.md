@@ -6,6 +6,9 @@ What an app's engine process adds around the vault command set of `rightkit-pass
 | --- | --- | --- |
 | `import::ImportHost` | `vault.import.preview`, `vault.import.commit`, `vault.export.sealed`, `vault.export.open` | the window |
 | `health::HealthHost` | `vault.health.report`, `vault.health.breach_check`, `vault.health.dev_files` | the window |
+| `pairing::BrowserPairing` | `vault.browser.pairings`, `.pair_decide`, `.unpair` | the window; `authorize` and `pair` to the browser host |
+| `alias::AliasHost` | `vault.alias.providers`, `vault.alias.create` (refused until built) | the window |
+| `grants::GrantHost` | `vault.grant.list`, `.show`, `.revoke`, `.log`, handed to the agent hook | the window |
 | `passkey::PasskeyHost` | `vault.passkey.*` | one sibling program: the passkey provider |
 | `browser::BrowserGuard` | `vault.browser.lockdown` | one sibling program: the browser host |
 | `ssh::SshHost` | one SSH agent endpoint for each paired agent | that agent's own processes |

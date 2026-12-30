@@ -24,9 +24,13 @@ public struct ProviderEnvironment: Sendable {
     public let backend: CredentialBackend
     public let identitySync: IdentitySyncCoordinator?
 
-    public init(backend: CredentialBackend, identitySync: IdentitySyncCoordinator?) {
+    public let signals: PasskeySignalQueue?
+
+    public init(backend: CredentialBackend, identitySync: IdentitySyncCoordinator?,
+                signals: PasskeySignalQueue? = nil) {
         self.backend = backend
         self.identitySync = identitySync
+        self.signals = signals
     }
 }
 
@@ -34,6 +38,12 @@ public struct ProviderEnvironment: Sendable {
 public enum VaultProviderPhase: Sendable, Equatable {
     case verifying
     case creatingPasskey
+    case saving
+}
+
+/// A value the person can insert into a text field, chosen from one login.
+public enum VaultTextField: Sendable, Equatable {
+    case username, password, oneTimeCode
 }
 
 @available(iOS 17.0, macOS 14.0, *)
@@ -55,6 +65,34 @@ open class VaultProviderController: ASCredentialProviderViewController {
     open func presentNeedsApp(_ reason: NeedsAppReason) {
         cancel(.userInteractionRequired)
     }
+
+    /// Asks before a passkey is made. The default goes ahead: the person already chose this provider in the system sheet.
+    open func presentNewPasskey(rpID: String, userName: String, onCreate: @escaping () -> Void,
+                                onCancel: @escaping () -> Void) {
+        onCreate()
+    }
+
+    /// Asks before a login from the system's save sheet is written. The default cancels.
+    open func presentSavePassword(site: String, userName: String, onSave: @escaping () -> Void,
+                                  onCancel: @escaping () -> Void) {
+        onCancel()
+    }
+
+    /// Offers one generated password. The default cancels.
+    open func presentGeneratedPassword(_ password: String, onUse: @escaping () -> Void,
+                                       onCancel: @escaping () -> Void) {
+        onCancel()
+    }
+
+    /// Lets the person pick a login and which of its values to use. The default cancels.
+    open func presentEntries(_ entries: [LoginEntry], oneTimeCodesOnly: Bool,
+                             onSelect: @escaping (LoginEntry, VaultTextField) -> Void,
+                             onCancel: @escaping () -> Void) {
+        onCancel()
+    }
+
+    /// A new password, made by the vault core with no vault open. nil when the host cannot.
+    open func generatePassword(rules: String?) -> String? { nil }
 
     private var environment: ProviderEnvironment?
     private var busy = false
@@ -108,7 +146,10 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     open override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         showPhase(.verifying)
-        if let request = credentialRequest as? ASPasskeyCredentialRequest,
+        if #available(iOS 18.0, macOS 15.0, *),
+           let identity = credentialRequest.credentialIdentity as? ASOneTimeCodeCredentialIdentity {
+            completeCode(identity: identity)
+        } else if let request = credentialRequest as? ASPasskeyCredentialRequest,
            let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity {
             assertPasskey(request: request, identity: identity)
         } else if let identity = credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity {
@@ -141,10 +182,28 @@ open class VaultProviderController: ASCredentialProviderViewController {
             userName: identity.userName,
             userHandle: identity.userHandle,
             // `ASCOSEAlgorithmIdentifier` is a typed enum over an integer; `rawValue` is the COSE number (ES256 is -7).
-            supportedAlgorithms: request.supportedAlgorithms.map { $0.rawValue }
+            supportedAlgorithms: request.supportedAlgorithms.map { $0.rawValue },
+            excludedCredentialIDs: excludedIDs(of: request)
         )
+        presentNewPasskey(rpID: asked.rpID, userName: asked.userName, onCreate: { [weak self] in
+            self?.create(asked)
+        }, onCancel: { [weak self] in
+            self?.cancel(.userCanceled)
+        })
+    }
+
+    private func excludedIDs(of request: ASPasskeyCredentialRequest) -> [Data] {
+        guard #available(iOS 18.0, macOS 15.0, *) else { return [] }
+        return request.excludedCredentials?.map { $0.credentialID } ?? []
+    }
+
+    private func create(_ asked: PasskeyRegistrationRequest) {
+        showPhase(.creatingPasskey)
         run(stale: nil) { backend in
             let made = try await backend.registerPasskey(asked)
+            await self.remember(.passkey(recordID: Base64URL.encode(made.credentialID), rpID: asked.rpID,
+                                         userName: asked.userName, credentialID: made.credentialID,
+                                         userHandle: asked.userHandle))
             let credential = ASPasskeyRegistrationCredential(
                 relyingParty: asked.rpID,
                 clientDataHash: asked.clientDataHash,
@@ -154,6 +213,177 @@ open class VaultProviderController: ASCredentialProviderViewController {
             await self.extensionContext.completeRegistrationRequest(using: credential)
         }
     }
+
+    private func remember(_ record: IdentityRecord) async {
+        await environment?.identitySync?.remember([record])
+    }
+
+    // MARK: One-time codes and text
+
+    @available(iOS 18.0, macOS 15.0, *)
+    open override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        showPhase(.verifying)
+        let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
+        run(stale: nil) { backend in
+            let entries = try await backend.loginEntries(forServiceURLs: urls, codesOnly: true)
+            guard !entries.isEmpty else { throw ProviderError.recordNotFound }
+            self.presentEntries(entries, oneTimeCodesOnly: true, onSelect: { [weak self] entry, _ in
+                self?.completeCode(recordID: entry.recordID, serviceURL: entry.origin, stale: nil)
+            }, onCancel: { [weak self] in self?.cancel(.userCanceled) })
+        }
+    }
+
+    @available(iOS 18.0, macOS 15.0, *)
+    private func completeCode(identity: ASOneTimeCodeCredentialIdentity) {
+        guard let recordID = identity.recordIdentifier else {
+            cancel(.credentialIdentityNotFound)
+            return
+        }
+        let service = ServiceIdentifierValue(
+            kind: identity.serviceIdentifier.type == .domain ? .domain : .url,
+            identifier: identity.serviceIdentifier.identifier
+        )
+        completeCode(recordID: recordID, serviceURL: service.expectedURL,
+                     stale: .oneTimeCode(recordID: recordID, service: service, label: identity.label))
+    }
+
+    @available(iOS 18.0, macOS 15.0, *)
+    private func completeCode(recordID: String, serviceURL: String, stale: IdentityRecord?) {
+        run(stale: stale) { backend in
+            let code = try await backend.oneTimeCode(recordID: recordID, serviceURL: serviceURL)
+            await self.extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code))
+        }
+    }
+
+    #if os(iOS)
+    @available(iOS 18.0, *)
+    open override func prepareInterfaceForUserChoosingTextToInsert() {
+        showPhase(.verifying)
+        run(stale: nil) { backend in
+            let entries = try await backend.loginEntries(forServiceURLs: [], codesOnly: false)
+            self.presentEntries(entries, oneTimeCodesOnly: false, onSelect: { [weak self] entry, field in
+                self?.insert(field, of: entry)
+            }, onCancel: { [weak self] in self?.cancel(.userCanceled) })
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private func insert(_ field: VaultTextField, of entry: LoginEntry) {
+        let origin = entry.origin
+        run(stale: nil) { backend in
+            let text: String
+            switch field {
+            case .username:
+                text = entry.user
+            case .password:
+                text = try await backend.fillPassword(PasswordFillRequest(
+                    recordID: entry.recordID, serviceURL: origin, expectedUser: entry.user)).password
+            case .oneTimeCode:
+                text = try await backend.oneTimeCode(recordID: entry.recordID, serviceURL: origin)
+            }
+            await self.extensionContext.completeRequest(withTextToInsert: text)
+        }
+    }
+    #endif
+
+    // MARK: Signals
+
+    // The system calls these with no user interface and expects none: they only write the signal down and drop the
+    // identity, and neither needs a key. They are iOS 26 / macOS 26 entry points.
+
+    #if compiler(>=6.2)
+    open override func reportUnknownPublicKeyCredential(forRelyingParty relyingParty: String, credentialID: Data) {
+        guard let environment = readyEnvironment() else { return }
+        try? environment.signals?.unknownCredential(rpID: relyingParty, credentialID: credentialID)
+        let record = IdentityRecord.passkey(recordID: Base64URL.encode(credentialID), rpID: relyingParty,
+                                            userName: "", credentialID: credentialID, userHandle: Data())
+        Task { await environment.identitySync?.forget(record) }
+    }
+
+    open override func reportPublicKeyCredentialUpdate(forRelyingParty relyingParty: String, userHandle: Data,
+                                                       newName: String) {
+        try? readyEnvironment()?.signals?.renamed(rpID: relyingParty, userHandle: userHandle, name: newName)
+    }
+
+    open override func reportAllAcceptedPublicKeyCredentials(forRelyingParty relyingParty: String, userHandle: Data,
+                                                             acceptedCredentialIDs: [Data]) {
+        try? readyEnvironment()?.signals?.allAcceptedCredentials(rpID: relyingParty, userHandle: userHandle,
+                                                                 credentialIDs: acceptedCredentialIDs)
+    }
+
+    #endif
+
+    private func readyEnvironment() -> ProviderEnvironment? {
+        if environment == nil { environment = makeEnvironment() }
+        return environment
+    }
+
+    // MARK: Save and generate (iOS 26.2)
+
+    #if os(iOS) && compiler(>=6.2.3)
+    @available(iOS 26.2, *)
+    open override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
+        // A save reads the root key, and reading it verifies the person: that needs the sheet.
+        cancel(.userInteractionRequired)
+    }
+
+    @available(iOS 26.2, *)
+    open override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
+        let service = savePasswordRequest.serviceIdentifier
+        let url = Self.serviceURL(of: service)
+        let request = PasswordSaveRequest(serviceURL: url,
+                                          title: savePasswordRequest.title ?? "",
+                                          user: savePasswordRequest.credential.user,
+                                          password: savePasswordRequest.credential.password)
+        presentSavePassword(site: url, userName: request.user, onSave: { [weak self] in
+            self?.save(request)
+        }, onCancel: { [weak self] in
+            self?.cancel(.userCanceled)
+        })
+    }
+
+    @available(iOS 26.2, *)
+    private func save(_ request: PasswordSaveRequest) {
+        showPhase(.saving)
+        run(stale: nil) { backend in
+            let id = try await backend.savePassword(request)
+            if let origin = ServiceOrigin.normalize(request.serviceURL),
+               let service = ServiceIdentifierValue(origin: origin) {
+                await self.remember(.password(recordID: id, service: service, user: request.user))
+            }
+            await self.extensionContext.completeSavePasswordRequest()
+        }
+    }
+
+    @available(iOS 26.2, *)
+    open override func performWithoutUserInteraction(generatePasswordsRequest: ASGeneratePasswordsRequest) {
+        // Making a password reads nothing of the vault.
+        guard let password = generatePassword(rules: generatePasswordsRequest.passwordFieldPasswordRules) else {
+            cancel(.failed)
+            return
+        }
+        complete(generated: password)
+    }
+
+    @available(iOS 26.2, *)
+    open override func prepareInterface(for generatePasswordsRequest: ASGeneratePasswordsRequest) {
+        guard let password = generatePassword(rules: generatePasswordsRequest.passwordFieldPasswordRules) else {
+            cancel(.failed)
+            return
+        }
+        presentGeneratedPassword(password, onUse: { [weak self] in
+            self?.complete(generated: password)
+        }, onCancel: { [weak self] in
+            self?.cancel(.userCanceled)
+        })
+    }
+
+    @available(iOS 26.2, *)
+    private func complete(generated password: String) {
+        extensionContext.completeGeneratePasswordRequest(
+            results: [ASGeneratedPassword(kind: .strong, value: password)], completionHandler: nil)
+    }
+    #endif
 
     // MARK: Fills
 

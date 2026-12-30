@@ -110,8 +110,25 @@ public struct VaultIdentities: Decodable, Equatable, Sendable {
     public let version: Int
     public let passwords: [PasswordIdentityRecord]
     public let passkeys: [PasskeyIdentityRecord]
+    /// Logins holding a one-time code seed. Absent from a listing made before there were any.
+    public let oneTimeCodes: [PasswordIdentityRecord]
 
-    public init(version: Int, passwords: [PasswordIdentityRecord], passkeys: [PasskeyIdentityRecord]) {
+    enum CodingKeys: String, CodingKey {
+        case version, passwords, passkeys
+        case oneTimeCodes = "one_time_codes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        passwords = try c.decode([PasswordIdentityRecord].self, forKey: .passwords)
+        passkeys = try c.decode([PasskeyIdentityRecord].self, forKey: .passkeys)
+        oneTimeCodes = try c.decodeIfPresent([PasswordIdentityRecord].self, forKey: .oneTimeCodes) ?? []
+    }
+
+    public init(version: Int, passwords: [PasswordIdentityRecord], passkeys: [PasskeyIdentityRecord],
+                oneTimeCodes: [PasswordIdentityRecord] = []) {
+        self.oneTimeCodes = oneTimeCodes
         self.version = version
         self.passwords = passwords
         self.passkeys = passkeys
@@ -132,6 +149,7 @@ public struct VaultIdentities: Decodable, Equatable, Sendable {
 public enum IdentityRecord: Equatable, Hashable, Sendable {
     case password(recordID: String, service: ServiceIdentifierValue, user: String)
     case passkey(recordID: String, rpID: String, userName: String, credentialID: Data, userHandle: Data)
+    case oneTimeCode(recordID: String, service: ServiceIdentifierValue, label: String)
 
     /// The records AutoFill should offer for a listing: a password identity per saved origin, and a passkey identity per
     /// credential the vault copy can actually sign.
@@ -146,6 +164,13 @@ public enum IdentityRecord: Equatable, Hashable, Sendable {
         for key in listing.passkeys where key.fillable {
             out.append(.passkey(recordID: key.recordID, rpID: key.rpID, userName: key.userName,
                                 credentialID: key.credentialID, userHandle: key.userHandle))
+        }
+        for login in listing.oneTimeCodes {
+            for origin in login.origins {
+                guard let service = ServiceIdentifierValue(origin: origin) else { continue }
+                out.append(.oneTimeCode(recordID: login.recordID, service: service,
+                                        label: login.user.isEmpty ? login.title : login.user))
+            }
         }
         return out
     }

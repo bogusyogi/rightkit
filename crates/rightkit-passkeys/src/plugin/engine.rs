@@ -13,7 +13,10 @@
 //!
 //! * status: params `{}`, result `{unlocked: bool}`. No credential data.
 //! * list: params `{rp_id: string|null, allow: [b64url], limit: number|null}`, result
-//!   `{candidates: [{credential_id, user_name, user_display_name}]}`. No key material, no user handle.
+//!   `{candidates: [{credential_id, user_name, user_display_name}]}`. No key material.
+//! * [`ALL_METHOD`]: params `{}`, result `{passkeys: [{rp_id, credential_id, user_handle, user_name,
+//!   user_display_name}]}`, for the system's passkey list.
+//! * [`UNLOCK_METHOD`]: params `{}`, result `{unlocked: bool}`, after the engine verified the person itself.
 //! * create: params `{rp_id, client_data_hash, user: {id, name, display_name}, algorithms: [i64], exclude: [b64url],
 //!   user_proof}`, result `{credential_id, authenticator_data}`.
 //! * get: params `{rp_id, client_data_hash, allow: [b64url], credential_id, user_proof}`, result
@@ -213,6 +216,54 @@ pub fn parse_candidates(answer: &Value) -> Result<Vec<Candidate>, EngineFailure>
         });
     }
     Ok(out)
+}
+
+/// One stored passkey as the operating system's own list wants it: what names it, never a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncedCredential {
+    pub credential_id: Vec<u8>,
+    pub rp_id: String,
+    pub user_handle: Vec<u8>,
+    pub user_name: String,
+    pub user_display_name: String,
+}
+
+/// The vault engine's device unlock: the engine asks the person itself and answers `{unlocked}`.
+pub const UNLOCK_METHOD: &str = "vault.passkey.unlock";
+/// The vault engine's list of every passkey, for the operating system's own list.
+pub const ALL_METHOD: &str = "vault.passkey.all";
+
+/// The most passkeys one sync carries.
+pub const MAX_SYNCED: usize = 4096;
+
+/// Every passkey of the vault, for the operating system's list, from [`ALL_METHOD`]. Each entry must carry `rp_id`,
+/// `credential_id` and `user_handle`: Windows requires all three. One without them refuses the whole answer: the
+/// caller replaces the system's list with this one, and a partial list would hide passkeys that exist.
+pub fn passkeys_to_sync(engine: &dyn Engine) -> Result<Vec<SyncedCredential>, EngineFailure> {
+    let answer = engine.call(ALL_METHOD, json!({}))?;
+    let items = answer
+        .get("passkeys")
+        .and_then(Value::as_array)
+        .filter(|items| items.len() <= MAX_SYNCED)
+        .ok_or(EngineFailure::BadAnswer)?;
+    items
+        .iter()
+        .map(|item| {
+            let text = |key: &str| item.get(key).and_then(Value::as_str);
+            let required = |key: &str| {
+                text(key)
+                    .filter(|t| !t.is_empty())
+                    .ok_or(EngineFailure::BadAnswer)
+            };
+            Ok(SyncedCredential {
+                credential_id: unb64(required("credential_id")?)?,
+                rp_id: required("rp_id")?.to_string(),
+                user_handle: unb64(required("user_handle")?)?,
+                user_name: text("user_name").unwrap_or_default().to_string(),
+                user_display_name: text("user_display_name").unwrap_or_default().to_string(),
+            })
+        })
+        .collect()
 }
 
 /// The WebAuthn cross-check of an answer, in `plugin::answer`: the RP ID, UP and UV, and the attested-credential flag.
@@ -507,5 +558,36 @@ mod tests {
             Err(EngineFailure::BadAnswer)
         );
         Ok(())
+    }
+
+    struct Lists(Value);
+    impl Engine for Lists {
+        fn call(&self, method: &str, _: Value) -> Result<Value, EngineFailure> {
+            assert_eq!(method, ALL_METHOD);
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_sync_list_is_whole_or_refused() {
+        let whole = json!({ "passkeys": [{
+            "credential_id": "AQID", "rp_id": "example.com", "user_handle": "BAUG", "user_name": "ada"
+        }] });
+        let read = passkeys_to_sync(&Lists(whole));
+        assert_eq!(
+            read.map(|l| l
+                .into_iter()
+                .map(|c| (c.rp_id, c.user_handle))
+                .collect::<Vec<_>>()),
+            Ok(vec![("example.com".to_string(), vec![4, 5, 6])])
+        );
+        // No user handle, as `vault.passkey.all` answers on the engine lane today.
+        let short = json!({ "passkeys": [{
+            "credential_id": "AQID", "rp_id": "example.com", "user_name": "ada"
+        }] });
+        assert_eq!(
+            passkeys_to_sync(&Lists(short)),
+            Err(EngineFailure::BadAnswer)
+        );
     }
 }

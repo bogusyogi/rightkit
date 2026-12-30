@@ -9,9 +9,38 @@ import type { ItemKind, ItemMeta, ItemSummary } from "./vault.js";
 /** The commands this client sends. */
 export type TemplateCommand =
   | "vault.edit"
+  | "vault.form"
+  | "vault.forms"
+  | "vault.item_type.new"
   | "vault.templates"
   | "vault.trash"
   | "vault.validate";
+
+export type FormInputKind =
+  | "text" | "multiline" | "date" | "month" | "url" | "email" | "phone" | "number"
+  | "country" | "reference" | "secret" | "card_number" | "card_expiry" | "pin" | "one_time_seed";
+
+export type FormGenerateKind = "password" | "pin" | "username";
+
+export interface FormFieldDescription {
+  name: string;
+  label?: string | null;
+  input: FormInputKind;
+  secret: boolean;
+  required: boolean;
+  generate?: FormGenerateKind;
+}
+
+export interface FormDescription {
+  template: string;
+  kind: ItemKind;
+  username: boolean;
+  websites: boolean;
+  addresses: boolean;
+  custom_fields: boolean;
+  editable: boolean;
+  fields: FormFieldDescription[];
+}
 
 /** How a field's value is written and shown (the engine's `FieldKind`, snake_case). */
 export type TemplateFieldKind =
@@ -72,6 +101,18 @@ export function createTemplateClient(call: EngineCall<TemplateCommand>) {
   const listTemplates = async (): Promise<RecordTemplate[]> =>
     (await call<{ templates: RecordTemplate[] }>("vault.templates")).templates;
 
+  /** Every editor form description this engine knows (P5.1). */
+  const listForms = async (): Promise<FormDescription[]> =>
+    (await call<{ forms: FormDescription[] }>("vault.forms")).forms;
+
+  /** The editor form description for an existing item (including custom types). */
+  const getForm = (id: string): Promise<FormDescription> =>
+    call<FormDescription>("vault.form", { id });
+
+  /** Initial metadata and form for a new item created from a user-defined item type. */
+  const newItemType = (id: string): Promise<{ meta: ItemMeta; form: FormDescription }> =>
+    call<{ meta: ItemMeta; form: FormDescription }>("vault.item_type.new", { id });
+
   const editItem = (item: ItemSummary, edit: ItemEditInput) =>
     call<ItemSummary>("vault.edit", { id: item.id, expected_revision: item.revision, ...edit });
 
@@ -83,6 +124,6 @@ export function createTemplateClient(call: EngineCall<TemplateCommand>) {
   /** Move an item to the trash. It can be restored until the trash is emptied. */
   const trashItem = (id: string) => call<{ trashed: boolean }>("vault.trash", { id });
 
-  return { listTemplates, editItem, checkItem, trashItem };
+  return { listTemplates, listForms, getForm, newItemType, editItem, checkItem, trashItem };
 }
 export type TemplateClient = ReturnType<typeof createTemplateClient>;

@@ -19,12 +19,17 @@ public struct ProviderConfiguration: Sendable {
     /// Keychain account name of the independently provisioned chooser index key.
     public var indexKeyAccount: String
     public var identityClearPolicy: IdentityClearPolicy
+    /// How the root key is bound to the person. `.userPresenceWithBiometricGate` allows the device passcode when Face ID
+    /// or Touch ID is not available.
+    public var rootKeyProtection: RootKeyProtection
 
     public init(appGroupID: String, keychainAccessGroup: String, rootKeyNamespace: String, rootKeyAccount: String,
                 vaultFileName: String,
                 indexFileName: String = "autofill-chooser.rkidx",
                 indexKeyAccount: String = "vault-chooser-index-key",
-                identityClearPolicy: IdentityClearPolicy = .onSignOutOnly) {
+                identityClearPolicy: IdentityClearPolicy = .onSignOutOnly,
+                rootKeyProtection: RootKeyProtection = .biometryCurrentSet) {
+        self.rootKeyProtection = rootKeyProtection
         self.appGroupID = appGroupID
         self.keychainAccessGroup = keychainAccessGroup
         self.rootKeyNamespace = rootKeyNamespace

@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 378 (56 with fingerprints, 322 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 381 (56 with fingerprints, 325 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -205,6 +205,8 @@ Capabilities: 378 (56 with fingerprints, 322 declaration-only). Internal owners 
 | launcher-win | `rightkit-launcher-win` | none | declaration-only | 0 | rightkit-launcher-win: published 0.3.0 (crates.io) |
 | legal-assent | `@rightkit/legal` | none | declaration-only | 0 | @rightkit/legal: published 0.6.7 (npm) |
 | legal-ui | `@rightkit/legal-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/legal-ui: published 0.5.0 (npm) |
+| level-one-account-client | `rightkit-account-client` | none | declaration-only | 0 | rightkit-account-client: none recorded |
+| level-one-account-service | `rightkit-account-service` | none | declaration-only | 0 | rightkit-account-service: none recorded |
 | library-ui | `@rightkit/library-ui` | none | declaration-only | 0 | @rightkit/library-ui: published 0.4.1 (npm) |
 | licensing | `@rightkit/license`, `rightkit-license` | advise | fingerprinted | 6 (0 block, 6 advise) | @rightkit/license: published 0.3.9 (npm); rightkit-license: published 0.3.7 (crates.io) |
 | lifecycle-hooks | `@rightkit/hooks`, `rightkit-hooks` | none | declaration-only | 0 | @rightkit/hooks: published 0.1.3 (npm); rightkit-hooks: published 0.5.0 (crates.io) |
@@ -357,6 +359,7 @@ Capabilities: 378 (56 with fingerprints, 322 declaration-only). Internal owners 
 | vault-connectors | `rightkit-vault-connectors` | none | declaration-only | 0 | rightkit-vault-connectors: published 0.2.0 (crates.io) |
 | vault-engine | `rightkit-vault-engine` | none | declaration-only | 0 | rightkit-vault-engine: published 0.5.2 (crates.io) |
 | vault-extension-core | `@rightkit/vault-extension-core` | none | declaration-only | 0 | @rightkit/vault-extension-core: published 0.3.2 (npm) |
+| vault-extension-wasm | `rightkit-vault-extension-wasm` | none | declaration-only | 0 | rightkit-vault-extension-wasm: none recorded |
 | vault-health | `rightkit-vault-health` | none | declaration-only | 0 | rightkit-vault-health: published 0.2.0 (crates.io) |
 | vault-import-export | `rightkit-vault-import` | none | declaration-only | 0 | rightkit-vault-import: published 0.2.3 (crates.io) |
 | vault-native-host | `rightkit-vault-native-host` | none | declaration-only | 0 | rightkit-vault-native-host: published 0.2.0 (crates.io) |

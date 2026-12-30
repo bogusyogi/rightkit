@@ -5,15 +5,14 @@
 //! via [`verify_all`].
 //!
 //! Coverage:
-//! 1. Argon2id (v0x13) + HKDF-SHA256 Account Unlock Key (AUK) and Crockford Secret Key kit encoding.
-//! 2. XChaCha20-Poly1305 envelopes and format-1 [`Aad`] key wraps (root key, collection key, collection name).
-//! 3. Format-2 [`RevAad`] revision binding, item-key wrap, item-body seal, `RevisionEnvelope`, and full
+//! 1. Argon2id (v0x13) + HKDF-SHA256 master password keys (contract C1).
+//! 2. XChaCha20-Poly1305 envelopes and format-3 [`Aad`] key wraps (root key, collection key, collection name).
+//! 3. [`RevAad`] revision binding, item-key wrap, padded item-body seal, `RevisionEnvelope`, and full
 //!    end-to-end `Vault::open_from_bytes` unlock/reveal plus tamper refusal.
 //! 4. Attachment STREAM BE32 AAD, chunk nonce construction, ciphertext, and `sealed_sha256`.
 //! 5. Recovery code HKDF-SHA256 lookup id and Ed25519 signing seed derivation (cross-checked against
 //!    `rightkit-vault-sync::kat` for full Ed25519 proof signature verification).
 
-use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
@@ -24,13 +23,14 @@ use zeroize::Zeroizing;
 use crate::attachment::Attachment;
 use crate::error::{Error, Result};
 use crate::keys::{
-    account_unlock_key, open, unwrap_key, Aad, Envelope, KdfParams, RevAad, SecretKey,
+    open, salt_bytes, stretch, unwrap_key, Aad, AadEncode, Envelope, KdfParams, MasterKeys, RevAad,
+    RootAad,
 };
-use crate::secret::{hex_decode, hex_encode, Key, SecretString, KEY_LEN};
+use crate::secret::{hex_decode, hex_encode, Key, SecretString};
 use crate::vault::{ItemKind, RevisionEnvelope, Vault};
 
 /// Explicit vector suite version (unfrozen until external cryptographic review).
-pub const KAT_SUITE_VERSION: u32 = 1;
+pub const KAT_SUITE_VERSION: u32 = 3;
 
 // ---- Shared synthetic identifiers ----------------------------------------------------------------
 
@@ -44,17 +44,16 @@ pub const COLLECTION_NAME: &str = "Personal";
 // ---- Vector 1: Argon2id + HKDF-SHA256 Account Unlock Key -----------------------------------------
 
 pub const PASSWORD: &str = "correct horse battery staple";
-pub const KDF_PARAMS: KdfParams = KdfParams::minimum(); // memory_kib=19456, iterations=2, lanes=1
+pub const KDF_PARAMS: KdfParams = KdfParams::minimum(); // memory_kib=65536, iterations=2, lanes=1
 pub const SALT_HEX: &str = "000102030405060708090a0b0c0d0e0f";
-pub const SECRET_KEY_HEX: &str = "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f";
-pub const SECRET_KEY_KIT: &str =
-    "RK1-208H4-4RM2M-B1E60-S38DH-R78Y3-WG228-H34GJ-JC9S8-54N2P-B1D5R-QG";
 pub const ARGON2ID_STRETCHED_HEX: &str =
-    "818259b6310026a8e0dbac5d2e6927abcfdb07b32258fac4f61b18b80f929085";
-pub const ACCOUNT_UNLOCK_KEY_HEX: &str =
-    "74e3b2748398e1b56d5fe244c59c7edc4313f587449cd673111b0860e4cc41f2";
+    "c05ce4c4dd7e0e45ee6011cc59d068ade47df1b01fc0cf9cd4678bdf68a5b7b0";
+pub const OPENING_KEY_HEX: &str =
+    "e76cf59ad6f0b39820104bf71a3f2173839567de2b04f0b607ce05e72b17b40b";
+pub const PROOF_PUBLIC_KEY_HEX: &str =
+    "e7baf8da3288c0d5eca6303ed5290012672521e73afd1974a7bc201b8c774f4f";
 
-// ---- Vector 2: Format-1 Aad wraps & envelopes ----------------------------------------------------
+// ---- Vector 2: Format-3 Aad wraps & envelopes ----------------------------------------------------
 
 pub const ROOT_KEY_HEX: &str = "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f";
 pub const COLLECTION_KEY_HEX: &str =
@@ -62,30 +61,33 @@ pub const COLLECTION_KEY_HEX: &str =
 pub const ITEM_KEY_HEX: &str = "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f";
 
 pub const ROOT_WRAP_NONCE_HEX: &str = "0102030405060708090a0b0c0d0e0f101112131415161718";
-pub const ROOT_WRAP_AAD_HEX: &str = "0000001972696768746b69742d70617373776f72642d7661756c742f3100000025616363745f303030303030303030303030303030303030303030303030303030303030303100000008726f6f742d6b657900000000000000000000000000000000";
-pub const ROOT_WRAP_CIPHERTEXT_HEX: &str =
-    "d0ce81854174007ce5946462c342a5fdd0e2fdb616240d219d3e04579380750bc1f17dca6aa22fe53c2c9f79adc56409";
+pub const ROOT_WRAP_AAD_HEX: &str = "0000001972696768746b69742d70617373776f72642d7661756c742f33000100000025616363745f303030303030303030303030303030303030303030303030303030303030303100000008726f6f742d6b657900000000000000000000000000000000000100000000000200000001000000203030303130323033303430353036303730383039306130623063306430653066";
+pub const ROOT_WRAP_CIPHERTEXT_HEX: &str = "f5a6cd187b5889dd0f8d65c19c42fdf734e48768b22b7225a4ef311dba1541469aa4e98e951a95f9db5726fcbc37a7df";
 
 pub const COLLECTION_WRAP_NONCE_HEX: &str = "1112131415161718191a1b1c1d1e1f202122232425262728";
-pub const COLLECTION_WRAP_AAD_HEX: &str = "0000001972696768746b69742d70617373776f72642d7661756c742f3100000025616363745f30303030303030303030303030303030303030303030303030303030303030310000000e636f6c6c656374696f6e2d6b657900000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000000000000000000001";
-pub const COLLECTION_WRAP_CIPHERTEXT_HEX: &str =
-    "b81949236fc44cc90d8bff6fdb5d15e2f9e02fcc334d04b20110e5059cbe91c457ec5a87fd69b512f0925e685783b00e";
+pub const COLLECTION_WRAP_AAD_HEX: &str = "0000001972696768746b69742d70617373776f72642d7661756c742f33000100000025616363745f30303030303030303030303030303030303030303030303030303030303030310000000e636f6c6c656374696f6e2d6b657900000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000000000000000000001";
+pub const COLLECTION_WRAP_CIPHERTEXT_HEX: &str = "b81949236fc44cc90d8bff6fdb5d15e2f9e02fcc334d04b20110e5059cbe91c41fb590f62b182b3d1ddc335847980f41";
 
 pub const COLLECTION_NAME_NONCE_HEX: &str = "2122232425262728292a2b2c2d2e2f303132333435363738";
-pub const COLLECTION_NAME_AAD_HEX: &str = "0000001972696768746b69742d70617373776f72642d7661756c742f3100000025616363745f30303030303030303030303030303030303030303030303030303030303030310000000f636f6c6c656374696f6e2d6e616d6500000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000000000000000000001";
-pub const COLLECTION_NAME_CIPHERTEXT_HEX: &str = "3231963d5fd7c581603bc5cdf9e32a38fff8336f6a910e03";
+pub const COLLECTION_NAME_AAD_HEX: &str = "0000001972696768746b69742d70617373776f72642d7661756c742f33000100000025616363745f30303030303030303030303030303030303030303030303030303030303030310000000f636f6c6c656374696f6e2d6e616d6500000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000000000000000000001";
+pub const COLLECTION_NAME_CIPHERTEXT_HEX: &str = "3231963d5fd7c58139c523da762e861ec879fee9f321018e";
 
-// ---- Vector 3: Format-2 RevAad item-key wrap & item-body seal ------------------------------------
+// ---- Vector 3: RevAad item-key wrap & item-body seal ------------------------------------
 
 pub const ITEM_KEY_NONCE_HEX: &str = "3132333435363738393a3b3c3d3e3f404142434445464748";
-pub const ITEM_KEY_REV_AAD_HEX: &str = "0000002272696768746b69742d70617373776f72642d7661756c742f32207265766973696f6e00000025616363745f3030303030303030303030303030303030303030303030303030303030303031000000086974656d2d6b657900000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000256974656d5f3030303030303030303030303030303030303030303030303030303030303031000000247265765f30303030303030303030303030303030303030303030303030303030303030310000000000000001";
-pub const ITEM_KEY_CIPHERTEXT_HEX: &str =
-    "8203b025af031a31c11fe15e5ff5685b969ee237b7a89cf7ecf75c102abf16b70b638db540e12bf057b2746ffe00a16e";
+pub const ITEM_KEY_REV_AAD_HEX: &str = "0000002272696768746b69742d70617373776f72642d7661756c742f33207265766973696f6e000100000025616363745f3030303030303030303030303030303030303030303030303030303030303031000000086974656d2d6b657900000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000256974656d5f3030303030303030303030303030303030303030303030303030303030303031000000247265765f3030303030303030303030303030303030303030303030303030303030303031000000000000000100000000000000006553f10000000000000000000000";
+pub const ITEM_KEY_CIPHERTEXT_HEX: &str = "8203b025af031a31c11fe15e5ff5685b969ee237b7a89cf7ecf75c102abf16b74bf8cbc0da64a5440e6446afcba5a974";
 
 pub const ITEM_BODY_NONCE_HEX: &str = "4142434445464748494a4b4c4d4e4f505152535455565758";
-pub const ITEM_BODY_REV_AAD_HEX: &str = "0000002272696768746b69742d70617373776f72642d7661756c742f32207265766973696f6e00000025616363745f3030303030303030303030303030303030303030303030303030303030303031000000096974656d2d626f647900000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000256974656d5f3030303030303030303030303030303030303030303030303030303030303031000000247265765f30303030303030303030303030303030303030303030303030303030303030310000000000000001";
+pub const ITEM_BODY_REV_AAD_HEX: &str = "0000002272696768746b69742d70617373776f72642d7661756c742f33207265766973696f6e000100000025616363745f3030303030303030303030303030303030303030303030303030303030303031000000096974656d2d626f647900000024636f6c5f3030303030303030303030303030303030303030303030303030303030303031000000256974656d5f3030303030303030303030303030303030303030303030303030303030303031000000247265765f3030303030303030303030303030303030303030303030303030303030303031000000000000000100000000000000006553f10000000000000000000000";
 pub const ITEM_BODY_PLAINTEXT: &str = r#"{"kind":"login","title":"KAT Login","username":"ada@example.test","origins":["https://kat.example.test"],"secrets":{"password":"kat-synthetic-password"}}"#;
-pub const ITEM_BODY_CIPHERTEXT_HEX: &str = "3e1e50428d3c18d629b96e8fffd080e60065f1ddfe06f24374394fd20d7bc37d6771dac9193651dfe2f0a09f1aad39cd287d4121080cf1c8d59790290cc17610f1bd5081c7d39907b9c64a636650d6f0a8776f6324e0cb5c1d0ca350ceb04a99320a3c84c438129795d45359fd2f05eebcf6286c63605798282284d2f6f78b22e8e4ee0e878b03b00c184d05c7acd5c853aa0486611b267c551d68018a0c26b7f172cbe819561a7b65";
+pub const ITEM_BODY_CIPHERTEXT_HEX: &str = "3e1e50428d3c18d629b96e8fffd080e60065f1ddfe06f24374394fd20d7bc37d6771dac9193651dfe2f0a09f1aad39cd287d4121080cf1c8d59790290cc17610f1bd5081c7d39907b9c64a636650d6f0a8776f6324e0cb5c1d0ca350ceb04a99320a3c84c438129795d45359fd2f05eebcf6286c63605798282284d2f6f78b22e8e4ee0e878b03b00c184d05c7acd5c853aa0486611b267c5507f82bac195840f6ef8d6da0d1e7ba527c09a2a9d2ceab10d1fde1e5c035e00620cdb6252feedff89c4bfd75f15b19ea1df4f1eaac2684a07574e54434b5612afb6c089e0ed2d4aa5c058986d7b00ce4de2a6914901ab8434c9c0ebc0928fadf694e8e91bb49e44ae4364959733f00813d55bdd16c18df";
+
+/// The integrity value of the vector vault (its manifest and header sealed under the root key).
+pub const MANIFEST_DIGEST_HEX: &str =
+    "d295ff35ce2a5112e19e9bcf76dada5f0414259929fe48c392c29cf69ddcb8cb";
+pub const INTEGRITY_NONCE_HEX: &str = "614c7ff43456c2c9d4c0329583b2b6c14614257b8d67245f";
+pub const INTEGRITY_CIPHERTEXT_HEX: &str = "d76404a3585b28f730f9ceb05bcbb5768b737936451d284723e153d9e48c4c736e823b31766f882db2767690ec648c75";
 
 // ---- Vector 4: Attachment STREAM BE32 AAD & single-chunk sealed payload --------------------------
 
@@ -147,55 +149,38 @@ fn seal_fixed(key: &Key, nonce_hex: &str, aad: &[u8], plaintext: &[u8]) -> Resul
     Ok(hex_encode(&sealed))
 }
 
-/// Verify Argon2id v0x13 stretching, Crockford Secret Key encoding/parsing, and HKDF-SHA256 AUK.
-pub fn verify_kdf_and_auk() -> Result<()> {
-    let secret_bytes = decode_hex(SECRET_KEY_HEX, "kat secret key")?;
-    let secret_key = SecretKey::from_bytes(&secret_bytes)?;
-    if secret_key.to_kit_string().as_str() != SECRET_KEY_KIT {
-        return Err(fail("kat secret key kit mismatch"));
-    }
-    let parsed_kit = SecretKey::parse(SECRET_KEY_KIT)?;
-    if parsed_kit.expose_bytes().as_slice() != secret_bytes.as_slice() {
-        return Err(fail("kat secret key parse mismatch"));
-    }
-
-    let salt = decode_hex(SALT_HEX, "kat salt")?;
-    let argon_params = Params::new(
-        KDF_PARAMS.memory_kib,
-        KDF_PARAMS.iterations,
-        KDF_PARAMS.lanes,
-        Some(KEY_LEN),
-    )
-    .map_err(|_| fail("kat argon2 params"))?;
-    let mut stretched = Zeroizing::new([0u8; KEY_LEN]);
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
-        .hash_password_into(PASSWORD.as_bytes(), &salt, &mut stretched[..])
-        .map_err(|_| fail("kat argon2 hash"))?;
+/// Verify Argon2id v0x13 stretching and the two keys HKDF-SHA256 splits it into.
+pub fn verify_kdf_and_master_keys() -> Result<()> {
+    let salt = salt_bytes(SALT_HEX)?;
+    let stretched = stretch(PASSWORD, &salt, KDF_PARAMS)?;
     if hex_encode(stretched.as_slice()) != ARGON2ID_STRETCHED_HEX {
         return Err(fail("kat argon2id stretched mismatch"));
     }
-
-    let auk = account_unlock_key(PASSWORD, &secret_key, SALT_HEX, KDF_PARAMS, ACCOUNT_ID)?;
-    if hex_encode(auk.expose()) != ACCOUNT_UNLOCK_KEY_HEX {
-        return Err(fail("kat account unlock key mismatch"));
+    let master = MasterKeys::derive(PASSWORD, &salt, KDF_PARAMS, ACCOUNT_ID)?;
+    if hex_encode(master.opening().expose()) != OPENING_KEY_HEX {
+        return Err(fail("kat vault opening key mismatch"));
+    }
+    if hex_encode(&master.proof_public_key()) != PROOF_PUBLIC_KEY_HEX {
+        return Err(fail("kat worker proof key mismatch"));
     }
     Ok(())
 }
 
-/// Verify format-1 `Aad` encodings, XChaCha20-Poly1305 wraps/envelopes, and tamper refusal.
+fn root_aad(account: &str) -> RootAad<'_> {
+    RootAad {
+        account,
+        kdf: KDF_PARAMS,
+        salt: SALT_HEX,
+    }
+}
+
+/// Verify `Aad` encodings, XChaCha20-Poly1305 wraps/envelopes, and tamper refusal.
 pub fn verify_envelopes_and_wraps() -> Result<()> {
-    let auk = decode_key(ACCOUNT_UNLOCK_KEY_HEX, "kat auk")?;
+    let auk = decode_key(OPENING_KEY_HEX, "kat opening key")?;
     let root = decode_key(ROOT_KEY_HEX, "kat root")?;
     let col_key = decode_key(COLLECTION_KEY_HEX, "kat col key")?;
 
-    let root_aad = Aad {
-        account: ACCOUNT_ID,
-        purpose: "root-key",
-        collection: "",
-        item: "",
-        revision: 0,
-    };
-    let root_aad_bytes = root_aad.encode();
+    let root_aad_bytes = root_aad(ACCOUNT_ID).encode_aad();
     if hex_encode(&root_aad_bytes) != ROOT_WRAP_AAD_HEX {
         return Err(fail("kat root aad mismatch"));
     }
@@ -208,14 +193,11 @@ pub fn verify_envelopes_and_wraps() -> Result<()> {
         n: ROOT_WRAP_NONCE_HEX.to_string(),
         c: ROOT_WRAP_CIPHERTEXT_HEX.to_string(),
     };
-    let unwrapped_root = unwrap_key(&auk, &root_aad, &root_env)?;
+    let unwrapped_root = unwrap_key(&auk, &root_aad(ACCOUNT_ID), &root_env)?;
     if unwrapped_root.expose() != root.expose() {
         return Err(fail("kat root unwrap mismatch"));
     }
-    let wrong_root_aad = Aad {
-        account: "acct_00000000000000000000000000000002",
-        ..root_aad
-    };
+    let wrong_root_aad = root_aad("acct_00000000000000000000000000000002");
     if unwrap_key(&auk, &wrong_root_aad, &root_env).is_ok() {
         return Err(fail("kat root wrong aad accepted"));
     }
@@ -292,6 +274,10 @@ pub fn verify_revision_aad_and_vault_open() -> Result<()> {
         item: ITEM_ID,
         revision: REVISION_ID,
         epoch: COLLECTION_EPOCH,
+        parents: &[],
+        updated_at: 1_700_000_000,
+        tombstone: false,
+        purge_after: None,
     };
     let key_aad_bytes = key_aad.encode();
     if hex_encode(&key_aad_bytes) != ITEM_KEY_REV_AAD_HEX {
@@ -319,7 +305,7 @@ pub fn verify_revision_aad_and_vault_open() -> Result<()> {
         &item_key,
         ITEM_BODY_NONCE_HEX,
         &body_aad_bytes,
-        ITEM_BODY_PLAINTEXT.as_bytes(),
+        &crate::vault::pad(ITEM_BODY_PLAINTEXT.as_bytes()),
     )? != ITEM_BODY_CIPHERTEXT_HEX
     {
         return Err(fail("kat item body seal mismatch"));
@@ -340,7 +326,8 @@ pub fn verify_revision_aad_and_vault_open() -> Result<()> {
 
     // Parse as RevisionEnvelope.
     let rev_env_json = json!({
-        "format": "rightkit-password-vault/revision/1",
+        "format": "rightkit-password-vault/revision/2",
+        "suite": 1,
         "vault": ACCOUNT_ID,
         "collection": COLLECTION_ID,
         "item": ITEM_ID,
@@ -359,8 +346,31 @@ pub fn verify_revision_aad_and_vault_open() -> Result<()> {
     }
 
     // End-to-end vault open + unlock + list + reveal purely from KAT vectors.
-    let vault_json = json!({
-        "format": "rightkit-password-vault/2",
+    let mut vault_json = vector_vault();
+    vault_json["manifest"] = json!({ ITEM_ID: MANIFEST_DIGEST_HEX });
+    vault_json["integrity"] = json!({ "n": INTEGRITY_NONCE_HEX, "c": INTEGRITY_CIPHERTEXT_HEX });
+    let vault_bytes = serde_json::to_vec(&vault_json).map_err(|_| fail("kat vault json"))?;
+    let mut vault = Vault::open_from_bytes(&vault_bytes)?;
+    vault.unlock(PASSWORD)?;
+    let summary = vault.get(ITEM_ID)?;
+    if summary.kind != ItemKind::Login
+        || summary.title != "KAT Login"
+        || summary.username.as_deref() != Some("ada@example.test")
+    {
+        return Err(fail("kat vault summary mismatch"));
+    }
+    let revealed = vault.reveal(ITEM_ID, "password")?;
+    if revealed.expose() != "kat-synthetic-password" {
+        return Err(fail("kat vault reveal mismatch"));
+    }
+    Ok(())
+}
+
+/// The vector vault without its manifest and integrity value.
+fn vector_vault() -> serde_json::Value {
+    json!({
+        "format": "rightkit-password-vault/3",
+        "suite": 1,
         "account": ACCOUNT_ID,
         "kdf": {
             "memory_kib": KDF_PARAMS.memory_kib,
@@ -389,23 +399,7 @@ pub fn verify_revision_aad_and_vault_open() -> Result<()> {
                 "body": { "n": ITEM_BODY_NONCE_HEX, "c": ITEM_BODY_CIPHERTEXT_HEX },
             }]
         }]
-    });
-    let vault_bytes = serde_json::to_vec(&vault_json).map_err(|_| fail("kat vault json"))?;
-    let mut vault = Vault::open_from_bytes(&vault_bytes)?;
-    let secret_key = SecretKey::parse(SECRET_KEY_KIT)?;
-    vault.unlock(PASSWORD, &secret_key)?;
-    let summary = vault.get(ITEM_ID)?;
-    if summary.kind != ItemKind::Login
-        || summary.title != "KAT Login"
-        || summary.username.as_deref() != Some("ada@example.test")
-    {
-        return Err(fail("kat vault summary mismatch"));
-    }
-    let revealed = vault.reveal(ITEM_ID, "password")?;
-    if revealed.expose() != "kat-synthetic-password" {
-        return Err(fail("kat vault reveal mismatch"));
-    }
-    Ok(())
+    })
 }
 
 /// Verify attachment STREAM BE32 AAD, single-chunk ciphertext, digest, and `Attachment::open`.
@@ -466,7 +460,7 @@ pub fn verify_recovery_kdf() -> Result<()> {
 
 /// Execute every deterministic KAT vector in this crate. Safe on both native targets and `wasm32`.
 pub fn verify_all() -> Result<()> {
-    verify_kdf_and_auk()?;
+    verify_kdf_and_master_keys()?;
     verify_envelopes_and_wraps()?;
     verify_revision_aad_and_vault_open()?;
     verify_attachment_stream()?;
@@ -477,6 +471,116 @@ pub fn verify_all() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Prints the constants above. Run after a deliberate format change:
+    /// `cargo test print_kat_vectors -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints vectors; checks nothing"]
+    fn print_kat_vectors() -> Result<()> {
+        let salt = salt_bytes(SALT_HEX)?;
+        let master = MasterKeys::derive(PASSWORD, &salt, KDF_PARAMS, ACCOUNT_ID)?;
+        let out = |name: &str, value: String| println!("KAT {name} {value}");
+        out(
+            "ARGON2ID_STRETCHED_HEX",
+            hex_encode(&stretch(PASSWORD, &salt, KDF_PARAMS)?[..]),
+        );
+        out("OPENING_KEY_HEX", hex_encode(master.opening().expose()));
+        out(
+            "PROOF_PUBLIC_KEY_HEX",
+            hex_encode(&master.proof_public_key()),
+        );
+        let root = decode_key(ROOT_KEY_HEX, "root")?;
+        let col_key = decode_key(COLLECTION_KEY_HEX, "col")?;
+        let item_key = decode_key(ITEM_KEY_HEX, "item")?;
+        let root_bytes = root_aad(ACCOUNT_ID).encode_aad();
+        out("ROOT_WRAP_AAD_HEX", hex_encode(&root_bytes));
+        out(
+            "ROOT_WRAP_CIPHERTEXT_HEX",
+            seal_fixed(
+                master.opening(),
+                ROOT_WRAP_NONCE_HEX,
+                &root_bytes,
+                root.expose(),
+            )?,
+        );
+        for (purpose, aad_name, sealed_name, key, nonce, plain) in [
+            (
+                "collection-key",
+                "COLLECTION_WRAP_AAD_HEX",
+                "COLLECTION_WRAP_CIPHERTEXT_HEX",
+                &root,
+                COLLECTION_WRAP_NONCE_HEX,
+                col_key.expose().to_vec(),
+            ),
+            (
+                "collection-name",
+                "COLLECTION_NAME_AAD_HEX",
+                "COLLECTION_NAME_CIPHERTEXT_HEX",
+                &col_key,
+                COLLECTION_NAME_NONCE_HEX,
+                COLLECTION_NAME.as_bytes().to_vec(),
+            ),
+        ] {
+            let aad = Aad {
+                account: ACCOUNT_ID,
+                purpose,
+                collection: COLLECTION_ID,
+                item: "",
+                revision: COLLECTION_EPOCH,
+            }
+            .encode();
+            out(aad_name, hex_encode(&aad));
+            out(sealed_name, seal_fixed(key, nonce, &aad, &plain)?);
+        }
+        for (purpose, aad_name, sealed_name, key, nonce, plain) in [
+            (
+                "item-key",
+                "ITEM_KEY_REV_AAD_HEX",
+                "ITEM_KEY_CIPHERTEXT_HEX",
+                &col_key,
+                ITEM_KEY_NONCE_HEX,
+                item_key.expose().to_vec(),
+            ),
+            (
+                "item-body",
+                "ITEM_BODY_REV_AAD_HEX",
+                "ITEM_BODY_CIPHERTEXT_HEX",
+                &item_key,
+                ITEM_BODY_NONCE_HEX,
+                crate::vault::pad(ITEM_BODY_PLAINTEXT.as_bytes()).to_vec(),
+            ),
+        ] {
+            let aad = RevAad {
+                vault: ACCOUNT_ID,
+                purpose,
+                collection: COLLECTION_ID,
+                item: ITEM_ID,
+                revision: REVISION_ID,
+                epoch: COLLECTION_EPOCH,
+                parents: &[],
+                updated_at: 1_700_000_000,
+                tombstone: false,
+                purge_after: None,
+            }
+            .encode();
+            out(aad_name, hex_encode(&aad));
+            out(sealed_name, seal_fixed(key, nonce, &aad, &plain)?);
+        }
+        Ok(())
+    }
+
+    /// Prints the integrity constants, once the constants above are in place.
+    #[test]
+    #[ignore = "prints vectors; checks nothing"]
+    fn print_kat_integrity() -> Result<()> {
+        let bytes = serde_json::to_vec(&vector_vault()).map_err(|_| fail("kat vault json"))?;
+        let (digest, nonce, sealed) =
+            crate::vault::kat_integrity(&bytes, &decode_key(ROOT_KEY_HEX, "root")?)?;
+        println!("KAT MANIFEST_DIGEST_HEX {digest}");
+        println!("KAT INTEGRITY_NONCE_HEX {nonce}");
+        println!("KAT INTEGRITY_CIPHERTEXT_HEX {sealed}");
+        Ok(())
+    }
 
     // rk-test: contract
     #[test]

@@ -142,15 +142,13 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
     }
 
     /// The log position every active device has confirmed with a checkpoint: `0` while any has
-    /// confirmed nothing. Nothing is removed up to it yet: clients verify the log from its first
-    /// entry, so compaction waits until they can verify a signed snapshot entry instead.
+    /// confirmed nothing. Compaction never touches a row past it.
     pub async fn log_safe_point(&self, scope: &Scope) -> Result<u64> {
         let Some(roster) = self.store.load_roster(scope).await? else {
             return Ok(0);
         };
         let floors = self.store.load_floors(scope).await?;
-        Ok(roster
-            .active_ids()
+        Ok(syncing_devices(&roster)
             .iter()
             .map(|id| floors.get(id).copied().unwrap_or(0))
             .min()

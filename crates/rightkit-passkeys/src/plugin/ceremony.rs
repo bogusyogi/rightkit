@@ -7,7 +7,7 @@
 //! 1. the transaction is new (replay) and not cancelled;
 //! 2. the OS signature over the encoded request verifies against the key the OS gave at registration;
 //! 3. the request decodes within bounds and asks for nothing the plugin does not do;
-//! 4. the engine is unlocked (creation) or lists the candidates for this RP ID and allow list (assertion): none, or
+//! 4. the engine is unlocked, or unlocks now (creation), or lists the candidates for this RP ID and allow list (assertion): none, or
 //!    more than one without a chooser, is a refusal that returns the person to the other providers;
 //! 5. the platform verifies the person (the plugin API's user-verification path), with the relying party and account on
 //!    the prompt, and the verification is bound to this very request;
@@ -239,10 +239,31 @@ pub struct Prompt {
     pub hint: String,
 }
 
+/// The person's pick among several passkeys that may answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// The index into the accounts shown.
+    Picked(usize),
+    Cancelled,
+    /// There is no way to ask.
+    Unavailable,
+}
+
 /// Has the platform verify the person and reports what happened. The verification must be bound to `op` (its
 /// transaction and its encoded request): a result that does not verify against this request is [`Verdict::NotVerified`].
 pub trait Prompter: Send + Sync {
     fn verify_user(&self, op: &Operation, prompt: &Prompt, cancel: &CancelToken) -> Verdict;
+    /// Asks which of `accounts` signs in to `rp_id`. Text is already made safe to show. The pick is not a proof of the
+    /// person: verification follows it.
+    fn choose(
+        &self,
+        _op: &Operation,
+        _rp_id: &str,
+        _accounts: &[String],
+        _cancel: &CancelToken,
+    ) -> Choice {
+        Choice::Unavailable
+    }
 }
 
 /// Everything a ceremony needs. `methods` and `framing` are the app's choices: the names of its signing service's
@@ -326,6 +347,16 @@ fn prove_user(
 fn require_unlocked(deps: &Deps) -> Result<(), Refusal> {
     let answer = deps.engine.call(deps.methods.status, json!({}))?;
     if engine::parse_status(&answer)? {
+        return Ok(());
+    }
+    // Only a creation whose OS signature verified gets here, so nothing else raises the prompt. The status call above
+    // is the one Windows polls, and it never unlocks anything.
+    let unlocked = deps
+        .engine
+        .call(engine::UNLOCK_METHOD, json!({}))
+        .ok()
+        .and_then(|answer| engine::parse_status(&answer).ok());
+    if unlocked == Some(true) {
         Ok(())
     } else {
         Err(Refusal::VaultUnavailable)
@@ -396,7 +427,20 @@ pub fn get_assertion(
     let chosen = match eligible.as_slice() {
         [] => return Err(Refusal::NoCredential),
         [only] => only,
-        _ => return Err(Refusal::Ambiguous),
+        several => {
+            let accounts: Vec<String> = several
+                .iter()
+                .map(|c| account_label(&c.user_name, &c.user_display_name, &req.rp_id))
+                .collect();
+            let choice = deps
+                .prompter
+                .choose(op, &for_display(&req.rp_id), &accounts, cancel);
+            match choice {
+                Choice::Picked(index) => several.get(index).ok_or(Refusal::Ambiguous)?,
+                Choice::Cancelled => return Err(Refusal::Cancelled),
+                Choice::Unavailable => return Err(Refusal::Ambiguous),
+            }
+        }
     };
     if cancel.is_cancelled() {
         return Err(Refusal::Cancelled);
@@ -670,7 +714,11 @@ mod tests {
         assert_eq!(result, Err(Refusal::VaultUnavailable));
         assert_eq!(prompts.load(Ordering::SeqCst), 0);
         let seen = calls.lock().map(|c| c.clone()).unwrap_or_default();
-        assert_eq!(seen, vec![STATUS.to_string()]);
+        // It asked to unlock, was not unlocked, and created nothing.
+        assert_eq!(
+            seen,
+            vec![STATUS.to_string(), engine::UNLOCK_METHOD.to_string()]
+        );
         Ok(())
     }
 
@@ -711,5 +759,82 @@ mod tests {
         assert_eq!(for_display("a\u{202E}b\u{0007}c"), "abc");
         assert_eq!(for_display(&"x".repeat(200)).chars().count(), MAX_SHOWN + 1);
         Ok(())
+    }
+
+    struct Picks(Choice);
+    impl Prompter for Picks {
+        fn verify_user(&self, _: &Operation, _: &Prompt, _: &CancelToken) -> Verdict {
+            Verdict::Verified
+        }
+        fn choose(&self, _: &Operation, _: &str, accounts: &[String], _: &CancelToken) -> Choice {
+            assert_eq!(accounts.len(), 2);
+            self.0
+        }
+    }
+
+    #[test]
+    fn several_candidates_sign_with_the_one_picked_and_a_cancel_signs_nothing() {
+        let first = vec![1u8; 16];
+        let run = |choice| {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let deps = Deps {
+                engine: Box::new(ScriptedEngine {
+                    calls: Arc::clone(&calls),
+                    candidates: vec![first.clone(), vec![2u8; 16]],
+                    unlocked: true,
+                }),
+                verifier: Box::new(Verifier(true)),
+                prompter: Box::new(Picks(choice)),
+                methods: METHODS,
+                framing: ResponseFraming::Bare,
+            };
+            let op = Operation {
+                window: 0,
+                transaction: [1; 16],
+                encoded_request: get_request(),
+                request_signature: vec![1],
+            };
+            let result = get_assertion(&deps, &op, &CancelToken::default());
+            let signed = calls
+                .lock()
+                .map(|c| c.iter().any(|m| m == GET))
+                .unwrap_or(false);
+            (result.map(|_| ()), signed)
+        };
+        assert_eq!(run(Choice::Picked(0)), (Ok(()), true));
+        assert_eq!(run(Choice::Cancelled), (Err(Refusal::Cancelled), false));
+        assert_eq!(run(Choice::Picked(9)), (Err(Refusal::Ambiguous), false));
+    }
+
+    #[test]
+    fn a_locked_vault_is_unlocked_for_a_creation_and_never_by_the_status_call() {
+        struct Locked(Arc<Mutex<Vec<String>>>, bool);
+        impl Engine for Locked {
+            fn call(&self, method: &str, _: Value) -> Result<Value, EngineFailure> {
+                if let Ok(mut calls) = self.0.lock() {
+                    calls.push(method.to_string());
+                }
+                match method {
+                    STATUS => Ok(json!({ "unlocked": false })),
+                    engine::UNLOCK_METHOD => Ok(json!({ "unlocked": self.1 })),
+                    _ => Err(EngineFailure::Refused),
+                }
+            }
+        }
+        for unlocks in [true, false] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let deps = Deps {
+                engine: Box::new(Locked(Arc::clone(&calls), unlocks)),
+                verifier: Box::new(Verifier(true)),
+                prompter: Box::new(Picks(Choice::Cancelled)),
+                methods: METHODS,
+                framing: ResponseFraming::Bare,
+            };
+            let got = require_unlocked(&deps);
+            assert_eq!(got.is_ok(), unlocks);
+            assert!(!vault_unlocked(deps.engine.as_ref(), &METHODS));
+            let asked = calls.lock().map(|c| c.clone()).unwrap_or_default();
+            assert_eq!(asked, [STATUS, engine::UNLOCK_METHOD, STATUS]);
+        }
     }
 }

@@ -22,10 +22,11 @@ use crate::signed::Signed;
 use crate::text::{ct_eq, hex_decode, hex_encode, sha256};
 
 /// The `format` of a package.
-pub const PACKAGE_FORMAT: &str = "rightpass-workload-package/1";
+pub const PACKAGE_FORMAT: &str = "rightpass-workload-package/2";
 
 /// The longest package any side reads.
-pub const MAX_PACKAGE_BYTES: usize = 256 * 1024;
+/// Room for `MAX_SHARES` shares, each with its own hybrid wrap of about 1.1 KiB, in hex.
+pub const MAX_PACKAGE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,17 +139,17 @@ mod tests {
     fn a_share_is_sealed_hashed_and_opened() {
         let owner = DeviceKeys::generate().unwrap();
         let seed = random_array::<32>().unwrap();
-        let public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(seed));
+        let public = DeviceKeys::from_seeds(&seed, &seed).unwrap().enc_public();
         let mut body = crate::credential::tests::sample(&owner);
         let aad = seal::share_aad(&body.id, "sh_one", &body.workload);
         let plain = share_plaintext("token", "synthetic-token-value").unwrap();
-        let sealed = seal::seal(&public.to_bytes(), &aad, &plain).unwrap();
+        let sealed = seal::seal(&public, &aad, &plain).unwrap();
         body.shares[0].sealed_sha256 = hex_encode(&sha256(&sealed));
         let package = Package {
             format: PACKAGE_FORMAT.to_string(),
             credential: body.to_signed(&owner).unwrap(),
             issuer_sign_key: hex_encode(&owner.sign_public()),
-            issuer_enc_key: hex_encode(&owner.enc_public()),
+            issuer_enc_key: hex_encode(owner.enc_public().as_bytes()),
             shares: vec![SealedShare {
                 id: "sh_one".to_string(),
                 sealed: hex_encode(&sealed),
@@ -165,17 +166,17 @@ mod tests {
     fn a_swapped_blob_is_refused_even_though_it_would_open() {
         let owner = DeviceKeys::generate().unwrap();
         let seed = random_array::<32>().unwrap();
-        let public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(seed));
+        let public = DeviceKeys::from_seeds(&seed, &seed).unwrap().enc_public();
         let body = crate::credential::tests::sample(&owner);
         let aad = seal::share_aad(&body.id, "sh_one", &body.workload);
         let plain = share_plaintext("token", "attacker-chosen").unwrap();
-        let sealed = seal::seal(&public.to_bytes(), &aad, &plain).unwrap();
+        let sealed = seal::seal(&public, &aad, &plain).unwrap();
         // The credential's hash is the sample's placeholder, not this blob's.
         let package = Package {
             format: PACKAGE_FORMAT.to_string(),
             credential: body.to_signed(&owner).unwrap(),
             issuer_sign_key: hex_encode(&owner.sign_public()),
-            issuer_enc_key: hex_encode(&owner.enc_public()),
+            issuer_enc_key: hex_encode(owner.enc_public().as_bytes()),
             shares: vec![SealedShare {
                 id: "sh_one".to_string(),
                 sealed: hex_encode(&sealed),

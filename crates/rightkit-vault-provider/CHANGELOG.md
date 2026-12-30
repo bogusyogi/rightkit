@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Added `sync` feature (`signin`, `phone`) for phone level-2 sign-in, Contracts 1.2 recovery (`GET /v2/auth/header`, `POST /v2/auth/recover`, signed `POST /v2/auth/rotate`) with single-use `RPR1-` recovery code rotation (R9), and sync passes over `rightkit-account-client` 0.1.0, `rightkit-vault-sync` 0.3.0, and `rightkit-password-vault` 0.4.0.
+- Wired per-site password rules (`options_for_rules`) into `ops::generate` and set synced passkeys to `Backup::Synced { backed_up: true }`.
+
 ## 0.1.3
 
 - Additive: `Status::RecoveryRequired` (`13`) and `"recovery_required"` error mapping for hot DELETE rollback journals on the record store or chooser index, failing closed with `RECOVERY_REQUIRED_REASON` without touching or recovering the database.

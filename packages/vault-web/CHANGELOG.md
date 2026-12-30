@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0
+
+- Breaking: vault format 3 (`VaultMeta.file`), no Secret Key, wasm ABI 8. `unlock(password)`. `signup` gains
+  `first_sync`; `sign_in_prove`.
+- Removed: pairing, recovery-code sign-in and their transport, `reset_empty_vault`, `acknowledge_revision`,
+  `recovery.*`, `sync.prepare_owner_claim`, `sync.verify_ownership`, `unlockViewSources`, `needsSecretKey`.
+
+- Removed `createCloudflareSetup` and the setup relay; `signup`, `sign_in`, `recovery_sheet`, `browse` commands.
+
+
+- Breaking: `createVaultSession` takes `guard` (the wasm `LockGuard`) in place of `idleMs`; the lock rule is Rust's and
+  applies while `enroll` holds keys. Wasm ABI 7.
+- `createBackgroundSync`, the `import_file` command, a request for persistent storage on unlock.
+
 ## 0.6.2
 
 - Added `reset_empty_vault`, `WorkerStatus.canResetEmptyVault` and `VaultSession.resetEmptyVault()`: a locked vault made on this browser can be erased while it holds no items, was never synced and has no passkey here. The check and the wipe are one step across tabs.

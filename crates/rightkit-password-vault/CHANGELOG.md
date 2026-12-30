@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (breaking: file format 3)
+
+- Breaking: `Vault::create`, `create_in_memory` and `create_record_store` (random account id) are behind the `test-vaults` feature; products use the `_for_account` forms.
+- Added: `Vault::adopt_header`, taking the password wrap and root key another device wrote.
+- Contracts 1.1: the vault id is the level-1 `account_id` (`create_for_account`, `create_record_store_for_account`; engine `vault.create` requires `account_id`). `worker_rotate_transcript` and its vector. A password change can be prepared and committed (`prepare_password_change`, `prepare_password_reset`, `commit_password`).
+- Added: `Vault::recovery_wrap` and `unlock_with_recovery` (recovery code or passkey PRF), then `reset_password_after_recovery` (now without the `root-key` feature), for a forgotten master password (R9).
+- Added: the `vault.grant.*` methods (contract C6) on the agent endpoint, routed to the agent hook.
+- Removed: the Secret Key (`SecretKey`, `EmergencyKit`). `Vault::create*` return a `Vault`; `unlock` takes the password. Files of formats 1 and 2 are refused.
+- Added: a master password strength floor (`check_master_password`), NFC normalisation, `MasterKeys` (vault opening key and Ed25519 Worker proof key), `worker_auth_transcript`, `tests/vectors/ward-v3.json`. Argon2id memory is never below 64 MiB.
+- Fixed: the key derivation settings, salt and suite are bound to the wrapped root key; revision parents, time, tombstone flag and purge time are sealed; a sealed manifest covers the whole file and is checked on every unlock path.
+- Changed: `change_password(current, new)`; `rotate_root()` keeps the password; item bodies are padded (256 bytes to 8 KiB, then 4 KiB); passwords are NFC; attachment chunk binding is unchanged and documented (S20); `engine::SecretKeyStore` is now `engine::DeviceKeyStore` and holds the lookup index key; the engine attaches the lookup index at `chooser_index_path`.
+
 ## 0.3.7
 
 - Additive: `RECOVERY_REQUIRED_REASON` and `Error::needs_owner_recovery`; read-only record-store and chooser-index opens fail closed on hot DELETE rollback journals without touching or recovering the database, reserving hot-journal recovery exclusively for `Vault::open_owner`.

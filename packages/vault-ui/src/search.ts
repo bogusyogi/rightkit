@@ -66,7 +66,13 @@ export function createSearchClient(call: EngineCall<SearchCommand>) {
 
 export type SearchClient = ReturnType<typeof createSearchClient>;
 
-export type SearchStatus = "searching" | "ready" | "failed";
+export interface VaultSearchState<Hit = ItemSummary> {
+  readonly hits: readonly Hit[] | undefined;
+  readonly status: "searching" | "ready" | "failed";
+  readonly error: string;
+}
+
+export type SearchStatus = VaultSearchState["status"];
 
 export interface VaultSearchOptions<Hit = ItemSummary> {
   /** `createSearchClient`, or another host's search with its own hit shape. */

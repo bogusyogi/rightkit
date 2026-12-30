@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0
+
+- Sign-up and sign-in are `rightkit-account-service`'s client (verifier in hex). `/cf/provision` sends `public_key`, `salt` and `kdf` beside `owner_claim: {entry}`.
+
+- Breaking: vault format 3 (no Secret Key). The browser stores the whole sealed file in its header record; every write
+  replaces it. ABI 8.
+- Sign-up creates the vault (contract C1) with the level-1 account id, a recovery code that opens it, and the Worker
+  claim. `Core::recover`, `SignInMachine` (level 2 proof), `takeVault`.
+- Removed: Secret Key pairing and recovery, the revision queue and `acknowledge`.
+
+- ABI 7. `browse`, `account_login_request`, `account_login_read`.
+
+- `SignUpMachine`, `LockGuard`, `SyncTimer`, `recovery_sheet`, `recovery_sheet_pdf`, `VaultCore.importFile`.
+- Sync calls carry a whole URL built in Rust on the pinned origin.
+- Creating a vault through `SignUpMachine` refuses until contract C1 (vault format 3) is in the vault crate.
+
 ## 0.4.0
 
 - Breaking (`ABI_VERSION = 6`): added `Core::prepare_owner_claim` / `VaultCore.prepareOwnerClaim` (generates or reopens the vault's root `DeviceKeys` in Rust core and signs the root `RosterEntry` for single-owner claim, refusing half-pair inputs) and `verify_device_ownership` / `VaultSync.verifyOwnership` (proves enrollment on a sync origin via `/v2/device/challenge` and `/v2/device/session`).

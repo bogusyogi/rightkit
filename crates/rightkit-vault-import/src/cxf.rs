@@ -2,14 +2,20 @@
 //! credentials of type `basic-auth`, `totp`, `note`, `credit-card`, `passkey`, `ssh-key`, `api-key` and
 //! `custom-fields`. Any other credential type, and any key this reader does not know, is listed as unmapped.
 //!
-//! PARTIAL: the specification is still a working draft and the field names here follow its published JSON examples.
-//! A file this reader cannot place fails with a named record or lists the unplaced keys; it never guesses.
-//! Passkeys carry their private key (that is the point of the format); it is stored as the secret `private_key`.
+//! The names follow the Proposed Standard of 14 August 2025. A file this reader cannot place fails with a named record
+//! or lists the unplaced keys; it never guesses. A passkey carries its private key (that is the point of the format)
+//! and becomes a passkey item the vault can sign with; one that cannot is listed to be registered again. An SSH key is
+//! written as the standard's unencrypted PKCS#8 and read back into OpenSSH text.
 
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64ct::{Base64UrlUnpadded, Encoding};
+
+use rightkit_passkeys::{ExchangedHmac, ExchangedLargeBlob, ExchangedPasskey, PasskeyCredential};
+use rightkit_password_vault::revealable::PASSKEY_RECORD_FIELD;
 use rightkit_password_vault::ItemKind;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -60,10 +66,19 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         for left in aw.leftover("account key ") {
             c.note(format!("account {} {left} is not read", ai + 1));
         }
+        // Collections name their members by item id, so the folders are known before the items are read.
+        let mut folders = BTreeMap::new();
+        if let Some(collections) = collections {
+            linked_folders(collections, "", 0, &mut folders);
+        }
         if let Some(items) = items {
             for (n, item) in items.iter().enumerate() {
                 let record = format!("account {} item {}", ai + 1, n + 1);
-                item_cxf(&mut c, item, &record, None)?;
+                let folder = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| folders.get(id));
+                item_cxf(&mut c, item, &record, folder.map(String::as_str))?;
             }
         }
         if let Some(collections) = collections {
@@ -72,6 +87,47 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
     }
     c.note("CXF account details (name, email) are not stored in any item.");
     Ok(c.finish())
+}
+
+/// Item id to folder path, from the `{item, account?}` references of each collection.
+fn linked_folders(
+    collections: &[Value],
+    parent_path: &str,
+    depth: usize,
+    folders: &mut BTreeMap<String, String>,
+) {
+    if depth > MAX_COLLECTION_DEPTH {
+        return;
+    }
+    for coll in collections {
+        let title = coll
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let path = match (parent_path.is_empty(), title.is_empty()) {
+            (true, _) => title.to_string(),
+            (false, true) => parent_path.to_string(),
+            (false, false) => format!("{parent_path}/{title}"),
+        };
+        if !path.is_empty() {
+            for link in coll
+                .get("items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = link.get("item").and_then(Value::as_str) {
+                    folders
+                        .entry(id.to_string())
+                        .or_insert_with(|| path.clone());
+                }
+            }
+        }
+        if let Some(subs) = coll.get("subCollections").and_then(Value::as_array) {
+            linked_folders(subs, &path, depth + 1, folders);
+        }
+    }
 }
 
 fn collection_cxf(
@@ -108,7 +164,8 @@ fn collection_cxf(
             "hints",
         ]);
         let items = w.arr("items");
-        let subs = w.arr("collections");
+        let subs = w.arr("collections").or_else(|| w.arr("subCollections"));
+        w.skip(&["extensions"]);
         for left in w.leftover("collection key ") {
             c.note(format!("{record} collection {} {left} is not read", ci + 1));
         }
@@ -124,14 +181,14 @@ fn collection_cxf(
                         Some(path.as_str())
                     };
                     item_cxf(c, item, &rec, folder)?;
-                } else {
+                } else if item.get("item").is_none() {
                     references += 1;
                 }
             }
         }
         if references > 0 {
             c.note(format!(
-                "{references} collection entries in {record} collection {} are references, not items; their folder membership is not applied.",
+                "{references} collection entries in {record} collection {} are neither items nor references to one.",
                 ci + 1
             ));
         }
@@ -261,6 +318,7 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
     let mut main: Option<Work> = None;
     let mut others: Vec<Work> = Vec::new();
     let mut unknown_types: Vec<String> = Vec::new();
+    let mut refused = 0usize;
     let credentials: &[Value] = credentials.map(Vec::as_slice).unwrap_or(&[]);
     for (n, cred) in credentials.iter().enumerate() {
         let prefix = format!("credentials[{}]", n + 1);
@@ -290,18 +348,38 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
                         }
                     }
                     "totp" => {
+                        let period = cw.scalar("period").unwrap_or_else(|| "30".to_string());
+                        let digits = cw.scalar("digits").unwrap_or_else(|| "6".to_string());
+                        let algorithm = cw
+                            .scalar("algorithm")
+                            .unwrap_or_else(|| "sha1".to_string())
+                            .to_ascii_uppercase();
                         if let Some(v) = cw.raw("secret") {
                             if let Some(ef) = read_ef(v, work, &format!("{prefix}.secret")) {
-                                work.secret("totp_seed", &ef.value);
+                                if (period.as_str(), digits.as_str(), algorithm.as_str())
+                                    == ("30", "6", "SHA1")
+                                    || ef.value.contains("://")
+                                {
+                                    work.secret("totp_seed", &ef.value);
+                                } else {
+                                    let uri = Zeroizing::new(format!(
+                                        "otpauth://totp/imported?secret={}&period={period}&digits={digits}&algorithm={algorithm}",
+                                        ef.value
+                                    ));
+                                    if rightkit_password_vault::totp::parse(&uri).is_ok() {
+                                        work.secret("totp_seed", &uri);
+                                    } else {
+                                        work.secret("totp_seed", &ef.value);
+                                        work.unmapped(format!(
+                                            "{prefix} (period, digits or algorithm)"
+                                        ));
+                                    }
+                                }
                             }
                         }
-                        for (key, name) in [
-                            ("period", "totp_period"),
-                            ("digits", "totp_digits"),
-                            ("algorithm", "totp_algorithm"),
-                            ("issuer", "totp_issuer"),
-                            ("username", "totp_username"),
-                        ] {
+                        for (key, name) in
+                            [("issuer", "totp_issuer"), ("username", "totp_username")]
+                        {
                             if let Some(text) = cw.scalar(key) {
                                 work.field(name, &text);
                             }
@@ -375,7 +453,22 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
                 others.push(work);
             }
             "passkey" => {
-                let rp_id = cw.text("rpId").unwrap_or("").to_string();
+                let mut text = |key: &str| cw.text(key).unwrap_or("").to_string();
+                let rp_id = text("rpId");
+                let legacy_name = text("userName");
+                let mut source = ExchangedPasskey {
+                    credential_id: text("credentialId"),
+                    rp_id: rp_id.clone(),
+                    user_handle: text("userHandle"),
+                    user_name: text("username"),
+                    user_display_name: text("userDisplayName"),
+                    key: Zeroizing::new(text("key")),
+                    hmac: None,
+                    large_blob: None,
+                };
+                if source.user_name.is_empty() {
+                    source.user_name = legacy_name;
+                }
                 let ptitle = if !title.is_empty() {
                     title.clone()
                 } else {
@@ -383,42 +476,49 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
                 };
                 let mut work = Work::new(&format!("{record} passkey"), &ptitle, ItemKind::Passkey);
                 dress(&mut work);
-                work.field("rp_id", &rp_id);
                 if !rp_id.is_empty() {
                     work.url(&format!("https://{rp_id}"));
                 }
-                if let Some(v) = cw.text("credentialId") {
-                    work.field("credential_id", v);
-                }
-                if let Some(v) = cw.text("userHandle") {
-                    work.field("user_handle", v);
-                }
-                if let Some(v) = cw.text("userName") {
-                    work.field("user_name", v);
-                    work.username = Some(v.to_string());
-                }
-                if let Some(v) = cw.text("userDisplayName") {
-                    work.field("user_display_name", v);
-                }
-                if let Some(v) = cw.text("key") {
-                    work.secret("private_key", v);
+                if let Some(mut ext) = cw.obj("fido2Extensions").and_then(Walk::new) {
+                    passkey_extensions(&mut ext, &mut source, &mut work, &prefix);
                 }
                 cw.skip(&["type"]);
                 for left in cw.leftover(&format!("{prefix}.")) {
                     work.unmapped(left);
                 }
-                others.push(work);
+                let created_at = created.as_deref().and_then(|t| t.parse().ok()).unwrap_or(0);
+                match crate::passkey::fill(&mut work, &source, created_at) {
+                    Ok(()) => others.push(work),
+                    Err(reason) => {
+                        refused += 1;
+                        c.register_again(
+                            work.source,
+                            (!rp_id.is_empty()).then_some(rp_id),
+                            reason,
+                        )?;
+                    }
+                }
             }
             "ssh-key" => {
                 let mut work = Work::new(&format!("{record} ssh key"), &title, ItemKind::SshKey);
                 dress(&mut work);
+                let comment = cw.text("keyComment").unwrap_or("").to_string();
+                let key_type = cw.text("keyType").unwrap_or("").to_string();
                 if let Some(v) = cw.raw("privateKey") {
                     if let Some(ef) = read_ef(v, &mut work, &format!("{prefix}.privateKey")) {
-                        work.secret("private_key", &ef.value);
+                        ssh_secret(&mut work, &ef.value, &comment, &prefix);
                     }
                 }
-                if let Some(v) = cw.text("keyComment") {
-                    work.field("comment", v);
+                work.field("comment", &comment);
+                if !work.fields.contains_key("public_key") {
+                    work.field("key_type", &key_type);
+                }
+                for key in ["creationDate", "expiryDate", "keyGenerationSource"] {
+                    if let Some(v) = cw.raw(key) {
+                        if let Some(ef) = read_ef(v, &mut work, &format!("{prefix}.{key}")) {
+                            work.custom_field(key, &ef.value);
+                        }
+                    }
                 }
                 cw.skip(&["type"]);
                 for left in cw.leftover(&format!("{prefix}.")) {
@@ -438,8 +538,10 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
                         work.secret("token", &ef.value);
                     }
                 }
-                if let Some(v) = cw.text("url") {
-                    work.url(v);
+                if let Some(v) = cw.raw("url") {
+                    if let Some(ef) = read_ef(v, &mut work, &format!("{prefix}.url")) {
+                        work.url(&ef.value);
+                    }
                 }
                 for (key, name) in [
                     ("username", "username"),
@@ -447,8 +549,10 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
                     ("expiryDate", "expiry"),
                     ("validFrom", "valid_from"),
                 ] {
-                    if let Some(text) = cw.scalar(key) {
-                        work.field(name, &text);
+                    if let Some(v) = cw.raw(key) {
+                        if let Some(ef) = read_ef(v, &mut work, &format!("{prefix}.{key}")) {
+                            work.field(name, &ef.value);
+                        }
                     }
                 }
                 cw.skip(&["type"]);
@@ -473,6 +577,9 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
         works.push(m);
     }
     works.extend(others);
+    if works.is_empty() && refused > 0 {
+        return Ok(());
+    }
     if works.is_empty() {
         return c.reject(
             "unknown",
@@ -503,6 +610,66 @@ fn item_cxf(c: &mut Collector, item: &Value, record: &str, folder: Option<&str>)
     Ok(())
 }
 
+/// The standard's PKCS#8 becomes the OpenSSH text the vault keeps. Text that is already a PEM or OpenSSH key is kept
+/// as it is; anything else is kept and listed, never dropped.
+fn ssh_secret(work: &mut Work, value: &str, comment: &str, prefix: &str) {
+    if value.trim_start().starts_with("-----BEGIN") {
+        work.secret("private_key", value);
+        return;
+    }
+    match crate::ssh::from_exchange(value, comment) {
+        Some(stored) => {
+            work.secret("private_key", &stored.private_key);
+            work.field("public_key", &stored.public_key);
+        }
+        None => {
+            work.secret("private_key", value);
+            work.unmapped(format!(
+                "{prefix}.privateKey (not a key this vault can use)"
+            ));
+        }
+    }
+}
+
+/// `fido2Extensions`: the PRF secrets and the largeBlob are carried; anything else is listed.
+fn passkey_extensions(
+    ext: &mut Walk<'_>,
+    source: &mut ExchangedPasskey,
+    work: &mut Work,
+    prefix: &str,
+) {
+    if let Some(mut hmac) = ext.obj("hmacCredentials").and_then(Walk::new) {
+        let algorithm = hmac.text("algorithm").unwrap_or("").to_string();
+        let with_uv = Zeroizing::new(hmac.text("credWithUV").unwrap_or("").to_string());
+        let without_uv = Zeroizing::new(hmac.text("credWithoutUV").unwrap_or("").to_string());
+        // The standard says to ignore an algorithm an importer does not know.
+        if algorithm.eq_ignore_ascii_case("hmac-sha256") {
+            source.hmac = Some(ExchangedHmac {
+                with_uv,
+                without_uv,
+            });
+        } else {
+            work.unmapped(format!("{prefix}.fido2Extensions.hmacCredentials"));
+        }
+    }
+    if let Some(mut blob) = ext.obj("largeBlob").and_then(Walk::new) {
+        let size = blob.scalar("uncompressedSize").and_then(|t| t.parse().ok());
+        let data = blob.text("data").map(str::to_string);
+        match (size, data) {
+            (Some(uncompressed_size), Some(data)) => {
+                source.large_blob = Some(ExchangedLargeBlob {
+                    uncompressed_size,
+                    data,
+                });
+            }
+            _ => work.unmapped(format!("{prefix}.fido2Extensions.largeBlob")),
+        }
+    }
+    for left in ext.leftover(&format!("{prefix}.fido2Extensions.")) {
+        work.unmapped(left);
+    }
+}
+
 // ---- export ----
 
 /// One value: plain text, or a concealed string for a secret. The reader takes `value` and ignores the rest.
@@ -516,7 +683,7 @@ struct Field<'a> {
 fn field(value: &str, secret: bool) -> Field<'_> {
     Field {
         value,
-        field_type: if secret { "concealed-string" } else { "text" },
+        field_type: if secret { "concealed-string" } else { "string" },
     }
 }
 
@@ -540,7 +707,13 @@ enum Cred<'a> {
         password: Option<Field<'a>>,
     },
     Totp {
-        secret: Field<'a>,
+        /// Base32, without padding.
+        secret: Concealed,
+        period: u64,
+        digits: u32,
+        algorithm: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        issuer: Option<String>,
     },
     Note {
         content: Field<'a>,
@@ -561,37 +734,26 @@ enum Cred<'a> {
         #[serde(rename = "validFrom", skip_serializing_if = "Option::is_none")]
         valid_from: Option<Field<'a>>,
     },
-    Passkey {
-        #[serde(rename = "rpId")]
-        rp_id: &'a str,
-        #[serde(rename = "credentialId", skip_serializing_if = "Option::is_none")]
-        credential_id: Option<&'a str>,
-        #[serde(rename = "userHandle", skip_serializing_if = "Option::is_none")]
-        user_handle: Option<&'a str>,
-        #[serde(rename = "userName", skip_serializing_if = "Option::is_none")]
-        user_name: Option<&'a str>,
-        #[serde(rename = "userDisplayName", skip_serializing_if = "Option::is_none")]
-        user_display_name: Option<&'a str>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        key: Option<&'a str>,
-    },
+    Passkey(Box<PasskeyWire>),
     SshKey {
-        #[serde(rename = "privateKey", skip_serializing_if = "Option::is_none")]
-        private_key: Option<Field<'a>>,
+        #[serde(rename = "keyType")]
+        key_type: String,
+        #[serde(rename = "privateKey")]
+        private_key: Concealed,
         #[serde(rename = "keyComment", skip_serializing_if = "Option::is_none")]
-        key_comment: Option<&'a str>,
+        key_comment: Option<String>,
     },
     ApiKey {
         #[serde(skip_serializing_if = "Option::is_none")]
         key: Option<Field<'a>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<&'a str>,
+        username: Option<Field<'a>>,
         #[serde(rename = "keyType", skip_serializing_if = "Option::is_none")]
-        key_type: Option<&'a str>,
+        key_type: Option<Field<'a>>,
         #[serde(rename = "expiryDate", skip_serializing_if = "Option::is_none")]
-        expiry_date: Option<&'a str>,
+        expiry_date: Option<Field<'a>>,
         #[serde(rename = "validFrom", skip_serializing_if = "Option::is_none")]
-        valid_from: Option<&'a str>,
+        valid_from: Option<Field<'a>>,
     },
     CustomFields {
         fields: Vec<Custom<'a>>,
@@ -601,8 +763,12 @@ enum Cred<'a> {
 #[derive(Serialize)]
 struct CxfDoc<'a> {
     version: CxfVersion,
+    #[serde(rename = "exporterRpId")]
+    exporter_rp_id: &'a str,
     #[serde(rename = "exporterDisplayName")]
     exporter: &'a str,
+    /// Unix seconds.
+    timestamp: u64,
     accounts: Vec<CxfAccount<'a>>,
 }
 
@@ -612,16 +778,26 @@ struct CxfVersion {
     minor: u8,
 }
 
+/// The vault is one account. The standard requires the name and address; a vault has neither.
 #[derive(Serialize)]
 struct CxfAccount<'a> {
-    items: Vec<CxfItem<'a>>,
+    id: String,
+    username: &'a str,
+    email: &'a str,
     collections: Vec<CxfCollection<'a>>,
+    items: Vec<CxfItem<'a>>,
 }
 
 #[derive(Serialize)]
 struct CxfCollection<'a> {
+    id: String,
     title: &'a str,
-    items: Vec<CxfItem<'a>>,
+    items: Vec<CxfLink>,
+}
+
+#[derive(Serialize)]
+struct CxfLink {
+    item: String,
 }
 
 #[derive(Serialize)]
@@ -639,6 +815,157 @@ struct CxfItem<'a> {
 #[derive(Serialize)]
 struct CxfScope<'a> {
     urls: Vec<&'a str>,
+    #[serde(rename = "androidApps")]
+    android_apps: [(); 0],
+}
+
+/// A string that is zeroed when it drops.
+struct Concealed(Zeroizing<String>);
+
+impl Serialize for Concealed {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+#[derive(Serialize)]
+struct PasskeyWire {
+    #[serde(rename = "credentialId")]
+    credential_id: String,
+    #[serde(rename = "rpId")]
+    rp_id: String,
+    username: String,
+    #[serde(rename = "userDisplayName")]
+    user_display_name: String,
+    #[serde(rename = "userHandle")]
+    user_handle: String,
+    key: Concealed,
+    #[serde(rename = "fido2Extensions", skip_serializing_if = "Option::is_none")]
+    extensions: Option<ExtensionsWire>,
+}
+
+#[derive(Serialize)]
+struct ExtensionsWire {
+    #[serde(rename = "hmacCredentials", skip_serializing_if = "Option::is_none")]
+    hmac: Option<HmacWire>,
+    #[serde(rename = "largeBlob", skip_serializing_if = "Option::is_none")]
+    large_blob: Option<LargeBlobWire>,
+}
+
+#[derive(Serialize)]
+struct HmacWire {
+    algorithm: &'static str,
+    #[serde(rename = "credWithUV")]
+    with_uv: Concealed,
+    #[serde(rename = "credWithoutUV")]
+    without_uv: Concealed,
+}
+
+#[derive(Serialize)]
+struct LargeBlobWire {
+    #[serde(rename = "uncompressedSize")]
+    uncompressed_size: u64,
+    data: String,
+}
+
+impl From<ExchangedPasskey> for PasskeyWire {
+    fn from(p: ExchangedPasskey) -> PasskeyWire {
+        let extensions = (p.hmac.is_some() || p.large_blob.is_some()).then(|| ExtensionsWire {
+            hmac: p.hmac.map(|h| HmacWire {
+                algorithm: "hmac-sha256",
+                with_uv: Concealed(h.with_uv),
+                without_uv: Concealed(h.without_uv),
+            }),
+            large_blob: p.large_blob.map(|b| LargeBlobWire {
+                uncompressed_size: b.uncompressed_size,
+                data: b.data,
+            }),
+        });
+        PasskeyWire {
+            credential_id: p.credential_id,
+            rp_id: p.rp_id,
+            username: p.user_name,
+            user_display_name: p.user_display_name,
+            user_handle: p.user_handle,
+            key: Concealed(p.key),
+            extensions,
+        }
+    }
+}
+
+/// The passkey in exchange form, from the record the passkey store keeps. `None` for one that must stay: a damaged
+/// record, or a device-bound credential.
+fn from_record(record: &str) -> Option<PasskeyWire> {
+    let credential = PasskeyCredential::from_json_bytes(record.as_bytes()).ok()?;
+    Some(credential.to_exchange().ok()?.into())
+}
+
+const LOOSE_PASSKEY_FIELDS: [&str; 5] = [
+    "rp_id",
+    "credential_id",
+    "user_handle",
+    "user_name",
+    "user_display_name",
+];
+
+/// As [`from_record`], for a passkey kept as loose fields. `None` unless they make a whole, usable passkey: a file
+/// with an empty key or a mis-spelled id would be refused, or worse accepted, by the other side.
+fn from_loose(fields: &BTreeMap<&str, &str>, key: &str) -> Option<PasskeyWire> {
+    let value = |name: &str| fields.get(name).copied().unwrap_or_default().to_string();
+    let id = value("credential_id");
+    // A Bitwarden import kept its UUID spelling, which also reads as (wrong) base64url.
+    let credential_id = if id.len() == 36 || id.starts_with("b64.") {
+        crate::bitwarden::credential_id(&id)?
+    } else {
+        id
+    };
+    let source = ExchangedPasskey {
+        credential_id,
+        rp_id: value("rp_id"),
+        user_handle: value("user_handle"),
+        user_name: value("user_name"),
+        user_display_name: value("user_display_name"),
+        key: Zeroizing::new(key.to_string()),
+        hmac: None,
+        large_blob: None,
+    };
+    let credential = PasskeyCredential::from_exchange(&source, 0).ok()?;
+    Some(credential.to_exchange().ok()?.into())
+}
+
+/// The `totp` credential for a stored seed: base32, or an `otpauth://totp/` URI with its parameters. `None` for a
+/// value the standard has no place for.
+fn totp<'a>(seed: &str) -> Option<Cred<'a>> {
+    rightkit_password_vault::totp::parse(seed).ok()?;
+    let seed = seed.trim();
+    let mut secret = seed;
+    let (mut period, mut digits) = (30, 6);
+    let mut algorithm = "sha1".to_string();
+    let mut issuer = None;
+    if let Some((_, query)) = seed.split_once('?') {
+        for (name, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
+            match name.to_ascii_lowercase().as_str() {
+                "secret" => secret = value,
+                "period" => period = value.parse().ok()?,
+                "digits" => digits = value.parse().ok()?,
+                "algorithm" => algorithm = value.to_ascii_lowercase(),
+                "issuer" => issuer = Some(value.replace("%20", " ")),
+                _ => {}
+            }
+        }
+    }
+    let secret = secret
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    Some(Cred::Totp {
+        secret: Concealed(Zeroizing::new(secret)),
+        period,
+        digits,
+        algorithm,
+        issuer,
+    })
 }
 
 /// Writes `items` as a FIDO Credential Exchange document (version 1.0) in a buffer of exactly its size. Each credential
@@ -655,36 +982,53 @@ pub fn to_cxf(
         versions_left_out: items.iter().map(|i| i.versions_left_out).sum(),
         not_carried: items.iter().flat_map(ExportItem::lost_files).collect(),
     };
-    let mut loose = Vec::new();
-    let mut grouped: BTreeMap<&str, Vec<CxfItem<'_>>> = BTreeMap::new();
+    let mut all = Vec::with_capacity(items.len());
+    let mut grouped: BTreeMap<&str, Vec<CxfLink>> = BTreeMap::new();
     for (n, item) in items.iter().enumerate() {
         let written = write_item(item, n, &mut report.not_carried);
-        if item.collection.is_empty() {
-            loose.push(written);
-        } else {
+        if !item.collection.is_empty() {
             grouped
                 .entry(item.collection.as_str())
                 .or_default()
-                .push(written);
+                .push(CxfLink {
+                    item: written.id.clone(),
+                });
         }
+        all.push(written);
     }
     let collections = grouped
         .into_iter()
-        .map(|(title, members)| CxfCollection {
+        .enumerate()
+        .map(|(n, (title, members))| CxfCollection {
+            id: document_id("collection", n),
             title,
             items: members,
         })
         .collect();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let doc = CxfDoc {
         version: CxfVersion { major: 1, minor: 0 },
+        // No relying party id is passed in; the app's name stands for the exporter.
+        exporter_rp_id: exporter,
         exporter,
+        timestamp: now,
         accounts: vec![CxfAccount {
-            items: loose,
+            id: document_id("account", 0),
+            username: "",
+            email: "",
             collections,
+            items: all,
         }],
     };
     let bytes = json_exact(&doc)?;
     Ok((bytes, report))
+}
+
+/// An id that is unique within one document, in the base64url the standard requires.
+fn document_id(kind: &str, n: usize) -> String {
+    Base64UrlUnpadded::encode_string(format!("{kind}-{}", n + 1).as_bytes())
 }
 
 fn not_carried(item: &ExportItem, name: &str) -> NotCarried {
@@ -740,10 +1084,11 @@ fn write_item<'a>(item: &'a ExportItem, n: usize, dropped: &mut Vec<NotCarried>)
                     password: pass.map(|p| field(p, true)),
                 });
             }
-            if let Some(seed) = take(&mut secrets, "totp_seed") {
-                credentials.push(Cred::Totp {
-                    secret: field(seed, true),
-                });
+            if let Some(&seed) = secrets.get("totp_seed") {
+                if let Some(credential) = totp(seed) {
+                    secrets.remove("totp_seed");
+                    credentials.push(credential);
+                }
             }
             if let Some(text) = take(&mut secrets, "note") {
                 credentials.push(Cred::Note {
@@ -767,28 +1112,72 @@ fn write_item<'a>(item: &'a ExportItem, n: usize, dropped: &mut Vec<NotCarried>)
             expiry_date: take(&mut fields, "expiry").map(|v| field(v, false)),
             valid_from: take(&mut fields, "valid_from").map(|v| field(v, false)),
         }),
-        ItemKind::Passkey if fields.contains_key("rp_id") => credentials.push(Cred::Passkey {
-            rp_id: take(&mut fields, "rp_id").unwrap_or_default(),
-            credential_id: take(&mut fields, "credential_id"),
-            user_handle: take(&mut fields, "user_handle"),
-            user_name: take(&mut fields, "user_name"),
-            user_display_name: take(&mut fields, "user_display_name"),
-            key: take(&mut secrets, "private_key"),
-        }),
-        ItemKind::SshKey => credentials.push(Cred::SshKey {
-            private_key: take(&mut secrets, "private_key").map(|v| field(v, true)),
-            key_comment: take(&mut fields, "comment"),
-        }),
+        ItemKind::Passkey => {
+            if let Some(record) = take(&mut secrets, PASSKEY_RECORD_FIELD) {
+                match from_record(record) {
+                    Some(passkey) => {
+                        // The record holds these two; they are written from it.
+                        fields.remove("rp_id");
+                        fields.remove("credential_id");
+                        username = None;
+                        credentials.push(Cred::Passkey(Box::new(passkey)));
+                    }
+                    None => dropped.push(not_carried(item, "passkey")),
+                }
+            } else if fields.contains_key("rp_id") {
+                // A passkey item imported before records were kept.
+                let key = take(&mut secrets, "private_key").unwrap_or_default();
+                match from_loose(&fields, key) {
+                    Some(passkey) => {
+                        for name in LOOSE_PASSKEY_FIELDS {
+                            fields.remove(name);
+                        }
+                        username = None;
+                        credentials.push(Cred::Passkey(Box::new(passkey)));
+                    }
+                    None => dropped.push(not_carried(item, "passkey")),
+                }
+            }
+        }
+        ItemKind::SshKey => {
+            let exchanged = secrets
+                .get("private_key")
+                .and_then(|text| crate::ssh::to_exchange(text, secrets.get("password").copied()));
+            // A key that cannot be written the standard way stays in the labelled fields, where nothing is lost.
+            if let Some(key) = exchanged {
+                secrets.remove("private_key");
+                // The exchanged key is unprotected, and the public half is derived from it.
+                secrets.remove("password");
+                fields.remove("public_key");
+                fields.remove("key_type");
+                let comment = take(&mut fields, "comment")
+                    .map(str::to_string)
+                    .unwrap_or(key.comment);
+                credentials.push(Cred::SshKey {
+                    key_type: key.key_type,
+                    private_key: Concealed(key.private_key),
+                    key_comment: (!comment.is_empty()).then_some(comment),
+                });
+            }
+        }
         ItemKind::ApiCredential => credentials.push(Cred::ApiKey {
             key: take(&mut secrets, "token").map(|v| field(v, true)),
-            username: username.take(),
-            key_type: take(&mut fields, "key_type"),
-            expiry_date: take(&mut fields, "expiry"),
-            valid_from: take(&mut fields, "valid_from"),
+            username: username.take().map(|v| field(v, false)),
+            key_type: take(&mut fields, "key_type").map(|v| field(v, false)),
+            expiry_date: take(&mut fields, "expiry").map(|v| field(v, false)),
+            valid_from: take(&mut fields, "valid_from").map(|v| field(v, false)),
         }),
-        ItemKind::Identity | ItemKind::Record | ItemKind::Passkey => {}
+        ItemKind::Identity | ItemKind::Record => {}
     }
-    if !kind_kept {
+    let unwritten_ssh = item.kind == ItemKind::SshKey
+        && !credentials.iter().any(|c| matches!(c, Cred::SshKey { .. }));
+    // A passkey that stayed behind comes back as something else.
+    if !kind_kept
+        || unwritten_ssh
+        || dropped
+            .iter()
+            .any(|d| d.item == item.title && d.field == "passkey")
+    {
         dropped.push(not_carried(item, &format!("kind {}", kind_key(item.kind))));
     }
 
@@ -803,14 +1192,14 @@ fn write_item<'a>(item: &'a ExportItem, n: usize, dropped: &mut Vec<NotCarried>)
         custom.push(Custom {
             label: "username",
             value: user,
-            field_type: "text",
+            field_type: "string",
         });
     }
     for (key, value) in fields {
         custom.push(Custom {
             label: custom_label(key, &labels),
             value,
-            field_type: "text",
+            field_type: "string",
         });
     }
     for (key, value) in secrets {
@@ -825,10 +1214,7 @@ fn write_item<'a>(item: &'a ExportItem, n: usize, dropped: &mut Vec<NotCarried>)
     let typed = credentials.iter().any(|c| {
         matches!(
             c,
-            Cred::CreditCard { .. }
-                | Cred::Passkey { .. }
-                | Cred::SshKey { .. }
-                | Cred::ApiKey { .. }
+            Cred::CreditCard { .. } | Cred::Passkey(_) | Cred::SshKey { .. } | Cred::ApiKey { .. }
         )
     });
     if typed {
@@ -854,11 +1240,12 @@ fn write_item<'a>(item: &'a ExportItem, n: usize, dropped: &mut Vec<NotCarried>)
     }
 
     CxfItem {
-        id: format!("item-{}", n + 1),
+        id: document_id("item", n),
         title: item.title.as_str(),
         favorite: meta.favorite.then_some(true),
         scope: CxfScope {
             urls: item.origins.iter().map(String::as_str).collect(),
+            android_apps: [],
         },
         tags: meta.tags.iter().map(String::as_str).collect(),
         credentials,
@@ -1002,6 +1389,312 @@ mod tests {
         )?;
         assert_eq!(batch.items.len(), 1);
         assert_eq!(batch.items[0].title, "Passport");
+        Ok(())
+    }
+
+    /// PKCS#8 for the P-256 scalar 1: a made-up key, small enough to write out.
+    fn made_up_key() -> String {
+        let mut der = vec![
+            0x30, 0x41, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+            0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x27,
+            0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20,
+        ];
+        der.extend_from_slice(&[0u8; 31]);
+        der.push(1);
+        Base64UrlUnpadded::encode_string(&der)
+    }
+
+    /// A document as another manager writes it: collections name their items by id.
+    fn from_elsewhere(credential_id: &str, key: &str) -> Vec<u8> {
+        let secret = Base64UrlUnpadded::encode_string(&[5u8; 32]);
+        serde_json::json!({
+            "version": { "major": 1, "minor": 0 },
+            "exporterRpId": "other.example", "exporterDisplayName": "Other", "timestamp": 1,
+            "accounts": [{
+                "id": "YQ", "username": "", "email": "",
+                "collections": [{ "id": "Yw", "title": "Work", "items": [{ "item": "aQ" }] }],
+                "items": [{ "id": "aQ", "title": "Example", "credentials": [{
+                    "type": "passkey", "credentialId": credential_id, "rpId": "example.com",
+                    "username": "ada@example.com", "userDisplayName": "Ada", "userHandle": "AQID",
+                    "key": key,
+                    "fido2Extensions": { "hmacCredentials": {
+                        "algorithm": "hmac-sha256", "credWithUV": secret, "credWithoutUV": secret
+                    } }
+                }] }]
+            }]
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn read(bytes: &[u8]) -> Result<ImportBatch> {
+        crate::import(
+            SourceFormat::CredentialExchangeJson,
+            bytes,
+            &Limits::default(),
+        )
+    }
+
+    fn json(bytes: &[u8]) -> Result<Value> {
+        serde_json::from_slice(bytes).map_err(|_| Error::format("line 1", "not JSON"))
+    }
+
+    #[test]
+    fn a_passkey_from_elsewhere_is_saved_once_and_exported_with_its_key() -> Result<()> {
+        use rightkit_password_vault::{KdfParams, Vault};
+
+        use crate::commit::{commit, CommitOptions};
+
+        let first = Base64UrlUnpadded::encode_string(&[1u8; 16]);
+        let second = Base64UrlUnpadded::encode_string(&[2u8; 16]);
+        let batch = read(&from_elsewhere(&first, &made_up_key()))?;
+        let passkey = batch.items.first();
+        assert_eq!(passkey.and_then(|p| p.folder.as_deref()), Some("Work"));
+        assert_eq!(
+            passkey.and_then(|p| p.username.as_deref()),
+            Some("ada@example.com")
+        );
+        let record = passkey.and_then(|p| p.secrets.get(PASSKEY_RECORD_FIELD));
+        let credential =
+            record.and_then(|r| PasskeyCredential::from_json_bytes(r.expose().as_bytes()).ok());
+        assert!(credential.is_some_and(|c| c.prf_enabled()));
+
+        let mut vault = Vault::create_in_memory(
+            "correct horse battery staple",
+            "Personal",
+            KdfParams::minimum(),
+        )?;
+        let options = CommitOptions::default();
+        assert_eq!(commit(&mut vault, batch, &options, 1)?.saved, 1);
+        let again = read(&from_elsewhere(&first, &made_up_key()))?;
+        assert_eq!(commit(&mut vault, again, &options, 2)?.skipped_present, 1);
+        // A second passkey for the same site and account is another passkey, not a conflicting copy.
+        let other = read(&from_elsewhere(&second, &made_up_key()))?;
+        assert_eq!(commit(&mut vault, other, &options, 3)?.saved, 1);
+
+        let items = crate::collect_from_vault(&vault)?;
+        let (bytes, report) = write(&items)?;
+        assert!(report.not_carried.iter().all(|n| n.field != "passkey"));
+        let doc = json(&bytes)?;
+        let written = doc.pointer("/accounts/0/items/0/credentials/0");
+        let member = |name: &str| {
+            written
+                .and_then(|w| w.pointer(name))
+                .and_then(Value::as_str)
+        };
+        assert_eq!(member("/type"), Some("passkey"));
+        assert_eq!(member("/username"), Some("ada@example.com"));
+        assert_eq!(member("/userHandle"), Some("AQID"));
+        assert_eq!(
+            member("/fido2Extensions/hmacCredentials/algorithm"),
+            Some("hmac-sha256")
+        );
+        let back = read(&bytes)?;
+        assert_eq!(back.items.len(), 2);
+        assert!(back.report.must_register_again.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_passkey_of_another_algorithm_is_listed_to_register_again() -> Result<()> {
+        let mut ed25519 = vec![
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        ed25519.extend_from_slice(&[9u8; 32]);
+        let id = Base64UrlUnpadded::encode_string(&[1u8; 16]);
+        let key = Base64UrlUnpadded::encode_string(&ed25519);
+        let batch = read(&from_elsewhere(&id, &key))?;
+        assert!(batch.items.is_empty());
+        assert_eq!(
+            batch
+                .report
+                .must_register_again
+                .iter()
+                .map(|r| r.rp_id.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("example.com")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_one_time_code_is_written_as_the_standard_shapes_it() -> Result<()> {
+        const URI: &str =
+            "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=60&digits=8&algorithm=SHA256";
+        let mut login = item(ItemKind::Login, "Example");
+        login
+            .secrets
+            .insert("totp_seed".to_string(), SecretString::new(URI.to_string()));
+        let (bytes, _) = write(&[login])?;
+        let doc = json(&bytes)?;
+        let written = doc.pointer("/accounts/0/items/0/credentials/0");
+        assert_eq!(
+            written.and_then(|w| w.get("secret")),
+            Some(&Value::from("JBSWY3DPEHPK3PXP"))
+        );
+        assert_eq!(
+            written.and_then(|w| w.get("period")),
+            Some(&Value::from(60))
+        );
+        assert_eq!(written.and_then(|w| w.get("digits")), Some(&Value::from(8)));
+        let back = read(&bytes)?;
+        let code = |seed: &str| {
+            rightkit_password_vault::totp::parse(seed)
+                .and_then(|p| rightkit_password_vault::totp::code(&p, 59))
+        };
+        let seed = back.items.first().and_then(|i| i.secrets.get("totp_seed"));
+        assert_eq!(code(seed.map_or("", |s| s.expose()))?, code(URI)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_padded_credential_id_is_stored_as_the_passkey_store_writes_it() -> Result<()> {
+        let bare = Base64UrlUnpadded::encode_string(&[1u8; 16]);
+        let batch = read(&from_elsewhere(&format!("{bare}=="), &made_up_key()))?;
+        let stored = batch
+            .items
+            .first()
+            .and_then(|i| i.fields.get("credential_id"));
+        assert_eq!(stored, Some(&bare));
+        Ok(())
+    }
+
+    #[test]
+    fn a_loose_passkey_is_exported_whole_or_not_at_all() -> Result<()> {
+        let loose = |title: &str, key: Option<String>| {
+            let mut item = item(ItemKind::Passkey, title);
+            for (name, value) in [
+                ("rp_id", "example.com"),
+                ("credential_id", "00112233-4455-6677-8899-aabbccddeeff"),
+                ("user_handle", "AQID"),
+            ] {
+                item.fields.insert(name.to_string(), value.to_string());
+            }
+            if let Some(key) = key {
+                item.secrets
+                    .insert("private_key".to_string(), SecretString::new(key));
+            }
+            item
+        };
+        let (bytes, report) =
+            write(&[loose("whole", Some(made_up_key())), loose("keyless", None)])?;
+        let doc = json(&bytes)?;
+        assert_eq!(
+            doc.pointer("/accounts/0/items/0/credentials/0/credentialId"),
+            Some(&Value::from("ABEiM0RVZneImaq7zN3u_w"))
+        );
+        assert!(report.not_carried.contains(&NotCarried {
+            item: "keyless".to_string(),
+            field: "passkey".to_string(),
+        }));
+        let back = read(&bytes)?;
+        assert!(back.report.must_register_again.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_bound_passkey_leaves_no_key_in_the_file() -> Result<()> {
+        let key = made_up_key();
+        let record = serde_json::json!({
+            "v": 1, "credential_id": "AQEBAQEBAQEBAQEBAQEBAQ", "rp_id": "example.com",
+            "user_handle": "AQID", "user_name": "ada", "user_display_name": "Ada", "algorithm": -7,
+            "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE", "sign_count": 0,
+            "sign_count_policy": "increment", "created_at": 1, "discoverable": true,
+            "backup_eligible": false, "backup_state": false
+        })
+        .to_string();
+        let mut bound = item(ItemKind::Passkey, "bound");
+        bound
+            .fields
+            .insert("rp_id".to_string(), "example.com".to_string());
+        bound
+            .secrets
+            .insert(PASSKEY_RECORD_FIELD.to_string(), SecretString::new(record));
+        let (bytes, report) = write(&[bound])?;
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("private_key") && !text.contains(&key));
+        assert!(!text.contains("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"));
+        assert!(report.not_carried.iter().any(|n| n.field == "passkey"));
+        Ok(())
+    }
+
+    #[test]
+    fn code_settings_the_vault_cannot_read_keep_the_seed_and_are_listed() -> Result<()> {
+        let document = serde_json::json!({
+            "version": { "major": 1, "minor": 0 },
+            "accounts": [{ "items": [{ "title": "Odd", "credentials": [{
+                "type": "totp", "secret": "JBSWY3DPEHPK3PXP", "period": 30, "digits": 6,
+                "algorithm": "made-up"
+            }] }] }]
+        });
+        let batch = read(document.to_string().as_bytes())?;
+        let seed = batch.items.first().and_then(|i| i.secrets.get("totp_seed"));
+        assert_eq!(seed.map(|s| s.expose()), Some("JBSWY3DPEHPK3PXP"));
+        assert!(batch
+            .report
+            .unmapped
+            .iter()
+            .any(|u| u.fields.iter().any(|f| f.contains("algorithm"))));
+        Ok(())
+    }
+
+    #[test]
+    fn an_ssh_key_crosses_as_pkcs8_and_comes_back_the_same_key() -> Result<()> {
+        use p256::elliptic_curve::sec1::ToSec1Point as _;
+        use ssh_key::private::{EcdsaKeypair, Ed25519Keypair, KeypairData, PrivateKey};
+
+        let p256 = p256::SecretKey::from_slice(&[7u8; 32]).map_err(|_| Error::Crypto("key"))?;
+        let made = [
+            KeypairData::Ed25519(Ed25519Keypair::from_seed(&[3u8; 32])),
+            KeypairData::Ecdsa(EcdsaKeypair::NistP256 {
+                public: p256.public_key().to_sec1_point(false),
+                private: p256.into(),
+            }),
+        ];
+        for data in made {
+            let key = PrivateKey::new(data, "made-up").map_err(|_| Error::Crypto("key"))?;
+            let text = key
+                .to_openssh(ssh_key::LineEnding::LF)
+                .map_err(|_| Error::Crypto("key"))?;
+            let mut held = item(ItemKind::SshKey, "Server");
+            held.secrets.insert(
+                "private_key".to_string(),
+                SecretString::new(text.to_string()),
+            );
+            let (bytes, report) = write(&[held])?;
+            assert!(report.not_carried.is_empty(), "{:?}", report.not_carried);
+            let doc = json(&bytes)?;
+            let written = doc.pointer("/accounts/0/items/0/credentials/0");
+            let member = |name: &str| written.and_then(|w| w.get(name)).and_then(Value::as_str);
+            assert_eq!(member("keyType"), Some(key.algorithm().as_str()));
+            let der = member("privateKey")
+                .and_then(|v| Base64UrlUnpadded::decode_vec(v).ok())
+                .unwrap_or_default();
+            assert_eq!(der.first(), Some(&0x30), "a DER sequence");
+
+            let back = read(&bytes)?;
+            let stored = back
+                .items
+                .first()
+                .and_then(|i| i.secrets.get("private_key"));
+            let again = PrivateKey::from_openssh(stored.map_or("", |s| s.expose()))
+                .map_err(|_| Error::Crypto("not OpenSSH"))?;
+            assert_eq!(again.public_key().key_data(), key.public_key().key_data());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_ssh_key_that_cannot_be_converted_is_kept_and_reported() -> Result<()> {
+        let mut held = item(ItemKind::SshKey, "Server");
+        held.secrets.insert(
+            "private_key".to_string(),
+            SecretString::new("not a key".to_string()),
+        );
+        let (bytes, report) = write(&[held])?;
+        assert!(report.not_carried.iter().any(|n| n.field == "kind ssh_key"));
+        assert!(String::from_utf8_lossy(&bytes).contains("not a key"));
         Ok(())
     }
 }

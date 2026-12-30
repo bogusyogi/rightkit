@@ -3,7 +3,7 @@
 //! * [`Session::open`]: the read-write session. It holds this process's claim on the vault files for its whole life, so the
 //!   calls of one process never read-modify-write the file at once. A claim from another thread waits for the release. A
 //!   claim from the thread that holds one answers `locked` at once, because it could only wait for itself. Another process
-//!   writing the same file is not excluded.
+//!   writing the same file is excluded only by the write lock the operations in `ops` and `phone` take (`filelock`).
 //! * [`Session::open_read_only`] and [`Session::open_from_bytes`]: a read-only copy. It takes no claim and has no method
 //!   that writes, so the vault file is never written through it.
 //!
@@ -22,10 +22,10 @@ use std::time::Duration;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
 use rightkit_password_vault::{
-    fills_on, template, Error as VaultError, ItemKind, ItemSummary, Origin, RootKey, SecretString,
-    Vault, VaultItemReader, AGENT_COLLECTION,
+    fills_on, template, totp, Error as VaultError, ItemKind, ItemSummary, Origin, RootKey,
+    SecretString, Vault, VaultItemReader, AGENT_COLLECTION,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -67,7 +67,7 @@ static VAULT_RELEASED: Condvar = Condvar::new();
 
 /// A claim held for the life of one session or one call. Dropping it releases the claim.
 #[derive(Debug)]
-struct ProcessClaim {
+pub(crate) struct ProcessClaim {
     _private: (),
 }
 
@@ -80,11 +80,11 @@ fn claim_state() -> MutexGuard<'static, ClaimState> {
 
 /// How long a claim waits for another thread's. A handle nobody closed must not hang every later call. Tests share one
 /// claim, so theirs may queue for longer.
-const CLAIM_WAIT: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
+pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
 
 /// Claims the vault files for this process. A claim from another thread waits up to `wait` for that thread to release its
 /// claim, then answers `locked`. A claim from the thread that already holds one answers `locked` at once.
-fn claim_process(wait: Duration) -> Result<ProcessClaim, Failure> {
+pub(crate) fn claim_process(wait: Duration) -> Result<ProcessClaim, Failure> {
     let me = std::thread::current().id();
     let mut state = claim_state();
     if state.held && state.holder == Some(me) {
@@ -141,6 +141,36 @@ struct Identities {
     version: u32,
     passwords: Vec<PasswordIdentity>,
     passkeys: Vec<PasskeyIdentity>,
+    /// Logins that hold a one-time code seed and name a site: never the seed or a code.
+    one_time_codes: Vec<PasswordIdentity>,
+}
+
+/// One login the person can pick a value from.
+#[derive(Serialize)]
+struct LoginEntry {
+    record_id: String,
+    title: String,
+    user: String,
+    /// The saved origin a fill would be for: the first that the system asked about, else the first saved.
+    origin: String,
+    has_password: bool,
+    has_one_time_code: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntriesRequest {
+    /// The services the system asked about. Empty means every login.
+    #[serde(default)]
+    services: Vec<String>,
+    #[serde(default)]
+    codes_only: bool,
+}
+
+#[derive(Serialize)]
+struct OneTimeCodeReply<'a> {
+    code: &'a str,
+    valid_for_seconds: u64,
 }
 
 #[derive(Serialize)]
@@ -223,6 +253,12 @@ pub(crate) fn read_selected_password(
         .login_password(&layout.login_password_field)
         .map_err(classify)?;
     Ok((item, password))
+}
+
+fn has_code_seed(item: &ItemSummary) -> bool {
+    item.secret_fields
+        .iter()
+        .any(|f| f == totp::SEED_FIELD || f == totp::FALLBACK_SEED_FIELD)
 }
 
 fn password_origin(service_url: &str) -> Result<Origin, Failure> {
@@ -327,6 +363,7 @@ pub fn password_candidates_at(
         version: 1,
         passwords,
         passkeys: Vec::new(),
+        one_time_codes: Vec::new(),
     })
     .map_err(|_| Failure::internal("identity json"))
 }
@@ -393,6 +430,7 @@ impl Session {
     /// https origin.
     pub fn identities_json(&self) -> Result<Vec<u8>, Failure> {
         let mut passwords = Vec::new();
+        let mut one_time_codes = Vec::new();
         for item in store::visible_items(&self.vault)? {
             if item.kind != ItemKind::Login || passwords.len() >= MAX_IDENTITIES {
                 continue;
@@ -407,6 +445,15 @@ impl Session {
             let has_password = item
                 .secret_fields
                 .contains(&self.layout.login_password_field);
+            if has_code_seed(&item) && !origins.is_empty() && one_time_codes.len() < MAX_IDENTITIES
+            {
+                one_time_codes.push(PasswordIdentity {
+                    record_id: item.id.clone(),
+                    title: item.title.clone(),
+                    user: user.clone(),
+                    origins: origins.clone(),
+                });
+            }
             if user.is_empty() || origins.is_empty() || !has_password {
                 continue;
             }
@@ -435,8 +482,83 @@ impl Session {
             version: 1,
             passwords,
             passkeys,
+            one_time_codes,
         })
         .map_err(|_| Failure::internal("identity json"))
+    }
+
+    /// The logins a person may pick a value from, as JSON `{entries: [...]}`, names only. `request_json` is
+    /// `{services?: [url], codes_only?: bool}`: with services, only logins saved for exactly one of them; with
+    /// `codes_only`, only those holding a one-time code seed.
+    pub fn login_entries_json(&self, request_json: &str) -> Result<Vec<u8>, Failure> {
+        let request: EntriesRequest = serde_json::from_str(request_json)
+            .map_err(|_| Failure::malformed("entries request"))?;
+        let asked: Vec<Origin> = request
+            .services
+            .iter()
+            .filter_map(|s| Origin::parse(s).ok())
+            .collect();
+        let mut entries = Vec::new();
+        for item in store::visible_items(&self.vault)? {
+            if item.kind != ItemKind::Login || entries.len() >= MAX_IDENTITIES {
+                continue;
+            }
+            let saved: Vec<Origin> = item
+                .origins
+                .iter()
+                .filter_map(|o| Origin::parse(o).ok())
+                .collect();
+            let chosen = if request.services.is_empty() {
+                saved.first()
+            } else {
+                asked.iter().find_map(|page| {
+                    saved
+                        .iter()
+                        .find(|own| fills_on(std::slice::from_ref(*own), page))
+                })
+            };
+            let user = item.username.clone().unwrap_or_default();
+            let has_password = !user.is_empty()
+                && item
+                    .secret_fields
+                    .contains(&self.layout.login_password_field);
+            let has_one_time_code = has_code_seed(&item);
+            let wanted = has_one_time_code || (has_password && !request.codes_only);
+            let Some(origin) = chosen.filter(|_| wanted) else {
+                continue;
+            };
+            entries.push(LoginEntry {
+                record_id: item.id,
+                title: item.title,
+                user,
+                origin: origin.to_string(),
+                has_password,
+                has_one_time_code,
+            });
+        }
+        serde_json::to_vec(&json!({ "entries": entries }))
+            .map_err(|_| Failure::internal("entries json"))
+    }
+
+    /// The current one-time code of login `record_id` as JSON `{code, valid_for_seconds}`, only when the login is saved
+    /// for `service_url` exactly. `now` is Unix seconds. The output holds the code: the caller zeroes it.
+    pub fn one_time_code_json(
+        &self,
+        record_id: &str,
+        service_url: &str,
+        now: u64,
+    ) -> Result<Zeroizing<Vec<u8>>, Failure> {
+        let page = password_origin(service_url)?;
+        let item = store::visible_item(&self.vault, record_id, "no such login")?;
+        authorize_password_fill(&item, &page, None)?;
+        if !has_code_seed(&item) {
+            return Err(Failure::new("not_found", "no one-time code in this login"));
+        }
+        let code = self.vault.totp(&item.id, now)?;
+        secret_json(&OneTimeCodeReply {
+            code: &code.code,
+            valid_for_seconds: code.valid_for_seconds,
+        })
     }
 
     /// One password as JSON `{user, password}`, released only when item `record_id` is a login whose saved origins
@@ -686,8 +808,7 @@ mod tests {
 
     fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         let layout = synthetic();
-        let (mut vault, _kit) =
-            Vault::create_in_memory(&password(), "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(&password(), "Personal", KdfParams::minimum())?;
         let collection = vault
             .collections()?
             .first()

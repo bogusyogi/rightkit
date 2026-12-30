@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Added phone sign-in, Contracts 1.2 recovery (returning rotated `new_recovery_code`), sync pass, and wipe C ABI entry points (`phone_ffi` / `phone_flow`).
+- Requires `rightkit-vault-provider` 0.1.4 and `rightkit-vault-sync` 0.3.0.
+
 ## 0.3.1
 
 - Requires `rightkit-vault-sync` 0.2.0. The native sync driver signs a device in again at once when the server asks for the device's own token, instead of up to a minute later.

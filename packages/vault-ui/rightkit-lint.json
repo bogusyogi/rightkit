@@ -1,0 +1,8 @@
+{
+  "webLogic": {
+    "roots": ["src"],
+    "allow": {
+      "src/clipboard.ts": ["clipboard"]
+    }
+  }
+}

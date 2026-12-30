@@ -1,0 +1,9 @@
+{
+  "webLogic": {
+    "roots": ["src"],
+    "allow": {
+      "src/signup.ts": ["fetch"],
+      "src/sync-fetch.ts": ["fetch"]
+    }
+  }
+}

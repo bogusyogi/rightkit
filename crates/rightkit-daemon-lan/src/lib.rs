@@ -64,23 +64,23 @@ pub use host_identity::{
     executable_name, locate_program, HostExpectation, HostIdentityError, HostIdentityReason,
     HostProcess,
 };
-#[cfg(unix)]
-pub use peer::verify_peer_is_current_user;
 #[cfg(windows)]
 pub use peer::{
     current_user_sid, owner_only_security_attributes, owner_only_security_attributes_with,
     pipe_security_attributes, verify_pipe_peer_is_current_user, verify_pipe_peer_is_sid,
     verify_pipe_server_is_current_user, OwnerOnlySecurityAttributes,
 };
+#[cfg(unix)]
+pub use peer::{verify_peer_is_current_user, verify_peer_uid_in};
 pub use peer::{
     AclEntry, IntegrityLabel, PeerError, PeerFailureKind, PeerIdentity, PeerRefusal,
     ACCESS_GENERIC_ALL, ACCESS_PIPE_OWNER_RW,
 };
 pub use peer_signature::{
     verify_authenticode, verify_held_authenticode, verify_held_windows_pinned_publisher,
-    verify_held_windows_publisher, verify_peer, AuthenticodeSigner, PeerPolicy, SignatureError,
-    SigningIdentity, WindowsNameAttribute, WindowsPinnedPublisher, WindowsPublisherPolicy,
-    WindowsPublisherRefusal, LICENSE_SNAPSHOT_METHOD,
+    verify_held_windows_publisher, verify_parent_signed, verify_peer, AuthenticodeSigner,
+    PeerPolicy, SignatureError, SigningIdentity, WindowsNameAttribute, WindowsPinnedPublisher,
+    WindowsPublisherPolicy, WindowsPublisherRefusal, LICENSE_SNAPSHOT_METHOD,
 };
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,

@@ -183,35 +183,11 @@ pub(crate) fn open_device_keys(
     (plain.len() == 64).then_some(plain)
 }
 
-/// The device id under which a recovery code is sealed. No device can have it: an id is 32 hex digits.
-const RECOVERY_CODE_SLOT: &str = "recovery-code";
-
-/// Seal a new recovery code under the key of the device key sets, bound to the account and to a slot of its own.
-pub(crate) fn seal_recovery_code(
-    root: &[u8; 32],
-    account: &str,
-    code: &str,
-) -> Result<EnvelopeWire> {
-    let key = hkdf32(None, root.as_slice(), DEVICE_KEYS_KEY_INFO)?;
-    seal_envelope(
-        &key,
-        &device_keys_aad(account, RECOVERY_CODE_SLOT),
-        code.as_bytes(),
-    )
-}
-
-pub(crate) fn open_recovery_code(
-    root: &[u8; 32],
-    account: &str,
-    envelope: &EnvelopeWire,
-) -> Option<Zeroizing<String>> {
-    let key = hkdf32(None, root.as_slice(), DEVICE_KEYS_KEY_INFO).ok()?;
-    let plain = open_envelope(
-        &key,
-        &device_keys_aad(account, RECOVERY_CODE_SLOT),
-        envelope,
-    )?;
-    core::str::from_utf8(&plain)
-        .ok()
-        .map(|code| Zeroizing::new(code.to_string()))
+/// The two 32-byte seeds inside the 64 bytes the session keeps: sign seed, then enc seed.
+pub(crate) fn seeds_of(seeds: &[u8; 64]) -> Result<(&[u8; 32], &[u8; 32])> {
+    let (sign, rest) = seeds
+        .split_first_chunk::<32>()
+        .ok_or_else(CoreError::internal)?;
+    let enc = <&[u8; 32]>::try_from(rest).map_err(|_| CoreError::internal())?;
+    Ok((sign, enc))
 }

@@ -21,6 +21,11 @@ struct MemoryState {
     rate_limits: BTreeMap<(Scope, i64), u64>,
     throttles: BTreeMap<(String, String, i64), u64>,
     device_challenges: BTreeMap<String, MemoryDeviceChallenge>,
+    worker_auth: BTreeMap<Scope, WorkerAuthRecord>,
+    auth_once: BTreeMap<String, i64>,
+    proof_attempts: BTreeMap<String, MemoryAttempts>,
+    vault_headers: BTreeMap<Scope, String>,
+    log_readers: BTreeMap<Scope, BTreeSet<DeviceId>>,
     pair_slots: BTreeMap<String, PairSlotRow>,
     pair_messages: BTreeMap<String, Vec<PairMessageRow>>,
     recovery: BTreeMap<Scope, MemoryRecoveryRow>,
@@ -67,11 +72,27 @@ struct MemoryLogRow {
     bytes_cum: u64,
     op_meta_json: String,
     ciphertext: Vec<u8>,
+    size_bytes: u64,
+}
+
+/// One row of `v2_proof_throttle`.
+#[derive(Clone, Copy)]
+struct MemoryAttempts {
+    window_start: i64,
+    failures: u64,
+    level: u32,
+    blocked_until: i64,
 }
 
 impl MemorySyncStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn state(&self) -> Result<std::sync::MutexGuard<'_, MemoryState>> {
+        self.inner
+            .lock()
+            .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))
     }
 
     /// Seed a roster entry and mirror its materialized `v2_devices` row (atomic pair).
@@ -238,6 +259,168 @@ impl MemorySyncStore {
             current.apply(entry).map_err(|_| ServerError::Corrupt)?;
         }
         Ok(roster)
+    }
+}
+
+#[async_trait(?Send)]
+impl AuthStore for MemorySyncStore {
+    async fn load_worker_auth(&self, scope: &Scope) -> Result<Option<WorkerAuthRecord>> {
+        Ok(self.state()?.worker_auth.get(scope).cloned())
+    }
+
+    async fn put_worker_auth(
+        &self,
+        scope: &Scope,
+        record: &WorkerAuthRecord,
+        expected: Option<&[u8; 32]>,
+        _now_ms: i64,
+    ) -> Result<bool> {
+        let mut guard = self.state()?;
+        if guard.worker_auth.get(scope).map(|r| &r.public_key) != expected {
+            return Ok(false);
+        }
+        guard.worker_auth.insert(scope.clone(), record.clone());
+        Ok(true)
+    }
+
+    async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
+        let mut guard = self.state()?;
+        if guard.auth_once.contains_key(id) {
+            return Ok(false);
+        }
+        guard.auth_once.insert(id.to_owned(), expires_at_ms);
+        Ok(true)
+    }
+
+    async fn take_once(&self, id: &str, now_ms: i64) -> Result<Option<i64>> {
+        let mut guard = self.state()?;
+        match guard.auth_once.get(id) {
+            Some(&expires_at) if expires_at >= now_ms => {
+                guard.auth_once.remove(id);
+                Ok(Some(expires_at))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    async fn count_proof_attempt(&self, key: &str, now_ms: i64) -> Result<i64> {
+        let mut guard = self.state()?;
+        let Some(row) = guard.proof_attempts.get_mut(key) else {
+            guard.proof_attempts.insert(
+                key.to_owned(),
+                MemoryAttempts {
+                    window_start: now_ms,
+                    failures: 1,
+                    level: 0,
+                    blocked_until: 0,
+                },
+            );
+            return Ok(0);
+        };
+        if row.blocked_until > now_ms {
+            return Ok(row.blocked_until);
+        }
+        let in_window = now_ms.saturating_sub(row.window_start) < PROOF_WINDOW_MS;
+        if in_window && row.failures >= PROOF_MAX_FAILURES {
+            let block = PROOF_WINDOW_MS
+                .saturating_mul(1_i64 << row.level.min(6))
+                .min(PROOF_MAX_BLOCK_MS);
+            row.blocked_until = now_ms.saturating_add(block);
+            row.level = row.level.saturating_add(1).min(6);
+            row.window_start = now_ms;
+            row.failures = 0;
+        } else {
+            if now_ms.saturating_sub(row.blocked_until.max(row.window_start))
+                >= PROOF_LEVEL_MEMORY_MS
+            {
+                row.level = 0;
+            }
+            if in_window && row.failures < PROOF_MAX_FAILURES {
+                row.failures = row.failures.saturating_add(1);
+            } else {
+                row.window_start = now_ms;
+                row.failures = 1;
+            }
+        }
+        Ok(row.blocked_until)
+    }
+
+    async fn clear_proof_attempts(&self, key: &str) -> Result<()> {
+        self.state()?.proof_attempts.remove(key);
+        Ok(())
+    }
+
+    async fn load_vault_header(&self, scope: &Scope) -> Result<Option<String>> {
+        Ok(self.state()?.vault_headers.get(scope).cloned())
+    }
+
+    async fn put_vault_header(&self, scope: &Scope, header: &str, _now_ms: i64) -> Result<()> {
+        self.state()?
+            .vault_headers
+            .insert(scope.clone(), header.to_owned());
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl CompactionStore for MemorySyncStore {
+    async fn record_log_reader(&self, scope: &Scope, device: &DeviceId) -> Result<()> {
+        self.state()?
+            .log_readers
+            .entry(scope.clone())
+            .or_default()
+            .insert(device.clone());
+        Ok(())
+    }
+
+    async fn load_log_readers(&self, scope: &Scope) -> Result<BTreeSet<DeviceId>> {
+        Ok(self
+            .state()?
+            .log_readers
+            .get(scope)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    async fn load_log_meta(
+        &self,
+        scope: &Scope,
+        after: u64,
+        through: u64,
+        limit: usize,
+    ) -> Result<Vec<LogMeta>> {
+        let guard = self.state()?;
+        let rows = guard.logs.get(scope).map(Vec::as_slice).unwrap_or_default();
+        rows.iter()
+            .filter(|r| r.seq > after && r.seq <= through)
+            .take(limit)
+            .map(|r| {
+                Ok(LogMeta {
+                    seq: r.seq,
+                    op: decode_stored_op(&r.op_meta_json, None)?,
+                    has_body: !r.ciphertext.is_empty(),
+                })
+            })
+            .collect()
+    }
+
+    async fn compact_log_rows(&self, scope: &Scope, seqs: &[u64]) -> Result<()> {
+        let mut guard = self.state()?;
+        if let Some(rows) = guard.logs.get_mut(scope) {
+            for row in rows.iter_mut().filter(|r| seqs.contains(&r.seq)) {
+                row.ciphertext = Vec::new();
+            }
+        }
+        Ok(())
+    }
+
+    async fn load_freed_bytes(&self, scope: &Scope) -> Result<u64> {
+        Ok(self.state()?.logs.get(scope).map_or(0, |rows| {
+            rows.iter()
+                .filter(|r| r.ciphertext.is_empty())
+                .map(|r| r.size_bytes)
+                .fold(0, u64::saturating_add)
+        }))
     }
 }
 
@@ -442,10 +625,7 @@ impl SyncStore for MemorySyncStore {
         let key_reused = roster_rows.is_some_and(|rows| {
             rows.iter().any(|r| {
                 r.action == Action::Enroll
-                    && (r.sign_key == entry.sign_key
-                        || r.sign_key == entry.enc_key
-                        || r.enc_key == entry.sign_key
-                        || r.enc_key == entry.enc_key)
+                    && (r.sign_key == entry.sign_key || r.enc_key == entry.enc_key)
             })
         });
         Ok(RosterAppendSnapshot {
@@ -624,6 +804,12 @@ impl SyncStore for MemorySyncStore {
             .inner
             .lock()
             .map_err(|_| ServerError::Storage("memory store lock poisoned".to_owned()))?;
+        let freed_bytes = guard.logs.get(scope).map_or(0, |rows| {
+            rows.iter()
+                .filter(|r| r.ciphertext.is_empty())
+                .map(|r| r.size_bytes)
+                .fold(0, u64::saturating_add)
+        });
         let head =
             guard
                 .logs
@@ -651,6 +837,10 @@ impl SyncStore for MemorySyncStore {
             }
         }
         Ok(LogSnapshot {
+            freed_bytes,
+            compaction_tried: false,
+            appended: false,
+            defer_rest: false,
             head,
             devices,
             existing_ops,
@@ -759,6 +949,7 @@ impl SyncStore for MemorySyncStore {
             bytes_cum: row.bytes_cum,
             op_meta_json: row.op_meta_json.clone(),
             ciphertext: row.ciphertext.clone(),
+            size_bytes: row.size_bytes,
         });
         Ok(AppendRowResult::Accepted)
     }
@@ -1528,6 +1719,9 @@ impl SyncStore for MemorySyncStore {
             .remove(scope)
             .map_or(0, |rows| u64::try_from(rows.len()).unwrap_or(0));
         self.files.erase(scope)?;
+        guard.worker_auth.remove(scope);
+        guard.log_readers.remove(scope);
+        guard.vault_headers.remove(scope);
         guard.rosters.remove(scope);
         guard.devices.remove(scope);
         guard.checkpoints.remove(scope);
@@ -1630,6 +1824,14 @@ impl SyncStore for MemorySyncStore {
         let before_th = guard.throttles.len();
         guard.throttles.retain(|(_, _, w), _| *w >= hour_cutoff);
         let th_removed = before_th.saturating_sub(guard.throttles.len());
+
+        guard
+            .auth_once
+            .retain(|_, expires_at| *expires_at >= now_ms);
+        let level_cutoff = now_ms.saturating_sub(PROOF_LEVEL_MEMORY_MS);
+        guard
+            .proof_attempts
+            .retain(|_, a| a.window_start >= level_cutoff || a.blocked_until >= level_cutoff);
 
         let before_rf = guard.recovery_failures.len();
         guard

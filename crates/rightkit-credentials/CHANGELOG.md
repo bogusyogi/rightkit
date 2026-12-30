@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.19
+- macOS: added `macos::set_group_secret`, `macos::delete_group_secret`, and `macos::GroupPresence` for writing and deleting non-synchronizable, presence-gated items in the Data Protection Keychain under a shared `keychain-access-groups` group (matching `RightKitRootKeyStore` for macOS AutoFill extension root-key sync).
+
 ## 0.5.18
 - Fix: on macOS, memory could build up on long-lived threads that checked or asked for user verification (Touch ID). Each call and the reply now drain their own autorelease pool. Not compiled.
 - `card_provider`: `reconcile` closes the card before it answers and reads the charges again, so a late charge is not released and an overcharged card is closed. Closed orders no longer count towards `MAX_TRACKED_ORDERS`.

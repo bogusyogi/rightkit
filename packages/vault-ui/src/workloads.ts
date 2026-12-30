@@ -5,6 +5,7 @@
  * enroll command are public data.
  */
 import type { EngineCall } from "./engine.js";
+import type { EnrollState } from "./enrollController.js";
 import { classifyPairingError, type PairingFailure } from "./pairing.js";
 import type { SyncSeverity } from "./sync.js";
 import type { ItemSummary } from "./vault.js";
@@ -21,14 +22,12 @@ export type WorkloadCommand =
   | "vault.workload.revoke"
   | "vault.workload.revocations";
 
-export type WorkloadStatus = "active" | "expired" | "revoked";
-
 export interface Workload {
   id: string;
   label: string;
   /** The machine's device id. */
   workload: string;
-  status: WorkloadStatus;
+  status: "active" | "expired" | "revoked";
   /** Unix seconds. */
   issued_at: number;
   expires_at: number;
@@ -36,6 +35,8 @@ export interface Workload {
   agents: string[];
   services: number;
 }
+
+export type WorkloadStatus = Workload["status"];
 
 export interface ConnectorInfo {
   id: string;
@@ -209,7 +210,7 @@ export function issueReady(typedCode: string, agents: readonly AgentDraft[], day
   );
 }
 
-export type EnrollStep = "list" | "request" | "offer" | "reveal" | "scope" | "package";
+export type EnrollStep = EnrollState["step"];
 export type EnrollEvent = "started" | "begun" | "offer_shown" | "revealed" | "issued" | "reset";
 
 /** The enrollment step after an event. `reset` returns to the list from any step. */

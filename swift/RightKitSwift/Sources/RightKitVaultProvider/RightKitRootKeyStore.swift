@@ -12,7 +12,7 @@ import Security
 /// Defaults to `.biometryCurrentSet` (real Keychain `.biometryCurrentSet` access control, so adding or
 /// removing a face or finger invalidates the stored key). Callers that explicitly target a device or
 /// policy allowing passcode fallback behind a biometrics-only `LAContext` gate may pass
-/// `desiredProtection: .userPresenceWithBiometricGate`.
+/// `desiredProtection: .userPresenceWithBiometricGate` (or set it on the configuration): the device passcode then works.
 public struct RightKitRootKeyStore: ChooserKeySessionStore {
     private let secrets: SecretsStore
     private let account: String
@@ -29,7 +29,7 @@ public struct RightKitRootKeyStore: ChooserKeySessionStore {
     }
 
     public init(configuration: ProviderConfiguration,
-                desiredProtection: RootKeyProtection = .biometryCurrentSet) throws {
+                desiredProtection: RootKeyProtection? = nil) throws {
         // `.deny`: when a guard variable trips, every call throws. The in-memory fallback must never stand in for the
         // Keychain here: a key that vanishes with the process would look like "not enrolled" and hide a misconfiguration.
         let store = try SecretsStore(
@@ -41,7 +41,7 @@ public struct RightKitRootKeyStore: ChooserKeySessionStore {
         self.secrets = store
         self.account = configuration.rootKeyAccount
         self.indexAccount = configuration.indexKeyAccount
-        self.protection = desiredProtection
+        self.protection = desiredProtection ?? configuration.rootKeyProtection
     }
 
     public func store(_ key: Data) throws {
@@ -105,7 +105,10 @@ public struct RightKitRootKeyStore: ChooserKeySessionStore {
 
     private func evaluateFreshBiometry(reason: String) async throws -> LAContext {
         let context = OwnerKey.makeContext(reason: reason, reuseDuration: 0)
-        let policy = LAPolicy.deviceOwnerAuthenticationWithBiometrics
+        // `.userPresenceWithBiometricGate` lets the system offer the device passcode after, or without, Face ID or Touch ID.
+        let policy: LAPolicy = protection == .biometryCurrentSet
+            ? .deviceOwnerAuthenticationWithBiometrics
+            : .deviceOwnerAuthentication
         var probe: NSError?
         guard context.canEvaluatePolicy(policy, error: &probe) else { throw ProviderError.verificationFailed }
         do {

@@ -22,7 +22,8 @@
 //!    `Duplicate`. A refusal because the device is revoked is checked against the signed roster before anything is
 //!    dropped or wiped.
 //! 6. **Checkpoints.** Verify each device's latest checkpoint (signature, pins, chain link, roster hash, heads
-//!    digest recomputed at its position) and pin it. Publish this device's own once caught up.
+//!    digest recomputed at its position) and pin it. One that is ahead of what was read is set aside once; still ahead
+//!    after the next pass's read, it is a `Rollback`. Publish this device's own once caught up.
 //! 7. **Collect** tombstones every active device has acknowledged and that are older than the retention window.
 //!
 //! The pass works on a copy of the verified state. A security refusal discards the copy; a transport failure keeps
@@ -188,6 +189,10 @@ pub struct Snapshot {
     /// Vault revision id <-> sync revision links (see `bridge`). Absent in a snapshot of version 0.1.
     #[serde(default)]
     pub revisions: Vec<RevisionLink>,
+    /// Checkpoints set aside as ahead of what was read. Kept across restarts: a host that syncs once per run would
+    /// otherwise set the same one aside every time and accept a shortened log for ever.
+    #[serde(default)]
+    pub pending_cps: Vec<SignedCheckpoint>,
 }
 
 /// What one push of the queue did.
@@ -622,13 +627,14 @@ impl SyncClient {
         }
         let applied = self.applied_seq();
         Ok(RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             account: self.account.clone(),
             seq: self.st.roster.head_seq() + 1,
             prev_hash: self.st.roster.head_hash(),
             action: Action::Enroll,
             device: DeviceId::derive(&request.sign_key, &request.enc_key),
             sign_key: request.sign_key,
-            enc_key: request.enc_key,
+            enc_key: request.enc_key.clone(),
             signer: self.keys.id().clone(),
             log_seq: applied,
             log_link: self.link_at(applied),
@@ -678,13 +684,14 @@ impl SyncClient {
             .clone();
         let applied = self.applied_seq();
         let mut entry = RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             account: self.account.clone(),
             seq: self.st.roster.head_seq() + 1,
             prev_hash: self.st.roster.head_hash(),
             action: Action::Revoke,
             device: record.id,
             sign_key: record.sign_key,
-            enc_key: record.enc_key,
+            enc_key: record.enc_key.clone(),
             signer: self.keys.id().clone(),
             log_seq: applied,
             log_link: self.link_at(applied),
@@ -694,8 +701,8 @@ impl SyncClient {
         };
         entry.sign(&self.keys);
         let waiting = self.st.pending_wraps.len();
-        // A recovery code's device issues no wraps.
-        if !self.st.roster.is_recovery(device) {
+        // A recovery code's device and the sign-in device issue no wraps.
+        if !self.st.roster.is_recovery(device) && !self.st.roster.is_sign_in(device) {
             for id in self.st.roster.active_ids() {
                 if id != *device && id != *self.keys.id() {
                     self.grant_keys(&id)?;
@@ -928,6 +935,7 @@ impl SyncClient {
             last_cp_seq: self.st.last_cp_seq,
             keybook: self.st.keybook.meta(),
             revisions: self.st.revisions.links(),
+            pending_cps: self.st.pending_cps.clone(),
         }
     }
 
@@ -992,6 +1000,7 @@ impl SyncClient {
         client.st.cp_counter = snap.cp_counter;
         client.st.last_cp_seq = snap.last_cp_seq;
         client.st.keybook = KeyBook::from_meta(&snap.keybook);
+        client.st.pending_cps = snap.pending_cps.clone();
         client.st.revisions = RevisionMap::from_links(&snap.revisions)?;
         let own_max = client
             .st
@@ -1550,15 +1559,24 @@ impl SyncClient {
         server: &dyn SyncServer,
         report: &mut SyncReport,
     ) -> Result<()> {
-        let mut queue = std::mem::take(&mut self.st.pending_cps);
-        queue.extend(server.checkpoints()?);
-        for checkpoint in &queue {
-            self.process_checkpoint(checkpoint, report)?;
+        // One an earlier pass had to set aside has now had a further full read of the log and the roster. It may
+        // have been one that raced this device's last read; still ahead, the server is holding back what it covers.
+        let carried = std::mem::take(&mut self.st.pending_cps);
+        for checkpoint in &carried {
+            self.process_checkpoint(checkpoint, true, report)?;
+        }
+        for checkpoint in &server.checkpoints()? {
+            self.process_checkpoint(checkpoint, false, report)?;
         }
         Ok(())
     }
 
-    fn process_checkpoint(&mut self, cp: &SignedCheckpoint, report: &mut SyncReport) -> Result<()> {
+    fn process_checkpoint(
+        &mut self,
+        cp: &SignedCheckpoint,
+        carried: bool,
+        report: &mut SyncReport,
+    ) -> Result<()> {
         if cp.account != self.account {
             report.checkpoints_ignored += 1;
             return Ok(());
@@ -1587,6 +1605,9 @@ impl SyncClient {
             }
         }
         if cp.roster_seq > self.st.confirmed.head_seq() || cp.server_seq > self.applied_seq() {
+            if carried {
+                return Err(Error::Rollback);
+            }
             self.st
                 .pending_cps
                 .retain(|c| c.device != cp.device || c.counter > cp.counter);
@@ -1713,6 +1734,10 @@ impl SyncClient {
             .st
             .confirmed
             .active()
+            // A recovery code's device and the sign-in device never sync, so they acknowledge nothing.
+            .filter(|d| {
+                !self.st.confirmed.is_recovery(&d.id) && !self.st.confirmed.is_sign_in(&d.id)
+            })
             .map(|d| self.st.acks.get(&d.id).copied().unwrap_or(0))
             .min()
             .unwrap_or(0);

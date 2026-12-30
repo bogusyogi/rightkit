@@ -28,6 +28,8 @@ use crate::plugin::engine::{Engine, Methods};
 use crate::plugin::host::{Activity, CachedKeyVerifier, VerifiedPrompter};
 use crate::plugin::response::ResponseFraming;
 
+use super::register::sync_passkeys;
+
 /// The app's choices for its plugin server. The OS signature check and the user verification are not among them.
 #[derive(Debug, Clone, Copy)]
 pub struct ServerOptions {
@@ -81,7 +83,14 @@ fn serve_initialised(options: &ServerOptions, engine: Box<dyn Engine>) -> Result
         unsafe { CoRegisterClassObject(&class, &factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE) }
             .map_err(|_| ServeError::Register)?;
 
+    // Windows' own passkey list is refreshed when the server starts and again before it leaves, which covers what was
+    // created while it ran. Best effort: a locked vault or an engine that cannot list everything changes nothing.
+    let sync = || {
+        let _count = sync_passkeys(options.clsid, shared.deps.engine.as_ref());
+    };
+    sync();
     shared.activity.wait_until_idle(options.idle_exit);
+    sync();
 
     // SAFETY: the cookie CoRegisterClassObject returned, revoked once.
     let _revoked = unsafe { CoRevokeClassObject(cookie) };

@@ -28,7 +28,7 @@ use crate::{
     Action, Config as SyncConfig, DeviceId, DeviceKeys, NewDeviceSession, PairingOffer,
     PairingProof, Roster, RosterEntry, SyncClient, MAX_WRONG_CODES,
 };
-use rightkit_password_vault::{Error as VaultError, RootKey, SecretKey, Vault};
+use rightkit_password_vault::{Error as VaultError, RootKey, Vault};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
@@ -46,9 +46,8 @@ use crate::{open_bundle, EnrollTranscript};
 /// The slot both sides put in the transcript when no relay carries the messages. The nonces of the pairing still bind
 /// the transcript to this one pairing.
 pub const PASTE_SLOT: &str = "paste";
-/// `MAX_PASSWORD_BYTES` and `MAX_KIT_BYTES` of the web core.
+/// `MAX_PASSWORD_BYTES` of the web core.
 const MAX_PASSWORD_BYTES: usize = 4096;
-const MAX_KIT_BYTES: usize = 256;
 /// The digits of the short code.
 const CODE_DIGITS: usize = 6;
 
@@ -221,7 +220,7 @@ fn begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
     let request_json = json!({
         "account": request.account,
         "signKey": hex_encode(&request.sign_key),
-        "encKey": hex_encode(&request.enc_key),
+        "encKey": hex_encode(request.enc_key.as_bytes()),
         "commit": request.commit,
     });
     if let Some(link) = &relay {
@@ -271,6 +270,9 @@ fn begin(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
 pub fn call(host: &Arc<SyncHost>, method: &str, params: &Value) -> JobResult<Value> {
     if method == "vault.sync.join_begin" {
         return begin(host, params);
+    }
+    if method == "vault.sync.sign_in" {
+        return sign_in(host, params);
     }
     let id = text(params, "session")?;
     let mut guard = host
@@ -462,10 +464,10 @@ impl Join {
         Ok(json!({ "session": self.id, "countersignature": signature_hex }))
     }
 
-    /// `join_finish {session, roster?, sealed_bundle?, password?, secret_key_kit?}`.
+    /// `join_finish {session, roster?, sealed_bundle?, password?}`.
     /// Without `roster` and `sealed_bundle` the relay is polled for the bundle (`{pending: true}` until it is there).
     /// Without `password` the answer is `{accepted: true}` once the roster and the bundle verified; with it the
-    /// vault is written and unlocked (`{joined: true}`). A wrong password or Secret Key is `unlock_failed` and leaves
+    /// vault is written and unlocked (`{joined: true}`). A wrong password is `unlock_failed` and leaves
     /// everything as it was.
     fn finish(&mut self, host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         if self.accepted.is_none() {
@@ -620,10 +622,10 @@ impl Join {
         Ok(())
     }
 
-    /// Derive the Account Unlock Key from the password and the Secret Key over the bundle's header, unwrap the header's
-    /// root key and require it to equal the root key the approver sealed. Then write, in this order: the device keys
-    /// (credential store), the sync state, the Secret Key (credential store), and last the vault file, which is what
-    /// makes this device a member. Then unlock the vault from the root key and start sync.
+    /// Derive the opening key from the password over the bundle's header, unwrap the header's root key and require it
+    /// to equal the root key the approver sealed. Then write, in this order: the device keys (credential store), the
+    /// sync state, and last the vault file, which is what makes this device a member. Then unlock the vault from the
+    /// root key and start sync.
     fn complete(&self, host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
         let Some(accepted) = &self.accepted else {
             return Err(refuse(
@@ -635,27 +637,9 @@ impl Join {
         if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
             return Err(refuse("invalid", "the password is empty or too long"));
         }
-        let kit = Zeroizing::new(
-            params
-                .get("secret_key_kit")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string(),
-        );
-        if kit.is_empty() {
-            return Err(refuse(
-                "secret_key_needed",
-                "enter the Secret Key from the Emergency Kit",
-            ));
-        }
-        if kit.len() > MAX_KIT_BYTES {
-            return Err(refuse("invalid", "the Secret Key is not well formed"));
-        }
-        let secret = SecretKey::parse(&kit).map_err(vault_refusal)?;
         let mut vault =
             Vault::open_from_bytes(&accepted.header.to_file()).map_err(vault_refusal)?;
-        vault.unlock(&password, &secret).map_err(vault_refusal)?;
+        vault.unlock(&password).map_err(vault_refusal)?;
         let derived = vault.export_root_key().map_err(vault_refusal)?;
         if !ct_eq(derived.expose(), accepted.root.as_slice()) {
             return Err(refuse(
@@ -673,9 +657,6 @@ impl Join {
         }
         host.reconcile_interrupted_install()?;
 
-        // Compute every in-memory artifact and stage the native vault before mutating keychain or sync state.
-        let file = vault.to_bytes().map_err(vault_refusal)?;
-        let encoded = Zeroizing::new(base64_encode(self.seeds.as_slice()));
         let (sign_seed, enc_seed) = seeds_of(&self.seeds)?;
         let keys = DeviceKeys::from_seeds(sign_seed, enc_seed).map_err(sync_refusal)?;
         let client = SyncClient::join(
@@ -685,53 +666,7 @@ impl Join {
             SyncConfig::default(),
         )
         .map_err(sync_refusal)?;
-        let state = encode_state(
-            &host.state_format(),
-            &self.account,
-            None,
-            &BTreeSet::new(),
-            client.snapshot(),
-        )
-        .map_err(|m| refuse("state", m))?;
-        let prepared = host.prepare_native_restore(&file)?;
-
-        let key_store = |e: String| refuse("key_store", e);
-        let rollback = |wrote_keys: bool, wrote_state: bool, wrote_secret: bool| {
-            if wrote_state {
-                let _ = std::fs::remove_file(&host.snapshot_path);
-            }
-            if wrote_keys {
-                let _ = host.store.delete(DEVICE_KEY_ACCOUNT);
-            }
-            if wrote_secret {
-                let _ = host.secret_key.clear();
-            }
-            host.clear_install_intent();
-        };
-
-        host.begin_install_intent("join", &self.account)?;
-        if let Err(e) = host.store.set_str(DEVICE_KEY_ACCOUNT, &encoded) {
-            rollback(false, false, false);
-            return Err(key_store(e.to_string()));
-        }
-        if let Err(e) = rightkit_fs::atomic::atomic_write_private(&host.snapshot_path, &state) {
-            rollback(true, false, false);
-            return Err(refuse(
-                "state",
-                format!("the sync state could not be written: {e}"),
-            ));
-        }
-        if let Err(e) = host.secret_key.save(secret.expose_bytes()) {
-            rollback(true, true, false);
-            return Err(key_store(e));
-        }
-        if let Err(failure) = host.install_portable_vault(&file, prepared) {
-            if !failure.uncertain_publish {
-                rollback(true, true, true);
-            }
-            return Err(failure.error);
-        }
-        host.clear_install_intent();
+        install(host, &self.account, &vault, self.seeds.as_slice(), &client)?;
         vault.lock();
 
         let unlocked = host.vault_handle().is_some_and(|handle| {
@@ -755,6 +690,112 @@ impl Join {
             "host_saved": host_saved,
         }))
     }
+}
+
+/// Write what makes this device a member, in this order: the device keys (credential store), the sync state, and last
+/// the vault file. A failure takes back what was written.
+fn install(
+    host: &Arc<SyncHost>,
+    account: &str,
+    vault: &Vault,
+    seeds: &[u8],
+    client: &SyncClient,
+) -> JobResult<()> {
+    // Compute every in-memory artifact and stage the native vault before mutating keychain or sync state.
+    let file = vault.to_bytes().map_err(vault_refusal)?;
+    let encoded = Zeroizing::new(base64_encode(seeds));
+    let state = encode_state(
+        &host.state_format(),
+        account,
+        None,
+        &BTreeSet::new(),
+        client.snapshot(),
+    )
+    .map_err(|m| refuse("state", m))?;
+    let prepared = host.prepare_native_restore(&file)?;
+
+    let key_store = |e: String| refuse("key_store", e);
+    let rollback = |wrote_keys: bool, wrote_state: bool| {
+        if wrote_state {
+            let _ = std::fs::remove_file(&host.snapshot_path);
+        }
+        if wrote_keys {
+            let _ = host.store.delete(DEVICE_KEY_ACCOUNT);
+        }
+        host.clear_install_intent();
+    };
+
+    host.begin_install_intent("join", account)?;
+    if let Err(e) = host.store.set_str(DEVICE_KEY_ACCOUNT, &encoded) {
+        rollback(false, false);
+        return Err(key_store(e.to_string()));
+    }
+    if let Err(e) = rightkit_fs::atomic::atomic_write_private(&host.snapshot_path, &state) {
+        rollback(true, false);
+        return Err(refuse(
+            "state",
+            format!("the sync state could not be written: {e}"),
+        ));
+    }
+    if let Err(failure) = host.install_portable_vault(&file, prepared) {
+        if !failure.uncertain_publish {
+            rollback(true, true);
+        }
+        return Err(failure.error);
+    }
+    host.clear_install_intent();
+    Ok(())
+}
+
+/// `vault.sync.sign_in {account, password, state}`: a new device with the password and nothing else (P1.5). `state` is
+/// the answer of `GET /v2/auth/header`, which the host fetched with its proved session. The vault is written and left
+/// locked; the answer's `enroll` is the body the host posts to `/v2/auth/enroll`, after which sync brings the items.
+fn sign_in(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
+    if host.vault_path.exists() {
+        return Err(refuse(
+            "vault_exists",
+            "this device already has a vault; remove it before signing in",
+        ));
+    }
+    host.reconcile_interrupted_install()?;
+    let account = text(params, "account")?.to_string();
+    let password = Zeroizing::new(text(params, "password")?.to_string());
+    if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
+        return Err(refuse("invalid", "the password is empty or too long"));
+    }
+    let state: crate::SignInState = params
+        .get("state")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| refuse("invalid", "the server's answer is not readable"))?;
+    let header = Header::from_value(&state.header)
+        .filter(|h| h.check(&account))
+        .ok_or_else(|| refuse("invalid", "the vault header is not this account's"))?;
+    let mut vault = Vault::open_from_bytes(&header.to_file()).map_err(vault_refusal)?;
+    vault.unlock(&password).map_err(vault_refusal)?;
+
+    let mut seeds = Zeroizing::new([0u8; 64]);
+    getrandom::fill(seeds.as_mut_slice())
+        .map_err(|_| refuse("error", "the system random source failed"))?;
+    let (sign_seed, enc_seed) = seeds_of(&seeds)?;
+    let keys = DeviceKeys::from_seeds(sign_seed, enc_seed).map_err(sync_refusal)?;
+    let device = keys.id().clone();
+    let entry = crate::sign_in_browser(&state, &mut vault, &keys).map_err(sync_refusal)?;
+    let root = state
+        .roster
+        .first()
+        .map(|e| e.device.clone())
+        .ok_or_else(|| refuse("invalid", "the device list is empty"))?;
+    let client =
+        SyncClient::join(&account, keys, root, SyncConfig::default()).map_err(sync_refusal)?;
+    install(host, &account, &vault, seeds.as_slice(), &client)?;
+    vault.lock();
+    Ok(json!({
+        "signed_in": true,
+        "account": account,
+        "device_id": device.as_str(),
+        "enroll": crate::enroll_body(&entry),
+    }))
 }
 
 /// What the approver's bundle held, as this device keeps it until the password confirms it.

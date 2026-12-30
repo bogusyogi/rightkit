@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { initSync, signing_key_policy } from "../pkg/core.js";
 
 export interface ExtensionPolicy {
   // The extension's folder: `manifest.json`, `src/` and the native host manifests are read from it.
@@ -18,7 +19,8 @@ export interface ExtensionPolicy {
   extensionCsp: string;
   contentMatches: readonly string[];
   // Gesture mode pins no content_scripts and a single shared document-specific injection.
-  contentMode?: "gesture";
+  // "capture": gesture fill, and one static script that only reports submitted logins.
+  contentMode?: "gesture" | "capture";
   contentScript: string;
   serviceWorker: string;
   popupPage: string;
@@ -34,7 +36,7 @@ export interface PolicyCheck {
 
 const FORBIDDEN_KEYS = [
   "host_permissions", "optional_permissions", "optional_host_permissions", "externally_connectable", "web_accessible_resources",
-  "sandbox", "commands", "omnibox", "devtools_page",
+  "sandbox", "omnibox", "devtools_page",
 ];
 
 // Block comments, whole-line comments and trailing " // " comments removed, so prose cannot trip a code pattern.
@@ -44,6 +46,24 @@ export function codeOnly(source: string): string {
     .replace(/^\s*\/\/.*$/gm, "")
     .replace(/[^\S\r\n\u2028\u2029]\/\/[^\S\r\n\u2028\u2029].*$/gm, "");
 }
+
+// The one relaxation a manifest may make: compiling the core's WebAssembly, as a script source.
+const WASM_SOURCE = "'wasm-unsafe-eval'";
+
+function withoutWasmSource(csp: string): string {
+  return csp
+    .split(";")
+    .map((directive) => {
+      const [name, ...values] = directive.trim().split(/\s+/);
+      return [name, ...(name === "script-src" ? values.filter((value) => value !== WASM_SOURCE) : values)].join(" ");
+    })
+    .join("; ");
+}
+
+// What the source bans look for. Kept as text: these name what is refused, and use none of it.
+const NETWORK = String.raw`\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon`;
+const PERSISTENCE = String.raw`\.storage\b|localStorage|sessionStorage|indexedDB|caches\b|document\.cookie|\.cookies\b`;
+const OTHER_STORAGE = String.raw`\.storage\b|localStorage|sessionStorage|caches\b|document\.cookie|\.cookies\b|indexedDB|crypto\.subtle`;
 
 export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
   const coreDist = policy.coreDist ?? fileURLToPath(new URL("..", import.meta.url));
@@ -68,6 +88,8 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
         assert.equal(m.incognito, "not_allowed");
         assert.deepEqual([...(m.permissions as string[])].sort(), [...policy.permissions].sort());
         for (const key of FORBIDDEN_KEYS) assert.equal(key in m, false, key);
+        // The one shortcut allowed opens the popup, which is the toolbar button by another way.
+        if ("commands" in m) assert.deepEqual(Object.keys(m.commands as object), ["_execute_action"]);
       },
     },
     {
@@ -75,7 +97,7 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
       run: () => {
         const csp = (manifest().content_security_policy as Record<string, string>).extension_pages ?? "";
         assert.equal(csp, policy.extensionCsp);
-        assert.equal(/unsafe-eval|unsafe-inline|wasm-unsafe-eval|https?:|\*/.test(csp), false);
+        assert.equal(/unsafe-eval|unsafe-inline|https?:|\*/.test(withoutWasmSource(csp)), false);
       },
     },
     {
@@ -87,6 +109,10 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
           assert.ok((m.permissions as string[]).includes("activeTab"));
           assert.ok((m.permissions as string[]).includes("scripting"));
           return;
+        }
+        if (policy.contentMode === "capture") {
+          assert.ok((m.permissions as string[]).includes("activeTab"));
+          assert.ok((m.permissions as string[]).includes("scripting"));
         }
         const scripts = m.content_scripts as Record<string, unknown>[];
         assert.equal(scripts.length, 1);
@@ -122,12 +148,24 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
         banned(/\b(innerHTML|outerHTML|insertAdjacentHTML)\b|document\.write/, "html injection");
         banned(/https?:\/\//, "a URL");
         banned(/createElement\(\s*["']script["']/, "script element");
-        banned(/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon/, "network");
+        banned(new RegExp(NETWORK), "network");
       },
     },
     {
       name: "sources: no persistence of any kind (no chrome.storage, no web storage, no IndexedDB, no cookies)",
-      run: () => banned(/\.storage\b|localStorage|sessionStorage|indexedDB|caches\b|document\.cookie|\.cookies\b/, "persistence"),
+      run: () => banned(new RegExp(PERSISTENCE), "persistence"),
+    },
+    {
+      // The one thing an extension keeps: its pairing key, which the browser never hands to script, and the counter. The
+      // core keeps it; signer.js only passes the calls on.
+      name: "pairing key: kept by the core alone, and made so it cannot be exported",
+      run: () => {
+        const text = codeOnly(readFileSync(join(coreDist, "signer.js"), "utf8"));
+        assert.equal(new RegExp(OTHER_STORAGE).test(text), false);
+        assert.equal(/password|username|origin/.test(text), false, "signer.js keeps nothing");
+        initSync({ module: readFileSync(join(coreDist, "pkg", "core_bg.wasm")) });
+        assert.deepEqual(signing_key_policy(), { extractable: false, usages: ["sign"] });
+      },
     },
     {
       name: "sources: nothing injects into the page's own world",
@@ -141,7 +179,7 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
             if (compact.includes("executeScript")) {
               assert.equal(compact.split(exact).length, 2, "one packaged-file call targeting the exact document");
               assert.equal(/executeScript|\.scripting\b/.test(compact.replace(exact, "").replace("if (!api.scripting)", "")), false);
-            } else if (policy.contentMode === "gesture") {
+            } else if (policy.contentMode !== undefined) {
               assert.fail("the gesture controller is absent from the shipped core");
             }
           } else {
@@ -168,6 +206,12 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
           assert.equal(/onMessage|sendMessage|addEventListener|querySelector|elementFromPoint|document\.forms|\.value\b/.test(text), false);
           return;
         }
+        if (policy.contentMode === "capture") {
+          assert.deepEqual([...text.matchAll(/pageRules\.(\w+)/g)].map((match) => match[1]), ["extensionApi", "startPageAgent"]);
+          assert.match(text, /pageRules\.startPageAgent\(\{ runtime: api\.runtime, showBanner: \(\) => \{\} \}\);/);
+          assert.equal(/onMessage|sendMessage|addEventListener|querySelector|elementFromPoint|document\.forms|\.value\b/.test(text), false);
+          return;
+        }
         const used = [...text.matchAll(/pageRules\.(\w+)/g)].map((match) => match[1] ?? "");
         assert.deepEqual(used.filter((name) => name !== "pageNotice" && name !== "extensionApi"), ["startPageAgent"]);
         assert.match(text, /pageRules\.startPageAgent\(\{ runtime: api\.runtime, showBanner \}\);/);
@@ -188,7 +232,7 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
         assert.deepEqual(chromium.allowed_origins, [`chrome-extension://${id}/`]);
         assert.equal("allowed_extensions" in chromium, false);
         if (policy.nativeHost.firefox === undefined) {
-          assert.equal(policy.contentMode, "gesture");
+          assert.notEqual(policy.contentMode, undefined);
           assert.equal("browser_specific_settings" in m, false);
           assert.equal("scripts" in (m.background as Record<string, unknown>), false);
           return;

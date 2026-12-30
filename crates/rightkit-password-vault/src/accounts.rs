@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn defaults_must_name_existing_items_of_the_right_kind() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let note = vault.save(item(&collection, ItemKind::Note), 1)?.id;
         let card = vault.save(item(&collection, ItemKind::Card), 2)?.id;

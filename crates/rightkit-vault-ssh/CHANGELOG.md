@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- `SystemAgent`: a system SSH agent for the owner's own `ssh`, `git` and `ssh-keygen`, on an owner-only Unix socket (`0600`, in a directory closed to group and others, peer uid checked by `rightkit-daemon`). Off until `start`; `stop` or drop removes the socket and no signature follows. Every signature asks the host's `Approver`, whatever the key's constraints allow. Sign-only. A socket path that is not a dead socket of the user's is left as found. Not on Windows (`start` answers `Unsupported`).
+- `ApprovalPrompt::lines()` renders the prompt as printable lines, and `ApprovalPrompt::forwarded` is new.
+- New Unix dependencies `rightkit-daemon` and `rightkit-fs`; the package metadata now declares the accept thread.
+- Tests: the socket host, and an ignored end-to-end test against a real OpenSSH (`tests/openssh.rs`).
+
 ## 0.2.1
 
 - Docs: `rsa` 0.10 fixes RUSTSEC-2023-0071, so the docs no longer say that no fixed release exists. RSA keys stay refused. No code change.

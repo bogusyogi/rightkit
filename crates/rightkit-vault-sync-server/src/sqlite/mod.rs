@@ -1,7 +1,7 @@
 //! Native SQLite [`SyncStore`] implementation (`sqlite` feature) sharing the exact
 //! `0003_account_log.sql` table schema (`v2_roster`, `v2_devices`, `v2_log`) with Cloudflare D1.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -21,6 +21,7 @@ use rightkit_vault_sync::{
 };
 
 use crate::auth::Scope;
+use crate::compaction::{sql as compaction_sql, CompactionStore, LogMeta};
 use crate::error::{Result, ServerError};
 use crate::service::MAX_SEQUENCE;
 use crate::store::{
@@ -35,6 +36,7 @@ use crate::store::{
     SyncStore, ZoneCommitResult, ZoneInfo, ZoneSavePolicy, ZoneSavePrefetch, ZoneWriteOutcome,
     MAX_ROSTER_ENTRIES,
 };
+use crate::worker_auth::{sql as auth_sql, AuthStore, WorkerAuthRecord, PROOF_LEVEL_MEMORY_MS};
 
 mod checkpoint_pair;
 mod recovery;
@@ -250,8 +252,8 @@ fn ensure_v1_compat_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// SQLite `PRAGMA user_version` for the `0001`..`0008` schema supported by this binary.
-pub const SQLITE_SCHEMA_VERSION: i32 = 8;
+/// SQLite `PRAGMA user_version` for the `0001`..`0011` schema supported by this binary.
+pub const SQLITE_SCHEMA_VERSION: i32 = 11;
 
 /// SQLite-backed [`SyncStore`] for the native self-host carrier.
 pub struct SqliteSyncStore {
@@ -271,6 +273,12 @@ fn initialize_schema(conn: &Connection) -> Result<()> {
         .map_err(|e| ServerError::Storage(e.to_string()))?;
     ensure_v1_compat_columns(conn)?;
     conn.execute_batch(LEDGER_SCHEMA_SQL)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    conn.execute_batch(auth_sql::SCHEMA)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    conn.execute_batch(auth_sql::HEADER_SCHEMA)
+        .map_err(|e| ServerError::Storage(e.to_string()))?;
+    conn.execute_batch(compaction_sql::SCHEMA)
         .map_err(|e| ServerError::Storage(e.to_string()))?;
     conn.execute_batch(LEDGER_TOMBSTONES_SCHEMA_SQL)
         .map_err(|e| ServerError::Storage(e.to_string()))?;
@@ -786,5 +794,218 @@ impl FileLedger for SqliteSyncStore {
     async fn due(&self, stale_before: i64, now_ms: i64, limit: usize) -> Result<Vec<LedgerFile>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.ledger_rows(DUE_SQL, params![stale_before, now_ms, limit])
+    }
+}
+
+impl SqliteSyncStore {
+    fn run(&self, statement: &str, values: impl rightkit_db::rusqlite::Params) -> Result<usize> {
+        self.lock_conn()?
+            .execute(statement, values)
+            .map_err(|e| ServerError::Storage(e.to_string()))
+    }
+
+    fn first<T>(
+        &self,
+        statement: &str,
+        values: impl rightkit_db::rusqlite::Params,
+        map: impl FnOnce(&rightkit_db::rusqlite::Row<'_>) -> rightkit_db::rusqlite::Result<T>,
+    ) -> Result<Option<T>> {
+        self.lock_conn()?
+            .query_row(statement, values, map)
+            .optional()
+            .map_err(|e| ServerError::Storage(e.to_string()))
+    }
+}
+
+#[async_trait(?Send)]
+impl AuthStore for SqliteSyncStore {
+    async fn load_worker_auth(&self, scope: &Scope) -> Result<Option<WorkerAuthRecord>> {
+        let row = self.first(
+            auth_sql::LOAD_AUTH,
+            params![scope.app(), scope.account()],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )?;
+        row.map(|(public_key, salt_hex, kdf_json)| {
+            Ok(WorkerAuthRecord {
+                public_key: decode_hash_hex(&public_key)?,
+                salt_hex,
+                kdf_json,
+            })
+        })
+        .transpose()
+    }
+
+    async fn put_worker_auth(
+        &self,
+        scope: &Scope,
+        record: &WorkerAuthRecord,
+        expected: Option<&[u8; 32]>,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let key = encode_hash_hex(&record.public_key);
+        let written = match expected {
+            None => self.first(
+                auth_sql::INSERT_AUTH,
+                params![
+                    scope.app(),
+                    scope.account(),
+                    key,
+                    record.salt_hex,
+                    record.kdf_json,
+                    now_ms
+                ],
+                |r| r.get::<_, i64>(0),
+            )?,
+            Some(old) => self.first(
+                auth_sql::REPLACE_AUTH,
+                params![
+                    scope.app(),
+                    scope.account(),
+                    key,
+                    record.salt_hex,
+                    record.kdf_json,
+                    now_ms,
+                    encode_hash_hex(old)
+                ],
+                |r| r.get::<_, i64>(0),
+            )?,
+        };
+        Ok(written.is_some())
+    }
+
+    async fn insert_once(&self, id: &str, expires_at_ms: i64) -> Result<bool> {
+        Ok(self
+            .first(auth_sql::INSERT_ONCE, params![id, expires_at_ms], |r| {
+                r.get::<_, i64>(0)
+            })?
+            .is_some())
+    }
+
+    async fn take_once(&self, id: &str, now_ms: i64) -> Result<Option<i64>> {
+        self.first(auth_sql::TAKE_ONCE, params![id, now_ms], |r| {
+            r.get::<_, i64>(0)
+        })
+    }
+
+    async fn count_proof_attempt(&self, key: &str, now_ms: i64) -> Result<i64> {
+        self.first(auth_sql::COUNT_ATTEMPT, params![key, now_ms], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .ok_or(ServerError::Corrupt)
+    }
+
+    async fn clear_proof_attempts(&self, key: &str) -> Result<()> {
+        self.run(auth_sql::CLEAR_ATTEMPTS, params![key])?;
+        Ok(())
+    }
+
+    async fn load_vault_header(&self, scope: &Scope) -> Result<Option<String>> {
+        self.first(
+            auth_sql::LOAD_HEADER,
+            params![scope.app(), scope.account()],
+            |r| r.get::<_, String>(0),
+        )
+    }
+
+    async fn put_vault_header(&self, scope: &Scope, header: &str, now_ms: i64) -> Result<()> {
+        self.run(
+            auth_sql::PUT_HEADER,
+            params![scope.app(), scope.account(), header, now_ms],
+        )?;
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl CompactionStore for SqliteSyncStore {
+    async fn record_log_reader(&self, scope: &Scope, device: &DeviceId) -> Result<()> {
+        self.run(
+            compaction_sql::INSERT_READER,
+            params![scope.app(), scope.account(), device.as_str()],
+        )?;
+        Ok(())
+    }
+
+    async fn load_log_readers(&self, scope: &Scope) -> Result<BTreeSet<DeviceId>> {
+        let conn = self.lock_conn()?;
+        let mut statement = conn
+            .prepare(compaction_sql::LOAD_READERS)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let rows = statement
+            .query_map(params![scope.app(), scope.account()], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        rows.map(|row| {
+            let raw = row.map_err(|e| ServerError::Storage(e.to_string()))?;
+            DeviceId::parse(&raw).map_err(|_| ServerError::Corrupt)
+        })
+        .collect()
+    }
+
+    async fn load_log_meta(
+        &self,
+        scope: &Scope,
+        after: u64,
+        through: u64,
+        limit: usize,
+    ) -> Result<Vec<LogMeta>> {
+        let conn = self.lock_conn()?;
+        let mut statement = conn
+            .prepare(compaction_sql::LOAD_META)
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        let rows = statement
+            .query_map(
+                params![
+                    scope.app(),
+                    scope.account(),
+                    to_sql_i64(after)?,
+                    to_sql_i64(through)?,
+                    i64::try_from(limit).map_err(|_| ServerError::Corrupt)?
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .map_err(|e| ServerError::Storage(e.to_string()))?;
+        rows.map(|row| {
+            let (seq, op, has_body) = row.map_err(|e| ServerError::Storage(e.to_string()))?;
+            Ok(LogMeta {
+                seq: from_sql_u64(seq)?,
+                op: decode_stored_op(&op, None)?,
+                has_body,
+            })
+        })
+        .collect()
+    }
+
+    async fn compact_log_rows(&self, scope: &Scope, seqs: &[u64]) -> Result<()> {
+        let list = serde_json::to_string(seqs).map_err(|e| ServerError::Encoding(e.to_string()))?;
+        self.run(
+            compaction_sql::COMPACT_ROWS,
+            params![scope.app(), scope.account(), list],
+        )?;
+        Ok(())
+    }
+
+    async fn load_freed_bytes(&self, scope: &Scope) -> Result<u64> {
+        let total = self
+            .first(
+                compaction_sql::FREED_BYTES,
+                params![scope.app(), scope.account()],
+                |r| r.get::<_, i64>(0),
+            )?
+            .unwrap_or(0);
+        from_sql_u64(total)
     }
 }

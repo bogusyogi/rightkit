@@ -9,11 +9,11 @@ use std::fmt;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
-use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
 use super::{
-    migrate, validate_item, Envelope, ItemRecord, ItemSummary, KdfParams, RawVaultFile, SecretKey,
-    StoredCollection, Vault, FILE_FORMAT_V2, FORMAT, MAX_VAULT_BYTES,
+    check_file, validate_item, Envelope, ItemSummary, KdfParams, RawVaultFile, StoredCollection,
+    StoredItem, Vault, MAX_VAULT_BYTES,
 };
 use crate::{Error, Result};
 
@@ -28,8 +28,7 @@ pub struct VaultItemReader {
 impl VaultItemReader {
     /// Open and validate the sealed snapshot. Unlocking is separate. This holds no writable file
     /// path, and the descriptor is closed before this function returns. A malformed/truncated
-    /// file, a duplicate anywhere in the snapshot, or a mixed legacy/current record layout is
-    /// refused. Supported legacy records follow the ordinary read-only in-memory migration.
+    /// file, another format or a duplicate anywhere in the snapshot is refused.
     pub fn open(path: &Path, id: &str) -> Result<Self> {
         #[cfg(feature = "record-store")]
         if super::record_store::is_record_store(path)? {
@@ -59,7 +58,7 @@ impl VaultItemReader {
         if bounded.limit() == 0 {
             return Err(Error::Format("too large"));
         }
-        let file = migrate(raw)?;
+        let file = check_file(raw)?;
         file.kdf.validate()?;
         if file.items.is_empty() {
             return Err(Error::Unknown("item"));
@@ -77,6 +76,7 @@ impl VaultItemReader {
                 chooser_index: None,
                 file,
                 unlocked: None,
+                partial: true,
                 write_held: false,
             },
             id: id.to_owned(),
@@ -87,8 +87,8 @@ impl VaultItemReader {
         self.vault.account()
     }
 
-    pub fn unlock(&mut self, password: &str, secret_key: &SecretKey) -> Result<()> {
-        self.vault.unlock(password, secret_key)
+    pub fn unlock(&mut self, password: &str) -> Result<()> {
+        self.vault.unlock(password)
     }
 
     #[cfg(feature = "root-key")]
@@ -229,10 +229,17 @@ impl<'de> Visitor<'de> for Snapshot<'_> {
         let mut salt = None;
         let mut root_key = None;
         let mut collections = None;
-        let mut selection = None;
+        let mut selection: Option<Selection> = None;
+        let mut suite = None;
+        let mut manifest = None;
+        let mut integrity = None;
+        let mut extra = std::collections::BTreeMap::new();
         while let Some(field) = map.next_key::<String>()? {
             match field.as_str() {
                 "format" => fill(&mut format, "format", map.next_value::<String>()?)?,
+                "suite" => fill(&mut suite, "suite", map.next_value::<u16>()?)?,
+                "manifest" => fill(&mut manifest, "manifest", map.next_value()?)?,
+                "integrity" => fill(&mut integrity, "integrity", map.next_value::<Envelope>()?)?,
                 "account" => fill(&mut account, "account", map.next_value::<String>()?)?,
                 "kdf" => fill(&mut kdf, "kdf", map.next_value::<KdfParams>()?)?,
                 "salt" => fill(&mut salt, "salt", map.next_value::<String>()?)?,
@@ -248,20 +255,16 @@ impl<'de> Visitor<'de> for Snapshot<'_> {
                     map.next_value_seed(Select { id: self.id })?,
                 )?,
                 _ => {
-                    map.next_value::<IgnoredAny>()?;
+                    // The integrity value covers unknown fields too.
+                    extra.insert(field, map.next_value::<serde_json::Value>()?);
                 }
             }
         }
         let format = format.ok_or_else(|| <M::Error as de::Error>::missing_field("format"))?;
         let selection = selection.ok_or_else(|| <M::Error as de::Error>::missing_field("items"))?;
-        // This check cannot happen inside the item visitor: a valid JSON map may name its format
-        // after its items. Check all record kinds even if none of them is the selected item.
-        if (selection.legacy && format != FORMAT) || (selection.current && format != FILE_FORMAT_V2)
-        {
-            return Err(de::Error::custom("record does not match the vault format"));
-        }
         Ok(RawVaultFile {
             format,
+            suite: suite.unwrap_or_default(),
             account: account.ok_or_else(|| <M::Error as de::Error>::missing_field("account"))?,
             kdf: kdf.ok_or_else(|| <M::Error as de::Error>::missing_field("kdf"))?,
             salt: salt.ok_or_else(|| <M::Error as de::Error>::missing_field("salt"))?,
@@ -269,7 +272,9 @@ impl<'de> Visitor<'de> for Snapshot<'_> {
             collections: collections
                 .ok_or_else(|| <M::Error as de::Error>::missing_field("collections"))?,
             items: selection.item.into_iter().collect(),
-            extra: Default::default(),
+            manifest: manifest.unwrap_or_default(),
+            integrity,
+            extra,
         })
     }
 }
@@ -288,9 +293,7 @@ fn fill<T, E: de::Error>(
 
 #[derive(Default)]
 struct Selection {
-    item: Option<ItemRecord>,
-    legacy: bool,
-    current: bool,
+    item: Option<StoredItem>,
 }
 
 struct Select<'a> {
@@ -321,23 +324,13 @@ impl<'de> Visitor<'de> for Select<'_> {
     ) -> std::result::Result<Self::Value, S::Error> {
         let mut ids = std::collections::BTreeSet::new();
         let mut result = Selection::default();
-        while let Some(record) = seq.next_element::<ItemRecord>()? {
-            let id = match &record {
-                ItemRecord::Current(item) => {
-                    result.current = true;
-                    validate_item(item).map_err(<S::Error as de::Error>::custom)?;
-                    &item.id
-                }
-                ItemRecord::Legacy(item) => {
-                    result.legacy = true;
-                    &item.id
-                }
-            };
-            if !ids.insert(id.clone()) {
+        while let Some(item) = seq.next_element::<StoredItem>()? {
+            validate_item(&item).map_err(<S::Error as de::Error>::custom)?;
+            if !ids.insert(item.id.clone()) {
                 return Err(de::Error::custom("duplicate vault item"));
             }
-            if id == self.id {
-                result.item = Some(record);
+            if item.id == self.id {
+                result.item = Some(item);
             }
         }
         Ok(result)
@@ -371,7 +364,7 @@ mod tests {
     // rk-test: contract
     #[test]
     fn selected_snapshot_reads_the_same_revision_without_changing_the_source() -> Result<()> {
-        let (mut source, kit) =
+        let mut source =
             Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = source.collections()?.remove(0).id;
         let _ = source.save(draft(&collection, None), 1)?;
@@ -381,7 +374,7 @@ mod tests {
         let mut selected = super::VaultItemReader::read(bytes.as_slice(), &item.id)?;
         assert_eq!(selected.account(), source.account());
         assert!(matches!(selected.summary(), Err(Error::Locked)));
-        selected.unlock("correct horse", &kit.secret_key)?;
+        selected.unlock("correct horse")?;
         assert_eq!(selected.summary()?.title, source.get(&item.id)?.title);
         assert_eq!(selected.summary()?.revision, source.get(&item.id)?.revision);
         assert!(
@@ -400,7 +393,7 @@ mod tests {
     // rk-test: contract
     #[test]
     fn selected_snapshot_refuses_a_duplicate_or_malformed_unselected_record() -> Result<()> {
-        let (mut source, _) =
+        let mut source =
             Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = source.collections()?.remove(0).id;
         let selected = source.save(draft(&collection, None), 1)?;
@@ -431,14 +424,14 @@ mod tests {
     // rk-test: contract
     #[test]
     fn selected_snapshot_never_selects_a_tombstone_or_trailing_object() -> Result<()> {
-        let (mut source, kit) =
+        let mut source =
             Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
         let collection = source.collections()?.remove(0).id;
         let item = source.save(draft(&collection, None), 1)?;
         let _ = source.delete_at(&item.id, 2)?;
         let mut bytes = source.to_bytes()?;
         let mut selected = super::VaultItemReader::read(bytes.as_slice(), &item.id)?;
-        selected.unlock("correct horse", &kit.secret_key)?;
+        selected.unlock("correct horse")?;
         assert!(matches!(
             selected.vault.reveal(&item.id, "password"),
             Err(Error::Unknown("item"))

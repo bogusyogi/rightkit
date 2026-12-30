@@ -113,3 +113,14 @@ test("popup: a refusal shows its code with a way back, and a dismiss reads the s
   await settle();
   assert.deepEqual(f.sent.slice(-2).map((m) => m.type), ["popup:dismiss", "popup:state"]);
 });
+
+test("popup: an unpaired browser shows the code to compare and nothing else", async () => {
+  const f = fake({ lock: "unpaired", code: "042117" });
+  await f.start();
+  const view = f.views[0];
+  assert.ok(view?.kind === "unpaired");
+  assert.equal(view.code, "042117");
+  view.retry();
+  await settle();
+  assert.equal(f.sent.length, 2);
+});

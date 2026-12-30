@@ -65,3 +65,22 @@ export function parseHttpsOrigins(text: string): ParsedOrigins {
   }
   return { origins, bad: false };
 }
+
+// ---- the sync server's address ----
+
+/** The bare https origin the app was built with, lower-cased, or undefined when it is missing or not an https origin. */
+export function normalizeSyncOrigin(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(trimmed)) return undefined;
+  return trimmed.toLowerCase();
+}
+
+/**
+ * The sync origin a build is given: empty when none is set (no network), and a throw with the app's `invalid` sentence when
+ * one is set but refused, so a mistyped origin fails the build instead of shipping without sync.
+ */
+export function requireSyncOrigin(raw: string | undefined, invalid: string): string {
+  const origin = normalizeSyncOrigin(raw);
+  if (origin === undefined && (raw ?? "").trim() !== "") throw new Error(invalid);
+  return origin ?? "";
+}

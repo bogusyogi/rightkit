@@ -188,6 +188,13 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             return Ok(LogOutcome::Duplicate { server_seq, link });
         }
         seen_ids.insert(op.op_id.clone());
+        if snapshot.defer_rest && snapshot.appended {
+            return Ok(rejected(
+                false,
+                "chain_mismatch",
+                "the log was compacted; push the rest again",
+            ));
+        }
 
         if op.account != scope.account() {
             return Ok(rejected(
@@ -236,10 +243,20 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             .bytes_cum
             .checked_add(size_bytes)
             .ok_or(ServerError::Corrupt)?;
-        if self.config.storage_cap_bytes > 0
-            && size_bytes > 0
-            && used > self.config.storage_cap_bytes
-        {
+        let over = |freed: u64| {
+            self.config.storage_cap_bytes > 0
+                && size_bytes > 0
+                && used.saturating_sub(freed) > self.config.storage_cap_bytes
+        };
+        // Compaction runs only before a request has appended anything, so the statements of a full
+        // batch and of compaction never add up in one request (D1 allows 50 on the free plan). Over
+        // the cap later in a batch, the operation is refused as retryable and leads the next push.
+        if over(snapshot.freed_bytes) && !snapshot.compaction_tried && !snapshot.appended {
+            snapshot.compaction_tried = true;
+            snapshot.defer_rest = self.compact_log(scope).await?;
+            snapshot.freed_bytes = self.store.load_freed_bytes(scope).await?;
+        }
+        if over(snapshot.freed_bytes) {
             return Ok(rejected(
                 false,
                 "quota_exceeded",
@@ -264,6 +281,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
 
         match self.store.append_log_row(scope, &new_row).await? {
             AppendRowResult::Accepted => {
+                snapshot.appended = true;
                 snapshot.head = LogHead {
                     seq: item.seq,
                     link,

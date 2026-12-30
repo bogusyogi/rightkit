@@ -366,3 +366,46 @@ impl DeviceUnlock {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{KdfParams, Vault};
+
+    const PASSWORD: &str = "correct horse battery staple";
+
+    /// The OS key cannot run here, so this starts where it ends: the root it released, against the vault file (S5, S6).
+    #[test]
+    fn a_released_root_opens_only_the_untampered_vault_of_that_root(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let namespace = Namespace::new("app.example.device-test")?;
+        let dir = std::env::temp_dir().join(format!("rkpv-device-{}", std::process::id()));
+        let path = dir.join("vault.rkpv");
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let device = DeviceUnlock::new(&namespace, &path, vault.account())?;
+        let root = vault.export_root()?;
+        let file: serde_json::Value = serde_json::from_slice(&vault.to_bytes()?)?;
+        let opened =
+            |file: &serde_json::Value, root: Key| -> Result<bool, Box<dyn std::error::Error>> {
+                let mut vault = Vault::open_from_bytes(&serde_json::to_vec(file)?)?;
+                Ok(device.open(&mut vault, root).is_ok() && vault.is_unlocked())
+            };
+        assert!(opened(&file, root.copy())?);
+        for (field, value) in [
+            ("salt", serde_json::json!("00".repeat(16))),
+            (
+                "kdf",
+                serde_json::json!({ "memory_kib": 131_072, "iterations": 2, "lanes": 1 }),
+            ),
+            ("manifest", serde_json::json!({ "item_x": "00" })),
+        ] {
+            let mut damaged = file.clone();
+            damaged[field] = value;
+            assert!(!opened(&damaged, root.copy())?, "{field}");
+        }
+        vault.rotate_root()?;
+        let rotated: serde_json::Value = serde_json::from_slice(&vault.to_bytes()?)?;
+        assert!(!opened(&rotated, root.copy())?);
+        Ok(())
+    }
+}

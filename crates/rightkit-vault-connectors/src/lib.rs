@@ -33,11 +33,15 @@ pub mod error;
 pub mod gateway;
 pub mod github;
 pub mod gitlab;
+pub mod mint;
 pub mod params;
+pub mod pinned;
 pub mod plan;
+pub mod proxy;
 pub mod shape;
 pub mod stripe;
 pub mod transport;
+pub mod upstream;
 
 pub use action::{
     ActionSpec, AuthHeader, HttpMethod, ResponseShape, MAX_BODY_BYTES, MAX_RESPONSE_BYTES_CEILING,
@@ -53,6 +57,7 @@ pub use params::{ParamKind, ParamSpec, Params, Place};
 pub use plan::{PreparedRequest, RequestPlan, MAX_SECRET_LEN, MIN_SECRET_LEN, REDACTED};
 pub use shape::{scrub, shape_response, RedactedResult};
 pub use transport::{HttpTransport, RawResponse, Transport};
+pub use upstream::{Forward, HttpUpstream, Reply, Upstream};
 
 /// Re-exported so a caller names the same types the policy and the secret use.
 pub use rightkit_password_vault::{policy, SecretString};

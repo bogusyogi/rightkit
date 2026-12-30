@@ -44,13 +44,13 @@ const ignore = () => undefined;
 const pageVisible = () => document.visibilityState === "visible";
 
 /** What the window shows: nothing but the error, the wait, the unlock screen or the vault. */
-export type VaultPhase = "error" | "loading" | "locked" | "open";
-
-export function vaultPhase({ status, error }: Pick<VaultSessionState, "status" | "error">): VaultPhase {
+export function vaultPhase({ status, error }: Pick<VaultSessionState, "status" | "error">): "error" | "loading" | "locked" | "open" {
   if (error) return "error";
   if (!status) return "loading";
   return status.unlocked ? "open" : "locked";
 }
+
+export type VaultPhase = ReturnType<typeof vaultPhase>;
 
 /** Which view fills the window, and whether what needs an open vault (overlays, shortcuts) may be offered. */
 export type ContentView<S> =

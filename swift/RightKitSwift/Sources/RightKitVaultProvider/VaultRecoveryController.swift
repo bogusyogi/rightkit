@@ -188,7 +188,7 @@ public final class VaultRecoveryController {
         }
     }
 
-    /// Completes recovery enrollment using the 32-byte Account Root Key unwrapped by password + Secret Key.
+    /// Completes recovery enrollment using the 32-byte Account Root Key the master password unwraps.
     /// Persists the new device's private signing/encryption seeds and verified initial sync snapshot
     /// BEFORE posting `/v2/recovery/enroll` (rolling back persisted keys if the server rejects it),
     /// so the device can sign immediately once enrollment succeeds.

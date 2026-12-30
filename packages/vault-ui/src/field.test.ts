@@ -60,22 +60,20 @@ test("a refused code read shows nothing", async () => {
 test("keepTypedOnFailure keeps what was typed for a refused unlock or create, and drops it on success", async () => {
   for (const creating of [false, true]) {
     let refuse: Error | undefined = new Error("Said");
-    const answer = async () => { if (refuse) throw refuse; return { account: "a", secret_key: "k" }; };
+    const answer = async () => { if (refuse) throw refuse; return { account: "a" }; };
     const unlock = createUnlock({
       vault: { create: answer, unlock: answer, unlockDevice: answer },
-      needKey: !creating,
       keepTypedOnFailure: true,
       onUnlocked: () => {},
     });
-    const typed = () => [unlock.getState().password, unlock.getState().confirm, unlock.getState().secretKey];
+    const typed = () => [unlock.getState().password, unlock.getState().confirm];
     unlock.setPassword("pw");
     unlock.setConfirm("pw");
-    unlock.setSecretKey("key");
     await unlock.submit(creating);
-    assert.deepEqual([unlock.getState().error, typed()], [{ reason: "other", message: "Said" }, ["pw", "pw", "key"]]);
+    assert.deepEqual([unlock.getState().error, typed()], [{ reason: "other", message: "Said" }, ["pw", "pw"]]);
     refuse = undefined;
     await unlock.submit(creating);
-    assert.deepEqual(typed(), ["", "", ""]);
+    assert.deepEqual(typed(), ["", ""]);
   }
 });
 
@@ -96,14 +94,12 @@ test("a generator with no store and no other modes copies passwords and keeps no
   assert.equal(generator.getState().generated, undefined);
 });
 
-test("needKey overrides the status, and a refusal is read by its code", async () => {
+test("a refusal is read by its code", async () => {
   const refusal = Object.assign(new Error("Wrong"), { code: "unlock_failed" });
   const unlock = createUnlock({
     vault: { create: async () => assert.fail(), unlock: async () => { throw refusal; }, unlockDevice: async () => assert.fail() },
-    needKey: true,
     onUnlocked: () => assert.fail(),
   });
-  assert.equal(unlock.getState().needKey, true);
   unlock.setPassword("pw");
   await unlock.submit(false);
   assert.deepEqual([unlock.getState().error, unlock.getState().password], [{ reason: "wrong" }, ""]);

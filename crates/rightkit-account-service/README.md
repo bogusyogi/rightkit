@@ -1,0 +1,57 @@
+# rightkit-account-service
+
+The level-1 account service of a user-owned vault: who you are, and where your vault is. It never sees a master password, a key or vault data.
+
+## Routes (`/api/account/v1`)
+
+All are `POST` with a JSON body. Errors are `{"error":{"code","message"}}`; `429` carries `Retry-After`.
+
+| Route | Body | Returns |
+|---|---|---|
+| `/signup/email` | `{email, account_pw_verifier, totp_seed?}` | `{account_id}` |
+| `/login/email` | `{email, account_pw_verifier, totp_code?}` | `{account_id, sync_worker_url?, access_ticket, ticket_expires_at, level1_session, session_expires_at}` |
+| `/login/oauth` | `{provider: "google"\|"apple", id_token, nonce?}` | as `/login/email` |
+| `/login/bind` | `{level1_session}` or `{recovery_session}`, with `{email, account_pw_verifier, totp_seed?}` or `{provider, id_token, nonce?}` | as `/login/email` |
+| `/cf/provision` | `{level1_session, oauth_code, code_verifier, redirect_uri, worker_bundle_hashes, owner_claim, public_key, salt, kdf}` | `{sync_worker_url}` |
+| `/recover/cf-prove` | `{oauth_code, code_verifier, redirect_uri, account_id?}` | `{account_id, recovery_session, session_expires_at, sync_worker_url?, recovery_ticket?, access_ticket?, ticket_expires_at?}` |
+
+`/login/bind` **replaces** the account's login and authenticator; the old ones stop working. It is also how a forgotten account password is reset.
+
+## The verifier
+
+`client::account_pw_verifier(email, password)` is the only implementation. A client depends on the `rightkit-account-client` crate (re-exported here as `client` behind the `client` feature) and calls:
+
+- `client::sign_up(&transport, email, password)` → `account_id`
+- `client::sign_in(&transport, email, password, totp_code)` → `SignedIn {account_id, sync_worker_url, access_ticket, ticket_expires_at}`
+
+`Transport` is one blocking `post`. An asynchronous caller uses `sign_up_request`/`read_sign_up` and `sign_in_request`/`read_sign_in`. `ClientError::code()` is stable.
+
+Encodings:
+
+- Bytes are lower-case hex: `account_pw_verifier`, `public_key` (32 bytes) and `salt` (16). `kdf` is `{memory_kib, iterations, lanes}`.
+- `totp_seed`: base32, 16 to 64 bytes. Codes are SHA-1, 6 digits, 30 s.
+- `ticket_expires_at`: unix seconds. Tickets live 10 minutes and are used once.
+- `owner_claim`: `{entry}`, the root self-enrolment; its `account` is the `account_id`. The service posts it with `{public_key, salt, kdf}` to the new Worker's `/v2/owner/claim`.
+- `worker_bundle_hashes`: module path to SHA-256 hex.
+- `account_id` on `/recover/cf-prove` is needed only when the Cloudflare account holds several vaults.
+
+Error codes a client acts on: `account_exists`, `login_refused`, `totp_required`, `ticket_refused`, `vault_exists`, `vault_taken`, `bundle_mismatch`, `setup_failed`, `revoke_failed`, `not_proven`, `choose_account`, `provider_not_available`.
+
+## What is stored
+
+`{account_id, login_identity, sync_worker_url}` per person, plus for the email route a salted HMAC of the verifier and the authenticator seed. Besides that, only expiring rows: used ticket ids, used codes and attempt counters (keys are digests).
+
+## Hosts
+
+The Worker host (`wrangler.toml`) uses D1, `fetch`, and an R2 bucket bound as `BUNDLE` holding the vault Worker it installs: each file of the packaged `rightkit-vault-sync-worker` under its path, and `manifest.json`:
+
+```json
+{"main_module": "index.js", "compatibility_date": "2026-04-01",
+ "files": [{"path": "index.js", "content_type": "application/javascript+module", "sha256": "..."}]}
+```
+
+The set-up is `rightkit-cloudflare-setup`'s, driven by its `apply_over` through the host's outbound calls.
+
+## Not yet proven on a real Cloudflare account
+
+The OAuth scope names, the revoke endpoint, Worker-to-Worker claim over `workers.dev`, and Cloudflare as a level-1 sign-in (not offered).
