@@ -95,7 +95,11 @@ fn schema_type(node: &serde_json::Value) -> &str {
 }
 
 /// The TOML value the text means for this key, or what is wrong with it.
-fn config_value(schema: &serde_json::Value, key: &str, text: &str) -> Result<toml::Value, String> {
+pub(crate) fn config_value(
+    schema: &serde_json::Value,
+    key: &str,
+    text: &str,
+) -> Result<toml::Value, String> {
     let node = schema_of_key(schema, key)?;
     if let Some((_, allowed)) = CONFIG_CHOICES.iter().find(|(name, _)| *name == key) {
         if !allowed.contains(&text) {
@@ -270,7 +274,7 @@ fn import_config(file: &str) -> Result<std::path::PathBuf, String> {
     Ok(path)
 }
 
-fn cli_config(command: ConfigCommand) -> i32 {
+pub(crate) fn cli_config(command: ConfigCommand) -> i32 {
     match run_config_command(command) {
         Ok(()) => 0,
         Err(error) => {
@@ -387,7 +391,7 @@ pub(crate) fn log_tail(lines: usize) -> String {
 }
 
 /// `logs` with no session: the folder, and the end of the newest log file.
-fn show_log_file() -> i32 {
+pub(crate) fn show_log_file() -> i32 {
     let Some(dir) = crate::cli_log::log_dir() else {
         eprintln!("no state folder for this user");
         return 1;
@@ -480,7 +484,7 @@ pub(crate) fn add_provider(
     Ok(path)
 }
 
-fn cli_provider_add(
+pub(crate) fn cli_provider_add(
     name: &str,
     base_url: &str,
     model: &str,
@@ -503,7 +507,7 @@ fn cli_provider_add(
     }
 }
 
-fn cli_provider_remove(name: &str) -> i32 {
+pub(crate) fn cli_provider_remove(name: &str) -> i32 {
     match remove_user_config_table(&format!("provider-routes.{name}")) {
         Ok(true) => {
             println!("Provider {name} removed.");

@@ -132,7 +132,7 @@ pub(crate) fn untrusted_workspace_refusal(
     )
 }
 
-fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'static str {
+pub(crate) fn trust_label(trust: rightkit_agent_policy::WorkspaceTrust) -> &'static str {
     match trust {
         rightkit_agent_policy::WorkspaceTrust::Trusted => "trusted",
         _ => "untrusted",

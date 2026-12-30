@@ -498,7 +498,7 @@ async fn get_compaction_archive(
     })))
 }
 
-fn metadata_json(row: rightkit_agent_engine_storage::CompactionArchiveRow) -> Value {
+pub(crate) fn metadata_json(row: rightkit_agent_engine_storage::CompactionArchiveRow) -> Value {
     json!({
         "id": row.id,
         "sessionId": row.session_id,

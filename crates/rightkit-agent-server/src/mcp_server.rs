@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const MAX_MCP_LINE_BYTES: usize = 1024 * 1024;
 
 /// Read one request line into `line`, but never more than one byte past the limit, so a peer

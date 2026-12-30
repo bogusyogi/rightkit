@@ -320,7 +320,7 @@ impl EngineTurnHost {
         queue.insert(at, request);
     }
 
-    fn drop_startup_picker(&self, request: &crate::tui_host::PickerRequest) {
+    pub(crate) fn drop_startup_picker(&self, request: &crate::tui_host::PickerRequest) {
         self.startup_pickers
             .lock()
             .unwrap_or_else(|e| e.into_inner())

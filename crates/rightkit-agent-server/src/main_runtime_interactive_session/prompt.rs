@@ -1339,7 +1339,7 @@ pub(in super::super::super) fn models_json(provider: &str, ids: &[String]) -> St
 
 /// The model ids one provider can serve: the vendor catalog, the live
 /// account catalog of a sign-in provider, or the canonical table.
-pub(in super::super) async fn models_for_provider(provider: &str) -> Result<Vec<String>, String> {
+pub(crate) async fn models_for_provider(provider: &str) -> Result<Vec<String>, String> {
     let provider = provider.to_string();
     if let Some(kind) =
         rightkit_agents::driver_host::vendor_cli::VendorCli::from_provider_id(&provider)

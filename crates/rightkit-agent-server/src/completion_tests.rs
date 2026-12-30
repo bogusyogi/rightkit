@@ -51,7 +51,7 @@ enum Verdict {
     NotRun(String),
 }
 
-struct Session {
+pub(crate) struct Session {
     watched: Watched,
     /// Start of the running turn; edits since then are what it is judged by.
     turn_started: String,
@@ -60,7 +60,7 @@ struct Session {
     last: Option<(String, Verdict)>,
 }
 
-fn sessions() -> &'static Mutex<HashMap<String, Session>> {
+pub(crate) fn sessions() -> &'static Mutex<HashMap<String, Session>> {
     static SESSIONS: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
     SESSIONS.get_or_init(Default::default)
 }

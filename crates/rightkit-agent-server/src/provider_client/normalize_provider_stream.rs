@@ -86,7 +86,7 @@ pub(super) fn normalize_provider_stream(
 }
 
 /// Whether `messages` ask for the summary of a compaction (the engine's summarizer request).
-fn is_summary_request(messages: &[TranscriptMessage]) -> bool {
+pub(crate) fn is_summary_request(messages: &[TranscriptMessage]) -> bool {
     matches!(
         messages.first(),
         Some(TranscriptMessage::System { id, .. }) if id == "compaction-system"

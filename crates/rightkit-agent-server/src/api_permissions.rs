@@ -126,7 +126,7 @@ pub(crate) use openapi::*;
 // unaffected.
 pub(crate) use rightkit_agent_daemon::{enforce_trusted_source_authority, lower_source_trust};
 
-fn enforce_policy_mutation_authority(headers: &HeaderMap) -> Result<(), StatusCode> {
+pub(crate) fn enforce_policy_mutation_authority(headers: &HeaderMap) -> Result<(), StatusCode> {
     enforce_trusted_source_authority(headers)
 }
 

@@ -1808,7 +1808,7 @@ impl EngineTurnHost {
             if let (Some(id), Some(root), Ok(host)) = (
                 active.as_deref(),
                 self.active_workspace_root(),
-                super::SessionExecutionHost::select().await,
+                super::super::SessionExecutionHost::select().await,
             ) {
                 if matches!(host.session_snapshot(id).await, Ok(None)) {
                     let (provider, model, effort) = self.next_repository_route();

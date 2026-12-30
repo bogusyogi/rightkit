@@ -1480,7 +1480,7 @@ impl SessionExecutionHost {
     /// `run` on a chat that is already there, with `--model`, `--provider` or `--effort`: switch
     /// the chat to what was named. The chat used to keep what it had and say nothing. `row` is
     /// the chat as it was before this run.
-    async fn apply_named_route(
+    pub(crate) async fn apply_named_route(
         &self,
         args: &RunArgs,
         session_id: &str,

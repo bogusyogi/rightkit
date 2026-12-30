@@ -70,7 +70,7 @@ fn id_lock(id: &str) -> Arc<tokio::sync::Mutex<()>> {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Workspace {
+pub(crate) struct Workspace {
     id: String,
     provider: String,
     repository_id: u64,
@@ -439,7 +439,7 @@ fn busy() -> Response {
     json_error(StatusCode::CONFLICT, "workspace_busy", None)
 }
 
-fn storage_error(message: &str) -> Response {
+pub(crate) fn storage_error(message: &str) -> Response {
     json_error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "storage_error",
@@ -822,7 +822,7 @@ async fn create_session_handler(
 
 // ─── Provisioning ────────────────────────────────────────────────────────────
 
-fn describe(error: GithubError) -> String {
+pub(crate) fn describe(error: GithubError) -> String {
     match error {
         GithubError::Unauthorized => "github_reconnect_required".to_owned(),
         GithubError::Status(status, message) => format!("github_error_{status}: {message}"),

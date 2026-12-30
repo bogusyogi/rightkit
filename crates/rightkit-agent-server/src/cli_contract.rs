@@ -66,7 +66,7 @@ const fn host(path: &'static str, effect: &'static str, approval: &'static str) 
 }
 
 /// The flag that prints this tool's dry-run receipt instead of performing it.
-const fn dry_run(row: Row, flag: &'static str) -> Row {
+pub(crate) const fn dry_run(row: Row, flag: &'static str) -> Row {
     Row {
         dry_run: Some(flag),
         ..row
@@ -80,7 +80,7 @@ const fn long(row: Row) -> Row {
     }
 }
 
-const fn interactive(row: Row) -> Row {
+pub(crate) const fn interactive(row: Row) -> Row {
     Row {
         interactive: true,
         ..row
@@ -365,7 +365,7 @@ fn arg_schema(arg: &Arg) -> Value {
 }
 
 /// The `input_schema` of one tool: an object with one property per argument.
-fn input_schema(command: &ClapCommand) -> Value {
+pub(crate) fn input_schema(command: &ClapCommand) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for arg in command.get_arguments() {
@@ -386,7 +386,7 @@ fn input_schema(command: &ClapCommand) -> Value {
     })
 }
 
-fn output_schema(row: &Row) -> Value {
+pub(crate) fn output_schema(row: &Row) -> Value {
     let mut schema = json!({
         "type": "object",
         "properties": { "schema_version": { "type": "string" } },

@@ -192,7 +192,7 @@ pub fn enable() -> Vec<&'static str> {
     left_off
 }
 
-fn is_named(list: &str, name: &str) -> bool {
+pub(crate) fn is_named(list: &str, name: &str) -> bool {
     list.split(',')
         .map(str::trim)
         .any(|named| named == "all" || named.eq_ignore_ascii_case(name))

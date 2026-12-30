@@ -70,7 +70,7 @@ pub fn build_skill_synthesis_loop(config: &EngineConfig) -> SkillSynthesisLoop {
 }
 
 /// The verifier's verdict. A reply that is not JSON is an error, never an invented score.
-fn parse_verdict(text: &str) -> Result<(f64, String), String> {
+pub(crate) fn parse_verdict(text: &str) -> Result<(f64, String), String> {
     // Strip optional markdown fences then parse.
     let parsed: serde_json::Value = serde_json::from_str(strip_json_fence(text.trim()))
         .map_err(|_| "verifier reply is not JSON".to_string())?;

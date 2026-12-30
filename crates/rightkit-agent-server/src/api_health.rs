@@ -574,7 +574,7 @@ async fn machine_status(State(state): State<DaemonState>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!(payload))).into_response()
 }
 
-async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
+pub(crate) async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
     if state.bound_port == 0 && state.database_path.is_empty() {
         return machine_unavailable_response(
             MachineStatus::Stopped,

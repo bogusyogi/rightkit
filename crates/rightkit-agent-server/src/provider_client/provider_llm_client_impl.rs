@@ -502,7 +502,6 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
-            deferred_tool_defs: Mutex::new(Vec::new()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -569,7 +568,6 @@ impl ProviderLlmClient {
             compaction_limits_cache: Mutex::new(None),
             lineage_budget: None,
             promoted_tools: Mutex::new(PromotedToolState::new()),
-            deferred_tool_defs: Mutex::new(Vec::new()),
             cache_prefix: Mutex::new(CachePrefixTracker::default()),
             promotion_events_total: AtomicU64::new(0),
             tool_catalog_tracker: Mutex::new(ToolCatalogGenerationTracker::default()),
@@ -708,7 +706,7 @@ pub(super) struct TranscriptToolCounts {
 }
 
 /// Bytes `values` takes as JSON, counted without building the text.
-fn encoded_bytes(values: &[serde_json::Value]) -> usize {
+pub(crate) fn encoded_bytes(values: &[serde_json::Value]) -> usize {
     struct Count(usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -757,7 +755,7 @@ struct ToolTally {
 /// is read from where the last request stopped. One that was compacted, rewound or otherwise
 /// rewritten no longer has the marked message in its place, and is read again from the start.
 #[derive(Default)]
-struct TranscriptToolTally {
+pub(crate) struct TranscriptToolTally {
     /// Position and identity of the last assistant or tool message read.
     mark: Option<(usize, String)>,
     /// Every call read, by id: its tool, and whether its result was read.
@@ -1322,7 +1320,7 @@ impl DeferredTools {
     /// Building the definitions cost about a fifth of a request's own work, so the last few are
     /// kept, shared, and handed out while the registry they came from is the same one and would
     /// define the same tools.
-    fn definitions(&self) -> Arc<Vec<serde_json::Value>> {
+    pub(crate) fn definitions(&self) -> Arc<Vec<serde_json::Value>> {
         let Some(registry) = self.0.as_ref() else {
             return Arc::default();
         };

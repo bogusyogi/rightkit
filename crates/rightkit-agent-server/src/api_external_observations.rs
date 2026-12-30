@@ -27,7 +27,7 @@ pub fn routes() -> Router<DaemonState> {
     Router::new().route("/sessions/{session_id}/external-observations", post(intake))
 }
 
-async fn intake(
+pub(crate) async fn intake(
     State(state): State<DaemonState>,
     Path(session_id): Path<String>,
     headers: HeaderMap,

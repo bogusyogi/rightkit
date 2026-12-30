@@ -169,7 +169,7 @@ fn mode_of(session: &LiveSession) -> PermissionMode {
 /// When each session was last seen in use, in milliseconds since the epoch. A session's update time
 /// is that of its last message, so without this a long turn's session would count as idle since the
 /// turn began.
-fn last_in_use() -> MutexGuard<'static, HashMap<String, u128>> {
+pub(crate) fn last_in_use() -> MutexGuard<'static, HashMap<String, u128>> {
     static LAST: OnceLock<Mutex<HashMap<String, u128>>> = OnceLock::new();
     LAST.get_or_init(Default::default)
         .lock()

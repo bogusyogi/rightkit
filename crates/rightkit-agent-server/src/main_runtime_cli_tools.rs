@@ -101,7 +101,7 @@ pub(super) fn apply_config_flags(
 
 /// Exit 2 when a permission rule of the user's file or the project's cannot be applied: a glob
 /// that does not parse, a key that is not one, a project file that is not TOML.
-fn stop_on_bad_permission_rules(workspace: Option<&str>) {
+pub(crate) fn stop_on_bad_permission_rules(workspace: Option<&str>) {
     let workspace = workspace.map(std::path::PathBuf::from).unwrap_or_else(|| {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     });
@@ -118,7 +118,7 @@ fn stop_on_bad_permission_rules(workspace: Option<&str>) {
 
 /// Exit 2 when the user's own config file cannot be read or parsed. Going on without it would drop
 /// its permission rules and deny globs, so nothing runs; the file stays as it is.
-fn stop_on_broken_user_config() {
+pub(crate) fn stop_on_broken_user_config() {
     if rightkit_agent_config::cli_flags::ignore_user_config() {
         return;
     }

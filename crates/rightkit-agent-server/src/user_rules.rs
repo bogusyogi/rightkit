@@ -565,7 +565,7 @@ fn parse_id(text: &str) -> Option<i64> {
 }
 
 /// The active rule `what` names: its id, or `about K` / `that K` / `to K` when K fits exactly one.
-fn target(what: &str, rules: &[UserRuleRow]) -> Option<i64> {
+pub(crate) fn target(what: &str, rules: &[UserRuleRow]) -> Option<i64> {
     let what = what.trim();
     if let Some(id) = parse_id(what) {
         return rules

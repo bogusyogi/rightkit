@@ -58,7 +58,7 @@ pub(crate) struct LanOrigin;
 
 static SHARES: Mutex<Vec<Share>> = Mutex::new(Vec::new());
 
-fn shares() -> std::sync::MutexGuard<'static, Vec<Share>> {
+pub(crate) fn shares() -> std::sync::MutexGuard<'static, Vec<Share>> {
     SHARES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -312,7 +312,7 @@ async fn revoke_share(Path(id): Path<String>) -> Response {
     Json(serde_json::json!({"revoked": true, "shareId": id})).into_response()
 }
 
-async fn whoami(guest: Option<Extension<GuestContext>>) -> Json<serde_json::Value> {
+pub(crate) async fn whoami(guest: Option<Extension<GuestContext>>) -> Json<serde_json::Value> {
     match guest {
         Some(Extension(guest)) => Json(serde_json::json!({
             "guest": true,

@@ -982,11 +982,7 @@ pub static CODEX_REASONING: crate::agent_providers::reasoning_store::ReasoningSt
 
 /// Key of one Responses turn: its first tool call id, else its answer text.
 #[doc(hidden)]
-pub fn codex_reasoning_key(
-    model: &str,
-    first_call_id: Option<&str>,
-    text: &str,
-) -> Option<String> {
+pub fn codex_reasoning_key(model: &str, first_call_id: Option<&str>, text: &str) -> Option<String> {
     match first_call_id.map(str::trim).filter(|id| !id.is_empty()) {
         Some(id) => Some(format!("{model}\u{1f}call:{id}")),
         None => {

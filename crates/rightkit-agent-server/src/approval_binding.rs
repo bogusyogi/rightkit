@@ -22,7 +22,7 @@ const RECORD_WAIT: Duration = Duration::from_secs(2);
 pub(crate) const FILE_CHANGED: &str = "approval_file_changed";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Content {
+pub(crate) enum Content {
     Missing,
     Bytes(String),
     /// A folder, a special file, an unreadable or a very large file: what its metadata says.

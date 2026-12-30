@@ -30,7 +30,9 @@ struct ApiContract {
     endpoints: &'static [ApiEndpoint],
 }
 
-async fn get_api_contract_handler(State(state): State<DaemonState>) -> Json<ApiContract> {
+pub(crate) async fn get_api_contract_handler(
+    State(state): State<DaemonState>,
+) -> Json<ApiContract> {
     Json(ApiContract {
         name: crate::host_identity::interned(crate::host_identity::prefixed("daemon")),
         version: 1,
@@ -38,7 +40,7 @@ async fn get_api_contract_handler(State(state): State<DaemonState>) -> Json<ApiC
     })
 }
 
-async fn get_openapi_handler(State(state): State<DaemonState>) -> Json<Value> {
+pub(crate) async fn get_openapi_handler(State(state): State<DaemonState>) -> Json<Value> {
     Json(openapi_document(mounted_api_endpoints(mounts_workflows(
         &state,
     ))))

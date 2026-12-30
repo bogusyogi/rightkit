@@ -54,7 +54,7 @@ pub(super) async fn run_session(args: RunArgs) -> i32 {
 }
 
 /// A background command of a run without a daemon ends with this process: name each on screen.
-fn say_abandoned_background_commands() {
+pub(crate) fn say_abandoned_background_commands() {
     for command in rightkit_agent_engine_core::take_abandoned_background_commands() {
         eprintln!("warning: the run ended while a background command was still running; it is stopped: {command}");
     }
@@ -127,7 +127,7 @@ pub(super) async fn run_session_controlled(
 }
 
 /// What a run with no screen prints when nothing is set up: the commands to type.
-fn nothing_set_up() -> String {
+pub(crate) fn nothing_set_up() -> String {
     let app = crate::host_identity::app();
     format!(
         "no model provider is configured. Do one of:\n  \

@@ -429,7 +429,7 @@ fn session_tree_ids(children: &HashMap<String, Vec<String>>, root: &str) -> Vec<
 /// turn (`LiveTurnHandle::is_active`). This is the busy signal that must
 /// block passivation/eviction of an ancestor even when the ancestor itself
 /// is idle.
-fn has_active_descendant(
+pub(crate) fn has_active_descendant(
     sessions: &HashMap<String, Arc<LiveSession>>,
     children: &HashMap<String, Vec<String>>,
     id: &str,

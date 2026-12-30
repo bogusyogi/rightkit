@@ -1722,7 +1722,7 @@ pub struct ProviderLlmClient {
     pub(super) promoted_tools: Mutex<PromotedToolState>,
     /// What the tool-schema telemetry has read of the transcript so far, so a request reads only
     /// the messages added since the last one.
-    transcript_tally: Mutex<TranscriptToolTally>,
+    pub(super) transcript_tally: Mutex<TranscriptToolTally>,
     /// P0-C 2c/2d: tracks the combined (system-prefix + tool-schema) cache
     /// prefix hash across turns so a change can be attributed to a reason
     /// and reported as a prefix-generation bump in telemetry.

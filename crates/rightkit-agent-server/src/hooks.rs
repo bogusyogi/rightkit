@@ -162,7 +162,7 @@ fn project_hook_pin_error(workspace_root: &Path) -> Option<String> {
 
 /// A throwaway bus carrying the daemon-wide view of the hooks (the user config, then the JSON
 /// environment variable) for the status, list and test routes.
-fn daemon_wide_bus() -> HookBus {
+pub(crate) fn daemon_wide_bus() -> HookBus {
     let bus = HookBus::new(1);
     let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     configure_session_hooks(&bus, &workspace);
@@ -220,9 +220,9 @@ pub(crate) fn hook_status_response_schema() -> Value {
 }
 
 /// Hooks that cannot be read are reported: an empty list would read as "no hooks".
-type HooksUnreadable = (axum::http::StatusCode, Json<Value>);
+pub(crate) type HooksUnreadable = (axum::http::StatusCode, Json<Value>);
 
-fn hooks_unreadable(error: String) -> HooksUnreadable {
+pub(crate) fn hooks_unreadable(error: String) -> HooksUnreadable {
     (
         axum::http::StatusCode::UNPROCESSABLE_ENTITY,
         Json(json!({"error": error})),
@@ -616,7 +616,7 @@ pub(crate) fn workspace_scope(workspace_root: &Path) -> String {
 }
 
 /// Prefix of a stable hook revocation key.
-const HOOK_KEY_PREFIX: &str = "hook:";
+pub(crate) const HOOK_KEY_PREFIX: &str = "hook:";
 
 /// Stable revocation identity of `hook` (audit 2026-11-05 M4): `hook:<event>:<origin>:<digest>`,
 /// where the digest covers what the hook does (kind, matcher, command), not where it sits in the

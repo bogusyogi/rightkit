@@ -34,7 +34,7 @@ use rightkit_agent_engine_core::conduit::{
 };
 use rightkit_agent_engine_protocol::TrustEnvelope;
 use rightkit_agent_engine_protocol::{ProtocolEvent, ToolCall};
-use rightkit_agents::driver_host::vendor_cli::{detect, VendorCli};
+use rightkit_agents::driver_host::vendor_cli::VendorCli;
 use rightkit_agents::driver_host::{
     agy_harness, apply_claude_account_env, parse_claude_stream_events, ClaudeAccountIdentity,
     ClaudeAccountLaunch, ClaudeLaunchOptions, NormalizedEvent, NormalizedEventKind,

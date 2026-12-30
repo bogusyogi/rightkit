@@ -17,7 +17,7 @@ use crate::api::{kind_matches, now_iso, AfterQuery, DaemonState};
 /// coverage. Reuses the existing `streamResyncRequired` kind so client-side
 /// terminal detection recognises it unchanged; the driver must resync from
 /// durable session state before reconnecting.
-fn resync_event(
+pub(crate) fn resync_event(
     session_id: &str,
     after_seq: i64,
     oldest_available_seq: i64,

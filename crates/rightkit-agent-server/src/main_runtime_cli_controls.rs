@@ -846,7 +846,7 @@ pub(crate) async fn provider_model_ids(
     }
 }
 
-async fn cli_model(command: ModelCommand) -> i32 {
+pub(crate) async fn cli_model(command: ModelCommand) -> i32 {
     let config = load_current_merged_config();
     match command {
         ModelCommand::List {

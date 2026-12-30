@@ -303,7 +303,7 @@ pub(super) fn git_baseline(workspace_root: &str) -> GitBaselineSummary {
 /// The files and folders `git status` calls untracked. Listing them starts no program of the
 /// repository's configuration, so it needs none of the containment of [`run_git`], whose launch cost
 /// more than the rest of a short task.
-fn untracked_count(workspace_root: &str) -> Option<usize> {
+pub(crate) fn untracked_count(workspace_root: &str) -> Option<usize> {
     let mut git = std::process::Command::new("git");
     git.args(["-c", "core.fsmonitor=false", "--no-optional-locks"])
         .args(["ls-files", "-z", "--others", "--exclude-standard"])

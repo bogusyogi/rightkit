@@ -1047,7 +1047,7 @@ fn valid_signature(
     rightkit_crypto::ct_eq(&signature, &expected)
 }
 
-fn signature_hash(headers: &HeaderMap, provider: TriggerProvider) -> Option<String> {
+pub(crate) fn signature_hash(headers: &HeaderMap, provider: TriggerProvider) -> Option<String> {
     signature_bytes(headers, provider)
         .map(|signature| format!("sha256:{}", rightkit_crypto::hex_encode(&signature)))
 }

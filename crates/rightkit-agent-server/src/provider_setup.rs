@@ -141,7 +141,9 @@ pub fn screen_label(provider: &ScreenProvider, status: &str) -> String {
 
 // ── Vendor CLIs (detection lives in {app}-driver-host) ───────────────
 
-fn vendor_cli(provider_id: &str) -> Option<rightkit_agents::driver_host::vendor_cli::VendorCli> {
+pub(crate) fn vendor_cli(
+    provider_id: &str,
+) -> Option<rightkit_agents::driver_host::vendor_cli::VendorCli> {
     rightkit_agents::driver_host::vendor_cli::VendorCli::from_provider_id(provider_id)
 }
 
