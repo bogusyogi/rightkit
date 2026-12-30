@@ -341,6 +341,8 @@ public final class VaultItemsModel<Library: VaultCopyItemLibrary> {
         defer { endTurn() }
         // What was asked for before a lock does not run after it, even if the vault was unlocked again.
         guard locks == before else { throw ProviderError.needsApp(.notEnrolled) }
+        // Given up while it waited, as each letter of a search is by the next: nothing was asked of the library.
+        try Task.checkCancellation()
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         var request = try encoder.encode(ItemsRequest(op: op, body: body))

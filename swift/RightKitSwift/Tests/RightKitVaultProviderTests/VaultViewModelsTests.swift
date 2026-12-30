@@ -178,6 +178,13 @@ private actor RecordingIdentityStore: IdentityStoreClient {
 
 // MARK: - Tests
 
+private final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    var count: Int { lock.withLock { calls } }
+    func add() { lock.withLock { calls += 1 } }
+}
+
 @available(iOS 17.0, macOS 14.0, *)
 final class VaultViewModelsTests: XCTestCase {
     private func makeTempDir() throws -> URL {
@@ -817,15 +824,30 @@ final class VaultViewModelsTests: XCTestCase {
         let (model, library, _) = try await unlockedItems()
         library.itemsAnswer = #"{"id":"item_1"}"#
         let held = holdItems(library)
+        // Counted as it enters: one that did not wait would be seen here while the first is held.
+        let entered = CallCounter()
+        let hold = library.onItems
+        library.onItems = {
+            entered.add()
+            hold?()
+        }
         let first = Task { @MainActor in try await model.trash("item_1") }
         await fulfillment(of: [held.entered], timeout: 5)
         let second = Task { @MainActor in try await model.restore("item_1") }
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertTrue(library.itemsRequests.isEmpty)
+        let givenUp = Task { @MainActor in try await model.trash("item_2") }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(entered.count, 1)
+        givenUp.cancel()
         held.release.signal()
         held.release.signal()
         try await first.value
         try await second.value
+        do {
+            try await givenUp.value
+            XCTFail("a request that was given up while it waited must not run")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
         XCTAssertEqual(library.itemsRequests.map { $0.contains(#""op":"trash""#) }, [true, false])
     }
 
