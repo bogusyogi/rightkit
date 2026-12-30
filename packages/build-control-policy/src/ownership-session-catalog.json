@@ -1409,13 +1409,12 @@
       ]
     },
     {
-      "package": "rightkit-circle-list",
-      "capability": "circle-device-admission",
-      "summary": "Admits an owner's devices, by iroh endpoint id, from the signed device roster: full chain check, pinned head, age limit and device-signed endpoint statements; declaration-only detection (no precise implementation fingerprint)",
+      "package": "rightkit-circle-key",
+      "capability": "cloud-chat-credential",
+      "summary": "A chat-only key for cloud containers: owner-signed cloud grant, cloud-signed session credential of at most 24 hours, owner-signed numbered removal list, and the checker for all three",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },

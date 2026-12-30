@@ -12579,17 +12579,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "rightkit-circle-list"
+name = "rightkit-circle-key"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hex",
- "rightkit-vault-sync",
+ "hpke",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
- "worker",
+ "sha2 0.10.9",
+ "zeroize",
 ]
 
 [[package]]

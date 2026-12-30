@@ -1,0 +1,40 @@
+[package]
+name = "rightkit-circle-key"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "A key for cloud containers that allows chat and nothing else: an owner device signs a cloud key, the cloud key signs a short credential for each session, and a checker verifies both, their ends and the owner's signed removal list."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["credential", "ed25519", "delegation", "revocation", "agents"]
+categories = ["authentication", "cryptography"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = ["keys"]
+# `Keys`: making a key pair (Ed25519 to sign, X-Wing to receive). A checker alone, such as a Worker, needs no X-Wing.
+keys = ["dep:hpke", "dep:zeroize", "dep:getrandom"]
+
+[dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "fast", "zeroize"] }
+getrandom = { version = "0.4", optional = true }
+hex = "0.4"
+# X-Wing (X25519 and ML-KEM-768), the same pins as rightkit-vault-sync.
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "chacha", "hkdfsha2", "mlkem", "x25519"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
+zeroize = { version = "1.9", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"], optional = true }
+
+[dev-dependencies]
+getrandom = "0.4"
+hex = "0.4"
+serde_json = "1"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "pure signing and verification over caller-supplied documents and times; no thread, timer, file or network."
