@@ -2,7 +2,7 @@
 
 ## 0.4.2
 
-- Fix: after a change of `filter.variant` (a tab), `useLibraryQuery` kept returning the previous tab's rows with `loaded` true until the new ones were read, 0.2 to 0.75 s in HeardRight, so a list showed them under the new tab. It now returns no rows and `loaded` false until then. A changed search or date still keeps the rows.
+- Fix: after a change of `filter.variant` (a tab), `useLibraryQuery` kept returning the previous tab's rows with `loaded` true until the new ones were read, 0.2 to 0.75 s in HeardRight, so a list showed them under the new tab. It now returns no rows and `loaded` false until then. A changed search or date still keeps the rows. A change of tab reads the new tab once.
 
 ## 0.4.1
 

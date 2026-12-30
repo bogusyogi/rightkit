@@ -97,8 +97,10 @@ test("a row that moved to the next page is listed once", async () => {
 async function openTabs() {
   const tabs: Record<string, string[]> = { kept: ["k1", "k2"], cancelled: ["c1"], none: [] };
   let answer: () => Promise<void> = async () => {};
+  let reads = 0;
   const source = {
     query: async ({ variant, search }: { variant: string; search: string }) => {
+      reads += 1;
       await answer();
       const rows = tabs[variant].filter((id) => id.includes(search)).map((id) => ({ id }));
       return { rows, total: rows.length, hasMore: false };
@@ -117,6 +119,7 @@ async function openTabs() {
     seen: () => [list.loaded, list.total, ...list.rows.map((row) => row.id)],
     show: (variant: string, search = "") => act(async () => show({ variant, search })),
     answerWith: (next: () => Promise<void>) => void (answer = next),
+    reads: () => reads,
   };
 }
 
@@ -137,6 +140,15 @@ test("a tab never shows the rows of the tab before it", async () => {
   assert.deepEqual(seen(), [false, 0]);
   await wait(250);
   assert.deepEqual(seen(), [true, 0]);
+});
+
+test("a change of tab reads the new tab once", async () => {
+  const { show, reads } = await openTabs();
+  const before = reads();
+  await show("cancelled");
+  await wait(250);
+  await wait(250);
+  assert.equal(reads() - before, 1);
 });
 
 test("a tab that cannot be read ends its loading with no rows", async () => {

@@ -67,7 +67,7 @@ export function useLibraryQuery({
   const queryGeneration = useRef(0);
   // How many rows of the current query are on screen: a refresh reads that many again, so rows
   // selected further down stay in the list.
-  const shown = useRef({ fetchPage: null as unknown, count: 0 });
+  const shown = useRef({ fetchPage: null as unknown, count: 0, variant });
 
   const fetchPage = useCallback(
     (offset: number) => source.query({ ...filter, offset, limit: LIBRARY_PAGE_SIZE }),
@@ -90,14 +90,15 @@ export function useLibraryQuery({
         all = mergeRows(all, page.rows);
       }
 
-      shown.current = { fetchPage, count: all.length };
+      shown.current = { fetchPage, count: all.length, variant };
       setRows(all);
       setRowsVariant(variant);
       setTotal(page.total);
       setHasMore(!exhaustive && page.hasMore);
     } catch (e) {
       if (generation !== queryGeneration.current) return;
-      if (rowsVariant !== variant) {
+      if (shown.current.variant !== variant) {
+        shown.current = { fetchPage, count: 0, variant };
         setRows(NO_ROWS);
         setRowsVariant(variant);
         setTotal(0);
@@ -107,7 +108,7 @@ export function useLibraryQuery({
     } finally {
       if (generation === queryGeneration.current) setLoaded(true);
     }
-  }, [exhaustive, fetchPage, rowsVariant, setError, variant]);
+  }, [exhaustive, fetchPage, setError, variant]);
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore || exhaustive || rowsVariant !== variant) return;
@@ -116,7 +117,7 @@ export function useLibraryQuery({
     try {
       const page = await fetchPage(rows.length);
       if (generation !== queryGeneration.current) return;
-      shown.current = { fetchPage, count: rows.length + page.rows.length };
+      shown.current = { fetchPage, count: rows.length + page.rows.length, variant };
       setRows((current) => mergeRows(current, page.rows));
       setTotal(page.total);
       setHasMore(page.hasMore);
