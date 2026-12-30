@@ -48,7 +48,8 @@ pub(super) fn tool_render_class_to_tui(
     }
 }
 
-pub async fn drive(host: impl TurnHost) -> i32 {
+pub async fn drive(host: impl TurnHost, server: crate::ServerHost) -> i32 {
+    crate::server_host::install(server);
     // P1-4/KRN-007: {app}-tools owns executable registry construction.
     // TUI consumes only the tools-owned metadata projection; unknown/dynamic
     // tools remain bounded `Generic`.

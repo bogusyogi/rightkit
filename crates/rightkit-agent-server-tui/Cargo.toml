@@ -1,0 +1,38 @@
+[package]
+autotests = false
+autobins = false
+name = "rightkit-agent-server-tui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_agent_server_tui"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-agent-server-contract = { version = "0.1.0", path = "../rightkit-agent-server-contract" }
+rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
+rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
+rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
+rightkit-agent-skills = { version = "0.3.0", path = "../rightkit-agent-skills" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", features = ["tokio"] }
+rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor" }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-github = { version = "0.4.1", path = "../rightkit-github" }
+rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client", features = ["agent_host"] }
+rightkit-terminal-ui = { version = "0.4.0", path = "../rightkit-terminal-ui" }
+serde_json = { version = "1", features = ["raw_value"] }
+tempfile = { version = "3" }
+tokio = { workspace = true }
+toml = { version = "1.1" }
+tracing = { version = "0.1" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2" }

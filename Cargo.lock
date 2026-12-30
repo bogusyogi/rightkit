@@ -11665,6 +11665,7 @@ dependencies = [
  "rightkit-agent-policy",
  "rightkit-agent-recipes",
  "rightkit-agent-server-contract",
+ "rightkit-agent-server-tui",
  "rightkit-agent-skills",
  "rightkit-agent-telemetry",
  "rightkit-agent-tools",
@@ -11729,6 +11730,30 @@ dependencies = [
  "rightkit-memory-client",
  "serde",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-tui"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-skills",
+ "rightkit-child-process",
+ "rightkit-doctor",
+ "rightkit-fs",
+ "rightkit-github",
+ "rightkit-memory-client",
+ "rightkit-terminal-ui",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
  "tracing",
 ]
 

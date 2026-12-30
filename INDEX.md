@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (358)
+## Rust crates (359)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -59,6 +59,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-recipes` | crates.io | 0.1.5 | 0.1.5 | ok | agent-recipes | Agent recipes: reusable, parameterised task recipes with validation |
 | `rightkit-agent-server` | crates.io | 0.7.0 | 0.6.1 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
 | `rightkit-agent-server-contract` | crates.io | 0.1.0 | none recorded | never published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
+| `rightkit-agent-server-tui` | crates.io | 0.1.0 | none recorded | never published |  | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-skills` | crates.io | 0.3.0 | 0.3.0 | ok | agent-skills | Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects |
 | `rightkit-agent-task-contract` | crates.io | 0.1.6 | 0.1.6 | ok | agent-contracts | The agent task contract: task envelope, its ten statuses and legal transitions, principals, intent provenance, effect classes and the effect record, device references and placement, claims and the owner computer, threads, human requests, responsibilities, artifact references, approval binding on the approvals core and the voice hand-off. |
 | `rightkit-agent-task-journal` | crates.io | 0.2.0 | 0.2.0 | ok | agent-task-journal | The durable agent task journal over the job store: owner epoch fencing, restart recovery, event outbox, device-link request replay and the lane workers, with the product behind host traits. |
