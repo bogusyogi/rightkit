@@ -169,12 +169,11 @@ fn main() {
                 host_public_commands: false,
             };
             rightapp::run_with(runtime, |builder| {
-                builder.plugin(
-                    rightkit_qa_host::builder::<tauri::Wry>("rightapp-dev")
-                        .product_command("doctor", |app, args| public_call(app, "doctor", args))
-                        .product_command("echo", |app, args| public_call(app, "echo", args))
-                        .build(),
-                )
+                // A hidden session stays behind the person's own app.
+                rightkit_qa_host::builder::<tauri::Wry>("rightapp-dev")
+                    .product_command("doctor", |app, args| public_call(app, "doctor", args))
+                    .product_command("echo", |app, args| public_call(app, "echo", args))
+                    .attach(builder)
             });
         }
         _ => refuse("open the private tester through right-ctl qa open"),
