@@ -182,6 +182,14 @@ features = "control,in-app-shot,wv2-0_39"
 [workspace.rightkit-automation]
 features = "desktop-context"
 
+# Two regression tests stand in for another computer and for installed programs; the stand-ins are off by default.
+
+[workspace.rightkit-chat-bridge-adapters]
+features = "test-overrides"
+
+[workspace.rightkit-chat-bridge-core]
+features = "test-overrides"
+
 # The orders against a real, hidden window (tests/live_window), off by default.
 
 [workspace.rightkit-control]

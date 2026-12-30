@@ -12521,7 +12521,6 @@ version = "0.1.1"
 dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
- "rightkit-chat-bridge-adapters",
  "rightkit-chat-bridge-core",
  "rightkit-child-process",
  "rightkit-crypto",
@@ -12550,7 +12549,6 @@ dependencies = [
  "rightkit-ai-accounts",
  "rightkit-app-host",
  "rightkit-app-settings",
- "rightkit-chat-bridge-core",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-daemon",
