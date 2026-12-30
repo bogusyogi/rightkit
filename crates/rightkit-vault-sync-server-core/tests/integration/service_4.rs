@@ -936,6 +936,8 @@ fn post_put_storage_error_keeps_blob_and_retry_answers_accurately(
         fail_erase_read: AtomicBool,
     }
 
+    crate::support::delegate_auth_and_compaction!(FailOnceEraseStateStore, inner);
+
     #[async_trait(?Send)]
     impl SyncStore for FailOnceEraseStateStore {
         fn file_ledger(&self) -> &dyn rightkit_vault_sync_server_core::ledger::FileLedger {

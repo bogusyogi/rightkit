@@ -1,0 +1,89 @@
+[package]
+name = "rightkit-account-service"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+publish = false
+description = "Level-1 account service: email or Google/Apple sign-in, short-lived access tickets for a user's own vault Worker, one-time Cloudflare provisioning and recovery proof. Stores a login and an address, never vault data."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["account", "cloudflare", "worker", "oauth", "totp"]
+categories = ["authentication", "web-programming"]
+include = ["src/**", "migrations/**", "wrangler.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["worker-host"]
+# `account_pw_verifier` for the web app and the desktop. Use with `default-features = false`.
+client = ["dep:rightkit-account-client"]
+# The service itself, for any host.
+service = [
+  "client",
+  "dep:rightkit-vault-sync-server",
+  "dep:rightkit-cloudflare-setup",
+  "dep:async-trait",
+  "dep:data-encoding",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:sha2",
+  "dep:ed25519-dalek",
+  "dep:getrandom",
+  "dep:hmac",
+  "dep:rsa",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:sha1",
+  "dep:url",
+]
+# The Cloudflare Worker host.
+worker-host = ["service", "dep:worker", "dep:wasm-bindgen", "dep:js-sys", "dep:futures-util"]
+
+[dependencies]
+rightkit-account-client = { version = "0.1.0", path = "../rightkit-account-client", optional = true }
+data-encoding = { version = "2", optional = true }
+sha2 = { version = "0.11", optional = true }
+# Ticket format (C3) and the one-use-id and throttle SQL.
+rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync-server", default-features = false, optional = true }
+rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false, optional = true }
+async-trait = { version = "0.1", optional = true }
+ed25519-dalek = { version = "3", optional = true }
+getrandom = { version = "0.4", optional = true }
+hmac = { version = "0.13", optional = true }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sha1 = { version = "0.11", optional = true }
+url = { version = "2.5", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"], optional = true }
+worker = { version = "0.10.0", features = ["d1"], optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
+futures-util = { version = "0.3", optional = true }
+
+[dev-dependencies]
+rightkit-cloudflare-setup = { version = "0.1.2", path = "../rightkit-cloudflare-setup", default-features = false }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+url = "2.5"
+rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15", "getrandom"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", features = ["rt"] }
+rightkit-vault-sync-server = { version = "0.3.0", path = "../rightkit-vault-sync-server", default-features = false, features = ["sqlite"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "stateless Cloudflare Workers fetch handler running per request with no background threads, timers, or listeners."

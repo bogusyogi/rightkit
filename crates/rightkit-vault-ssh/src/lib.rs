@@ -1,7 +1,11 @@
 //! The RightPass SSH signing agent (W4-06): the ssh-agent wire protocol, sign only, with per-key policy.
 //!
-//! The host (the engine process) owns the listener and the keys. This crate owns the protocol and the policy:
+//! The host (the engine process) owns the keys. This crate owns the protocol, the policy and the system agent's
+//! socket:
 //!
+//! - [`SystemAgent`] is the agent the user's own `ssh` talks to through `SSH_AUTH_SOCK`: an owner-only Unix socket,
+//!   off until started, where every signature is approved by the owner. The per-principal agent endpoints and the
+//!   Windows named pipe stay the host's own.
 //! - [`serve`] speaks `draft-miller-ssh-agent` over any `Read` and `Write` pair: `REQUEST_IDENTITIES`,
 //!   `SIGN_REQUEST` for `ssh-ed25519` and `ecdsa-sha2-nistp256`, and `session-bind@openssh.com` (the host key's
 //!   signature over the session identifier is verified before the binding counts). Every other request,
@@ -31,6 +35,7 @@ mod keys;
 mod policy;
 mod signer;
 mod sshsig;
+mod system;
 mod wire;
 
 pub use agent::{serve, Limits, ServeError, ServeStats};
@@ -48,3 +53,4 @@ pub use signer::{
     KeySource, SshSigner,
 };
 pub use sshsig::{parse_signed_data, sign_message, verify_message, HashAlgorithm, SshSigRequest};
+pub use system::{SystemAgent, SystemAgentError};

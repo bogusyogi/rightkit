@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use rightkit_password_vault::{ItemDraft, ItemKind, ItemMeta, SecretString};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 
@@ -76,6 +77,8 @@ pub enum SourceFormat {
     RoboformCsv,
     /// Proton Pass's JSON export, alone or inside the export zip.
     ProtonPassJson,
+    /// Enpass's JSON export (`folders` and `items`).
+    EnpassJson,
 }
 
 impl SourceFormat {
@@ -102,6 +105,7 @@ impl SourceFormat {
             SourceFormat::KeeperCsv => "keeper_csv",
             SourceFormat::RoboformCsv => "roboform_csv",
             SourceFormat::ProtonPassJson => "proton_pass_json",
+            SourceFormat::EnpassJson => "enpass_json",
         }
     }
 
@@ -133,6 +137,7 @@ impl SourceFormat {
             "keeper_csv" | "keeper" => SourceFormat::KeeperCsv,
             "roboform_csv" | "roboform" => SourceFormat::RoboformCsv,
             "proton_pass_json" | "proton_pass" | "proton" => SourceFormat::ProtonPassJson,
+            "enpass_json" | "enpass" => SourceFormat::EnpassJson,
             _ => return None,
         })
     }
@@ -147,6 +152,21 @@ pub struct SourceRef {
     pub title: String,
 }
 
+/// One file attached to an imported item (e.g. from a 1PUX archive). Bytes are zeroed on drop.
+pub struct ImportedAttachment {
+    pub name: String,
+    pub bytes: Zeroizing<Vec<u8>>,
+}
+
+impl std::fmt::Debug for ImportedAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImportedAttachment")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
 /// One item in the shape the vault stores. Secrets are `SecretString`s (zeroed on drop, no `Clone`, `Debug` prints a length).
 pub struct ImportedItem {
     pub source: SourceRef,
@@ -159,6 +179,8 @@ pub struct ImportedItem {
     pub fields: BTreeMap<String, String>,
     /// Secret fields by vault name: `password`, `totp_seed`, `note`, `number`, `cvc`, `pin`, `private_key`, `token`, `custom.*`.
     pub secrets: BTreeMap<String, SecretString>,
+    /// Attached files carried by the export (e.g. 1PUX `files/` entries), sealed when committed with an attachment folder.
+    pub attachments: Vec<ImportedAttachment>,
     /// The source folder path (`A/B`). The owner chooses whether it becomes a tag or a collection; see `ImportReport::folders`.
     pub folder: Option<String>,
     /// Tags, sections, template and favorite mark the source gave. `folder` above is where the source filed the item.
@@ -307,7 +329,7 @@ impl ImportBatch {
 mod tests {
     use super::*;
 
-    const EVERY_FORMAT: [SourceFormat; 21] = [
+    const EVERY_FORMAT: [SourceFormat; 22] = [
         SourceFormat::NordPassCsv,
         SourceFormat::OnePasswordCsv,
         SourceFormat::OnePasswordPux,
@@ -329,6 +351,7 @@ mod tests {
         SourceFormat::KeeperCsv,
         SourceFormat::RoboformCsv,
         SourceFormat::ProtonPassJson,
+        SourceFormat::EnpassJson,
     ];
 
     #[test]

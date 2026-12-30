@@ -10,3 +10,6 @@
 -keep class com.orthiclabs.rightkit.android.core.** { *; }
 # The models feature uses Android's certificate verifier through JNI.
 -keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
+# JNA ships desktop entry points that name java.awt, which Android has no part of. Nothing here calls them.
+-dontwarn java.awt.**

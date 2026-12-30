@@ -434,7 +434,7 @@ mod tests {
         let db = scratch.path("vault.sqlite");
         let idx = scratch.path("chooser.sqlite");
         let idx_key = Zeroizing::new([0x42u8; 32]);
-        let (mut vault, _) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let changed = vault.save(
@@ -583,7 +583,7 @@ mod tests {
         let db = scratch.path("vault.sqlite");
         let idx = scratch.path("chooser.sqlite");
         let idx_key = Zeroizing::new([0x55u8; 32]);
-        let (mut vault, _) =
+        let mut vault =
             Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
         let item = vault.save(

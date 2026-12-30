@@ -1,0 +1,388 @@
+//! The vault a phone keeps: a file of its own, installed once at pairing or recovery and then kept in step with the
+//! user's sync server by `rightkit_vault_sync::mirror::Mirror`, the same code the desktop and the browser run.
+//!
+//! * [`install`] writes the vault file from the public header the pairing or recovery bundle carried, and the sync state
+//!   from the verified snapshot. The file starts with no collection: collections, their keys and every item arrive with
+//!   the first [`sync`].
+//! * [`sync`] runs one pass. The vault file is opened, changed and closed one step at a time under the write lock, so no
+//!   lock is held across a request and the AutoFill extension can write in between. What the extension wrote goes out on
+//!   the next pass.
+//! * [`unlock_header`] turns the master password into the root key, for a device that recovers its access.
+//!
+//! The sync state holds pins and ciphertext, never a key. This module reads no key store and verifies nobody: the host
+//! releases the root key and the device seeds after its own user verification.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use rightkit_password_vault::{Vault, AGENT_COLLECTION};
+use rightkit_vault_sync::header::Header;
+use rightkit_vault_sync::header_sync::{published, SignedHeader};
+use rightkit_vault_sync::mirror::{Door, Fail, Mirror};
+use rightkit_vault_sync::wire::base64_encode;
+use rightkit_vault_sync::{
+    header_body, recovery_device_keys, Config, DeviceKeys, HttpSyncServer, SignInState, Snapshot,
+    SyncClient, SyncServer,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use crate::error::Failure;
+use crate::filelock;
+use crate::session::{claim_process, root_key_from, CLAIM_WAIT};
+
+pub(crate) const STATE_FORMAT: &str = "rightkit-phone-sync/1";
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+const MAX_STATE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// One pass at a time: two would each save a state that forgets the other.
+static PASS: Mutex<()> = Mutex::new(());
+
+/// The vault file with the header a bundle carries and no collections or items, by the format owner's own reading of
+/// that header.
+fn skeleton(header_json: &str, account: &str) -> Result<Vec<u8>, Failure> {
+    let refused = || Failure::new("vault_format", "the vault header is not readable");
+    if header_json.len() > MAX_HEADER_BYTES {
+        return Err(refused());
+    }
+    let value = serde_json::from_str(header_json).map_err(|_| refused())?;
+    let header = Header::from_value(&value).ok_or_else(refused)?;
+    if !header.check(account) {
+        return Err(Failure::new(
+            "vault_format",
+            "the header belongs to another account",
+        ));
+    }
+    Ok(header.to_file())
+}
+
+/// The Account Root Key the master password opens in `header_json`, by the vault's own key derivation.
+pub fn unlock_header(
+    header_json: &str,
+    account: &str,
+    password: &str,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let mut vault = Vault::open_from_bytes(&skeleton(header_json, account)?)?;
+    vault.unlock(password)?;
+    let root = vault.export_root_key()?;
+    Ok(Zeroizing::new(root.expose().to_vec()))
+}
+
+/// What pairing or recovery produced for this device.
+pub struct Enrolment<'a> {
+    pub account: &'a str,
+    pub header_json: &'a str,
+    /// The signing seed, then the encryption seed.
+    pub device_seeds: &'a [u8; 64],
+    /// The verified roster snapshot the pairing or recovery FFI returned.
+    pub snapshot_json: &'a str,
+}
+
+pub(crate) fn device_keys(seeds: &[u8; 64]) -> Result<DeviceKeys, Failure> {
+    let (sign, enc) = seeds.split_at(32);
+    let half = |bytes: &[u8]| {
+        <[u8; 32]>::try_from(bytes)
+            .map(Zeroizing::new)
+            .map_err(|_| Failure::malformed("device seeds"))
+    };
+    DeviceKeys::from_seeds(&*half(sign)?, &*half(enc)?)
+        .map_err(|_| Failure::malformed("device seeds"))
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    let failed = |_| Failure::internal("a vault file could not be written");
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".new");
+    let staged = PathBuf::from(staged);
+    let mut file = std::fs::File::create(&staged).map_err(failed)?;
+    file.write_all(bytes).map_err(failed)?;
+    file.sync_all().map_err(failed)?;
+    std::fs::rename(&staged, path).map_err(failed)
+}
+
+/// Writes the sync state and then the vault file of a device that has none. A vault file that exists is never replaced.
+pub fn install(
+    vault_path: &Path,
+    state_path: &Path,
+    enrolment: &Enrolment<'_>,
+    root_key: &[u8],
+) -> Result<(), Failure> {
+    let bytes = skeleton(enrolment.header_json, enrolment.account)?;
+    Vault::open_from_bytes(&bytes)?.unlock_with_root_key(root_key_from(root_key)?)?;
+    let snapshot: Snapshot = serde_json::from_str(enrolment.snapshot_json)
+        .map_err(|_| Failure::malformed("sync snapshot"))?;
+    let client = SyncClient::restore(
+        enrolment.account,
+        device_keys(enrolment.device_seeds)?,
+        Config::default(),
+        &snapshot,
+    )
+    .map_err(|_| Failure::new("vault_format", "the sync snapshot was refused"))?;
+    let state = Mirror::new(client, Some(AGENT_COLLECTION))
+        .save(STATE_FORMAT)
+        .map_err(|_| Failure::internal("sync state"))?;
+    write_new(vault_path, state_path, &bytes, &state)
+}
+
+pub(crate) fn refuse_existing(vault_path: &Path) -> Result<(), Failure> {
+    if vault_path.exists() {
+        return Err(Failure::new(
+            "vault_exists",
+            "this device already holds a vault",
+        ));
+    }
+    Ok(())
+}
+
+/// The sync state first: the vault file's existence is what marks the device as set up.
+pub(crate) fn write_new(
+    vault_path: &Path,
+    state_path: &Path,
+    vault: &[u8],
+    state: &[u8],
+) -> Result<(), Failure> {
+    let _write = filelock::hold(vault_path)?;
+    refuse_existing(vault_path)?;
+    replace(state_path, state)?;
+    replace(vault_path, vault)
+}
+
+/// Removes everything this device's vault left on disk: the vault, its sync state, queued signals and the lock file.
+/// The keys are in the host's key store and the host removes them.
+pub fn wipe(vault_path: &Path, state_path: &Path) -> Result<(), Failure> {
+    let beside = |suffix: &str| {
+        let mut name = vault_path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let mut failed = false;
+    for path in [
+        vault_path.to_path_buf(),
+        state_path.to_path_buf(),
+        beside(".signals"),
+        beside(".lock"),
+    ] {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => failed = true,
+        }
+    }
+    if failed {
+        return Err(Failure::internal(
+            "the vault files could not all be removed",
+        ));
+    }
+    Ok(())
+}
+
+/// Reaches the vault file for one step: lock, open, unlock, run, close.
+struct FileDoor<'a> {
+    path: &'a Path,
+    root_key: &'a [u8],
+}
+
+impl Door for FileDoor<'_> {
+    fn with<R>(&mut self, step: impl FnOnce(&mut Vault) -> Result<R, Fail>) -> Result<R, Fail> {
+        let refused = |failure: Failure| Fail::Other(failure.detail.to_string());
+        let _claim = claim_process(CLAIM_WAIT).map_err(refused)?;
+        let _write = filelock::hold(self.path).map_err(refused)?;
+        let mut vault = Vault::open(self.path)?;
+        vault.unlock_with_root_key(root_key_from(self.root_key).map_err(refused)?)?;
+        step(&mut vault)
+    }
+}
+
+/// The codes of a recovery this device is finishing: the one that was used, and the one that replaces it.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recovery {
+    pub old_code: String,
+    pub new_code: String,
+}
+
+/// One pass to run.
+pub struct Pass<'a> {
+    pub account: &'a str,
+    /// The person asked for it: a pass after a server's unproven claim of revocation is tried again.
+    pub manual: bool,
+    pub now_ms: u64,
+    /// Set on the first pass after a recovery: the collection keys the old code's device holds are taken over and the
+    /// new code's device replaces it.
+    pub recovery: Option<Recovery>,
+}
+
+/// One pass of this device's vault against `server`. The answer is the mirror's status plus `revoked`, true only when
+/// the signed device list proves this device was removed, and `recovered`, true when a recovery's keys moved over.
+/// A failed request is reported in the status, not as an error.
+pub fn sync(
+    vault_path: &Path,
+    state_path: &Path,
+    pass: &Pass<'_>,
+    root_key: &[u8],
+    seeds: &[u8; 64],
+    server: &dyn SyncServer,
+) -> Result<Value, Failure> {
+    let _checked = root_key_from(root_key)?;
+    let _one = PASS.lock().unwrap_or_else(PoisonError::into_inner);
+    let unreadable = || Failure::new("vault_format", "the sync state is not readable");
+    let small = std::fs::metadata(state_path).is_ok_and(|m| m.len() <= MAX_STATE_BYTES);
+    if !small {
+        return Err(unreadable());
+    }
+    let bytes = std::fs::read(state_path).map_err(|_| unreadable())?;
+    let mut mirror = Mirror::load(
+        &bytes,
+        STATE_FORMAT,
+        pass.account,
+        device_keys(seeds)?,
+        Some(AGENT_COLLECTION),
+    )
+    .map_err(|_| unreadable())?;
+    let mut door = FileDoor {
+        path: vault_path,
+        root_key,
+    };
+    mirror.pass(&mut door, server, pass.manual, pass.now_ms);
+
+    let status = mirror.status();
+    let mut header_problem = None;
+    let mut recovered = false;
+    if let Some(recovery) = &pass.recovery {
+        let root = Zeroizing::new(
+            <[u8; 32]>::try_from(root_key).map_err(|_| Failure::malformed("root key"))?,
+        );
+        let derive = |code: &str| {
+            recovery_device_keys(code, &root, pass.account)
+                .map_err(|_| Failure::malformed("recovery code"))
+        };
+        let old = derive(&recovery.old_code)?;
+        let new = derive(&recovery.new_code)?;
+        let refused = || Failure::new("caller_refused", "the recovery keys were not taken over");
+        let wraps = server.wraps_for(old.id()).map_err(|_| refused())?;
+        let missing = mirror.adopt_recovery(&old, &wraps).map_err(|_| refused())?;
+        mirror.pass(&mut door, server, true, pass.now_ms);
+        // The old code's device is ended only once every key it held is here and the server is up to date.
+        if missing.is_empty() && mirror.settled() {
+            mirror
+                .replace_recovery(&mut door, &new)
+                .map_err(|_| refused())?;
+            mirror.pass(&mut door, server, true, pass.now_ms);
+            recovered = mirror.settled();
+        }
+    }
+
+    // The vault header: take a password or root key another device changed, or publish this device's own change.
+    // A rotation replaces the root key, and the host must keep the new one.
+    let mut new_root = None;
+    if status.get("code").and_then(Value::as_str) == Some("ok") {
+        let mut client = SyncClient::restore(
+            pass.account,
+            device_keys(seeds)?,
+            Config::default(),
+            &mirror.client().snapshot(),
+        )
+        .map_err(|_| unreadable())?;
+        match follow_header(&mut door, &mut client, server) {
+            Ok(changed) => new_root = changed,
+            Err(why) => header_problem = Some(why),
+        }
+    }
+
+    let state = mirror
+        .save(STATE_FORMAT)
+        .map_err(|_| Failure::internal("sync state"))?;
+    replace(state_path, &state)?;
+    let mut status = mirror.status();
+    if let (Some(map), Some(why)) = (status.as_object_mut(), header_problem) {
+        map.insert("problem".to_string(), json!(why));
+    }
+    if let (Some(map), Some(root)) = (status.as_object_mut(), new_root) {
+        map.insert("root_key_b64".to_string(), json!(base64_encode(&root[..])));
+    }
+    let revoked = status.get("code").and_then(Value::as_str) == Some("self_revoked");
+    // The signed device list removed this device: its copy goes with it.
+    if revoked {
+        wipe(vault_path, state_path)?;
+    }
+    if let Some(map) = status.as_object_mut() {
+        map.insert("revoked".to_string(), json!(revoked));
+        map.insert("recovered".to_string(), json!(recovered));
+    }
+    Ok(status)
+}
+
+/// One header step (`rightkit_vault_sync::header_sync`). Answers the root key when it changed.
+fn follow_header<D: Door>(
+    door: &mut D,
+    client: &mut SyncClient,
+    server: &dyn SyncServer,
+) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    let served = server
+        .auth_header_get()
+        .map_err(|_| "the vault header could not be read".to_string())?;
+    // Nothing kept yet is a header to publish. An answer that cannot be read is not: publishing over it could put an
+    // older header back.
+    let state: Option<SignInState> = served
+        .map(|body| serde_json::from_slice(&body))
+        .transpose()
+        .map_err(|_| "the vault header answer is not understood".to_string())?;
+    let record = state
+        .as_ref()
+        .filter(|s| !s.record.is_null())
+        .map(|s| serde_json::from_value::<SignedHeader>(s.record.clone()))
+        .transpose()
+        .map_err(|_| "the vault header answer is not understood".to_string())?;
+    // One step, so the root key is read from the vault as the step left it: after a rotation the old key opens nothing.
+    let mut after = None;
+    let mut before = None;
+    let found = door
+        .with(|vault| {
+            before = Some(Zeroizing::new(vault.export_root_key()?.expose().to_vec()));
+            let found = client
+                .sync_header(vault, record.as_ref())
+                .map_err(|e| Fail::Other(e.to_string()))?;
+            after = Some(Zeroizing::new(vault.export_root_key()?.expose().to_vec()));
+            Ok(found)
+        })
+        .map_err(|_| "the vault header was not accepted".to_string())?;
+    if let Some(publish) = found.publish {
+        let mut header = Header::from_value(&publish.header)
+            .ok_or_else(|| "the vault header could not be made".to_string())?;
+        // The recovery code's wrap rides on the header and this step must not drop it.
+        header.recovery_wrap = state
+            .as_ref()
+            .and_then(|s| s.header.get("recoveryWrap").cloned());
+        let wraps = state.map(|s| s.recovery_wraps).unwrap_or_default();
+        let signed = serde_json::to_value(&publish).map_err(|e| e.to_string())?;
+        let taken = server
+            .auth_header_put(&header_body(&header.to_value(), &wraps, &signed))
+            .map_err(|_| "the vault header could not be sent".to_string())?;
+        if taken {
+            door.with(|vault| published(vault, &publish).map_err(|e| Fail::Other(e.to_string())))
+                .map_err(|_| "the vault header could not be marked".to_string())?;
+        }
+    }
+    Ok(after.filter(|key| found.adopted && Some(key) != before.as_ref()))
+}
+
+/// The user's sync server at `origin` (`https://host`), signed in to as this device.
+pub fn server_for(
+    origin: &str,
+    account: &str,
+    seeds: &[u8; 64],
+) -> Result<HttpSyncServer, Failure> {
+    let refused = || Failure::malformed("the sync server is not an https address");
+    let host = origin
+        .strip_prefix("https://")
+        .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
+        .ok_or_else(refused)?;
+    HttpSyncServer::first_party_device(host, account, device_keys(seeds)?, Box::new(|| None))
+        .map_err(|_| refused())
+}
+
+#[cfg(test)]
+#[path = "phone_tests.rs"]
+mod tests;

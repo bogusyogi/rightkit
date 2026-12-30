@@ -20,16 +20,28 @@
 uniffi::setup_scaffolding!();
 
 pub mod abi;
+#[cfg(feature = "vault-jni")]
+pub mod account;
 pub mod context;
 pub mod crash;
 pub mod error;
 pub mod jni_entry;
 pub mod keystore;
+#[cfg(feature = "vault-jni")]
+pub mod launcher;
 pub mod logcat;
 #[cfg(feature = "models")]
 pub mod models;
 pub mod paths;
+#[cfg(feature = "vault-jni")]
+mod pending_code;
+#[cfg(feature = "vault-jni")]
+pub mod phone;
 pub mod proof;
+#[cfg(feature = "vault-jni")]
+pub mod screen;
+#[cfg(feature = "vault-jni")]
+pub mod sync_flow;
 pub mod toolchain;
 #[cfg(feature = "vault-jni")]
 pub mod vault_exports;

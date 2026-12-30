@@ -834,6 +834,7 @@ mod tests {
         let client = host(scratch.db(), "rightpass", "synthetic-vault", &root);
         let root_entry = RosterEntry::bootstrap("synthetic-vault", &root);
         let mut join = RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             account: "synthetic-vault".into(),
             seq: 2,
             prev_hash: root_entry.hash(),
@@ -883,6 +884,7 @@ mod tests {
         ));
         let staged = stage(&mut store);
         let mut revoke = RosterEntry {
+            suite: crate::hybrid::SUITE_HYBRID,
             seq: 3,
             prev_hash: join.hash(),
             action: Action::Revoke,

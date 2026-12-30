@@ -22,8 +22,12 @@
 )]
 
 pub mod api;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod auth;
+pub mod connect;
+mod drive;
 pub mod error;
+mod http;
 pub mod setup;
 pub mod spec;
 
@@ -32,6 +36,7 @@ pub use api::{
     UploadWorkerRequest, WorkerScriptSummary, WorkerSettings, DEFAULT_API_BASE_URL,
     DEFAULT_TURN_BASE_URL,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use auth::{CloudflareAuthConfig, CloudflareSession, CLOUDFLARE_DEFAULT_SCOPES};
 pub use error::SetupError;
 pub use setup::{CloudflareSetupClient, SecretSink, SetupReport, WorkerSetupOutcome};
@@ -43,5 +48,9 @@ pub use spec::{
     PREVIOUS_TURN_KEY_UID_BINDING,
 };
 
-#[cfg(test)]
+pub use connect::{ConnectError, ConsentRequest, CONNECT_SCOPES};
+pub use drive::{apply_over, Call, Reply};
+pub use http::Secret;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;

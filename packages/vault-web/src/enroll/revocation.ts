@@ -8,9 +8,8 @@
 //    wiped, the vault is locked and every other tab is told to lock. The marker keeps the browser from unlocking.
 //  - A roster that omits this device, or is older than the pin, is a refusal (`roster_invalid`, `rollback`): no wipe.
 import type { EnrollClient } from "./client.js";
-import type { RosterState } from "./types.js";
 
-export type Reconciled = RosterState | "not_enrolled";
+export type Reconciled = string;
 
 /** The answer of the worker's roster check: the state, and the roster position when there is one. */
 export interface ReconcileReply { readonly state: Reconciled; readonly rosterSeq?: number }

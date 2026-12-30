@@ -57,6 +57,7 @@ pub struct GetRequest {
     /// The request carried a non-empty allow list. If it did and `allow` is empty, every entry was unusable: the answer
     /// is "no credential", NEVER "any credential of this relying party".
     pub allow_requested: bool,
+    pub extensions: pk::RequestExtensions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +71,7 @@ pub struct CreateRequest {
     /// (the WebAuthn default, which includes ES256).
     pub algorithms: Vec<i64>,
     pub exclude: Vec<Vec<u8>>,
+    pub extensions: pk::CreationExtensions,
 }
 
 fn object(text: &str) -> Result<Map<String, Value>, Failure> {
@@ -162,11 +164,14 @@ pub fn parse_get(request_json: &str) -> Result<GetRequest, Failure> {
         Some(value) => Some(rp_id_text(value)?),
     };
     let (allow, carried) = credential_list(map.get("allowCredentials"))?;
+    let extensions = pk::RequestExtensions::from_json(map.get("extensions"))
+        .map_err(|_| Failure::malformed("extensions"))?;
     Ok(GetRequest {
         rp_id,
         challenge: challenge(&map)?,
         allow,
         allow_requested: carried > 0,
+        extensions,
     })
 }
 
@@ -227,6 +232,8 @@ pub fn parse_create(request_json: &str) -> Result<CreateRequest, Failure> {
         ));
     }
     let (exclude, _) = credential_list(map.get("excludeCredentials"))?;
+    let extensions = pk::CreationExtensions::from_json(map.get("extensions"))
+        .map_err(|_| Failure::malformed("extensions"))?;
     Ok(CreateRequest {
         rp_id,
         challenge: challenge(&map)?,
@@ -235,6 +242,7 @@ pub fn parse_create(request_json: &str) -> Result<CreateRequest, Failure> {
         user_display_name,
         algorithms,
         exclude,
+        extensions,
     })
 }
 
@@ -269,7 +277,7 @@ pub fn registration_json(
         "type": "public-key",
         "authenticatorAttachment": "platform",
         "response": Value::Object(response),
-        "clientExtensionResults": {},
+        "clientExtensionResults": attestation.client_extension_results.to_json(),
     })
 }
 
@@ -293,7 +301,7 @@ pub fn assertion_json(assertion: &pk::AssertionResult, client_data_json: Option<
         "type": "public-key",
         "authenticatorAttachment": "platform",
         "response": Value::Object(response),
-        "clientExtensionResults": {},
+        "clientExtensionResults": assertion.client_extension_results.to_json(),
     })
 }
 

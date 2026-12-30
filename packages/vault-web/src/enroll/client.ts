@@ -90,7 +90,7 @@ export class EnrollClient {
     return new Promise((resolve, reject) => {
       this.waiting.set(seq, { resolve: resolve as (v: unknown) => void, reject });
       worker.postMessage({ seq, command, params } satisfies EnrollRequest<C>, secret.map((b) => b.buffer as ArrayBuffer));
-      for (const b of secret) b.fill(0);
+      for (const b of secret) if (b.byteLength > 0) b.fill(0);
     });
   }
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+- Every rule is Rust compiled to WebAssembly (`rightkit-vault-extension-wasm`); TypeScript loads it, passes messages and draws. **Breaking:**
+  - An extension's `extension_pages` CSP needs `'wasm-unsafe-eval'` in `script-src`, and `buildExtension` vendors `pkg/core.js` and `pkg/core_bg.wasm`.
+  - The rule functions that answer at once need `await loadCore()` first; `startBackground`, `startPopup`, `createPopupVault`, `webCryptoSigner` and `HostClient` load it themselves.
+  - The content script only reads facts and writes values: `PageRules` is `startPageAgent`, `pageNotice`, `extensionApi`; `visibleToPerson`, `submitTargetOf`, `capturedPassword` and `originOf` are the background's.
+  - Removed `fillLogin`, `fillCard`, `fillAddress`, `fillCode`, `FillWire`, `databaseSignerStore` and the relayed-method lists.
+- A page fill's click token names the page load: `gesture` sends `{origin, item_id, document_id, frame_id}` and `fill` adds `document_id`.
+- The popup client gains `create`, `recent`, `copy` and `copyGenerated`; a copy is made and later cleared by the app.
+- A held sign-in is dropped on a lockdown or a lost host and by its own timer, and a page is no longer left thinking the browser is locked.
+- A fill on a page with no sign-in form and exactly one `one-time-code` field writes the current code (`fillCode`), after the app's approval.
+- Added `offers` to gesture mode: submitted logins are offered to keep, as the app decides, with `never` for a site; build and policy accept one static capture script and an `_execute_action` shortcut.
+- Added `createPopupVault` and the `popup:vault` message: the popup unlocks through the app, searches, shows, reveals, copies, edits and generates; the background relays each request and mints a click token before a secret one.
+- **Breaking with a pairing host:** pass `signer: webCryptoSigner()` to `startBackground`. Every request but `hello` and `pair` is then signed, a password fill spends a single-use click token, and the popup has an `unpaired` view with the six digits to compare. `rightkit-vault-native-host` refuses unsigned requests.
+
 ## 0.3.2
 - Add an opt-in gesture-only controller using one packaged script in the exact user-selected document, with no passive capture or tab-wide lock broadcast. Existing static consumer APIs retain their defaults.
 - Gesture consumers omit alarm and badge configuration. Current lock/admission status belongs to the native-host-backed popup, not to a toolbar badge that cannot be kept current without polling. Static consumer behavior is unchanged.

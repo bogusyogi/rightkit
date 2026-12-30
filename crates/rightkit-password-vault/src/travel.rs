@@ -225,7 +225,7 @@ mod tests {
     }
 
     fn vault_with_work() -> Result<(Vault, String, String)> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let work = vault.add_collection("Work")?.id;
         let item = vault.save(note(&work, "away"), 1)?.id;
         Ok((vault, work, item))

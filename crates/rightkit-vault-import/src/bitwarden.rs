@@ -7,8 +7,11 @@
 
 use std::collections::HashMap;
 
+use base64ct::{Base64UrlUnpadded, Encoding};
+use rightkit_passkeys::ExchangedPasskey;
 use rightkit_password_vault::ItemKind;
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::assemble::{source_ref, Collector, Work};
 use crate::error::{Error, Result};
@@ -176,7 +179,7 @@ pub(crate) fn import_json(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> 
         let record = format!("item {}", n + 1);
         item_json(&mut c, item, &record, &folder_names)?;
     }
-    c.note("Passkeys that Bitwarden exported are imported as passkey items using the 02_Architecture E.1 field names; the passkey store must read them from there.");
+    c.note("Bitwarden passkeys become passkey items; one whose key cannot be read keeps the source's values only.");
     Ok(c.finish())
 }
 
@@ -393,11 +396,12 @@ fn item_json(
                 if let Some(v) = p.text("creationDate") {
                     pw.field("created", v);
                 }
-                if let Some(v) = p.text("keyValue") {
-                    pw.secret("private_key", v);
-                }
+                let key = Zeroizing::new(p.text("keyValue").unwrap_or("").to_string());
                 for left in p.leftover(&prefix) {
                     pw.unmapped(left);
+                }
+                if !usable(&mut pw, &key) {
+                    pw.secret("private_key", &key);
                 }
                 passkeys.push(pw);
             }
@@ -479,4 +483,114 @@ fn item_json(
         c.accept(pw)?;
     }
     Ok(())
+}
+
+/// Turns a Bitwarden passkey into the vault's own passkey item when its key and ids can be read. Otherwise the item
+/// keeps the source's values and `false` is returned.
+fn usable(work: &mut Work, key: &str) -> bool {
+    let field = |name: &str| work.fields.get(name).cloned().unwrap_or_default();
+    let Some(credential_id) = credential_id(&field("credential_id")) else {
+        return false;
+    };
+    let source = ExchangedPasskey {
+        credential_id,
+        rp_id: field("rp_id"),
+        user_handle: field("user_handle"),
+        user_name: field("user_name"),
+        user_display_name: field("user_display_name"),
+        key: Zeroizing::new(key.to_string()),
+        hmac: None,
+        large_blob: None,
+    };
+    // These are held by the record from here on.
+    const IN_RECORD: [&str; 11] = [
+        "rp_id",
+        "credential_id",
+        "user_handle",
+        "user_name",
+        "user_display_name",
+        "key_algorithm",
+        "key_curve",
+        "key_type",
+        "cose_algorithm",
+        "discoverable",
+        "sign_count",
+    ];
+    let rest = work
+        .fields
+        .iter()
+        .filter(|(name, _)| !IN_RECORD.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    // The record starts a synced passkey at counter 0 and discoverable; a source that says otherwise is told.
+    let counted = !matches!(field("sign_count").as_str(), "" | "0");
+    let hidden = field("discoverable") == "false";
+    let all = std::mem::replace(&mut work.fields, rest);
+    if crate::passkey::fill(work, &source, 0).is_err() {
+        work.fields = all;
+        return false;
+    }
+    if counted {
+        work.unmapped("fido2Credentials.counter");
+    }
+    if hidden {
+        work.unmapped("fido2Credentials.discoverable");
+    }
+    true
+}
+
+/// Bitwarden writes a credential id as a UUID (its 16 bytes) or as `b64.` followed by base64url.
+pub(crate) fn credential_id(text: &str) -> Option<String> {
+    if let Some(encoded) = text.strip_prefix("b64.") {
+        return Some(encoded.to_string());
+    }
+    let hex: String = text.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || !hex.is_ascii() {
+        return None;
+    }
+    let bytes = (0..16)
+        .map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    Some(Base64UrlUnpadded::encode_string(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use rightkit_password_vault::revealable::PASSKEY_RECORD_FIELD;
+
+    use super::*;
+
+    #[test]
+    fn a_bitwarden_passkey_with_a_readable_key_becomes_the_vaults_passkey() -> Result<()> {
+        // PKCS#8 for the P-256 scalar 1, a made-up key.
+        let mut der = vec![
+            0x30, 0x41, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+            0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x27,
+            0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20,
+        ];
+        der.extend_from_slice(&[0u8; 31]);
+        der.push(1);
+        let export = serde_json::json!({ "encrypted": false, "items": [{
+            "type": 1, "name": "Example", "login": { "fido2Credentials": [{
+                "credentialId": "00112233-4455-6677-8899-aabbccddeeff",
+                "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256",
+                "keyValue": Base64UrlUnpadded::encode_string(&der),
+                "rpId": "example.com", "userHandle": "AQID", "userName": "ada", "counter": "7"
+            }] }
+        }] });
+        let batch = import_json(export.to_string().as_bytes(), &Limits::default())?;
+        let passkey = batch.items.iter().find(|i| i.kind == ItemKind::Passkey);
+        assert!(
+            passkey.is_some_and(|p| p.secrets.contains_key(PASSKEY_RECORD_FIELD)
+                && !p.secrets.contains_key("private_key")
+                && p.fields.get("credential_id").map(String::as_str)
+                    == Some("ABEiM0RVZneImaq7zN3u_w"))
+        );
+        assert!(batch
+            .report
+            .unmapped
+            .iter()
+            .any(|u| u.fields.iter().any(|f| f == "fido2Credentials.counter")));
+        Ok(())
+    }
 }

@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use data_encoding::{BASE64, BASE64URL_NOPAD, HEXLOWER};
 use hmac::{Hmac, KeyInit, Mac};
 use rightkit_vault_sync::{
-    chain_link, random_id, session_bytes, Action, DeviceId, Hash, OpKind, OpPage, PushItem,
-    RosterEntry, ServerOp, SessionChallenge, SignedCheckpoint, MAX_CIPHERTEXT, MAX_DEVICES,
-    ZERO_HASH,
+    chain_link, random_id, session_bytes, Action, DeviceId, Hash, OpKind, OpPage, PairingProof,
+    PushItem, Roster, RosterEntry, ServerOp, SessionChallenge, SignedCheckpoint, MAX_CIPHERTEXT,
+    MAX_DEVICES, SUITE_HYBRID, ZERO_HASH,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,6 +36,7 @@ use crate::store::{
 use crate::webauthn::{
     parse_assertion, validate_webauthn_credentials, verify_webauthn_assertion, StoredCredential,
 };
+use crate::worker_auth::{AUTH_BODY_MAX_BYTES, VAULT_HEADER_MAX_BYTES};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -93,7 +94,14 @@ pub const MAX_ZONES_PER_ACCOUNT: u64 = 16;
 pub const MAX_CHANGES_LIMIT: usize = 200;
 pub const MAX_RECORD_BYTES: usize = 1_048_576;
 pub const DEFAULT_BLOB_SPILL_BYTES: usize = 65_536;
-const RECOVERY_PROOF_DOMAIN: &str = "rightpass-recovery/1 proof\0";
+
+/// The active devices that pull the log. A recovery or sign-in device is a key on the roster, not a
+/// client: it never pulls and never confirms a checkpoint.
+pub(super) fn syncing_devices(roster: &Roster) -> Vec<DeviceId> {
+    let mut ids = roster.active_ids();
+    ids.retain(|id| !roster.is_recovery(id) && !roster.is_sign_in(id));
+    ids
+}
 
 mod hex_32 {
     use data_encoding::HEXLOWER;
@@ -109,10 +117,13 @@ const RESERVATION_TTL_MS: i64 = 3_600_000;
 const RECONCILE_BATCH: usize = 16;
 
 mod admission;
+mod browser;
 mod checkpoint_pair;
+mod compact;
 mod config;
 mod devices;
 mod files;
+mod header;
 mod oplog;
 mod recovery;
 mod routes;
@@ -120,7 +131,11 @@ mod types;
 mod util;
 mod zones;
 
+pub use browser::{
+    AuthChallengeResponse, AuthProveResponse, AuthRotateResponse, ChallengeCaller, RotateCaller,
+};
 pub use config::ServiceConfig;
+pub use header::HeaderReader;
 
 pub use types::{
     AdmittedRecoverySession, AdmittedRoute, CheckpointListResponse, CheckpointPutResponse,
@@ -256,8 +271,9 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
 
     /// Run scheduled housekeeping: file reconciliation, then `prune_housekeeping`.
     ///
-    /// Tombstone compaction is intentionally omitted: per `HTTP-PROTOCOL.md`, every tombstone
-    /// must keep its sealed `enc` body so offline devices can verify and apply deletions on replay.
+    /// v1 tombstones are not compacted: per `HTTP-PROTOCOL.md`, every tombstone must keep its sealed
+    /// `enc` body so offline devices can verify and apply deletions on replay. The v2 log is compacted
+    /// when a push would pass the storage cap ([`SyncService::compact_log`]).
     pub async fn run_scheduled(&self, now_ms: i64) -> Result<PruneReport> {
         self.reconcile_files(now_ms).await?;
         self.prune_housekeeping(now_ms).await

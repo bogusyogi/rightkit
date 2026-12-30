@@ -6,7 +6,7 @@ pub enum BreachError {
     /// The breach check is off or no checker is installed. No network code ran.
     #[error("breach check is disabled")]
     Disabled,
-    #[error("breach range prefix is not 5 hex characters")]
+    #[error("breach range prefix is not the right number of hex characters")]
     InvalidPrefix,
     #[error("breach service unreachable")]
     Network,
@@ -14,4 +14,8 @@ pub enum BreachError {
     RateLimited,
     #[error("breach service returned an unusable response")]
     BadResponse,
+    #[error("that is not an e-mail address")]
+    InvalidAddress,
+    #[error("breach service refused the API key")]
+    InvalidKey,
 }

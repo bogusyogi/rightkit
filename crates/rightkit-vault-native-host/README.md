@@ -6,7 +6,7 @@ Browser native-messaging host for a `rightkit-password-vault` engine: one admitt
 
 Frames: 4-byte native-endian length, then UTF-8 JSON. Inbound cap 64 KiB, outbound 256 KiB. An empty, oversize or truncated frame ends the process (no resynchronising); the oversize body is never read.
 
-Requests are `{v:1,id,method,params}`; methods: `hello`, `status`, `matches`, `fill`, `totp`, `profiles`, `profile_fill`, `generate`, `capture`, `lockdown`. Unknown fields and methods are refused. See `src/protocol.rs` for the table.
+Requests are `{v:1,id,method,params}`; methods: `hello` and `pair` unsigned; inside `signed {key, body, signature}`: `gesture`, `status`, `matches`, `fill`, `totp`, `profiles`, `profile_fill`, `generate`, `capture`, `lockdown`. Unknown fields and methods are refused. See `src/protocol.rs` for the table.
 
 ## Lockdown (0.1.1)
 
@@ -76,7 +76,7 @@ The broker connection uses `Client::connect_expecting` with the sibling engine e
 
 ## Limits (be honest)
 
-* The parent check says which program is the host's parent. It does not prove that program wrote the input, and a program running as the same user can arrange what appears as a parent, or drive or modify a real browser. So it stops programs that start the host directly; it is not a boundary against hostile code of the same user. The other gates are the broker's signed-caller check on the host binary, the engine's lock, and for a one-time code, a card or an identity the owner's approval of each one in the app. **A login's password has no such approval**: it is given to an admitted caller while the vault is unlocked and no agent is at work. While an agent is at work the engine refuses all of them.
+* The parent check verifies which signed browser started the host before reading stdin, and every request after `hello`/`pair` must also be signed by a key the owner paired in the app with a rising counter and (for password fills) a 15-second single-use click token (contract C7; the engine checks all of it). A program that reads the browser profile's own key material, or drives or modifies a real browser, is outside what this stops.
 * On Windows the signature says who published a file and the version resource it covers says which of their programs it is. The names expected of Brave, Vivaldi and Opera come from public file listings, and those of Arc are unconfirmed: a build that names itself otherwise is refused.
 * JS and serde strings are zeroized on a best-effort basis only (reply and request buffers are; intermediate `Value` trees are not).
 * Needs a broker that serves the app's extension label: `rightkit-password-vault` `BrokerConfig::extension_app` (`EXTENSION_METHODS`). The engine must limit `vault.reveal` on that label to the `password` of a login the `url` matches; 0.2.3 and later do.

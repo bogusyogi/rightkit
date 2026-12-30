@@ -52,4 +52,7 @@ RATE_LIMIT_PER_MINUTE = "1200"
 ACCOUNT_STORAGE_CAP_BYTES = "262144000"
 # 1 GiB of sealed attachments inside R2's 10 GiB free tier.
 FILE_STORAGE_CAP_BYTES = "1073741824"
+# The account service's Ed25519 public key, 64 hex characters. Not a secret. Without it no access or
+# recovery ticket is accepted and browser sign-in is off.
+# ACCESS_TICKET_PUBLIC_KEY = "<64 hex characters>"
 BLOB_SPILL_BYTES = "65536"

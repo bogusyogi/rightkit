@@ -96,13 +96,9 @@ fn a_missing_vault_file_answers_not_found_and_leaves_no_handle() -> TestResult {
 fn enrolment_of_a_missing_file_leaves_no_root_key() -> TestResult {
     let path = CString::new("/nonexistent/rightkit-vault-provider-ffi-enrol.vault")?;
     let password = CString::new(["synthetic", "password"].join("-"))?;
-    // A Secret Key made at run time, so the refusal under test is the missing file, not a malformed key.
-    let kit_text = rightkit_password_vault::SecretKey::generate()?.to_kit_string();
-    let kit = CString::new(kit_text.as_str())?;
     let mut out = empty();
-    // SAFETY: the three strings are NUL-terminated and outlive the call; `out` is writable for one buffer.
-    let status =
-        unsafe { rkvp_vault_enrol(path.as_ptr(), password.as_ptr(), kit.as_ptr(), &mut out) };
+    // SAFETY: both strings are NUL-terminated and outlive the call; `out` is writable for one buffer.
+    let status = unsafe { rkvp_vault_enrol(path.as_ptr(), password.as_ptr(), &mut out) };
     assert_eq!(status, Status::NotFound.code());
     assert!(out.data.is_null() && out.len == 0);
     Ok(())
@@ -137,7 +133,7 @@ fn text_that_is_not_utf8_is_refused() {
 #[test]
 fn a_login_is_filled_through_the_boundary_for_its_exact_origin_only() -> TestResult {
     let secret = ["synthetic", "pass", "1"].join("-");
-    let (mut vault, _kit) = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
+    let mut vault = Vault::create_in_memory(&secret, "Personal", KdfParams::minimum())?;
     let collection = vault
         .collections()?
         .first()
@@ -343,7 +339,7 @@ fn record_store_chooser_and_hot_journal_refusal_work_through_the_c_abi() -> Test
     let index_key = [0x6bu8; 32];
     let secret = ["synthetic", "record", "store", "1"].join("-");
 
-    let (mut vault, _kit) =
+    let mut vault =
         Vault::create_record_store(&vault_file, &secret, "Personal", KdfParams::minimum())?;
     let collection = vault
         .collections()?

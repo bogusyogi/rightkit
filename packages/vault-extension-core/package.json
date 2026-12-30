@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/vault-extension-core",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -10,17 +10,18 @@
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./build": { "types": "./dist/build/index.d.ts", "import": "./dist/build/index.js" }
   },
-  "files": ["dist/*.js", "dist/*.d.ts", "dist/build/*.js", "dist/build/*.d.ts", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+  "files": ["dist/*.js", "dist/*.d.ts", "dist/build/*.js", "dist/build/*.d.ts", "dist/pkg/*", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
   "sideEffects": false,
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.build.json",
+    "build": "node scripts/wasm.mjs build && tsc -p tsconfig.json && tsc -p tsconfig.build.json && node scripts/wasm.mjs copy dist",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test dist/test/*.test.js"
+    "typecheck": "node scripts/wasm.mjs build && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test:browser": "pnpm run build && node scripts/chromium-check.mjs",
+    "test": "node scripts/wasm.mjs build && tsc -p tsconfig.test.json && node scripts/wasm.mjs copy dist/test && node --import ./dist/test/testing/load-core.js --test dist/test/*.test.js"
   },
   "publishConfig": { "registry": "https://registry.npmjs.org", "access": "public" },
   "repository": { "type": "git", "url": "git+https://github.com/bogusyogi/rightkit.git", "directory": "packages/vault-extension-core" },

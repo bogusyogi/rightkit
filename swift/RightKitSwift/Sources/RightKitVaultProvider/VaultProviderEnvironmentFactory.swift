@@ -44,8 +44,14 @@ public extension ProviderEnvironment {
                                                               engine: VaultProviderEngine?,
                                                               indexURL: URL? = nil,
                                                               chooserKeys: ChooserKeySessionStore? = nil) -> ProviderEnvironment {
+        #if os(iOS)
+        let writesInPlace = true
+        #else
+        let writesInPlace = false
+        #endif
         var backend: CredentialBackend = VaultCopyBackend(library: library, vaultURL: vaultURL, rootKeys: rootKeys,
-                                                          reasons: reasons, indexURL: indexURL, chooserKeys: chooserKeys)
+                                                          reasons: reasons, indexURL: indexURL, chooserKeys: chooserKeys,
+                                                          writes: writesInPlace)
         #if os(macOS)
         if let engine {
             let connection = MacEngineConnection.makeAttachedEngine(
@@ -71,7 +77,11 @@ public extension ProviderEnvironment {
             store: identityStore,
             clearPolicy: clearPolicy
         )
-        return ProviderEnvironment(backend: backend, identitySync: sync)
+        var signals: PasskeySignalQueue?
+        if let phone = library as? any PhoneVaultLibrary {
+            signals = PasskeySignalQueue(library: phone, vaultURL: vaultURL)
+        }
+        return ProviderEnvironment(backend: backend, identitySync: sync, signals: signals)
     }
 }
 #endif

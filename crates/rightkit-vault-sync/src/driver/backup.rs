@@ -6,7 +6,7 @@
 //! vault.backup.status                 -> {configured, folder, every_hours, keep, last_at, last_age_secs, last_error,
 //!                                         last_drill_at, due}
 //! vault.backup.run                    -> {file, items, attachments, attachments_missing}
-//! vault.backup.drill {path, password, secret_key_kit} -> the same counts; a full restore in memory that writes nothing
+//! vault.backup.drill {path, password} -> the same counts; a full restore in memory that writes nothing
 //! ```
 //!
 //! In the folder: `rkbackup-<account tag>-<unix seconds>.rkbackup` (the file `vault.backup.export` writes) and

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 (breaking)
+
+- Contracts 1.2 as ruled: `recovery_wraps` and a nonce from `GET /v2/auth/header` behind a recovery ticket, then `POST /v2/auth/recover` `{nonce, signature}`; `recovery_rotate_body` is replaced by `RecoveryChallenge::rotate_body`. WIP: `HttpSyncServer` does not implement `auth_recovery_challenge`, so `vault.recovery.reset` is refused over HTTP.
+- Breaking: the device-session signature and the recovery proof bind the suite id (`recovery_proof_bytes`). A rotation waiting for the password is reported as `root_rotation_owed`. `SyncServer::recovery_register` added.
+- Fixed: a password change or a root rotation now reaches the other devices (`header_sync`: a device-signed, versioned header with the root key sealed per device, never rolled back), and a device with an old header no longer publishes it over the newer one.
+- Contracts 1.1: `rotate_body` signs the new key, salt and cost; `header` is at the crate root (still `driver::header`); `account_device` defines `/v2/auth/header` and `/v2/auth/enroll` bodies and `sign_in_browser`; `SyncServer` gains `auth_challenge`, `auth_rotate`, `auth_header_put`.
+- Driver: keeps the header, recovery wraps and sign-in device up to date; rotates the Worker proof key before a password change is written; adds `vault.sync.sign_in`, `vault.recovery.reset` and `vault.recovery.passkey`; a used recovery code is replaced.
+- Fixed: replacing a recovery code rotated the root key, which broke the new code's device. Recovery and sign-in devices no longer hold back tombstone collection.
+- Fixed: a checkpoint set aside as ahead of the log is saved in `Snapshot` (`pending_cps`), so a restart no longer forgets it.
+- Added: `worker_auth` (feature `worker-auth`), the client half of the Worker proof (contract C2), and the sign-in device (`sign_in_device_keys`, `SyncClient::enroll_sign_in_device`, `enroll_with_sign_in`) so a browser with only the password can get the collection keys. The driver does not enroll it yet.
+- `driver::header` is public. A checkpoint still ahead of the log or roster after a further full read is now a `Rollback`.
+- Suite ids and hybrid wrapping (P2.1, P2.2): device encryption keys are X-Wing (X25519 with ML-KEM-768) `KemKey`s; `KeyWrap` and the enrollment bundle are HPKE (`hpke` =0.15.3, `x-wing` =0.1.1) under suite `0x0002`; `KeyWrap` and `RosterEntry` carry `suite`, and operation and checkpoint signatures bind it. Unknown suites are refused. Device ids, roster signing and wraps are not compatible with 0.2.
+- Follows `rightkit-password-vault` file format 3: no Secret Key. `join_finish`, `vault.backup.drill` and `vault.backup.restore` take no `secret_key_kit`; `vault.recovery.kit` returns `{account, generation, root_device}`; `DriverConfig::secret_key` is now `device_key: Arc<dyn DeviceKeyStore>`; the vault header carries `suite` and `integrity`.
+- Fixed: revoking a device now rotates the vault's root key, not only the collection keys. `vault.sync.revoke` takes an optional `password` for a vault opened by device unlock; without it the root rotates at the next password unlock.
+
 ## Unreleased
 
 - Changed: a refused request (408, 425, 429, 5xx) is sent once more, after a pause that respects `Retry-After`; before, a GET was sent up to three times and a POST once.

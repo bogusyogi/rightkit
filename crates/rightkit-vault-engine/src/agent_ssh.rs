@@ -6,12 +6,18 @@
 //! [`ssh_directory`] is what the [`SshHost`](crate::ssh::SshHost) reconciles against. No secret crosses either.
 use std::sync::Arc;
 
-use rightkit_password_vault::engine::{AgentHook, Caller, JobResult, VaultAccess, VaultHandle};
+use rightkit_password_vault::engine::{
+    AgentHook, Caller, CommandSet, JobResult, Sink, VaultAccess, VaultHandle,
+};
 use rightkit_vault_agent::AgentEngine;
 use rightkit_vault_ssh::SshSigner;
 use serde_json::Value;
 
 use crate::ssh::{SshDirectory, SshWake};
+
+/// The owner's switch for one system-wide SSH agent socket: read it, and set it with `{enabled}`. Window only. The
+/// agent module answers both; until it does, they are refused.
+pub const SYSTEM_SSH_METHODS: &[&str] = &["vault.agent.ssh_system", "vault.agent.ssh_system.set"];
 
 /// Window-only methods after which the set of principals with an SSH endpoint may have changed. A method added here
 /// wakes the endpoints after it runs; a method missing here is only caught by the reconcile tick.
@@ -21,6 +27,7 @@ const SSH_RELEVANT: &[&str] = &[
     "vault.agent.decide",
     "vault.agent.halt",
     "vault.agent.resume",
+    "vault.agent.ssh_system.set",
 ];
 
 /// The hook to install with `VaultCommands::with_agent`. `wake` is poked after anything that can change which principals
@@ -30,6 +37,40 @@ pub fn notifying_hook(engine: Arc<AgentEngine>, wake: SshWake) -> Arc<dyn AgentH
         inner: engine,
         wake,
     })
+}
+
+/// Adds [`SYSTEM_SSH_METHODS`] to the window's command set. `inner` is the vault's own window command set, which hands
+/// every `vault.agent.*` call to the agent hook; it only does not list these two.
+pub fn system_ssh_commands(inner: Arc<dyn CommandSet>) -> Arc<dyn CommandSet> {
+    Arc::new(SystemSshCommands { inner })
+}
+
+struct SystemSshCommands {
+    inner: Arc<dyn CommandSet>,
+}
+
+impl CommandSet for SystemSshCommands {
+    fn methods(&self) -> Vec<String> {
+        let mut methods = self.inner.methods();
+        methods.extend(SYSTEM_SSH_METHODS.iter().map(|m| (*m).to_string()));
+        methods
+    }
+
+    fn is_long(&self, method: &str, params: &Value) -> bool {
+        self.inner.is_long(method, params)
+    }
+
+    fn call(&self, method: &str, params: &Value, dry_run: bool, emit: &Sink) -> JobResult<Value> {
+        self.inner.call(method, params, dry_run, emit)
+    }
+
+    fn connection_closed(&self, conn: u64) {
+        self.inner.connection_closed(conn);
+    }
+
+    fn shutdown(&self) {
+        self.inner.shutdown();
+    }
 }
 
 /// The directory the SSH endpoints reconcile against. Both answers come from the engine's own vault, through the handle
@@ -107,7 +148,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::Receiver;
 
-    use rightkit_password_vault::engine::{CommandSet, SecretKeyStore, Sink, VaultCommands};
+    use rightkit_password_vault::engine::{DeviceKeyStore, VaultCommands};
     use rightkit_password_vault::KdfParams;
     use serde_json::json;
     use zeroize::Zeroizing;
@@ -116,7 +157,7 @@ mod tests {
 
     struct NoKeys;
 
-    impl SecretKeyStore for NoKeys {
+    impl DeviceKeyStore for NoKeys {
         fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
             Ok(None)
         }
@@ -169,11 +210,7 @@ mod tests {
         // Agent methods go to the hook before the vault is opened, so there is no vault file here.
         let vault = VaultCommands::new(
             PathBuf::from("no-such-folder/vault"),
-            KdfParams {
-                memory_kib: 19 * 1024,
-                iterations: 2,
-                lanes: 1,
-            },
+            KdfParams::minimum(),
             Box::new(NoKeys),
         )
         .with_agent(hook);
@@ -185,6 +222,7 @@ mod tests {
             "vault.agent.decide",
             "vault.agent.halt",
             "vault.agent.resume",
+            "vault.agent.ssh_system.set",
         ] {
             assert!(vault.call(method, &json!({}), false, &sink).is_ok());
             assert_eq!(woken.try_iter().count(), 1, "{method}");
@@ -193,7 +231,7 @@ mod tests {
             .call("vault.agent.receipts", &json!({}), false, &sink)
             .is_ok());
         assert_eq!(woken.try_iter().count(), 0);
-        assert_eq!(inner.calls.load(Ordering::SeqCst), 6);
+        assert_eq!(inner.calls.load(Ordering::SeqCst), 7);
     }
 
     #[test]

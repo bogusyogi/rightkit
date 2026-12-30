@@ -41,13 +41,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::codec::{ct_eq, hex_32, hex_vec, sha256, valid_name, Enc, Hash, ZERO_HASH};
 use crate::error::{Error, Result};
+use crate::hybrid::SUITE_HYBRID;
 use crate::identity::{verify, DeviceId, DeviceKeys};
 
 /// Devices one account may hold, revoked ones not counted.
 pub const MAX_DEVICES: usize = 32;
 
-const SIGN_DOMAIN: &str = "rightkit-vault-sync/roster/1";
-const HASH_DOMAIN: &str = "rightkit-vault-sync/roster-hash/1";
+const SIGN_DOMAIN: &str = "rightkit-vault-sync/roster/2";
+const HASH_DOMAIN: &str = "rightkit-vault-sync/roster-hash/2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +66,8 @@ pub struct PairingProof {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RosterEntry {
+    /// The suite of the device keys named here ([`crate::hybrid::SUITE_HYBRID`]); any other value is refused.
+    pub suite: u16,
     pub account: String,
     /// 1 for the first entry, then one more each.
     pub seq: u64,
@@ -76,8 +79,7 @@ pub struct RosterEntry {
     pub device: DeviceId,
     #[serde(with = "hex_32")]
     pub sign_key: [u8; 32],
-    #[serde(with = "hex_32")]
-    pub enc_key: [u8; 32],
+    pub enc_key: crate::hybrid::KemKey,
     /// The active device that signed this entry.
     pub signer: DeviceId,
     /// How much of the operation log the signer had verified, and the chain link there.
@@ -97,6 +99,7 @@ impl RosterEntry {
     /// The first entry of an account: `keys` enrolls itself.
     pub fn bootstrap(account: &str, keys: &DeviceKeys) -> RosterEntry {
         let mut entry = RosterEntry {
+            suite: SUITE_HYBRID,
             account: account.to_string(),
             seq: 1,
             prev_hash: ZERO_HASH,
@@ -118,6 +121,7 @@ impl RosterEntry {
     /// Every field except the two signatures.
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut e = Enc::new(SIGN_DOMAIN);
+        e.u64(u64::from(self.suite));
         e.str(&self.account);
         e.u64(self.seq);
         e.bytes(&self.prev_hash);
@@ -127,7 +131,7 @@ impl RosterEntry {
         });
         e.str(self.device.as_str());
         e.bytes(&self.sign_key);
-        e.bytes(&self.enc_key);
+        e.bytes(self.enc_key.as_bytes());
         e.str(self.signer.as_str());
         e.u64(self.log_seq);
         e.bytes(&self.log_link);
@@ -187,7 +191,7 @@ pub struct Revocation {
 pub struct DeviceRecord {
     pub id: DeviceId,
     pub sign_key: [u8; 32],
-    pub enc_key: [u8; 32],
+    pub enc_key: crate::hybrid::KemKey,
     pub enrolled_seq: u64,
     pub enrolled_log_seq: u64,
     pub revoked: Option<Revocation>,
@@ -331,6 +335,9 @@ impl Roster {
             return Err(Error::BrokenChain);
         }
         e.check_shape()?;
+        if e.suite != SUITE_HYBRID {
+            return Err(Error::BadEntry("unknown suite"));
+        }
         if e.device != DeviceId::derive(&e.sign_key, &e.enc_key) {
             return Err(Error::DeviceIdMismatch);
         }
@@ -378,13 +385,11 @@ impl Roster {
                 if self.devices.contains_key(&e.device) {
                     return Err(Error::DuplicateDevice);
                 }
-                let reused = self.devices.values().any(|d| {
-                    d.sign_key == e.sign_key
-                        || d.enc_key == e.enc_key
-                        || d.sign_key == e.enc_key
-                        || d.enc_key == e.sign_key
-                });
-                if reused || e.sign_key == e.enc_key {
+                let reused = self
+                    .devices
+                    .values()
+                    .any(|d| d.sign_key == e.sign_key || d.enc_key == e.enc_key);
+                if reused {
                     return Err(Error::KeyReuse);
                 }
                 if self.active().count() >= MAX_DEVICES {
@@ -430,7 +435,7 @@ impl Roster {
                     DeviceRecord {
                         id: e.device.clone(),
                         sign_key: e.sign_key,
-                        enc_key: e.enc_key,
+                        enc_key: e.enc_key.clone(),
                         enrolled_seq: e.seq,
                         enrolled_log_seq: e.log_seq,
                         revoked: None,

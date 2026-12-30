@@ -9,7 +9,7 @@ use std::time::Duration;
 use rightkit_daemon::{Client, ClientConfig, ConnectError, HostExpectation, Suite};
 use serde_json::Value;
 
-use super::engine::{classify, Engine, EngineFailure, Methods};
+use super::engine::{classify, Engine, EngineFailure, Methods, ALL_METHOD, UNLOCK_METHOD};
 
 /// Which signing service to talk to. All values are the app's.
 pub struct DaemonEngineOptions {
@@ -20,7 +20,8 @@ pub struct DaemonEngineOptions {
     /// The file name, without the platform's executable suffix, of the program installed beside this one that hosts
     /// the service.
     pub program: String,
-    /// The only methods that are ever sent.
+    /// The only methods that are ever sent. With [`Methods::VAULT`] the vault engine's unlock and list-all
+    /// ([`UNLOCK_METHOD`], [`ALL_METHOD`]) are sent as well.
     pub methods: Methods,
     pub suite: Suite,
     /// Bound on connecting and on each call.
@@ -32,6 +33,17 @@ pub struct DaemonEngine {
     expect: HostExpectation,
     methods: Methods,
     client: Mutex<Option<Client>>,
+}
+
+/// The least time an unlock is given: it waits for the person.
+const UNLOCK_DEADLINE: Duration = Duration::from_secs(120);
+
+impl DaemonEngine {
+    fn sends(&self, method: &str) -> bool {
+        self.methods.all().contains(&method)
+            || (self.methods.all() == Methods::VAULT.all()
+                && (method == UNLOCK_METHOD || method == ALL_METHOD))
+    }
 }
 
 impl DaemonEngine {
@@ -56,8 +68,18 @@ impl DaemonEngine {
 
 impl Engine for DaemonEngine {
     fn call(&self, method: &str, params: Value) -> Result<Value, EngineFailure> {
-        if !self.methods.all().contains(&method) {
+        if !self.sends(method) {
             return Err(EngineFailure::Refused);
+        }
+        if method == UNLOCK_METHOD {
+            // A connection of its own, so only this call waits that long.
+            let config = self.config.clone().deadline(Some(UNLOCK_DEADLINE));
+            let client = match Client::connect_expecting(&config, &self.expect) {
+                Ok(client) => client,
+                Err(ConnectError::Service(error)) => return Err(classify(&error.code)),
+                Err(_) => return Err(EngineFailure::HostIdentity),
+            };
+            return client.call(method, params).map_err(|e| classify(&e.code));
         }
         let mut slot = self.client.lock().unwrap_or_else(|e| e.into_inner());
         let live = slot.as_ref().is_some_and(|client| !client.is_closed());

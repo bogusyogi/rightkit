@@ -24,7 +24,7 @@ export interface ItemFormWords {
 
 export interface ItemFormSources {
   guard: ViewGuard;
-  client: TemplateClient;
+  client: Pick<TemplateClient, "listTemplates" | "checkItem" | "editItem" | "trashItem">;
   save: VaultClient["save"];
   /** The item being edited; none creates one. */
   item?: ItemSummary;

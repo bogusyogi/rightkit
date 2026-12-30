@@ -31,11 +31,15 @@ use rightkit_vault_provider::{ops, password_fill_at, Failure, Session, Status};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
+mod phone_ffi;
+mod phone_flow;
+pub use phone_ffi::*;
+pub use phone_flow::*;
 mod sync_ffi;
 pub use sync_ffi::*;
 
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 6;
+pub const ABI_VERSION: i32 = 7;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 
@@ -459,19 +463,18 @@ pub unsafe extern "C" fn rkvp_passkey_assert(
     })
 }
 
-/// Enrols this device: opens the vault file at `path` with the password and the Secret Key and writes the 32-byte Account
+/// Enrols this device: opens the vault file at `path` with the master password and writes the 32-byte Account
 /// Root Key to `out_root_key`, once. The caller seals those bytes under its platform key, then zeroes them with
-/// `rkvp_buffer_free` and zeroes its own copies of the password and the Secret Key. Nothing is written to the vault.
+/// `rkvp_buffer_free` and zeroes its own copy of the password. Nothing is written to the vault.
 ///
 /// # Safety
 ///
-/// `path`, `password` and `secret_key` are NUL-terminated UTF-8 strings valid for the call; `out_root_key` points to
+/// `path` and `password` are NUL-terminated UTF-8 strings valid for the call; `out_root_key` points to
 /// writable memory for one `RkvpBuffer`.
 #[no_mangle]
 pub unsafe extern "C" fn rkvp_vault_enrol(
     path: *const c_char,
     password: *const c_char,
-    secret_key: *const c_char,
     out_root_key: *mut RkvpBuffer,
 ) -> i32 {
     // SAFETY: `out_root_key` is null or writable for one `RkvpBuffer` by the caller's promise.
@@ -481,9 +484,7 @@ pub unsafe extern "C" fn rkvp_vault_enrol(
         let path = unsafe { text(path) }?;
         // SAFETY: as above.
         let password = unsafe { text(password) }?;
-        // SAFETY: as above.
-        let secret_key = unsafe { text(secret_key) }?;
-        let root = ops::enrol(Path::new(path), password, secret_key)?;
+        let root = ops::enrol(Path::new(path), password)?;
         // SAFETY: `out_root_key` is null or writable for one `RkvpBuffer` by the caller's promise.
         unsafe { publish(out_root_key, root) }
     })
@@ -798,6 +799,49 @@ macro_rules! export_layout_abi {
                     password,
                     out,
                 )
+            }
+        }
+
+        /// `rkvp_passkey_register` of the header.
+        ///
+        /// # Safety
+        /// The pointers meet the contract of `rightkit_vault_provider_ffi::passkey_register`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_passkey_register(
+            vault_path: *const ::std::ffi::c_char,
+            root_key: *const u8,
+            root_key_len: usize,
+            request_json: *const ::std::ffi::c_char,
+            user_verified: u8,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: passkey_register's exact pointer contracts are passed through.
+            unsafe {
+                $crate::passkey_register::<RkvpHostLayout>(
+                    vault_path,
+                    root_key,
+                    root_key_len,
+                    request_json,
+                    user_verified,
+                    out,
+                )
+            }
+        }
+
+        /// `rkvp_signals_apply` of the header.
+        ///
+        /// # Safety
+        /// The pointers meet the contract of `rightkit_vault_provider_ffi::signals_apply`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_signals_apply(
+            vault_path: *const ::std::ffi::c_char,
+            root_key: *const u8,
+            root_key_len: usize,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: signals_apply's exact pointer contracts are passed through.
+            unsafe {
+                $crate::signals_apply::<RkvpHostLayout>(vault_path, root_key, root_key_len, out)
             }
         }
 

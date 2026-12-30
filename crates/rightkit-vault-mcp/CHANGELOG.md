@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- MCP `2026-07-28`: `server/discover`, stateless requests, `resultType`, `ttlMs` / `cacheScope`. Earlier revisions still served.
+- Tool definitions are pinned by hash; `tools/list` carries each hash, and `AgentClient` checks them.
+- `--key <file>`: each request after `hello` is signed with the agent's key. `AgentClient::launch_signing`, `AgentServerConfig::with_key`.
+- Grant tools over `vault.grant.*`: `grant_request`, `grant_list`, `grant_show`, `grant_proxy`, `grant_token`, `grant_run`, `grant_fill`. `ToolOutcome` carries what a grant gives; `EngineFailure` gains `Unsigned`, `Suspended`, `RepairRequired`, `OutsideGrant`, `NoFiller` and `Upstream`.
+- **Breaking:** removed the `browser_login` and `ssh_sign` tools (the engine answered both `unavailable`), with `BrowserLogin`, `SshSign`, `ToolOutcome::signature` and their methods in `AGENT_METHODS`.
+- **Breaking:** `build_host` returns `AgentServer`, not `rightkit_mcp::ServerHost`.
+
 ## 0.4.0
 
 - **Breaking:** the server reads the pairing's capability token from `RIGHTKIT_VAULT_MCP_TOKEN`, removes it from its environment and sends it at `hello`. A token on the command line is refused. Without one the engine (`rightkit-vault-agent` 0.3.0) refuses with `token_required`; an older pairing answers `re_pair_required`.

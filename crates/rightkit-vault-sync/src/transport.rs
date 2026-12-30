@@ -286,6 +286,49 @@ pub trait SyncServer {
     fn wraps_for(&self, recipient: &DeviceId)
         -> core::result::Result<Vec<KeyWrap>, TransportError>;
 
+    /// `POST /v2/auth/challenge` with this device's session (contract C2). `None`: the server has no proof routes.
+    fn auth_challenge(&self) -> core::result::Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+    /// `GET /v2/auth/header` behind a recovery ticket: `{recovery_wraps, nonce, expires_at}`. `None`: not served.
+    fn auth_recovery_challenge(
+        &self,
+        _recovery_ticket: &str,
+    ) -> core::result::Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+    /// `POST /v2/auth/recover` behind a recovery ticket with `{nonce, signature}` signed by a held key.
+    fn auth_recover(
+        &self,
+        _recovery_ticket: &str,
+        _body: &serde_json::Value,
+    ) -> core::result::Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+    /// `POST /v2/auth/rotate`. `false`: the server has no proof routes.
+    fn auth_rotate(&self, _body: &serde_json::Value) -> core::result::Result<bool, TransportError> {
+        Ok(false)
+    }
+    /// `POST /v2/recovery/register` `{verifier, meta, generation}`, for a server reached without this device's own
+    /// HTTP session: the generation it took. `None`: the driver sends it itself.
+    fn recovery_register(
+        &self,
+        _body: &serde_json::Value,
+    ) -> core::result::Result<Option<u64>, TransportError> {
+        Ok(None)
+    }
+    /// `GET /v2/auth/header` with this device's session. `None`: not served, or nothing kept yet.
+    fn auth_header_get(&self) -> core::result::Result<Option<Vec<u8>>, TransportError> {
+        Ok(None)
+    }
+    /// `POST /v2/auth/header`: what a new browser signs in with (`account_device`). `false`: not served.
+    fn auth_header_put(
+        &self,
+        _body: &serde_json::Value,
+    ) -> core::result::Result<bool, TransportError> {
+        Ok(false)
+    }
+
     /// The server's file store, when it is reached in a way that can carry files.
     fn files(&self) -> Option<&dyn FileStore> {
         None

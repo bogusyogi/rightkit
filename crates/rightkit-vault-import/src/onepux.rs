@@ -1,16 +1,18 @@
-//! 1Password 1PUX: a zip archive whose `export.data` is JSON (accounts, vaults, items, sections, fields). Only
-//! `export.data` is read; attachment files in the archive are counted in a note and never opened. Every key an
-//! item holds is either mapped here or named in the item's `unmapped` list.
+//! 1Password 1PUX: a zip archive whose `export.data` is JSON (accounts, vaults, items, sections, fields) plus
+//! optional `files/` attachments. Attached files referenced by `documentAttributes` or section `file` fields are
+//! read within the archive byte cap and carried on the item for sealed storage; unreferenced archive entries are
+//! noted. Every key an item holds is either mapped here or named in the item's `unmapped` list.
 
 use std::io::{Cursor, Read};
 
+use rightkit_password_vault::attachment::MAX_ATTACHMENT_BYTES;
 use rightkit_password_vault::ItemKind;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::assemble::{source_ref, Collector, Work};
 use crate::error::{Error, Result};
-use crate::model::{ImportBatch, Limits, SourceFormat};
+use crate::model::{ImportBatch, ImportedAttachment, Limits, SourceFormat};
 use crate::walk::{is_empty_value, parse_json, refuse_same_names, scalar_text, Walk};
 
 /// Display hints on a field: how 1Password draws it, not data.
@@ -30,7 +32,15 @@ const PASSWORD_MARK: &str = "password_not_found";
 /// `details.loginFields` or a section field; `details.password` is read too, though the page does not name it.
 const PASSWORD_NOT_FOUND: &str = "No password was found for this item in the 1PUX export. If 1Password shows one, copy it before deleting the item there.";
 
-fn read_export_data(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
+type ZipBuf<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
+type OpenedArchive<'a> = (ZipBuf<'a>, Zeroizing<Vec<u8>>);
+
+struct ArchiveCtx<'a, 'b> {
+    archive: &'b mut ZipBuf<'a>,
+    limits: &'b Limits,
+}
+
+fn open_archive<'a>(bytes: &'a [u8], limits: &Limits) -> Result<OpenedArchive<'a>> {
     if bytes.len() > limits.max_bytes {
         return Err(Error::TooLarge {
             limit: limits.max_bytes,
@@ -45,36 +55,98 @@ fn read_export_data(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>>
             at: "archive entries".to_string(),
         });
     }
-    let file = archive
-        .by_name("export.data")
-        .map_err(|_| Error::format("archive", "the archive has no export.data entry"))?;
-    let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
-    if declared > limits.max_bytes {
-        return Err(Error::TooLarge {
-            limit: limits.max_bytes,
-        });
-    }
-    let mut buf = Zeroizing::new(Vec::<u8>::with_capacity(declared));
-    let cap = limits.max_bytes as u64 + 1;
-    file.take(cap)
-        .read_to_end(&mut buf)
-        .map_err(|_| Error::format("archive", "export.data could not be inflated"))?;
-    if buf.len() > limits.max_bytes {
-        return Err(Error::TooLarge {
-            limit: limits.max_bytes,
-        });
-    }
-    Ok(buf)
+    let data = {
+        let file = archive
+            .by_name("export.data")
+            .map_err(|_| Error::format("archive", "the archive has no export.data entry"))?;
+        let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
+        if declared > limits.max_bytes {
+            return Err(Error::TooLarge {
+                limit: limits.max_bytes,
+            });
+        }
+        let mut buf = Zeroizing::new(Vec::<u8>::with_capacity(declared));
+        let cap = limits.max_bytes as u64 + 1;
+        file.take(cap)
+            .read_to_end(&mut buf)
+            .map_err(|_| Error::format("archive", "export.data could not be inflated"))?;
+        if buf.len() > limits.max_bytes {
+            return Err(Error::TooLarge {
+                limit: limits.max_bytes,
+            });
+        }
+        buf
+    };
+    Ok((archive, data))
 }
 
-fn entry_count(bytes: &[u8]) -> usize {
-    zip::ZipArchive::new(Cursor::new(bytes))
-        .map(|a| a.len())
-        .unwrap_or(0)
+fn clean_attachment_name(raw: &str) -> Option<String> {
+    let base = raw.trim().rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if base.is_empty() || base == "." || base == ".." || base.len() > 200 {
+        return None;
+    }
+    if base
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+    {
+        return None;
+    }
+    Some(base.to_string())
+}
+
+fn read_attachment_from_archive(
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    value: &Value,
+    limits: &Limits,
+) -> Option<ImportedAttachment> {
+    let obj = value.as_object()?;
+    let doc_id = obj
+        .get("documentId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let raw_name = obj
+        .get("fileName")
+        .or_else(|| obj.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let name = clean_attachment_name(raw_name)?;
+    let exact = (!doc_id.is_empty()).then(|| format!("files/{doc_id}__{name}"));
+    let prefix = (!doc_id.is_empty()).then(|| format!("files/{doc_id}"));
+    let mut matched_index = None;
+    for i in 0..archive.len() {
+        let Ok(entry) = archive.by_index(i) else {
+            continue;
+        };
+        let Ok(entry_name) = entry.name() else {
+            continue;
+        };
+        let entry_name = entry_name.as_ref();
+        if exact.as_deref() == Some(entry_name)
+            || prefix
+                .as_deref()
+                .is_some_and(|p| entry_name == p || entry_name.starts_with(&format!("{p}__")))
+        {
+            matched_index = Some(i);
+            break;
+        }
+    }
+    let idx = matched_index?;
+    let entry = archive.by_index(idx).ok()?;
+    let max = (limits.max_bytes as u64).min(MAX_ATTACHMENT_BYTES);
+    if entry.size() > max {
+        return None;
+    }
+    let mut buf = Zeroizing::new(Vec::new());
+    entry.take(max + 1).read_to_end(&mut buf).ok()?;
+    if (buf.len() as u64) > max {
+        return None;
+    }
+    Some(ImportedAttachment { name, bytes: buf })
 }
 
 pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
-    let data = read_export_data(bytes, limits)?;
+    let (mut archive, data) = open_archive(bytes, limits)?;
     let json = parse_json(&data, limits)?;
     let mut root = Walk::new(&json.0)
         .ok_or_else(|| Error::format("export.data", "the top level is not a JSON object"))?;
@@ -82,6 +154,7 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         .arr("accounts")
         .ok_or_else(|| Error::format("export.data", "there is no `accounts` list"))?;
     let mut c = Collector::new(SourceFormat::OnePasswordPux, *limits);
+    let mut preserved_attachments = 0usize;
     for key in root.leftover("export.data.") {
         c.note(format!("top-level key `{key}` is not read"));
     }
@@ -130,7 +203,8 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
                 } else {
                     format!("vault {} item {}", vi + 1, ii + 1)
                 };
-                process_item(&mut c, item, &record, &name)?;
+                preserved_attachments +=
+                    process_item(&mut c, &mut archive, limits, item, &record, &name)?;
             }
         }
     }
@@ -138,10 +212,11 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         "1PUX derived display metadata ({}) is not stored.",
         DERIVED.join(", ")
     ));
-    let entries = entry_count(bytes);
-    if entries > 1 {
+    let entries = archive.len();
+    let unread = entries.saturating_sub(1 + preserved_attachments);
+    if unread > 0 {
         c.note(format!(
-            "the archive holds {entries} entries; attachment files were not read, so documents and file fields must be attached again."
+            "the archive holds {entries} entries ({preserved_attachments} attachments read; {unread} unreferenced entries skipped)."
         ));
     }
     c.note("1Password passkeys are not carried by 1PUX as importable keys: any site that used one must be registered again.");
@@ -164,7 +239,7 @@ fn category_kind(category: &str) -> Option<ItemKind> {
     match category {
         "001" | "005" => Some(ItemKind::Login),
         "002" => Some(ItemKind::Card),
-        "003" => Some(ItemKind::Note),
+        "003" | "006" => Some(ItemKind::Note),
         "004" => Some(ItemKind::Identity),
         "112" => Some(ItemKind::ApiCredential),
         "114" => Some(ItemKind::SshKey),
@@ -208,13 +283,21 @@ fn host_of(url: &str) -> Option<String> {
     }
 }
 
-fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str) -> Result<()> {
+fn process_item(
+    c: &mut Collector,
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    limits: &Limits,
+    item: &Value,
+    record: &str,
+    vault_name: &str,
+) -> Result<usize> {
     let Some(mut w) = Walk::new(item) else {
-        return c.reject(
+        c.reject(
             "unknown",
             source_ref(record, ""),
             "the item is not a JSON object",
-        );
+        )?;
+        return Ok(0);
     };
     let uuid = w.scalar("uuid");
     let fav = w.scalar("favIndex");
@@ -235,13 +318,14 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
             .filter(|ch| ch.is_ascii_alphanumeric())
             .take(12)
             .collect();
-        return c.reject(
+        c.reject(
             "unknown",
             source_ref(record, &title),
             format!(
                 "category `{shown}` is not supported by this importer; recreate the item by hand"
             ),
-        );
+        )?;
+        return Ok(0);
     };
 
     let mut work = Work::new(record, &title, kind);
@@ -325,10 +409,14 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
         }
         if let Some(document) = d.raw("documentAttributes") {
             if !is_empty_value(document) {
-                work.unmapped(format!(
-                    "details.documentAttributes (attachment {})",
-                    attachment_text(document)
-                ));
+                if let Some(att) = read_attachment_from_archive(archive, document, limits) {
+                    work.attachments.push(att);
+                } else {
+                    work.unmapped(format!(
+                        "details.documentAttributes (attachment {})",
+                        attachment_text(document)
+                    ));
+                }
             }
         }
         d.skip(&["passwordHistory"]);
@@ -403,8 +491,15 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
                         match Walk::new(fentry) {
                             Some(mut f) => {
                                 let is_password = fallback == Some((sn, fnum));
-                                if map_field(&mut work, kind, &stitle, &mut f, &prefix, is_password)
-                                {
+                                if map_field(
+                                    &mut work,
+                                    &mut ArchiveCtx { archive, limits },
+                                    kind,
+                                    &stitle,
+                                    &mut f,
+                                    &prefix,
+                                    is_password,
+                                ) {
                                     saw_passkey = true;
                                 }
                             }
@@ -455,7 +550,9 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
             "1Password does not export passkeys in 1PUX; register a new passkey with RightPass for this site",
         )?;
     }
-    c.accept(work)
+    let attachments = work.attachments.len();
+    c.accept(work)?;
+    Ok(attachments)
 }
 
 fn names_a_former_one(name: &str) -> bool {
@@ -502,6 +599,7 @@ fn password_field(sections: &[Value]) -> Option<(usize, usize)> {
 /// backup code, is data and is mapped like any other. `is_password` puts the value in the password slot.
 fn map_field(
     work: &mut Work,
+    ctx: &mut ArchiveCtx<'_, '_>,
     kind: ItemKind,
     section: &str,
     f: &mut Walk,
@@ -641,7 +739,13 @@ fn map_field(
                 }
                 None => work.unmapped(name),
             },
-            "file" => work.unmapped(format!("{prefix} (attachment {})", attachment_text(v))),
+            "file" => {
+                if let Some(att) = read_attachment_from_archive(ctx.archive, v, ctx.limits) {
+                    work.attachments.push(att);
+                } else {
+                    work.unmapped(format!("{prefix} (attachment {})", attachment_text(v)));
+                }
+            }
             _ => work.unmapped(name),
         }
     }
@@ -915,6 +1019,79 @@ mod tests {
         let long = "n".repeat(300);
         let text = attachment_text(&json!({ "fileName": long, "size": 1 }));
         assert_eq!(text, format!("`{}`, 1 bytes", "n".repeat(120)));
+        Ok(())
+    }
+
+    #[test]
+    fn onepux_attachments_are_preserved_and_sealed_on_commit(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::io::Write;
+        let data = json!({
+            "accounts": [{
+                "vaults": [{
+                    "attrs": { "name": "Personal" },
+                    "items": [{
+                        "categoryUuid": "006",
+                        "overview": { "title": "Tax Receipt" },
+                        "details": {
+                            "notesPlain": "filed",
+                            "documentAttributes": {
+                                "fileName": "receipt.txt",
+                                "documentId": "doc1",
+                                "decryptedSize": 18
+                            }
+                        }
+                    }]
+                }]
+            }]
+        });
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer.start_file("export.data", zip::write::SimpleFileOptions::default())?;
+        writer.write_all(data.to_string().as_bytes())?;
+        writer.start_file(
+            "files/doc1__receipt.txt",
+            zip::write::SimpleFileOptions::default(),
+        )?;
+        writer.write_all(b"synthetic-receipt!")?;
+        let bytes = writer.finish()?.into_inner();
+
+        let batch = import(&bytes, &Limits::default())?;
+        assert_eq!(batch.items.len(), 1);
+        assert_eq!(batch.items[0].attachments.len(), 1);
+        assert_eq!(batch.items[0].attachments[0].name, "receipt.txt");
+        assert_eq!(
+            batch.items[0].attachments[0].bytes.as_slice(),
+            b"synthetic-receipt!"
+        );
+
+        let dir = std::env::temp_dir().join(format!("rk-1pux-att-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut vault = rightkit_password_vault::Vault::create_in_memory(
+            "correct horse battery staple",
+            "Personal",
+            rightkit_password_vault::KdfParams::minimum(),
+        )?;
+        let opts = crate::commit::CommitOptions {
+            attachments_dir: Some(dir.clone()),
+            ..crate::commit::CommitOptions::default()
+        };
+        let outcome = crate::commit::commit(&mut vault, batch, &opts, 1_800_000_000)?;
+        assert_eq!(outcome.saved, 1);
+        let saved = vault.list()?.remove(0);
+        let att_field = saved
+            .secret_fields
+            .iter()
+            .find(|f| f.starts_with(rightkit_password_vault::attachment::FIELD_PREFIX))
+            .cloned()
+            .ok_or("no attachment field")?;
+        let att_secret = vault.reveal(&saved.id, &att_field)?;
+        let att = rightkit_password_vault::attachment::Attachment::from_secret(&att_secret)?;
+        assert_eq!(att.name(), "receipt.txt");
+        let sealed = std::fs::read(dir.join(att.id()))?;
+        let mut opened = Vec::new();
+        att.open(Cursor::new(&sealed), &mut opened)?;
+        assert_eq!(opened, b"synthetic-receipt!");
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

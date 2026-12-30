@@ -149,13 +149,22 @@ private struct CreationOptions: Encodable {
         let alg: Int
     }
 
+    struct Excluded: Encodable {
+        let type: String
+        let id: String
+    }
+
     let challenge: String
+    let excludeCredentials: [Excluded]
     let rp: RelyingParty
     let user: User
     let pubKeyCredParams: [Parameter]
 
     init(request: PasskeyRegistrationRequest, challenge: String) {
         self.challenge = challenge
+        self.excludeCredentials = request.excludedCredentialIDs.map {
+            Excluded(type: "public-key", id: Base64URL.encode($0))
+        }
         self.rp = RelyingParty(id: request.rpID, name: request.rpID)
         self.user = User(id: Base64URL.encode(request.userHandle), name: request.userName,
                          displayName: request.userName)

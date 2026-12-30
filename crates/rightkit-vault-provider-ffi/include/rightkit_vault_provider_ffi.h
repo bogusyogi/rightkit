@@ -28,14 +28,15 @@ extern "C" {
 // Version 3 named the calls rkvp_*. A host's library also carries its vault layout: rkvp_vault_open,
 // rkvp_password_fill_at, rkvp_password_candidates_at, rkvp_save_login and rkvp_passkey_create are defined there by the crate's export_layout_abi! macro.
 // Version 6 adds sans-IO pairing, recovery, and sync FFI over rightkit-vault-sync.
-#define RKVP_ABI_VERSION 6
+// Version 7 adds the phone's vault (install, sync, password unlock of a bundle header), one-time codes and passkey signals.
+#define RKVP_ABI_VERSION 7
 
 // Status codes. Never renumbered or reused (the provider's Status).
 enum {
     RKVP_OK = 0,
     RKVP_INVALID_ARGUMENT = 1,
     RKVP_NOT_FOUND = 2,              // no vault file at the path
-    RKVP_UNLOCK_FAILED = 3,          // the root key, password or Secret Key does not open this vault
+    RKVP_UNLOCK_FAILED = 3,          // the root key, password does not open this vault
     RKVP_LOCKED = 4,                 // this thread already holds an open vault handle
     RKVP_VAULT_FORMAT = 5,           // not a vault this build reads, or a record failed authentication
     RKVP_NO_RECORD = 6,              // no such login, card or address, or it holds no password
@@ -116,9 +117,9 @@ int32_t rkvp_password_fill_at(const char *path, const uint8_t *root_key, size_t 
 // One passkey assertion as JSON {"credential_id","authenticator_data","signature","user_handle"} (base64url, no padding).
 int32_t rkvp_passkey_assert(const RkvpVault *vault, const RkvpAssertRequest *request, RkvpBuffer *out);
 
-// Enrols this device: opens the vault file at `path` with the password and the printed Secret Key and writes the
+// Enrols this device: opens the vault file at `path` with the master password and writes the
 // 32-byte Account Root Key to out_root_key, once. Seal it under the platform key, then rkvp_buffer_free it. Writes nothing.
-int32_t rkvp_vault_enrol(const char *path, const char *password, const char *secret_key, RkvpBuffer *out_root_key);
+int32_t rkvp_vault_enrol(const char *path, const char *password, RkvpBuffer *out_root_key);
 
 // The cards and addresses a chooser may offer, as JSON {cards:[{record_id,title,cardholder,last_four}],
 // addresses:[{record_id,title,address_id,lines}]}. No card number and no security code.
@@ -219,6 +220,51 @@ int32_t rkvp_sync_prepare_push(RkvpSyncSession *session, const char *request_jso
 
 // Verifies /v2/sync/log/push outcomes against expected chain links and checks revocation claims against signed roster.
 int32_t rkvp_sync_apply_push_response(RkvpSyncSession *session, const char *response_json, RkvpBuffer *out);
+
+// ---- Phone vault, one-time codes and passkey signals (ABI 7) -------------------------------------
+
+// request_json: {account, header_json, password}. out_root_key is the 32-byte Account Root Key.
+int32_t rkvp_unlock_header(const char *request_json, RkvpBuffer *out_root_key);
+
+// request_json: {vault_path, state_path, account, header_json, snapshot_json, sign_seed_b64, enc_seed_b64}.
+// Refuses to replace a vault file that exists.
+int32_t rkvp_phone_install(const char *request_json, const uint8_t *root_key, size_t root_key_len);
+
+// request_json: {vault_path, state_path, account, origin, manual, sign_seed_b64, enc_seed_b64,
+// recovery?: {old_code, new_code}}. Blocks for the requests: never on the main thread, never with an open handle here.
+int32_t rkvp_phone_sync(const char *request_json, const uint8_t *root_key, size_t root_key_len, RkvpBuffer *out);
+
+// out: {code, valid_for_seconds}, only for a site the login is saved for. The caller verified the person.
+int32_t rkvp_one_time_code(const RkvpVault *vault, const char *record_id, const char *service_url, RkvpBuffer *out);
+
+// request_json: {services?: [url], codes_only?: bool}. out: {entries: [{record_id, title, user, origin, has_password,
+// has_one_time_code}]}. Names only.
+int32_t rkvp_login_entries(const RkvpVault *vault, const char *request_json, RkvpBuffer *out);
+
+// signal_json: {"kind":"unknown",rp_id,credential_id} or {"kind":"all_accepted",rp_id,user_handle,credential_ids}, or
+// {"kind":"renamed",rp_id,user_handle,name}.
+int32_t rkvp_signal_queue(const char *vault_path, const char *signal_json);
+
+// Getting in (request_json.op: "sign_up", "sign_in", "recover", "wipe"). out: {screen, ...}; a refusal is the screen
+// "refused" with code and message. Blocks: never on the main thread.
+int32_t rkvp_phone_account(const char *request_json, RkvpBuffer *out);
+
+// Pairing with another device. request_json: {vault_path, state_path, email, account_password, totp?, invitation}.
+typedef struct RkvpJoin RkvpJoin;
+int32_t rkvp_join_begin(const char *request_json, RkvpJoin **out_join, RkvpBuffer *out);
+int32_t rkvp_join_step(RkvpJoin *join, const char *typed_code, RkvpBuffer *out);
+void rkvp_join_close(RkvpJoin *join);
+
+// 1 when an unlocked app must lock. backgrounded_at is negative when the app was not away.
+uint8_t rkvp_must_lock(uint64_t now, uint64_t last_activity, int64_t backgrounded_at);
+
+// Defined by export_layout_abi!. request_json: {rp_id, client_data_hash, user_name, user_handle, algorithms,
+// excluded} (base64url). out: {credential_id, attestation_object}.
+int32_t rkvp_passkey_register(const char *vault_path, const uint8_t *root_key, size_t root_key_len,
+                              const char *request_json, uint8_t user_verified, RkvpBuffer *out);
+
+// Defined by export_layout_abi!. out: {trashed}.
+int32_t rkvp_signals_apply(const char *vault_path, const uint8_t *root_key, size_t root_key_len, RkvpBuffer *out);
 
 #ifdef __cplusplus
 }

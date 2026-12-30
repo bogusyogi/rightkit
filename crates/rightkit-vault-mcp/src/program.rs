@@ -2,8 +2,11 @@
 //! names, and its `main` calls [`run_program`].
 //!
 //! ```text
-//!   <program> --principal <id> [--harness <name>] [--broker <state-dir>]
+//!   <program> --principal <id> [--harness <name>] [--key <file>] [--broker <state-dir>]
 //! ```
+//!
+//! `--key` names the agent's key file (`rightkit_vault_agent::wire::AgentKey`); every request after `hello` is then
+//! signed with it.
 //!
 //! It serves typed tools over stdio (stdout carries only the MCP protocol). The one thing it reads from the environment
 //! is the pairing's capability token, in [`TOKEN_ENV`], which it removes at once; a token on the command line is refused.
@@ -12,10 +15,12 @@
 //! the OS must identify the executable installed beside the program before any byte is sent.
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use rightkit_daemon::{executable_name, HostExpectation, Suite};
+use rightkit_vault_agent::wire::AgentKey;
 
 use zeroize::Zeroizing;
 
@@ -53,7 +58,7 @@ fn usage(program: &Program<'_>) -> String {
         None => "",
     };
     format!(
-        "usage: {} --principal <id> [--harness <name>]{broker}",
+        "usage: {} --principal <id> [--harness <name>] [--key <file>]{broker}",
         program.name
     )
 }
@@ -102,6 +107,7 @@ fn serve(
     }
     let state_dir =
         SessionDeclaration::take_flag(&mut args, "--broker").map_err(|_| usage(program))?;
+    let key_file = SessionDeclaration::take_flag(&mut args, "--key").map_err(|_| usage(program))?;
     let mut declaration = SessionDeclaration::from_args(&args).map_err(|_| usage(program))?;
     if let Some(token) = token {
         declaration = declaration.with_token(&token);
@@ -114,12 +120,17 @@ fn serve(
         .map_err(|_| "the host executable could not be located".to_string())?;
     let options = EngineOptions::new(program.service, program.app, expect).suite(suite);
     let engine = Arc::new(DaemonEngine::new(options));
-    serve_stdio(AgentServerConfig::new(
-        program.server_name,
-        engine,
-        declaration,
-    ))
-    .map_err(|_| "the MCP server stopped with an error".to_string())
+    let mut config = AgentServerConfig::new(program.server_name, engine, declaration);
+    if let Some(key_file) = key_file {
+        config = config.with_key(Arc::new(load_key(&key_file)?));
+    }
+    serve_stdio(config).map_err(|_| "the MCP server stopped with an error".to_string())
+}
+
+/// The agent's key. The message names neither the path nor anything the file holds.
+fn load_key(path: &str) -> Result<AgentKey, String> {
+    AgentKey::load(Path::new(path))
+        .map_err(|_| "--key must name an agent key file that only this user can read".to_string())
 }
 
 /// Runs the server until its input ends, `args` being the words after the program name. Exits 0, or 2 with one line on
@@ -170,7 +181,7 @@ mod tests {
     fn a_broker_is_refused_by_a_program_that_names_none() {
         assert_eq!(
             host(&program(None), Some("/state")).err(),
-            Some("usage: tv-mcp --principal <id> [--harness <name>]".to_string())
+            Some("usage: tv-mcp --principal <id> [--harness <name>] [--key <file>]".to_string())
         );
     }
 
@@ -208,7 +219,15 @@ mod tests {
     fn a_command_line_without_a_principal_is_the_usage() {
         assert_eq!(
             serve(&program(None), Vec::new(), None),
-            Err("usage: tv-mcp --principal <id> [--harness <name>]".to_string())
+            Err("usage: tv-mcp --principal <id> [--harness <name>] [--key <file>]".to_string())
+        );
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_is_refused_without_its_path() {
+        assert_eq!(
+            load_key("/nonexistent/agent.key").err(),
+            Some("--key must name an agent key file that only this user can read".to_string())
         );
     }
 }

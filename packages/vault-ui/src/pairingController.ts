@@ -33,7 +33,7 @@ export interface PairingOptions {
 }
 
 export interface PairingState {
-  step: PairStep;
+  step: "request" | "invite" | "waiting" | "offer" | "reveal" | "code" | "draft" | "bundle" | "done";
   session: string;
   relayed: boolean;
   input: string;

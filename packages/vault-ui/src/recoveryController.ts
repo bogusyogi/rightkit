@@ -93,7 +93,7 @@ export interface EmergencyKitOptions {
 }
 
 export interface EmergencyKitState {
-  /** The kit without its Secret Key. */
+  /** The account and where it stands. It holds no secret. */
   kit: EmergencyKit | undefined;
   notice: string;
 }
@@ -107,26 +107,18 @@ export function createEmergencyKit({ recovery, guard }: EmergencyKitOptions) {
     subscribe: store.subscribe,
     start: () => {
       const mine = ++epoch;
-      void guard(() => recovery.kit(false), fail).then((next) => { if (mine === epoch && next) store.set({ kit: next }); });
+      void guard(() => recovery.kit(), fail).then((next) => { if (mine === epoch && next) store.set({ kit: next }); });
     },
     stop: () => { epoch += 1; },
-    /** Hides a shown Secret Key, or fetches it into `show`, which holds it (`useTimedSecret` in a React host). */
-    toggle: async (revealed: boolean, show: (load: () => Promise<string>) => Promise<void>, hide: () => void) => {
-      store.set({ notice: "" });
-      if (revealed) { hide(); return; }
-      await guard(() => show(async () => (await recovery.kit(true)).secret_key ?? ""), fail);
-    },
   };
 }
 
 export type EmergencyKitController = ReturnType<typeof createEmergencyKit>;
 
-/** The kit for one view. The Secret Key is fetched only on `toggle`, and dropped by `useTimedSecret`'s rules. */
+/** The kit for one view. */
 export function useEmergencyKit(options: EmergencyKitOptions) {
-  const { value, secondsLeft, show, hide } = useTimedSecret();
-  const [state, controller] = useController<EmergencyKitState, EmergencyKitController>(() => createEmergencyKit(options));
-  const revealed = value !== undefined;
-  return { ...state, value, secondsLeft, revealed, toggle: () => controller.toggle(revealed, show, hide) } as const;
+  const [state] = useController<EmergencyKitState, EmergencyKitController>(() => createEmergencyKit(options));
+  return state;
 }
 
 export interface BackupExportOptions {
@@ -188,7 +180,6 @@ export interface RestoreOptions {
 export interface RestoreState {
   path: string;
   password: string;
-  secretKey: string;
   busy: boolean;
   notice: string;
   /** `movedOldState`: this device had sync state, and it was moved aside. */
@@ -197,8 +188,8 @@ export interface RestoreState {
 
 /** A restore runs before any vault exists, so no guard: there is no session to lock. */
 export function createRestore({ recovery, pickPath, words, onRestored }: RestoreOptions) {
-  const store = createStore<RestoreState>({ path: "", password: "", secretKey: "", busy: false, notice: "", done: undefined });
-  const drop = () => store.set({ password: "", secretKey: "" });
+  const store = createStore<RestoreState>({ path: "", password: "", busy: false, notice: "", done: undefined });
+  const drop = () => store.set({ password: "" });
   return {
     get: store.get,
     subscribe: store.subscribe,
@@ -206,10 +197,9 @@ export function createRestore({ recovery, pickPath, words, onRestored }: Restore
     stop: drop,
     setPath: (path: string) => store.set({ path }),
     setPassword: (password: string) => store.set({ password }),
-    setSecretKey: (secretKey: string) => store.set({ secretKey }),
     ready: () => {
-      const { path, password, secretKey } = store.get();
-      return path.trim() !== "" && password !== "" && secretKey.trim() !== "";
+      const { path, password } = store.get();
+      return path.trim() !== "" && password !== "";
     },
     browse: async () => {
       store.set({ notice: "" });
@@ -222,10 +212,10 @@ export function createRestore({ recovery, pickPath, words, onRestored }: Restore
     },
     run: async () => {
       store.set({ busy: true, notice: "", done: undefined });
-      const { path, password, secretKey } = store.get();
+      const { path, password } = store.get();
       try {
-        // The password and Secret Key leave state on success and on refusal alike.
-        const restored = await spendSecrets(password, secretKey, (typed, key) => recovery.restoreBackup(path.trim(), typed, key), drop);
+        // The password leaves state on success and on refusal alike.
+        const restored = await spendSecrets(password, (typed) => recovery.restoreBackup(path.trim(), typed), drop);
         store.set({ done: { movedOldState: restored.old_sync_state !== null }, path: "" });
         onRestored?.();
       } catch (e) {

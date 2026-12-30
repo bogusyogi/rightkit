@@ -6,6 +6,8 @@ import type { EngineCall } from "./engine.js";
 
 /** The commands this client sends. */
 export type VaultCommand =
+  | "vault.account.create"
+  | "vault.account.sign_in"
   | "vault.capture.take"
   | "vault.change_password"
   | "vault.collection.add"
@@ -29,16 +31,15 @@ export type VaultCommand =
 export type ItemKind = "login" | "passkey" | "api_credential" | "ssh_key" | "card" | "note" | "identity" | "password" | "record";
 export const ITEM_KINDS: readonly ItemKind[] = ["login", "passkey", "api_credential", "ssh_key", "card", "note", "identity", "password", "record"];
 
-export type DeviceUnlockState = "unsupported" | "available" | "enrolled" | "invalidated" | "unavailable";
 export interface DeviceUnlockStatus {
-  state: DeviceUnlockState;
+  state: "unsupported" | "available" | "enrolled" | "invalidated" | "unavailable";
   mechanism?: string | null;
   less_protected?: boolean;
 }
+export type DeviceUnlockState = DeviceUnlockStatus["state"];
 export interface VaultStatus {
   exists: boolean;
   unlocked: boolean;
-  has_secret_key: boolean;
   device_unlock?: DeviceUnlockStatus;
   account?: string;
 }
@@ -106,6 +107,9 @@ export interface ItemUpdate extends Omit<ItemDraft, "id" | "secrets"> {
 
 export interface PasswordOptions { length?: number; lower?: boolean; upper?: boolean; digits?: boolean; symbols?: boolean }
 
+/** What the two account calls take. The engine refuses an account password equal to the master password. */
+export interface AccountEntry { email: string; account_password: string; password: string; totp_code?: string }
+
 /** The typed calls over an injected engine call. */
 export function createVaultClient(call: EngineCall<VaultCommand>) {
   const reveal = async (id: string, field: string): Promise<string> => (await call<{ value: string }>("vault.reveal", { id, field })).value;
@@ -113,13 +117,20 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
 
   return {
     status: () => call<VaultStatus>("vault.status"),
-    create: (password: string, collection?: string) => call<{ account: string; secret_key: string }>("vault.create", collection ? { password, collection } : { password }),
-    unlock: (password: string, secretKey?: string) => call<VaultStatus>("vault.unlock", secretKey ? { password, secret_key: secretKey } : { password }),
+    /** `accountId` is the level-1 account the vault belongs to (contract C1): sign up first, then create. */
+    create: (accountId: string, password: string, collection?: string) =>
+      call<{ account: string }>("vault.create", collection ? { account_id: accountId, password, collection } : { account_id: accountId, password }),
+    /** Signs up with the account service and makes this device's vault for that account. */
+    accountCreate: (entry: AccountEntry) => call<{ account: string }>("vault.account.create", { ...entry }),
+    /** Brings an existing vault to this device with the account and the master password. It is left locked. */
+    accountSignIn: (entry: AccountEntry) => call<{ account: string }>("vault.account.sign_in", { ...entry }),
+    unlock: (password: string) => call<VaultStatus>("vault.unlock", { password }),
     unlockDevice: () => call<VaultStatus>("vault.unlock_device"),
     enrollDevice: () => call<VaultStatus>("vault.enroll_device"),
     unenrollDevice: () => call<VaultStatus>("vault.unenroll_device"),
     lock: () => call<VaultStatus>("vault.lock"),
-    changePassword: (newPassword: string) => call<VaultStatus>("vault.change_password", { new_password: newPassword }),
+    changePassword: (currentPassword: string, newPassword: string) =>
+      call<VaultStatus>("vault.change_password", { current_password: currentPassword, new_password: newPassword }),
     collections: async () => (await call<{ collections: Collection[] }>("vault.collections")).collections,
     addCollection: (name: string) => call<Collection>("vault.collection.add", { name }),
     list: async () => (await call<{ items: ItemSummary[] }>("vault.list")).items,

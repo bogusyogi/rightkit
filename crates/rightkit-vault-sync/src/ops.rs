@@ -123,6 +123,8 @@ impl SignedOp {
     /// Every field except `op_id`, the ciphertext (its hash is covered) and the signature.
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut e = Enc::new(SIGN_DOMAIN);
+        // The suite is bound, not carried: a signature made under another suite does not verify.
+        e.u64(u64::from(crate::hybrid::SUITE_HYBRID));
         e.str(&self.account);
         e.str(self.device.as_str());
         e.u64(self.counter);
@@ -177,6 +179,15 @@ impl SignedOp {
 
     /// Everything that can be checked without a roster.
     pub fn check_shape(&self) -> Result<()> {
+        self.check_shape_inner(false)
+    }
+
+    /// Shape check for a pulled log row that server compaction may have emptied once superseded.
+    pub(crate) fn check_shape_compacted(&self) -> Result<()> {
+        self.check_shape_inner(true)
+    }
+
+    fn check_shape_inner(&self, allow_compacted_put: bool) -> Result<()> {
         let bad = |reason: &'static str| Error::Invalid {
             what: "operation",
             reason,
@@ -205,11 +216,17 @@ impl SignedOp {
                 if self.key_epoch == 0 {
                     return Err(bad("a put needs a key epoch"));
                 }
-                if self.ciphertext.is_empty() || self.ciphertext.len() > MAX_CIPHERTEXT {
-                    return Err(bad("ciphertext size"));
-                }
-                if sha256(&self.ciphertext) != self.ciphertext_hash {
-                    return Err(bad("ciphertext does not match its hash"));
+                if self.ciphertext.is_empty() {
+                    if !allow_compacted_put || self.ciphertext_hash == ZERO_HASH {
+                        return Err(bad("ciphertext size"));
+                    }
+                } else {
+                    if self.ciphertext.len() > MAX_CIPHERTEXT {
+                        return Err(bad("ciphertext size"));
+                    }
+                    if sha256(&self.ciphertext) != self.ciphertext_hash {
+                        return Err(bad("ciphertext does not match its hash"));
+                    }
                 }
             }
             OpKind::Delete => {

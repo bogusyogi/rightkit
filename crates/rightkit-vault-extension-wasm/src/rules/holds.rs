@@ -1,0 +1,228 @@
+//! The secrets held in memory: a login captured on submit, and a secret held for one document until the owner confirms.
+//! Memory only, one per tab, bound to tab and origin (and document), dropped at the TTL, on navigation, on tab close and
+//! on a lockdown. The caller passes a monotonic time in milliseconds.
+
+use serde::{Deserialize, Serialize};
+
+use super::frames::valid_capture_fields;
+
+/// A per-tab map that keeps insertion order, so that the tabs it names come in the order they were first held.
+pub struct ByTab<T> {
+    entries: Vec<(i64, T)>,
+}
+
+impl<T> Default for ByTab<T> {
+    fn default() -> Self {
+        ByTab {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> ByTab<T> {
+    pub fn set(&mut self, tab: i64, value: T) {
+        match self.entries.iter_mut().find(|(t, _)| *t == tab) {
+            Some(entry) => entry.1 = value,
+            None => self.entries.push((tab, value)),
+        }
+    }
+    pub fn get(&self, tab: i64) -> Option<&T> {
+        self.entries.iter().find(|(t, _)| *t == tab).map(|e| &e.1)
+    }
+    pub fn get_mut(&mut self, tab: i64) -> Option<&mut T> {
+        self.entries
+            .iter_mut()
+            .find(|(t, _)| *t == tab)
+            .map(|e| &mut e.1)
+    }
+    pub fn remove(&mut self, tab: i64) -> Option<T> {
+        let at = self.entries.iter().position(|(t, _)| *t == tab)?;
+        Some(self.entries.remove(at).1)
+    }
+    pub fn clear(&mut self) -> Vec<i64> {
+        self.entries.drain(..).map(|(tab, _)| tab).collect()
+    }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    pub fn tabs_where(&self, test: impl Fn(&T) -> bool) -> Vec<i64> {
+        self.entries
+            .iter()
+            .filter(|(_, v)| test(v))
+            .map(|(t, _)| *t)
+            .collect()
+    }
+}
+
+pub const PENDING_TTL_MS: f64 = 120_000.0;
+pub const HOLD_TTL_MS: f64 = 120_000.0;
+
+fn live(at: f64, ttl: f64, now: f64) -> bool {
+    now >= at && now - at < ttl
+}
+
+/// What the app said keeping a capture would do, where the app decides that.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Offer {
+    pub kind: String,
+    pub title: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Captured {
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+    pub at: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Offer>,
+}
+
+#[derive(Default)]
+pub struct PendingStore {
+    by_tab: ByTab<Captured>,
+}
+
+impl PendingStore {
+    pub fn set(&mut self, tab: i64, captured: Captured) {
+        self.by_tab.set(tab, captured);
+    }
+
+    /// An expired capture, or one for another origin, is dropped on the way.
+    pub fn get(&mut self, tab: i64, now: f64, origin: &str) -> Option<&Captured> {
+        let found = self.by_tab.get(tab)?;
+        if !live(found.at, PENDING_TTL_MS, now) || found.origin != origin {
+            self.by_tab.remove(tab);
+            return None;
+        }
+        self.by_tab.get(tab)
+    }
+
+    pub fn drop_tab(&mut self, tab: i64) -> bool {
+        self.by_tab.remove(tab).is_some()
+    }
+
+    /// A top-frame navigation committed. A capture never follows the person to another origin.
+    pub fn navigated(&mut self, tab: i64, origin: Option<&str>) -> bool {
+        match self.by_tab.get(tab) {
+            Some(found) if origin != Some(found.origin.as_str()) => {
+                self.by_tab.remove(tab).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    pub fn clear(&mut self) -> Vec<i64> {
+        self.by_tab.clear()
+    }
+
+    pub fn size(&self) -> usize {
+        self.by_tab.len()
+    }
+
+    pub fn expired(&self, now: f64) -> Vec<i64> {
+        self.by_tab.tabs_where(|c| !live(c.at, PENDING_TTL_MS, now))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentKey {
+    pub tab_id: i64,
+    pub document_id: String,
+    pub origin: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Held {
+    pub source: String,
+    pub username: String,
+    pub secret: String,
+    pub key: DocumentKey,
+    pub held_at: f64,
+}
+
+#[derive(Default)]
+pub struct DocumentSecretStore {
+    by_tab: ByTab<Held>,
+}
+
+impl DocumentSecretStore {
+    /// Refused when the fields are not a valid capture. A later hold for the same tab replaces the earlier one.
+    pub fn hold(
+        &mut self,
+        key: DocumentKey,
+        source: &str,
+        username: &str,
+        password: &str,
+        now: f64,
+    ) -> bool {
+        if !valid_capture_fields(username, password) {
+            return false;
+        }
+        self.by_tab.set(
+            key.tab_id,
+            Held {
+                source: source.into(),
+                username: username.into(),
+                secret: password.into(),
+                key,
+                held_at: now,
+            },
+        );
+        true
+    }
+
+    /// The owner confirmed: returned once and removed.
+    pub fn take(&mut self, key: &DocumentKey, now: f64) -> Option<Held> {
+        let held = self.by_tab.get(key.tab_id)?;
+        let ok = live(held.held_at, HOLD_TTL_MS, now) && held.key == *key;
+        let held = self.by_tab.remove(key.tab_id);
+        held.filter(|_| ok)
+    }
+
+    /// A save that failed gives the secret back: same document, inside its window, and nothing newer held.
+    pub fn restore(&mut self, key: &DocumentKey, held: Held, now: f64) -> bool {
+        if held.key != *key
+            || !live(held.held_at, HOLD_TTL_MS, now)
+            || self.by_tab.get(key.tab_id).is_some()
+        {
+            return false;
+        }
+        self.by_tab.set(key.tab_id, held);
+        true
+    }
+
+    pub fn navigated(&mut self, tab: i64, document: Option<&str>, origin: Option<&str>) -> bool {
+        let Some(held) = self.by_tab.get(tab) else {
+            return false;
+        };
+        if document == Some(held.key.document_id.as_str())
+            && origin == Some(held.key.origin.as_str())
+        {
+            return false;
+        }
+        self.by_tab.remove(tab).is_some()
+    }
+
+    pub fn drop_tab(&mut self, tab: i64) -> bool {
+        self.by_tab.remove(tab).is_some()
+    }
+
+    pub fn clear(&mut self) -> Vec<i64> {
+        self.by_tab.clear()
+    }
+
+    pub fn expired(&self, now: f64) -> Vec<i64> {
+        self.by_tab
+            .tabs_where(|h| !live(h.held_at, HOLD_TTL_MS, now))
+    }
+
+    pub fn size(&self) -> usize {
+        self.by_tab.len()
+    }
+}

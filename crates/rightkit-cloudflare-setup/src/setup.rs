@@ -1,9 +1,8 @@
 //! Idempotent, resumable, ownership-checked Cloudflare multi-Worker setup orchestrator.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use rightkit_http::Secret;
+use crate::http::Secret;
 use serde_json::{json, Value};
 
 use crate::api::{
@@ -48,7 +47,7 @@ pub trait SecretSink {
     fn store_secret(&self, entry_name: &str, value: &Secret) -> Result<(), SetupError>;
 }
 
-#[cfg(feature = "secrets")]
+#[cfg(all(feature = "secrets", not(target_arch = "wasm32")))]
 impl SecretSink for rightkit_credentials::Store {
     fn store_secret(&self, entry_name: &str, value: &Secret) -> Result<(), SetupError> {
         self.set_str(entry_name, value.expose())
@@ -60,15 +59,16 @@ impl SecretSink for rightkit_credentials::Store {
 pub struct CloudflareSetupClient<'a> {
     api: CloudflareApiClient,
     secret_sink: Option<&'a dyn SecretSink>,
+    /// `(clock, random seed)` when a run must repeat exactly (`drive.rs`).
+    fixed: Option<(i64, [u8; 32])>,
+    secrets_made: std::cell::Cell<u32>,
 }
 
 impl<'a> CloudflareSetupClient<'a> {
     /// Construct a setup client pointing directly at `api.cloudflare.com`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Self {
-        Self {
-            api: CloudflareApiClient::new(),
-            secret_sink: None,
-        }
+        Self::with_api(CloudflareApiClient::new())
     }
 
     /// Construct a setup client using a custom [`CloudflareApiClient`] (for tests).
@@ -76,7 +76,47 @@ impl<'a> CloudflareSetupClient<'a> {
         Self {
             api,
             secret_sink: None,
+            fixed: None,
+            secrets_made: std::cell::Cell::new(0),
         }
+    }
+
+    pub(crate) fn fixed(mut self, now_ms: i64, seed: [u8; 32]) -> Self {
+        self.fixed = Some((now_ms, seed));
+        self
+    }
+
+    fn now_ms(&self) -> i64 {
+        match self.fixed {
+            Some((now, _)) => now,
+            // No clock of its own on wasm32: `drive.rs` always fixes one there.
+            #[cfg(target_arch = "wasm32")]
+            None => 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
+                .unwrap_or(0),
+        }
+    }
+
+    fn random_secret(&self, bytes: usize) -> Result<Secret, SetupError> {
+        let Some((_, seed)) = self.fixed else {
+            return generate_random_hex_secret(bytes);
+        };
+        let n = self.secrets_made.get();
+        self.secrets_made.set(n.wrapping_add(1));
+        let mut out = String::with_capacity(bytes * 2 + 64);
+        let mut block = 0u32;
+        while out.len() < bytes * 2 {
+            let mut input = seed.to_vec();
+            input.extend_from_slice(&n.to_be_bytes());
+            input.extend_from_slice(&block.to_be_bytes());
+            out.push_str(&sha256_hex(&input));
+            block += 1;
+        }
+        out.truncate(bytes * 2);
+        Ok(Secret::new(out))
     }
 
     /// Attach a [`SecretSink`] (such as `rightkit_credentials::Store`) for storing generated secrets.
@@ -532,7 +572,7 @@ impl<'a> CloudflareSetupClient<'a> {
             let value = match &sec.source {
                 SecretSource::Provided(s) => s.clone(),
                 SecretSource::GenerateRandomHex { bytes, store_entry } => {
-                    let generated = generate_random_hex_secret(*bytes)?;
+                    let generated = self.random_secret(*bytes)?;
                     if let Some(entry_name) = store_entry {
                         let sink = self.secret_sink.ok_or_else(|| {
                             SetupError::CredentialStore(format!(
@@ -634,10 +674,7 @@ impl<'a> CloudflareSetupClient<'a> {
             }
         }
         let mut newly_applied = Vec::new();
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
-            .unwrap_or(0);
+        let now_ms = self.now_ms();
         for mig in &spec.migrations {
             let digest = sha256_hex(mig.sql.as_bytes());
             if let Some(recorded_sha) = applied_hashes.get(&mig.name) {
@@ -843,6 +880,7 @@ impl<'a> CloudflareSetupClient<'a> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for CloudflareSetupClient<'_> {
     fn default() -> Self {
         Self::new()

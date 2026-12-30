@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-account-client",
+  "capabilities": [
+    {
+      "capability": "level-one-account-client",
+      "summary": "Client of the level-1 account service: account password verifier, sign-up and sign-in over a caller-supplied transport; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

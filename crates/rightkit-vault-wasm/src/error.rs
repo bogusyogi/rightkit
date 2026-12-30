@@ -9,7 +9,6 @@ use rightkit_password_vault::Error as VaultError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     UnlockFailed,
-    SecretKeyNeeded,
     KdfOutOfRange,
     KdfUnsupported,
     Format,
@@ -30,13 +29,16 @@ pub enum Code {
     Unsupported,
     /// The server could not be reached or refused; nothing is lost and the call can be repeated.
     Sync,
+    /// The account service did not accept the sign-in.
+    SignIn,
+    /// Too many attempts; wait.
+    Throttled,
 }
 
 impl Code {
     pub const fn as_str(self) -> &'static str {
         match self {
             Code::UnlockFailed => "unlock_failed",
-            Code::SecretKeyNeeded => "secret_key_needed",
             Code::KdfOutOfRange => "kdf_out_of_range",
             Code::KdfUnsupported => "kdf_unsupported",
             Code::Format => "format",
@@ -56,6 +58,8 @@ impl Code {
             Code::StalePrf => "stale_prf",
             Code::Unsupported => "unsupported",
             Code::Sync => "sync",
+            Code::SignIn => "sign_in",
+            Code::Throttled => "throttled",
         }
     }
 }
@@ -99,7 +103,7 @@ impl CoreError {
     pub(crate) fn unlock_failed() -> CoreError {
         CoreError::new(
             Code::UnlockFailed,
-            "The password or Secret Key is wrong, or the vault was altered.",
+            "The password is wrong, or the vault was altered.",
         )
     }
 
@@ -109,10 +113,6 @@ impl CoreError {
 
     pub(crate) fn roster_invalid(message: &'static str) -> CoreError {
         CoreError::new(Code::RosterInvalid, message)
-    }
-
-    pub(crate) fn bundle_invalid(message: &'static str) -> CoreError {
-        CoreError::new(Code::BundleInvalid, message)
     }
 
     /// Whether the vault may have changed in memory before this error was raised, so memory could differ from storage.

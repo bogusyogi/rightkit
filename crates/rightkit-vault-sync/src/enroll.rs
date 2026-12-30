@@ -9,10 +9,9 @@
 //!              u64 roster head seq, bytes roster head hash (32)))
 //! Enc        = a field is an 8-byte big-endian length then the bytes; a u64 is 8 bytes big-endian; the domain is the
 //!              first str (see `codec.rs`)
-//! sealed     = ephemeral X25519 public key (32) | nonce (24) | XChaCha20-Poly1305 ciphertext and tag
-//! key        = HKDF-SHA256(salt = transcript, ikm = X25519(ephemeral secret, new device enc key),
-//!              info = "rightpass-web/enroll-bundle/1 key")
-//! aad        = transcript
+//! sealed     = suite id (u16 big-endian, 0x0002) | X-Wing encapsulated key (1120) | HPKE ciphertext and tag
+//! info       = "rightpass-web/enroll-bundle/2"
+//! aad        = suite id | transcript
 //! plaintext  = Account Root Key (32) | recovery generation (u64 big-endian) | the public vault header as JSON
 //! ```
 //!
@@ -20,19 +19,15 @@
 //! only against the roster it was sealed for. The header is opaque here: the caller parses and checks it. Nothing in
 //! this module holds a key past its call except the `Zeroizing` values it returns.
 
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use hkdf::Hkdf;
-use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::codec::{random_array, sha256, Enc};
+use crate::codec::{sha256, Enc};
 use crate::error::{Error, Result};
-use crate::identity::{agree_ephemeral, ephemeral, DeviceKeys};
+use crate::hybrid::{self, KemKey, KEM_ENCAPSULATED_LEN, SUITE_HYBRID};
+use crate::identity::DeviceKeys;
 
 const TRANSCRIPT_DOMAIN: &str = "rightpass-web/enroll-transcript/1";
-const BUNDLE_INFO: &[u8] = b"rightpass-web/enroll-bundle/1 key";
-const NONCE_LEN: usize = 24;
+const BUNDLE_INFO: &[u8] = b"rightpass-web/enroll-bundle/2";
 const KEY_LEN: usize = 32;
 const GENERATION_LEN: usize = 8;
 
@@ -86,51 +81,39 @@ impl core::fmt::Debug for BundleContents {
     }
 }
 
-fn bundle_key(shared: &[u8; 32], transcript: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
-    let mut out = Zeroizing::new([0u8; KEY_LEN]);
-    Hkdf::<Sha256>::new(Some(transcript.as_slice()), shared.as_slice())
-        .expand(BUNDLE_INFO, out.as_mut_slice())
-        .map_err(|_| Error::BadKey)?;
-    Ok(out)
+fn bundle_aad(transcript: &[u8; 32]) -> Vec<u8> {
+    let mut aad = SUITE_HYBRID.to_be_bytes().to_vec();
+    aad.extend_from_slice(transcript);
+    aad
 }
 
-/// The approver's side: seal `contents` to the new device's X25519 key, bound to `transcript`. A low-order recipient
-/// key is `BadKey`.
+/// The approver's side: seal `contents` to the new device's X-Wing key, bound to `transcript`.
 pub fn seal_bundle(
-    recipient_enc_pub: &[u8; 32],
+    recipient_enc_pub: &KemKey,
     transcript: &EnrollTranscript<'_>,
     contents: &BundleContents,
 ) -> Result<Vec<u8>> {
     let transcript = transcript.hash();
-    let (secret, ephemeral_public) = ephemeral()?;
-    let shared = agree_ephemeral(&secret, recipient_enc_pub)?;
-    let key = bundle_key(shared.as_bytes(), &transcript)?;
     let mut plain: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(
         KEY_LEN + GENERATION_LEN + contents.header_json.len(),
     ));
     plain.extend_from_slice(contents.root.as_slice());
     plain.extend_from_slice(&contents.generation.to_be_bytes());
     plain.extend_from_slice(&contents.header_json);
-    let nonce = random_array::<NONCE_LEN>()?;
-    let cipher = XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::BadKey)?;
-    let sealed = cipher
-        .encrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: plain.as_slice(),
-                aad: transcript.as_slice(),
-            },
-        )
-        .map_err(|_| Error::BadKey)?;
-    let mut out = Vec::with_capacity(KEY_LEN + NONCE_LEN + sealed.len());
-    out.extend_from_slice(&ephemeral_public);
-    out.extend_from_slice(&nonce);
+    let (encapsulated, sealed) = hybrid::seal(
+        recipient_enc_pub,
+        BUNDLE_INFO,
+        &bundle_aad(&transcript),
+        &plain,
+    )?;
+    let mut out = SUITE_HYBRID.to_be_bytes().to_vec();
+    out.extend_from_slice(&encapsulated);
     out.extend_from_slice(&sealed);
     Ok(out)
 }
 
-/// The new device's side: open `sealed` with this device's X25519 secret for `transcript`. Anything that is not exactly
-/// the bundle sealed to this device for this transcript is refused.
+/// The new device's side: open `sealed` with this device's secret for `transcript`. Anything that is not exactly the
+/// bundle sealed to this device for this transcript, or of another suite, is refused.
 pub fn open_bundle(
     me: &DeviceKeys,
     transcript: &EnrollTranscript<'_>,
@@ -141,24 +124,21 @@ pub fn open_bundle(
         reason: "it does not open for this device",
     };
     let transcript = transcript.hash();
-    let (ephemeral_public, rest) = sealed.split_at_checked(KEY_LEN).ok_or_else(bad)?;
-    let (nonce, ciphertext) = rest.split_at_checked(NONCE_LEN).ok_or_else(bad)?;
-    let ephemeral_public = <[u8; KEY_LEN]>::try_from(ephemeral_public).map_err(|_| bad())?;
-    let nonce = <[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| bad())?;
-    let shared = me.agree(&ephemeral_public).map_err(|_| bad())?;
-    let key = bundle_key(shared.as_bytes(), &transcript)?;
-    let cipher = XChaCha20Poly1305::new_from_slice(key.as_slice()).map_err(|_| Error::BadKey)?;
-    let plain = Zeroizing::new(
-        cipher
-            .decrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: ciphertext,
-                    aad: transcript.as_slice(),
-                },
-            )
-            .map_err(|_| bad())?,
-    );
+    let (suite, rest) = sealed.split_at_checked(2).ok_or_else(bad)?;
+    if suite != SUITE_HYBRID.to_be_bytes() {
+        return Err(bad());
+    }
+    let (encapsulated, ciphertext) = rest
+        .split_at_checked(KEM_ENCAPSULATED_LEN)
+        .ok_or_else(bad)?;
+    let plain = me
+        .open_sealed(
+            encapsulated,
+            BUNDLE_INFO,
+            &bundle_aad(&transcript),
+            ciphertext,
+        )
+        .map_err(|_| bad())?;
     let (root, rest) = plain.split_at_checked(KEY_LEN).ok_or_else(bad)?;
     let (generation, header) = rest.split_at_checked(GENERATION_LEN).ok_or_else(bad)?;
     Ok(BundleContents {

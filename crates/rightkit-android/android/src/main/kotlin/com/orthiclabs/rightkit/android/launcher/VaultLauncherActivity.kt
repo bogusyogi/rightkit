@@ -1,6 +1,11 @@
 package com.orthiclabs.rightkit.android.launcher
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -12,10 +17,7 @@ import com.orthiclabs.rightkit.android.provider.vaultBinding
 import com.orthiclabs.rightkit.android.unlock.DeviceUnlockKey
 import com.orthiclabs.rightkit.android.unlock.ScreenProtection
 import com.orthiclabs.rightkit.android.unlock.SecretFields
-import com.orthiclabs.rightkit.android.unlock.UnlockController
 import com.orthiclabs.rightkit.android.unlock.UnlockDevice
-import com.orthiclabs.rightkit.android.unlock.UnlockHost
-import com.orthiclabs.rightkit.android.unlock.UnlockPrompts
 import com.orthiclabs.rightkit.android.vault.NativeVault
 import com.orthiclabs.rightkit.android.vault.NativeVaultEngine
 import org.json.JSONObject
@@ -23,15 +25,15 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Base of the launcher screen of a vault app: it hosts the [UnlockController], keeps the window out of screenshots, locks when
- * the screen is left and asks the native vault for the two answers the controller needs. The app draws every view ([screen])
+ * Base of the launcher screen of a vault app: it hosts the [LauncherDriver], keeps the window out of screenshots, locks when
+ * the screen is left and gives the driver the native screen state. The app draws every view ([screen])
  * and supplies every word ([unlockPrompts]).
  */
-public abstract class VaultLauncherActivity : AppCompatActivity(), UnlockHost<FragmentActivity> {
+public abstract class VaultLauncherActivity : AppCompatActivity(), LauncherHost<FragmentActivity> {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private lateinit var root: FrameLayout
 
-    protected lateinit var controller: UnlockController<FragmentActivity>
+    protected lateinit var driver: LauncherDriver<FragmentActivity>
         private set
 
     protected open fun createUnlockDevice(): UnlockDevice<FragmentActivity> =
@@ -39,7 +41,7 @@ public abstract class VaultLauncherActivity : AppCompatActivity(), UnlockHost<Fr
 
     protected abstract fun unlockPrompts(): UnlockPrompts
 
-    /** A new view for the controller's current mode. Also called from `onCreate`. */
+    /** A new view of the driver's current view. Also called from `onCreate`. */
     protected abstract fun screen(): View
 
     final override val activity: FragmentActivity
@@ -63,19 +65,18 @@ public abstract class VaultLauncherActivity : AppCompatActivity(), UnlockHost<Fr
         ScreenProtection.protect(window)
         root = FrameLayout(this)
         setContentView(root)
-        controller = UnlockController(
+        driver = LauncherDriver(
             device = createUnlockDevice(),
             host = this,
             prompts = unlockPrompts(),
-            readAnswer = { key -> readAnswer(key) },
-            enrolRootKey = { password, secret -> enrolRootKey(password, secret) },
+            core = NativeLauncherCore,
             worker = worker,
         )
-        controller.start(libraryMatches = NativeVaultEngine.abiMatches)
+        driver.start(libraryMatches = NativeVaultEngine.abiMatches)
     }
 
     override fun onStop() {
-        controller.lock()
+        driver.screenLeft()
         super.onStop()
     }
 
@@ -84,21 +85,70 @@ public abstract class VaultLauncherActivity : AppCompatActivity(), UnlockHost<Fr
         super.onDestroy()
     }
 
-    /** Takes the typed password and Secret Key, clears the fields, disables [submit] and hands both to the controller. */
-    protected fun submitEnrol(passwordField: EditText?, secretField: EditText?, submit: View?) {
+    /** Takes the typed password, clears the field, disables [submit] and hands it to the driver. */
+    protected fun submitEnrol(passwordField: EditText?, submit: View?) {
         val password = SecretFields.take(passwordField)
-        val secret = SecretFields.take(secretField)
         submit?.isEnabled = false
-        controller.submitEnrol(password, secret)
+        driver.submitEnrol(password)
     }
 
-    /** The list answer for the root key [key], or null when the vault refused. The controller wipes the key. */
-    private fun readAnswer(key: ByteArray): JSONObject? {
-        val answer = NativeCall.guarded { NativeVault.nativeFillItems(key) }
-        return if (answer.ok) answer.json else null
+    /** As [submitEnrol], for a new vault. The three secret fields are cleared. */
+    protected fun submitCreate(
+        emailField: EditText?,
+        accountPasswordField: EditText?,
+        existingAccount: Boolean,
+        totpField: EditText?,
+        passwordField: EditText?,
+        confirmField: EditText?,
+        submit: View?,
+    ) {
+        val form = CreateForm(
+            email = emailField?.text?.toString().orEmpty(),
+            accountPassword = SecretFields.take(accountPasswordField),
+            existingAccount = existingAccount,
+            totpCode = totpField?.text?.toString().orEmpty(),
+            password = SecretFields.take(passwordField),
+            confirmation = SecretFields.take(confirmField),
+        )
+        submit?.isEnabled = false
+        driver.submitCreate(form)
     }
 
-    /** The root key the vault gives for a password and Secret Key, or null when it refuses. The controller wipes it. */
-    private fun enrolRootKey(password: String, secret: String): ByteArray? =
-        NativeCall.linked { NativeVault.nativeEnrol(password, secret) }
+    /**
+     * Opens the system screen where the person makes this app a passkey and password provider (Android 14+). False when
+     * the device has no such screen.
+     */
+    protected fun openProviderSettings(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            openSettings(Settings.ACTION_CREDENTIAL_PROVIDER)
+
+    /** Opens the system screen where the person makes this app the autofill service. */
+    protected fun openAutofillSettings(): Boolean = openSettings(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
+
+    private fun openSettings(action: String): Boolean =
+        try {
+            startActivity(Intent(action, Uri.parse("package:$packageName")))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
+}
+
+/** [LauncherCore] over the native library. A missing library or an unreadable answer is a null. */
+private object NativeLauncherCore : LauncherCore {
+    private fun answer(call: () -> String?): JSONObject? {
+        val answered = NativeCall.guarded(call)
+        return if (answered.ok) answered.json else null
+    }
+
+    override fun event(eventJson: String): JSONObject? = answer { NativeVault.nativeLauncher(eventJson) }
+
+    override fun submit(formJson: String, accountPassword: String, password: String, confirmation: String): JSONObject? =
+        answer { NativeVault.nativeLauncherSubmit(formJson, accountPassword, password, confirmation) }
+
+    override fun open(rootKey: ByteArray, contextJson: String): JSONObject? =
+        answer { NativeVault.nativeLauncherOpen(rootKey, contextJson) }
+
+    override fun enrol(password: String, contextJson: String): ByteArray? =
+        NativeCall.linked { NativeVault.nativeLauncherEnrol(password, contextJson) }
 }

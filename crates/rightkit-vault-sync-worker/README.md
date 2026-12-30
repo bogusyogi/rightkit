@@ -12,6 +12,29 @@ Cloudflare Workers (`wasm32-unknown-unknown` + D1/R2) host crate over `rightkit-
 - Gates the internal `GET /__selftest/ed25519` parity harness strictly behind the opt-in Cargo feature `crypto-selftest` (plus `ENABLE_CRYPTO_SELFTEST=1`); default builds compile with zero self-test routes.
 - Compiles natively as an `rlib` stub for workspace checks while targeting `wasm32-unknown-unknown` (`cdylib`) for Cloudflare Workers deployment.
 
+## Browser Sign-In and Log Compaction
+
+Single-owner deployments serve these for a browser with no enrolled device. `rightkit-vault-sync` (`worker_auth`, `account_device`) is the reference for the bodies.
+
+| Route | Behind | Body or answer |
+|---|---|---|
+| `POST /v2/auth/challenge` | access ticket (once) or device session | `{salt, kdf, nonce, expires_at}` |
+| `POST /v2/auth/prove` | the signature | `{nonce, signature}` → `{session, expires_at}` |
+| `POST /v2/auth/rotate` | old key, or recovery ticket and a held key | `{nonce, signature, public_key, salt, kdf}`, plus `recovery_ticket` in recovery |
+| `POST /v2/auth/header` | device session | `{header, recovery_wraps, record}` |
+| `GET /v2/auth/header` | proof or device session | `{header, roster, wraps, recovery_wraps, record}` |
+| `GET /v2/auth/header` | recovery ticket alone | `{recovery_wraps, nonce, expires_at}` |
+| `POST /v2/auth/recover` | recovery ticket and the sign-in or an enrolled device's signature (action `recover`) | `{nonce, signature}` → the full state and a second `nonce` |
+
+A deployment with `ACCESS_TICKET_PUBLIC_KEY` set (every Ward vault) serves none of the older `/v2/recovery/*` routes but `register`.
+| `POST /v2/auth/enroll` | proof session | `{entry}` signed by the sign-in device |
+
+Bytes are lower-case hex; `expires_at` is unix seconds; `kdf` is `{memory_kib, iterations, lanes}` with memory of at least 64 MiB. Tickets travel as `Authorization: Bearer`, except the recovery ticket on `rotate`, which is in the body.
+
+The key is first registered by `worker_auth: {public_key, salt, kdf}` in the `POST /v2/owner/claim` body; a vault claimed earlier registers it from a device session on `rotate` with no proof. A proof session reads, and writes only the enrolment above. Five failed proofs in 60 seconds, per address and per account, block for 60 seconds, doubling up to an hour (`429` with `Retry-After`).
+
+The log is compacted only when a push would pass `ACCOUNT_STORAGE_CAP_BYTES`, and only past the point every syncing device has confirmed by checkpoint (recovery and sign-in devices are not waited for). A client says it reads compacted rows with `GET /v2/sync/log?compacted=1`; until every syncing device has, nothing is dropped. A compacted `put` is served with an empty `ciphertext` and keeps its signature and chain link. A client that did not send `compacted=1` gets `409 client_too_old` for a page holding one.
+
 ## One Deployment Per App
 
 The same `rightkit-vault-sync-worker` WASM bundle serves every RightKit app, but each app (for example Ward or Prana) runs its **own independent Cloudflare Worker deployment** with dedicated secrets (`SYNC_JWT_SECRET`, `ENROLMENT_CLAIM_SECRET`), D1 database (`DB_0`), R2 bucket (`BLOBS`), and `WEB_ORIGINS`.

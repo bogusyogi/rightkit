@@ -14,7 +14,7 @@ public enum VaultSessionPhase: Equatable, Sendable {
     /// Vault is unlocked for the active foreground session.
     case unlocked(unlockedAt: Date)
     /// The enrolled biometric set changed (`.biometryCurrentSet` invalidated the Keychain item);
-    /// re-enrolment with password + Secret Key or Recovery Kit is required.
+    /// re-enrolment with the master password or Recovery Kit is required.
     case biometricsInvalidated
     /// The device was revoked from the account roster; local state has been cleared.
     case revoked
@@ -41,6 +41,8 @@ public final class VaultSessionLockController {
     @ObservationIgnored private let identityStore: IdentityStoreClient
     @ObservationIgnored private let enrolLibrary: (any VaultCopyEnrolLibrary)?
     @ObservationIgnored private let now: @Sendable () -> Date
+    /// The host's lock rule (now, last activity, backgrounded since). nil keeps the two intervals above.
+    @ObservationIgnored private let mustLock: (@Sendable (Date, Date, Date?) -> Bool)?
     @ObservationIgnored private var activeRootKey: Data?
     @ObservationIgnored private var lockGeneration: UInt64 = 0
     @ObservationIgnored private var inFlightSyncTask: Task<Void, Never>?
@@ -61,8 +63,10 @@ public final class VaultSessionLockController {
         enrolLibrary: (any VaultCopyEnrolLibrary)? = nil,
         backgroundGraceSeconds: TimeInterval = 15,
         inactivityTimeoutSeconds: TimeInterval = 300,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        mustLock: (@Sendable (Date, Date, Date?) -> Bool)? = nil
     ) {
+        self.mustLock = mustLock
         self.vaultURL = vaultURL
         self.rootKeys = rootKeys
         self.syncHost = syncHost
@@ -145,6 +149,11 @@ public final class VaultSessionLockController {
         defer { backgroundedAt = nil }
         await refreshAutoFillState()
         guard isUnlocked else { return false }
+        if let mustLock {
+            guard mustLock(current, lastActivityAt ?? current, backgroundedAt) else { return false }
+            await lock()
+            return true
+        }
         if let since = backgroundedAt, current.timeIntervalSince(since) >= backgroundGraceSeconds {
             await lock()
             return true
@@ -160,6 +169,11 @@ public final class VaultSessionLockController {
     @discardableResult
     public func checkInactivityTimeout() async -> Bool {
         guard isUnlocked, let active = lastActivityAt else { return false }
+        if let mustLock {
+            guard mustLock(now(), active, nil) else { return false }
+            await lock()
+            return true
+        }
         guard now().timeIntervalSince(active) >= inactivityTimeoutSeconds else { return false }
         await lock()
         return true
@@ -209,10 +223,9 @@ public final class VaultSessionLockController {
             let timestamp = now()
             lastActivityAt = timestamp
             phase = .unlocked(unlockedAt: timestamp)
-            if let syncHost, let sealed = try? Data(contentsOf: vaultURL),
-               let syncKey = WipedKey(activeRootKey) {
+            if let syncHost, let syncKey = WipedKey(activeRootKey) {
                 _ = try? await runSerializedRefresh(expectedGeneration: generation) {
-                    try await syncHost.vaultUnlocked(sealedVault: sealed, rootKey: syncKey.bytes)
+                    await syncHost.vaultChanged(rootKey: syncKey.bytes)
                 }
             }
             return lockGeneration == generation
@@ -226,7 +239,7 @@ public final class VaultSessionLockController {
                 lockGeneration &+= 1
                 wipeActiveRootKey()
                 phase = .biometricsInvalidated
-                lastError = "Biometrics changed. Re-enrol with your password and Secret Key to re-enable biometric unlock."
+                lastError = "Biometrics changed. Re-enrol with your master password to re-enable biometric unlock."
                 await enqueueSyncHostInvalidated().value
             case .needsApp(.notEnrolled):
                 lockGeneration &+= 1
@@ -281,10 +294,38 @@ public final class VaultSessionLockController {
         phase = .unlocked(unlockedAt: timestamp)
     }
 
-    /// Re-enrols an existing local vault copy after a biometric set change using password + Secret Key
+    /// Takes the root key of a vault file already on this device (installed at pairing or recovery, or just opened with
+    /// the password): stores it under the device's protection, replaces the identities and enters the unlocked session.
+    /// The file is not rewritten.
+    public func adoptInstalledVault(rootKey: Data) async throws {
+        guard rootKey.count == 32 else { throw ProviderError.failed("root key must be 32 bytes") }
+        guard signOutsPending == 0 else { throw ProviderError.failed("sign-out is still finishing") }
+        guard !isAskingBiometry, !isAdopting else { throw ProviderError.failed("another unlock is still finishing") }
+        isAdopting = true
+        defer { isAdopting = false }
+        let generation = lockGeneration
+        var ownedKey: Data? = rootKey.withUnsafeBytes { Data($0) }
+        defer { zeroizeOptional(&ownedKey) }
+        lastError = nil
+        try rootKeys.store(rootKey)
+        if let syncHost, let syncKey = WipedKey(rootKey) {
+            _ = try await runSerializedRefresh(expectedGeneration: generation) {
+                await syncHost.vaultChanged(rootKey: syncKey.bytes)
+            }
+        }
+        guard lockGeneration == generation else { return }
+        wipeActiveRootKey()
+        activeRootKey = ownedKey
+        ownedKey = nil
+        let timestamp = now()
+        lastActivityAt = timestamp
+        phase = .unlocked(unlockedAt: timestamp)
+    }
+
+    /// Re-enrols an existing local vault copy after a biometric set change using the master password
     /// via `rkvp_vault_enrol` (host app only; never called from the extension).
     @discardableResult
-    public func enrolWithPassphrase(password: String, secretKey: String) async -> Bool {
+    public func enrolWithPassphrase(password: String) async -> Bool {
         guard !isAskingBiometry else { return false }
         guard signOutsPending == 0 else {
             lastError = "Sign-out is still finishing."
@@ -295,6 +336,7 @@ public final class VaultSessionLockController {
             return false
         }
         lockIfOpen()
+        let wasInvalidated = phase == .biometricsInvalidated
         guard let vaultURL, FileManager.default.fileExists(atPath: vaultURL.path) else {
             lastError = "No local vault file to enrol."
             return false
@@ -307,31 +349,32 @@ public final class VaultSessionLockController {
         phase = .unlocking
         lastError = nil
         do {
-            var unwrappedKey: Data? = try enrolLibrary.enrol(path: vaultURL.path, password: password, secretKey: secretKey)
+            var unwrappedKey: Data? = try enrolLibrary.enrol(path: vaultURL.path, password: password)
             defer { zeroizeOptional(&unwrappedKey) }
             guard lockGeneration == generation else { return false }
             guard unwrappedKey?.count == 32 else { throw ProviderError.failed("the unwrapped key has the wrong length") }
-            let sealed = try Data(contentsOf: vaultURL)
             guard var handoffKey = unwrappedKey?.withUnsafeBytes({ Data($0) }) else { return false }
             zeroizeOptional(&unwrappedKey)
             defer { handoffKey.resetBytes(in: 0..<handoffKey.count) }
-            try await adoptEnrolledVault(sealedVault: sealed, rootKey: handoffKey)
+            try await adoptInstalledVault(rootKey: handoffKey)
             return lockGeneration == generation && isUnlocked
         } catch {
             guard lockGeneration == generation else { return false }
-            phase = .biometricsInvalidated
-            lastError = "Password or Secret Key did not unlock the vault."
+            phase = wasInvalidated ? .biometricsInvalidated : .locked
+            lastError = "That password did not unlock the vault."
             return false
         }
     }
 
     /// Hands an independent temporary copy of the unlocked session root key to `body`.
     /// `body` must not retain the passed `Data` after returning so the temporary copy is zeroed in place.
-    public func withActiveRootKey<T>(_ body: (Data) async throws -> T) async throws -> T {
+    public func withActiveRootKey<T>(countsAsActivity: Bool = true,
+                                     _ body: (Data) async throws -> T) async throws -> T {
         guard isUnlocked, var copy = activeRootKey?.withUnsafeBytes({ Data($0) }) else {
             throw ProviderError.needsApp(.notEnrolled)
         }
-        recordUserActivity()
+        // A background pass is not the person: it must not put off the idle lock.
+        if countsAsActivity { recordUserActivity() }
         defer { copy.resetBytes(in: 0..<copy.count) }
         return try await body(copy)
     }
@@ -340,12 +383,10 @@ public final class VaultSessionLockController {
     /// atomically reflects the latest vault copy, serialized with lock and sign-out operations.
     public func notifyVaultMutated() async {
         // A vault being installed refreshes the identities itself, with the new key.
-        guard !isAdopting, let vaultURL, let syncHost,
-              let syncKey = WipedKey(activeRootKey),
-              let sealed = try? Data(contentsOf: vaultURL) else { return }
+        guard !isAdopting, let syncHost, let syncKey = WipedKey(activeRootKey) else { return }
         let generation = lockGeneration
         _ = try? await runSerializedRefresh(expectedGeneration: generation) {
-            try await syncHost.itemSaved(sealedVault: sealed, rootKey: syncKey.bytes)
+            await syncHost.vaultChanged(rootKey: syncKey.bytes)
         }
     }
 

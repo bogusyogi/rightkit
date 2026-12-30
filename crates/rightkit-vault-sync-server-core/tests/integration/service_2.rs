@@ -625,8 +625,9 @@ fn roster_negative_cases_signer_revoked_key_reuse_device_present_seq_gap_prev_ha
     assert_eq!(post_entry(&dup_dev)?, (422, "device_present".to_owned()));
 
     // 5. key_reuse (new device reusing d1's sign_key with fresh enc_key) -> 422 key_reuse.
-    let fresh_enc = [0x77u8; 32];
+    let fresh_enc = DeviceKeys::generate()?.enc_public();
     let mut reuse_entry = RosterEntry {
+        suite: rightkit_vault_sync::SUITE_HYBRID,
         account: "alice".to_owned(),
         seq: 4,
         prev_hash: rev_d2.hash(),
@@ -1398,10 +1399,8 @@ fn recovery_full_flow_replay_purge_non_canonical_and_no_lockout_dos(
         .get("expiresAt")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing expiresAt")?;
-    let proof_msg = format!(
-        "{RECOVERY_PROOF_DOMAIN}rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}"
-    );
-    let proof_sig = rec_v1.sign(proof_msg.as_bytes());
+    let proof_msg = format!("rightpass-recovery/1\nalice\n{lookup}\n{ch_hex}\n{ORIGIN}\n{ch_exp}");
+    let proof_sig = rec_v1.sign(&rightkit_vault_sync::recovery_proof_bytes(&proof_msg));
     let sess_body = serde_json::to_vec(&serde_json::json!({
         "account": "alice",
         "lookup": lookup,

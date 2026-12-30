@@ -1,8 +1,14 @@
 # rightkit-vault-ssh
 
-The RightPass SSH signing agent, as a library: the ssh-agent wire protocol, sign only, with per-key policy. The engine that holds the keys links it and supplies the listener; the private key never reaches this crate except inside the engine-side `sign_with`.
+The RightPass SSH signing agent, as a library: the ssh-agent wire protocol, sign only, with per-key policy. The engine that holds the keys links it and supplies the listeners, except the system agent's (below); the private key never reaches this crate except inside the engine-side `sign_with`.
 
 **Status: unreviewed.** Use synthetic keys until the pack's review gates pass.
+
+## The system agent
+
+`SystemAgent::start(socket, keys, approver)` is the agent the owner's own `ssh` uses through `SSH_AUTH_SOCK` or `IdentityAgent`. It runs only between `start` and `stop`. It lists exposable keys, signs only after `Approver` says yes (every time, for every class of data), answers nothing while `KeySource` answers `Locked`, and cannot add, remove, lock or export. The key's constraints still refuse what they refuse.
+
+Unix only: the socket is `0600` in a directory only the user can enter (a missing one is created; an existing one that is open, linked or another user's is refused and not changed), and another user's process is closed unread. Connections have no read timeout; at most 8 are open and the next is closed. The program named in the prompt is what the system says is on the other end of the socket (full path on Linux, file name on macOS), not who started that program.
 
 ## Protocol coverage (draft-miller-ssh-agent)
 

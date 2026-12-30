@@ -5,9 +5,17 @@
 //! `{ "v": 1, "id": ..., "ok": false, "error": { "code": "...", "reason"?: "..." } }`.
 //! Unknown fields are refused, in the request and in every params object.
 //!
+//! **Signed requests.** The extension sends `hello` and `pair` as they are. Everything else travels inside
+//! `signed {key, body, signature}`, where `body` is the JSON text `{method, params, counter}`. The engine checks the
+//! key, the signature and the counter first; a host that cannot ask passes nothing on. A `fill` also carries the
+//! `token` of a `gesture {page, item_id}` made for a click in the pop-up.
+//!
 //! | method | params | result |
 //! | --- | --- | --- |
 //! | `hello` | none | host name, protocol, the browser and extension id the host admitted |
+//! | `pair` | `key` | `{ state: "paired" or "pending", code }` |
+//! | `gesture` | page, `item_id` | `{ token, expires_in }` |
+//! | `popup.*` | as the engine's `popup` module lists | the window command's answer |
 //! | `status` | none | `exists`, `unlocked` |
 //! | `matches` | page | `items`: `{ id, title, username }` of the logins the matcher offers for the page |
 //! | `fill` | page, `item_id` | `{ username, password }` of one item the matcher offers for the page |
@@ -38,7 +46,7 @@ use zeroize::Zeroizing;
 
 use crate::frame::MAX_OUTBOUND_BYTES;
 use crate::identity::{Browser, Caller};
-use crate::upstream::{LockdownProbe, Upstream, UpstreamError};
+use crate::upstream::{Gate, LockdownProbe, Upstream, UpstreamError, AUTHORIZE, PAIR};
 use crate::PROTOCOL_VERSION;
 
 /// The most items one `matches` reply lists.
@@ -71,6 +79,14 @@ pub enum Code {
     Denied,
     Locked,
     NoVault,
+    /// The request was not signed.
+    SignatureRequired,
+    /// The signing key is not paired with the app.
+    Unpaired,
+    /// A fill without a fresh click of its own.
+    NoGesture,
+    /// An agent is at work, so the browser gets nothing.
+    AgentActive,
     EngineUnavailable,
     EngineRefused,
     EngineIdentity,
@@ -92,6 +108,10 @@ impl Code {
             Code::Denied => "denied",
             Code::Locked => "locked",
             Code::NoVault => "no_vault",
+            Code::SignatureRequired => "signature_required",
+            Code::Unpaired => "unpaired",
+            Code::NoGesture => "no_gesture",
+            Code::AgentActive => "agent_active",
             Code::EngineUnavailable => "engine_unavailable",
             Code::EngineRefused => "engine_refused",
             Code::EngineIdentity => "engine_identity",
@@ -110,6 +130,9 @@ impl From<UpstreamError> for Code {
             UpstreamError::ApprovalPending => Code::ApprovalPending,
             UpstreamError::Denied => Code::Denied,
             UpstreamError::NoVault => Code::NoVault,
+            UpstreamError::Unpaired => Code::Unpaired,
+            UpstreamError::NoGesture => Code::NoGesture,
+            UpstreamError::AgentActive => Code::AgentActive,
             UpstreamError::Unavailable => Code::EngineUnavailable,
             UpstreamError::Refused => Code::EngineRefused,
             UpstreamError::Identity => Code::EngineIdentity,
@@ -299,6 +322,15 @@ pub struct Host<U: Upstream> {
     upstream: U,
     caller: Caller,
     lockdown: Option<Box<dyn LockdownProbe>>,
+    gate: Option<Box<dyn Gate>>,
+}
+
+/// The signed text, as far as the host reads it. The engine has already checked it, counter included.
+#[derive(Deserialize)]
+struct Signed {
+    method: String,
+    #[serde(default)]
+    params: Value,
 }
 
 /// The lockdown answer when the engine's own cannot be had: locked, with nothing claimed about agents or epochs.
@@ -329,7 +361,19 @@ impl<U: Upstream> Host<U> {
             upstream,
             caller,
             lockdown: None,
+            gate: None,
         }
+    }
+
+    /// Give the host the means to check a signed request. Without it only `hello` is answered.
+    pub fn with_gate(mut self, gate: Box<dyn Gate>) -> Host<U> {
+        self.gate = Some(gate);
+        self
+    }
+
+    fn gate(&self, method: &str, params: Value) -> Result<Value, Code> {
+        let gate = self.gate.as_ref().ok_or(Code::EngineUnavailable)?;
+        Ok(gate.ask_gate(method, params)?)
     }
 
     /// Give the host the means to ask the engine the lockdown question.
@@ -383,14 +427,56 @@ impl<U: Upstream> Host<U> {
                     "extension_id": self.caller.extension_id,
                 }))
             }
+            "pair" => {
+                let answer = self.gate(PAIR, envelope.params)?;
+                Ok(pick(&answer, &["state", "code"]))
+            }
+            "signed" => self.signed(envelope.params),
+            _ => Err(Code::SignatureRequired),
+        }
+    }
+
+    /// A request the engine vouches for: checked there first, then served here.
+    fn signed(&self, envelope: Value) -> Result<Value, Code> {
+        let body = envelope
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or(Code::BadRequest)?;
+        let Signed { method, mut params } =
+            serde_json::from_str(body).map_err(|_| Code::BadRequest)?;
+        let verdict = self.gate(AUTHORIZE, envelope)?;
+        if method == "gesture" {
+            let token = answer_text(&verdict, "token")?;
+            let expires_in = verdict
+                .get("expires_in")
+                .and_then(Value::as_u64)
+                .ok_or(Code::Internal)?;
+            return Ok(json!({ "token": token, "expires_in": expires_in }));
+        }
+        // The pop-up's requests are answered by the engine itself, which names what they may reach.
+        if method.starts_with("popup.") {
+            return verdict.get("result").cloned().ok_or(Code::UnknownMethod);
+        }
+        if method == "fill" {
+            // Spent by the engine; the fill itself takes the page and the item.
+            if let Some(map) = params.as_object_mut() {
+                map.remove("token");
+                map.remove("document_id");
+            }
+        }
+        self.serve(&method, params)
+    }
+
+    fn serve(&self, method: &str, params: Value) -> Result<Value, Code> {
+        match method {
             "status" => {
-                no_params(&envelope.params)?;
+                no_params(&params)?;
                 let status = self.upstream.call("vault.status", json!({}))?;
                 let flag = |name: &str| status.get(name).and_then(Value::as_bool).unwrap_or(false);
                 Ok(json!({ "exists": flag("exists"), "unlocked": flag("unlocked") }))
             }
             "matches" => {
-                let p: MatchesParams = parse_params(envelope.params)?;
+                let p: MatchesParams = parse_params(params)?;
                 let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
                 let items: Vec<Value> = self
                     .offered(&page)?
@@ -400,14 +486,14 @@ impl<U: Upstream> Host<U> {
                 Ok(json!({ "items": items }))
             }
             "lockdown" => {
-                no_params(&envelope.params)?;
+                no_params(&params)?;
                 Ok(self.lockdown())
             }
-            "fill" => self.fill(parse_params(envelope.params)?),
-            "capture" => self.capture(parse_params(envelope.params)?),
-            "totp" => self.totp(parse_params(envelope.params)?),
+            "fill" => self.fill(parse_params(params)?),
+            "capture" => self.capture(parse_params(params)?),
+            "totp" => self.totp(parse_params(params)?),
             "generate" => {
-                let p: GenerateParams = match envelope.params {
+                let p: GenerateParams = match params {
                     Value::Null => GenerateParams::default(),
                     params => parse_params(params)?,
                 };
@@ -415,8 +501,8 @@ impl<U: Upstream> Host<U> {
                 let made = self.upstream.call("vault.generate", params)?;
                 Ok(json!({ "value": answer_text(&made, "value")? }))
             }
-            "profiles" => self.profiles(parse_params(envelope.params)?),
-            "profile_fill" => self.profile_fill(parse_params(envelope.params)?),
+            "profiles" => self.profiles(parse_params(params)?),
+            "profile_fill" => self.profile_fill(parse_params(params)?),
             _ => Err(Code::UnknownMethod),
         }
     }

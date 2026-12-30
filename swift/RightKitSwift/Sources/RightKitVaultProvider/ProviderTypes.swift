@@ -106,7 +106,12 @@ public struct PasskeyRegistrationRequest: Equatable, Sendable {
     /// COSE algorithm identifiers the relying party accepts, as the system reports them. ES256 is -7.
     public let supportedAlgorithms: [Int]
 
-    public init(rpID: String, clientDataHash: Data, userName: String, userHandle: Data, supportedAlgorithms: [Int]) {
+    /// Credential ids the relying party already holds: a passkey is not made over one of them.
+    public let excludedCredentialIDs: [Data]
+
+    public init(rpID: String, clientDataHash: Data, userName: String, userHandle: Data, supportedAlgorithms: [Int],
+                excludedCredentialIDs: [Data] = []) {
+        self.excludedCredentialIDs = excludedCredentialIDs
         self.rpID = rpID
         self.clientDataHash = clientDataHash
         self.userName = userName
@@ -125,6 +130,40 @@ public struct PasskeyRegistration: Equatable, Sendable {
     }
 }
 
+/// A login the person can pick a value from: names only, never a secret. Which logins are offered, and for which
+/// origin, is decided by the vault core.
+public struct LoginEntry: Decodable, Equatable, Sendable, Identifiable {
+    public let recordID: String
+    public let title: String
+    public let user: String
+    public let origin: String
+    public let hasPassword: Bool
+    public let hasOneTimeCode: Bool
+    public var id: String { recordID }
+
+    enum CodingKeys: String, CodingKey {
+        case recordID = "record_id"
+        case title, user, origin
+        case hasPassword = "has_password"
+        case hasOneTimeCode = "has_one_time_code"
+    }
+}
+
+/// A login to save from the system's save sheet. `serviceURL` is the site the system named.
+public struct PasswordSaveRequest: Equatable, Sendable {
+    public let serviceURL: String
+    public let title: String
+    public let user: String
+    public let password: String
+
+    public init(serviceURL: String, title: String, user: String, password: String) {
+        self.serviceURL = serviceURL
+        self.title = title
+        self.user = user
+        self.password = password
+    }
+}
+
 /// One way to serve a request. A vault-copy path reads the sealed copy; an engine path asks the running engine, with the
 /// vault copy as the fallback when the engine cannot answer.
 public protocol CredentialBackend: Sendable {
@@ -136,6 +175,21 @@ public protocol CredentialBackend: Sendable {
     func registerPasskey(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistration
     /// Logins saved for exactly one of `serviceURLs`, for the credential list the person picks from.
     func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord]
+    /// The logins to pick a value from: those saved for one of `serviceURLs` (all when empty).
+    func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry]
+    /// The current one-time code of a login saved for exactly `serviceURL`.
+    func oneTimeCode(recordID: String, serviceURL: String) async throws -> String
+    /// Saves a new login and answers its record id. Never overwrites one.
+    func savePassword(_ request: PasswordSaveRequest) async throws -> String
+}
+
+/// A path that does none of these says so; another path may.
+public extension CredentialBackend {
+    func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry] {
+        throw ProviderError.unavailable
+    }
+    func oneTimeCode(recordID: String, serviceURL: String) async throws -> String { throw ProviderError.unavailable }
+    func savePassword(_ request: PasswordSaveRequest) async throws -> String { throw ProviderError.unavailable }
 }
 
 /// Proves the person is present and verified for one request: biometrics, or the account password on a Mac. It is called

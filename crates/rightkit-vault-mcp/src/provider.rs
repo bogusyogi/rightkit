@@ -5,10 +5,14 @@
 //! * The arguments are checked against the tool's own schema first (`schema::validate_args`), then
 //!   by kind (aliases, IDs and targets have a closed charset). Nothing an agent sent reaches the
 //!   engine before that.
+//! * With an agent key ([`VaultToolProvider::with_key`]), every call after `hello` is signed over the challenge
+//!   `hello` answered. A host that answers no challenge asks for no signature.
 //! * No tool takes a principal. The principal is the one the session declared at `hello`, bound by the
 //!   engine to the connection's OS peer. An agent cannot name another principal, and nothing here
 //!   can approve: the engine's agent endpoint has no approval method and this crate cannot send one.
-//! * This crate never holds a credential and has no way to ask for one. `service_call` is one engine
+//! * The grant tools hand on what a grant gives (a proxy's address and token, a minted short-lived token, a
+//!   command's output). None of those is a stored credential.
+//! * This crate never holds a stored credential and has no way to ask for one. `service_call` is one engine
 //!   call, `vault.agent.call`: the engine authorizes it with `policy::authorize` on its own clock and
 //!   grants, reads the credential inside its own process, sends the request and answers with the
 //!   redacted result and a receipt id. There is no release method.
@@ -22,16 +26,22 @@ use std::sync::{Arc, Mutex};
 use rightkit_mcp::{
     McpError, RequestContext, Result as McpResult, ToolDescriptor, ToolProvider, ToolResult,
 };
+use rightkit_vault_agent::wire::AgentKey;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::engine::{
-    EngineFailure, EngineLink, METHOD_BROWSER_LOGIN, METHOD_CALL, METHOD_HELLO, METHOD_RECEIPT,
-    METHOD_REQUEST, METHOD_REQUEST_CANCEL, METHOD_REQUEST_STATUS, METHOD_SERVICES, METHOD_SSH_SIGN,
+    EngineFailure, EngineLink, METHOD_CALL, METHOD_GRANT_FILL, METHOD_GRANT_LIST,
+    METHOD_GRANT_PROXY, METHOD_GRANT_REQUEST, METHOD_GRANT_RUN, METHOD_GRANT_SHOW,
+    METHOD_GRANT_TOKEN, METHOD_HELLO, METHOD_RECEIPT, METHOD_REQUEST, METHOD_REQUEST_CANCEL,
+    METHOD_REQUEST_STATUS, METHOD_SERVICES,
 };
 use crate::error::VaultMcpError;
 use crate::schema::{is_ident, is_target, safe_name, validate_args, ToolCatalog};
-use crate::types::{ReceiptView, ServiceInfo, SessionDeclaration, ToolOutcome, ToolStatus};
+use crate::types::bounded;
+use crate::types::{
+    GrantInfo, ReceiptView, ServiceInfo, SessionDeclaration, ToolOutcome, ToolStatus,
+};
 
 /// The longest grant an agent can ask for. The owner or the policy may shorten it.
 const MAX_DURATION_SECONDS: u64 = 24 * 60 * 60;
@@ -58,6 +68,32 @@ const KNOWN_CODES: &[&str] = &[
     "repair_required",
     "user_required",
     "confirmed_per_call",
+    "no_destination",
+];
+
+/// The most of one stream of a command's output, in bytes, that is forwarded.
+const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
+/// What each `use` of `grant_request` takes beside the common arguments, and which of those it needs.
+const GRANT_USES: &[(&str, &[&str], &str)] = &[
+    ("call", &["operation", "target"], "operation"),
+    (
+        "proxy",
+        &["host", "methods", "paths", "auth_header", "auth_prefix"],
+        "paths",
+    ),
+    ("token", &["permissions", "repositories"], "permissions"),
+    ("run", &["command"], "command"),
+    ("fill", &["host", "target"], "target"),
+];
+const GRANT_COMMON: &[&str] = &[
+    "service",
+    "use",
+    "task_id",
+    "reason",
+    "duration_seconds",
+    "idle_seconds",
+    "uses",
 ];
 
 /// A refusal is boxed: a `ToolOutcome` is large, and most calls succeed.
@@ -92,6 +128,12 @@ fn engine_outcome(failure: EngineFailure) -> ToolOutcome {
         EngineFailure::RateLimited => (ToolStatus::Unavailable, "rate_limited"),
         EngineFailure::TokenRequired => (ToolStatus::Denied, "token_required"),
         EngineFailure::RePairRequired => (ToolStatus::Denied, "re_pair_required"),
+        EngineFailure::Unsigned => (ToolStatus::Denied, "unsigned"),
+        EngineFailure::Suspended => (ToolStatus::Denied, "suspended"),
+        EngineFailure::RepairRequired => (ToolStatus::Denied, "repair_required"),
+        EngineFailure::OutsideGrant => (ToolStatus::Denied, "outside_grant"),
+        EngineFailure::NoFiller => (ToolStatus::Unavailable, "no_filler"),
+        EngineFailure::Upstream => (ToolStatus::UpstreamError, "upstream_error"),
     };
     ToolOutcome::failure(status, code)
 }
@@ -129,14 +171,6 @@ fn ident_arg<'a>(args: &'a Value, key: &str, max: usize) -> Result<&'a str, Refu
     }
 }
 
-fn is_base64(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 4096
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
-}
-
 fn params_from(value: Option<&Value>) -> Result<BTreeMap<String, String>, Refused> {
     let mut out = BTreeMap::new();
     let Some(value) = value else {
@@ -155,7 +189,7 @@ fn params_from(value: Option<&Value>) -> Result<BTreeMap<String, String>, Refuse
     Ok(out)
 }
 
-/// What the engine answers to a request, a status poll, a cancel, a browser login or a signing request.
+/// What the engine answers to a request, a status poll or a cancel.
 #[derive(Deserialize)]
 struct RequestAnswer {
     #[serde(default)]
@@ -167,6 +201,10 @@ struct RequestAnswer {
     receipt_id: Option<String>,
     #[serde(default)]
     error_code: Option<String>,
+    #[serde(default)]
+    grant_id: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
 }
 
 fn answer_outcome(reply: Value, allowed: &[ToolStatus]) -> ToolOutcome {
@@ -180,6 +218,10 @@ fn answer_outcome(reply: Value, allowed: &[ToolStatus]) -> ToolOutcome {
     outcome.request_id = answer.request_id.filter(|id| is_ident(id, 128));
     outcome.receipt_id = answer.receipt_id.filter(|id| is_ident(id, 128));
     outcome.expires_at = answer.expires_at;
+    outcome.grant_id = answer.grant_id.filter(|id| is_ident(id, 128));
+    outcome.code = answer
+        .code
+        .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()));
     if answer.status == ToolStatus::ApprovalRequired && outcome.request_id.is_none() {
         return transport();
     }
@@ -193,6 +235,9 @@ fn answer_outcome(reply: Value, allowed: &[ToolStatus]) -> ToolOutcome {
 #[derive(Deserialize)]
 struct HelloAnswer {
     principal_id: String,
+    /// What this connection's requests are signed over. Absent from a host that asks for no signature.
+    #[serde(default)]
+    challenge: Option<String>,
 }
 
 /// The redacted result the engine sends back for a call.
@@ -223,6 +268,9 @@ struct CallAnswer {
 struct Session {
     generation: u64,
     principal_id: String,
+    challenge: Option<String>,
+    /// The last `seq` signed. Held across each call, so signed requests arrive in the order of their `seq`.
+    seq: Mutex<u64>,
 }
 
 /// The typed tools of `schemas/mcp-tools.json` over an engine link.
@@ -230,6 +278,7 @@ pub struct VaultToolProvider {
     catalog: ToolCatalog,
     engine: Arc<dyn EngineLink>,
     declaration: SessionDeclaration,
+    key: Option<Arc<AgentKey>>,
     session: Mutex<Option<Arc<Session>>>,
 }
 
@@ -243,8 +292,15 @@ impl VaultToolProvider {
             catalog: ToolCatalog::load()?,
             engine,
             declaration,
+            key: None,
             session: Mutex::new(None),
         })
+    }
+
+    /// Sign every request after `hello` with this agent's key.
+    pub fn with_key(mut self, key: Arc<AgentKey>) -> Self {
+        self.key = Some(key);
+        self
     }
 
     pub fn catalog(&self) -> &ToolCatalog {
@@ -280,6 +336,8 @@ impl VaultToolProvider {
         let session = Arc::new(Session {
             generation,
             principal_id: hello.principal_id,
+            challenge: hello.challenge.filter(|c| !c.is_empty() && c.len() <= 512),
+            seq: Mutex::new(0),
         });
         *slot = Some(Arc::clone(&session));
         Ok(session)
@@ -297,7 +355,12 @@ impl VaultToolProvider {
         }
     }
 
-    fn ask(&self, session: &Session, method: &str, params: Value) -> Result<Value, Refused> {
+    fn ask(&self, session: &Session, method: &str, mut params: Value) -> Result<Value, Refused> {
+        let mut seq = lock(&session.seq);
+        if let (Some(key), Some(challenge)) = (&self.key, &session.challenge) {
+            *seq += 1;
+            key.sign(&session.principal_id, challenge, *seq, method, &mut params);
+        }
         match self.engine.call(session.generation, method, params) {
             Ok(value) => Ok(value),
             Err(failure) => {
@@ -445,62 +508,177 @@ impl VaultToolProvider {
         Ok(outcome)
     }
 
-    fn tool_browser_login(&self, args: &Value) -> Out {
-        let service = ident_arg(args, "service", 64)?;
-        let browser_session = ident_arg(args, "session", 128)?;
-        let task_id = ident_arg(args, "task_id", 128)?;
-        let reason = text(args, "reason").ok_or_else(invalid)?;
+    fn tool_grant_request(&self, args: &Value) -> Out {
+        ident_arg(args, "service", 64)?;
+        ident_arg(args, "task_id", 128)?;
+        let kind = text(args, "use").ok_or_else(invalid)?;
+        let (_, takes, needs) = GRANT_USES
+            .iter()
+            .find(|(name, _, _)| *name == kind)
+            .ok_or_else(invalid)?;
+        let given = args.as_object().ok_or_else(invalid)?;
+        // An argument of another use is refused, not dropped: the agent would think it was asked for.
+        let fits = given
+            .keys()
+            .all(|k| GRANT_COMMON.contains(&k.as_str()) || takes.contains(&k.as_str()));
+        // A typed call is one request: it has no idle limit and no number of uses to ask for.
+        let counted = given.contains_key("idle_seconds") || given.contains_key("uses");
+        if !fits || !given.contains_key(*needs) || (kind == "call" && counted) {
+            return Err(Box::new(invalid()));
+        }
         let session = self.open_session()?;
-        let reply = self.ask(
-            &session,
-            METHOD_BROWSER_LOGIN,
-            json!({
-                "service": service,
-                "session": browser_session,
-                "task_id": task_id,
-                "reason": reason,
-            }),
-        )?;
+        let reply = self.ask(&session, METHOD_GRANT_REQUEST, args.clone())?;
         Ok(answer_outcome(
             reply,
             &[
                 ToolStatus::Ok,
                 ToolStatus::ApprovalRequired,
                 ToolStatus::Denied,
+                ToolStatus::InvalidRequest,
                 ToolStatus::Unavailable,
-                ToolStatus::Expired,
             ],
         ))
     }
 
-    fn tool_ssh_sign(&self, args: &Value) -> Out {
-        let key = ident_arg(args, "key", 64)?;
-        let request_id = ident_arg(args, "request_id", 128)?;
-        let task_id = ident_arg(args, "task_id", 128)?;
-        let session = self.open_session()?;
-        let reply = self.ask(
-            &session,
-            METHOD_SSH_SIGN,
-            json!({ "key": key, "request_id": request_id, "task_id": task_id }),
-        )?;
-        let signature = reply
-            .get("signature")
-            .and_then(Value::as_str)
-            .filter(|s| is_base64(s))
-            .map(str::to_string);
-        let mut outcome = answer_outcome(
-            reply,
-            &[
-                ToolStatus::Ok,
-                ToolStatus::ApprovalRequired,
-                ToolStatus::Denied,
-                ToolStatus::Unavailable,
-                ToolStatus::Expired,
-            ],
-        );
-        if outcome.status == ToolStatus::Ok {
-            outcome.signature = signature;
+    fn tool_grant_list(&self) -> Out {
+        #[derive(Deserialize)]
+        struct Answer {
+            grants: Vec<GrantInfo>,
         }
+        let session = self.open_session()?;
+        let reply = self.ask(&session, METHOD_GRANT_LIST, json!({}))?;
+        let answer: Answer = serde_json::from_value(reply).map_err(|_| transport())?;
+        let mut outcome = ToolOutcome::new(ToolStatus::Ok);
+        outcome.grants = Some(
+            answer
+                .grants
+                .into_iter()
+                .take(256)
+                .map(GrantInfo::cleaned)
+                .collect(),
+        );
+        Ok(outcome)
+    }
+
+    /// The tools that name one grant: the engine's answer and the grant's id.
+    fn on_grant(&self, args: &Value, method: &str) -> Result<(Value, String), Refused> {
+        let grant_id = ident_arg(args, "grant_id", 128)?.to_string();
+        let mut params = json!({ "grant_id": grant_id });
+        if method == METHOD_GRANT_FILL {
+            let target = text(args, "target")
+                .filter(|t| is_target(t))
+                .ok_or_else(invalid)?;
+            params["target"] = json!(target);
+        }
+        let session = self.open_session()?;
+        Ok((self.ask(&session, method, params)?, grant_id))
+    }
+
+    fn tool_grant_show(&self, args: &Value) -> Out {
+        let (reply, grant_id) = self.on_grant(args, METHOD_GRANT_SHOW)?;
+        let grant: GrantInfo = serde_json::from_value(reply).map_err(|_| transport())?;
+        if grant.grant_id != grant_id {
+            return Err(Box::new(transport()));
+        }
+        let mut outcome = ToolOutcome::new(ToolStatus::Ok);
+        outcome.grant = Some(grant.cleaned());
+        Ok(outcome)
+    }
+
+    fn tool_grant_proxy(&self, args: &Value) -> Out {
+        #[derive(Deserialize)]
+        struct Answer {
+            status: ToolStatus,
+            address: String,
+            token: String,
+            host: String,
+            expires_at: u64,
+        }
+        let (reply, grant_id) = self.on_grant(args, METHOD_GRANT_PROXY)?;
+        let answer: Answer = serde_json::from_value(reply).map_err(|_| transport())?;
+        // Only an address on this machine: the agent is about to send requests there.
+        let loopback = answer
+            .address
+            .strip_prefix("http://127.0.0.1:")
+            .is_some_and(|port| port.parse::<u16>().is_ok_and(|p| p != 0));
+        if answer.status != ToolStatus::Ok || !loopback || !is_ident(&answer.token, 128) {
+            return Err(Box::new(transport()));
+        }
+        let mut outcome = ToolOutcome::new(ToolStatus::Ok);
+        outcome.grant_id = Some(grant_id);
+        outcome.address = Some(answer.address);
+        outcome.token = Some(answer.token);
+        outcome.host = Some(bounded(&answer.host, 253));
+        outcome.expires_at = Some(answer.expires_at);
+        Ok(outcome)
+    }
+
+    fn tool_grant_token(&self, args: &Value) -> Out {
+        #[derive(Deserialize)]
+        struct Answer {
+            status: ToolStatus,
+            token: String,
+            token_expires_at: String,
+        }
+        let (reply, grant_id) = self.on_grant(args, METHOD_GRANT_TOKEN)?;
+        let answer: Answer = serde_json::from_value(reply).map_err(|_| transport())?;
+        let printable =
+            answer.token.len() <= 4096 && answer.token.bytes().all(|b| b.is_ascii_graphic());
+        if answer.status != ToolStatus::Ok || answer.token.is_empty() || !printable {
+            return Err(Box::new(transport()));
+        }
+        let mut outcome = ToolOutcome::new(ToolStatus::Ok);
+        outcome.grant_id = Some(grant_id);
+        outcome.token = Some(answer.token);
+        outcome.token_expires_at = Some(bounded(&answer.token_expires_at, 40));
+        Ok(outcome)
+    }
+
+    fn tool_grant_run(&self, args: &Value) -> Out {
+        #[derive(Deserialize)]
+        struct Answer {
+            status: ToolStatus,
+            exit_code: Option<i32>,
+            // Absent unless the owner allowed this command's output.
+            #[serde(default)]
+            stdout: Option<String>,
+            #[serde(default)]
+            stderr: Option<String>,
+            #[serde(default)]
+            truncated: Option<bool>,
+            timed_out: bool,
+        }
+        let (reply, grant_id) = self.on_grant(args, METHOD_GRANT_RUN)?;
+        let answer: Answer = serde_json::from_value(reply).map_err(|_| transport())?;
+        if answer.status != ToolStatus::Ok {
+            return Err(Box::new(transport()));
+        }
+        let long =
+            |text: &Option<String>| text.as_ref().is_some_and(|t| t.len() > MAX_OUTPUT_BYTES);
+        if long(&answer.stdout) || long(&answer.stderr) {
+            return Err(Box::new(ToolOutcome::failure(
+                ToolStatus::ResponseRejected,
+                "response_rejected",
+            )));
+        }
+        let mut outcome = ToolOutcome::new(ToolStatus::Ok);
+        outcome.grant_id = Some(grant_id);
+        outcome.exit_code = answer.exit_code;
+        outcome.stdout = answer.stdout;
+        outcome.stderr = answer.stderr;
+        outcome.truncated = answer.truncated;
+        outcome.timed_out = Some(answer.timed_out);
+        Ok(outcome)
+    }
+
+    fn tool_grant_fill(&self, args: &Value) -> Out {
+        let (reply, grant_id) = self.on_grant(args, METHOD_GRANT_FILL)?;
+        if reply.get("status").and_then(Value::as_str) != Some("filled") {
+            return Err(Box::new(transport()));
+        }
+        let mut outcome = ToolOutcome::new(ToolStatus::Ok);
+        outcome.grant_id = Some(grant_id);
+        outcome.filled = Some(true);
         Ok(outcome)
     }
 
@@ -591,10 +769,15 @@ impl ToolProvider for VaultToolProvider {
             "auth_request" => self.tool_auth_request(&args),
             "auth_status" => self.tool_auth_status(&args),
             "service_call" => self.tool_service_call(&args),
-            "browser_login" => self.tool_browser_login(&args),
             "cancel_request" => self.tool_cancel_request(&args),
             "receipt_get" => self.tool_receipt_get(&args),
-            "ssh_sign" => self.tool_ssh_sign(&args),
+            "grant_request" => self.tool_grant_request(&args),
+            "grant_list" => self.tool_grant_list(),
+            "grant_show" => self.tool_grant_show(&args),
+            "grant_proxy" => self.tool_grant_proxy(&args),
+            "grant_token" => self.tool_grant_token(&args),
+            "grant_run" => self.tool_grant_run(&args),
+            "grant_fill" => self.tool_grant_fill(&args),
             _ => return Err(McpError::ToolNotFound(safe_name(name))),
         };
         let outcome = match outcome {

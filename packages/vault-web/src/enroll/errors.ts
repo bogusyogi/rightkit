@@ -5,7 +5,7 @@ import { VaultCallError } from "../client.js";
 
 export const ENROLL_ERROR_CODES = [
   "pair_mismatch", "pair_burned", "pair_order", "roster_invalid", "bundle_invalid", "rollback",
-  "unlock_failed", "secret_key_needed", "kdf_out_of_range", "kdf_unsupported", "recovery_invalid", "stale_prf",
+  "unlock_failed", "kdf_out_of_range", "kdf_unsupported", "recovery_invalid", "stale_prf",
   "relay", "expired", "revoked", "unsupported", "cancelled", "invalid", "memory", "format", "internal",
 ] as const;
 

@@ -235,6 +235,18 @@ impl DeviceSession {
         Some(Ok(response))
     }
 
+    /// Sends a request carrying an explicit bearer token (such as a recovery ticket) rather than the
+    /// device's own session token.
+    pub(crate) fn send_bearer(
+        &self,
+        build: impl Fn() -> Request,
+        bearer: &str,
+        cap: usize,
+    ) -> Result<Response, HttpError> {
+        let req = build().bearer(bearer).max_response_bytes(cap);
+        self.client.send_any(&req)
+    }
+
     /// Sends a request carrying a large owned body (e.g. up to 50 MiB sealed attachment),
     /// copying `body` ONLY when sending with a fallback token that may trigger the 1x retry.
     pub(crate) fn send_with_body(
@@ -346,6 +358,28 @@ impl Carrier for HttpCarrier {
             || request(self.session.base(), post, path, json.clone()),
             MAX_ANSWER_BYTES,
         )
+    }
+
+    fn send_with_bearer(
+        &self,
+        post: bool,
+        path: &str,
+        bearer: &str,
+        json: Option<Vec<u8>>,
+    ) -> Result<Option<Answer>, TransportError> {
+        let response = self
+            .session
+            .send_bearer(
+                || request(self.session.base(), post, path, json.clone()),
+                bearer,
+                MAX_ANSWER_BYTES,
+            )
+            .map_err(transport_error)?;
+        Ok(Some(Answer {
+            status: response.status,
+            retry_after: response.retry_after(),
+            body: response.body,
+        }))
     }
 
     fn files(&self) -> Option<&dyn FileStore> {

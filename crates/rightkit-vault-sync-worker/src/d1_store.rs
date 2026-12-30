@@ -13,10 +13,12 @@ use js_sys::Uint8Array;
 use rightkit_vault_sync::{
     Action, DeviceId, Hash, Roster, RosterEntry, SignedCheckpoint, ZERO_HASH,
 };
+use rightkit_vault_sync_server::compaction::sql as compaction_sql;
+use rightkit_vault_sync_server::worker_auth::{sql as auth_sql, PROOF_LEVEL_MEMORY_MS};
 use rightkit_vault_sync_server::{
     decode_hash_hex, decode_stored_op, encode_hash_hex, is_unique_constraint_error,
     run_migrations_once, AdmissionSnapshot, AppendRosterResult, AppendRowResult, CallerDeviceState,
-    CallerGuard, CheckpointDeviceState, CheckpointPrefetch, ClaimOwnerResult,
+    CallerGuard, CheckpointDeviceState, CheckpointPrefetch, ClaimOwnerResult, CompactionStore,
     CompleteRecoveryEnrollInput, DeviceRecord, DeviceSessionLookup, EraseDbCounts, EraseState,
     LogHead, LogSnapshot, MigrationBatchExecutor, NewLogRow, OpenPairSlotResult, PairMessageRow,
     PairSlotRow, PendingZoneWrite, PostPairMessageInput, PostPairMessageResult, PrepareZoneResult,
@@ -1045,14 +1047,18 @@ impl SyncStore for D1SyncStore {
             .map_err(d1_err)?;
 
         let sign_key_hex = encode_hash_hex(&entry.sign_key);
-        let enc_key_hex = encode_hash_hex(&entry.enc_key);
+        // As the stored entry's JSON writes it.
+        let enc_key_hex = serde_json::to_value(&entry.enc_key)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .ok_or(ServerError::Corrupt)?;
         let reuse_stmt = self
             .db
             .prepare(
                 "SELECT 1 AS hit FROM v2_roster
                  WHERE app = ?1 AND account_id = ?2 AND action = 'Enroll'
-                   AND (json_extract(entry, '$.sign_key') IN (?3, ?4)
-                        OR json_extract(entry, '$.enc_key') IN (?3, ?4))
+                   AND (json_extract(entry, '$.sign_key') = ?3
+                        OR json_extract(entry, '$.enc_key') = ?4)
                  LIMIT 1",
             )
             .bind(&[
@@ -1691,7 +1697,13 @@ impl SyncStore for D1SyncStore {
             }
         }
 
+        let freed_bytes = self.load_freed_bytes(scope).await?;
+
         Ok(LogSnapshot {
+            freed_bytes,
+            compaction_tried: false,
+            appended: false,
+            defer_rest: false,
             head,
             devices,
             existing_ops,
@@ -3169,6 +3181,9 @@ impl SyncStore for D1SyncStore {
                  WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2)",
             )?,
             bind_scope("DELETE FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2")?,
+            bind_scope(auth_sql::ERASE_AUTH)?,
+            bind_scope(auth_sql::ERASE_HEADER)?,
+            bind_scope(compaction_sql::ERASE_READERS)?,
             bind_scope("DELETE FROM v2_recovery WHERE app = ?1 AND account_id = ?2")?,
             bind_scope("DELETE FROM v2_recovery_tokens WHERE app = ?1 AND account_id = ?2")?,
             self.db
@@ -3247,6 +3262,14 @@ impl SyncStore for D1SyncStore {
                         OR (scope = 'rec_lock' AND count < ?2 AND until < ?1)",
                 )
                 .bind(&[d1_i64(hour_cutoff)?, d1_i64(day_cutoff)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare(auth_sql::PRUNE_ONCE)
+                .bind(&[d1_i64(now_ms)?])
+                .map_err(d1_err)?,
+            self.db
+                .prepare(auth_sql::PRUNE_ATTEMPTS)
+                .bind(&[d1_i64(now_ms.saturating_sub(PROOF_LEVEL_MEMORY_MS))?])
                 .map_err(d1_err)?,
         ];
 

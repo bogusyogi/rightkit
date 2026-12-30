@@ -15,11 +15,14 @@
 //!
 //! | Method | Needs the root key | Returns | Does |
 //! | --- | --- | --- | --- |
-//! | `nativeAbiVersion` | no | Int | the ABI version (2) |
+//! | `nativeAbiVersion` | no | Int | the ABI version (3) |
 //! | `nativeRelyingParty` | no | JSON | the relying party a WebAuthn request names |
 //! | `nativeDecideAppBinding` | no | JSON | whether an assetlinks file binds a package and certificate |
 //! | `nativeGenerate` | no | JSON | a generated password from options JSON |
-//! | `nativeEnrol` | no (password and Secret Key) | ByteArray | the root key, once, for the Keystore to seal |
+//! | `nativeLauncher` | no | JSON | one launcher screen event; the view to draw |
+//! | `nativeLauncherSubmit` | no (passwords) | JSON | sign up or in, then create the vault |
+//! | `nativeLauncherOpen` | yes | JSON | list the vault for the screen |
+//! | `nativeLauncherEnrol` | no (password) | ByteArray | the root key, once, for the Keystore to seal |
 //! | `nativeListPasskeys` | yes | JSON | the passkeys that may answer a get request |
 //! | `nativeCreatePasskey` | yes | JSON | create, store and answer a registration |
 //! | `nativeGetAssertion` | yes | JSON | sign an assertion with the chosen passkey |
@@ -32,21 +35,23 @@
 //!
 //! JSON methods return the provider's envelope (`{"ok":true,...}` or `{"ok":false,"error":...,"detail":...}`) or `null`
 //! when the native side itself failed (a JNI error or a panic), which the Kotlin side treats as a refusal. None throws.
-//! `nativeEnrol` returns the root key bytes, or `null` for any refusal. Every call that needs the app's files directory
+//! `nativeLauncherEnrol` returns the root key bytes, or `null` for any refusal. Every call that needs the app's files directory
 //! answers `not_initialised` (or `null`) before `RightKit.init`.
 //!
-//! Secrets and zeroing. The root key and the Secret Key arrive as Java values and are copied into zeroizing Rust buffers
+//! Secrets and zeroing. The root key and the password arrive as Java values and are copied into zeroizing Rust buffers
 //! that are wiped when the call returns. The Java `byte[]` for the root key is the Kotlin side's to wipe; the returned
-//! `byte[]` from `nativeEnrol` is the Kotlin side's to seal and then wipe. A Java `String` cannot be wiped at all.
+//! `byte[]` from `nativeLauncherEnrol` is the Kotlin side's to seal and then wipe. A Java `String` cannot be wiped at all.
 
 /// The ABI version `nativeAbiVersion` answers. `NativeVault.ABI_VERSION` in Kotlin must equal it.
-pub const ABI_VERSION: i32 = 2;
+pub const ABI_VERSION: i32 = 3;
 
 /// What the expansion of [`export_vault_jni!`](crate::export_vault_jni) names. Not for other use.
 #[doc(hidden)]
 pub mod names {
     pub use super::ABI_VERSION;
     pub use crate::proof::user_verified;
+    pub use crate::screen;
+    pub use crate::sync_flow;
     pub use crate::vault_jni::{
         answer, answer_bytes, answer_secret, key_of, string_of, vault_path,
     };
@@ -136,22 +141,167 @@ macro_rules! export_vault_jni {
                 })
             }
 
-            /// `fun nativeEnrol(password: String, secretKey: String): ByteArray?`
+            /// `fun nativeLauncher(eventJson: String): String?`
             ///
-            /// The Account Root Key, once, as 32 bytes, or `null` for any refusal. The Kotlin side seals it under the Keystore key and
-            /// then wipes the array.
+            /// One thing that happened on the launcher screen; the answer is the view to draw.
             #[no_mangle]
-            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeEnrol<'local>(
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeLauncher<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+                event_json: JString<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |env| {
+                    let event = string_of(env, &event_json)?;
+                    screen::event(&vault_path(&layout())?, &event)
+                })
+            }
+
+            /// `fun nativeLauncherSubmit(formJson: String, accountPassword: String, password: String, confirmation: String):
+            /// String?`
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeLauncherSubmit<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+                form_json: JString<'local>,
+                account_password: JString<'local>,
+                password: JString<'local>,
+                confirmation: JString<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |env| {
+                    let form = string_of(env, &form_json)?;
+                    let account_password = Zeroizing::new(string_of(env, &account_password)?);
+                    let password = Zeroizing::new(string_of(env, &password)?);
+                    let confirmation = Zeroizing::new(string_of(env, &confirmation)?);
+                    screen::submit(
+                        &vault_path(&layout())?,
+                        &form,
+                        &account_password,
+                        &password,
+                        &confirmation,
+                    )
+                })
+            }
+
+            /// `fun nativeLauncherOpen(rootKey: ByteArray, contextJson: String): String?`
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeLauncherOpen<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+                root_key: JByteArray<'local>,
+                context_json: JString<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |env| {
+                    let key = key_of(env, &root_key)?;
+                    let context = string_of(env, &context_json)?;
+                    screen::open(&vault_path(&layout())?, &layout(), &key, &context)
+                })
+            }
+
+            /// `fun nativeLauncherEnrol(password: String, contextJson: String): ByteArray?`
+            ///
+            /// The Account Root Key, once, as 32 bytes, or `null` for any refusal. The Kotlin side seals it under the Keystore
+            /// key and then wipes the array.
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeLauncherEnrol<
+                'local,
+            >(
                 mut env: EnvUnowned<'local>,
                 _class: JClass<'local>,
                 password: JString<'local>,
-                secret_key: JString<'local>,
+                context_json: JString<'local>,
             ) -> JByteArray<'local> {
                 answer_bytes(&mut env, |env| {
                     let password = Zeroizing::new(string_of(env, &password)?);
-                    let secret = Zeroizing::new(string_of(env, &secret_key)?);
-                    ops::enrol(&vault_path(&layout())?, &password, &secret)
+                    let context = string_of(env, &context_json)?;
+                    screen::enrol(&vault_path(&layout())?, &password, &context)
                 })
+            }
+
+            /// `fun nativeAccountSignIn(requestJson: String, accountPassword: String, masterPassword: String): String?`
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeAccountSignIn<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+                request_json: JString<'local>,
+                account_password: JString<'local>,
+                master_password: JString<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |env| {
+                    let request = string_of(env, &request_json)?;
+                    let account_password = Zeroizing::new(string_of(env, &account_password)?);
+                    let master_password = Zeroizing::new(string_of(env, &master_password)?);
+                    sync_flow::sign_in(
+                        &vault_path(&layout())?,
+                        &request,
+                        &account_password,
+                        &master_password,
+                    )
+                })
+            }
+
+            /// `fun nativeAccountRecover(requestJson: String, accountPassword: String, recoveryCode: String, newPassword: String): String?`
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeAccountRecover<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+                request_json: JString<'local>,
+                account_password: JString<'local>,
+                recovery_code: JString<'local>,
+                new_password: JString<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |env| {
+                    let request = string_of(env, &request_json)?;
+                    let account_password = Zeroizing::new(string_of(env, &account_password)?);
+                    let recovery_code = Zeroizing::new(string_of(env, &recovery_code)?);
+                    let new_password = Zeroizing::new(string_of(env, &new_password)?);
+                    sync_flow::recover(
+                        &vault_path(&layout())?,
+                        &request,
+                        &account_password,
+                        &recovery_code,
+                        &new_password,
+                    )
+                })
+            }
+
+            /// `fun nativeSyncPass(rootKey: ByteArray, deviceSeeds: ByteArray, requestJson: String): String?`
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeSyncPass<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+                root_key: JByteArray<'local>,
+                device_seeds: JByteArray<'local>,
+                request_json: JString<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |env| {
+                    let key = key_of(env, &root_key)?;
+                    let seeds = key_of(env, &device_seeds)?;
+                    let request = string_of(env, &request_json)?;
+                    sync_flow::sync_pass(&vault_path(&layout())?, &key, &seeds, &request)
+                })
+            }
+
+            /// `fun nativeAccountWipe(): String?`
+            #[no_mangle]
+            pub extern "system" fn Java_com_orthiclabs_rightkit_android_vault_NativeVault_nativeAccountWipe<
+                'local,
+            >(
+                mut env: EnvUnowned<'local>,
+                _class: JClass<'local>,
+            ) -> JObject<'local> {
+                answer(&mut env, |_env| sync_flow::wipe(&vault_path(&layout())?))
             }
 
             /// `fun nativeListPasskeys(rootKey: ByteArray, callerJson: String, requestJson: String): String?`
@@ -415,7 +565,7 @@ mod tests {
             assert_eq!(types(declaration), rust, "{name}");
             declared += 1;
         }
-        assert_eq!(declared, 11);
+        assert_eq!(declared, 18);
     }
 
     #[test]

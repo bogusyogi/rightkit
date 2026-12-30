@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking (`SyncStore`): requires `AuthStore` and `CompactionStore`; `AdmittedRoute::PullLog` gained `device`, `LogSnapshot` gained `freed_bytes` and `compaction_tried`, `Principal` gained `proof`, `ServiceConfig` gained `ticket_public_key`. SQLite schema 11.
+- Browser sign-in for single-owner deployments: `POST /v2/auth/challenge`, `/prove`, `/rotate`, `/header`, `/recover`, `/enroll`, access and recovery tickets (`ACCESS_TICKET_PUBLIC_KEY`), optional `worker_auth` on `POST /v2/owner/claim`, a read-only proof session, and a failed-proof throttle.
+- Log compaction: a push that would pass `ACCOUNT_STORAGE_CAP_BYTES` first drops the ciphertext of superseded operations that every active device has confirmed and whose client pulls with `compacted=1`; the cap counts what is left.
+
 ## 0.2.1
 
 - The protocol core moved to `rightkit-vault-sync-server-core`; this crate re-exports it under the same paths and keeps the SQLite store and self-host server. No API removals.

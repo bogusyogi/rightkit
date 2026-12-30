@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Server programs: `Body.programs` (user, systemd unit, named keys), `vault.workload.issue` takes `programs`, and on Linux the broker hands each program its own keys in memory: a token socket checked against the peer's user, and a root-only socket for systemd's `LoadCredential=`. `broker::issue_token`, `broker::fetch_key`, the `token`, `get` and `protect-key` commands.
+- The broker refuses to start when another user could read or replace its state or key file, or a program runs as its user or root.
+- **Breaking:** a credential with agents is refused unless the host sets `Options::same_user_agents` (the broker program does not): the agent endpoint admits only the broker's own user, who can read the machine key. `Options` has new fields and `Event` new variants.
+- `broker::protect_key` seals the machine key with `systemd-creds` (TPM and host key, or host key), else a root-only file. macOS and Windows keep it in the credential store.
+- At most 256 shares (was 32).
+
 ## 0.2.0
 
 - Requires `rightkit-vault-agent` 0.3.0: an agent starts with its capability token in `RIGHTKIT_VAULT_MCP_TOKEN` as well as its id.

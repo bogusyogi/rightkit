@@ -26,11 +26,20 @@
 pub mod assetlinks;
 pub mod caller;
 mod error;
+mod filelock;
 mod layout;
+pub mod lock;
 pub mod logins;
+#[cfg(feature = "sync")]
+pub mod net;
 pub mod ops;
+#[cfg(feature = "sync")]
+pub mod phone;
 mod reply;
 pub mod session;
+pub mod signals;
+#[cfg(feature = "sync")]
+pub mod signin;
 mod status;
 mod store;
 pub mod webauthn;

@@ -1717,3 +1717,116 @@ fn create_turn_key_accepts_legacy_api_token_alias() -> Result<(), String> {
     assert_eq!(created.api_token.expose(), "turn-secret-token-1");
     Ok(())
 }
+
+/// Make one `apply_over` call against the mock server.
+fn send_to_mock(http: &Client, base: &str, call: crate::Call) -> Result<crate::Reply, String> {
+    let url = call
+        .url
+        .replace(
+            crate::api::DEFAULT_API_BASE_URL,
+            &format!("{base}/client/v4"),
+        )
+        .replace(
+            crate::api::DEFAULT_TURN_BASE_URL,
+            &format!("{base}/turn/keys"),
+        );
+    let method = match call.method {
+        "GET" => rightkit_http::Method::Get,
+        "POST" => rightkit_http::Method::Post,
+        "PUT" => rightkit_http::Method::Put,
+        "PATCH" => rightkit_http::Method::Patch,
+        _ => rightkit_http::Method::Delete,
+    };
+    let mut request = rightkit_http::Request::new(method, url);
+    for (name, value) in call.headers {
+        request = request.header(name, value);
+    }
+    if let Some(body) = call.body {
+        request = request.body(body);
+    }
+    let response = http.send_any(&request).map_err(|e| e.to_string())?;
+    Ok(crate::Reply {
+        status: response.status,
+        body: response.body,
+    })
+}
+
+/// The futures here are ready at once, so one poll finishes them.
+fn finish<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(future).poll(&mut context) {
+        std::task::Poll::Ready(value) => Some(value),
+        std::task::Poll::Pending => None,
+    }
+}
+
+#[test]
+fn apply_over_makes_each_call_once_and_ends_where_apply_does() -> Result<(), String> {
+    let server = MockServer::start(MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    })?;
+    let http = server.loopback_http();
+    let token = Secret::new(TEST_TOKEN);
+    let mut plan = sample_plan();
+    // A host of `apply_over` has no credential store, so nothing in its plan may ask for one.
+    for secret in plan.workers.iter_mut().flat_map(|w| w.secrets.iter_mut()) {
+        if let SecretSource::GenerateRandomHex { store_entry, .. } = &mut secret.source {
+            *store_entry = None;
+        }
+    }
+    let made = std::cell::RefCell::new(Vec::<String>::new());
+    let run = || {
+        finish(crate::apply_over(
+            &plan,
+            &token,
+            1_800_000_000_000,
+            |call| {
+                made.borrow_mut()
+                    .push(format!("{} {}", call.method, call.url));
+                std::future::ready(send_to_mock(&http, &server.base_url, call))
+            },
+        ))
+        .ok_or_else(|| "pending".to_owned())?
+        .map_err(|e| e.to_string())
+    };
+
+    let report = run()?;
+    assert_eq!(report.workers.len(), 3);
+    let sync = report.workers.first().ok_or("no worker")?;
+    assert!(sync.created);
+    assert_eq!(sync.migrations_applied, vec!["0001_init.sql"]);
+    assert_eq!(sync.secrets_written, vec!["APP_SECRET"]);
+    {
+        let st = server.state.lock().map_err(|_| "lock")?;
+        assert_eq!((st.d1.len(), st.r2.len(), st.turn_keys.len()), (1, 1, 1));
+    }
+    // The same requests, in the same order, as the blocking `apply` makes against a fresh account.
+    let reference = MockServer::start(MockState {
+        subdomain: Some("example-sub".into()),
+        ..MockState::default()
+    })?;
+    reference
+        .client()
+        .apply(&token, &plan)
+        .map_err(|e| e.to_string())?;
+    let requests = |s: &MockServer| -> Result<Vec<(String, String)>, String> {
+        Ok(s.state.lock().map_err(|_| "lock")?.requests.clone())
+    };
+    assert_eq!(requests(&server)?, requests(&reference)?);
+    assert_eq!(made.borrow().len(), requests(&reference)?.len());
+
+    made.borrow_mut().clear();
+    let again = run()?;
+    assert!(again.workers.iter().all(|w| w.secrets_written.is_empty()));
+    let sync = again.workers.first().ok_or("no worker")?;
+    assert!(!sync.created && sync.migrations_applied.is_empty());
+
+    // A host that cannot make a call ends the set-up with its reason.
+    let failed = finish(crate::apply_over(&plan, &token, 0, |_| {
+        std::future::ready(Err("offline".to_owned()))
+    }))
+    .ok_or("pending")?;
+    assert!(matches!(failed, Err(SetupError::Transport(m)) if m == "offline"));
+    Ok(())
+}

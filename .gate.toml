@@ -437,8 +437,11 @@ features = "forms,optimize,redact"
 [workspace.rightkit-vault-engine]
 features = "assembly,record-store,rightkit-password-vault/record-store-libtomcrypt"
 
+[workspace.rightkit-vault-health]
+features = "pwned-http"
+
 [workspace.rightkit-vault-provider]
-features = "record-store-libtomcrypt"
+features = "record-store-libtomcrypt,sync"
 
 [workspace.rightkit-vault-provider-ffi]
 features = "record-store,rightkit-vault-provider/record-store-libtomcrypt"

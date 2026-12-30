@@ -3,15 +3,26 @@
 use super::*;
 
 /// The key in the file's own map under which this device's local records are kept.
-const LOCAL_RECORDS: &str = "local";
+pub(super) const LOCAL_RECORDS: &str = "local";
 /// Largest local record.
 pub const MAX_LOCAL_RECORD_BYTES: usize = 512 * 1024;
 const DETACHED_FORMAT: &str = "rightkit-password-vault/detached-collection/1";
 
+/// The local record that keeps root keys this vault has replaced, so a collection detached before a rotation can
+/// still come back.
+pub(super) const RETIRED_ROOTS: &str = "retired-roots";
+/// How many replaced root keys are kept.
+const MAX_RETIRED_ROOTS: usize = 16;
+
+/// The local record that keeps SHA-256 fingerprints of vault headers this vault has replaced (password change or root
+/// rotation), so a newly enrolled device can tell a newer header from an older replayed one.
+pub(super) const REPLACED_HEADERS: &str = "replaced-headers";
+/// How many replaced header fingerprints are kept (32 bytes each).
+const MAX_REPLACED_HEADERS: usize = 64;
+const HEADER_FP_DOMAIN: &[u8] = b"rightkit-password-vault/header-fp/1\0";
+
 /// What a root rotation replaced.
 pub struct RootRotation {
-    /// The new Emergency Kit: the old Secret Key no longer opens the vault.
-    pub kit: EmergencyKit,
     /// Every collection and its new key epoch.
     pub epochs: Vec<(String, u64)>,
     /// Items whose content is still sealed under an earlier epoch: pass each to `reseal`.
@@ -27,7 +38,7 @@ struct Detached {
     items: Vec<StoredItem>,
 }
 
-fn local_aad<'a>(account: &'a str, name: &'a str) -> Aad<'a> {
+pub(super) fn local_aad<'a>(account: &'a str, name: &'a str) -> Aad<'a> {
     Aad {
         account,
         purpose: "local-record",
@@ -42,20 +53,33 @@ fn copy(key: &Key) -> Result<Key> {
 }
 
 impl Vault {
-    /// Replaces the Account Root Key, the Secret Key and the current key of every collection, for use after a suspected
-    /// compromise. All of it is one atomic file write: if it fails, the old file, the old password and the old Secret Key
-    /// still open the vault.
+    /// Replaces the Account Root Key and the current key of every collection and keeps the master password: what
+    /// revoking a device needs (contract C5). All of it is one atomic file write: if it fails, nothing changed.
+    ///
+    /// It needs the password's keys, which a device or root key unlock does not give: call
+    /// [`Vault::confirm_password`] first then. A device unlock record of the old root stops working.
     ///
     /// What it cannot undo: whoever held the old keys and a copy of the old file can still read that copy. Change the
     /// secrets themselves too.
-    pub fn rotate_root(&mut self, new_password: &str) -> Result<RootRotation> {
-        check_password(new_password)?;
+    pub fn rotate_root(&mut self) -> Result<RootRotation> {
         let account = self.file.account.clone();
-        let secret_key = SecretKey::generate()?;
-        let salt = new_salt()?;
+        let kdf = self.file.kdf;
+        let salt = self.file.salt.clone();
         let root = Key::random()?;
-        let unlock_key =
-            account_unlock_key(new_password, &secret_key, &salt, self.file.kdf, &account)?;
+        let root_key = {
+            let master = self.keys()?.master.as_ref().ok_or(Error::Invalid {
+                what: "password",
+                reason: "is needed to rotate the root key",
+            })?;
+            let aad = RootAad {
+                account: &account,
+                kdf,
+                salt: &salt,
+            };
+            wrap_key(master.opening(), &aad, &root)?
+        };
+        let retired = self.retired_with_current()?;
+        let replaced_headers = self.replaced_headers_with_current()?;
         let mut collections = Vec::with_capacity(self.file.collections.len());
         let mut opened = BTreeMap::new();
         let mut epochs = Vec::new();
@@ -112,32 +136,56 @@ impl Vault {
         }
         let mut local = serde_json::Map::new();
         for name in self.local_record_names() {
-            if let Some(record) = self.local_record(&name)? {
+            let record = if name == RETIRED_ROOTS {
+                Some(retired.clone())
+            } else if name == REPLACED_HEADERS {
+                Some(Zeroizing::new(replaced_headers.clone()))
+            } else {
+                self.local_record(&name)?
+            };
+            if let Some(record) = record {
                 let sealed = seal(&root, &local_aad(&account, &name), &record)?;
                 let value =
                     serde_json::to_value(sealed).map_err(|_| Error::Format("local record"))?;
                 local.insert(name, value);
             }
         }
-        let root_key = wrap_key(&unlock_key, &root_aad(&account), &root)?;
+        if !local.contains_key(RETIRED_ROOTS) {
+            let sealed = seal(&root, &local_aad(&account, RETIRED_ROOTS), &retired)?;
+            local.insert(
+                RETIRED_ROOTS.to_string(),
+                serde_json::to_value(sealed).map_err(|_| Error::Format("local record"))?,
+            );
+        }
+        if !local.contains_key(REPLACED_HEADERS) {
+            let sealed = seal(
+                &root,
+                &local_aad(&account, REPLACED_HEADERS),
+                &replaced_headers,
+            )?;
+            local.insert(
+                REPLACED_HEADERS.to_string(),
+                serde_json::to_value(sealed).map_err(|_| Error::Format("local record"))?,
+            );
+        }
 
         let previous = self.file.clone();
         self.file.root_key = root_key;
-        self.file.salt = salt;
         self.file.collections = collections;
-        if !local.is_empty() {
-            self.file
-                .extra
-                .insert(LOCAL_RECORDS.to_string(), local.into());
-        }
-        if let Err(e) = self.persist() {
-            self.file = previous;
-            return Err(e);
-        }
-        self.unlocked = Some(Unlocked {
+        self.file
+            .extra
+            .insert(LOCAL_RECORDS.to_string(), local.into());
+        let master = self.keys()?.master.as_ref().map(MasterKeys::copy);
+        let before = self.unlocked.replace(Unlocked {
             root,
             collections: opened,
+            master,
         });
+        if let Err(e) = self.persist() {
+            self.file = previous;
+            self.unlocked = before;
+            return Err(e);
+        }
         let items = self
             .file
             .items
@@ -145,14 +193,144 @@ impl Vault {
             .filter(|item| primary_live(item).is_some())
             .map(|item| item.id.clone())
             .collect();
-        Ok(RootRotation {
-            kit: EmergencyKit {
-                account,
-                secret_key,
-            },
-            epochs,
-            items,
-        })
+        Ok(RootRotation { epochs, items })
+    }
+
+    /// The retired roots, newest first, with the current root added: 32 bytes each.
+    pub(super) fn retired_with_current(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let mut out = Zeroizing::new(self.keys()?.root.expose().to_vec());
+        if let Some(older) = self.local_record(RETIRED_ROOTS)? {
+            out.extend_from_slice(&older);
+        }
+        out.truncate(MAX_RETIRED_ROOTS * 32);
+        Ok(out)
+    }
+
+    /// SHA-256 fingerprint of this vault's current public header (account, KDF, salt, wrapped root key).
+    pub fn header_fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(HEADER_FP_DOMAIN);
+        let lp = |h: &mut Sha256, b: &[u8]| {
+            h.update((b.len() as u64).to_be_bytes());
+            h.update(b);
+        };
+        lp(&mut h, self.file.account.as_bytes());
+        h.update(self.file.kdf.memory_kib.to_be_bytes());
+        h.update(self.file.kdf.iterations.to_be_bytes());
+        h.update(self.file.kdf.lanes.to_be_bytes());
+        lp(&mut h, self.file.salt.as_bytes());
+        lp(&mut h, self.file.root_key.n.as_bytes());
+        lp(&mut h, self.file.root_key.c.as_bytes());
+        h.finalize().into()
+    }
+
+    /// Fingerprints of headers this vault has replaced (newest first, 32 bytes each).
+    pub fn replaced_headers(&self) -> Result<Vec<[u8; 32]>> {
+        let Some(bytes) = self.local_record(REPLACED_HEADERS)? else {
+            return Ok(Vec::new());
+        };
+        Ok(bytes.as_chunks::<32>().0.to_vec())
+    }
+
+    pub(super) fn replaced_headers_with_current(&self) -> Result<Vec<u8>> {
+        let current = self.header_fingerprint();
+        let mut seen = Vec::with_capacity(MAX_REPLACED_HEADERS);
+        seen.push(current);
+        if let Some(older) = self.local_record(REPLACED_HEADERS)? {
+            for fp in older.as_chunks::<32>().0 {
+                if !seen.contains(fp) && seen.len() < MAX_REPLACED_HEADERS {
+                    seen.push(*fp);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(seen.len() * 32);
+        for fp in seen {
+            out.extend_from_slice(&fp);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn set_local_record_in_memory(
+        &mut self,
+        name: &str,
+        record: Option<&[u8]>,
+    ) -> Result<()> {
+        if !valid_id(name) || record.is_some_and(|r| r.len() > MAX_LOCAL_RECORD_BYTES) {
+            return Err(Error::Invalid {
+                what: "local record",
+                reason: "has a bad name or is too large",
+            });
+        }
+        let sealed = match record {
+            None => {
+                self.keys()?;
+                None
+            }
+            Some(bytes) => {
+                let sealed = seal(
+                    &self.keys()?.root,
+                    &local_aad(&self.file.account, name),
+                    bytes,
+                )?;
+                Some(serde_json::to_value(sealed).map_err(|_| Error::Format("local record"))?)
+            }
+        };
+        let mut records = self
+            .file
+            .extra
+            .get(LOCAL_RECORDS)
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        match sealed {
+            Some(value) => records.insert(name.to_string(), value),
+            None => records.remove(name),
+        };
+        self.file
+            .extra
+            .insert(LOCAL_RECORDS.to_string(), records.into());
+        Ok(())
+    }
+
+    /// The keys of a detached collection, and the collection wrapped under the current root if it was wrapped under
+    /// a retired one.
+    fn readopt(
+        &self,
+        mut collection: StoredCollection,
+    ) -> Result<(StoredCollection, CollectionKeys)> {
+        let account = &self.file.account;
+        let root = &self.keys()?.root;
+        if let Ok(keys) = open_collection(root, account, &collection) {
+            return Ok((collection, keys));
+        }
+        let retired = self
+            .local_record(RETIRED_ROOTS)?
+            .ok_or(Error::Authentication)?;
+        for old in retired.as_chunks::<32>().0 {
+            let Ok(keys) = open_collection(&Key::from_slice(old)?, account, &collection) else {
+                continue;
+            };
+            let wrap = |epoch: u64| {
+                wrap_key(
+                    root,
+                    &collection_key_aad(account, &collection.id, epoch),
+                    keys.key(epoch)?,
+                )
+            };
+            let current = wrap(collection.epoch)?;
+            let mut older = Vec::with_capacity(collection.old_keys.len());
+            for held in &collection.old_keys {
+                older.push(StoredEpochKey {
+                    epoch: held.epoch,
+                    key: wrap(held.epoch)?,
+                });
+            }
+            collection.key = current;
+            collection.old_keys = older;
+            return Ok((collection, keys));
+        }
+        Err(Error::Authentication)
     }
 
     /// Writes an item's content again under its collection's current key. Works in the trash too; an item in conflict
@@ -163,7 +341,7 @@ impl Vault {
 
     // ---- records of this device ---------------------------------------------------------------------------
 
-    fn local_record_names(&self) -> Vec<String> {
+    pub(super) fn local_record_names(&self) -> Vec<String> {
         self.file
             .extra
             .get(LOCAL_RECORDS)
@@ -285,8 +463,7 @@ impl Vault {
         Ok(())
     }
 
-    /// Puts a detached collection back. Its keys must open under this vault's root key: after `rotate_root` an older
-    /// copy no longer does, so bring collections back before rotating.
+    /// Puts a detached collection back. Its keys must open under this vault's root key or one `rotate_root` retired.
     pub fn attach_collection(&mut self, copy: &[u8]) -> Result<Collection> {
         if copy.len() > MAX_VAULT_BYTES {
             return Err(Error::Format("detached collection too large"));
@@ -306,8 +483,7 @@ impl Vault {
         if items.iter().any(|i| i.collection != id) {
             return Err(Error::Format("detached collection"));
         }
-        let keys = open_collection(&self.keys()?.root, &self.file.account, &collection)
-            .map_err(|_| Error::Authentication)?;
+        let (collection, keys) = self.readopt(collection)?;
         let previous = self.file.clone();
         self.file.collections.push(collection);
         self.file.items.extend(items);
@@ -328,7 +504,7 @@ impl Vault {
 mod tests {
     use super::*;
 
-    const PASSWORD: &str = "correct horse";
+    const PASSWORD: &str = "correct horse battery";
 
     fn note(collection: &str, text: &str) -> ItemDraft {
         ItemDraft {
@@ -346,14 +522,18 @@ mod tests {
     }
 
     #[test]
-    fn a_rotated_vault_opens_only_with_the_new_keys_and_keeps_everything() -> Result<()> {
-        let (mut vault, old) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    fn a_rotated_root_leaves_the_old_root_nothing_and_keeps_the_password() -> Result<()> {
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let collection = vault.collections()?.remove(0).id;
+        let work = vault.add_collection("Work")?.id;
+        let away = vault.save(note(&work, "away"), 1)?;
         let item = vault.save(note(&collection, "kept"), 1)?;
         vault.set_local_record("settings", Some(b"local"))?;
+        let detached = vault.detached_copy(&work)?;
+        vault.remove_collection(&work, &detached)?;
         let old_root = copy(&vault.keys()?.root)?;
 
-        let rotation = vault.rotate_root("a new password")?;
+        let rotation = vault.rotate_root()?;
         assert_eq!(rotation.items, vec![item.id.clone()]);
         assert_eq!(rotation.epochs, vec![(collection.clone(), 2)]);
         for id in &rotation.items {
@@ -361,10 +541,8 @@ mod tests {
         }
 
         let mut reopened = Vault::open_from_bytes(&vault.to_bytes()?)?;
-        assert!(reopened.unlock(PASSWORD, &old.secret_key).is_err());
-        assert!(reopened.unlock("a new password", &old.secret_key).is_err());
         assert!(reopened.unlock_with_root(old_root).is_err());
-        reopened.unlock("a new password", &rotation.kit.secret_key)?;
+        reopened.unlock(PASSWORD)?;
         assert_eq!(reopened.reveal(&item.id, "note")?.expose(), "kept");
         assert_eq!(reopened.primary_live_epoch(&item.id)?, 2);
         assert_eq!(
@@ -374,12 +552,28 @@ mod tests {
                 .map(Vec::as_slice),
             Some(&b"local"[..])
         );
+        // A collection taken off before the rotation still comes back.
+        reopened.attach_collection(&detached)?;
+        assert_eq!(reopened.reveal(&away.id, "note")?.expose(), "away");
+        Ok(())
+    }
+
+    #[test]
+    fn rotating_after_a_root_key_unlock_needs_the_password() -> Result<()> {
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let root = copy(&vault.keys()?.root)?;
+        vault.lock();
+        vault.unlock_with_root(root)?;
+        assert!(vault.rotate_root().is_err());
+        assert!(vault.confirm_password("not the password").is_err());
+        vault.confirm_password(PASSWORD)?;
+        vault.rotate_root()?;
         Ok(())
     }
 
     #[test]
     fn a_local_record_is_bound_to_its_name() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         vault.set_local_record("a", Some(b"one"))?;
         let records = vault.file.extra.get_mut(LOCAL_RECORDS);
         if let Some(records) = records.and_then(serde_json::Value::as_object_mut) {
@@ -399,7 +593,7 @@ mod tests {
 
     #[test]
     fn a_collection_leaves_the_file_and_comes_back() -> Result<()> {
-        let (mut vault, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+        let mut vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
         let work = vault.add_collection("Work")?.id;
         let item = vault.save(note(&work, "away"), 1)?;
         let stale = vault.detached_copy(&work)?;
@@ -417,7 +611,7 @@ mod tests {
         assert_eq!(vault.reveal(&item.id, "note")?.expose(), "away");
         let personal = vault.collections()?.remove(0).id;
         let copy = vault.detached_copy(&personal)?;
-        let (mut other, _) = Vault::create_in_memory(PASSWORD, "Other", KdfParams::minimum())?;
+        let mut other = Vault::create_in_memory(PASSWORD, "Other", KdfParams::minimum())?;
         assert!(other.attach_collection(&copy).is_err());
         Ok(())
     }

@@ -1,7 +1,7 @@
 /**
  * Recovery and backup, as the engine serves them (`vault.recovery.*`, `vault.backup.*`, window-only). The client names the
- * calls and their shapes only. The access recovery code and the Secret Key cross it as the answer to one call each, to be
- * shown for a moment (the kit, on Reveal) or until the person has written them down (the code), and then dropped.
+ * calls and their shapes only. The access recovery code crosses it as the answer to one call, to be shown until the
+ * person has written it down, and then dropped.
  */
 import type { EngineCall } from "./engine.js";
 import type { SyncSeverity } from "./sync.js";
@@ -38,9 +38,8 @@ export interface RecoveryStatus {
 export interface EmergencyKit {
   account: string;
   generation: number;
-  has_secret_key: boolean;
-  /** Present only when it was asked for. */
-  secret_key?: string;
+  /** Whether this device made the account. */
+  root_device: boolean;
 }
 
 export interface IssuedCode {
@@ -100,13 +99,12 @@ export interface BackupRun extends BackupCounts {
 export function createRecoveryClient(call: EngineCall<RecoveryCommand>) {
   return {
     status: () => call<RecoveryStatus>("vault.recovery.status"),
-    kit: (reveal: boolean) => call<EmergencyKit>("vault.recovery.kit", { reveal }),
+    kit: () => call<EmergencyKit>("vault.recovery.kit"),
     setup: () => call<IssuedCode>("vault.recovery.setup"),
     rotate: () => call<IssuedCode>("vault.recovery.rotate"),
     exportBackup: (path: string, overwrite = false) => call<BackupWritten>("vault.backup.export", { path, overwrite }),
-    /** Into an empty vault slot only. A wrong password or Secret Key writes nothing. Sync is off afterwards. */
-    restoreBackup: (path: string, password: string, secretKey: string) =>
-      call<BackupRestored>("vault.backup.restore", { path, password, secret_key_kit: secretKey }),
+    /** Into an empty vault slot only. A wrong password writes nothing. Sync is off afterwards. */
+    restoreBackup: (path: string, password: string) => call<BackupRestored>("vault.backup.restore", { path, password }),
   };
 }
 
@@ -121,9 +119,8 @@ export function createBackupClient(call: EngineCall<BackupCommand>) {
     configure: (folder: string, everyHours: number | null, keep: number | null) =>
       call<BackupStatus>("vault.backup.configure", { folder, every_hours: everyHours, keep }),
     run: () => call<BackupRun>("vault.backup.run"),
-    /** A full restore in memory with the password and Secret Key. Writes nothing; records the check on success. */
-    drill: (path: string, password: string, secretKey: string) =>
-      call<BackupCounts>("vault.backup.drill", { path, password, secret_key_kit: secretKey }),
+    /** A full restore in memory with the password. Writes nothing; records the check on success. */
+    drill: (path: string, password: string) => call<BackupCounts>("vault.backup.drill", { path, password }),
   };
 }
 
@@ -176,15 +173,10 @@ export function parseBackupForm(form: BackupForm): { folder: string; everyHours:
   return { folder: form.folder.trim(), everyHours, keep };
 }
 
-/** Sends a password and Secret Key once, and drops both however the call ends. */
-export async function spendSecrets<T>(
-  password: string,
-  secretKey: string,
-  call: (password: string, secretKey: string) => Promise<T>,
-  drop: () => void,
-): Promise<T> {
+/** Sends a password once, and drops it however the call ends. */
+export async function spendSecrets<T>(password: string, call: (password: string) => Promise<T>, drop: () => void): Promise<T> {
   try {
-    return await call(password, secretKey.trim());
+    return await call(password);
   } finally {
     drop();
   }

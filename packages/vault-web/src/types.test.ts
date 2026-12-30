@@ -17,9 +17,10 @@ const envelope = { n: "00ff", c: "abcd" };
 const meta = {
   format: VAULT_FORMAT,
   vaultId: "vault_1",
-  kdf: { memoryKib: 19456, iterations: 2, lanes: 1 },
+  kdf: { memoryKib: 65536, iterations: 2, lanes: 1 },
   saltHex: "0011",
-  rootKey: envelope,
+  suite: 1,
+  file: "AAAA",
   deviceId: "dev_1",
 };
 const collection = { id: "col_1", epoch: 1, key: envelope, oldKeys: [], name: envelope };

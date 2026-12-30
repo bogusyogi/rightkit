@@ -1,0 +1,221 @@
+//! A pairing from the invitation to an installed vault, through a relay and an account service in memory. The approving
+//! device, the seals and the roster are the real ones.
+use std::sync::Mutex;
+
+use rightkit_password_vault::{KdfParams, Vault};
+use rightkit_vault_sync::header::{hex_decode, hex_encode, Header};
+use rightkit_vault_sync::{
+    seal_bundle, ApproverSession, BundleContents, Config, DeviceKeys, EnrollTranscript,
+    PairingRequest, PairingReveal, SyncClient,
+};
+
+use super::*;
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const SLOT: &str = "00112233445566778899aabbccddeeff";
+const SECRET: &str = "ffeeddccbbaa99887766554433221100";
+const PASSWORD: &str = "made up words for a test vault";
+
+struct Approver {
+    client: SyncClient,
+    session: Option<ApproverSession>,
+    request: Option<PairingRequest>,
+    nonce_new: [u8; 16],
+    nonce_approver: [u8; 16],
+    header: Value,
+    root: Zeroizing<[u8; 32]>,
+    account: String,
+    inbox: Vec<Value>,
+    code: String,
+}
+
+impl Approver {
+    fn say(&mut self, kind: &str, body: String) {
+        let n = self.inbox.len() + 1;
+        self.inbox
+            .push(json!({"n": n, "from": "approver", "kind": kind, "body": body}));
+    }
+
+    fn hear(&mut self, kind: &str, body: &str) -> R {
+        match kind {
+            "request" => {
+                let sent: Value = serde_json::from_str(body)?;
+                let request = PairingRequest {
+                    account: self.account.clone(),
+                    sign_key: <[u8; 32]>::try_from(
+                        hex_decode(field(&sent, "signKey")?).ok_or("sign key")?,
+                    )
+                    .map_err(|_| "sign key length")?,
+                    enc_key: serde_json::from_value(
+                        sent.get("encKey").cloned().unwrap_or_default(),
+                    )?,
+                    commit: field(&sent, "commit")?.to_string(),
+                };
+                let (session, offer) = self.client.begin_pairing(&request)?;
+                self.nonce_approver = offer.nonce_approver;
+                self.say(
+                    "offer",
+                    json!({
+                        "approver": offer.approver.as_str(),
+                        "root": offer.root.as_str(),
+                        "nonceApprover": hex_encode(&offer.nonce_approver),
+                    })
+                    .to_string(),
+                );
+                self.session = Some(session);
+                self.request = Some(request);
+            }
+            "reveal" => {
+                let sent: Value = serde_json::from_str(body)?;
+                self.nonce_new =
+                    <[u8; 16]>::try_from(hex_decode(field(&sent, "nonceNew")?).ok_or("nonce")?)
+                        .map_err(|_| "nonce length")?;
+                let session = self.session.as_mut().ok_or("no session")?;
+                self.code = session.receive_reveal(&PairingReveal {
+                    nonce_new: self.nonce_new,
+                })?;
+            }
+            "countersignature" => {
+                let session = self.session.as_ref().ok_or("no session")?;
+                let draft = self.client.draft_enrollment(session)?;
+                let new_device = draft.device.as_str().to_string();
+                let approver = self.client.id().as_str().to_string();
+                let root_device = self.client.roster().root().as_str().to_string();
+                self.client
+                    .finish_enrollment(draft, hex_decode(body).ok_or("signature")?)?;
+                let sealed = seal_bundle(
+                    &self.request.as_ref().ok_or("no request")?.enc_key,
+                    &EnrollTranscript {
+                        slot: SLOT,
+                        account: &self.account,
+                        approver: &approver,
+                        new_device: &new_device,
+                        root_device: &root_device,
+                        nonce_new: self.nonce_new,
+                        nonce_approver: self.nonce_approver,
+                        roster_seq: self.client.roster().head_seq(),
+                        roster_head: self.client.roster().head_hash(),
+                    },
+                    &BundleContents {
+                        root: self.root.clone(),
+                        generation: 1,
+                        header_json: self.header.to_string().into_bytes(),
+                    },
+                )?;
+                let bundle = json!({
+                    "roster": self.client.roster().entries(),
+                    "sealed": hex_encode(&sealed),
+                });
+                self.say("bundle", bundle.to_string());
+            }
+            _ => return Err("unexpected message".into()),
+        }
+        Ok(())
+    }
+
+    /// The person confirms on the approving device, which then drafts the entry.
+    fn confirm(&mut self) -> R {
+        let code = self.code.clone();
+        let session = self.session.as_mut().ok_or("no session")?;
+        session.confirm_code(&code)?;
+        let draft = self.client.draft_enrollment(session)?;
+        let body = serde_json::to_string(&draft)?;
+        self.say("draft", body);
+        Ok(())
+    }
+}
+
+struct Cloud(Mutex<Approver>);
+
+impl Http for Cloud {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        _: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), Failure> {
+        let mut approver = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if url.ends_with("/login/email") {
+            return Ok((
+                200,
+                json!({
+                    "account_id": approver.account,
+                    "sync_worker_url": "https://ward-sync.example.test",
+                    "access_ticket": "made-up-ticket",
+                    "ticket_expires_at": 1,
+                    "level1_session": "made-up-session",
+                    "session_expires_at": 1,
+                }),
+            ));
+        }
+        if method == "GET" {
+            return Ok((200, json!({ "messages": approver.inbox })));
+        }
+        let message = body.cloned().unwrap_or_default();
+        let kind = message
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let text = message
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let status = if approver.hear(&kind, &text).is_ok() {
+            200
+        } else {
+            400
+        };
+        Ok((status, Value::Null))
+    }
+}
+
+#[test]
+fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
+    let vault = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())?;
+    let account = vault.account().to_string();
+    let header = Header::from_file(&vault.skeleton_bytes()?).ok_or("header")?;
+    let cloud = Cloud(Mutex::new(Approver {
+        client: SyncClient::create(&account, DeviceKeys::generate()?, Config::default())?,
+        session: None,
+        request: None,
+        nonce_new: [0; 16],
+        nonce_approver: [0; 16],
+        header: header.to_value(),
+        root: Zeroizing::new(*vault.export_root_key()?.expose()),
+        account: account.clone(),
+        inbox: Vec::new(),
+        code: String::new(),
+    }));
+    let held = || cloud.0.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("phone.rkpv");
+    let mut join = Join::begin(
+        &cloud,
+        serde_json::from_value(json!({
+            "vault_path": path,
+            "state_path": dir.path().join("phone.sync"),
+            "email": "ward-dev@example.com",
+            "account_password": "a made up account password",
+            "invitation": format!("RPI1~{account}~{SLOT}~{SECRET}"),
+        }))?,
+    )?;
+    let shown = join.step(&cloud, None)?;
+    assert_eq!(shown.get("screen"), Some(&json!("confirm_code")));
+    assert_eq!(
+        shown.get("code").and_then(Value::as_str),
+        Some(held().code.as_str())
+    );
+    assert!(join.step(&cloud, Some("not it")).is_err());
+    assert!(!path.exists());
+
+    let code = held().code.clone();
+    held().confirm()?;
+    let finished = join.step(&cloud, Some(&code))?;
+    assert_eq!(finished.get("screen"), Some(&json!("done")), "{finished}");
+    assert!(path.exists());
+    Ok(())
+}

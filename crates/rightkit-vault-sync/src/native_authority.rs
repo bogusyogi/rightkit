@@ -898,7 +898,7 @@ struct Query {
     device: Option<DeviceId>,
 }
 fn query_params(query: &str) -> Result<Query> {
-    let (mut after, mut limit, mut device) = (None, None, None);
+    let (mut after, mut limit, mut device, mut compacted) = (None, None, None, None);
     for pair in query.split('&').filter(|part| !part.is_empty()) {
         let (key, value) = pair
             .split_once('=')
@@ -921,6 +921,12 @@ fn query_params(query: &str) -> Result<Query> {
             }
             "device" if device.is_none() => {
                 device = Some(DeviceId::parse(value).map_err(|_| refused(400, "bad_device"))?);
+            }
+            "compacted" if compacted.is_none() => {
+                if value != "0" && value != "1" {
+                    return Err(refused(400, "bad_request"));
+                }
+                compacted = Some(value == "1");
             }
             _ => return Err(refused(400, "bad_request")),
         }

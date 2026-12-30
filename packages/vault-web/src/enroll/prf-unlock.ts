@@ -1,7 +1,7 @@
 // Remembered-browser passkey (WebAuthn PRF) unlock controller for the unlock screen. Checks whether passkey unlock is
 // wired, supported by this browser and enrolled for the stored vault; runs the WebAuthn PRF assertion and hands the
 // 32-byte output straight to `session.unlockPrf`, zeroing it on every path. When PRF is unsupported, cancelled or stale,
-// the password + Secret Key unlock form stays ready as an honest fallback. The app owns the markup and every sentence.
+// the master password unlock form stays ready as an honest fallback. The app owns the markup and every sentence.
 import { createStore, type Observable } from "../observable.js";
 import type { VaultSession } from "../session.js";
 import type { EnrollClient } from "./client.js";
@@ -100,7 +100,7 @@ export function createPrfUnlock(options: PrfUnlockOptions): PrfUnlock {
           store.set({ error: options.describe(error) });
         }
       } finally {
-        output?.fill(0);
+        if (output !== undefined && output.byteLength > 0) output.fill(0);
         store.set({ busy: false });
       }
     },

@@ -5,12 +5,18 @@
 import type { EngineCall } from "./engine.js";
 
 /** The commands of the generator client. */
-export type GeneratorCommand = "vault.generate.passphrase" | "vault.generate.username";
+export type GeneratorCommand = "vault.generate.passphrase" | "vault.generate.pin" | "vault.generate.username";
 
 /** The commands of the kept-values client. */
 export type KeptCommand = "vault.generated.clear" | "vault.generated.forget" | "vault.generated.keep" | "vault.generated.list" | "vault.generated.reveal";
 
 export type GeneratedKind = "password" | "passphrase" | "username";
+export type GeneratorMode = GeneratedKind | "pin";
+
+export interface PinOptions {
+  /** Digits, 4 to 12. The engine uses 6 when omitted. */
+  length?: number;
+}
 
 /** A kept value without its content. `length` is in characters. `at` is Unix seconds. */
 export interface KeptValue {
@@ -40,6 +46,7 @@ export type UsernameStyle = "words" | "random";
 export function createGeneratorClient(call: EngineCall<GeneratorCommand>) {
   return {
     passphrase: (options: PassphraseOptions) => call<PassphraseResult>("vault.generate.passphrase", { ...options }),
+    pin: async (options: PinOptions = {}): Promise<string> => (await call<{ value: string }>("vault.generate.pin", { ...options })).value,
     username: async (style: UsernameStyle): Promise<string> => (await call<{ value: string }>("vault.generate.username", { style })).value,
   };
 }

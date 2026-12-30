@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon-lan"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The host layer of rightkit-daemon: loopback HTTP host, LAN discovery, and the current-user-only local host, transport and peer checks."

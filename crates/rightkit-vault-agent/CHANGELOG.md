@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Added grant lifecycle (`vault.grant.*`), owner presence checks (`OwnerCheck` / `SystemOwnerCheck`), system SSH agent host (`vault.agent.ssh_system.*`), Ed25519 per-request signing (`wire`), browser fill sink (`FillSink`), and persisted 15-minute Tier-2 token revocation leases.
+- Updated to `rightkit-password-vault` 0.4.0 and `rightkit-vault-ssh` 0.2.2.
+
 ## 0.3.0
 
 - **Breaking:** `vault.agent.hello` needs `principal_token`, the capability token of that pairing, as well as the paired program and OS user. Missing answers `token_required`, wrong answers `denied`.

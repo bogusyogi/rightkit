@@ -1,13 +1,13 @@
-//! Device identity: an Ed25519 signing pair and an X25519 encryption pair, and a device id derived from both public
-//! keys, so an id cannot be attached to keys it does not belong to.
+//! Device identity: an Ed25519 signing pair and an X-Wing (X25519 with ML-KEM-768) key pair for receiving wraps,
+//! and a device id derived from both public keys, so an id cannot be attached to keys it does not belong to.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use x25519_dalek::{PublicKey, SharedSecret, StaticSecret};
 use zeroize::Zeroizing;
 
 use crate::codec::{hex_decode, hex_encode, random_array, sha256, Enc};
 use crate::error::{Error, Result};
+use crate::hybrid::{self, KemKey};
 
 /// 32 lower-case hex characters: the first 16 bytes of SHA-256 over a domain label and both public keys.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
@@ -15,10 +15,10 @@ use crate::error::{Error, Result};
 pub struct DeviceId(String);
 
 impl DeviceId {
-    pub fn derive(sign_key: &[u8; 32], enc_key: &[u8; 32]) -> DeviceId {
-        let mut e = Enc::new("rightkit-vault-sync/device-id/1");
+    pub fn derive(sign_key: &[u8; 32], enc_key: &KemKey) -> DeviceId {
+        let mut e = Enc::new("rightkit-vault-sync/device-id/2");
         e.bytes(sign_key);
-        e.bytes(enc_key);
+        e.bytes(enc_key.as_bytes());
         let digest = sha256(&e.finish());
         DeviceId(hex_encode(digest.get(..16).unwrap_or(&digest)))
     }
@@ -47,9 +47,9 @@ impl core::fmt::Display for DeviceId {
 /// The keys of one device. The secrets never leave it and are zeroed on drop.
 pub struct DeviceKeys {
     signing: SigningKey,
-    enc: StaticSecret,
+    enc_seed: Zeroizing<[u8; 32]>,
     sign_key: [u8; 32],
-    enc_key: [u8; 32],
+    enc_key: KemKey,
     id: DeviceId,
 }
 
@@ -64,12 +64,11 @@ impl DeviceKeys {
     pub fn from_seeds(sign_seed: &[u8; 32], enc_seed: &[u8; 32]) -> Result<DeviceKeys> {
         let signing = SigningKey::from_bytes(sign_seed);
         let sign_key = signing.verifying_key().to_bytes();
-        let enc = StaticSecret::from(*enc_seed);
-        let enc_key = PublicKey::from(&enc).to_bytes();
+        let enc_key = hybrid::public_of(enc_seed)?;
         let id = DeviceId::derive(&sign_key, &enc_key);
         Ok(DeviceKeys {
             signing,
-            enc,
+            enc_seed: Zeroizing::new(*enc_seed),
             sign_key,
             enc_key,
             id,
@@ -84,21 +83,23 @@ impl DeviceKeys {
         self.sign_key
     }
 
-    pub fn enc_public(&self) -> [u8; 32] {
-        self.enc_key
+    pub fn enc_public(&self) -> KemKey {
+        self.enc_key.clone()
     }
 
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {
         self.signing.sign(message).to_bytes().to_vec()
     }
 
-    /// X25519 agreement. A low-order peer key is refused.
-    pub(crate) fn agree(&self, peer: &[u8; 32]) -> Result<SharedSecret> {
-        let shared = self.enc.diffie_hellman(&PublicKey::from(*peer));
-        if !shared.was_contributory() {
-            return Err(Error::BadKey);
-        }
-        Ok(shared)
+    /// Open a wrap sealed to this device's X-Wing key.
+    pub(crate) fn open_sealed(
+        &self,
+        encapsulated: &[u8],
+        info: &[u8],
+        aad: &[u8],
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>> {
+        hybrid::open(&self.enc_seed, encapsulated, info, aad, sealed)
     }
 }
 
@@ -114,20 +115,4 @@ pub(crate) fn verify(public: &[u8; 32], message: &[u8], signature: &[u8]) -> Res
     let raw: [u8; 64] = signature.try_into().map_err(|_| Error::BadSignature)?;
     key.verify_strict(message, &Signature::from_bytes(&raw))
         .map_err(|_| Error::BadSignature)
-}
-
-/// An ephemeral X25519 pair for one key wrap.
-pub(crate) fn ephemeral() -> Result<(StaticSecret, [u8; 32])> {
-    let seed = Zeroizing::new(random_array::<32>()?);
-    let secret = StaticSecret::from(*seed);
-    let public = PublicKey::from(&secret).to_bytes();
-    Ok((secret, public))
-}
-
-pub(crate) fn agree_ephemeral(secret: &StaticSecret, peer: &[u8; 32]) -> Result<SharedSecret> {
-    let shared = secret.diffie_hellman(&PublicKey::from(*peer));
-    if !shared.was_contributory() {
-        return Err(Error::BadKey);
-    }
-    Ok(shared)
 }

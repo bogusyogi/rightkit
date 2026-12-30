@@ -63,7 +63,9 @@ use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
 mod acl;
+mod data_protection;
 pub use acl::AccessProof;
+pub use data_protection::{delete_group_secret, set_group_secret, GroupPresence};
 
 type OSStatus = i32;
 

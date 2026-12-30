@@ -23,6 +23,29 @@ pub enum AdmittedRoute {
     OwnerClaim,
     DeviceChallenge,
     DeviceSession,
+    AuthChallenge {
+        caller: ChallengeCaller,
+    },
+    AuthProve {
+        address: String,
+    },
+    AuthRotate {
+        caller: RotateCaller,
+        address: String,
+    },
+    AuthHeader {
+        reader: HeaderReader,
+    },
+    PutAuthHeader {
+        scope: Scope,
+    },
+    AuthRecover {
+        ticket: String,
+    },
+    AuthEnroll {
+        scope: Scope,
+        erase_cutoff_ms: i64,
+    },
     ListRoster {
         scope: Scope,
     },
@@ -119,6 +142,7 @@ pub enum AdmittedRoute {
     },
     PullLog {
         scope: Scope,
+        device: Option<DeviceId>,
     },
 }
 
@@ -165,6 +189,7 @@ impl AdmittedRoute {
                 | Self::Health
                 | Self::DeviceChallenge
                 | Self::DeviceSession
+                | Self::AuthProve { .. }
                 | Self::RecoveryChallenge
                 | Self::RecoveryWebAuthnChallenge
                 | Self::RecoverySession
@@ -187,7 +212,13 @@ impl AdmittedRoute {
             | Self::EraseAccount { .. }
             | Self::ZoneChanges { .. }
             | Self::ZoneGetRecord { .. }
-            | Self::PullLog { .. } => 0,
+            | Self::PullLog { .. }
+            | Self::AuthChallenge { .. }
+            | Self::AuthHeader { .. } => 0,
+            Self::PutAuthHeader { .. } => VAULT_HEADER_MAX_BYTES + 64,
+            Self::AuthEnroll { .. } => ROSTER_POST_MAX_BODY_BYTES,
+            Self::AuthRecover { .. } => AUTH_BODY_MAX_BYTES,
+            Self::AuthProve { .. } | Self::AuthRotate { .. } => AUTH_BODY_MAX_BYTES,
             Self::OwnerClaim => MAX_ROSTER_ENTRY_BYTES + 1024,
             Self::AppendRoster { .. } | Self::ZonePrepare { .. } => ROSTER_POST_MAX_BODY_BYTES,
             Self::PutCheckpoint { .. } => CHECKPOINT_POST_MAX_BODY_BYTES,
