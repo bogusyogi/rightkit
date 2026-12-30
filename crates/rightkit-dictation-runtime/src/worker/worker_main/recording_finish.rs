@@ -486,7 +486,7 @@ impl Worker {
                     session_id: sid,
                     result,
                     audio_secs: Some(audio_secs(&session.buffer)),
-                    send_enter: send_enter && trigger_removed,
+                    send_enter,
                     standalone_action: None,
                     stage_metrics: RecordingStageMetrics {
                         vad_observed_frame_count: vad_aggregate.map(|value| value.0),
@@ -635,7 +635,7 @@ impl Worker {
             session_id: sid,
             result,
             audio_secs: Some(audio_secs(&session.buffer)),
-            send_enter: send_enter && cut_status != crate::worker::ControlCutStatus::Unresolved,
+            send_enter,
             standalone_action: None,
             stage_metrics: RecordingStageMetrics {
                 vad_observed_frame_count: vad_aggregate.map(|value| value.0),
