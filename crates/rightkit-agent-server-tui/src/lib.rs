@@ -2,10 +2,13 @@
 //! here depends on the server's routes or runtime: the server hands those in as a [`ServerHost`].
 
 mod server_host;
+#[doc(hidden)]
 pub mod tui_host;
+#[doc(hidden)]
 pub mod tui_image_input;
 mod tui_inspection;
 mod tui_panes;
+#[doc(hidden)]
 pub mod tui_projects;
 
 pub use server_host::ServerHost;
