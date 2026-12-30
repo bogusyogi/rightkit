@@ -602,13 +602,14 @@ mod tests {
         assert!(mac_developer_id_requirement("ABC1234567", "x\" or true").is_none());
     }
 
+    /// Gate, which starts these tests, is signed itself: the signers here are ones nothing is signed by.
     #[test]
-    fn parent_signature_check_refuses_unsigned_test_runner() {
+    fn parent_signature_check_refuses_a_parent_of_another_signer() {
         let policy = super::PeerPolicy::signed_by(super::SigningIdentity::MacTeamId(
-            "6KLGD3LLKF".to_string(),
+            "ABC1234567".to_string(),
         ))
         .or_signed_by(super::SigningIdentity::WindowsCommonName(
-            "Damned Ventures LLC".to_string(),
+            "Example Signer LLC".to_string(),
         ));
         assert!(super::verify_parent_signed(&policy).is_err());
         assert!(super::verify_parent_signed(&super::PeerPolicy::default()).is_err());
