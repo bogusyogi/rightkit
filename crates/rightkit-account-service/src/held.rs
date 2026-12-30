@@ -8,6 +8,7 @@ use crate::cloudflare::Grant;
 
 /// With a sweep once a minute, nothing is kept longer than 15 minutes.
 const HOLD_MS: i64 = 14 * 60_000;
+/// Of one kind of key (what stands before its `|`), so that recoveries cannot take the room of accounts.
 const MAX_KEYS: usize = 1000;
 /// Of one account: each failed try leaves one.
 const MAX_EACH: usize = 5;
@@ -38,7 +39,9 @@ impl HeldPermissions {
     pub(crate) fn keep(&self, key: String, grant: Grant, now_ms: i64) -> Option<i64> {
         self.drop_expired(now_ms);
         let mut held = self.held();
-        if held.len() >= MAX_KEYS && !held.contains_key(&key) {
+        let kind = key.split('|').next().unwrap_or_default().to_owned() + "|";
+        let of_kind = held.keys().filter(|k| k.starts_with(&kind)).count();
+        if of_kind >= MAX_KEYS && !held.contains_key(&key) {
             return None;
         }
         let each = held.entry(key).or_default();
@@ -103,5 +106,15 @@ mod tests {
             assert!(held.keep("a".to_owned(), grant(), 0).is_some());
         }
         assert_eq!(held.keep("a".to_owned(), grant(), 0), None);
+    }
+
+    #[test]
+    fn recoveries_do_not_take_the_room_of_accounts() {
+        let held = HeldPermissions::default();
+        for n in 0..MAX_KEYS {
+            assert!(held.keep(format!("recovery|{n}"), grant(), 0).is_some());
+        }
+        assert_eq!(held.keep("recovery|more".to_owned(), grant(), 0), None);
+        assert!(held.keep("account|a".to_owned(), grant(), 0).is_some());
     }
 }

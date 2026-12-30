@@ -1377,10 +1377,16 @@ fn recovery_key(token: &str) -> String {
     format!("recovery|{}", digest_hex(&[token.as_bytes()]))
 }
 
-/// The first character and the domain of an email sign-in. No other sign-in has an address here.
+/// The first character and the domain of an email sign-in, and the domain alone where one character says too much. No
+/// other sign-in has an address here.
 fn masked_email(login_identity: &str) -> Option<String> {
     let (local, domain) = login_identity.strip_prefix("email:")?.rsplit_once('@')?;
-    Some(format!("{}...@{domain}", local.chars().next()?))
+    let mut chars = local.chars();
+    let first = chars.next()?;
+    Some(match chars.nth(1) {
+        Some(_) => format!("{first}...@{domain}"),
+        None => format!("...@{domain}"),
+    })
 }
 
 /// The `/v2/owner/claim` body: the client's root entry with the proof key, salt and cost the
@@ -1448,6 +1454,20 @@ mod tests {
     impl Provisioner for NoProvisioner {
         async fn provision(&self, _: &str, _: &ProvisionRequest) -> Result<String> {
             Err(Error::upstream())
+        }
+    }
+
+    #[test]
+    fn a_masked_address_is_never_the_whole_one() {
+        for (login, shown) in [
+            ("email:someone@example.com", Some("s...@example.com")),
+            ("email:abc@example.com", Some("a...@example.com")),
+            ("email:ab@example.com", Some("...@example.com")),
+            ("email:a@example.com", Some("...@example.com")),
+            ("email:@example.com", None),
+            ("shop:12", None),
+        ] {
+            assert_eq!(super::masked_email(login).as_deref(), shown, "{login}");
         }
     }
 

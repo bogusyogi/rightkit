@@ -238,8 +238,8 @@ async fn bound_buckets<O: Outbound>(
     settings
         .get("bindings")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .ok_or_else(setup_failed)?
+        .iter()
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("r2_bucket"))
         .map(|b| -> Result<R2BindingSpec> {
             let text = |name: &str| b.get(name).and_then(Value::as_str).map(str::to_owned);

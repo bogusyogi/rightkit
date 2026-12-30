@@ -2409,7 +2409,7 @@ fn several_vaults_are_listed_to_the_owner_and_no_one_elses() -> Outcome {
         .ok_or("no vaults")?;
     assert_eq!(vaults.len(), 2, "{body}");
     assert!(vaults.contains(&json!({
-        "id": first, "created_at": NOW / 1000, "email_masked": "a...@example.com"
+        "id": first, "created_at": NOW / 1000, "email_masked": "...@example.com"
     })));
     assert!(vaults.contains(&json!({"id": "acct_old", "email_masked": "o...@example.com"})));
 
