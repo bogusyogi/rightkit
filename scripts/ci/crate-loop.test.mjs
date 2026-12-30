@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { builtSources, changedSince, featureList, finished, freshen, loop, testPrograms, told } from "./crate-loop.mjs";
+import { builtSources, changedSince, featureList, finished, freshen, loop, run, testPrograms, told } from "./crate-loop.mjs";
 
 const root = path.resolve("/w");
 const pkg = (name, ...deps) => ({ name, id: `id-${name}`, manifest_path: path.join(root, "crates", name, "Cargo.toml"), dependencies: deps.map((d) => ({ name: d })) });
@@ -87,4 +87,15 @@ test("clippy's own lines say what a lint-only run finished", () => {
 
 test("a part that does not exist is refused before anything runs", async () => {
   await assert.rejects(loop({ crates: [], root: ".", target: "/nonexistent", out: "/nonexistent", part: "both" }), /--part is one of/);
+});
+
+test("a stuck program is ended at its limit and its log names the stuck test", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-loop-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = path.join(dir, "log");
+  const stuck = 'console.log("test hangs has been running for over 60 seconds"); setInterval(() => {}, 1000);';
+  const { code, seconds } = await run(process.execPath, ["-e", stuck], { cwd: dir, env: process.env, log, limit: 1500 });
+  assert.equal(code, 124);
+  assert.ok(seconds < 20);
+  assert.match(told(fs.readFileSync(log, "utf8")), /test hangs has been running[\s\S]*not finished after 1\.5 s/);
 });

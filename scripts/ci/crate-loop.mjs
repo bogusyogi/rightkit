@@ -5,7 +5,7 @@
 //   node scripts/ci/crate-loop.mjs run --crates "a b" --out DIR [--part all|tests|lint|docs]
 // On Windows each part has a machine and a kept build of its own. A part's kept build is never given to another: the list of what is
 // built speaks only for the part that wrote it.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { crateList, gateFeatures } from "./measure-build.mjs";
 
 const SOURCES = "crate-loop-sources.json";
+// The slowest test program of the 106 measured took 19 s.
+const TEST_LIMIT = 180_000;
 export const PARTS = ["all", "tests", "lint", "docs"];
 // Older than anything Cargo builds, so a file with this time never makes a build look out of date.
 const OLD = new Date("2020-01-01T00:00:00Z");
@@ -105,8 +107,9 @@ export function testPrograms(text, packages) {
   return [...found.values()];
 }
 
-/** Runs one program with its output in a file. It ends with the program itself, not with what that leaves running. */
-function run(cmd, args, { cwd, env, log }) {
+/** Runs one program with its output in a file. It ends with the program itself, not with what that leaves running, and after `limit`
+ * milliseconds with code 124: one stuck test would otherwise hold the whole run until GitHub ends it, without a word about which. */
+export function run(cmd, args, { cwd, env, log, limit }) {
   const started = performance.now();
   const fd = fs.openSync(log, "w");
   return new Promise((resolve) => {
@@ -114,10 +117,17 @@ function run(cmd, args, { cwd, env, log }) {
     const end = (code) => {
       if (over) return;
       over = true;
+      clearTimeout(timer);
       fs.closeSync(fd);
       resolve({ code, seconds: Math.round((performance.now() - started) / 100) / 10 });
     };
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", fd, fd] });
+    const timer = limit && setTimeout(() => {
+      fs.writeSync(fd, `\nfailures:\n\nnot finished after ${limit / 1000} s and ended; a test above without a result is the stuck one\n`);
+      if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore" });
+      else child.kill("SIGKILL");
+      end(124);
+    }, limit);
     child.on("error", () => end(127));
     child.on("exit", (code) => end(code ?? 128));
   });
@@ -161,7 +171,7 @@ export async function loop({ crates, root, target, out, part = "all", cargo = "c
       // In the user's own temporary folder, by its long name: a sandboxed child may not read another drive's folders.
       const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "crate-loop-"));
       const log = path.join(out, `${program.crate}-${program.name.replace(/[^A-Za-z0-9_-]+/g, "-")}.log`);
-      const r = await run(program.exe, [], { cwd: program.dir, env: { ...process.env, CARGO_MANIFEST_DIR: program.dir, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, log });
+      const r = await run(program.exe, [], { cwd: program.dir, env: { ...process.env, CARGO_MANIFEST_DIR: program.dir, TMPDIR: tmp, TMP: tmp, TEMP: tmp }, log, limit: TEST_LIMIT });
       results.push({ crate: program.crate, program: program.name, ...r });
       if (r.code !== 0) failed.push({ step: `${program.crate} ${program.name}`, log });
     }
@@ -190,6 +200,9 @@ export function told(text, most = 400) {
     errors.push("");
   }
   const at = lines.findIndex((line) => line === "failures:");
+  // libtest says after a minute which test still runs.
+  const slow = lines.filter((line) => /has been running for over \d+ seconds/.test(line));
+  if (slow.length > 0 && at >= 0) return [...slow, ...lines.slice(at, at + most)].join("\n");
   return (errors.length > 0 ? errors : at >= 0 ? lines.slice(at, at + most) : lines.slice(-80)).join("\n");
 }
 
