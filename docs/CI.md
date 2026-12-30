@@ -333,8 +333,11 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
 All the crates are taken together: tests are built, clippy runs with warnings as errors, the test programs run side by side, then
 the examples in the docs. One crate's error does not hide another's. The build is kept, also after a failure, and the next run on that
 system compiles only what changed. A broken file never passes on an old build: only files whose crate finished count as built.
-On Windows the tests (in two halves), clippy and the examples run on four machines at the same time, each with a kept build of its own.
-Measured on 30 December 2026 with the 34 crates of the CodeRight split: Linux 6 minutes 11 with one crate to rebuild.
+The parts run on machines of their own at the same time: on Windows two halves of the tests, clippy and the examples; on Linux the tests,
+and clippy with the examples. Each list of crates keeps its own build, so name the same crates in every round.
+Measured on 30 December 2026 with the 34 crates of the CodeRight split, all green: Windows 5 minutes 14 after a change in one crate and
+9 minutes 9 after a change in four that most others use; Linux, still on one machine, 9 minutes 53 for the second. From nothing at all, after a
+new toolchain, Windows took 14 minutes 37 and Linux 9 minutes 30.
 
 - Never loop with `measure-build.yml`. It is the stopwatch: always cold, one machine per crate, and 34 crates build the same
   outside libraries 34 times.

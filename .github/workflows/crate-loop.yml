@@ -25,11 +25,11 @@ permissions:
 jobs:
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
-    # Windows starts and links programs slowest, so its four parts run at the same time, each on a kept build of its own.
+    # The parts run at the same time, each on a kept build of its own. Windows starts and links programs slowest, so it has four.
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.system == 'windows' && '["tests-1", "tests-2", "lint", "docs"]' || '["all"]') }}
+        part: ${{ fromJSON(inputs.system == 'windows' && '["tests-1", "tests-2", "lint", "docs"]' || inputs.system == 'linux' && '["tests", "checks"]' || '["all"]') }}
     runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
     timeout-minutes: 45
     defaults:
