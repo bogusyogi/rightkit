@@ -19,6 +19,15 @@ use rightkit_vault_sync::{
 };
 use serde_json::{json, Value};
 
+/// What only this program's tests use of the driver support.
+#[path = "driver_cases/driver_only.rs"]
+mod driver_only;
+
+use driver_only::{MemKey, NoAgent};
+
+#[path = "driver_cases/forgot.rs"]
+mod forgotten_password;
+
 #[path = "driver_cases/locks.rs"]
 mod locked_window;
 /// Password changes with an unknown outcome, and removing a device without the password.
@@ -848,14 +857,7 @@ fn an_older_backup_beside_newer_sync_state_deletes_nothing_elsewhere() -> R {
     second.sync()?;
     assert_eq!(second.titles()?, ["new", "old"]);
     first.run("vault.lock", json!({}))?;
-    let again = || {
-        Device::open(
-            first.folder.clone(),
-            first.store.clone(),
-            first.key.clone(),
-            server.clone(),
-        )
-    };
+    let again = || Device::open(first.folder.clone(), first.store.clone(), server.clone());
 
     // Put back by hand: the items the file does not know are reported, not deleted.
     std::fs::write(first.file("rkpv"), older).map_err(io)?;
@@ -1812,10 +1814,8 @@ fn driver_retries_once_on_401_device_token_needed_through_device_session() -> R 
     let dev = Device {
         folder,
         store,
-        key,
         commands: host.commands(Arc::new(vault)),
         handle: Kept::default(),
-        on_connect: OnConnect::default(),
     };
 
     dev.run(

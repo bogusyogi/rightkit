@@ -22,6 +22,10 @@ fn a_locked_window_is_refused_every_command_while_the_extension_is_open() -> R {
         "vault.travel.status",
     ];
     for method in SYNC_METHODS {
+        // Made for a locked window (`forgot.rs`).
+        if *method == "vault.sync.take_header" {
+            continue;
+        }
         let answer = first.try_run(method, json!({}));
         if without_the_vault.contains(method) {
             let answer = answer.map_err(|e| format!("{method}: {}", e.code))?;
@@ -52,7 +56,8 @@ fn lock_between_saving_and_serving(with_extension: bool) -> R {
     }
     let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
     let (release, released) = std::sync::mpsc::channel::<()>();
-    *held(&first.on_connect) = Some(Box::new(move || {
+    let on_connect = held(&server.0).on_connect.clone();
+    *held(&on_connect) = Some(Box::new(move || {
         let _told = entered_tx.send(());
         let _waited = released.recv_timeout(std::time::Duration::from_secs(30));
     }));

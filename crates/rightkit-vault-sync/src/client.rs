@@ -297,6 +297,18 @@ impl SyncClient {
         SyncClient::blank(account, keys, cfg, root)
     }
 
+    /// Follows the server's later device list entries, each verified against the one before it, to judge one record
+    /// signed by a device enrolled since this state was saved. For a client that is then dropped.
+    #[cfg(feature = "driver")]
+    pub(crate) fn follow_roster(&mut self, entries: &[RosterEntry]) -> Result<()> {
+        let held = self.st.confirmed.head_seq();
+        for entry in entries.iter().filter(|entry| entry.seq > held) {
+            self.st.confirmed.apply(entry)?;
+        }
+        self.st.roster = self.st.confirmed.clone();
+        Ok(())
+    }
+
     // ---- reading ------------------------------------------------------------------------------------------
 
     pub fn id(&self) -> &DeviceId {

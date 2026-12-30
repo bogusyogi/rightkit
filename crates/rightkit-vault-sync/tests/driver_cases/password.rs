@@ -197,7 +197,7 @@ fn keeping_handle(
         vault_file: vault_file.clone(),
         settings_dir: device.folder.join("data").join("sync"),
         store: device.store.clone(),
-        device_key: Arc::new(device.key.clone()),
+        device_key: Arc::new(StoreKey(device.store.clone())),
         format_prefix: "example".into(),
         notice: |_| {},
         connect: Arc::new(move |_, _, _, _| Ok(Box::new(server.clone()))),
@@ -207,7 +207,7 @@ fn keeping_handle(
     let vault = VaultCommands::new(
         vault_file,
         KdfParams::minimum(),
-        Box::new(device.key.clone()),
+        Box::new(StoreKey(device.store.clone())),
     )
     .with_agent(host.hook(Arc::new(keep)));
     device.commands = host.commands(Arc::new(vault));

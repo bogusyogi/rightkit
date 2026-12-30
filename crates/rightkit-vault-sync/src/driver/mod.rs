@@ -205,6 +205,7 @@ pub const SYNC_METHODS: &[&str] = &[
     "vault.sync.sign_in",
     "vault.sync.sign_in_begin",
     "vault.sync.sign_in_finish",
+    "vault.sync.take_header",
 ];
 
 /// The part of [`SYNC_METHODS`] a window may ask by itself, on a timer. It does not keep the vault unlocked.
@@ -264,6 +265,7 @@ const JOIN_METHODS: &[&str] = &[
     "vault.sync.sign_in",
     "vault.sync.sign_in_begin",
     "vault.sync.sign_in_finish",
+    "vault.sync.take_header",
 ];
 
 /// The longest bearer token `vault.sync.set_token` stores.
@@ -1102,6 +1104,13 @@ impl SyncHost {
 
     /// Whether the window may ask `method` now.
     fn admit(&self, method: &str) -> JobResult<()> {
+        // For a forgotten password, so only while the window is locked, whatever else is open.
+        if method == "vault.sync.take_header" {
+            return match self.window_open() {
+                true => Err(refuse("unlocked", "the vault is already unlocked")),
+                false => Ok(()),
+            };
+        }
         if self.window_open() || LOCKED_WINDOW_METHODS.contains(&method) {
             return Ok(());
         }

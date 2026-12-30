@@ -622,7 +622,6 @@ impl VaultCommands {
 
     /// What a lock of the window does beside closing it: nothing bound to it outlives it.
     fn window_closed(&self) {
-        #[cfg(feature = "protected-unlock")]
         self.lock_epoch.fetch_add(1, Ordering::SeqCst);
         self.owner
             .lock()
@@ -653,7 +652,6 @@ impl VaultCommands {
             }
             surfaces.sessions.retain(|s| Some(s.digest) != who.session);
         }
-        #[cfg(feature = "protected-unlock")]
         self.lock_epoch.fetch_add(1, Ordering::SeqCst);
         self.drop_unheld(slot);
     }
@@ -693,7 +691,6 @@ impl VaultCommands {
     pub(crate) fn lock_for_sleep(&self) -> JobResult<()> {
         self.with_held(|slot| {
             // A verification that is waiting must not open anything afterwards.
-            #[cfg(feature = "protected-unlock")]
             self.lock_epoch.fetch_add(1, Ordering::SeqCst);
             let keep = {
                 let mut surfaces = state(&self.surfaces);

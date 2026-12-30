@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- `vault.status {lock_generation: true}` and `vault.unlock {password, lock_generation}`: an unlock asked for after a wait is refused with `locked_meanwhile` when there was a lock since; `VaultHandle::lock_generation`.
+
 ## 0.4.4
 
 - `VaultHandle::as_engine` for the engine's own work, refused only when no surface is open; `vault.extension.decide` for what an open extension waits for while the window is locked.

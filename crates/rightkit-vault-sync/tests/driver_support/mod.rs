@@ -34,6 +34,8 @@ pub fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[derive(Default, Clone)]
 pub struct Log {
+    /// Run once, when sync next connects to this server.
+    pub on_connect: OnConnect,
     pub roster: Vec<RosterEntry>,
     pub ops: Vec<ServerOp>,
     pub links: Vec<Hash>,
@@ -110,19 +112,6 @@ pub fn auth_of(log: &mut Log) -> Answer<Option<&mut Auth>> {
 
 #[derive(Default, Clone)]
 pub struct MemServer(pub Arc<Mutex<Log>>);
-
-impl MemServer {
-    /// Empties every put a later operation names as a parent, as log compaction does.
-    pub fn compact(&self) {
-        let mut log = held(&self.0);
-        let named: Vec<String> = log.ops.iter().flat_map(|s| s.op.parents.clone()).collect();
-        for stored in &mut log.ops {
-            if named.contains(&stored.op.revision) {
-                stored.op.ciphertext.clear();
-            }
-        }
-    }
-}
 
 pub type Answer<T> = Result<T, TransportError>;
 
@@ -467,19 +456,22 @@ impl Backend for MemKeychain {
     }
 }
 
-#[derive(Default, Clone)]
-pub struct MemKey(pub Arc<Mutex<Option<Vec<u8>>>>);
+/// The vault's own device key, kept in the device's credential store, so a device opened again finds it.
+pub struct StoreKey(pub Store);
 
-impl DeviceKeyStore for MemKey {
+const VAULT_KEY: &str = "vault-device-key";
+
+impl DeviceKeyStore for StoreKey {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        Ok(held(&self.0).clone().map(Zeroizing::new))
+        let kept = self.0.get(VAULT_KEY).map_err(|e| e.to_string())?;
+        Ok(kept.map(|secret| Zeroizing::new(secret.expose_bytes().to_vec())))
     }
     fn save(&self, key: &[u8]) -> Result<(), String> {
-        *held(&self.0) = Some(key.to_vec());
-        Ok(())
+        let secret = Secret::from_bytes(key.to_vec());
+        self.0.set(VAULT_KEY, &secret).map_err(|e| e.to_string())
     }
     fn clear(&self) -> Result<(), String> {
-        *held(&self.0) = None;
+        self.0.delete(VAULT_KEY).map_err(|e| e.to_string())?;
         Ok(())
     }
 }
@@ -489,7 +481,7 @@ pub type Kept = Arc<Mutex<Option<VaultHandle>>>;
 
 pub struct Keeps(pub Kept);
 
-/// Run once, when sync next connects to a server.
+/// What a device runs as it connects.
 pub type OnConnect = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl AgentHook for Keeps {
@@ -507,30 +499,11 @@ impl AgentHook for Keeps {
     }
 }
 
-pub struct NoAgent;
-
-impl AgentHook for NoAgent {
-    fn call(
-        &self,
-        _: &Caller<'_>,
-        method: &str,
-        _: &Value,
-        _: &VaultAccess<'_>,
-    ) -> JobResult<Value> {
-        Err(JobError::new("unknown_method", method))
-    }
-    fn on_lock(&self) {}
-    fn connection_closed(&self, _: u64) {}
-    fn attach_vault(&self, _: VaultHandle) {}
-}
-
 pub struct Device {
     pub folder: PathBuf,
     pub store: Store,
-    pub key: MemKey,
     pub commands: Arc<dyn CommandSet>,
     pub handle: Kept,
-    pub on_connect: OnConnect,
 }
 
 impl Device {
@@ -548,24 +521,22 @@ impl Device {
         Device::open(
             folder,
             Store::open(StoreConfig::new(namespace).backend(keychain)),
-            MemKey::default(),
             server.clone(),
         )
     }
 
-    pub fn open(folder: PathBuf, store: Store, key: MemKey, server: MemServer) -> R<Device> {
+    pub fn open(folder: PathBuf, store: Store, server: MemServer) -> R<Device> {
         let vault_file = folder.join("data").join("personal.rkpv");
-        let on_connect = OnConnect::default();
-        let connecting = Arc::clone(&on_connect);
         let host = SyncHost::new(DriverConfig {
             vault_file: vault_file.clone(),
             settings_dir: folder.join("data").join("sync"),
             store: store.clone(),
-            device_key: Arc::new(key.clone()),
+            device_key: Arc::new(StoreKey(store.clone())),
             format_prefix: "example".into(),
             notice: |_| {},
             connect: Arc::new(move |_, _, _, _| {
-                let run = held(&connecting).take();
+                let hook = held(&server.0).on_connect.clone();
+                let run = held(&hook).take();
                 if let Some(run) = run {
                     run();
                 }
@@ -574,15 +545,13 @@ impl Device {
         });
         let kdf = KdfParams::minimum();
         let handle = Kept::default();
-        let vault = VaultCommands::new(vault_file, kdf, Box::new(key.clone()))
+        let vault = VaultCommands::new(vault_file, kdf, Box::new(StoreKey(store.clone())))
             .with_agent(host.hook(Arc::new(Keeps(Arc::clone(&handle)))));
         Ok(Device {
             folder,
             store,
-            key,
             commands: host.commands(Arc::new(vault)),
             handle,
-            on_connect,
         })
     }
 
@@ -697,6 +666,54 @@ pub fn first_device(server: &MemServer) -> R<Device> {
     )?;
     device.sync()?;
     Ok(device)
+}
+
+// ---- a password reset elsewhere -----------------------------------------------------------------------------------
+
+pub const NEW: &str = "violet anchor pudding 41";
+
+/// What `GET /v2/auth/header` answers.
+pub fn served(server: &MemServer) -> Value {
+    let log = held(&server.0).clone();
+    let auth = log.auth.unwrap_or_default();
+    json!({ "header": auth.header, "roster": log.roster, "record": auth.record })
+}
+
+/// The desktop under test and the device the password is reset on, both on one server with the proof routes.
+pub fn two_devices(server: &MemServer) -> R<(Device, Device)> {
+    held(&server.0).auth = Some(Auth::default());
+    let first = first_device(server)?;
+    let mut vault =
+        rightkit_password_vault::Vault::open(&first.file("rkpv")).map_err(|e| e.to_string())?;
+    vault.unlock(PASSPHRASE).map_err(|e| e.to_string())?;
+    let key = vault.master_keys().ok_or("no keys")?.proof_public_key();
+    if let Some(auth) = held(&server.0).auth.as_mut() {
+        auth.proof_key = key;
+    }
+    let second = join(&first, server)?;
+    first.sync()?;
+    Ok((first, second))
+}
+
+/// The second device changes the password and publishes the header, as the site does after a reset.
+pub fn reset(second: &Device) -> R {
+    second.run(
+        "vault.change_password",
+        json!({ "current_password": PASSPHRASE, "new_password": NEW }),
+    )?;
+    second.sync()?;
+    Ok(())
+}
+
+pub fn bytes(device: &Device) -> R<Vec<u8>> {
+    std::fs::read(device.file("rkpv")).map_err(|e| e.to_string())
+}
+
+pub fn opens(device: &Device, password: &str) -> bool {
+    let unlocked = device
+        .try_run("vault.unlock", json!({ "password": password }))
+        .is_ok();
+    unlocked && device.try_run("vault.lock", json!({})).is_ok()
 }
 
 /// Joins a new device by carrying every message by hand.
