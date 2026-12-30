@@ -41,7 +41,14 @@ export function createPopupVault(api: Pick<PopupBrowser, "runtime">) {
   }
   return {
     unlock: async (): Promise<void> => void (await ask("popup.unlock")),
+    // Asks the app's window for the master password, which is never typed into the browser. Ask again for the answer.
+    unlockInApp: async (): Promise<"waiting" | "open" | "refused"> =>
+      (await ask<{ state: "waiting" | "open" | "refused" }>("popup.unlock_in_app")).state,
     lock: async (): Promise<void> => void (await ask("popup.lock")),
+    // Whether the extension stays unlocked when the computer locks or sleeps and after the browser restarts.
+    keepUnlocked: async (): Promise<boolean> => (await ask<{ extension: boolean }>("popup.keep_unlocked")).extension,
+    setKeepUnlocked: async (on: boolean): Promise<boolean> =>
+      (await ask<{ extension: boolean }>("popup.keep_unlocked.set", { on })).extension,
     search: async (text: string): Promise<PopupItem[]> => (await ask<{ items: PopupItem[] }>("popup.search", { text })).items,
     item: (id: string) => ask<PopupItem>("popup.item", { id }),
     // The app's answer: the items last used.

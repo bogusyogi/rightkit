@@ -2,6 +2,7 @@
 
 ## 0.10.0
 
+- `openAt` and `PrfEnrollmentMachine.beginUnlocked`: passkey unlock is turned on without the password within 60 seconds of an unlock with it, else `password_required`.
 - Breaking (`ABI_VERSION = 14`): the additions below. Nothing was renamed or taken away.
 - `exportBackup` and `VaultCore.restoreBackup`: the desktop's backup file. `vault_exists` and `backup_invalid`.
 - `save` checks a changed value against its field: `field_invalid`, with the field's name in `field`.

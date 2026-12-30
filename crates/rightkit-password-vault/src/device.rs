@@ -1,4 +1,5 @@
-//! Device unlock (feature `protected-unlock`): open the vault with Touch ID or Windows Hello instead of typing the
+//! Device unlock (feature `protected-unlock`): open the vault with Touch ID, Windows Hello or, on a Mac where no
+//! fingerprint can be used, the Mac's login password, instead of typing the vault's
 //! password, with the password and the Secret Key as the fallback that always works.
 //!
 //! **Enrolling** needs the vault unlocked. The Account Root Key is sealed by an OS-bound key
@@ -17,11 +18,13 @@
 //! `rightkit-credentials` derives the wrapping key from a Hello-gated signature, which is a documented gate on
 //! signing and not a documented gated key release (`02_Architecture.md` D.5). A host must say so wherever it offers
 //! the mode, until a device qualification shows otherwise. Nothing here ever falls back to a file, a PIN or memory.
+//! Which Mac protection a key has is chosen when device unlock is turned on, by whether a fingerprint can be used
+//! then, and kept in the record; a failure later never changes it.
 
 use std::path::{Path, PathBuf};
 
 use rightkit_credentials::protected_key::{
-    hello_supported, ProtectedKey, ProtectedKeyError, Protection,
+    fingerprint_absent, hello_supported, ProtectedKey, ProtectedKeyError, Protection,
 };
 use rightkit_credentials::{Namespace, Secret};
 use serde::{Deserialize, Serialize};
@@ -138,6 +141,68 @@ struct Record {
     account: String,
     mechanism: String,
     blob: String,
+    /// Records from before this was kept were all made for a fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protection: Option<String>,
+}
+
+/// The record's `protection` for a key the Mac's login password opens.
+const PASSWORD_PROTECTION: &str = "user-presence";
+
+/// The stronger protection wherever a fingerprint can be used.
+fn protection_for(fingerprint_absent: bool) -> Protection {
+    if fingerprint_absent {
+        Protection::UserPresence
+    } else {
+        Protection::BiometryCurrentSet
+    }
+}
+
+/// What the person is asked for to unlock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    TouchId,
+    MacPassword,
+    Hello,
+    None,
+}
+
+impl Method {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::TouchId => "touch_id",
+            Method::MacPassword => "mac_password",
+            Method::Hello => "hello",
+            Method::None => "none",
+        }
+    }
+
+    fn of(mechanism: &str, protection: Protection) -> Method {
+        match (mechanism, protection) {
+            ("secure-enclave", Protection::UserPresence) => Method::MacPassword,
+            ("secure-enclave", Protection::BiometryCurrentSet) => Method::TouchId,
+            ("windows-hello", _) => Method::Hello,
+            _ => Method::None,
+        }
+    }
+}
+
+impl Record {
+    fn method(&self) -> Method {
+        let protection = protection_for(self.protection.as_deref() == Some(PASSWORD_PROTECTION));
+        Method::of(&self.mechanism, protection)
+    }
+}
+
+/// How the person turned on device unlock for this vault, read from its record; `None` when they have not. Never
+/// prompts.
+pub fn enrolled_method(vault_path: &Path, account: &str) -> Option<Method> {
+    let bytes = std::fs::read(record_path(vault_path).ok()?).ok()?;
+    let record: Record = serde_json::from_slice(&bytes).ok()?;
+    let ours = record.format == RECORD_FORMAT
+        && record.account == account
+        && record.mechanism == MECHANISM;
+    ours.then(|| record.method())
 }
 
 /// The device unlock of one vault on one device.
@@ -209,12 +274,14 @@ impl DeviceUnlock {
         Ok(Some(record))
     }
 
-    fn write_record(&self, blob: &[u8]) -> Result<(), DeviceError> {
+    fn write_record(&self, blob: &[u8], protection: Protection) -> Result<(), DeviceError> {
         let record = Record {
             format: RECORD_FORMAT.to_string(),
             account: self.account.clone(),
             mechanism: MECHANISM.to_string(),
             blob: hex_encode(blob),
+            protection: (protection == Protection::UserPresence)
+                .then(|| PASSWORD_PROTECTION.to_string()),
         };
         let bytes =
             serde_json::to_vec_pretty(&record).map_err(|_| DeviceError::Record("encode"))?;
@@ -238,6 +305,14 @@ impl DeviceUnlock {
     fn retire(&self) {
         let _record_removed = self.remove_record().is_ok();
         let _key_removed = self.key.delete().is_ok();
+    }
+
+    /// What the person is asked for: what they turned on, else what turning it on now would ask. Never prompts.
+    pub fn method(&self) -> Method {
+        match self.read_record() {
+            Ok(Some(record)) => record.method(),
+            _ => Method::of(MECHANISM, protection_for(fingerprint_absent())),
+        }
     }
 
     /// Whether this device is enrolled, without prompting.
@@ -280,10 +355,10 @@ impl DeviceUnlock {
 
     fn seal_and_keep(&self, root: &Key) -> Result<(), DeviceError> {
         let aad = device_aad(&self.account);
-        // Touch ID of the CURRENT set: adding or removing a finger invalidates the key by design.
-        self.key
-            .create(Protection::BiometryCurrentSet)
-            .map_err(from_protected)?;
+        // Touch ID of the CURRENT set: adding or removing a finger invalidates the key by design. A Mac with no
+        // fingerprint to use takes its login password instead, and keeps doing so if a reader is added.
+        let protection = protection_for(fingerprint_absent());
+        self.key.create(protection).map_err(from_protected)?;
         let blob = self.key.seal(root.expose(), &aad).map_err(from_protected)?;
         // Open it once before keeping it: a blob that does not open is not an enrolment.
         let proof = self
@@ -295,7 +370,7 @@ impl DeviceUnlock {
                 "sealed key did not open to the same key",
             ));
         }
-        self.write_record(&blob)
+        self.write_record(&blob, protection)
     }
 
     /// Ask the OS to verify the person and release the root key. Prompts. A key that can never open again retires
@@ -373,6 +448,36 @@ mod tests {
     use crate::{KdfParams, Vault};
 
     const PASSWORD: &str = "correct horse battery staple";
+
+    #[test]
+    fn the_password_protects_only_where_no_fingerprint_can_be_used() {
+        assert_eq!(protection_for(false), Protection::BiometryCurrentSet);
+        assert_eq!(protection_for(true), Protection::UserPresence);
+        for (mechanism, absent, method) in [
+            ("secure-enclave", false, "touch_id"),
+            ("secure-enclave", true, "mac_password"),
+            ("windows-hello", false, "hello"),
+            ("none", false, "none"),
+        ] {
+            assert_eq!(
+                Method::of(mechanism, protection_for(absent)).as_str(),
+                method
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_without_a_protection_is_a_fingerprint_one() -> Result<(), serde_json::Error> {
+        let old: Record = serde_json::from_str(
+            r#"{"format":"f","account":"a","mechanism":"secure-enclave","blob":"00"}"#,
+        )?;
+        assert_eq!(old.method(), Method::TouchId);
+        let password: Record = serde_json::from_str(
+            r#"{"format":"f","account":"a","mechanism":"secure-enclave","blob":"00","protection":"user-presence"}"#,
+        )?;
+        assert_eq!(password.method(), Method::MacPassword);
+        Ok(())
+    }
 
     /// The OS key cannot run here, so this starts where it ends: the root it released, against the vault file (S5, S6).
     #[test]

@@ -18,7 +18,7 @@ use wasm_bindgen_futures::{future_to_promise, spawn_local};
 use super::fill::{
     require_open, transaction, until_approved, Ports, Spec, APPROVAL_POLL_MS, APPROVAL_WAIT_MS,
 };
-use super::host::Client;
+use super::host::{Client, SESSION_ALARM};
 use super::{call, call_async, fire, get, js, now, object, set_timeout, settled, value, Fail, Res};
 use crate::rules::frames::{self, FillTarget, FrameSnapshot};
 use crate::rules::holds::{Captured, Offer, PendingStore, PENDING_TTL_MS};
@@ -311,7 +311,17 @@ impl Bg {
         if verdict.is_err() {
             return Ok(out);
         }
-        let status = self.host_call("status", json!({})).await?;
+        let mut status = self.host_call("status", json!({})).await?;
+        // An extension that keeps unlocked gets a new session after its browser restarted.
+        if self.core.options.signer.is_some()
+            && status.get("exists") == Some(&Value::Bool(true))
+            && status.get("unlocked") == Some(&Value::Bool(false))
+        {
+            let resumed = self.host_call("popup.status", json!({})).await;
+            if resumed.is_ok_and(|s| s.get("unlocked") == Some(&Value::Bool(true))) {
+                status = self.host_call("status", json!({})).await?;
+            }
+        }
         let flag = |name: &str| status.get(name) == Some(&Value::Bool(true));
         set_member(&mut out, "exists", flag("exists").into());
         set_member(&mut out, "unlocked", flag("unlocked").into());
@@ -522,9 +532,29 @@ impl Bg {
             }
         }
         let timeout = (method == "popup.unlock").then_some(UNLOCK_TIMEOUT_MS);
-        self.host
+        let answer = self
+            .host
             .ask(&method, js(&Value::Object(params)), timeout)
-            .await
+            .await?;
+        if method == "popup.lock" {
+            self.host.forget_session();
+        }
+        Ok(answer)
+    }
+
+    /// Tells the app this browser is still here, which keeps its session; drops a session the app no longer knows.
+    async fn beat(&self) {
+        if self.host.token().await.is_none() {
+            return;
+        }
+        let Ok(status) = self.host_call("popup.status", json!({})).await else {
+            return;
+        };
+        let flag = |name: &str| status.get(name) == Some(&Value::Bool(true));
+        // A token still waiting for the app's window is kept.
+        if !flag("unlocked") && !flag("waiting") {
+            self.host.forget_session();
+        }
     }
 
     fn item_id(&self, raw: &JsValue) -> Res<String> {
@@ -1256,6 +1286,7 @@ impl Background {
             }),
             core.options.signer.clone(),
         );
+        host.keep_session(api.clone());
         // Keep the toolbar and the pages honest while nobody clicks. A gesture-only consumer polls nothing.
         if !core.mode().gesture {
             let info = js(&json!({ "periodInMinutes": core.options.poll_minutes }));
@@ -1332,6 +1363,11 @@ impl Background {
 
     /// Drops expired captures and asks the engine. An operation never relies on this: it asks for itself.
     pub fn alarm(&self, name: &str) {
+        if name == SESSION_ALARM {
+            let bg = self.bg.clone();
+            spawn_local(async move { bg.beat().await });
+            return;
+        }
         if self.bg.core.mode().gesture || name != self.bg.core.options.poll_alarm {
             return;
         }

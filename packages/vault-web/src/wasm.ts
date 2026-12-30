@@ -39,7 +39,7 @@ export type CoreErrorCode =
   | "unlock_failed" | "stale_prf" | "unsupported" | "kdf_out_of_range" | "kdf_unsupported" | "format"
   | "locked" | "unknown" | "invalid" | "conflict" | "memory" | "abi" | "internal"
   | "pair_order" | "sign_in" | "throttled" | "recovery_invalid" | "bundle_invalid" | "roster_invalid" | "rollback" | "sync" | "busy"
-  | "field_invalid" | "vault_exists" | "backup_invalid";
+  | "field_invalid" | "vault_exists" | "backup_invalid" | "password_required";
 
 /** An error from the vault core or this boundary. The message is a fixed string; it never carries vault content. */
 export class CoreError extends Error {

@@ -1,7 +1,7 @@
 //! The native-messaging request client: one port, one request per call, each reply matched by its own id. A request with
 //! no reply in time, a reply of another protocol version, or a closed port is a refusal, never a guess.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -10,10 +10,25 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
-use super::{call, call_async, get, global, object, refusal, set_timeout, Fail, Res, Turn};
+use super::{
+    call, call_async, fire, get, global, object, refusal, set, set_timeout, Fail, Res, Turn,
+};
 
 /// The two requests the host takes unsigned: the one that names it, and the one that asks to be paired.
 const UNSIGNED: [&str; 2] = ["hello", "pair"];
+/// Where the session token is kept in the browser's session storage, which is emptied when the browser closes.
+const SESSION_KEY: &str = "vaultSession";
+/// The alarm that tells the app the browser is still there.
+pub(crate) const SESSION_ALARM: &str = "vault-session";
+
+/// The extension's session with the app: what every signed request carries once the app has given it one.
+#[derive(Default)]
+struct Session {
+    /// The browser API, when this client keeps a session.
+    api: RefCell<Option<JsValue>>,
+    token: RefCell<Option<String>>,
+    read: Cell<bool>,
+}
 
 struct Waiting {
     resolve: Function,
@@ -58,6 +73,7 @@ pub(crate) struct Client {
     state: RefCell<State>,
     /// Requests are signed and posted one after another, so the host sees their counters rise.
     posting: Rc<Turn>,
+    session: Session,
 }
 
 /// A random 128-bit request id, as lowercase hex.
@@ -83,7 +99,80 @@ impl Client {
             signer,
             state: RefCell::default(),
             posting: Turn::new(),
+            session: Session::default(),
         })
+    }
+
+    pub(crate) fn keep_session(&self, api: JsValue) {
+        *self.session.api.borrow_mut() = Some(api);
+    }
+
+    fn storage(&self) -> Option<JsValue> {
+        let api = self.session.api.borrow().clone()?;
+        let area = get(&get(&api, "storage"), "session");
+        area.is_object().then_some(area)
+    }
+
+    /// The token, read from the browser once: a worker that slept starts without it.
+    pub(crate) async fn token(&self) -> Option<String> {
+        if !self.session.read.get() {
+            if let Some(area) = self.storage() {
+                if let Ok(found) = call_async(&area, "get", &[&SESSION_KEY.into()]).await {
+                    let token = get(&found, SESSION_KEY).as_string();
+                    // One that arrived while this waited is the newer.
+                    if !self.session.read.replace(true) {
+                        *self.session.token.borrow_mut() = token;
+                    }
+                }
+            }
+        }
+        self.session.token.borrow().clone()
+    }
+
+    pub(crate) fn forget_session(&self) {
+        self.session.read.set(true);
+        *self.session.token.borrow_mut() = None;
+        if let Some(area) = self.storage() {
+            fire(&area, "remove", &[&SESSION_KEY.into()]);
+        }
+    }
+
+    /// Takes a new token out of a reply, so nothing but this client sees it.
+    fn adopt_session(&self, result: &JsValue) {
+        let Some(api) = self.session.api.borrow().clone() else {
+            return;
+        };
+        let Some(token) = get(result, "session").as_string() else {
+            return;
+        };
+        let _ = js_sys::Reflect::delete_property(result.unchecked_ref(), &"session".into());
+        self.session.read.set(true);
+        *self.session.token.borrow_mut() = Some(token.clone());
+        if let Some(area) = self.storage() {
+            let kept: JsValue = token.into();
+            fire(&area, "set", &[&object(&[(SESSION_KEY, &kept)])]);
+        }
+        let minute: JsValue = 1.0.into();
+        let every = object(&[("periodInMinutes", &minute)]);
+        fire(
+            &get(&api, "alarms"),
+            "create",
+            &[&SESSION_ALARM.into(), &every],
+        );
+    }
+
+    /// `params` with the session token beside them, when there is one.
+    async fn with_session(&self, params: JsValue) -> JsValue {
+        let Some(token) = self.token().await else {
+            return params;
+        };
+        let copy = js_sys::Object::new();
+        if params.is_object() {
+            js_sys::Object::assign(&copy, params.unchecked_ref());
+        }
+        let copy = JsValue::from(copy);
+        set(&copy, "session", &token.into());
+        copy
     }
 
     /// Resolves with the host's result object; refuses with the host's error code, "timeout", or "host_unavailable".
@@ -136,6 +225,7 @@ impl Client {
                     let sent = if UNSIGNED.contains(&method.as_str()) {
                         client.post(&id, &method, &params)
                     } else {
+                        let params = client.with_session(params).await;
                         match call_async(&signer, "sign", &[&method.as_str().into(), &params]).await
                         {
                             Ok(body) => client.post(&id, "signed", &body),
@@ -233,6 +323,7 @@ impl Client {
         entry.cancel();
         let result = get(message, "result");
         if get(message, "ok").as_bool() == Some(true) && result.is_object() {
+            self.adopt_session(&result);
             let _ = entry.resolve.call1(&JsValue::NULL, &result);
         } else {
             let code = get(&get(message, "error"), "code").as_string();

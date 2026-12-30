@@ -1,6 +1,6 @@
 //! The browser path with nothing standing in: a signed request goes through the real native host, the real pairing
 //! check and a real vault. Only the places keys are kept are in memory.
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -116,6 +116,8 @@ impl Upstream for Engine {
 struct Extension {
     key: SigningKey,
     counter: Cell<u64>,
+    /// What the extension keeps once the app has opened it; it goes with every request.
+    session: RefCell<Option<String>>,
 }
 
 impl Extension {
@@ -123,6 +125,7 @@ impl Extension {
         Some(Extension {
             key: SigningKey::from_slice(&[byte; 32]).ok()?,
             counter: Cell::new(0),
+            session: RefCell::new(None),
         })
     }
 
@@ -253,7 +256,24 @@ impl Behind {
         serde_json::from_slice(&reply).unwrap_or_default()
     }
 
-    fn signed(&self, extension: &Extension, method: &str, params: Value) -> Value {
+    /// The extension asks, and the person types the master password into the app's window.
+    fn open(&self, extension: &Extension) {
+        let asked = self.signed(extension, "popup.unlock_in_app", json!({}));
+        assert_eq!(asked["result"]["state"], "waiting", "{asked}");
+        *extension.session.borrow_mut() = asked["result"]["session"].as_str().map(str::to_string);
+        let status = window(&self.commands, "vault.status", json!({}));
+        window(
+            &self.commands,
+            "vault.extension.unlock",
+            json!({ "request": status["extension_requests"][0]["request"],
+                "password": "made-up test passphrase 41" }),
+        );
+    }
+
+    fn signed(&self, extension: &Extension, method: &str, mut params: Value) -> Value {
+        if let (Some(session), Some(map)) = (&*extension.session.borrow(), params.as_object_mut()) {
+            map.insert("session".into(), json!(session));
+        }
         extension.counter.set(extension.counter.get() + 1);
         let body =
             json!({ "method": method, "params": params, "counter": extension.counter.get() })
@@ -311,6 +331,7 @@ fn a_password_leaves_only_for_a_paired_browser_after_its_click() {
     assert_eq!(stranger["error"]["code"], "unpaired");
 
     browser.pair(&extension);
+    browser.open(&extension);
     let unclicked = browser.signed(&extension, "fill", fill.clone());
     assert_eq!(unclicked["error"]["code"], "no_gesture");
     let token = browser.click(&extension, PAGE, &id);
@@ -328,6 +349,7 @@ fn the_popup_searches_shows_reveals_codes_saves_and_generates_on_the_real_vault(
     let extension = Extension::new(8);
     let Some(extension) = extension else { return };
     browser.pair(&extension);
+    browser.open(&extension);
 
     let found = browser.signed(&extension, "popup.search", json!({ "text": "shop" }));
     assert_eq!(found["result"]["items"][0]["id"], id.as_str(), "{found}");
@@ -371,6 +393,7 @@ fn a_sign_in_is_offered_and_kept_on_the_real_vault_and_an_offer_is_not_the_owner
     let extension = Extension::new(9);
     let Some(extension) = extension else { return };
     browser.pair(&extension);
+    browser.open(&extension);
     let login = |username: &str, password: &str| json!({ "origin": PAGE, "username": username, "password": password });
     let offer = |username: &str, password: &str| {
         browser.signed(&extension, "popup.offer", login(username, password))["result"]["kind"]
@@ -421,6 +444,7 @@ fn the_popup_passes_only_what_it_names_and_nothing_while_an_agent_works() {
     let extension = Extension::new(10);
     let Some(extension) = extension else { return };
     browser.pair(&extension);
+    browser.open(&extension);
 
     let bare = browser.signed(
         &extension,
@@ -454,6 +478,7 @@ fn a_new_login_is_made_copied_by_the_app_and_offered_again_as_recently_used() {
     let extension = Extension::new(11);
     let Some(extension) = extension else { return };
     browser.pair(&extension);
+    browser.open(&extension);
 
     let unclicked = browser.signed(&extension, "popup.create", json!({ "title": "New one" }));
     assert_eq!(unclicked["error"]["code"], "no_gesture", "{unclicked}");
@@ -505,6 +530,7 @@ fn owner_approved_agent_fill_reaches_paired_extension_while_agent_is_at_work_and
     let extension = Extension::new(12);
     let Some(extension) = extension else { return };
     browser.pair(&extension);
+    browser.open(&extension);
 
     browser.agent.store(true, Ordering::SeqCst);
     let secret = SecretString::new("agent-fill-secret-1".into());
@@ -557,5 +583,14 @@ fn owner_approved_agent_fill_reaches_paired_extension_while_agent_is_at_work_and
         "popup.agent_fill",
         json!({ "host": "shop.example", "target": "password" }),
     );
-    assert_eq!(after_lock["result"]["pending"], false, "{after_lock}");
+    assert_eq!(after_lock["error"]["code"], "locked", "{after_lock}");
+    // Opened again, the fill that was waiting is gone.
+    browser.agent.store(false, Ordering::SeqCst);
+    browser.open(&extension);
+    let reopened = browser.signed(
+        &extension,
+        "popup.agent_fill",
+        json!({ "host": "shop.example", "target": "password" }),
+    );
+    assert_eq!(reopened["result"]["pending"], false, "{reopened}");
 }

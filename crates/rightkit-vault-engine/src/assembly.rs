@@ -42,6 +42,8 @@ use serde_json::json;
 
 use crate::account::{AccountCommands, ServiceTransport};
 use crate::alias::AliasHost;
+#[cfg(target_os = "macos")]
+use crate::autofill_copy::Presence;
 use crate::autofill_copy::{group_container_file, AutofillCopy, AutofillKeySync};
 use crate::browser::BrowserGuard;
 use crate::fill_queue::BrowserFillQueue;
@@ -402,14 +404,30 @@ struct MacosAutofillKeySync(AutofillKeychain);
 
 #[cfg(target_os = "macos")]
 impl AutofillKeySync for MacosAutofillKeySync {
+    fn enrolled(&self, vault_file: &Path, account: &str) -> Option<Presence> {
+        use rightkit_password_vault::device::{enrolled_method, Method};
+        match enrolled_method(vault_file, account)? {
+            Method::TouchId => Some(Presence::Fingerprint),
+            Method::MacPassword => Some(Presence::LoginPassword),
+            Method::Hello | Method::None => None,
+        }
+    }
+
     fn store_root_key(&self, key: &[u8; 32]) -> Result<(), String> {
+        self.store_root_key_for(key, Presence::Fingerprint)
+    }
+
+    fn store_root_key_for(&self, key: &[u8; 32], presence: Presence) -> Result<(), String> {
         use rightkit_credentials::macos::{set_group_secret, GroupPresence};
         set_group_secret(
             self.0.access_group,
             self.0.service,
             self.0.account,
             key,
-            GroupPresence::BiometryCurrentSet,
+            match presence {
+                Presence::Fingerprint => GroupPresence::BiometryCurrentSet,
+                Presence::LoginPassword => GroupPresence::UserPresence,
+            },
         )
         .map_err(|e| e.to_string())
     }
@@ -847,6 +865,10 @@ mod tests {
             "vault.version.reveal",
             "vault.versions",
             "vault.versions.clear",
+            "vault.extension.refuse",
+            "vault.extension.unlock",
+            "vault.keep_unlocked",
+            "vault.keep_unlocked.set",
         ];
         expected.sort_unstable();
         assert_eq!(listed, expected);

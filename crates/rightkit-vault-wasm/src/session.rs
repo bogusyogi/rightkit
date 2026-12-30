@@ -341,9 +341,14 @@ pub struct Core {
     pub(crate) in_step: bool,
     /// What was due in the trash has been deleted since the vault was opened.
     pub(crate) purged: bool,
+    /// When the master password opened this vault, in seconds, if the page said.
+    password_at: Option<u64>,
     /// The field the last `save` refused, if it refused one.
     refused: Option<String>,
 }
+
+/// How long after the master password a passkey unlock can be turned on without typing it again.
+pub const PASSWORD_FRESH_MS: u64 = 60_000;
 
 /// The vault record that says a whole first pull has finished here. It is this browser's alone: it never syncs.
 pub(crate) const FIRST_DOWNLOAD: &str = "first-download";
@@ -364,6 +369,7 @@ impl Core {
             passkey_wrap: None,
             in_step: false,
             purged: false,
+            password_at: None,
             refused: None,
         };
         core.stamp_unstamped();
@@ -395,7 +401,7 @@ impl Core {
         device_id: &str,
         now_seconds: f64,
     ) -> Result<(Core, String)> {
-        seconds(now_seconds)?;
+        let now = seconds(now_seconds)?;
         check_password(&password)?;
         check_id(device_id)?;
         if kdf_json.len() > MAX_OPTIONS_BYTES {
@@ -411,7 +417,8 @@ impl Core {
         let vault = Vault::create_in_memory_for_account(&account, &password, FIRST_COLLECTION, kdf)
             .map_err(from_vault)?;
         drop(password);
-        let core = Core::over(vault, device_id.to_string(), None, 0);
+        let mut core = Core::over(vault, device_id.to_string(), None, 0);
+        core.password_at = Some(now);
         let persisted = core.persisted_json()?;
         Ok((core, persisted))
     }
@@ -431,6 +438,38 @@ impl Core {
         );
         core.passkey_wrap = persisted.meta.passkey_wrap;
         Ok(core)
+    }
+
+    /// [`Core::open`], keeping when the password was given: for [`PASSWORD_FRESH_MS`] after it, passkey unlock can
+    /// be turned on without asking again.
+    pub fn open_at(
+        persisted_json: &str,
+        password: Zeroizing<String>,
+        now_seconds: f64,
+    ) -> Result<Core> {
+        let now = seconds(now_seconds)?;
+        let mut core = Core::open(persisted_json, password)?;
+        core.password_at = Some(now);
+        Ok(core)
+    }
+
+    /// Refuses with `password_required` unless the master password opened this vault within [`PASSWORD_FRESH_MS`].
+    pub(crate) fn require_fresh_password(&self, now_ms: u64) -> Result<()> {
+        if !self.is_unlocked() {
+            return Err(CoreError::locked());
+        }
+        let fresh = self.password_at.is_some_and(|at| {
+            now_ms
+                .checked_sub(at.saturating_mul(1000))
+                .is_some_and(|age| age <= PASSWORD_FRESH_MS)
+        });
+        if !fresh {
+            return Err(CoreError::new(
+                Code::PasswordRequired,
+                "Enter the master password.",
+            ));
+        }
+        Ok(())
     }
 
     /// Open the stored vault with a passkey record: the Account Root Key the authenticator's PRF output unwraps
@@ -625,6 +664,7 @@ impl Core {
 
     /// Drop every key now. Later calls answer `locked`.
     pub fn lock(&mut self) {
+        self.password_at = None;
         self.vault.lock();
     }
 
@@ -638,7 +678,7 @@ impl Core {
     }
 
     /// The root key, only for a core opened with the master password: a passkey record is made from a validated unlock.
-    fn password_root(&self) -> Result<RootKey> {
+    pub(crate) fn password_root(&self) -> Result<RootKey> {
         self.ready()?;
         if !self.vault.is_unlocked() {
             return Err(CoreError::locked());

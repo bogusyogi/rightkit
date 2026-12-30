@@ -13039,7 +13039,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.19"
+version = "0.5.20"
 dependencies = [
  "block2",
  "getrandom 0.4.3",
@@ -16445,7 +16445,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -16575,7 +16575,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",

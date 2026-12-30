@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- `popup.unlock_in_app` asks the window for the master password; the pairing check takes the browser family and extension id from the native host.
+- **Breaking:** the pop-up has its own lock: `popup.unlock` answers a `session` that later requests carry. New `popup.keep_unlocked` and `popup.keep_unlocked.set`.
+- A locked or sleeping computer spares a surface kept unlocked; sign-out and a user switch spare none.
+- The AutoFill root key is written only while device unlock is on, behind a fingerprint or, on a Mac without one, the login password.
+
 ## 0.7.0
 
 - Breaking: the browser comes before the master password. `vault.account.browser_finish` takes nothing and waits for the sign-in at the site; `vault.account.browser_open {password}` then opens the vault, as often as it takes, until the sign-in ends (`signed_out`). An account without a vault is refused before a master password is asked for.

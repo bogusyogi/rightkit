@@ -44,7 +44,7 @@ root-key = []
 
 [dependencies]
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }
-rightkit-credentials = { version = "0.5.12", path = "../rightkit-credentials", optional = true }
+rightkit-credentials = { version = "0.5.20", path = "../rightkit-credentials", optional = true }
 rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon", optional = true }
 thiserror = "2"
 getrandom = "0.4"

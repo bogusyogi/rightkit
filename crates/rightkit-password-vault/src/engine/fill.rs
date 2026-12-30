@@ -241,7 +241,16 @@ mod tests {
             conn: 1,
             peer: &NoPeer,
         };
-        let ask = |method: &str, params: Value| cmds.dispatch_as(&ext, method, &params);
+        let session = super::super::surfaces::open_extension_for_test(&cmds, "one")?;
+        let with_session = |params: &Value| {
+            let mut params = params.clone();
+            if let Some(map) = params.as_object_mut() {
+                map.insert("session".into(), json!(session));
+            }
+            params
+        };
+        let ask =
+            |method: &str, params: Value| cmds.dispatch_as(&ext, method, &with_session(&params));
         let code = |r: JobResult<Value>| r.err().map(|e| e.code);
 
         let list = ask("vault.fill.list", json!({ "url": PAGE, "kind": "card" }))?.to_string();
@@ -291,7 +300,8 @@ mod tests {
             peer: &NoPeer,
         };
         assert_eq!(
-            code(cmds.dispatch_as(&stranger, "vault.fill.reveal", &number)).as_deref(),
+            code(cmds.dispatch_as(&stranger, "vault.fill.reveal", &with_session(&number)))
+                .as_deref(),
             Some("approval_pending")
         );
         let plain = reveal(number.clone())?;
@@ -305,7 +315,8 @@ mod tests {
         let with = reveal(coded)?;
         answer(false)?;
         assert_eq!(
-            code(cmds.dispatch_as(&stranger, "vault.fill.reveal", &number)).as_deref(),
+            code(cmds.dispatch_as(&stranger, "vault.fill.reveal", &with_session(&number)))
+                .as_deref(),
             Some("denied")
         );
         assert_eq!(code(reveal(number)).as_deref(), Some("approval_pending"));
@@ -353,7 +364,13 @@ mod tests {
         assert_eq!(text(&made, "value")?.len(), 24);
         let kept = cmds.dispatch("vault.generated.list", &json!({}))?;
         assert_eq!(kept.pointer("/values/0/length"), Some(&json!(24)));
-        cmds.dispatch("vault.lock", &json!({}))?;
+        // The command line locks every surface; the window's Lock button would leave the extension open.
+        let command_line = Caller {
+            channel: Channel::Other,
+            conn: 3,
+            peer: &NoPeer,
+        };
+        cmds.dispatch_as(&command_line, "vault.lock", &json!({}))?;
         assert_eq!(
             code(ask("vault.generate", json!({}))).as_deref(),
             Some("locked")

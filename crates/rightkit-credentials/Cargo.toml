@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-credentials"
-version = "0.5.19"
+version = "0.5.20"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Per-app OS credential storage for Right Suite apps: Keychain / Credential Manager / Linux Secret Service / Android Keystore, passive presence checks, non-interactive mode, guards that deny, DB-key provisioning, and migration."
@@ -24,7 +24,7 @@ db-adapter = ["dep:rightkit-db", "rightkit-db/encrypted-lifecycle", "dep:sha2"]
 # OS-bound keys (`protected_key`): a Secure Enclave P-256 key on macOS, a Windows Hello key credential
 # on Windows, typed `Unsupported` elsewhere; sign, seal and unseal after OS user verification, plus a
 # PIN-derived wrap. Needs a signed app with the keychain-access-groups entitlement on macOS.
-protected-key = ["dep:windows"]
+protected-key = ["dep:windows", "dep:objc2", "dep:objc2-foundation"]
 
 [[bin]]
 name = "rightkit-credentials"

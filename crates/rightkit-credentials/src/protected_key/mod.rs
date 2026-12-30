@@ -181,6 +181,19 @@ impl ProtectedKey {
     }
 }
 
+/// Whether this Mac has no fingerprint to ask for: no reader in use, or none enrolled. A locked-out or failing reader
+/// answers `false`, so a failure never reads as a missing one. Always `false` on other platforms. Never prompts.
+pub fn fingerprint_absent() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        sys::fingerprint_absent()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// Whether Windows Hello can make and use key credentials on this computer (the probe `create` makes
 /// first, without making anything). Always `false` on other platforms, where the question is asked by
 /// calling [`ProtectedKey::create`] and reading its typed error. Never prompts.

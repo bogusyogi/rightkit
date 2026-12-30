@@ -17,8 +17,12 @@ export type VaultCommand =
   | "vault.create"
   | "vault.delete"
   | "vault.enroll_device"
+  | "vault.extension.refuse"
+  | "vault.extension.unlock"
   | "vault.generate"
   | "vault.get"
+  | "vault.keep_unlocked"
+  | "vault.keep_unlocked.set"
   | "vault.list"
   | "vault.lock"
   | "vault.matches"
@@ -37,13 +41,30 @@ export interface DeviceUnlockStatus {
   state: "unsupported" | "available" | "enrolled" | "invalidated" | "unavailable";
   mechanism?: string | null;
   less_protected?: boolean;
+  /** What the person is asked for. */
+  method?: "touch_id" | "mac_password" | "hello" | "none";
+}
+/** "Keep unlocked", one setting for this computer for each surface. */
+export interface KeepUnlocked {
+  window: boolean;
+  extension: boolean;
 }
 export type DeviceUnlockState = DeviceUnlockStatus["state"];
 export interface VaultStatus {
   exists: boolean;
   unlocked: boolean;
   device_unlock?: DeviceUnlockStatus;
+  keep_unlocked?: KeepUnlocked;
+  /** Locked browser extensions asking for the master password here. */
+  extension_requests?: ExtensionRequest[];
   account?: string;
+}
+export interface ExtensionRequest {
+  request: string;
+  browser: "chromium" | "firefox";
+  /** The pairing code of that browser. */
+  code: string;
+  expires_in: number;
 }
 export interface Collection { id: string; name: string; items: number }
 
@@ -133,6 +154,12 @@ export function createVaultClient(call: EngineCall<VaultCommand>) {
     enrollDevice: () => call<VaultStatus>("vault.enroll_device"),
     unenrollDevice: () => call<VaultStatus>("vault.unenroll_device"),
     lock: () => call<VaultStatus>("vault.lock"),
+    /** Opens the asking extension, not this window. */
+    extensionUnlock: (request: string, password: string) => call<unknown>("vault.extension.unlock", { request, password }),
+    extensionRefuse: (request: string) => call<unknown>("vault.extension.refuse", { request }),
+    keepUnlocked: () => call<KeepUnlocked>("vault.keep_unlocked"),
+    /** Only while the window is open. */
+    setKeepUnlocked: (surface: keyof KeepUnlocked, on: boolean) => call<KeepUnlocked>("vault.keep_unlocked.set", { surface, on }),
     changePassword: (currentPassword: string, newPassword: string) =>
       call<VaultStatus>("vault.change_password", { current_password: currentPassword, new_password: newPassword }),
     collections: async () => (await call<{ collections: Collection[] }>("vault.collections")).collections,

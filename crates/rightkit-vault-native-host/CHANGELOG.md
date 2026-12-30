@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- The `session` of a signed request goes with each call made for it. Needed with `rightkit-vault-engine` 0.8.0.
+
 ## 0.3.0
 
 - **Breaking:** only `hello` and `pair` are answered unsigned. Every other request arrives as `signed {key, body, signature}`, which the app's engine checks first (contract C7); a `fill` also carries the token of a `gesture`. New codes: `signature_required`, `unpaired`, `no_gesture`. This closes a same-user program starting the host and asking for a password.

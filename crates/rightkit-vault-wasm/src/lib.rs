@@ -64,7 +64,7 @@ pub use lock::{LockEvent, LockPolicy, LockReason, SessionEvent, SessionPhase, DE
 pub use manage::{forms, password_strength};
 pub use origin::PinnedOrigin;
 pub use prf::{canary_open, canary_seal, PrfInput};
-pub use prf_enroll::{PrfBegin, PrfEnrollment, PRF_WINDOW_MS};
+pub use prf_enroll::{PrfBegin, PrfEnrollment, PrfUnlockedBegin, PRF_WINDOW_MS};
 pub use provider::{provider_begin, provider_returned, ProviderRedirect};
 pub use recovery::{
     prf_unlock_from_hex, recovery_prf_salt_hex, CfRedirect, PendingPasswordRotate, Recovery,
@@ -73,6 +73,7 @@ pub use recovery::{
 pub use rightkit_account_client::{AppProfile, PRANA, WARD};
 pub use roster::roster_verify;
 pub use schedule::{PassEnd, SyncSchedule, CHANGE_DELAY_MS, POLL_MS};
+pub use session::PASSWORD_FRESH_MS;
 pub use session::{generate_password, seconds, Core};
 pub use sheet::{RecoverySheet, SIGN_IN_ADDRESS, WARNING};
 pub use signin::{SignIn, WorkerRequest};
