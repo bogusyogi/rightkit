@@ -33,6 +33,7 @@ use super::{
     JobResult, SyncHost, DEVICE_KEY_ACCOUNT, TOKEN_ACCOUNT,
 };
 use crate::mirror::load_state;
+use crate::DeviceKeys;
 
 const FORMAT: &str = "rightkit-set-aside/1";
 const FOLDER_PREFIX: &str = "set-aside-";
@@ -189,19 +190,37 @@ fn settled(vault: &Vault) -> JobResult<()> {
     Ok(())
 }
 
+/// [`unsent_in`] for this host's vault.
+fn unsent(host: &SyncHost, vault: &Vault) -> bool {
+    let state = std::fs::read(&host.snapshot_path).ok();
+    unsent_in(
+        &host.vault_path,
+        vault,
+        state.as_deref(),
+        &host.state_format(),
+        device_keys(&host.store).ok(),
+    )
+}
+
 /// Whether the server may lack something: a change still queued, an attached file it is not known to have, or a head in
 /// the vault that it has not accepted (saved or deleted while sync was not running). A delete that came from the server
-/// left a head of its own here, so a delete counts as sent when the server's item is deleted. A vault with no readable
-/// sync state cannot say, so it may.
-fn unsent(host: &SyncHost, vault: &Vault) -> bool {
-    if files::unsent(&host.vault_path) {
+/// left a head of its own here, so a delete counts as sent when the server's item is deleted. `state` is the saved sync
+/// state written under `format`, `keys` this device's. A vault with no readable sync state cannot say, so it may.
+/// Decrypts nothing of the vault, so it works locked. The caller keeps writers of the vault out while it asks and acts.
+pub fn unsent_in(
+    vault_path: &Path,
+    vault: &Vault,
+    state: Option<&[u8]>,
+    format: &str,
+    keys: Option<DeviceKeys>,
+) -> bool {
+    if files::unsent(vault_path) {
         return true;
     }
     let heads = vault.head_marks();
-    let client = std::fs::read(&host.snapshot_path).ok().and_then(|bytes| {
-        let keys = device_keys(&host.store).ok()?;
-        load_state(&bytes, &host.state_format(), vault.account(), keys).ok()
-    });
+    let client = state
+        .zip(keys)
+        .and_then(|(bytes, keys)| load_state(bytes, format, vault.account(), keys).ok());
     let Some((client, ..)) = client else {
         return !heads.is_empty();
     };

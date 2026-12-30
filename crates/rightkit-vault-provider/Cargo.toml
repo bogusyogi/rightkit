@@ -21,7 +21,7 @@ sync = ["dep:rightkit-vault-sync", "dep:rightkit-http", "dep:getrandom", "dep:ri
 
 [dependencies]
 rightkit-password-vault = { version = "0.4.0", path = "../rightkit-password-vault", features = ["root-key", "selected-read"] }
-rightkit-vault-sync = { version = "0.3.0", path = "../rightkit-vault-sync", default-features = false, features = ["driver", "http", "mirror", "worker-auth"], optional = true }
+rightkit-vault-sync = { version = "0.3.8", path = "../rightkit-vault-sync", default-features = false, features = ["driver", "http", "mirror", "worker-auth"], optional = true }
 rightkit-http = { version = "0.4.5", path = "../rightkit-http", optional = true }
 getrandom = { version = "0.4", optional = true }
 rightkit-account-client = { version = "0.1.5", path = "../rightkit-account-client", optional = true }

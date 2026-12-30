@@ -8,6 +8,9 @@
 - Fixed (`RightKitVaultProvider`): an unreadable store and a damaged vault are no longer reported as a wrong password: `VaultSessionLockController.unlockFailure`, and `lastError` words for each.
 - Added (`RightKitVaultProvider`): `VaultProviderController.presentFailure(_:during:onClose:)` shows why a fill, save or passkey creation failed; the request ends when `onClose` is called. The default ends it at once, as before.
 - Added (`RightKitVaultProvider`): a saved password can update a login instead of adding a second one. A host that overrides `offersPasswordUpdate` (true) and `presentPasswordUpdate` is asked when exactly one login of the exact origin has that user name; the old password stays in the item's history.
+- Fixed (`RightKitVaultProvider`): `sendThenForget` signs out only when the pass had no problem and left nothing to send, and Rust checks again and removes the vault under one write lock (`wipe_sent`). A sign-out waits for a pass in flight, which then changes nothing. A sync-state write for a removed vault is refused.
+- Fixed (`RightKitVaultProvider`): device keys that cannot be cleared keep the account's address until they are; a new set-up for another account is refused with `VaultSignOutError.incomplete([.deviceKeys])` until then. A refused removal of the vault files is now reported; before, it read as success.
+- Fixed (`RightKitVaultProvider`): a double tap no longer ends a request twice (a second start while one runs is ignored), a failure sheet swiped away ends its request, and Cancel is ignored once an update is being written.
 
 ## 0.22.0 - 2026-12-31
 

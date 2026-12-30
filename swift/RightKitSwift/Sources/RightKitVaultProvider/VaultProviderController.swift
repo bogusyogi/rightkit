@@ -16,7 +16,7 @@ import AppKit
 //  * Every fill needs a fresh verification of the person, which needs UI: the "without user interaction" entry point always
 //    answers `userInteractionRequired`, and the interactive one does the work.
 //  * The backend is always wrapped in `VerifiedBackend`, which checks fills and assertions (see it for registrations).
-//  * One request at a time. A second one is refused, not queued.
+//  * One request at a time, ended once. A second start while one runs is ignored.
 //  * A stale identity (the vault no longer holds the record) is removed from the identity store and the request is
 //    cancelled with `credentialIdentityNotFound`.
 
@@ -162,6 +162,8 @@ open class VaultProviderController: ASCredentialProviderViewController {
     private var task = VaultProviderTask.fill
     /// The failure on screen, if any: its close ends the request once, and only while nothing else has ended it.
     private var openFailure: UInt64?
+    /// What closing that failure ends the request with.
+    private var failureCode = ASExtensionError.Code.failed
     private var offerOpen = false
     private var failureCount: UInt64 = 0
     lazy var requests = ProviderRequests(
@@ -177,18 +179,24 @@ open class VaultProviderController: ASCredentialProviderViewController {
     /// Set by tests, which have no extension context.
     var cancelSystemRequest: ((NSError) -> Void)?
 
-    // A dismissed sheet keeps no key. A subclass that overrides this calls `super`.
+    // A dismissed sheet keeps no key, and a failure still on screen ends its request. A subclass that overrides this
+    // calls `super`.
     #if canImport(UIKit)
     open override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        requests.end()
+        dismissed()
     }
     #elseif canImport(AppKit)
     open override func viewDidDisappear() {
         super.viewDidDisappear()
-        requests.end()
+        dismissed()
     }
     #endif
+
+    private func dismissed() {
+        if openFailure != nil { return cancel(failureCode) }
+        requests.end()
+    }
 
     // MARK: Views
 
@@ -506,7 +514,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
         }, onSaveNew: { [weak self] in
             self?.take(request, finished) { try await $0.savePassword(request) }
         }, onCancel: { [weak self] in
-            self?.cancel(.userCanceled)
+            // Once a choice is being written, it is too late to cancel it.
+            guard let self, self.offerOpen else { return }
+            self.cancel(.userCanceled)
         })
     }
 
@@ -609,6 +619,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
         failureCount &+= 1
         let shown = failureCount
         openFailure = shown
+        failureCode = code
         presentFailure(failure, during: task, onClose: { [weak self] in
             guard let self, self.openFailure == shown else { return }
             self.cancel(code)
@@ -617,6 +628,8 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     private func run(task: VaultProviderTask = .fill, stale: IdentityRecord?,
                      _ work: @escaping ProviderRequests.Work) {
+        // The request has failed and waits to be closed: nothing new starts under it.
+        guard openFailure == nil else { return }
         self.task = task
         guard let environment = readyEnvironment() else {
             report(.unavailable, ending: .failed)

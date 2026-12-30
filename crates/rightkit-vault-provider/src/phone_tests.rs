@@ -405,6 +405,39 @@ fn a_recovered_phone_gets_the_vault_and_its_saves_reach_the_desktop() -> R {
 }
 
 #[test]
+fn a_write_after_the_last_pass_stops_the_wipe_of_a_sign_out() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    run(&phone, &server, &desktop.account, &root, None)?;
+
+    // What AutoFill writes between the pass and the wipe.
+    let mut vault = open(&phone, &root)?;
+    save(&mut vault, "Saved by AutoFill", "https://example.com")?;
+    drop(vault);
+    assert!(!wipe_if_sent(&phone.vault, &phone.state, &phone.seeds)?);
+    assert!(phone.vault.exists() && phone.state.exists());
+
+    run(&phone, &server, &desktop.account, &root, None)?;
+    assert!(wipe_if_sent(&phone.vault, &phone.state, &phone.seeds)?);
+    assert!(!phone.vault.exists() && !phone.state.exists());
+    Ok(())
+}
+
+#[test]
+fn a_pass_writes_no_sync_state_for_a_vault_that_is_gone() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    let before = std::fs::read(&phone.state)?;
+    std::fs::remove_file(&phone.vault)?;
+    assert!(run(&phone, &server, &desktop.account, &root, None).is_err());
+    assert_eq!(std::fs::read(&phone.state)?, before);
+    Ok(())
+}
+
+#[test]
 fn a_code_is_given_only_for_the_saved_site() -> R {
     let server = MemServer::default();
     let mut desktop = Desktop::new(&server)?;

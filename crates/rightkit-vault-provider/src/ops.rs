@@ -789,6 +789,11 @@ mod tests {
 
     const WEB: &str = r#"{"web_origin":"https://example.com","origin_framework_verified":true}"#;
 
+    fn text_of(value: &Value, name: &str) -> Result<String, Box<dyn std::error::Error>> {
+        let text = value.get(name).and_then(Value::as_str);
+        Ok(text.ok_or("a text member is missing")?.to_string())
+    }
+
     fn secret_of(dir: &Path, key: &[u8], id: &str) -> Result<String, Box<dyn std::error::Error>> {
         let layout = synthetic();
         let session = Session::open(&layout.vault_path(dir), &layout, key)?;
@@ -804,15 +809,17 @@ mod tests {
         let layout = synthetic();
         let path = layout.vault_path(&dir);
         let offered = |target: &str, user: &str| {
-            login_update_candidate(&path, &layout, &key, target, user).map(|v| v["match"].clone())
+            login_update_candidate(&path, &layout, &key, target, user)
+                .map(|v| v.get("match").cloned().unwrap_or_default())
         };
         let saved = save_login(&path, &layout, &key, WEB, "Site", "person", &saved_password())?;
-        let id = saved["id"].as_str().ok_or("no id")?.to_string();
+        let id = text_of(&saved, "id")?;
 
         let found = offered(WEB, "person")?;
-        assert_eq!(found["id"], id.as_str());
-        assert_eq!(found["title"], "Site");
-        let revision = found["revision"].as_u64().ok_or("no revision")?;
+        assert_eq!(text_of(&found, "id")?, id);
+        assert_eq!(text_of(&found, "title")?, "Site");
+        let revision = found.get("revision").and_then(Value::as_u64);
+        let revision = revision.ok_or("no revision")?;
         // Another user name, another origin and no user name at all offer nothing.
         assert!(offered(WEB, "Person")?.is_null());
         assert!(offered(WEB, "")?.is_null());

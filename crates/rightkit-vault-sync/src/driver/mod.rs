@@ -60,6 +60,7 @@ use zeroize::Zeroizing;
 mod aside;
 mod backup;
 mod files;
+pub use aside::unsent_in;
 pub use crate::header;
 mod join;
 mod recovery;
