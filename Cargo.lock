@@ -11389,6 +11389,7 @@ dependencies = [
 name = "rightkit-agent-engine-storage-workflow"
 version = "0.1.0"
 dependencies = [
+ "rightkit-agent-engine-storage",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-time",
