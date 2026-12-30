@@ -203,6 +203,11 @@ pub trait MeshChat: Send + Sync {
     /// The paired computers (never phones) chat may be tried with. A provider whose lookup can
     /// fail answers with its last good list then, and says so in `state`.
     fn peers(&self) -> Vec<MeshPeer>;
+    /// Whether the live path to `device_id` runs over a relay. A provider that cannot tell says no.
+    fn relayed(&self, device_id: &str) -> bool {
+        let _ = device_id;
+        false
+    }
     /// How the last `peers` went.
     fn state(&self) -> PeersState {
         PeersState::default()
@@ -268,6 +273,11 @@ pub fn links() -> Vec<Link> {
             ..Link::default()
         })
         .collect()
+}
+
+/// Whether the device link to `link`'s computer runs over a relay now.
+pub fn relayed(link: &Link) -> bool {
+    mesh_id(link).is_some_and(|id| provider().is_some_and(|p| p.relayed(id)))
 }
 
 /// One call over `link`, which must be a mesh link.

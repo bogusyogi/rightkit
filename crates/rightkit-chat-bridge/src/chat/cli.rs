@@ -320,6 +320,8 @@ const POLICY_USAGE: &str = "usage: @cli@ chat policy [list] [--json]
 #[derive(Default)]
 struct EngineMesh {
     peers: std::sync::Mutex<Option<(Vec<MeshPeer>, mesh::PeersState)>>,
+    /// The paired computers the engine's last answer reached over a relay.
+    relayed: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 /// The last good list of paired computers the engine answered with (`mesh-peers.json` in the chat
@@ -336,22 +338,33 @@ struct SavedPeers {
 
 impl EngineMesh {
     /// The engine's answer, or why there is none.
-    fn ask() -> Result<Vec<MeshPeer>, String> {
+    fn ask(
+        relayed: &std::sync::Mutex<std::collections::BTreeSet<String>>,
+    ) -> Result<Vec<MeshPeer>, String> {
         use EngineFailure as Failure;
         match host().engine_call_bounded("device.chat.links", json!({}), mesh::PEERS_WAIT) {
-            Ok(answer) => Ok(answer["peers"]
-                .as_array()
-                .map(|rows| {
-                    rows.iter()
-                        .filter_map(|row| {
-                            Some(MeshPeer {
-                                device_id: row["deviceId"].as_str()?.to_string(),
-                                name: row["name"].as_str()?.to_string(),
+            Ok(answer) => Ok({
+                *relayed.lock().unwrap_or_else(|e| e.into_inner()) = answer["peers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row["relayed"] == true)
+                    .filter_map(|row| row["deviceId"].as_str().map(str::to_string))
+                    .collect();
+                answer["peers"]
+                    .as_array()
+                    .map(|rows| {
+                        rows.iter()
+                            .filter_map(|row| {
+                                Some(MeshPeer {
+                                    device_id: row["deviceId"].as_str()?.to_string(),
+                                    name: row["name"].as_str()?.to_string(),
+                                })
                             })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()),
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
             Err(Failure::Unreachable(why)) if host().is_elevated(&why) => Err(t(
                 "this terminal runs as administrator, which the @product@ engine refuses; run the command from a normal (non-administrator) terminal",
             )),
@@ -362,13 +375,21 @@ impl EngineMesh {
 }
 
 impl MeshChat for EngineMesh {
+    fn relayed(&self, device_id: &str) -> bool {
+        self.peers();
+        self.relayed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(device_id)
+    }
+
     fn peers(&self) -> Vec<MeshPeer> {
         let mut cached = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((peers, _)) = cached.as_ref() {
             return peers.clone();
         }
         let store = chat::Store::open_default().ok();
-        let (found, state) = match Self::ask() {
+        let (found, state) = match Self::ask(&self.relayed) {
             Ok(peers) => {
                 if let Some(store) = &store {
                     let saved = SavedPeers {

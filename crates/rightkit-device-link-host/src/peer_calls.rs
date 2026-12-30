@@ -12,7 +12,7 @@ use rightkit_mesh::devicelink::guest_duty::{
 use rightkit_mesh::devicelink::{MemberRole, PairedDevice, phone_service, policy};
 use rightkit_mesh::link_call::{self, CallFailed, CallMark, RedialWaits, RedialWatch, Route};
 use rightkit_mesh::mail_route::MailItem;
-use rightkit_mesh::{MeshError, PeerInfo, PeerTrust, RegistryTrust, SyncMesh};
+use rightkit_mesh::{MeshError, PathLabel, PeerInfo, PeerTrust, RegistryTrust, SyncMesh};
 use serde_json::{Value, json};
 
 use crate::consts::{MESH_CALL_WAIT, MESH_DIAL_WAIT, MESH_LINE_MAX, SSH_PROBE_WAIT};
@@ -574,6 +574,10 @@ impl chat_mesh::MeshChat for EngineChat {
         }
     }
 
+    fn relayed(&self, device_id: &str) -> bool {
+        relayed(&self.p, device_id)
+    }
+
     fn state(&self) -> PeersState {
         let last = lock(&CHAT_PEERS);
         PeersState {
@@ -591,6 +595,21 @@ impl chat_mesh::MeshChat for EngineChat {
     }
 }
 
+/// Whether the live path to `device_id` runs over a relay now. No open connection is not a relay.
+fn relayed(p: &Ports, device_id: &str) -> bool {
+    let Some(peer) = p
+        .live
+        .trust()
+        .and_then(|trust| trust.peer_by_device(device_id).ok().flatten())
+    else {
+        return false;
+    };
+    p.live
+        .mesh()
+        .and_then(|mesh| mesh.peer_path(&peer.endpoint))
+        .is_some_and(|path| path.live && path.label == PathLabel::Relay)
+}
+
 pub(crate) fn chat_links(p: &Arc<Ports>) -> Result<Value, HostError> {
     chat_enabled(p)?;
     let peers = paired_computers(p)
@@ -600,7 +619,10 @@ pub(crate) fn chat_links(p: &Arc<Ports>) -> Result<Value, HostError> {
     Ok(json!({
         "peers": peers
             .into_iter()
-            .map(|(device_id, name)| json!({ "deviceId": device_id, "name": name }))
+            .map(|(device_id, name)| {
+                let relayed = relayed(p, &device_id);
+                json!({ "deviceId": device_id, "name": name, "relayed": relayed })
+            })
             .collect::<Vec<_>>(),
     }))
 }
