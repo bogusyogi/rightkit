@@ -20,8 +20,11 @@ pub struct Limits {
     pub sockets_per_key: i64,
     /// Connections that have not signed in. A new one beyond these closes the oldest.
     pub max_waiting: i64,
-    /// Frames of any kind from one party in a minute.
+    /// Frames of any kind from one party in a minute, and in a day. One over either closes the connection.
     pub frames_per_minute: i64,
+    pub frames_per_day: i64,
+    /// Connections from one address that have not signed in. A new one beyond these closes that address's oldest.
+    pub waiting_per_address: i64,
 }
 
 impl Default for Limits {
@@ -38,6 +41,8 @@ impl Default for Limits {
             sockets_per_key: 8,
             max_waiting: 32,
             frames_per_minute: 1200,
+            frames_per_day: 20_000,
+            waiting_per_address: 8,
         }
     }
 }
@@ -64,6 +69,8 @@ impl Limits {
             sockets_per_key: number("SOCKETS_PER_KEY", base.sockets_per_key),
             max_waiting: number("MAX_WAITING", base.max_waiting),
             frames_per_minute: number("FRAMES_PER_MINUTE", base.frames_per_minute),
+            frames_per_day: number("FRAMES_PER_DAY", base.frames_per_day),
+            waiting_per_address: number("WAITING_PER_ADDRESS", base.waiting_per_address),
         }
     }
 }

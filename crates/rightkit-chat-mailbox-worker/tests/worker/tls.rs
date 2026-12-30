@@ -98,11 +98,11 @@ fn party(told: &str) -> (Identity, Peer) {
     let address = parts.next().unwrap().to_string();
     let mut seed = || <[u8; 32]>::try_from(hex::decode(parts.next().unwrap()).unwrap()).unwrap();
     let keys = Keys::from_seeds(&seed(), &seed()).unwrap();
-    let peer = Peer {
-        address: address.clone(),
-        sign_key: keys.sign_public(),
-        enc_key: keys.public().enc.clone(),
-    };
+    let peer = Peer::new(
+        address.clone(),
+        keys.sign_public(),
+        keys.public().enc.clone(),
+    );
     (Identity::Device { address, keys }, peer)
 }
 
@@ -132,11 +132,17 @@ async fn the_client_of_the_child_process() {
         return;
     }
     let (identity, other) = party(&std::env::var(RECEIVER).unwrap());
-    let trust = Trust {
-        computers: vec![me],
-        ..Trust::default()
-    };
+    let mut trust = Trust::default();
+    trust.computers = vec![me];
     let _receiver = Client::start(Config::new(&url, identity, trust), Nothing).unwrap();
+    let mut connection = sender.connection();
+    tokio::time::timeout(
+        WAIT + Duration::from_secs(5),
+        connection.wait_for(|c| *c == rightkit_chat_mailbox::client::Connection::Connected),
+    )
+    .await
+    .expect("connected")
+    .unwrap();
     let envelope = sender.seal(&other, b"through both").unwrap();
     let mut outcome = sender.send(envelope);
     tokio::time::timeout(

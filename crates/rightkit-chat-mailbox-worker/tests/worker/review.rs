@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use rightkit_chat_mailbox::client::{Client, Config, Connection, Outcome, Proxy, Trust};
 use rightkit_chat_mailbox::protocol::{
-    hello_bytes, Deployment, Envelope, FromClient, FromMailbox, Reason, State,
+    hello_bytes, Envelope, FromClient, FromMailbox, Reason, State, VERSION,
 };
 use rightkit_circle_key::{new_id, Removals, Sign, Signed};
 use tokio_tungstenite::tungstenite::Message;
@@ -102,7 +102,7 @@ fn h2_a_time_the_receiver_would_never_take_is_refused_when_sent() {
     for sent_at in [now() + 3600, now() - 8 * 24 * 3600] {
         let mut envelope = a.envelope(&worker, &b, &new_id().unwrap(), "when");
         envelope.sent_at = sent_at;
-        sender.send(&envelope.signed(&a.keys, &worker.deployment()));
+        sender.send(&envelope.signed(&a.keys));
         refused_with(sender.read(), Reason::Malformed);
     }
 }
@@ -145,6 +145,7 @@ async fn m1_delivered_is_not_the_mailboxs_word() {
         crate::client::trust(&[&b], &a),
     );
     config.proxy = Proxy::None;
+    config.mailbox = Some(crate::client::STAND_IN.into());
     let client = Client::start(config, crate::client::Nothing).unwrap();
     let envelope = client.seal(&crate::client::peer(&b), b"did you").unwrap();
     let mut outcome = client.send(envelope);
@@ -215,7 +216,8 @@ fn m2_one_cloud_key_holds_few_connections_and_computers_keep_their_places() {
 #[test]
 fn m2_connections_that_never_sign_in_do_not_keep_the_owner_out() {
     let owner = Party::device();
-    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    // One address here: what one address may hold is another test's.
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[("WAITING_PER_ADDRESS", "99")]);
     let mut strangers: Vec<_> = (0..32).map(|_| worker.socket()).collect();
     let _owner = worker.connect(&owner);
     assert_eq!(closed_as_busy(&mut strangers), 1);
@@ -333,8 +335,7 @@ async fn l3_a_plain_address_is_only_for_this_computer() {
     }
 }
 
-/// A second mailbox of the same owner is another deployment: what was sealed and signed for one is not taken by
-/// the other.
+/// What was sealed and signed for one mailbox is not taken by another, and the sender is told to keep it.
 #[test]
 fn l4_a_message_belongs_to_one_mailbox() {
     let (a, b) = (Party::device(), Party::device());
@@ -343,7 +344,7 @@ fn l4_a_message_belongs_to_one_mailbox() {
     let envelope = a.envelope(&one, &b, &new_id().unwrap(), "for one");
     let mut there = two.connect(&a);
     there.send(&envelope);
-    refused_with(there.read(), Reason::Malformed);
+    refused_with(there.read(), Reason::OtherMailbox);
 }
 
 /// The answer to "does the runtime still list a socket the server closed?": if it does, a receipt must not be
@@ -379,7 +380,7 @@ fn the_sign_in_signature_covers_this_mailbox_and_this_challenge() {
         let nonce = loop {
             if let tungstenite::Message::Text(text) = socket.read().unwrap() {
                 match serde_json::from_str(&text).unwrap() {
-                    FromMailbox::Challenge { nonce } => break nonce,
+                    FromMailbox::Challenge { nonce, .. } => break nonce,
                     other => panic!("{other:?}"),
                 }
             }
@@ -390,6 +391,7 @@ fn the_sign_in_signature_covers_this_mailbox_and_this_challenge() {
         };
         let signed = hello_bytes(&host, &nonce, &owner.address);
         let hello = FromClient::Hello {
+            v: VERSION,
             who: owner.who(),
             signature: hex::encode(owner.keys.sign(&signed)),
         };
@@ -493,19 +495,20 @@ fn a_removed_computer_cannot_sign_in() {
 }
 
 /// The mailbox of one test: it welcomes whoever signs in and then says `frames`.
-async fn says(frames: impl FnOnce(&Deployment) -> Vec<FromMailbox> + Send + 'static) -> String {
+async fn says(frames: impl FnOnce(&str) -> Vec<FromMailbox> + Send + 'static) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let url = format!("ws://{host}");
-    let frames = frames(&Deployment {
-        host,
-        account: String::new(),
-    });
+    let frames = frames(crate::client::STAND_IN);
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let say = |message: &FromMailbox| Message::text(serde_json::to_string(message).unwrap());
-        let challenge = FromMailbox::Challenge { nonce: "n".into() };
+        let challenge = FromMailbox::Challenge {
+            v: VERSION,
+            nonce: "n".into(),
+            mailbox: crate::client::STAND_IN.into(),
+        };
         socket.send(say(&challenge)).await.unwrap();
         socket.next().await;
         let welcome = FromMailbox::Welcome {
@@ -526,7 +529,7 @@ async fn takes(
     computer: &Party,
     trust: Trust,
     after: Option<Trust>,
-    delivery: impl FnOnce(&Deployment) -> (Envelope, u64) + Send + 'static,
+    delivery: impl FnOnce(&str) -> (Envelope, u64) + Send + 'static,
 ) -> Result<Vec<u8>, String> {
     let url = says(move |deployment| {
         let (envelope, accepted_at) = delivery(deployment);
@@ -553,10 +556,10 @@ async fn h3_age_counts_from_when_the_mailbox_took_it() {
     let (a, b) = (Party::device(), Party::device());
     let sent = |ago: u64, taken_ago: u64| {
         let (a, b) = (a.copy(), b.copy());
-        move |deployment: &Deployment| {
+        move |deployment: &str| {
             let mut envelope = a.envelope_in(deployment, &b, &new_id().unwrap(), "kept long");
             envelope.sent_at = now() - ago;
-            (envelope.signed(&a.keys, deployment), now() - taken_ago)
+            (envelope.signed(&a.keys), now() - taken_ago)
         }
     };
     let trust = || crate::client::trust(&[&a], &a);
@@ -585,7 +588,7 @@ async fn a_session_that_names_another_address_is_refused() {
     let took = takes(&owner, crate::client::trust(&[], &owner), None, move |d| {
         let mut envelope = from.envelope_in(d, &to, &new_id().unwrap(), "as someone else");
         envelope.from = to.address.clone();
-        (envelope.signed(&from.keys, d), now())
+        (envelope.signed(&from.keys), now())
     })
     .await;
     assert_eq!(took, Err("the signature is wrong".to_string()));

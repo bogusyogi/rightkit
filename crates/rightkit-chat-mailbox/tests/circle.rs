@@ -2,7 +2,6 @@
 
 use rightkit_chat_mailbox::circle::{identity, trust};
 use rightkit_chat_mailbox::client::Identity;
-use rightkit_chat_mailbox::protocol::Deployment;
 use rightkit_chat_mailbox::seal;
 use rightkit_circle_key::Sign;
 use rightkit_circle_list::Circle;
@@ -49,26 +48,9 @@ fn what_is_sealed_to_the_list_opens_with_the_computers_own_seeds() {
         .find(|c| c.address == address)
         .unwrap();
     assert_eq!(listed.sign_key, keys.sign_public());
-    let (key, sealed) = seal::seal(
-        &Deployment::default(),
-        &listed.enc_key,
-        "a",
-        &address,
-        "i",
-        b"hi",
-    )
-    .unwrap();
+    let (key, sealed) = seal::seal("box", &listed.enc_key, "a", &address, "i", b"hi").unwrap();
     assert_eq!(
-        seal::open(
-            &Deployment::default(),
-            keys.enc_seed(),
-            "a",
-            &address,
-            "i",
-            &key,
-            &sealed
-        )
-        .unwrap(),
+        seal::open("box", keys.enc_seed(), "a", &address, "i", &key, &sealed).unwrap(),
         b"hi"
     );
     assert!(

@@ -26,10 +26,11 @@ mailbox took it.
 ## What the mailbox can and cannot do
 
 Whoever runs or breaks into the mailbox **can** delay a message, drop it, refuse it or a sender, and see who sends to
-whom, when and how much. It can replay a message within seven days of when it was sent, which a receiver that keeps
-messages by sender and id takes once.
+whom, when and how much. It can replay a message for up to 14 days after it was sent, which a receiver that keeps
+messages by sender and id for that long takes once. It names itself: a mailbox that gives out another's id could offer
+that one's messages.
 
-It **cannot** read a message or forge one, move one to another sender, receiver, id or mailbox, or claim that it was
+It **cannot** read a message or forge one, move one to another sender, receiver or id, or claim that it was
 delivered: a sender believes `delivered` only with the receiver's own signature over the message it sealed. None of
 this has had an outside cryptographic review.
 
@@ -38,8 +39,10 @@ grow from 1 s to 60 s and sends again what never arrived, goes through `HTTPS_PR
 system's certificates (`SSL_CERT_FILE` on Linux). Plain `http` is only for an address of this computer. It needs a Tokio runtime.
 
 ```rust,ignore
-let client = Client::start(Config::new("https://mailbox.example", identity, trust), inbox)?;
-let envelope = client.seal(&peer, b"text")?;
+let mut config = Config::new("https://mailbox.example", identity, trust);
+config.mailbox = kept_mailbox_id; // as `Inbox::mailbox` gave it
+let client = Client::start(config, inbox)?;
+let envelope = client.seal(&peer, b"text")?; // an error until the mailbox's id is known
 let outcome = client.send(envelope); // Pending, Held, Delivered
 ```
 
@@ -47,18 +50,28 @@ let outcome = client.send(envelope); // Pending, Held, Delivered
 
 `circle::identity(sign_seed, enc_seed)` is this computer, from the seeds of its roster keys, and
 `circle::trust(list, now_ms, removed)` is who it takes messages from and can seal to, from a
-`rightkit_circle_list::Circle` the app has updated. Set `Config::account` to the owner's account id. Seal to a `Trust::computers` entry, so to the key the list holds;
+`rightkit_circle_list::Circle` the app has updated. Seal to a `Trust::computers` entry, so to the key the list holds;
 a mailbox is never asked for a key. Give the client a new `Trust` with `set_trust` when the list changes, and read the
 list before connecting: a message from a device the computer's list does not have yet is refused for good.
 
 ## What the app keeps over a restart
 
+- **The mailbox's id:** keep what `Inbox::mailbox` hands over and give it back in `Config::mailbox`.
 - **Unsent envelopes:** keep each sealed envelope until its outcome is final and send that same one again, because a
-  newly sealed copy would arrive as a second message.
-- **The removal list:** keep what `Inbox::removals` hands over and give it back in `Trust::removed`, or a removed key
+  newly sealed copy would arrive as a second message. Keep with it the `Peer` it was sealed to and give those back in
+  `Config::sealed_to`, or the receipt of a reply to a cloud session is not believed after a restart.
+- **What was removed:** keep what `Inbox::removals` hands over and give it back in `Trust::removed`, or a removed key
   is accepted until the mailbox's lists arrive again.
+- **Removal lists the app asked for:** keep each from `Inbox::keep_removal` until `Inbox::removal_answered`, and hand
+  them out in `Inbox::kept_removals`.
 - **Receipts:** keep the last outcome of each message, because the mailbox tells a sender that was away only once
-  (`Inbox::receipt`); sending the same envelope again within 7 days asks for it.
+  (`Inbox::receipt`); sending the same envelope again within 14 days of its end asks for it.
+
+## Versions
+
+The challenge, the sign-in and every envelope carry `protocol::VERSION`. A message kind, state or reason that a side
+does not know is skipped, or read as `Other` or `Unknown`. The public types may grow: build them with their
+constructors.
 
 A message from a cloud session carries the session's credential (`rightkit-circle-key`). The receiver checks it itself
 and must treat the text as a cloud session's, never as the owner's word.

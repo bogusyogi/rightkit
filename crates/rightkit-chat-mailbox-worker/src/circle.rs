@@ -89,6 +89,8 @@ pub trait Circle {
                     chain_digest: Some(chain_digest(chain)),
                 })
             }
+            // A way to sign in of a later version.
+            _ => Err(Reason::NotAdmitted),
         }
     }
 }

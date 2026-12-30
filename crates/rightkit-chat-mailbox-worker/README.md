@@ -18,10 +18,10 @@ at once when the receiver is connected. It sees ids, sizes and times. It never s
 ## What the mailbox can and cannot do
 
 Whoever runs or breaks into the mailbox **can** delay a message, drop it, refuse it or a sender, and see who sends to
-whom, when and how much. It can replay a message within seven days of when it was sent, which a receiver that keeps
-messages by sender and id takes once.
+whom, when and how much. It can replay a message for up to 14 days after it was sent, which a receiver that keeps
+messages by sender and id for that long takes once.
 
-It **cannot** read a message or forge one, move one to another sender, receiver, id or mailbox, or claim that it was
+It **cannot** read a message or forge one, move one to another sender, receiver or id, or claim that it was
 delivered: a sender believes `delivered` only with the receiver's own signature over the message it sealed. None of
 this has had an outside cryptographic review.
 
@@ -63,22 +63,29 @@ and one cloud key holds 8; 32 may be signing in, for at most 10 seconds, and a n
 frames of any kind a minute from one party. A receiver is sent 1 MiB before it answers, at most 256 KiB of it from one
 sender. At a limit the sender is told (`too_fast`, or `full`); nothing already accepted is dropped. The settings
 `RATE_PER_MINUTE`, `HELD_PER_SENDER`, `HELD_BYTES_PER_SENDER`, `RECORDS_PER_SENDER`, `HELD_BYTES`, `MAX_SOCKETS`,
-`COMPUTER_PLACES`, `SOCKETS_PER_KEY`, `MAX_WAITING`, `FRAMES_PER_MINUTE` and `RETENTION_SECS` change them; retention
-can only be made shorter than 7 days.
+`COMPUTER_PLACES`, `SOCKETS_PER_KEY`, `MAX_WAITING`, `WAITING_PER_ADDRESS`, `FRAMES_PER_MINUTE`, `FRAMES_PER_DAY` and
+`RETENTION_SECS` change them; retention can only be made shorter than 7 days.
 
-A message is taken only when its receiver can take it: its `sent_at` is not ahead of the mailbox's clock by more than
-5 minutes nor 7 days old, its delivery fits a frame with 8 KiB to spare, and a cloud credential is at most 4 KiB and
+Of those signing in, one address (`cf-connecting-ip`) holds at most 8 places; when all are taken, the oldest of the
+address holding most is closed. A signed-in party has 20000 frames a day. A frame over either rate is answered
+`too_fast` and the connection is closed. The day's count is written every 5 frames, so up to 4 can be forgotten when
+the object sleeps.
+
+A new message is taken only when its receiver can take it: its `sent_at` is not ahead of the mailbox's clock by more
+than 5 minutes nor 7 days old, its delivery fits a frame with 8 KiB to spare, and a cloud credential is at most 4 KiB and
 written one way. A receiver that cannot take one now answers `later`: it is kept, its room is freed, and it is offered
 again after a pause that doubles up to an hour.
 
-Every signature and seal names the mailbox's host and the account (`CIRCLE_ACCOUNT`), so **every computer and session
-must use the same mailbox address**.
+The mailbox makes an id for itself once and tells it in its challenge. Every message is sealed and signed for that id,
+so it may be reached by any address, and what was made for another mailbox is refused as `other_mailbox`, which the
+sender keeps. A mailbox deployed anew has a new id.
 
 A message is taken only for a computer of the circle, or for a session that has signed in and whose credential has
 not ended; any other address is refused at once (`unknown_receiver`).
 
-A message id belongs to its sender. A repeat of the same message is answered with its state and taken once; other
-content under the id is refused. After delivery only the id, the sizes and the times are kept, for 7 days.
+A message id belongs to its sender. A repeat of the same message is answered with its state and taken once, however
+old it is; other content under the id is refused. After a message ends only the id, the sizes and the times are kept,
+for 7 days more, so a repeat is known for up to 14.
 
 A receiver is sent at most 1 MiB before it has confirmed some of it; the rest follows in order as it confirms.
 

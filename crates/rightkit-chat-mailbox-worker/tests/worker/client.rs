@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use rightkit_chat_mailbox::client::{
-    Client, Config, Connection, Identity, Inbox, Outcome, Peer, Proxy, Received, Timing, Trust,
+    Client, Config, Connection, Identity, Inbox, Outcome, Peer, Proxy, Received, Trust,
 };
-use rightkit_chat_mailbox::protocol::{Deployment, Envelope, FromMailbox, Reason};
+use rightkit_chat_mailbox::protocol::{Envelope, FromMailbox, Reason, VERSION};
 use rightkit_circle_key::{new_id, Keys, Removals, Removed, Sign, Signed};
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -68,33 +68,44 @@ pub fn identity(party: &Party) -> Identity {
 }
 
 pub fn peer(party: &Party) -> Peer {
-    Peer {
-        address: party.address.clone(),
-        sign_key: party.keys.sign_public(),
-        enc_key: party.keys.public().enc.clone(),
-    }
+    Peer::new(
+        party.address.clone(),
+        party.keys.sign_public(),
+        party.keys.public().enc.clone(),
+    )
 }
 
 pub fn trust(computers: &[&Party], owner: &Party) -> Trust {
-    Trust {
-        computers: computers.iter().map(|p| peer(p)).collect(),
-        owners: vec![owner.keys.sign_public()],
-        former: Vec::new(),
-        removed: Default::default(),
-    }
+    let mut trust = Trust::default();
+    trust.computers = computers.iter().map(|p| peer(p)).collect();
+    trust.owners = vec![owner.keys.sign_public()];
+    trust
 }
 
+/// A mailbox id for the stand-in mailboxes.
+pub const STAND_IN: &str = "00000000000000000000000000000000";
+
 pub fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: Proxy) -> Running {
+    start_at(url, party, trust, keeps, proxy, None)
+}
+
+/// As [`start_with`], knowing the mailbox's id from before, so that it can seal before it is connected.
+pub fn start_at(
+    url: String,
+    party: &Party,
+    trust: Trust,
+    keeps: bool,
+    proxy: Proxy,
+    mailbox: Option<String>,
+) -> Running {
     let (stored, received) = mpsc::unbounded_channel();
     let (not_taken, refused) = mpsc::unbounded_channel();
     let (gone, removed) = mpsc::unbounded_channel();
     let mut config = Config::new(url, identity(party), trust);
     config.proxy = proxy;
-    config.timing = Timing {
-        first_pause: Duration::from_millis(100),
-        longest_pause: Duration::from_millis(800),
-        ..Timing::default()
-    };
+    config.mailbox = mailbox;
+    config.timing.first_pause = Duration::from_millis(100);
+    config.timing.longest_pause = Duration::from_millis(800);
     let client = Client::start(
         config,
         Keep {
@@ -115,7 +126,7 @@ pub fn start_with(url: String, party: &Party, trust: Trust, keeps: bool, proxy: 
 
 pub fn start(worker: &Worker, party: &Party, trust: Trust) -> Running {
     let url = format!("http://{}", worker.host);
-    start_with(url, party, trust, true, Proxy::None)
+    start_at(url, party, trust, true, Proxy::None, Some(worker.id()))
 }
 
 async fn reaches(follow: &mut watch::Receiver<Outcome>, wanted: Outcome) {
@@ -184,17 +195,10 @@ async fn a_message_the_receiver_cannot_take_is_refused_and_not_sent_again() {
     let (a, b, worker) = pair();
     let stranger = Party::device();
     let sender = start(&worker, &a, trust(&[&b], &a));
-    let wrong_sender_key = Trust {
-        computers: vec![Peer {
-            sign_key: stranger.keys.sign_public(),
-            ..peer(&a)
-        }],
-        ..trust(&[], &a)
-    };
-    let wrong_seal = Peer {
-        enc_key: stranger.keys.public().enc.clone(),
-        ..peer(&b)
-    };
+    let mut wrong_sender_key = trust(&[&a], &a);
+    wrong_sender_key.computers[0].sign_key = stranger.keys.sign_public();
+    let mut wrong_seal = peer(&b);
+    wrong_seal.enc_key = stranger.keys.public().enc.clone();
     let cases = [
         (wrong_sender_key, peer(&b), Reason::BadSignature),
         (trust(&[&a], &a), wrong_seal, Reason::DoesNotOpen),
@@ -305,7 +309,8 @@ async fn a_proxy_is_asked_to_connect() {
     let proxy = Forwarder::proxy();
     let url = format!("http://{}", worker.host);
     let through = Proxy::Url(format!("http://{}", proxy.address));
-    let sender = start_with(url.clone(), &a, trust(&[&b], &a), true, through);
+    let at = Some(worker.id());
+    let sender = start_at(url.clone(), &a, trust(&[&b], &a), true, through, at);
     let mut receiver = start(&worker, &b, trust(&[&a], &a));
     let envelope = sender.client.seal(&peer(&b), b"via proxy").unwrap();
     let mut outcome = sender.client.send(envelope);
@@ -363,19 +368,20 @@ async fn a_limit_is_told_and_a_removed_session_stops() {
 }
 
 /// A mailbox that hands a computer a removal list and then a message of the removed key all the same.
-async fn hostile_mailbox(list: Signed, envelope: impl FnOnce(&Deployment) -> Envelope) -> String {
+async fn hostile_mailbox(list: Signed, envelope: impl FnOnce(&str) -> Envelope) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let url = format!("ws://{host}");
-    let envelope = envelope(&Deployment {
-        host,
-        account: String::new(),
-    });
+    let envelope = envelope(STAND_IN);
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let say = |message: FromMailbox| Message::text(serde_json::to_string(&message).unwrap());
-        let challenge = FromMailbox::Challenge { nonce: "n".into() };
+        let challenge = FromMailbox::Challenge {
+            v: VERSION,
+            nonce: "n".into(),
+            mailbox: STAND_IN.into(),
+        };
         socket.send(say(challenge)).await.unwrap();
         socket.next().await;
         let welcome = FromMailbox::Welcome {

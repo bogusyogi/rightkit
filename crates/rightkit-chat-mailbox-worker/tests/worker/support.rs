@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rightkit_chat_mailbox::protocol::{
-    delivered_bytes, hello_bytes, Deployment, Envelope, FromClient, FromMailbox, Who,
+    delivered_bytes, hello_bytes, Envelope, FromClient, FromMailbox, Who, VERSION,
 };
 use rightkit_chat_mailbox::seal;
 use rightkit_circle_key::{new_id, session_id, Chain, CloudGrant, Keys, Sign};
@@ -68,16 +68,10 @@ impl Party {
     }
 
     pub fn envelope(&self, mailbox: &Worker, to: &Party, id: &str, text: &str) -> Envelope {
-        self.envelope_in(&mailbox.deployment(), to, id, text)
+        self.envelope_in(&mailbox.id(), to, id, text)
     }
 
-    pub fn envelope_in(
-        &self,
-        deployment: &Deployment,
-        to: &Party,
-        id: &str,
-        text: &str,
-    ) -> Envelope {
+    pub fn envelope_in(&self, deployment: &str, to: &Party, id: &str, text: &str) -> Envelope {
         let (encapsulated, sealed) = seal::seal(
             deployment,
             &to.keys.public().enc,
@@ -87,23 +81,23 @@ impl Party {
             text.as_bytes(),
         )
         .unwrap();
-        Envelope {
-            id: id.into(),
-            from: self.address.clone(),
-            to: to.address.clone(),
-            sent_at: now(),
-            encapsulated: hex::encode(encapsulated),
-            sealed: hex::encode(sealed),
-            signature: String::new(),
-            chain: self.chain.clone(),
-        }
-        .signed(&self.keys, deployment)
+        let mut envelope = Envelope::new(
+            deployment,
+            id,
+            &self.address,
+            &to.address,
+            now(),
+            &encapsulated,
+            &sealed,
+        );
+        envelope.chain = self.chain.clone();
+        envelope.signed(&self.keys)
     }
 
     /// Opens what was sealed for `mailbox`.
-    pub fn open_at(&self, mailbox: &Worker, envelope: &Envelope) -> String {
+    pub fn open_at(&self, _: &Worker, envelope: &Envelope) -> String {
         let text = seal::open(
-            &mailbox.deployment(),
+            &envelope.mailbox,
             self.keys.enc_seed(),
             &envelope.from,
             &envelope.to,
@@ -165,8 +159,6 @@ pub fn circle(devices: &[(&Party, bool)]) -> String {
 }
 
 pub struct Worker {
-    /// The account it was set up with.
-    account: String,
     /// Its input takes the order to sleep, and its end stops the server.
     server: Mutex<(Child, Lines<BufReader<ChildStdout>>)>,
     pub host: String,
@@ -196,19 +188,21 @@ impl Worker {
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let ready = said(&mut lines, "Ready on http://");
         Worker {
-            account: extra
-                .iter()
-                .find(|(name, _)| *name == "CIRCLE_ACCOUNT")
-                .map_or_else(String::new, |(_, value)| (*value).to_string()),
             server: Mutex::new((child, lines)),
             host: ready.trim().trim_end_matches('/').to_owned(),
         }
     }
 
-    pub fn deployment(&self) -> Deployment {
-        Deployment {
-            host: self.host.clone(),
-            account: self.account.clone(),
+    /// The mailbox's own id, as its challenge tells it.
+    pub fn id(&self) -> String {
+        let mut socket = self.socket();
+        loop {
+            if let Message::Text(text) = socket.read().expect("a challenge") {
+                if let FromMailbox::Challenge { mailbox, .. } = serde_json::from_str(&text).unwrap()
+                {
+                    return mailbox;
+                }
+            }
         }
     }
 
@@ -296,7 +290,6 @@ impl Worker {
     pub fn knock(&self) -> Link {
         Link {
             socket: self.socket(),
-            deployment: self.deployment(),
             seeds: None,
         }
     }
@@ -308,11 +301,12 @@ impl Worker {
         who: Who,
         sign: impl Fn(&[u8]) -> Vec<u8>,
     ) -> FromMailbox {
-        let FromMailbox::Challenge { nonce } = link.read() else {
+        let FromMailbox::Challenge { nonce, .. } = link.read() else {
             panic!("a challenge");
         };
         let signature = sign(&hello_bytes(&self.host, &nonce, address));
         link.say(&FromClient::Hello {
+            v: VERSION,
             who,
             signature: hex::encode(signature),
         });
@@ -343,7 +337,6 @@ fn said(lines: &mut Lines<BufReader<ChildStdout>>, words: &str) -> String {
 
 pub struct Link {
     pub socket: WebSocket<TcpStream>,
-    deployment: Deployment,
     /// The keys of the party signed in, to confirm with.
     seeds: Option<([u8; 32], [u8; 32])>,
 }
@@ -365,11 +358,11 @@ impl Link {
         let (sign, enc) = self.seeds.expect("signed in");
         let keys = Keys::from_seeds(&sign, &enc).unwrap();
         let signed = delivered_bytes(
-            &self.deployment,
+            &envelope.mailbox,
             &envelope.from,
             &envelope.to,
             &envelope.id,
-            &envelope.digest(&self.deployment),
+            &envelope.digest(),
         );
         self.say(&FromClient::Confirm {
             from: envelope.from.clone(),

@@ -274,7 +274,13 @@ fn a_cloud_session_chats_both_ways_and_is_cut_when_its_key_is_removed() {
     other_link.say(&FromClient::Removals {
         list: removal(1, vec![cloud.grant_id.clone()], &other.keys),
     });
-    assert_eq!(refusal(other_link.read()).0, Reason::NotAdmitted);
+    assert!(matches!(
+        other_link.read(),
+        FromMailbox::RemovalRefused {
+            reason: Reason::NotAdmitted,
+            ..
+        }
+    ));
 
     owner_link.say(&FromClient::Removals {
         list: removal(2, vec![cloud.grant_id.clone()], &owner.keys),
@@ -549,5 +555,11 @@ fn a_cloud_session_may_not_send_a_removal_list() {
         }
         .signed(&owner.keys),
     });
-    assert_eq!(refusal(link.read()).0, Reason::NotAdmitted);
+    assert!(matches!(
+        link.read(),
+        FromMailbox::RemovalRefused {
+            reason: Reason::NotAdmitted,
+            ..
+        }
+    ));
 }

@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rightkit_chat_mailbox::protocol::{
-    delivered_bytes, is_id, Deployment, Envelope, FromClient, FromMailbox, Proof, Reason,
+    delivered_bytes, is_id, Envelope, FromClient, FromMailbox, Proof, Reason,
     State as MessageState, Who, FRAME_SPARE_BYTES, MAX_CHAIN_BYTES, MAX_FRAME_BYTES,
-    MAX_RETENTION_SECS,
+    MAX_RETENTION_SECS, VERSION,
 };
 use rightkit_circle_key::{verify_signature, Checker, Signed, CLOCK_SKEW_SECS};
 use rightkit_circle_list::host::{Host, Setup};
@@ -25,6 +25,8 @@ const SIGN_IN_SECS: u64 = 10;
 /// How often a circle list is looked at again while anyone is connected, as at the relay.
 const CHECK_SECS: u64 = 60;
 const POLICY: u16 = 1008;
+/// Frames between writes of a party's count for the day, so that counting costs few rows.
+const DAY_SAVE: i64 = 5;
 /// The most a receiver is sent before it has answered some, and the most of that from one sender.
 const WINDOW_BYTES: i64 = 1024 * 1024;
 const SENDER_BYTES: i64 = WINDOW_BYTES / 4;
@@ -57,6 +59,8 @@ const SCHEMA: &[&str] = &[
 #[derive(Clone, Serialize, Deserialize)]
 struct Seat {
     host: String,
+    /// Where it connected from, as Cloudflare says.
+    from: String,
     /// Names this connection in the messages sent down it.
     conn: String,
     since: u64,
@@ -153,10 +157,12 @@ pub struct Mailbox {
     /// The devices of the list as last read, to see a change.
     listed: RefCell<Listed>,
     limits: Limits,
-    /// The owner's account, part of what every message is signed for.
-    account: String,
+    /// This mailbox's own id, made once and kept: every message is sealed and signed for it.
+    id: String,
     /// Frames each party has sent this minute.
     frames: RefCell<HashMap<String, (u64, i64)>>,
+    /// Frames each signed-in party has sent today, written down every [`DAY_SAVE`].
+    days: RefCell<HashMap<String, (u64, i64)>>,
     checker: RefCell<Checker>,
     /// Rows read since a frame came in. Written to the `meter` table when the `METER` setting is on.
     reads: Cell<usize>,
@@ -234,14 +240,16 @@ impl DurableObject for Mailbox {
             None => Rc::new(Listed::default()),
         };
         let owners = circle.owners();
+        let id = mailbox_id(&state).expect("the mailbox's storage opens");
         let mailbox = Mailbox {
             state,
             circle: RefCell::new(circle),
             list,
             listed: RefCell::default(),
             limits: Limits::from_settings(var),
-            account: var("CIRCLE_ACCOUNT").unwrap_or_default(),
+            id,
             frames: RefCell::default(),
+            days: RefCell::default(),
             checker: RefCell::new(Checker::new(owners)),
             reads: Cell::new(0),
             meter: var("METER").is_some(),
@@ -260,12 +268,31 @@ impl DurableObject for Mailbox {
                 seat.member.is_none().then_some((seat.since, socket))
             })
             .collect();
-        // The newest is let in: a stranger's idle connections cannot keep the owner out.
-        if waiting.len() as i64 >= self.limits.max_waiting
-            || open.len() as i64 >= self.limits.max_sockets
-        {
+        // The newest is let in: a stranger's idle connections cannot keep the owner out. Room is made at the
+        // expense of the address that holds the most, so a flood from one address pushes out only itself.
+        let from = request
+            .headers()
+            .get("cf-connecting-ip")?
+            .unwrap_or_default();
+        let mut held: HashMap<String, i64> = HashMap::new();
+        for (_, socket) in &waiting {
+            if let Some(seat) = seat(socket) {
+                *held.entry(seat.from).or_default() += 1;
+            }
+        }
+        let full = waiting.len() as i64 >= self.limits.max_waiting
+            || open.len() as i64 >= self.limits.max_sockets;
+        let crowded = held.get(&from).copied().unwrap_or(0) >= self.limits.waiting_per_address;
+        if full || crowded {
             waiting.sort_by_key(|(since, _)| *since);
-            match waiting.first() {
+            let most = held.values().copied().max().unwrap_or(0);
+            let oldest = waiting.iter().find(|(_, socket)| {
+                seat(socket).is_some_and(|seat| match crowded {
+                    true => seat.from == from,
+                    false => held.get(&seat.from) == Some(&most),
+                })
+            });
+            match oldest {
                 Some((_, oldest)) => close(oldest, "busy"),
                 None => return Response::error("busy", 503),
             }
@@ -284,13 +311,21 @@ impl DurableObject for Mailbox {
         self.state.accept_web_socket(&pair.server);
         pair.server.serialize_attachment(Seat {
             host,
+            from,
             conn: hex::encode(conn),
             since: now(),
             nonce: Some(nonce.clone()),
             member: None,
             in_flight: 0,
         })?;
-        say(&pair.server, &FromMailbox::Challenge { nonce });
+        say(
+            &pair.server,
+            &FromMailbox::Challenge {
+                v: VERSION,
+                nonce,
+                mailbox: self.id.clone(),
+            },
+        );
         self.schedule().await?;
         Ok(ResponseBuilder::new()
             .with_status(101)
@@ -325,10 +360,13 @@ impl DurableObject for Mailbox {
         if !is_open(&socket) {
             return Ok(());
         }
-        let parsed = (text.len() <= MAX_FRAME_BYTES)
+        let fits = text.len() <= MAX_FRAME_BYTES;
+        let parsed = fits
             .then(|| serde_json::from_str::<FromClient>(&text).ok())
             .flatten();
-        let (Some(message), Some(seat)) = (parsed, seat(&socket)) else {
+        // A kind of a later version is counted and skipped.
+        let later = fits && parsed.is_none() && kind_of(&text).is_some_and(|kind| !known(&kind));
+        let (true, Some(seat)) = (parsed.is_some() || later, seat(&socket)) else {
             close(&socket, "invalid frame");
             return Ok(());
         };
@@ -341,12 +379,25 @@ impl DurableObject for Mailbox {
                     .unwrap_or_else(|| member.address.clone())
             },
         );
-        if self.over_frames(&party, now()) {
+        let today = match &seat.member {
+            Some(_) => self.over_day(&party, now())?,
+            None => false,
+        };
+        if self.over_frames(&party, now()) || today {
             refuse(&socket, Reason::TooFast, None, None);
+            close(&socket, "too many frames");
             return Ok(());
         }
+        let Some(message) = parsed else {
+            return Ok(());
+        };
         let Some(member) = seat.member.clone() else {
-            if let FromClient::Hello { who, signature } = message {
+            if let FromClient::Hello { v, who, signature } = message {
+                if v != VERSION {
+                    refuse(&socket, Reason::Malformed, None, None);
+                    close(&socket, "another version");
+                    return Ok(());
+                }
                 let Some(nonce) = seat.nonce.clone() else {
                     close(&socket, "sign in first");
                     return Ok(());
@@ -359,9 +410,13 @@ impl DurableObject for Mailbox {
                 socket.serialize_attachment(&seat)?;
                 let wanted = match &who {
                     Who::Device(address) => Some(address.as_str()),
-                    Who::Cloud(_) => None,
+                    _ => None,
                 };
                 self.read_list(wanted).await?;
+                // It may have been closed while the list was read.
+                if !is_open(&socket) {
+                    return Ok(());
+                }
                 self.sign_in(&socket, seat, &who, &nonce, &signature)?;
                 return self.schedule().await;
             }
@@ -389,13 +444,13 @@ impl DurableObject for Mailbox {
             FromClient::Later { from, id } => self.later(&socket, &member, &from, &id)?,
             FromClient::Status { id } => self.status(&socket, &member, &id)?,
             // A cloud session takes nothing away, also with a list an owner signed.
-            FromClient::Removals { .. } if member.cloud => {
-                refuse(&socket, Reason::NotAdmitted, None, None)
-            }
+            FromClient::Removals { list } if member.cloud => say_refused(&socket, &list),
             FromClient::Removals { list } => self.remove(&socket, &list)?,
             FromClient::Reject { from, id, reason } => {
                 self.reject(&socket, &member, &from, &id, reason)?
             }
+            // `FromClient` may grow: what is not handled here is skipped.
+            _ => {}
         }
         self.schedule().await?;
         if self.meter && sending {
@@ -448,6 +503,34 @@ impl Mailbox {
         count.1 > self.limits.frames_per_minute
     }
 
+    /// Counts a frame of a signed-in party against its day. The count is written every [`DAY_SAVE`] frames, so
+    /// that sleeping does not start the day again.
+    fn over_day(&self, party: &str, now: u64) -> Result<bool> {
+        let day = now / 86_400;
+        let mut days = self.days.borrow_mut();
+        if days.get(party).is_none_or(|(held, _)| *held != day) {
+            let kept: Vec<One> = self.rows(
+                "SELECT n AS value FROM frames WHERE party = ? AND day = ?",
+                vec![party.into(), (day as i64).into()],
+            )?;
+            let kept = kept.first().map_or(0, |row| row.value);
+            days.insert(party.to_owned(), (day, kept));
+        }
+        let Some((_, n)) = days.get_mut(party) else {
+            return Ok(false);
+        };
+        *n += 1;
+        let over = *n > self.limits.frames_per_day;
+        if *n % DAY_SAVE == 0 || over {
+            self.run(
+                "INSERT INTO frames (party, day, n) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(party) DO UPDATE SET day = ?2, n = ?3",
+                vec![party.into(), (day as i64).into(), (*n).into()],
+            )?;
+        }
+        Ok(over)
+    }
+
     fn circle(&self) -> Rc<dyn Circle> {
         self.circle.borrow().clone()
     }
@@ -486,15 +569,23 @@ impl Mailbox {
         }
         *self.circle.borrow_mut() = circle;
         *self.listed.borrow_mut() = read;
+        let mut told = BTreeSet::new();
         if devices.is_some() {
             self.load_removal_lists()?;
-            self.drop_departed()?;
+            told = self.drop_departed()?;
+            // What was put off may be taken now.
+            self.run(
+                "UPDATE messages SET offer_at = 0, tries = 0 WHERE state = 'held' AND offer_at > 0",
+                vec![],
+            )?;
         }
         let now = now();
         for socket in self.state.get_websockets() {
-            self.close_if_refused(&socket, now);
+            if !self.close_if_refused(&socket, now) {
+                told.extend(seat(&socket).and_then(|s| s.member).map(|m| m.address));
+            }
         }
-        Ok(())
+        self.send_on(&told)
     }
 
     /// The signed removal lists kept, checked against the owners as they are now.
@@ -510,8 +601,9 @@ impl Mailbox {
     }
 
     /// A computer no longer on the list is as a removed key, and so are the sessions of the grants it signed:
-    /// what they left here is dropped.
-    fn drop_departed(&self) -> Result<()> {
+    /// what they left here is dropped. Returns those who now have room for more, to be sent on once all is marked.
+    fn drop_departed(&self) -> Result<BTreeSet<String>> {
+        let mut freed = BTreeSet::new();
         let circle = self.circle();
         let owners: Vec<String> = circle.owners().iter().map(hex::encode).collect();
         let computers: Vec<Text> = self.rows("SELECT address AS value FROM computers", vec![])?;
@@ -519,7 +611,7 @@ impl Mailbox {
             self.rows("SELECT address, granted_by FROM sessions", vec![])?;
         for row in computers {
             if !circle.is_computer(&row.value) {
-                self.drop_left_by(&row.value)?;
+                freed.extend(self.drop_left_by(&row.value)?);
                 self.run(
                     "DELETE FROM computers WHERE address = ?",
                     vec![row.value.into()],
@@ -533,36 +625,40 @@ impl Mailbox {
         )?;
         for row in granted {
             if !owners.contains(&row.value) {
-                self.drop_where("granted_by = ?1", &row.value)?;
+                freed.extend(self.drop_where("granted_by = ?1", &row.value)?);
             }
         }
         for session in sessions {
             if !owners.contains(&session.granted_by) {
-                self.drop_left_by(&session.address)?;
+                freed.extend(self.drop_left_by(&session.address)?);
                 self.run(
                     "DELETE FROM sessions WHERE address = ?",
                     vec![session.address.into()],
                 )?;
             }
         }
-        Ok(())
+        Ok(freed)
     }
 
     /// Drops what waits that `id`, an address or a cloud grant, sent.
-    fn drop_left_by(&self, id: &str) -> Result<()> {
+    fn drop_left_by(&self, id: &str) -> Result<BTreeSet<String>> {
         self.drop_where("(sender = ?1 OR quota = ?1)", id)
     }
 
-    /// Every one of them is marked before anything more is sent out.
-    fn drop_where(&self, which: &str, value: &str) -> Result<()> {
+    /// Marks them and sends nothing: returns their receivers, for [`Mailbox::send_on`].
+    fn drop_where(&self, which: &str, value: &str) -> Result<BTreeSet<String>> {
         let left: Vec<Waiting> = self.rows(&format!("{WAITING} {which}"), vec![value.into()])?;
         let mut receivers = BTreeSet::new();
         for message in left {
             receivers.insert(message.receiver.clone());
             self.close_out(&message, MessageState::Refused, Some(Reason::Removed), None)?;
         }
+        Ok(receivers)
+    }
+
+    fn send_on(&self, receivers: &BTreeSet<String>) -> Result<()> {
         for receiver in receivers {
-            for socket in self.connected(&receiver) {
+            for socket in self.connected(receiver) {
                 self.pump(&socket)?;
             }
         }
@@ -602,6 +698,10 @@ impl Mailbox {
         )?;
         self.run(
             "CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, until INTEGER NOT NULL)",
+            vec![],
+        )?;
+        self.run(
+            "CREATE TABLE IF NOT EXISTS frames (party TEXT PRIMARY KEY, day INTEGER NOT NULL, n INTEGER NOT NULL)",
             vec![],
         )?;
         self.run(
@@ -713,6 +813,11 @@ impl Mailbox {
         if !member.cloud {
             self.send_removals(socket);
         }
+        // Back again, it may take what it could not before.
+        self.run(
+            "UPDATE messages SET offer_at = 0, tries = 0 WHERE receiver = ? AND state = 'held' AND offer_at > 0",
+            vec![member.address.as_str().into()],
+        )?;
         self.catch_up(socket, &member.address)
     }
 
@@ -737,10 +842,11 @@ impl Mailbox {
     /// Drops what a removed key left here, and says so to whoever sent it.
     fn drop_removed(&self) -> Result<()> {
         let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
+        let mut freed = BTreeSet::new();
         for id in ids {
-            self.drop_left_by(&id)?;
+            freed.extend(self.drop_left_by(&id)?);
         }
-        Ok(())
+        self.send_on(&freed)
     }
 
     /// What waited for this party: the messages to it, then the receipts for what it sent.
@@ -924,11 +1030,14 @@ impl Mailbox {
 
     fn accept(&self, socket: &WebSocket, member: &Member, envelope: &Envelope) -> Result<()> {
         let id = envelope.id.as_str();
+        if envelope.mailbox != self.id {
+            refuse(socket, Reason::OtherMailbox, Some(id), None);
+            return Ok(());
+        }
         let sender_key = hex::decode(&member.sign_key)
             .ok()
             .and_then(|key| <[u8; 32]>::try_from(key).ok());
         let chain_matches = envelope.chain.as_ref().map(chain_digest) == member.chain_digest;
-        let deployment = self.deployment(socket);
         let now = now();
         // Only what every receiver would take: a time it believes, and a frame it can read with room to spare.
         let believable = envelope.sent_at <= now + CLOCK_SKEW_SECS
@@ -938,17 +1047,17 @@ impl Mailbox {
             accepted_at: now,
         })
         .is_ok_and(|frame| frame.len() <= MAX_FRAME_BYTES - FRAME_SPARE_BYTES);
-        let good = envelope.from == member.address
+        let good = envelope.v == VERSION
+            && envelope.from == member.address
             && chain_matches
-            && believable
             && deliverable
-            && sender_key.is_some_and(|key| envelope.is_well_formed(&key, &deployment));
+            && sender_key.is_some_and(|key| envelope.is_well_formed(&key));
         if !good {
             refuse(socket, Reason::Malformed, Some(id), None);
             return Ok(());
         }
         let sender = member.address.as_str();
-        let digest = envelope.digest(&deployment);
+        let digest = envelope.digest();
         let known: Vec<Row> = self.rows(
             "SELECT digest, state, why, proof FROM messages WHERE sender = ? AND id = ?",
             vec![sender.into(), id.into()],
@@ -967,6 +1076,11 @@ impl Mailbox {
             } else {
                 refuse(socket, Reason::IdTaken, Some(id), None);
             }
+            return Ok(());
+        }
+        // Only now: a repeat is answered however old it is.
+        if !believable {
+            refuse(socket, Reason::Malformed, Some(id), None);
             return Ok(());
         }
         let text = serde_json::to_string(envelope)?;
@@ -1097,13 +1211,6 @@ impl Mailbox {
         Ok(None)
     }
 
-    fn deployment(&self, socket: &WebSocket) -> Deployment {
-        Deployment {
-            host: seat(socket).map(|seat| seat.host).unwrap_or_default(),
-            account: self.account.clone(),
-        }
-    }
-
     /// Delivered, on the receiver's signature only, which the sender checks itself.
     fn confirm(
         &self,
@@ -1116,13 +1223,7 @@ impl Mailbox {
         let Some(message) = self.waiting(socket, member, from, id)? else {
             return Ok(());
         };
-        let signed = delivered_bytes(
-            &self.deployment(socket),
-            from,
-            &member.address,
-            id,
-            &message.digest,
-        );
+        let signed = delivered_bytes(&self.id, from, &member.address, id, &message.digest);
         let key = hex::decode(&member.sign_key)
             .ok()
             .and_then(|key| <[u8; 32]>::try_from(key).ok());
@@ -1133,11 +1234,7 @@ impl Mailbox {
             refuse(socket, Reason::BadSignature, Some(id), None);
             return Ok(());
         }
-        let proof = Proof {
-            to: member.address.clone(),
-            digest: message.digest.clone(),
-            signature,
-        };
+        let proof = Proof::new(&member.address, &message.digest, signature);
         self.close_out(&message, MessageState::Delivered, None, Some(proof))?;
         self.pump(socket)
     }
@@ -1211,7 +1308,7 @@ impl Mailbox {
     fn remove(&self, socket: &WebSocket, list: &Signed) -> Result<()> {
         let applied = self.checker.borrow_mut().apply_removals(list, now());
         if applied.is_err() {
-            refuse(socket, Reason::NotAdmitted, None, None);
+            say_refused(socket, list);
             return Ok(());
         }
         let taken = FromMailbox::Removed {
@@ -1284,9 +1381,13 @@ impl Mailbox {
     fn expire(&self, now: u64) -> Result<()> {
         let oldest = now.saturating_sub(self.limits.retention_secs) as i64;
         let late: Vec<Waiting> = self.rows(&format!("{WAITING} at <= ?"), vec![oldest.into()])?;
+        // All are marked before any is sent on, or one sent meanwhile would keep its room in the window.
+        let mut freed = BTreeSet::new();
         for message in late {
-            self.finish(message, MessageState::Expired, None)?;
+            freed.insert(message.receiver.clone());
+            self.close_out(&message, MessageState::Expired, None, None)?;
         }
+        self.send_on(&freed)?;
         // While the list cannot be read nothing is forgotten.
         if self.list.is_some() && *self.listed.borrow() == Listed::default() {
             return Ok(());
@@ -1294,6 +1395,10 @@ impl Mailbox {
         self.run(
             "DELETE FROM messages WHERE state IN ('delivered', 'expired', 'refused') AND at <= ?",
             vec![oldest.into()],
+        )?;
+        self.run(
+            "DELETE FROM frames WHERE day < ?",
+            vec![((now / 86_400) as i64).into()],
         )?;
         self.run(
             "DELETE FROM sessions WHERE expires_at <= ?",
@@ -1317,10 +1422,13 @@ impl Mailbox {
         let now = now();
         let oldest: Vec<One> =
             self.rows("SELECT COALESCE(MIN(at), 0) AS value FROM messages", vec![])?;
+        // While the list cannot be read nothing is forgotten, so an old record is no reason to wake soon.
+        let unread = self.list.is_some() && *self.listed.borrow() == Listed::default();
+        let soonest = if unread { now + CHECK_SECS } else { 0 };
         let mut next = oldest
             .first()
             .filter(|row| row.value > 0)
-            .map(|row| row.value as u64 + self.limits.retention_secs);
+            .map(|row| (row.value as u64 + self.limits.retention_secs).max(soonest));
         for socket in self.open_sockets() {
             let Some(seat) = seat(&socket) else { continue };
             let due = match seat.member {
@@ -1360,6 +1468,57 @@ impl Mailbox {
             None => Ok(()),
         }
     }
+}
+
+/// The `type` of a frame.
+fn kind_of(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Kind {
+        r#type: String,
+    }
+    serde_json::from_str::<Kind>(text).ok().map(|k| k.r#type)
+}
+
+/// A kind this version knows: a frame of one that does not parse is malformed, not of a later version.
+fn known(kind: &str) -> bool {
+    [
+        "hello", "send", "confirm", "later", "reject", "status", "removals",
+    ]
+    .contains(&kind)
+}
+
+fn say_refused(socket: &WebSocket, list: &Signed) {
+    say(
+        socket,
+        &FromMailbox::RemovalRefused {
+            signature: list.signature.clone(),
+            reason: Reason::NotAdmitted,
+        },
+    );
+}
+
+/// The id of this mailbox, made the first time and kept.
+fn mailbox_id(state: &State) -> Result<String> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    let sql = state.storage().sql();
+    sql.exec(
+        "CREATE TABLE IF NOT EXISTS mailbox (one INTEGER PRIMARY KEY, id TEXT NOT NULL)",
+        None,
+    )?;
+    let mut fresh = [0u8; 16];
+    getrandom::fill(&mut fresh).map_err(|e| Error::RustError(e.to_string()))?;
+    sql.exec(
+        "INSERT OR IGNORE INTO mailbox (one, id) VALUES (1, ?)",
+        vec![hex::encode(fresh).into()],
+    )?;
+    let kept: Vec<Id> = sql.exec("SELECT id FROM mailbox", None)?.to_array()?;
+    kept.into_iter()
+        .next()
+        .map(|row| row.id)
+        .ok_or_else(|| Error::RustError("the mailbox has no id".into()))
 }
 
 #[cfg(test)]

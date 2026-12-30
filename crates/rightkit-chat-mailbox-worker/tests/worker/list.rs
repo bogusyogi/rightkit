@@ -103,7 +103,7 @@ async fn computers_of_the_list_chat_with_the_keys_the_list_holds() {
         let id = identity(&who.seeds.0, &who.seeds.1).unwrap();
         let mut config = Config::new(format!("http://{}", worker.host), id, trusted.clone());
         config.proxy = Proxy::None;
-        config.account = ACCOUNT.into();
+        config.mailbox = Some(worker.id());
         (
             Client::start(config, Keep(stored)).unwrap(),
             trusted,
