@@ -1,6 +1,6 @@
 //! The mailbox, driven over real sockets by parties that sign and seal for real.
 
-use crate::support::{circle, now, Cloud, Party, Worker};
+use crate::support::{self, circle, now, Cloud, Party, Worker};
 use rightkit_chat_mailbox::protocol::{FromClient, FromMailbox, Reason, State};
 use rightkit_circle_key::{new_id, Keys, Removals};
 
@@ -402,4 +402,37 @@ fn only_the_receiver_refuses_a_message_and_the_sender_learns_why() {
     assert_eq!(sender.read(), why);
     let mut receiver = worker.connect(&b);
     assert!(receiver.is_quiet(), "dropped");
+}
+
+#[test]
+fn only_a_known_address_can_be_sent_to() {
+    let owner = Party::device();
+    let worker = Worker::start(&circle(&[(&owner, true)]), &[]);
+    let mut sender = worker.connect(&owner);
+    let send = |sender: &mut support::Link, to: &Party| {
+        let id = new_id().unwrap();
+        sender.send(&owner.envelope(to, &id, "x"));
+        (id, sender.read())
+    };
+    let cloud = Cloud::new(&owner, 3600);
+    let mistyped = Party::device();
+    let not_yet = cloud.session(3600);
+    for to in [&mistyped, &not_yet] {
+        let (id, answer) = send(&mut sender, to);
+        assert_eq!(refusal(answer), refused(Reason::UnknownReceiver, Some(&id)));
+    }
+    // A session that signed in is known while its credential lasts, connected or not.
+    let here = cloud.session(4);
+    drop(worker.connect(&here));
+    let (first, answer) = send(&mut sender, &here);
+    assert_eq!(answer, receipt(&first, State::Held));
+    let envelope = owner.envelope(&here, &new_id().unwrap(), "again");
+    sender.send(&envelope);
+    assert_eq!(sender.read(), receipt(&envelope.id, State::Held));
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let (id, answer) = send(&mut sender, &here);
+    assert_eq!(refusal(answer), refused(Reason::UnknownReceiver, Some(&id)));
+    // What was accepted before is still answered with its state.
+    sender.send(&envelope);
+    assert_eq!(sender.read(), receipt(&envelope.id, State::Held));
 }

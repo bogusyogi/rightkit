@@ -173,6 +173,8 @@ pub enum Reason {
     UnknownSender,
     /// The seal does not open with the receiver's key.
     DoesNotOpen,
+    /// The address is neither a computer of the circle nor a session that signed in and has not ended.
+    UnknownReceiver,
 }
 
 impl std::fmt::Display for Reason {
@@ -189,6 +191,7 @@ impl std::fmt::Display for Reason {
             Reason::BadSignature => "the signature is wrong",
             Reason::UnknownSender => "the sender is not in the receiver's circle",
             Reason::DoesNotOpen => "it does not open with the receiver's key",
+            Reason::UnknownReceiver => "no computer or session has this address",
         })
     }
 }

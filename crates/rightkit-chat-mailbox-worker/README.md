@@ -33,6 +33,9 @@ One sender (a computer, or all the sessions of one cloud key together): 60 new m
 `HELD_PER_SENDER`, `HELD_BYTES_PER_SENDER`, `RECORDS_PER_SENDER`, `HELD_BYTES` and `RETENTION_SECS` change them;
 retention can only be made shorter than 7 days.
 
+A message is taken only for a computer of the circle, or for a session that has signed in and whose credential has
+not ended; any other address is refused at once (`unknown_receiver`).
+
 A message id belongs to its sender. A repeat of the same message is answered with its state and taken once; other
 content under the id is refused. After delivery only the id, the sizes and the times are kept, for 7 days.
 

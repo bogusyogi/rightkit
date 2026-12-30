@@ -253,6 +253,10 @@ impl Mailbox {
             vec![],
         )?;
         self.run(
+            "CREATE TABLE IF NOT EXISTS sessions (address TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+            vec![],
+        )?;
+        self.run(
             "CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, until INTEGER NOT NULL)",
             vec![],
         )?;
@@ -321,6 +325,13 @@ impl Mailbox {
                 return Ok(());
             }
         };
+        if let Some(end) = member.expires_at.filter(|_| member.cloud) {
+            self.run(
+                "INSERT INTO sessions (address, expires_at) VALUES (?1, ?2) \
+                 ON CONFLICT(address) DO UPDATE SET expires_at = MAX(expires_at, ?2)",
+                vec![member.address.as_str().into(), (end as i64).into()],
+            )?;
+        }
         for other in self.connected(&member.address) {
             close(&other, "replaced by a newer connection");
         }
@@ -479,6 +490,10 @@ impl Mailbox {
         let now = now();
         // Every session of a cloud key counts against that key: a holder can make as many sessions as it likes.
         let quota = member.grant.as_deref().unwrap_or(sender);
+        if !self.knows(&envelope.to, now)? {
+            refuse(socket, Reason::UnknownReceiver, Some(id), None);
+            return Ok(());
+        }
         if let Some(wait) = self.over_rate(quota, now)? {
             refuse(socket, Reason::TooFast, Some(id), Some(wait));
             return Ok(());
@@ -518,6 +533,21 @@ impl Mailbox {
             );
         }
         Ok(())
+    }
+
+    /// A computer of the circle, or a session that signed in and has not ended.
+    fn knows(&self, address: &str, now: u64) -> Result<bool> {
+        if self.checker.borrow().is_removed(address) {
+            return Ok(false);
+        }
+        if self.circle.as_ref().is_some_and(|c| c.is_computer(address)) {
+            return Ok(true);
+        }
+        let rows: Vec<One> = self.rows(
+            "SELECT expires_at AS value FROM sessions WHERE address = ?",
+            vec![address.into()],
+        )?;
+        Ok(rows.first().is_some_and(|row| row.value > now as i64))
     }
 
     /// Counts a new message against the sender's minute. `Some(seconds)` when it is over.
@@ -722,6 +752,10 @@ impl Mailbox {
         self.run(
             "DELETE FROM messages WHERE state != 'held' AND at <= ?",
             vec![oldest.into()],
+        )?;
+        self.run(
+            "DELETE FROM sessions WHERE expires_at <= ?",
+            vec![(now as i64).into()],
         )?;
         let circle = self.circle.as_ref();
         let ids: Vec<String> = self.checker.borrow().removed().keys().cloned().collect();
