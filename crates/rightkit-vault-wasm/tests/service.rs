@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use rightkit_account_client::{AppProfile, PRANA, WARD};
-use rightkit_account_service::client::{self};
 use rightkit_account_service::{
     AccountConfig, AccountRequest, AccountService, Error, HttpCall, HttpReply, MemoryAccountStore,
     OidcProvider, Outbound, ProvisionRequest, Provisioner, Result, CF_API_BASE, CF_REVOKE_URL,
