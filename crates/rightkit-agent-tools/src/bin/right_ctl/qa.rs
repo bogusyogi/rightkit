@@ -34,6 +34,9 @@ const READY_WAIT: Duration = Duration::from_secs(20);
 /// How long an app may take to say that no restore is pending, before a session is opened.
 const ASK_WAIT: Duration = Duration::from_secs(20);
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long what the app started may live after it. A WebView2 browser took 30 s to close on a loaded
+/// computer (18 s for its main process); the wait ends as soon as nothing is left.
+const HELPER_GRACE: Duration = Duration::from_secs(60);
 /// Each further wait for an app that did not quit when asked, or has no window to ask.
 const FORCE_GRACE: Duration = Duration::from_secs(2);
 
@@ -664,7 +667,7 @@ fn close(suite: &Suite, req: &Request) -> Result<Value, ToolError> {
     }
     // Asked only now: the app's own restore guard is one of its processes and ends with the restore.
     listed?;
-    let alive = session.left_over(STOP_GRACE);
+    let alive = session.left_over(HELPER_GRACE);
     if !alive.is_empty() {
         return Err(failed(format!(
             "the restore is verified, but processes the dev app started are still running: {}; end them, then close again",
