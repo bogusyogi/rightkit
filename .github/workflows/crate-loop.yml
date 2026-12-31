@@ -21,20 +21,56 @@ on:
         type: choice
         options: [linux, macos, windows]
       lane:
-        description: "A name for your line of work, such as your branch: a newer run on the same lane and system replaces an older one still going"
+        description: "The branch this commit is on: a newer run with the same lane and system replaces an older one still going"
         required: false
         default: ""
         type: string
 permissions:
   contents: read
-# An author who fixes and pushes again no longer wants the older commit's answer. With a lane, the newer run replaces the older one of
-# that lane and system, which ends as cancelled: a definite end for whoever waits on it. Without a lane nothing is replaced.
-concurrency:
-  group: ${{ inputs.lane != '' && format('crate-loop-{0}-{1}', inputs.system, inputs.lane) || format('crate-loop-run-{0}', github.run_id) }}
-  cancel-in-progress: true
 jobs:
+  # Asked once, before any part starts and before anything is replaced: a run that is refused here has cancelled nothing.
+  admit:
+    name: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      COMMIT: ${{ inputs.commit }}
+      LANE: ${{ inputs.lane }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Refuse a commit that is not a full SHA
+        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
+      # A mistyped SHA used to fail in checkout after its retries, with "not our ref". Only GitHub's own "no such commit" refuses:
+      # when it cannot be asked (rate limit, outage) the run goes on, and checkout decides.
+      - name: Refuse a commit the repository does not have
+        run: |
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq .sha 2>&1); then exit 0; fi
+          if grep -qE 'HTTP (404|422)' <<<"$out"; then
+            echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY, push it first and check the SHA"; exit 1
+          fi
+          echo "::warning::GitHub could not be asked about the commit, so it was not checked here"; echo "$out" | tail -n 3
+      # A lane lets a newer run replace an older one, so it must not be a word two authors can both pick: it is the branch the commit
+      # is on. A lane that cannot be confirmed is refused, since it would cancel somebody's run.
+      - name: Refuse a lane that is not the branch this commit is on
+        if: ${{ inputs.lane != '' }}
+        run: |
+          [[ "$LANE" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "::error::lane must be a branch name of letters, digits, dot, dash, underscore and slash"; exit 1; }
+          if ! status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$LANE" --jq .status 2>&1); then
+            echo "::error::lane $LANE could not be confirmed as a branch of $GITHUB_REPOSITORY, start again or leave the lane out"; echo "$status" | tail -n 3; exit 1
+          fi
+          case "$status" in
+            identical|ahead) echo "lane $LANE holds commit $COMMIT" ;;
+            *) echo "::error::commit $COMMIT is not on branch $LANE, give the branch you pushed it to as the lane"; exit 1 ;;
+          esac
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
+    needs: admit
+    # An author who fixes and pushes again no longer wants the older commit's answer. With a lane, each part of the newer run replaces
+    # the same part of the older run of that branch and system, which ends as cancelled: a definite end for whoever waits on it.
+    # Without a lane nothing is replaced.
+    concurrency:
+      group: ${{ inputs.lane != '' && format('crate-loop-{0}-{1}-{2}', inputs.system, inputs.lane, matrix.part) || format('crate-loop-run-{0}-{1}', github.run_id, matrix.part) }}
+      cancel-in-progress: true
     # The parts run at the same time, each on a kept build of its own. Windows starts and links programs slowest, so it has four.
     strategy:
       fail-fast: false
@@ -50,14 +86,6 @@ jobs:
       CRATES: ${{ inputs.crates }}
       PART: ${{ matrix.part }}
     steps:
-      - name: Refuse a commit that is not a full SHA
-        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
-      # A mistyped SHA used to fail in checkout after its retries, with "not our ref". Say what is wrong at once.
-      - name: Refuse a commit the repository does not have
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --silent || { echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY, push it first and check the SHA"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
