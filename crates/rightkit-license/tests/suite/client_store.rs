@@ -14,7 +14,8 @@ use rightkit_license::{
     CrossProcessLock, EngineEntitlementError, EngineEntitlements, EngineEntitlementsConfig,
     EngineSnapshotCell, Entitlement, FileClockStore, LegacySource, LicenseClient, LicenseError,
     LicenseInvalidation, LicenseMode, LicenseSetup, Lifecycle, LifecyclePolicy, MessageCode,
-    OwnerLedgerReader, RejectReason, RevisionState, SecretString, SnapshotError, ViewStatus,
+    OwnerLedgerReader, ProcessAnchor, RejectReason, RevisionState, SecretString, SnapshotError,
+    ViewStatus,
 };
 
 fn key() -> SecretString {
@@ -460,6 +461,90 @@ fn a_clock_rolled_back_below_the_ledger_is_refused() {
     assert_eq!(view.lifecycle, Lifecycle::ClockRepairRequired);
     assert_eq!(view.status, ViewStatus::Unverifiable);
     assert_eq!(view.message, MessageCode::ClockRepairRequired);
+}
+
+/// Another process of the app stamped the ledger a second ahead of this one.
+fn stamped_by_another_process(f: &Fixture, client: &LicenseClient) {
+    f.removable_license(client);
+    client.status();
+    let ledger = FileClockStore::new(f.clock_path());
+    let mark = ledger.load().unwrap().unwrap();
+    ledger
+        .save(&ClockState {
+            highest_seen: now() + 1,
+            trusted_process: "another-process".to_string(),
+            ..mark
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_mark_another_process_made_in_this_moment_is_waited_out() {
+    let f = fixture();
+    let client = f.client();
+    stamped_by_another_process(&f, &client);
+    let started = Instant::now();
+    let view = client.status();
+    assert_eq!(view.status, ViewStatus::Active, "{view:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// The wait holds no lock: another process reads its status within its own short wait meanwhile.
+#[test]
+fn the_operation_lock_is_free_while_a_moment_is_waited_out() {
+    let f = fixture();
+    let client = f.client();
+    stamped_by_another_process(&f, &client);
+    std::thread::scope(|scope| {
+        let status = scope.spawn(|| client.status());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!status.is_finished(), "the reader did not have to wait");
+        let free = CrossProcessLock::try_acquire(f.license_dir().join(".lock")).unwrap();
+        assert!(free.is_some(), "the reader kept the lock over its wait");
+        drop(free);
+        assert_eq!(status.join().unwrap().status, ViewStatus::Active);
+    });
+}
+
+/// Four processes of one app start in the same second, each with a clock of its own on the one ledger.
+#[test]
+fn processes_that_start_together_all_get_their_verdict() {
+    let f = fixture();
+    let client = f.client();
+    f.removable_license(&client);
+    client.status();
+    let verdicts: Vec<_> = std::thread::scope(|scope| {
+        let starts: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let store = f.store.clone();
+                    let config =
+                        EngineEntitlementsConfig::new(common::pubkey(), APP, f.dir.path(), || {
+                            Ok(DEVICE.to_string())
+                        })
+                        .with_token_source(CredentialTokenSource::new(
+                            move || {
+                                let secret =
+                                    store.get(ACCOUNT).map_err(|_| "unreadable".to_string())?;
+                                Ok(secret.and_then(|s| s.expose_str().ok().map(str::to_owned)))
+                            },
+                        ));
+                    let clock = AntiRollbackClock::new(
+                        FileClockStore::new(f.clock_path()),
+                        ProcessAnchor::new(now()),
+                    );
+                    EngineEntitlements::with_clock(config, clock).require_pro()
+                })
+            })
+            .collect();
+        starts
+            .into_iter()
+            .map(|start| start.join().unwrap())
+            .collect()
+    });
+    for verdict in verdicts {
+        verdict.unwrap();
+    }
 }
 
 // ---- the signal to live engine verifiers ------------------------------------------------------

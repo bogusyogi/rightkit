@@ -34,6 +34,7 @@ use super::view::{
     RejectReason, RevisionState, TrialView, ViewKind, ViewStage, ViewStatus,
 };
 use super::wire::{Answer, HttpRefreshTransport, Reply, Transport, TrialAnswer};
+use crate::clock::SAME_MOMENT_TRIES;
 use crate::lifecycle::{lease_capped, lease_end};
 use crate::{
     authenticate_token_any_device, evaluate_lifecycle, judge_refresh_response,
@@ -719,17 +720,34 @@ impl Core {
     }
 
     fn status_inner(&self) -> LicenseView {
-        let locked = match self.lock_and_read(self.cfg.status_wait, READER_RECONCILE_WAIT) {
-            Ok(locked) => locked,
-            Err(LicenseError::Busy) => return self.busy_view(),
-            Err(LicenseError::Unresolved) => {
-                return LicenseView::unverifiable(MessageCode::Unresolved, true)
+        let mut tries = 0;
+        loop {
+            let locked = match self.lock_and_read(self.cfg.status_wait, READER_RECONCILE_WAIT) {
+                Ok(locked) => locked,
+                Err(LicenseError::Busy) => return self.busy_view(),
+                Err(LicenseError::Unresolved) => {
+                    return LicenseView::unverifiable(MessageCode::Unresolved, true)
+                }
+                Err(_) => return LicenseView::unverifiable(MessageCode::StoreFailed, false),
+            };
+            let view = self.evaluate(&locked.snap).view;
+            if let Some(wait) = self.same_moment(&view, tries) {
+                drop(locked);
+                std::thread::sleep(wait);
+                tries += 1;
+                continue;
             }
-            Err(_) => return LicenseView::unverifiable(MessageCode::StoreFailed, false),
-        };
-        let view = self.evaluate(&locked.snap).view;
-        self.remember(&view);
-        view
+            self.remember(&view);
+            return view;
+        }
+    }
+
+    /// How long to wait before a refused read is made again. The caller lets go of the operation lock first: a status
+    /// read of another process waits only 250 ms for it.
+    fn same_moment(&self, view: &LicenseView, tries: u32) -> Option<Duration> {
+        (tries < SAME_MOMENT_TRIES && view.lifecycle == Lifecycle::ClockRepairRequired)
+            .then(|| self.clock.moment_left())
+            .flatten()
     }
 
     /// The authorization use: one hold of the lock (a bounded 250 ms try by default), the item
@@ -748,15 +766,24 @@ impl Core {
 
     #[cfg_attr(not(feature = "update-auth"), allow(dead_code))]
     fn authorized_inner<R>(&self, f: impl FnOnce(&Evaluation) -> R) -> Result<R, LicenseError> {
-        let locked = self.lock_and_read(self.cfg.status_wait, READER_RECONCILE_WAIT)?;
-        if self.is_unresolved(&locked.snap) {
-            return Err(LicenseError::Unresolved);
+        let mut tries = 0;
+        loop {
+            let locked = self.lock_and_read(self.cfg.status_wait, READER_RECONCILE_WAIT)?;
+            if self.is_unresolved(&locked.snap) {
+                return Err(LicenseError::Unresolved);
+            }
+            let evaluation = self.evaluate(&locked.snap);
+            if evaluation.view.busy {
+                return Err(LicenseError::Busy);
+            }
+            if let Some(wait) = self.same_moment(&evaluation.view, tries) {
+                drop(locked);
+                std::thread::sleep(wait);
+                tries += 1;
+                continue;
+            }
+            return Ok(f(&evaluation));
         }
-        let evaluation = self.evaluate(&locked.snap);
-        if evaluation.view.busy {
-            return Err(LicenseError::Busy);
-        }
-        Ok(f(&evaluation))
     }
 
     // ---- activate ---------------------------------------------------------------------
