@@ -28,7 +28,9 @@ use rightkit_agent_server_launch::{
 };
 pub use rightkit_agent_server_launch::{prompt::*, session_config::*};
 pub use rightkit_agent_server_live::events::*;
-pub use rightkit_agent_server_live::live_session::{session_state_note, session_state_text};
+pub use rightkit_agent_server_live::live_session::{
+    session_state_note, session_state_text, touch_session,
+};
 pub use rightkit_agent_server_log::{append_event_via_storage_authority, now_millis};
 pub use rightkit_agent_server_session::reminders::*;
 use rightkit_agent_server_tools::profiles::apply_toolset_profile;

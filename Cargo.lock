@@ -12135,6 +12135,7 @@ dependencies = [
  "rightkit-agent-telemetry",
  "rightkit-agents",
  "rightkit-bot-messaging",
+ "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-daemon",
  "rightkit-evidence",

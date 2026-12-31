@@ -7,6 +7,11 @@ use std::path::PathBuf;
 // collide with an explicit caller-supplied worktree path.
 const POOLED_WORKTREE_CLEANUP_PREFIX: &str = "\0pool:";
 
+/// Mark a pooled path for release by the cleanup owner rather than direct removal.
+pub fn pooled_worktree_cleanup_path(workspace: &str) -> String {
+    format!("{POOLED_WORKTREE_CLEANUP_PREFIX}{workspace}")
+}
+
 /// Runs the worktree checks' git commands the way every managed process here runs. Only for a
 /// blocking thread: it waits on the runtime.
 struct ManagedGit(tokio::runtime::Handle);

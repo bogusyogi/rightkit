@@ -1132,7 +1132,7 @@ pub async fn prepare_subagent_workspace(
         let workspace = worktree.to_string_lossy().into_owned();
         return Ok((
             workspace.clone(),
-            Some(format!("{POOLED_WORKTREE_CLEANUP_PREFIX}{workspace}")),
+            Some(pooled_worktree_cleanup_path(&workspace)),
         ));
     }
     // Git reads a relative named path from the parent's workspace, so everything here does.

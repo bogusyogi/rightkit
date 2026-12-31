@@ -72,3 +72,6 @@ tempfile = { version = "3" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
+
+[dev-dependencies]
+rightkit-child-process = { version = "0.5.24", path = "../rightkit-child-process" }
