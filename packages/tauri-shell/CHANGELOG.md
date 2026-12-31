@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- Add `TrayUpdate.count` (rightkit-tauri-shell 0.10.6).
+
 ## 0.1.7
 
 - Fix: `drainAndFinish` now isolates `onQuitReport` failures (both synchronous throws and rejected promises) so `rk_shell_finish_quit` always runs, and resets the cached `quitting` promise on any unsuccessful attempt so subsequent quit retries succeed.

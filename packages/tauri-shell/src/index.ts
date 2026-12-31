@@ -259,6 +259,8 @@ export interface TrayUpdate {
   title?: string;
   iconPng?: number[];
   items?: MenuEntry[];
+  /** Count beside the macOS menu-bar icon, or drawn on the tray icon elsewhere. Zero removes it. */
+  count?: number;
 }
 
 export interface ClipboardContent {

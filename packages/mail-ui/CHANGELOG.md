@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- The app count shows unread mail in Primary, not in every tab, and `setUnreadBadge` also puts it on the tray (rightkit-tauri-shell 0.10.6).
+
 ## 0.5.0
 - `bootMailHost()` and `startMailDiagnostics()`; `useSnoozeDraft()`; `useRuntimeHealth()` gives `statuses` and `pollSeconds`.
 - Written, not compiled. **Breaking:** `RIGHTKIT_IMG_BASE` is removed (`imageBase()` follows the host's scheme), and the values in force without `configureMailHost` are neutral names and a plain reading document instead of one app's. `avatarPalette` is optional.

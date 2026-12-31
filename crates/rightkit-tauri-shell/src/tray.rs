@@ -75,6 +75,32 @@ pub struct TrayUpdate {
     pub title: Option<String>,
     pub icon_png: Option<Vec<u8>>,
     pub items: Option<Vec<MenuEntry>>,
+    /// A count to show: text beside the icon in the macOS menu bar, drawn on the icon elsewhere.
+    /// Zero removes it. Only the shell's own tray shows it.
+    pub count: Option<u32>,
+}
+
+/// The shell tray's icon without a count, and the count on it.
+static COUNTED: Mutex<Option<(Image<'static>, u32)>> = Mutex::new(None);
+
+/// Keep a new plain icon or count, and give the icon to show. `None` while the tray has no icon.
+fn counted_icon(
+    kept: &mut Option<(Image<'static>, u32)>,
+    icon: Option<Image<'static>>,
+    count: Option<u32>,
+) -> Result<Option<Image<'static>>, String> {
+    if let Some(icon) = icon {
+        let count = kept.as_ref().map_or(0, |(_, count)| *count);
+        *kept = Some((icon, count));
+    }
+    let Some((plain, shown)) = kept else {
+        return Ok(None);
+    };
+    *shown = count.unwrap_or(*shown);
+    if cfg!(target_os = "macos") {
+        return Ok(Some(plain.clone()));
+    }
+    crate::count_badge::on_icon(plain, *shown).map(Some)
 }
 
 fn s<E: std::fmt::Display>(e: E) -> String {
@@ -200,14 +226,15 @@ pub fn install(
         .menu(&menu)
         .tooltip(&spec.tooltip)
         .show_menu_on_left_click(spec.left_click == LeftClick::ShowMenu);
-    if let Some(png) = &spec.icon_png {
-        b = with_icon(
-            b,
-            Image::from_bytes(png).map_err(s)?.to_owned(),
-            spec.template,
-        );
-    } else if let Some(icon) = app.default_window_icon() {
-        b = with_icon(b, icon.clone(), spec.template);
+    let icon = match &spec.icon_png {
+        Some(png) => Some(Image::from_bytes(png).map_err(s)?.to_owned()),
+        None => app
+            .default_window_icon()
+            .map(|icon| icon.clone().to_owned()),
+    };
+    if let Some(icon) = icon {
+        *COUNTED.lock().unwrap_or_else(|e| e.into_inner()) = Some((icon.clone(), 0));
+        b = with_icon(b, icon, spec.template);
     }
     let main = main_label.to_owned();
     let left = spec.left_click;
@@ -272,8 +299,19 @@ pub fn update(app: &AppHandle<Wry>, u: &TrayUpdate) -> Result<(), String> {
     if let Some(t) = &u.title {
         tray.set_title(Some(t.as_str())).map_err(s)?;
     }
-    if let Some(png) = &u.icon_png {
-        tray.set_icon(Some(Image::from_bytes(png).map_err(s)?.to_owned()))
+    if u.icon_png.is_some() || (u.count.is_some() && !cfg!(target_os = "macos")) {
+        let icon = match &u.icon_png {
+            Some(png) => Some(Image::from_bytes(png).map_err(s)?.to_owned()),
+            None => None,
+        };
+        let mut kept = COUNTED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(icon) = counted_icon(&mut kept, icon, u.count)? {
+            tray.set_icon(Some(icon)).map_err(s)?;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(count) = u.count {
+        tray.set_title(crate::count_badge::label(count))
             .map_err(s)?;
     }
     if let Some(items) = &u.items {
@@ -615,5 +653,29 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod count_tests {
+    use super::*;
+
+    #[test]
+    fn the_count_stays_over_a_new_icon_and_zero_brings_the_plain_icon_back() {
+        let plain = |shade: u8| Image::new_owned(vec![shade; 32 * 32 * 4], 32, 32);
+        let mut kept = None;
+        assert!(counted_icon(&mut kept, None, Some(3)).unwrap().is_none());
+        let first = counted_icon(&mut kept, Some(plain(9)), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.rgba(), plain(9).rgba());
+        let three = counted_icon(&mut kept, None, Some(3)).unwrap().unwrap();
+        assert_ne!(three.rgba(), plain(9).rgba());
+        let other = counted_icon(&mut kept, Some(plain(200)), None)
+            .unwrap()
+            .unwrap();
+        assert_ne!(other.rgba(), plain(200).rgba());
+        let none = counted_icon(&mut kept, None, Some(0)).unwrap().unwrap();
+        assert_eq!(none.rgba(), plain(200).rgba());
     }
 }
