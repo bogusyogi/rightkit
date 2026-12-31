@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.8
+
+- The access, collaboration and extension routes are mounted on their own contexts.
+
 ## 0.7.7
 
 - The projects, automation, runtime and session-routes routers are mounted with their own contexts. No public name changed.
