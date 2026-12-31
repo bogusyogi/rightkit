@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-stores"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs"
@@ -24,6 +24,7 @@ rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", 
 rightkit-agent-learning = { version = "0.2.0", path = "../rightkit-agent-learning" }
 rightkit-evidence = { version = "0.1.1", path = "../rightkit-evidence" }
 rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tracing = { version = "0.1" }

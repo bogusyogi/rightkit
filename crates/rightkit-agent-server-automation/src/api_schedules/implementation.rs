@@ -13,7 +13,7 @@ use axum::{
     Router,
 };
 use rightkit_agent_engine_protocol::ScheduleRunState as StoredScheduleRunState;
-use rightkit_scheduler::store::{entry_of, set_entry, set_paused, ScheduleStore};
+use rightkit_scheduler::store::{entry_of, set_entry, set_paused};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};

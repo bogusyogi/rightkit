@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-runtime"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Daemon health, diagnostics, skills and optional evaluation routes"
@@ -15,18 +15,17 @@ path = "src/lib.rs"
 
 [features]
 route-sources = []
-benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-access/benchmarks", "rightkit-agent-server-state/benchmarks"]
+benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-state/benchmarks"]
 
 [dependencies]
-rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions" }
-rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation" }
-rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
-rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
 rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
-rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
+rightkit-agent-server-stores = { version = "0.1.1", path = "../rightkit-agent-server-stores" }
+rightkit-agent-server-tools = { version = "0.1.1", path = "../rightkit-agent-server-tools" }
+rightkit-agent-server-supervision = { version = "0.1.1", path = "../rightkit-agent-server-supervision" }
+rightkit-agent-server-workspace = { version = "0.1.1", path = "../rightkit-agent-server-workspace" }
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
 rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-server-context" }

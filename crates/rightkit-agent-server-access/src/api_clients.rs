@@ -24,21 +24,23 @@ use axum::{
     Router,
 };
 pub use rightkit_agent_server_live::presence::*;
+pub use rightkit_agent_server_supervision::idle_fence::idle_resource_metrics;
+use rightkit_agent_server_supervision::idle_fence::{
+    idle_mutation_fence, IDLE_EVICTIONS, IDLE_PASSIVATIONS,
+};
 use rightkit_daemon::loopback::{AttachError, ClientRecord};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "benchmarks")]
-use crate::api::now_iso;
 use crate::api::{lock_recover, now_millis, DaemonState, LiveSession};
 use crate::daemon::clients::{ClientId, ConnectionId};
 use crate::daemon::residency::{
     can_passivate_session, IdleEvictionMinutes, SessionResidencySnapshot, WorkerLifecycle,
     WorkerResidencySnapshot,
 };
-use crate::idle_eviction::{run_idle_eviction_sweep, IdleEvictionSweepReport, MutationDrainFence};
+use crate::idle_eviction::{run_idle_eviction_sweep, IdleEvictionSweepReport};
 use std::sync::Arc;
 
 #[derive(Debug, Deserialize)]
@@ -238,15 +240,6 @@ fn normalize_db_path(path: &str) -> String {
 // `daemon/residency.rs` are unmodified and remain fail-closed on every
 // signal this producer *can* supply (busy, attached, descendant, missing
 // timestamp) — see that module's doc comment for the full predicate list.
-
-/// Process-local idle-eviction mutation fence, mirroring `CLIENT_SUPERVISOR`'s
-/// `OnceLock` pattern above. One fence per daemon process guards every
-/// mutating session handler against a concurrent eviction sweep.
-static IDLE_MUTATION_FENCE: std::sync::OnceLock<MutationDrainFence> = std::sync::OnceLock::new();
-
-pub(crate) fn idle_mutation_fence() -> &'static MutationDrainFence {
-    IDLE_MUTATION_FENCE.get_or_init(MutationDrainFence::new)
-}
 
 /// Idle-eviction policy, read once from `{PREFIX}_IDLE_EVICTION_MINUTES`.
 /// Unset or `0` keeps the existing (pre-RA-003) behavior — nothing is ever
@@ -466,65 +459,6 @@ fn worker_tree_ids(
     session_tree_ids(&children, root_id)
 }
 
-/// Interrupt and remove every live in-memory session in `ids`, then
-/// best-effort persist a terminal "dormant" status for each — the same
-/// shutdown shape `kill_session` uses (see `api_sessions/lifecycle.rs`), so
-/// an evicted worker leaves storage in the same state an explicit kill does.
-#[cfg(feature = "benchmarks")]
-pub fn terminate_sessions(state: &DaemonState, ids: &[String]) {
-    terminate_sessions_with(state, ids, true);
-}
-
-/// The one teardown for sessions the daemon ends itself: stops them in memory, then persists
-/// their dormant status. `interrupt` is false when the sessions finished on their own.
-#[cfg(feature = "benchmarks")]
-pub fn terminate_sessions_with(state: &DaemonState, ids: &[String], interrupt: bool) {
-    if ids.is_empty() {
-        return;
-    }
-    stop_live_sessions(state, ids, interrupt);
-    if let Some(store) = state.storage.clone() {
-        let now = now_iso();
-        let ids = ids.to_vec();
-        tokio::spawn(async move {
-            let s = store.lock().await;
-            for id in ids {
-                if let Err(error) = s.update_session_status(&id, "dormant", &now) {
-                    tracing::warn!(session_id = %id, %error, "idle eviction status update failed");
-                }
-            }
-        });
-    }
-}
-
-/// Removes `ids` from the live map, interrupts them when asked, kills their background shells
-/// and clears their pending prompts. An idle session goes through
-/// [`crate::session_release::put_to_sleep`] instead, which never stops one in use.
-#[cfg(feature = "benchmarks")]
-pub fn stop_live_sessions(
-    state: &DaemonState,
-    ids: &[String],
-    interrupt: bool,
-) -> Vec<Arc<LiveSession>> {
-    let removed: Vec<Arc<LiveSession>> = {
-        let mut sessions = lock_recover(&state.sessions, "sessions");
-        ids.iter().filter_map(|id| sessions.remove(id)).collect()
-    };
-    for session in &removed {
-        if interrupt {
-            if let Some(tx) = &session.interrupt_tx {
-                let _ = tx.send(true);
-            }
-        }
-        // The engine ends at its next idle point even when something still holds the session.
-        session.mark_removed();
-        session.kill_background_shells();
-        lock_recover(&session.pending_questions, "session.pending_questions").clear();
-        lock_recover(&session.pending_plans, "session.pending_plans").clear();
-    }
-    removed
-}
-
 /// Whole-tree eviction (RA-003): stop every session under `worker`, matching
 /// `evict_worker`'s contract in `run_idle_eviction_sweep` ("must stop the
 /// complete worker tree, not only its root session").
@@ -592,19 +526,6 @@ pub(crate) fn passivate_idle_children(
         }
     }
     Ok(())
-}
-
-static IDLE_PASSIVATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static IDLE_EVICTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Content-free process-lifetime counters from completed idle sweeps.
-pub fn idle_resource_metrics() -> serde_json::Value {
-    serde_json::json!({
-        "passivations": IDLE_PASSIVATIONS.load(Ordering::Relaxed),
-        "evictions": IDLE_EVICTIONS.load(Ordering::Relaxed),
-        "mutationDrainFenced": idle_mutation_fence().is_fenced(),
-        "activeMutations": idle_mutation_fence().active_mutations(),
-    })
 }
 
 /// The production idle-eviction sweep (RA-003): the resident timer's

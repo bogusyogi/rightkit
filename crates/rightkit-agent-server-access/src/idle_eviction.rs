@@ -7,105 +7,16 @@
 //! Tokio task: it is not a blocking thread or a process-lifetime handle, and
 //! dropping the controller cancels it.
 
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::daemon::residency::{
     can_evict_worker, idle_eviction_sweep_interval, IdleEvictionMinutes, WorkerResidencySnapshot,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct DrainState {
-    active_mutations: usize,
-    fenced: bool,
-}
-
-/// Error returned when the existing mutation set does not drain in time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MutationDrainTimeout;
-
-impl std::fmt::Display for MutationDrainTimeout {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("timed out draining daemon mutations for idle eviction")
-    }
-}
-
-impl std::error::Error for MutationDrainTimeout {}
-
-/// Admission fence shared by mutating handlers and an idle sweep.
-///
-/// The sweep fences the gate, then waits for the admitted mutation count to
-/// reach zero before it rechecks and evicts.
-#[derive(Debug, Clone, Default)]
-pub struct MutationDrainFence {
-    state: Arc<(Mutex<DrainState>, Condvar)>,
-}
-
-impl MutationDrainFence {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Fence new mutations and wait for admitted mutations to finish.
-    pub fn try_begin_eviction(
-        &self,
-        timeout: Duration,
-    ) -> Result<MutationDrainGuard, MutationDrainTimeout> {
-        let (lock, condition) = &*self.state;
-        let deadline = Instant::now() + timeout;
-        let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.fenced = true;
-        while state.active_mutations != 0 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                state.fenced = false;
-                condition.notify_all();
-                return Err(MutationDrainTimeout);
-            }
-            let (next, wait) = condition
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state = next;
-            if wait.timed_out() && state.active_mutations != 0 {
-                state.fenced = false;
-                condition.notify_all();
-                return Err(MutationDrainTimeout);
-            }
-        }
-        Ok(MutationDrainGuard {
-            state: Arc::clone(&self.state),
-        })
-    }
-
-    pub fn is_fenced(&self) -> bool {
-        let (lock, _) = &*self.state;
-        lock.lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .fenced
-    }
-
-    pub fn active_mutations(&self) -> usize {
-        let (lock, _) = &*self.state;
-        lock.lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .active_mutations
-    }
-}
-
-/// Guard held while the caller performs the final whole-tree recheck and
-/// eviction. Dropping it reopens mutation admission even on an error path.
-pub struct MutationDrainGuard {
-    state: Arc<(Mutex<DrainState>, Condvar)>,
-}
-
-impl Drop for MutationDrainGuard {
-    fn drop(&mut self) {
-        let (lock, condition) = &*self.state;
-        let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.fenced = false;
-        condition.notify_all();
-    }
-}
+pub use rightkit_agent_server_supervision::idle_fence::{
+    MutationDrainFence, MutationDrainGuard, MutationDrainTimeout,
+};
 
 /// The mutation fence an idle sweep raises before it evicts, and how long it waits for admitted
 /// mutations to drain.

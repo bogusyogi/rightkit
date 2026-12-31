@@ -5,19 +5,11 @@
 // `search`, and `watcher` all depend on this module; it depends on none of
 // them (handler-independent, per the Architect decomposition map).
 
-use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 // ── Bounds ────────────────────────────────────────────────────────────────────
 
-/// Hard upper bound on a text read or write. Larger files return a
-/// `tooLarge` flag instead of streaming content — the bounded preview is
-/// enforced here so the UI can never accidentally ask the daemon to
-/// slurp a 500 MB log.
-pub const MAX_TEXT_BYTES: u64 = 1024 * 1024;
-
-/// Sniff window for the binary detector.
-pub const BINARY_SNIFF_BYTES: usize = 4096;
+pub(crate) use rightkit_agent_server_workspace::file_policy::MAX_TEXT_BYTES;
 
 /// Max children returned in a single list/expand call.
 pub const MAX_CHILDREN_PER_LIST: usize = 1024;
@@ -55,24 +47,7 @@ pub(crate) fn pretty_path(p: &str) -> String {
     p.trim().replace('\\', "/")
 }
 
-// ── Trust-root policy error ────────────────────────────────────────────────────
-
-#[derive(Debug)]
-pub(crate) enum PolicyError {
-    BadRequest(String),
-    Forbidden(String),
-    NotFound,
-}
-
-impl PolicyError {
-    pub fn status(&self) -> StatusCode {
-        match self {
-            PolicyError::BadRequest(_reason) => StatusCode::BAD_REQUEST,
-            PolicyError::Forbidden(_reason) => StatusCode::FORBIDDEN,
-            PolicyError::NotFound => StatusCode::NOT_FOUND,
-        }
-    }
-}
+pub(crate) use rightkit_agent_server_workspace::file_policy::PolicyError;
 
 // ── Shared request/response types ─────────────────────────────────────────────
 
