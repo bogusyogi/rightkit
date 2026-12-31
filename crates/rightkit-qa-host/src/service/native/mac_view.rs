@@ -599,6 +599,34 @@ pub fn tooltips_shown<R: Runtime>(win: &Page<R>, soon: bool) -> Result<usize, St
     })
 }
 
+/// What decides whether AppKit shows a tooltip, for the message of a failed test.
+#[cfg(feature = "live-window-test")]
+pub fn tooltip_state<R: Runtime>(win: &Page<R>) -> Result<String, String> {
+    on_view(win, |view| unsafe {
+        let app = msg!(Id; class("NSApplication"), "sharedApplication");
+        let manager = msg!(Id; class("NSToolTipManager"), "sharedToolTipManager");
+        let window = msg!(Id; view, "window");
+        let mouse = msg!(NSPoint; class("NSEvent"), "mouseLocation");
+        let windows = msg!(Id; app, "windows");
+        let names: Vec<String> = (0..msg!(usize; windows, "count"))
+            .map(|at| {
+                let each = msg!(Id; windows, "objectAtIndex:", usize = at);
+                let name = utf8(msg!(Id; each, "className")).unwrap_or_default();
+                format!("{name}:{}", msg!(bool; each, "isVisible"))
+            })
+            .collect();
+        format!(
+            "active {}, window visible {} key {}, tooltips on the view {}, pointer {},{}, windows {names:?}",
+            msg!(bool; app, "isActive"),
+            msg!(bool; window, "isVisible"),
+            msg!(bool; window, "isKeyWindow"),
+            msg!(bool; manager, "viewHasToolTips:", Id = view),
+            mouse.x,
+            mouse.y,
+        )
+    })
+}
+
 /// Do an edit of the responder chain on the web view itself. In the key window the Edit menu has done it already.
 pub fn edit_unless_key<R: Runtime>(win: &Page<R>, edit: &'static str) -> Result<(), String> {
     on_view_before(win, ORDER_BUDGET, move |wk| unsafe {

@@ -32,6 +32,10 @@ pub fn tooltips_shown(win: &Page<Wry>, soon: bool) -> usize {
     native::tooltips_shown(win, soon).unwrap_or(usize::MAX)
 }
 
+pub fn tooltip_state(win: &Page<Wry>) -> String {
+    native::tooltip_state(win).unwrap_or_else(|error| error)
+}
+
 pub fn eval(win: &Page<Wry>, js: &str) -> Result<String, String> {
     native::eval_with_timeout(win, js, Duration::from_secs(20))
 }
