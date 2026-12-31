@@ -8,6 +8,7 @@ use std::{
 use rightkit_agent_engine_core::FoldedTrajectory;
 use rightkit_agent_engine_protocol::TranscriptMessage;
 use rightkit_agent_server_session::context_fold::{self, FoldError, FoldRequest};
+use rightkit_agent_server_session::side_question::{self, SideQuestionError};
 
 use crate::api::{lock_recover, DaemonState, LiveSession, SharedStorage};
 
@@ -42,6 +43,18 @@ impl SessionReader {
     ) -> Result<FoldedTrajectory, FoldError> {
         let session = self.live(session_id).ok_or(FoldError::MissingSession)?;
         context_fold::fold(session.context_fold_tx.as_ref(), request).await
+    }
+
+    pub async fn side_question(
+        &self,
+        session_id: &str,
+        question: &str,
+    ) -> Result<String, SideQuestionError> {
+        let question = side_question::checked_question(question)?;
+        let session = self
+            .live(session_id)
+            .ok_or(SideQuestionError::MissingSession)?;
+        side_question::ask(session.side_question_tx.as_ref(), question).await
     }
 
     pub async fn read_fold(
@@ -102,6 +115,38 @@ mod tests {
         assert!(matches!(
             reader.read_fold("fold-absent", &"0".repeat(64)).await,
             Err(FoldError::MissingSession)
+        ));
+    }
+
+    #[tokio::test]
+    async fn side_question_to_a_missing_session_is_missing_session() {
+        let reader = scratch_daemon().session_reader();
+        assert!(matches!(
+            reader.side_question("side-absent", "why?").await,
+            Err(SideQuestionError::MissingSession)
+        ));
+    }
+
+    #[tokio::test]
+    async fn side_question_on_a_dropped_channel_is_closed_channel() {
+        let state = scratch_daemon();
+        let (sender, receiver) = mpsc::channel(1);
+        drop(receiver);
+        let root = std::env::temp_dir();
+        drop(state.create_session("side-closed", None, &root.to_string_lossy(), "side", None));
+        let mut session = lock_recover(&state.sessions, "sessions")
+            .remove("side-closed")
+            .expect("created session");
+        Arc::get_mut(&mut session)
+            .expect("sole owner")
+            .side_question_tx = Some(sender);
+        lock_recover(&state.sessions, "sessions").insert("side-closed".to_string(), session);
+        assert!(matches!(
+            state
+                .session_reader()
+                .side_question("side-closed", "why?")
+                .await,
+            Err(SideQuestionError::ClosedChannel)
         ));
     }
 
