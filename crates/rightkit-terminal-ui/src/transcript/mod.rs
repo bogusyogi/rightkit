@@ -48,6 +48,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::component::{Component, Event, Outcome, Role, Theme};
 use crate::render::cell::Cell;
+use crate::render::exec::ExecCell;
 use crate::render::sanitize;
 use crate::terminal::hyperlinks::HyperlinkLine;
 use cache::WidthCache;
@@ -378,6 +379,30 @@ impl Transcript {
         self.enforce_bounds();
     }
 
+    /// Reads in a row are one row: take the last entry back, if it is also reads and not yet in
+    /// scrollback, and return one cell holding both.
+    fn join_reads(&mut self, cell: Box<dyn Cell>) -> Box<dyn Cell> {
+        if let Some(next) = cell.reads()
+            && self.flushed < self.entries.len()
+            && let Some(Entry {
+                body: EntryBody::Cell(last),
+                ..
+            }) = self.entries.last()
+            && let Some(held) = last.cell.reads()
+        {
+            let calls = held.iter().chain(next).cloned().collect();
+            self.entries.pop();
+            return Box::new(ExecCell::parallel(calls));
+        }
+        cell
+    }
+
+    /// A trailing row of reads waits for what follows it, because another read may join it.
+    fn is_open_reads(&self, index: usize) -> bool {
+        index + 1 == self.entries.len()
+            && matches!(&self.entries[index].body, EntryBody::Cell(c) if c.cell.reads().is_some())
+    }
+
     /// Push a settled typed cell (exec block, reasoning summary, approval
     /// decision, notice) as one finalized entry.
     ///
@@ -390,9 +415,14 @@ impl Transcript {
     /// here. `theme` is captured only to satisfy `&self` projections; the
     /// terminal theme is fixed for a session.
     pub fn push_cell(&mut self, cell: Box<dyn Cell>, theme: &Theme) {
-        // Same stream-tail contract as `push`: a cell can arrive between
-        // assistant deltas, so settle the retained tail first.
-        self.flush_stream_tail();
+        // A notice can arrive between assistant deltas, so settle the retained tail first. A tool
+        // row ends the answer: a denied call never starts, and the reply to it goes below.
+        if cell.closes_answer() {
+            self.finalize_last();
+        } else {
+            self.flush_stream_tail();
+        }
+        let cell = self.join_reads(cell);
         self.entries.push(Entry {
             body: EntryBody::Cell(CellEntry {
                 cell,
@@ -644,7 +674,10 @@ impl Transcript {
         let mut lines = Vec::new();
         let theme = self.message_theme();
 
-        while self.flushed < self.entries.len() && self.entries[self.flushed].is_finalized() {
+        while self.flushed < self.entries.len()
+            && self.entries[self.flushed].is_finalized()
+            && !self.is_open_reads(self.flushed)
+        {
             let entry = &mut self.entries[self.flushed];
             let hash = entry.cache_key();
             let rendered = entry.cache.get_or_compute(width, hash, || {

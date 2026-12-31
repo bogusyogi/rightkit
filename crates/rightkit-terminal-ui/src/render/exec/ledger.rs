@@ -154,6 +154,56 @@ pub(super) fn classify(name: &str, args_json: &str) -> LedgerEntry {
     }
 }
 
+/// A read that succeeded without asking, so it has nothing to say beyond its target.
+pub(super) fn is_plain_read(call: &ExecCall) -> bool {
+    let Some((name, args)) = &call.tool else {
+        return false;
+    };
+    let entry = classify(name, args);
+    !call.active
+        && call.permission.is_none()
+        && call.output.as_ref().and_then(|o| o.exit_code) == Some(0)
+        && entry.verb == "read"
+        && !entry.target.is_empty()
+}
+
+/// Reads in a row: `✓ read    a.rs, b.rs in src · 2 files`.
+pub(super) fn merged_reads(calls: &[ExecCall], width: u16, theme: &Theme) -> Line<'static> {
+    let mut paths: Vec<String> = Vec::new();
+    for (name, args) in calls.iter().filter_map(|call| call.tool.as_ref()) {
+        let path = classify(name, args).target;
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    let parent = |path: &str| path.rfind(['/', '\\']).map(|at| path[..at].to_string());
+    let shared = parent(&paths[0])
+        .filter(|dir| !dir.is_empty() && paths.iter().all(|p| parent(p).as_ref() == Some(dir)));
+    let target = match &shared {
+        Some(dir) => {
+            let names: Vec<&str> = paths.iter().map(|p| &p[dir.len() + 1..]).collect();
+            format!("{} in {dir}", names.join(", "))
+        }
+        None => paths.join(", "),
+    };
+    let fact = format!(
+        " · {} file{}",
+        paths.len(),
+        if paths.len() == 1 { "" } else { "s" }
+    );
+    let verb = format!("{:<width$} ", "read", width = VERB_WIDTH);
+    let left = display_width(INDENT) + 2 + display_width(&verb);
+    let room = usize::from(width).saturating_sub(left + display_width(&fact));
+    Line::from(vec![
+        Span::raw(INDENT),
+        Span::styled("✓", theme.count_style(Role::Added)),
+        Span::raw(" "),
+        Span::styled(verb, Style::default().fg(theme.color(Role::Dim))),
+        Span::raw(truncate_end(&target, room.max(1))),
+        Span::styled(fact, Style::default().fg(theme.color(Role::Dim))),
+    ])
+}
+
 /// `4ms`, `12ms`, `3.1s`, `42s`, `1m 03s`.
 pub(super) fn ledger_time(d: Duration) -> String {
     let ms = d.as_millis();

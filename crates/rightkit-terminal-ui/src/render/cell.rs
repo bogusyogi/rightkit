@@ -61,6 +61,17 @@ pub trait Cell: Send + Sync {
         self.display_lines(width, theme).len() as u16
     }
 
+    /// True for an agent tool call's row: the prose before it is complete, so later text
+    /// starts a new answer under the row.
+    fn closes_answer(&self) -> bool {
+        false
+    }
+
+    /// The calls of a row that only holds successful reads, which joins the next such row.
+    fn reads(&self) -> Option<&[super::exec::ExecCall]> {
+        None
+    }
+
     /// True while this cell is a continuation fragment of a still-streaming
     /// entry (matched against the entry above it during consolidation).
     fn is_stream_continuation(&self) -> bool {

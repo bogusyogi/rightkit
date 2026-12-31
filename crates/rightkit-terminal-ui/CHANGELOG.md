@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Reads in a row, or in one parallel batch, are one row: `read  a.rs, b.rs in src · 2 files`. `drain_finalized` holds a trailing row of reads until something follows it.
+- A denied call no longer lists after the reply that answers it: a tool row ends the open answer.
+- `Cell` gains `closes_answer` and `reads`, both with defaults; `ExecCall`, `CommandOutput` and `LiveCommandOutput` are `Clone`.
+
 ## 0.4.1
 
 - Rendering of approvals, cells and the command ledger.

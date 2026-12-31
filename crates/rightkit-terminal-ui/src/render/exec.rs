@@ -120,7 +120,7 @@ fn extract_shell_script(command: &[String]) -> Option<&str> {
 /// Lifted from `exec_cell/live_output.rs` with the ANSI-terminator logic
 /// removed: input is already sanitized upstream, so no `\x1b` can be present
 /// and the omission marker needs no escape-sequence closing.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct LiveCommandOutput {
     full_output: String,
     truncated: bool,
@@ -260,7 +260,7 @@ impl LiveCommandOutput {
 /// Head/tail bounding for a single over-long line: keep the first
 /// `HEAD_BYTES` and last `TAIL_BYTES` with an explicit `... N bytes omitted
 /// ...` marker between them.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct LiveCommandOutputLine {
     head: String,
     tail: String,
@@ -331,7 +331,7 @@ impl LiveCommandOutputLine {
 /// One command's settled (or still streaming) output. `aggregated_output`
 /// is the finalized, interleaved stdout/stderr; `live_output` is the
 /// bounded preview while deltas are still arriving.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct CommandOutput {
     pub exit_code: Option<i32>,
     aggregated_output: String,
@@ -411,7 +411,7 @@ pub enum ExploreEntry {
 }
 
 /// One executed command inside a cell.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ExecCall {
     pub call_id: String,
     /// argv as the tool call recorded it — sanitized at construction.
@@ -887,8 +887,19 @@ fn transcript_output_lines(output: &CommandOutput) -> Vec<Line<'static>> {
 }
 
 impl Cell for ExecCell {
+    fn closes_answer(&self) -> bool {
+        self.calls.iter().any(|call| call.tool.is_some())
+    }
+
+    fn reads(&self) -> Option<&[ExecCall]> {
+        (!self.calls.is_empty() && self.calls.iter().all(ledger::is_plain_read))
+            .then_some(self.calls.as_slice())
+    }
+
     fn display_lines(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
-        if self.is_exploring() {
+        if self.calls.len() > 1 && self.reads().is_some() {
+            vec![ledger::merged_reads(&self.calls, width, theme)]
+        } else if self.is_exploring() {
             self.exploring_lines(width, theme)
         } else {
             self.command_lines(width, theme)
@@ -1119,7 +1130,7 @@ mod tests {
     fn parallel_tool_calls_sit_under_one_counting_row() {
         let mut cell = ExecCell::parallel(vec![
             ExecCall::tool("a", "read_file", r#"{"path":"src/a.rs"}"#),
-            ExecCall::tool("b", "read_file", r#"{"path":"src/b.rs"}"#),
+            ExecCall::tool("b", "search", r#"{"pattern":"x"}"#),
         ]);
         assert!(cell.complete_call(
             "a",
@@ -1134,6 +1145,6 @@ mod tests {
             .collect();
         assert_eq!(t[0], "  ✓ 2 ran in parallel");
         assert!(t[1].starts_with("      ✓ read"), "{t:?}");
-        assert!(t[2].starts_with("      ✓ read"), "{t:?}");
+        assert!(t[2].starts_with("      ✓ search"), "{t:?}");
     }
 }
