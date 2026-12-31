@@ -542,6 +542,31 @@ fn asked(request: Value) -> Result<Value, Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn a_recovery_code_is_checked_before_the_cloudflare_proof_is_spent() -> R {
+    let made = rightkit_vault_sync::generate_recovery_code()?;
+    for (code, check) in [(made.as_str(), "fine"), ("RPR1-SHORT", "wrong_form")] {
+        let told = asked(json!({"op": "check_recovery_code", "recovery_code": code}))?;
+        assert_eq!(told.get("check"), Some(&json!(check)));
+    }
+    // The proof is not one either: the code is what is refused, so the proof was not read.
+    let refused = asked(json!({
+        "op": "recover", "vault_path": "unused", "state_path": "unused", "proof": "unused",
+        "recovery_code": "RPR1-SHORT", "new_password": PASSWORD,
+    }))?;
+    assert_eq!(field(&refused, "message")?, "that is not a recovery code");
+    Ok(())
+}
+
+#[test]
+fn strength_is_told_before_there_is_a_vault() -> R {
+    let weak = asked(json!({"op": "strength", "password": "password1"}))?;
+    assert_eq!(field(&weak, "screen")?, "strength");
+    assert_eq!(weak.get("weak"), Some(&json!(true)));
+    assert_eq!(weak.get("master"), Some(&json!(false)));
+    Ok(())
+}
+
+#[test]
 fn the_cloudflare_sign_in_goes_through_the_account_request() -> R {
     let begun = asked(json!({
         "op": "cf_begin", "client_id": "made-up-client", "redirect_uri": "ward://cloudflare",

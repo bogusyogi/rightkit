@@ -78,6 +78,12 @@ private struct BrowserReply: Decodable {
     }
 }
 
+/// Whether a typed recovery code has the form recovery reads. The format has no checksum.
+public enum VaultRecoveryCodeCheck: String, Decodable, Equatable, Sendable {
+    case fine
+    case wrongForm = "wrong_form"
+}
+
 @available(iOS 17.0, macOS 14.0, *)
 @MainActor
 @Observable
@@ -263,6 +269,30 @@ public final class VaultPhoneAccount {
             pairing = VaultPairingStep(screen: next.screen, code: next.code)
         }
         if pairing == nil { join = nil }
+    }
+
+    /// Asked before the Cloudflare sign-in of a recovery. Changes nothing on screen.
+    public func checkRecoveryCode(_ code: String) async throws -> VaultRecoveryCodeCheck {
+        let answer: CodeChecked = try await ask(["op": "check_recovery_code", "recovery_code": code])
+        return answer.check
+    }
+
+    /// The vault's own strength check, for a password typed before there is a vault. Changes nothing on screen.
+    public func strength(of password: String, about: [String] = []) async throws -> VaultPasswordStrength {
+        try await ask(["op": "strength", "password": password, "about": about])
+    }
+
+    private struct CodeChecked: Decodable { let check: VaultRecoveryCodeCheck }
+
+    /// A question with no step behind it. A refusal does not decode, so it throws.
+    private func ask<Answer: Decodable>(_ fields: [String: Any]) async throws -> Answer {
+        var data = try JSONSerialization.data(withJSONObject: fields)
+        defer { data.resetBytes(in: 0..<data.count) }
+        let sent = data
+        let library = self.library
+        var reply = try await Task.detached { try library.phoneAccount(requestJSON: sent) }.value
+        defer { reply.resetBytes(in: 0..<reply.count) }
+        return try JSONDecoder().decode(Answer.self, from: reply)
     }
 
     private func run(_ request: () throws -> [String: Any]) async {
