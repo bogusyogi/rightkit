@@ -325,8 +325,12 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
 1. Push your branch, then start the loop on that commit, with every crate you changed in one run:
 
    ```bash
-   gh workflow run crate-loop.yml -R bogusyogi/rightkit --ref main -f commit=<full sha> -f system=linux -f crates="rightkit-a rightkit-b"
+   gh workflow run crate-loop.yml -R bogusyogi/rightkit --ref main -f commit=<full sha> -f system=linux -f crates="rightkit-a rightkit-b" -f lane=<your branch>
    ```
+
+   Give `lane` every time: when you push a fix and start again, the newer run replaces your older one on that system if it is still
+   going, and the older run ends as cancelled. Without `lane` nothing is replaced. A SHA the repository does not have is refused in the
+   first seconds.
 
 2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
 
