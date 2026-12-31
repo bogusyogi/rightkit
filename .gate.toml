@@ -518,6 +518,9 @@ features = "embed"
 [workspace.rightkit-agent-server]
 features = "benchmarks"
 
+[workspace.rightkit-agent-server-runtime]
+features = "benchmarks"
+
 [workspace.rightkit-agent-task-contract]
 features = "cli"
 

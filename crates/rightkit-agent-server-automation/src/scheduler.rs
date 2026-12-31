@@ -14,8 +14,8 @@ pub mod time;
 pub use execution::fire_schedule_by_id;
 pub use lifecycle::has_enabled_schedules_with_future_occurrence;
 pub use lifecycle::spawn_schedule_runner;
-pub use lifecycle::sync_workflow_schedule_compat;
-pub use lifecycle::{
+pub(crate) use lifecycle::sync_workflow_schedule_compat;
+pub(crate) use lifecycle::{
     disable_workflow_schedule_compat, ensure_workflow_schedule_mapping,
     workflow_schedule_cutover_enabled,
 };
