@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3
+
+- "Never for this site" can be undone: the window's `vault.browser.never_list` answers `{origins}` and `vault.browser.never_remove {origin}` removes one. Both need an unlocked vault; the extension, agents and the command line cannot call them.
+
 ## 0.8.2
 
 - The window's methods include `vault.sync.set_aside` (`rightkit-vault-sync` 0.3.7): the vault of a removed device or a restored backup is moved aside, so it can sign in again. The AutoFill copy and its key go before the answer.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5
+
+- `createNeverSites` and `useNeverSites`: the settings list of sites the browser never offers to save on; `neverSites` and `allowSite` in the browser client. Needs `rightkit-vault-engine` 0.8.3.
+
 ## 0.6.4
 
 - `createSetAside` and `useSetAside`: for a removed device or a restored vault, ask, move the vault aside, then the usual account form; `setAside` in the vault client. Needs `rightkit-vault-engine` 0.8.2.

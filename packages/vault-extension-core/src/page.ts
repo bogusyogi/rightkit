@@ -215,6 +215,7 @@ export function startPageAgent(options: PageAgentOptions): void {
       autocomplete: el.getAttribute("autocomplete") ?? "",
       name: el.name,
       id: el.id,
+      tabIndex: el.tabIndex,
       box: { x: r.left, y: r.top, width: r.width, height: r.height },
       facts: factsOf(el),
     };
@@ -252,7 +253,20 @@ export function startPageAgent(options: PageAgentOptions): void {
     });
     describedSnapshots = snapshots;
     describedStamps = stamps;
-    return { viewport: viewport(), forms, fields, documentOrder: fields.map((field) => field.key) };
+    // Each text area and list with its form, and where the page is: the core judges a user name step by both.
+    const otherControls = Array.from(document.querySelectorAll<HTMLTextAreaElement | HTMLSelectElement>("textarea, select"))
+      .map((el) => {
+        const style = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          formId: (el.form ? formIds.get(el.form) : undefined) ?? "document",
+          tabIndex: el.tabIndex,
+          box: { width: r.width, height: r.height },
+          facts: { display: style.display, visibility: style.visibility, opacity: transparencyOf(el), ariaHidden: el.getAttribute("aria-hidden") === "true" },
+        };
+      });
+    const documentOrder = fields.map((field) => field.key);
+    return { viewport: viewport(), forms, fields, documentOrder, otherControls, address: location.href };
   }
 
   // ---- mechanical DOM writes ------------------------------------------------------------------------------------
