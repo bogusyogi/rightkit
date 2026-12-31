@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- New: `timing` lists `longFrames`, the frames that kept the page from reacting, each with the scripts that took the time (function, file name, forced layout). The first call starts the record. Chromium only; elsewhere the list is empty.
+
 ## 0.4.4
 
 - New, Windows: `native_panel` registers a panel the app paints itself. In a hidden session `native_input` moves the pointer on it, clicks it and leaves it, with `target: {across, down}` as parts of its size. HeardRight's test script did this on its own. The panel must answer posted pointer messages while hidden, as `offscreen-qa` in rightkit-overlay-win makes it do.

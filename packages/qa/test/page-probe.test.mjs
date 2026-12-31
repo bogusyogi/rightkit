@@ -128,6 +128,15 @@ test("the page probe answers", { skip: chrome.path ? false : `Chrome for Testing
     assert.deepEqual([lax.evalRefused, lax.functionRefused, lax.remoteScript.violations], [false, false, []]);
   });
 
+  await t.test("timing: a blocked frame names the function and the file, never the page's own address", async () => {
+    await page.ask({ op: "timing" });
+    await page.run("requestAnimationFrame(function slowOne() { const end = performance.now() + 200; while (performance.now() < end); }); new Promise((r) => setTimeout(r, 600)).then(() => true)");
+    const { longFrames } = await page.ask({ op: "timing" });
+    const slow = longFrames.flatMap((f) => f.scripts).find((s) => s.fn === "slowOne");
+    assert.ok(slow && slow.duration >= 190, JSON.stringify(longFrames));
+    assert.doesNotMatch(JSON.stringify(longFrames), /https?:|127\.0\.0\.1/);
+  });
+
   await t.test("storage_clear empties the page's local storage", async () => {
     await page.run("localStorage.setItem('kept', '1'); true");
     await page.ask({ op: "storage_clear" });

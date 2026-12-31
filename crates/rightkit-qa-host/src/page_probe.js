@@ -235,6 +235,45 @@
     return { name: e.name, type: e.entryType, startTime: e.startTime, duration: e.duration };
   }
 
+  // The last part of an address: a document's own path stays out.
+  function fileOf(url) {
+    return String(url || '').split(/[?#]/)[0].split('/').pop();
+  }
+
+  // Frames that kept the page from reacting, with the scripts that took the time. The first call
+  // starts the record, which begins with the frames the browser kept from before. Chromium only.
+  function longFrames() {
+    var key = '__rightkitQaLongFrames';
+    if (window[key]) return window[key];
+    var frames = [];
+    Object.defineProperty(window, key, { value: frames });
+    var types = (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes) || [];
+    if (types.indexOf('long-animation-frame') < 0) return frames;
+    new PerformanceObserver(function (list) {
+      list.getEntries().forEach(function (f) {
+        if (frames.length >= 200) return;
+        frames.push({
+          startTime: f.startTime,
+          duration: f.duration,
+          blockingDuration: f.blockingDuration,
+          renderStart: f.renderStart,
+          styleAndLayoutStart: f.styleAndLayoutStart,
+          scripts: Array.prototype.slice.call(f.scripts, 0, 12).map(function (s) {
+            return {
+              duration: s.duration,
+              invoker: clip(fileOf(s.invoker), 120),
+              fn: clip(s.sourceFunctionName, 120),
+              file: clip(fileOf(s.sourceURL), 120),
+              at: s.sourceCharPosition,
+              forcedLayout: s.forcedStyleAndLayoutDuration
+            };
+          })
+        });
+      });
+    }).observe({ type: 'long-animation-frame', buffered: true });
+    return frames;
+  }
+
   function timing() {
     var nav = performance.getEntriesByType('navigation')[0];
     var navigation = null;
@@ -256,6 +295,7 @@
       paint: paints,
       firstPaint: byName('first-paint'),
       firstContentfulPaint: byName('first-contentful-paint'),
+      longFrames: longFrames(),
       now: performance.now()
     };
   }
