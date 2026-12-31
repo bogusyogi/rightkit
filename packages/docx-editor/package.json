@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/docx-editor",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "DOCX editing pane with a host-owned toolbar, find, print and Markdown export, over a patched @eigenpal/docx-editor React adapter.",
   "license": "(MIT OR Apache-2.0) AND Apache-2.0",
   "type": "module",

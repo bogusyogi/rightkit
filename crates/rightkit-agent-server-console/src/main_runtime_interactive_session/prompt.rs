@@ -2232,6 +2232,43 @@ pub(in super::super) async fn run_inline_shell_command(
     )
 }
 
+/// Take the staged typed prompt for the turn that sends `prompt`. It is taken whether or not it is
+/// part of that prompt, so a stale staging never outlives its turn.
+pub(in super::super) fn take_staged_inline_prompt(prompt: &str) -> Option<String> {
+    let staged = STAGED_INLINE_PROMPT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    staged.filter(|text| prompt.contains(text))
+}
+
+/// `prompt` with the `typed` part of it expanded ([`expand_typed_prompt_inline`]). Every route asks
+/// this before the text leaves the host. `None` means the turn was cancelled at an approval card.
+pub(in super::super) async fn expand_staged_prompt(
+    prompt: String,
+    typed: Option<String>,
+    mode: rightkit_agent_policy::PermissionMode,
+    workspace: &str,
+    events: &std::sync::Mutex<
+        std::collections::VecDeque<rightkit_terminal_ui::transcript::timeline::DaemonEvent>,
+    >,
+    control: &super::super::RunCancellation,
+) -> Option<String> {
+    let Some(typed) = typed else {
+        return Some(prompt);
+    };
+    let expanded = expand_typed_prompt_inline(
+        &typed,
+        mode,
+        crate::main_runtime::workspace_trust_for(workspace),
+        std::path::Path::new(workspace),
+        events,
+        control,
+    )
+    .await?;
+    Some(prompt.replacen(&typed, &expanded, 1))
+}
+
 /// Replace every `!{cmd}` of a typed prompt with its command's output (see
 /// `run_inline_shell_command`). A refused or failed command leaves a visible bracketed note.
 pub(in super::super) async fn expand_typed_prompt_inline(
@@ -2615,5 +2652,44 @@ mod interactive_loop_tests {
         let turns = piped_turns("hi\n", Some(PermissionMode::Plan)).await;
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].1, Some(PermissionMode::Plan));
+    }
+}
+
+#[cfg(test)]
+mod staged_prompt_tests {
+    use super::*;
+    use rightkit_agent_policy::PermissionMode;
+
+    #[tokio::test]
+    async fn the_typed_part_is_expanded_and_the_rest_is_sent_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let workspace = folder.path().to_str().unwrap();
+        let events = std::sync::Mutex::new(std::collections::VecDeque::new());
+        let control = super::super::super::RunCancellation::new();
+        *STAGED_INLINE_PROMPT.lock().unwrap() = Some("say !{echo inline-ok}".to_string());
+        let prompt = "context !{kept}\nsay !{echo inline-ok}".to_string();
+        let staged = take_staged_inline_prompt(&prompt);
+        assert!(STAGED_INLINE_PROMPT.lock().unwrap().is_none());
+        let sent = expand_staged_prompt(
+            prompt,
+            staged,
+            PermissionMode::Bypass,
+            workspace,
+            &events,
+            &control,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent, "context !{kept}\nsay inline-ok");
+        let plain = expand_staged_prompt(
+            "no !{marker} was typed".to_string(),
+            None,
+            PermissionMode::Bypass,
+            workspace,
+            &events,
+            &control,
+        )
+        .await;
+        assert_eq!(plain.as_deref(), Some("no !{marker} was typed"));
     }
 }

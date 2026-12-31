@@ -51,6 +51,8 @@ public protocol AppleCredentialBackend: AnyObject, Sendable {
     /// the legacy file Keychain. Every location is attempted; the first failure is returned. Absent items
     /// succeed. Default: delete both scopes.
     func deleteEverywhere(service: String, account: String) -> Result<Void, AppleCredentialError>
+    /// When the item was last written, nil when it is absent or the backend does not know. Default: nil.
+    func modificationDate(service: String, account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError>
 }
 
 public extension AppleCredentialBackend {
@@ -70,11 +72,17 @@ public extension AppleCredentialBackend {
         read(service: service, account: account, scope: .synced)
     }
     func status(service: String) -> Result<String?, AppleCredentialError> { status() }
+    func modificationDate(service: String, account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError> {
+        .success(nil)
+    }
 }
 
 /// Deterministic backend for unit tests in an isolated in-memory namespace.
 public final class InMemoryAppleCredentialBackend: AppleCredentialBackend, @unchecked Sendable {
     private var values: [String: Data] = [:]
+    private var written: [String: Date] = [:]
+    /// The clock that dates each write; a test sets it to order writes on several devices.
+    public var now: @Sendable () -> Date = { Date() }
     private let lock = NSLock()
     public let statusDetail: String?
 
@@ -97,8 +105,16 @@ public final class InMemoryAppleCredentialBackend: AppleCredentialBackend, @unch
     }
 
     public func write(_ data: Data, service: String, account: String, scope: AppleCredentialScope) -> Result<Void, AppleCredentialError> {
-        lock.lock(); values[key(service, account, scope)] = data; lock.unlock()
+        lock.lock(); defer { lock.unlock() }
+        values[key(service, account, scope)] = data
+        written[key(service, account, scope)] = now()
         return .success(())
+    }
+
+    public func modificationDate(service: String, account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError> {
+        lock.lock(); defer { lock.unlock() }
+        let item = key(service, account, scope)
+        return .success(values[item] == nil ? nil : written[item])
     }
 
     public func delete(service: String, account: String, scope: AppleCredentialScope) -> Result<Void, AppleCredentialError> {
@@ -200,6 +216,12 @@ public final class AppleCredentialStore: Sendable {
     public func exists(_ account: String, scope: AppleCredentialScope) -> Result<Bool, AppleCredentialError> {
         guard validAccount(account) else { return .failure(.invalidAccount) }
         return backend.exists(service: service, account: account, scope: scope)
+    }
+
+    /// When `scope`'s copy was last written; nil when it is absent or the backend cannot tell.
+    public func modificationDate(_ account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError> {
+        guard validAccount(account) else { return .failure(.invalidAccount) }
+        return backend.modificationDate(service: service, account: account, scope: scope)
     }
 
     public func write(_ value: String, account: String, scope: AppleCredentialScope) -> Result<Void, AppleCredentialError> {
@@ -372,6 +394,17 @@ public final class SecurityAppleCredentialBackend: AppleCredentialBackend {
         if status == errSecSuccess { return .success(true) }
         if status == errSecItemNotFound { return .success(false) }
         return .failure(Self.error(forStatus: status))
+    }
+
+    public func modificationDate(service: String, account: String, scope: AppleCredentialScope) -> Result<Date?, AppleCredentialError> {
+        var query = scoped(service, account, scope)
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return .success(nil) }
+        guard status == errSecSuccess else { return .failure(Self.error(forStatus: status)) }
+        return .success((result as? [String: Any])?[kSecAttrModificationDate as String] as? Date)
     }
 
     func probeQuery(_ service: String, _ account: String, _ scope: AppleCredentialScope?) -> [String: Any] {
