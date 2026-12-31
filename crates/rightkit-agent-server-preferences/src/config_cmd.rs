@@ -95,7 +95,7 @@ fn schema_type(node: &serde_json::Value) -> &str {
 }
 
 /// The TOML value the text means for this key, or what is wrong with it.
-pub(crate) fn config_value(
+pub fn config_value(
     schema: &serde_json::Value,
     key: &str,
     text: &str,
@@ -174,15 +174,12 @@ fn bare_default_model(config: &rightkit_agent_config::HostConfig, text: &str) ->
 }
 
 /// A dotted key as the table it lives in and its name there.
-pub(crate) fn split_key(key: &str) -> Result<(&str, &str), String> {
+pub fn split_key(key: &str) -> Result<(&str, &str), String> {
     key.rsplit_once('.')
         .ok_or_else(|| format!("write `{key}` as table.key, for example model.default-model"))
 }
 
-pub(crate) fn set_config(
-    key: &str,
-    text: &str,
-) -> Result<(toml::Value, std::path::PathBuf), String> {
+pub fn set_config(key: &str, text: &str) -> Result<(toml::Value, std::path::PathBuf), String> {
     let config = load_current_merged_config();
     let text = if key == "model.default-model" {
         bare_default_model(&config, text)
@@ -274,7 +271,7 @@ fn import_config(file: &str) -> Result<std::path::PathBuf, String> {
     Ok(path)
 }
 
-pub(crate) fn cli_config(command: ConfigCommand) -> i32 {
+pub fn cli_config(command: ConfigCommand) -> i32 {
     match run_config_command(command) {
         Ok(()) => 0,
         Err(error) => {
@@ -376,7 +373,7 @@ fn newest_log() -> Option<String> {
 }
 
 /// The last `lines` of the log, or how to get one.
-pub(crate) fn log_tail(lines: usize) -> String {
+pub fn log_tail(lines: usize) -> String {
     match newest_log() {
         Some(text) => {
             let all: Vec<&str> = text.lines().collect();
@@ -391,7 +388,7 @@ pub(crate) fn log_tail(lines: usize) -> String {
 }
 
 /// `logs` with no session: the folder, and the end of the newest log file.
-pub(crate) fn show_log_file() -> i32 {
+pub fn show_log_file() -> i32 {
     let Some(dir) = crate::cli_log::log_dir() else {
         eprintln!("no state folder for this user");
         return 1;
@@ -406,7 +403,7 @@ pub(crate) fn show_log_file() -> i32 {
 }
 
 /// Where the value of a `table.key` setting comes from.
-pub(crate) fn setting_source(key: &str, workspace: Option<&str>) -> &'static str {
+pub fn setting_source(key: &str, workspace: Option<&str>) -> &'static str {
     let has = |path: std::path::PathBuf| {
         let Some(table) = std::fs::read_to_string(path)
             .ok()
@@ -434,7 +431,7 @@ pub(crate) fn setting_source(key: &str, workspace: Option<&str>) -> &'static str
 }
 
 /// `provider add`: one `[provider-routes.NAME]` table.
-pub(crate) fn add_provider(
+pub fn add_provider(
     name: &str,
     base_url: &str,
     model: &str,
@@ -484,7 +481,7 @@ pub(crate) fn add_provider(
     Ok(path)
 }
 
-pub(crate) fn cli_provider_add(
+pub fn cli_provider_add(
     name: &str,
     base_url: &str,
     model: &str,
@@ -507,7 +504,7 @@ pub(crate) fn cli_provider_add(
     }
 }
 
-pub(crate) fn cli_provider_remove(name: &str) -> i32 {
+pub fn cli_provider_remove(name: &str) -> i32 {
     match remove_user_config_table(&format!("provider-routes.{name}")) {
         Ok(true) => {
             println!("Provider {name} removed.");

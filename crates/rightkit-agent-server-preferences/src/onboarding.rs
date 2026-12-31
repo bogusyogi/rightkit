@@ -1,11 +1,7 @@
 //! R10 CR-26: terminal first-run onboarding — shared route/model picker, real
 //! keystore-backed credential storage, and a real readiness probe.
 //!
-//! This module lives inside `mod main_runtime` (declared with `#[path]` from
-//! `main_runtime_entry.rs`, which is `include!`d into `main_runtime.rs`). The
-//! picker below is the canonical shared list — the runtime picker must consume
-//! [`shared_route_picker`] via `main_runtime_entry::runtime_route_picker`, not
-//! declare a second list.
+//! The CLI and the runtime route picker share this provider catalog.
 //!
 //! # Walkthrough — the exact sequence a first-run user sees
 //!

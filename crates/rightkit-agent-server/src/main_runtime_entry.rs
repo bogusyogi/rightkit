@@ -1,19 +1,8 @@
-// R10 CR-26: terminal first-run onboarding. Declared here (inside `mod
-// main_runtime`, via the include! in main_runtime.rs) so the module compiles
-// and its shared picker is reachable as `crate::main_runtime::onboarding`.
 use super::*;
-
-#[path = "onboarding.rs"]
-pub(super) mod onboarding;
 
 // R1 to R4: `{app} contract`, the machine-readable manifest and the per-command effect table
 // (used only on a host that sets `host_options::cli_contract`).
 use rightkit_agent_server_cli::cli_contract;
-
-// The `/providers` screen's list, status projection and key/test actions,
-// shared by the TUI host and `{app} provider ...`.
-#[path = "provider_setup.rs"]
-pub(crate) mod provider_setup;
 
 #[cfg(unix)]
 pub(crate) const TARGET_NOFILE_SOFT: u64 = 8_192;
@@ -1969,15 +1958,6 @@ pub(super) async fn run_onboard_command() -> i32 {
         }
         OnboardOutcome::Failed { .. } => 1,
     }
-}
-
-// The runtime `/model` and `/providers` surfaces consume this list. It is the
-// catalog-backed subset of the `/providers` screen (OpenAI, OpenCode Go,
-// Command Code, OpenRouter); minimax/opencode/custom are hidden here and in
-// the screen without deleting their code or stored keys. Vendor CLIs
-// (Claude Code, Antigravity) are layered on by `provider_setup`.
-pub fn runtime_route_picker() -> Vec<crate::main_runtime::onboarding::RouteChoice> {
-    crate::main_runtime::provider_setup::screen_route_choices()
 }
 
 pub(super) fn cli_caps(json: bool) -> i32 {

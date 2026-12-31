@@ -180,7 +180,7 @@ fn turn_end(event: &Value) -> Option<(&'static str, String)> {
     }
 }
 
-pub(crate) async fn run_rpc(run_args: Vec<String>, approval_timeout: std::time::Duration) -> i32 {
+pub async fn run_rpc(run_args: Vec<String>, approval_timeout: std::time::Duration) -> i32 {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,

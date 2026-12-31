@@ -574,6 +574,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-preferences",
+      "capability": "agent-server-preferences",
+      "summary": "Local CLI settings, persistent model selection and provider setup.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns CLI configuration, local database paths, model visibility, provider setup and onboarding. Settings are shared by interactive sessions and command-line entry points."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-projects",
       "capability": "agent-server-projects",
       "summary": "Workspace files, specifications, worktrees, environments and delivery routes.",
@@ -651,6 +661,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Owns the concrete daemon and its coordinated session transitions. HTTP handlers and executable composition remain in the server. The bundled role packs move with their router."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-stdio",
+      "capability": "agent-server-stdio",
+      "summary": "Agent Client Protocol and headless JSON-RPC over standard input and output.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns the ACP and RPC transports and their request and event framing. The host selects the adapter and supplies connection options. The inline MCP server remains with the console because it shares a live execution host."
       ]
     },
     {

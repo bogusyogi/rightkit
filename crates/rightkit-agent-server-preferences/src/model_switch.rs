@@ -141,7 +141,7 @@ pub(crate) fn remove_user_config_table(table: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-pub(crate) fn user_config_file() -> Option<std::path::PathBuf> {
+pub fn user_config_file() -> Option<std::path::PathBuf> {
     rightkit_agent_config::state_root().map(|root| root.join("config.toml"))
 }
 
@@ -154,7 +154,7 @@ fn read_user_config_text(path: &std::path::Path) -> Result<String, String> {
 }
 
 /// Set or remove one key of the user file.
-pub(crate) fn write_user_config_key(
+pub fn write_user_config_key(
     table: &str,
     key: &str,
     value: Option<&toml::Value>,
@@ -201,7 +201,7 @@ pub(crate) fn set_model_off(provider: &str, model: &str, off: bool) -> Result<()
     set_listed("disabled", &format!("{provider}/{model}"), off)
 }
 
-pub(crate) fn set_provider_off(provider: &str, off: bool) -> Result<(), String> {
+pub fn set_provider_off(provider: &str, off: bool) -> Result<(), String> {
     set_listed("disabled-providers", provider, off)
 }
 

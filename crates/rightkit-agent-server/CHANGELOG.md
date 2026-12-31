@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5
+
+- Delegate CLI settings and console execution to dedicated crates while preserving the public entry points and route contracts.
+
 ## 0.7.4
 
 - Delegate HTTP route handling to dedicated crates while preserving the public entry points and route contracts.

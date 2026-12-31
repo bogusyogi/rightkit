@@ -16,7 +16,7 @@ use super::*;
 /// [`move_legacy_database_folder`]); the server's earlier `<data>/RightKit` folder is looked at
 /// only when the host's own folders hold no database, so a host whose own database exists is never
 /// refused because of it. Any failure of a move fails this call too.
-pub(crate) fn default_db_path() -> Result<String, String> {
+pub fn default_db_path() -> Result<String, String> {
     // A QA/test build with an isolated state root keeps the database inside it; a release
     // build never has one.
     let isolated_root = if rightkit_agent_config::state_root_is_isolated() {
@@ -59,7 +59,7 @@ pub(crate) fn default_db_path() -> Result<String, String> {
 
 /// [`default_db_path`] for a startup path that cannot run without the database: prints the reason
 /// and exits with status 2.
-pub(crate) fn default_db_path_required() -> String {
+pub fn default_db_path_required() -> String {
     default_db_path().unwrap_or_else(|error| {
         eprintln!("{}: {error}", rightkit_agent_config::host_slug());
         // `serve` tees stderr through a pipe: exiting without draining it loses this line.
@@ -294,7 +294,7 @@ pub(super) fn user_data_dir() -> Option<std::path::PathBuf> {
     }
 }
 
-pub(super) fn runtime_middleware_store_path(db_path: &str) -> std::path::PathBuf {
+pub fn runtime_middleware_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -302,7 +302,7 @@ pub(super) fn runtime_middleware_store_path(db_path: &str) -> std::path::PathBuf
         .unwrap_or_else(|| std::path::PathBuf::from("runtime-middleware.json"))
 }
 
-pub(super) fn recipe_store_path(db_path: &str) -> std::path::PathBuf {
+pub fn recipe_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -310,7 +310,7 @@ pub(super) fn recipe_store_path(db_path: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("recipes.json"))
 }
 
-pub(super) fn skillopt_store_path(db_path: &str) -> std::path::PathBuf {
+pub fn skillopt_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -318,7 +318,7 @@ pub(super) fn skillopt_store_path(db_path: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("skillopt-runs.json"))
 }
 
-pub(super) fn spec_store_path(db_path: &str) -> std::path::PathBuf {
+pub fn spec_store_path(db_path: &str) -> std::path::PathBuf {
     let db_path = std::path::PathBuf::from(db_path);
     db_path
         .parent()
@@ -327,7 +327,7 @@ pub(super) fn spec_store_path(db_path: &str) -> std::path::PathBuf {
 }
 
 /// `(provider, model)` from the remembered selection, if one was saved.
-pub(crate) fn load_model_selection() -> Option<(String, String)> {
+pub fn load_model_selection() -> Option<(String, String)> {
     let text = std::fs::read_to_string(model_selection_path()?).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let provider = value.get("provider")?.as_str()?.trim().to_string();
@@ -355,7 +355,7 @@ pub(crate) fn save_model_selection(provider: &str, model: &str) -> Result<(), St
 
 /// Remember `(provider, model)` plus the committed effort so the footer and
 /// the next launch agree on `model · effort`.
-pub(crate) fn save_model_selection_with_effort(
+pub fn save_model_selection_with_effort(
     provider: &str,
     model: &str,
     effort: Option<&str>,
@@ -370,7 +370,7 @@ pub(crate) fn save_model_selection_with_effort(
 
 /// Effort a launch starts on: the remembered one, else the configured
 /// session default. Only the closed `low|medium|high` set is accepted.
-pub(crate) fn launch_effort() -> Option<String> {
+pub fn launch_effort() -> Option<String> {
     load_model_selection_effort().or_else(|| {
         let configured = load_current_merged_config().session.effort;
         let configured = configured.trim().to_ascii_lowercase();
@@ -439,7 +439,7 @@ pub(super) fn render_model_visibility(
 /// The persisted visibility map: provider id → hidden model ids.
 /// `BTreeMap` keeps the file stable across rewrites; a missing or
 /// malformed file means "nothing hidden".
-pub(crate) fn load_model_visibility() -> std::collections::BTreeMap<String, Vec<String>> {
+pub fn load_model_visibility() -> std::collections::BTreeMap<String, Vec<String>> {
     let mut map = load_legacy_model_visibility();
     for off in load_current_merged_config().model.disabled {
         if let Some((provider, model)) = off.split_once('/') {
@@ -480,7 +480,7 @@ pub(super) fn save_model_visibility_at(
 /// Flip one model's hidden flag for a provider and persist the whole map.
 /// The ONE visibility writer: the `/providers` screen and
 /// `{app} provider set-visibility` both call this.
-pub(crate) fn set_model_hidden(provider: &str, model: &str, hidden: bool) -> Result<(), String> {
+pub fn set_model_hidden(provider: &str, model: &str, hidden: bool) -> Result<(), String> {
     set_model_off(provider, model, hidden)?;
     // A model hidden by an older version is also listed in the old file.
     if !hidden {
@@ -514,7 +514,7 @@ pub(super) fn set_model_hidden_at(
 
 /// The provider route `--provider` / `--model provider::model` named for the daemon's engine, when
 /// the engine still runs that route's model (a configured boss model replaces it).
-pub(crate) fn engine_route_provider(
+pub fn engine_route_provider(
     config: &rightkit_agent_config::HostConfig,
     requested_model: Option<&str>,
     requested_provider: Option<&str>,
@@ -545,7 +545,7 @@ pub(crate) fn engine_route_provider(
 /// provider with a stored key, then the hosted default. Callers that only
 /// need a provider *id* (not a full engine config) — such as the bare
 /// interactive REPL — use this instead of hardcoding one.
-pub(super) fn resolve_default_provider_id(config: &rightkit_agent_config::HostConfig) -> String {
+pub fn resolve_default_provider_id(config: &rightkit_agent_config::HostConfig) -> String {
     let default_model = config.model.default_model.trim();
     if !default_model.is_empty() {
         if let Some((provider_id, _)) = config
@@ -573,7 +573,7 @@ pub(super) fn resolve_default_provider_id(config: &rightkit_agent_config::HostCo
 /// distinction (the bare interactive session, after onboarding) use this
 /// instead of `resolve_default_provider_id`, whose fallback return value
 /// stays unchanged for its own existing callers.
-pub(super) fn resolve_default_provider_id_checked(
+pub fn resolve_default_provider_id_checked(
     config: &rightkit_agent_config::HostConfig,
 ) -> Option<String> {
     let default_model = config.model.default_model.trim();
@@ -599,7 +599,7 @@ pub(super) fn resolve_default_provider_id_checked(
 /// any session or provider request, never fall through to the default route.
 /// Returns the failure message, or `None` when the route is usable or is not a
 /// configured key-required route.
-pub(crate) fn missing_required_route_key(
+pub fn missing_required_route_key(
     workspace: &std::path::Path,
     model: Option<&str>,
     provider: Option<&str>,
@@ -646,7 +646,7 @@ pub(crate) fn missing_required_route_key(
 /// required credential that is absent) are never offered. Credential
 /// resolution uses the existing credential resolver. Native OpenAI routes
 /// remain owned by the broker's account catalog. Sorted for stable order.
-pub(super) fn configured_catalog_routes(
+pub fn configured_catalog_routes(
     config: &rightkit_agent_config::HostConfig,
 ) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = config
@@ -667,7 +667,7 @@ pub(super) fn configured_catalog_routes(
     rows
 }
 
-pub(super) fn resolve_prompt_text(
+pub fn resolve_prompt_text(
     inline_label: &str,
     inline: Option<String>,
     file_label: &str,

@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-stdio",
+  "capabilities": [
+    {
+      "capability": "agent-server-stdio",
+      "summary": "Agent Client Protocol and headless JSON-RPC over standard input and output.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns the ACP and RPC transports and their request and event framing. The host selects the adapter and supplies connection options. The inline MCP server remains with the console because it shares a live execution host."
+      ]
+    }
+  ]
+}

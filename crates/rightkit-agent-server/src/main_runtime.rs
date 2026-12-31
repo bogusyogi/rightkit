@@ -1,10 +1,10 @@
 use crate::api::{self, build_router, now_iso, DaemonState, SharedStorage};
 use crate::cli::{
     cli_provider_ids, parse_provider_key_provider, AppCommand, Cli, Command, CompletionShell,
-    ConfigCommand, DebugCommand, DiagnosticsCommand, ExecpolicyCommand, ExecutionCommand,
-    FeaturesCommand, HooksCommand, ImportSource, LaunchCli, LocalModelCommand, McpCommand,
-    ModelCommand, OutputFormat, PermissionCommand, PluginCommand, ProviderCommand, RecipeCommand,
-    RemoteCommand, ScheduleCommand, SkillCommand, SpecCommand, ToolsetCommand,
+    DebugCommand, DiagnosticsCommand, ExecpolicyCommand, ExecutionCommand, FeaturesCommand,
+    HooksCommand, ImportSource, LaunchCli, LocalModelCommand, McpCommand, ModelCommand,
+    OutputFormat, PermissionCommand, PluginCommand, ProviderCommand, RecipeCommand, RemoteCommand,
+    ScheduleCommand, SkillCommand, SpecCommand, ToolsetCommand,
 };
 use crate::inline_host_init::{
     inline_host_initializer, trust_workspace, workspace_trust_for, InlineHostState,
@@ -21,6 +21,7 @@ use rightkit_agent_recipes::{
     RecipeSource, RecipeStore, RecipeVerdict,
 };
 pub(crate) use rightkit_agent_server_config::*;
+pub(crate) use rightkit_agent_server_preferences::*;
 use rightkit_daemon::loopback::{LoopbackRecord, RecordLabels};
 use std::io::Write;
 use std::sync::Arc;
@@ -104,15 +105,6 @@ use main_runtime_daemon_status::*;
 #[path = "main_runtime_server.rs"]
 mod main_runtime_server;
 pub(crate) use main_runtime_server::*;
-#[path = "main_runtime_config.rs"]
-mod main_runtime_config;
-pub(crate) use main_runtime_config::*;
-#[path = "main_runtime_model_switch.rs"]
-mod main_runtime_model_switch;
-pub(crate) use main_runtime_model_switch::*;
-#[path = "main_runtime_config_cmd.rs"]
-mod main_runtime_config_cmd;
-pub(crate) use main_runtime_config_cmd::*;
 
 #[cfg(test)]
 #[path = "main_runtime_vendor_initialize_tests.rs"]

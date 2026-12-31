@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.22
+
+- Register the server packages responsible for CLI settings and console execution.
+
 ## 0.4.21
 
 - Register the server packages responsible for HTTP route handling.

@@ -3,8 +3,7 @@
 //! (no daemon): the fixed provider list, status projection, API-key
 //! add/remove, the connection test, and vendor-CLI facts.
 //!
-//! Declared inside `mod main_runtime` (next to `onboarding`) so it can reuse
-//! the onboarding credential helpers. Credential values only ever flow into
+//! Uses the same credential helpers as onboarding. Credential values only ever flow into
 //! the keychain writer or an `Authorization` header — never into a return
 //! value, log line, or error string.
 
@@ -141,7 +140,7 @@ pub fn screen_label(provider: &ScreenProvider, status: &str) -> String {
 
 // ── Vendor CLIs (detection lives in {app}-driver-host) ───────────────
 
-pub(crate) fn vendor_cli(
+pub fn vendor_cli(
     provider_id: &str,
 ) -> Option<rightkit_agents::driver_host::vendor_cli::VendorCli> {
     rightkit_agents::driver_host::vendor_cli::VendorCli::from_provider_id(provider_id)

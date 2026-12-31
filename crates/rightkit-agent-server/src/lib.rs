@@ -50,7 +50,7 @@
 //! chose the one every trust check reads, installs crash capture and the broken-pipe exit, binds
 //! the resource profile, installs the stderr tracing and enters the CLI.
 
-mod acp;
+pub(crate) use rightkit_agent_server_stdio::acp;
 mod api;
 pub(crate) use rightkit_agent_server_access::api_browser_consent;
 pub(crate) use rightkit_agent_server_access::api_clients;
@@ -155,13 +155,12 @@ pub(crate) use rightkit_agent_server_log::native_transcript_exporter;
 pub(crate) use rightkit_agent_server_log::observation;
 mod option_gated_routes;
 pub(crate) use rightkit_agent_server_contract::project_binding;
-pub(crate) use rightkit_agent_server_provider::provider_client;
 mod remote_ssh;
-pub(crate) use rightkit_agent_server_session::resume_refusal;
-mod rpc_mode;
 pub(crate) use rightkit_agent_server_automation::scheduler;
 pub(crate) use rightkit_agent_server_contract::session_lease;
+pub(crate) use rightkit_agent_server_session::resume_refusal;
 pub(crate) use rightkit_agent_server_state::session_release;
+pub(crate) use rightkit_agent_server_stdio::rpc_mode;
 mod session_seen;
 mod session_startup_recovery;
 pub(crate) use rightkit_agent_server_contract::store_write;
