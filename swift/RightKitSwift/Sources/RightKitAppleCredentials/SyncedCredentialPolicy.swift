@@ -129,7 +129,7 @@ public struct SyncedCredentialReconciler: Sendable {
     private func staleDeviceCopy(_ account: String) -> Result<Bool, AppleCredentialError> {
         do {
             guard let record = try deletionRecords.readData(account, scope: .synced, broadSynced: true).get(),
-                  let saved = try store.modificationDate(account, scope: .device).get(),
+                  let saved = try deviceCopySaved(account).get(),
                   let deleted = try Self.deletionDate(in: record)
                   ?? deletionRecords.modificationDate(account, scope: .synced).get()
             else { return .success(false) }
@@ -141,8 +141,37 @@ public struct SyncedCredentialReconciler: Sendable {
         }
     }
 
+    /// When this device's copy was saved. For one that turning sync off copied down, and that nobody has
+    /// changed since, that is when the synchronized one was saved: the copying is no newer credential.
+    private func deviceCopySaved(_ account: String) -> Result<Date?, AppleCredentialError> {
+        let written = store.modificationDate(account, scope: .device)
+        guard let note = lenientOrigin(account), let copy = lenientValue(account, .device),
+              note.digest == SyncedCredentialPolicy.digest(of: copy) else { return written }
+        return written.map { $0.map { min($0, note.saved) } }
+    }
+
+    /// The device-only note of a copied-down value: its digest and when the synchronized one was saved.
+    private func lenientOrigin(_ account: String) -> (digest: String, saved: Date)? {
+        guard let text = (try? deletionRecords.read(account, scope: .device).get()).flatMap({ $0 }) else { return nil }
+        let parts = text.split(separator: " ")
+        guard parts.count == 3, parts[0] == "copied", let seconds = TimeInterval(parts[2]), seconds.isFinite
+        else { return nil }
+        return (String(parts[1]), Date(timeIntervalSince1970: seconds))
+    }
+
+    private func copyDown(_ synced: String, account: String) -> Result<Void, AppleCredentialError> {
+        if let saved = (try? store.modificationDate(account, scope: .synced).get()).flatMap({ $0 }) {
+            let note = "copied \(SyncedCredentialPolicy.digest(of: synced)) \(saved.timeIntervalSince1970)"
+            if case let .failure(error) = deletionRecords.write(note, account: account, scope: .device) {
+                return .failure(error)
+            }
+        }
+        return store.write(synced, account: account, scope: .device)
+    }
+
     @discardableResult
     private func eraseStaleDeviceCopy(_ account: String) -> Bool {
+        _ = deletionRecords.delete(account, scope: .device)
         if case .success = store.delete(account, scope: .device) { return true }
         return false
     }
@@ -197,7 +226,7 @@ public struct SyncedCredentialReconciler: Sendable {
             switch value(account, .synced) {
             case .success(nil): continue
             case let .success(synced?):
-                if case .failure = store.write(synced, account: account, scope: .device) { failed[account] = .unavailable }
+                if case .failure = copyDown(synced, account: account) { failed[account] = .unavailable }
             case .failure: failed[account] = .unavailable
             }
         }

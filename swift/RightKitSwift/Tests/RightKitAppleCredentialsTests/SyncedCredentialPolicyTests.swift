@@ -174,4 +174,26 @@ final class SyncedCredentialPolicyTests: XCTestCase {
         try b.deletionRecords.write("deleted", account: "openai", scope: .synced).get()
         XCTAssertNil(b.read("openai"))
     }
+
+    /// B turns sync off before A's deletion has reached it: the copying down makes no newer credential.
+    func testTurningSyncOffBeforeTheDeletionArrivesDoesNotRenewTheKey() throws {
+        let cloud = InMemoryAppleCredentialBackend()
+        let (b, backend) = device(cloud)
+        cloud.now = { Date(timeIntervalSinceNow: -3600) }
+        b.setSyncEnabled(true, accounts: [])
+        try b.write("old-key", account: "openai").get()
+        // A deleted it half an hour ago; the deletion is still on its way.
+        b.setSyncEnabled(false, accounts: ["openai"])
+        XCTAssertEqual(b.read("openai"), "old-key")
+        try b.store.delete("openai", scope: .synced).get()
+        let deleted = SyncedCredentialReconciler.deletionRecord(at: Date(timeIntervalSinceNow: -1800))
+        try b.deletionRecords.write(deleted, account: "openai", scope: .synced).get()
+        XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .erased)
+        XCTAssertNil(b.read("openai"))
+        // A key saved since, with sync off, is a new one.
+        b.setSyncEnabled(false, accounts: ["openai"])
+        try b.write("new-key", account: "openai").get()
+        XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .seededRemote)
+        XCTAssertNotNil(backend)
+    }
 }
