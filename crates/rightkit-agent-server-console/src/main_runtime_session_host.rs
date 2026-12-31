@@ -1623,19 +1623,15 @@ impl SessionExecutionHost {
                 "list" => {
                     let query = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree query: {error}"))?;
-                    crate::api_delivery::list_worktrees_handler(
-                        AxumState(host.state.clone()),
-                        AxumQuery(query),
-                    )
-                    .await
-                    .map(|AxumJson(value)| value)
-                    .map_err(|status| format!("list worktrees: HTTP {status}"))
+                    crate::api_delivery::list_worktrees_handler(AxumQuery(query))
+                        .await
+                        .map(|AxumJson(value)| value)
+                        .map_err(|status| format!("list worktrees: HTTP {status}"))
                 }
                 "add" => {
                     let request = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree request: {error}"))?;
                     crate::api_delivery::create_worktree_handler(
-                        AxumState(host.state.clone()),
                         HeaderMap::new(),
                         AxumJson(request),
                     )
@@ -1647,7 +1643,6 @@ impl SessionExecutionHost {
                     let request = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree request: {error}"))?;
                     crate::api_delivery::remove_worktree_handler(
-                        AxumState(host.state.clone()),
                         HeaderMap::new(),
                         AxumJson(request),
                     )

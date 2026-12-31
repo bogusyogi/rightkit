@@ -26,7 +26,7 @@ mod api {
     pub(crate) use rightkit_agent_server_state::api::workspace_trust_key;
     pub(crate) use rightkit_agent_server_state::api::{
         governed_workspace_worktree_pool, lock_recover, now_iso, now_millis,
-        open_subagent_worktree_pool, DaemonState, LiveSession,
+        open_subagent_worktree_pool, LiveSession,
     };
 }
 

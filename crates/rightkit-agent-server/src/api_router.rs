@@ -30,11 +30,25 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(rightkit_agent_server_collaboration::api_adapt::adapt_routes())
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
-        .merge(rightkit_agent_server_projects::api_workspace::workspace_routes())
+        .merge(
+            rightkit_agent_server_projects::api_workspace::workspace_routes()
+                .with_state(projects_session_reader(&state)),
+        )
         .merge(crate::api_delivery::delivery_routes())
-        .merge(crate::api_worktree_pool::worktree_pool_routes())
+        .merge(
+            crate::api_worktree_pool::worktree_pool_routes()
+                .with_state(projects_session_reader(&state)),
+        )
         .merge(crate::api_drivers::driver_routes())
-        .merge(crate::api_environments::environments_routes())
+        .merge(crate::api_environments::environments_routes().with_state(
+            crate::api_environments::EnvironmentsCtx {
+                sessions: projects_session_reader(&state),
+                trust: rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+                    state.workspace_trust_store.clone(),
+                    state.workspace_trust_store_path.clone(),
+                ),
+            },
+        ))
         .merge(rightkit_agent_engine_attention::attention_routes())
         .merge(browser_workspace_routes)
         .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
@@ -51,7 +65,11 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(tool_invocation_routes())
         .merge(toolset_routes())
         .merge(trigger_routes())
-        .merge(spec_routes())
+        .merge(spec_routes().with_state(crate::api_specs::SpecsCtx {
+            specs: state.specs.clone(),
+            spec_store_path: state.spec_store_path.clone(),
+            control: state.session_control(),
+        }))
         .merge(execution_routes())
         .merge(recipe_routes())
         .merge(local_model_routes())
@@ -162,6 +180,17 @@ pub(crate) fn allowed_origins() -> Vec<&'static str> {
 
 async fn api_not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// The session reader the workspace, worktree-pool and environment routes hold.
+fn projects_session_reader(
+    state: &DaemonState,
+) -> rightkit_agent_server_live::session_reader::SessionReader {
+    rightkit_agent_server_live::session_reader::SessionReader::new(
+        state.sessions.clone(),
+        state.storage.clone(),
+        state.database_path.clone(),
+    )
 }
 
 #[cfg(test)]

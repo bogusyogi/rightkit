@@ -35,10 +35,19 @@ pub use rightkit_agent_server_workspace::managed::run_managed_process;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::api::DaemonState;
+use rightkit_agent_server_live::session_reader::SessionReader;
+use rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords;
+
+/// What the environment routes read: the sessions, for a live session's own trust, and the
+/// recorded workspace trust.
+#[derive(Clone)]
+pub struct EnvironmentsCtx {
+    pub sessions: SessionReader,
+    pub trust: WorkspaceTrustRecords,
+}
 use crate::api_permissions::enforce_trusted_source_authority;
 
-pub fn environments_routes() -> Router<DaemonState> {
+pub fn environments_routes() -> Router<EnvironmentsCtx> {
     Router::new()
         .route("/environments", get(list_environments_handler))
         .route("/environments/select", post(select_environment_handler))
@@ -457,13 +466,13 @@ fn default_setup_scripts() -> Vec<SetupScript> {
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 
 async fn list_environments_handler(
-    State(state): State<DaemonState>,
+    State(state): State<EnvironmentsCtx>,
     Query(query): Query<EnvironmentWorkspaceQuery>,
 ) -> Result<Json<EnvironmentListResponse>, StatusCode> {
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| state_default_workspace_root(&state));
+        .unwrap_or_else(|| default_workspace_root());
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -478,7 +487,7 @@ async fn list_environments_handler(
 }
 
 async fn select_environment_handler(
-    State(state): State<DaemonState>,
+    State(state): State<EnvironmentsCtx>,
     headers: HeaderMap,
     Json(req): Json<SelectEnvironmentRequest>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -511,12 +520,11 @@ async fn select_environment_handler(
 }
 
 async fn test_environment_handler(
-    State(state): State<DaemonState>,
+    State(state): State<EnvironmentsCtx>,
     headers: HeaderMap,
     Json(req): Json<TestEnvironmentRequest>,
 ) -> Result<Json<EnvironmentTestResult>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -624,10 +632,8 @@ async fn test_environment_handler(
 }
 
 async fn list_setup_scripts_handler(
-    State(state): State<DaemonState>,
     Query(query): Query<SetupScriptListQuery>,
 ) -> Result<Json<SetupScriptListResponse>, StatusCode> {
-    let _ = state;
     if !enforce_workspace_root(&query.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -640,12 +646,11 @@ async fn list_setup_scripts_handler(
 }
 
 async fn run_setup_script_handler(
-    State(state): State<DaemonState>,
+    State(state): State<EnvironmentsCtx>,
     headers: HeaderMap,
     Json(req): Json<RunSetupScriptRequest>,
 ) -> Result<Json<SetupScriptRun>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -771,7 +776,6 @@ async fn run_setup_script_handler(
 }
 
 async fn cancel_setup_script_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Path(params): Path<RunSetupScriptPathParams>,
     Json(req): Json<CancelRerunSetupScriptRequest>,
@@ -780,7 +784,6 @@ async fn cancel_setup_script_handler(
     if !run_id_is_plain(&params.run_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -819,14 +822,12 @@ async fn cancel_setup_script_handler(
 }
 
 async fn get_setup_script_logs_handler(
-    State(state): State<DaemonState>,
     Path(params): Path<RunSetupScriptPathParams>,
     Query(query): Query<EnvironmentWorkspaceQuery>,
 ) -> Result<Json<SetupScriptLogsResponse>, StatusCode> {
     if !run_id_is_plain(&params.run_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     let workspace_root = query
         .workspace_root
         .clone()
@@ -842,7 +843,7 @@ async fn get_setup_script_logs_handler(
 }
 
 async fn rerun_setup_script_handler(
-    State(state): State<DaemonState>,
+    State(state): State<EnvironmentsCtx>,
     headers: HeaderMap,
     Path(params): Path<RunSetupScriptPathParams>,
     Json(req): Json<RunSetupScriptRequest>,
@@ -851,7 +852,6 @@ async fn rerun_setup_script_handler(
     if !run_id_is_plain(&params.run_id) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1135,14 +1135,14 @@ pub fn environments_openapi_response_schema(method: &str, path: &str) -> Option<
     }
 }
 
-fn state_default_workspace_root(state: &DaemonState) -> String {
-    let _ = state;
+fn default_workspace_root() -> String {
     ".".to_string()
 }
 
-fn state_workspace_trust(state: &DaemonState, workspace_root: &str) -> EnvironmentTrustLevel {
+fn state_workspace_trust(state: &EnvironmentsCtx, workspace_root: &str) -> EnvironmentTrustLevel {
     if let Some(session) = state
-        .list_sessions()
+        .sessions
+        .list()
         .into_iter()
         .find(|session| session.workspace_root == workspace_root)
     {
@@ -1153,7 +1153,7 @@ fn state_workspace_trust(state: &DaemonState, workspace_root: &str) -> Environme
             rightkit_agent_policy::WorkspaceTrust::Untrusted => EnvironmentTrustLevel::Untrusted,
         };
     }
-    match state.workspace_trust_for(workspace_root) {
+    match state.trust.trust_for(workspace_root) {
         rightkit_agent_policy::WorkspaceTrust::Trusted => EnvironmentTrustLevel::Trusted,
         rightkit_agent_policy::WorkspaceTrust::Sandboxed => EnvironmentTrustLevel::Sandboxed,
         rightkit_agent_policy::WorkspaceTrust::Locked => EnvironmentTrustLevel::Locked,
@@ -1394,10 +1394,13 @@ mod trust_tests {
         let scratch = tempfile::tempdir().expect("scratch");
         let root = scratch.path().canonicalize().expect("canonical");
         let root = root.to_str().expect("utf-8 path");
-        let mut state = crate::scratch_state::scratch_daemon();
-        state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
+        let path = scratch.path().join("workspace-trust.json");
+        let state = EnvironmentsCtx {
+            sessions: SessionReader::new(Default::default(), None, String::new()),
+            trust: WorkspaceTrustRecords::new(Default::default(), path.clone()),
+        };
         crate::api_stores::upsert_workspace_trust_record(
-            &state.workspace_trust_store_path,
+            &path,
             crate::api::workspace_trust_key(root),
             crate::api_stores::WorkspaceTrustRecord {
                 trust: "trusted".to_string(),
@@ -1410,7 +1413,7 @@ mod trust_tests {
             state_workspace_trust(&state, root),
             EnvironmentTrustLevel::Trusted
         );
-        std::fs::remove_file(&state.workspace_trust_store_path).expect("remove");
+        std::fs::remove_file(&path).expect("remove");
         assert_eq!(
             state_workspace_trust(&state, root),
             EnvironmentTrustLevel::Untrusted

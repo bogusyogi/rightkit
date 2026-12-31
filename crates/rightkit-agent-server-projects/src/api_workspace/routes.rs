@@ -16,8 +16,8 @@ use axum::{
 use rightkit_agent_engine_protocol::now_iso;
 use std::path::Path;
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_server_live::session_reader::SessionReader;
 
 use super::entries::{
     post_workspace_entry_handler, post_workspace_entry_rename_handler,
@@ -40,7 +40,7 @@ use super::watcher::get_workspace_watch_handler;
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
-pub fn workspace_routes() -> Router<DaemonState> {
+pub fn workspace_routes() -> Router<SessionReader> {
     Router::new()
         .route("/workspace/tree", get(get_workspace_tree_handler))
         .route(
@@ -69,10 +69,8 @@ pub fn workspace_routes() -> Router<DaemonState> {
 
 async fn get_workspace_tree_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Query(query): Query<WorkspaceTreeQuery>,
 ) -> Result<Json<WorkspaceTreeResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&query.workspace_root).map_err(|e| e.status())?;
     let rel = query.path.unwrap_or_default();
@@ -94,10 +92,8 @@ async fn get_workspace_tree_handler(
 
 async fn post_workspace_tree_expand_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Json(body): Json<WorkspaceTreeQuery>,
 ) -> Result<Json<WorkspaceTreeResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&body.workspace_root).map_err(|e| e.status())?;
     let (canonical, pretty, _leaf) =
@@ -207,10 +203,8 @@ const NOT_UTF8: &str = "not UTF-8 text; editing it here would damage it";
 
 async fn get_workspace_file_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Query(query): Query<WorkspaceFileQuery>,
 ) -> Result<Json<WorkspaceFileResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&query.workspace_root).map_err(|e| e.status())?;
     let (canonical, pretty, leaf) = match resolve_within_trust_root(&trust_root, &query.path, true)
@@ -337,10 +331,8 @@ async fn get_workspace_file_handler(
 
 async fn put_workspace_file_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Json(body): Json<WorkspaceFileSaveRequest>,
 ) -> Result<Json<WorkspaceFileSaveResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&body.workspace_root).map_err(|e| e.status())?;
     let target =
@@ -404,10 +396,8 @@ async fn put_workspace_file_handler(
 
 async fn get_workspace_artifacts_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Query(query): Query<WorkspaceTreeQuery>,
 ) -> Result<Json<WorkspaceArtifactsResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&query.workspace_root).map_err(|e| e.status())?;
     let mut artifacts = Vec::new();
@@ -452,12 +442,12 @@ async fn get_workspace_artifacts_handler(
 
 async fn get_workspace_recent_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
+    State(state): State<SessionReader>,
     Query(query): Query<WorkspaceTreeQuery>,
 ) -> Result<Json<WorkspaceRecentResponse>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&query.workspace_root).map_err(|e| e.status())?;
-    let rows = match state.storage.as_ref() {
+    let rows = match state.storage() {
         Some(storage) => storage
             .lock()
             .await
@@ -566,19 +556,18 @@ mod recent_tests {
 mod file_tests {
     use super::*;
 
-    async fn read(state: &DaemonState, root: &str, path: &str) -> WorkspaceFileResponse {
+    async fn read(root: &str, path: &str) -> WorkspaceFileResponse {
         let query = WorkspaceFileQuery {
             workspace_root: root.into(),
             path: path.into(),
         };
-        get_workspace_file_handler(HeaderMap::new(), State(state.clone()), Query(query))
+        get_workspace_file_handler(HeaderMap::new(), Query(query))
             .await
             .unwrap()
             .0
     }
 
     async fn save(
-        state: &DaemonState,
         root: &str,
         path: &str,
         content: &str,
@@ -591,14 +580,13 @@ mod file_tests {
             expected_fingerprint: fingerprint.unwrap(),
             base_revision: None,
         };
-        put_workspace_file_handler(HeaderMap::new(), State(state.clone()), Json(body))
+        put_workspace_file_handler(HeaderMap::new(), Json(body))
             .await
             .map(|_| ())
     }
 
     #[tokio::test]
     async fn text_that_is_not_utf8_is_neither_given_out_for_editing_nor_saved_over() {
-        let state = crate::scratch_state::scratch_daemon();
         let folder = tempfile::tempdir().unwrap();
         let root = rightkit_fs::canonicalize_plain(folder.path()).unwrap();
         let root_text = root.to_string_lossy().into_owned();
@@ -607,28 +595,21 @@ mod file_tests {
         // Windows-1252: "café" with one byte for the accented letter.
         let windows_text = b"caf\xe9 = 1\n";
         std::fs::write(root.join("old.ini"), windows_text).unwrap();
-        let old = read(&state, &root_text, "old.ini").await;
+        let old = read(&root_text, "old.ini").await;
         assert_eq!(old.kind, WorkspaceFileKind::Binary);
         assert_eq!(old.content, None);
         assert_eq!(old.reason.as_deref(), Some(NOT_UTF8));
         // What a client that still holds the damaged text would send.
         assert_eq!(
-            save(
-                &state,
-                &root_text,
-                "old.ini",
-                "caf\u{fffd} = 2\n",
-                old.fingerprint
-            )
-            .await,
+            save(&root_text, "old.ini", "caf\u{fffd} = 2\n", old.fingerprint).await,
             Err(StatusCode::UNSUPPORTED_MEDIA_TYPE)
         );
         assert_eq!(std::fs::read(root.join("old.ini")).unwrap(), windows_text);
 
         std::fs::write(root.join("new.ini"), "café = 1\n").unwrap();
-        let new = read(&state, &root_text, "new.ini").await;
+        let new = read(&root_text, "new.ini").await;
         assert_eq!(new.content.as_deref(), Some("café = 1\n"));
-        save(&state, &root_text, "new.ini", "café = 2\n", new.fingerprint)
+        save(&root_text, "new.ini", "café = 2\n", new.fingerprint)
             .await
             .unwrap();
         assert_eq!(
@@ -639,14 +620,13 @@ mod file_tests {
 
     #[tokio::test]
     async fn a_folder_trusted_from_the_terminal_is_open_to_the_file_routes() {
-        let state = crate::scratch_state::scratch_daemon();
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("a.txt"), "a\n").unwrap();
         // The terminal records the canonical path, on Windows with its `\\?\` prefix.
         let canonical = std::fs::canonicalize(folder.path()).unwrap();
         crate::inline_host_init::trust_workspace(&canonical.to_string_lossy().replace('\\', "/"))
             .unwrap();
-        let file = read(&state, &folder.path().to_string_lossy(), "a.txt").await;
+        let file = read(&folder.path().to_string_lossy(), "a.txt").await;
         assert_eq!(file.content.as_deref(), Some("a\n"));
     }
 }

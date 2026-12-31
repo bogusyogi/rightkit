@@ -21,7 +21,7 @@
 // shell/process lane. The UI surfaces this distinction honestly.
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, Query},
     http::{HeaderMap, StatusCode},
     response::Json,
     routing::{get, post},
@@ -30,13 +30,12 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 use rightkit_llm::agent_providers::github::Forge;
 
 /// Route builder for the delivery surface. Returns a router that Agent 4 may
 /// `merge` into the central daemon router. Not invoked from this module.
-pub fn delivery_routes() -> Router<DaemonState> {
+pub fn delivery_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/delivery/status", get(get_delivery_status_handler))
         .route("/delivery/forges", get(list_forges_handler))
@@ -342,13 +341,12 @@ async fn forge_capability(forge: Forge) -> Value {
 }
 
 async fn get_delivery_status_handler(
-    State(state): State<DaemonState>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<DeliverySnapshot>, StatusCode> {
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| state_default_workspace_root(&state));
+        .unwrap_or_else(|| default_workspace_root());
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -467,13 +465,12 @@ async fn list_branches(workspace_root: &str) -> CommandRecord {
 const BRANCH_LINE: &str = "--format=%(HEAD) %(if:equals=refs/heads)%(refname:rstrip=-2)%(then)%(refname:lstrip=2)%(else)%(refname:lstrip=1)%(end)";
 
 async fn list_branches_handler(
-    State(state): State<DaemonState>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| state_default_workspace_root(&state));
+        .unwrap_or_else(|| default_workspace_root());
     let host = parse_host_kind(query.host.as_deref());
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
@@ -486,13 +483,12 @@ async fn list_branches_handler(
 }
 
 pub async fn list_worktrees_handler(
-    State(state): State<DaemonState>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| state_default_workspace_root(&state));
+        .unwrap_or_else(|| default_workspace_root());
     let host = parse_host_kind(query.host.as_deref());
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
@@ -505,12 +501,10 @@ pub async fn list_worktrees_handler(
 }
 
 pub async fn create_worktree_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<CreateWorktreeRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -553,12 +547,10 @@ pub async fn create_worktree_handler(
 }
 
 pub async fn remove_worktree_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<RemoveWorktreeRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -582,12 +574,10 @@ pub async fn remove_worktree_handler(
 }
 
 async fn stage_paths_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<StagePathsRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -610,12 +600,10 @@ async fn stage_paths_handler(
 }
 
 async fn unstage_paths_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<StagePathsRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -638,12 +626,10 @@ async fn unstage_paths_handler(
 }
 
 async fn commit_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<CommitRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -669,12 +655,10 @@ async fn commit_handler(
 }
 
 async fn push_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<PushRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -717,12 +701,10 @@ async fn push_handler(
 }
 
 async fn pull_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<Value>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     let workspace_root = req
         .get("workspaceRoot")
         .and_then(Value::as_str)
@@ -742,12 +724,10 @@ async fn pull_handler(
 }
 
 async fn create_pr_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<PullRequestRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -812,14 +792,12 @@ async fn create_pr_handler(
 }
 
 async fn get_pr_handler(
-    State(state): State<DaemonState>,
     Path(id): Path<String>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     if !is_plain_id(&id, true) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     let workspace_root = query
         .workspace_root
         .clone()
@@ -847,14 +825,12 @@ async fn get_pr_handler(
 }
 
 async fn list_pr_checks_handler(
-    State(state): State<DaemonState>,
     Path(id): Path<String>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     if !is_plain_id(&id, true) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     let workspace_root = query
         .workspace_root
         .clone()
@@ -888,7 +864,6 @@ async fn list_pr_checks_handler(
 }
 
 async fn rerun_check_handler(
-    State(state): State<DaemonState>,
     Path((_id, check_id)): Path<(String, String)>,
     Query(query): Query<DeliveryWorkspaceQuery>,
     headers: HeaderMap,
@@ -897,7 +872,6 @@ async fn rerun_check_handler(
     if !is_plain_id(&check_id, false) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     let workspace_root = query
         .workspace_root
         .clone()
@@ -926,14 +900,12 @@ async fn rerun_check_handler(
 }
 
 async fn get_check_logs_handler(
-    State(state): State<DaemonState>,
     Path((_id, check_id)): Path<(String, String)>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     if !is_plain_id(&check_id, false) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     let workspace_root = query
         .workspace_root
         .clone()
@@ -960,14 +932,12 @@ async fn get_check_logs_handler(
 }
 
 async fn list_pr_threads_handler(
-    State(state): State<DaemonState>,
     Path(id): Path<String>,
     Query(query): Query<DeliveryWorkspaceQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     if !is_plain_id(&id, true) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let _ = state;
     let workspace_root = query
         .workspace_root
         .clone()
@@ -1001,12 +971,10 @@ async fn list_pr_threads_handler(
 }
 
 async fn run_command_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<RunCommandRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1021,12 +989,10 @@ async fn run_command_handler(
 }
 
 async fn cancel_command_handler(
-    State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(req): Json<CancelCommandRequest>,
 ) -> Result<Json<Value>, StatusCode> {
     enforce_trusted_source_authority(&headers).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let _ = state;
     if !enforce_workspace_root(&req.workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1550,8 +1516,7 @@ fn parse_host_kind(input: Option<&str>) -> DeliveryHostKind {
     }
 }
 
-fn state_default_workspace_root(state: &DaemonState) -> String {
-    let _ = state;
+fn default_workspace_root() -> String {
     ".".to_string()
 }
 

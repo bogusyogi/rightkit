@@ -1,7 +1,6 @@
 //! Run-change HTTP routes and OpenAPI schemas. The workspace package owns the inventory.
-use crate::api::DaemonState;
 use axum::{
-    extract::{Query, State},
+    extract::Query,
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -17,7 +16,7 @@ use std::sync::Arc;
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
-pub fn run_changes_routes() -> Router<DaemonState> {
+pub fn run_changes_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/run-changes/capture", post(post_capture_handler))
         .route("/run-changes/inventory", get(get_inventory_handler))
@@ -357,11 +356,8 @@ pub fn run_changes_openapi_response_schema(method: &str, path: &str) -> Option<V
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
-async fn post_capture_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<CaptureSnapshotRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_capture_handler(Json(body): Json<CaptureSnapshotRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     let run_id = body.run_id.clone();
     // Capture shells out to git (sandboxed launches) and does synchronous
     // file IO; keep it off the async runtime workers.
@@ -377,11 +373,8 @@ async fn post_capture_handler(
     }
 }
 
-async fn get_inventory_handler(
-    State(state): State<DaemonState>,
-    Query(query): Query<InventoryRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn get_inventory_handler(Query(query): Query<InventoryRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     let run_id = query.run_id.clone();
     match store.inventory(&run_id, query) {
         Some(payload) => (StatusCode::OK, Json(json!(payload))),
@@ -392,11 +385,8 @@ async fn get_inventory_handler(
     }
 }
 
-async fn get_summary_handler(
-    State(state): State<DaemonState>,
-    Query(query): Query<InventoryRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn get_summary_handler(Query(query): Query<InventoryRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     match store.summary(&query.run_id, &query.workspace_root) {
         Some(payload) => (StatusCode::OK, Json(json!(payload))),
         None => (
@@ -406,11 +396,8 @@ async fn get_summary_handler(
     }
 }
 
-async fn post_undo_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<UndoRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_undo_handler(Json(body): Json<UndoRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     let run_id = body.run_id.clone();
     // Undo reads the live file and hashes it; keep that off the async runtime workers.
     match tokio::task::spawn_blocking(move || store.undo(&run_id, body)).await {
@@ -422,20 +409,14 @@ async fn post_undo_handler(
     }
 }
 
-async fn post_proposal_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<ProposalDecisionRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_proposal_handler(Json(body): Json<ProposalDecisionRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     let response = store.decide_proposal(body);
     (StatusCode::OK, Json(response))
 }
 
-async fn post_hunk_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<HunkDecisionRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_hunk_handler(Json(body): Json<HunkDecisionRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     // Applying a hunk reads and hashes the live file; keep that off the async runtime workers.
     match tokio::task::spawn_blocking(move || store.decide_hunk(body)).await {
         Ok((status, response)) => (status, Json(json!(response))),
@@ -446,11 +427,8 @@ async fn post_hunk_handler(
     }
 }
 
-async fn post_revise_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<RevisionUpdateRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_revise_handler(Json(body): Json<RevisionUpdateRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     let run_id = body.run_id.clone();
     // Revision reads the anchored file; keep that off the async runtime workers.
     match tokio::task::spawn_blocking(move || store.revise(&run_id, body)).await {
@@ -462,26 +440,16 @@ async fn post_revise_handler(
     }
 }
 
-async fn post_diff_body_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<DiffBodyRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_diff_body_handler(Json(body): Json<DiffBodyRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     match store.diff_body_checked(body) {
         Ok(response) => (StatusCode::OK, Json(json!(response))),
         Err((status, code, message)) => (status, Json(json!({"error": code, "message": message}))),
     }
 }
 
-async fn post_reset_handler(
-    State(state): State<DaemonState>,
-    Json(body): Json<InventoryRequest>,
-) -> impl IntoResponse {
-    let store = run_changes_store(&state);
+async fn post_reset_handler(Json(body): Json<InventoryRequest>) -> impl IntoResponse {
+    let store = shared_run_changes_store();
     let removed = store.reset(&body.run_id, &body.workspace_root);
     (StatusCode::OK, Json(json!({"removed": removed})))
-}
-
-fn run_changes_store(_state: &DaemonState) -> Arc<RunChangeStore> {
-    shared_run_changes_store()
 }
