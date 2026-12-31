@@ -22,6 +22,15 @@ pub use rightkit_agent_server_host::guest_share_store::{
     LanOrigin, Share, DEFAULT_TTL_SECS, MAX_TTL_SECS, MIN_TTL_SECS,
 };
 
+// ---------- routes (owner only: `guest_allows` refuses them to guests) ----------
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct CreateShareRequest {
+    expires_in_secs: Option<u64>,
+    can_approve: bool,
+}
+
 /// The LAN listener's address (`serve --lan`), when one is up.
 pub static LAN_ADDR: std::sync::OnceLock<std::net::SocketAddr> = std::sync::OnceLock::new();
 

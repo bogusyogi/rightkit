@@ -209,15 +209,6 @@ pub fn revoke_session(session_id: &str) {
     }
 }
 
-// ---------- routes (owner only: `guest_allows` refuses them to guests) ----------
-
-#[derive(serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CreateShareRequest {
-    expires_in_secs: Option<u64>,
-    can_approve: bool,
-}
-
 #[cfg(test)]
 mod guest_pending_tests {
     use super::*;
