@@ -1,7 +1,9 @@
 # Changelog
 
 ## 0.10.10
+
 - `rk_shell_window` answers `is-maximized` with the state of the calling window.
+
 ## 0.10.9
 
 - Fixed (Windows): in a hidden session the tooltip of a focused control showed on the screen as a window of its own.
