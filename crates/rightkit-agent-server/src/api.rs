@@ -127,7 +127,6 @@ use crate::api_plugins::{plugin_manifests_with_roots, plugin_routes};
 use crate::api_recipes::recipe_routes;
 use crate::api_remote::remote_routes;
 use crate::api_runtime::runtime_routes;
-use crate::api_schedules::schedule_routes;
 use crate::api_session_handoff::{
     command_export, command_handoff, command_summary, session_handoff_routes,
 };

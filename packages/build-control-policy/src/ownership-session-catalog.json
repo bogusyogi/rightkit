@@ -444,6 +444,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-automation",
+      "capability": "agent-server-automation",
+      "summary": "Workflow scheduling, triggers, recipes, toolsets and notifications.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns scheduled and triggered work. The HTTP host composes its routes and starts the background schedulers."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-cli",
       "capability": "agent-server-cli",
       "summary": "Agent CLI declarations, input options, command metadata and dry-run contract.",
@@ -491,6 +501,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "One owner tracks active process generations, event taps, recovery epochs and pending control requests. HTTP authority and daemon composition stay above it."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-extensions",
+      "capability": "agent-server-extensions",
+      "summary": "Agent settings, providers, plugins, model and execution routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provides the daemon configuration and extension endpoints. Runtime state and process ownership stay with the underlying services."
       ]
     },
     {

@@ -26,7 +26,7 @@ pub fn build_router(state: DaemonState) -> Router {
 
     let mut management_routes = Router::new()
         .merge(health_routes())
-        .merge(crate::api_accounts::account_routes())
+        .merge(rightkit_agent_server_extensions::api_accounts::account_routes())
         .merge(crate::api_adapt::adapt_routes())
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
@@ -72,7 +72,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::api_fs_watch::router())
         .merge(crate::api_external_observations::routes())
         .merge(crate::api_task_list::task_list_routes())
-        .merge(schedule_routes())
+        .merge(rightkit_agent_server_automation::api_schedules::schedule_routes())
         .merge(runtime_routes())
         .merge(benchmark_routes())
         .merge(crate::api_benchmarks::soak_routes::soak_routes())

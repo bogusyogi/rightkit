@@ -34,6 +34,8 @@ qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions" }
+rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation" }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
 rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
@@ -132,6 +134,8 @@ tempfile = { version = "3" }
 base64 = { version = "0.23" }
 
 [dev-dependencies]
+rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions", features = ["route-sources"] }
+rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation", features = ["route-sources"] }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects", features = ["route-sources"] }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access", features = ["route-sources"] }
 rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state", features = ["test-support"] }
