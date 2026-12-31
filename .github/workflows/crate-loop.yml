@@ -1,6 +1,6 @@
 # The everyday compile loop: the named crates are linted, built and tested together, on a target folder kept between runs. An author
 # starts it on any pushed commit and waits for it; measure-build.yml is the stopwatch, always cold and one crate per job.
-#   gh workflow run crate-loop.yml --ref main -f commit=SHA -f crates="rightkit-a rightkit-b" -f system=windows
+#   gh workflow run crate-loop.yml --ref main -f commit=SHA -f crates="rightkit-a rightkit-b" -f system=windows -f lane=my-branch
 name: crate-loop
 run-name: crate-loop ${{ inputs.system }} @ ${{ inputs.commit }}
 on:
@@ -20,8 +20,18 @@ on:
         default: linux
         type: choice
         options: [linux, macos, windows]
+      lane:
+        description: "A name for your line of work, such as your branch: a newer run on the same lane and system replaces an older one still going"
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
+# An author who fixes and pushes again no longer wants the older commit's answer. With a lane, the newer run replaces the older one of
+# that lane and system, which ends as cancelled: a definite end for whoever waits on it. Without a lane nothing is replaced.
+concurrency:
+  group: ${{ inputs.lane != '' && format('crate-loop-{0}-{1}', inputs.system, inputs.lane) || format('crate-loop-run-{0}', github.run_id) }}
+  cancel-in-progress: true
 jobs:
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
@@ -42,6 +52,11 @@ jobs:
     steps:
       - name: Refuse a commit that is not a full SHA
         run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
+      # A mistyped SHA used to fail in checkout after its retries, with "not our ref". Say what is wrong at once.
+      - name: Refuse a commit the repository does not have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --silent || { echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY: push it first, and check the SHA"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
