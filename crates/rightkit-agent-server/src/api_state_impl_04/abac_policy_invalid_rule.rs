@@ -484,7 +484,7 @@ pub(crate) async fn load_session_mcp(
     }
     // Canonical pooling (master-change 3.4): sessions in this workspace that configure the same
     // server share one transport.
-    let launcher = crate::main_runtime::governed_mcp_process_launcher()
+    let launcher = rightkit_agent_server_config::governed_mcp_process_launcher()
         .expect("MCP process authority must be installed by host composition");
     let launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
         workspace_root: workspace.to_string(),

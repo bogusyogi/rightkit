@@ -434,6 +434,136 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-cli",
+      "capability": "agent-server-cli",
+      "summary": "Agent CLI declarations, input options, command metadata and dry-run contract.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The command vocabulary and validation live here. The embedding server owns execution and process exit."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-client",
+      "capability": "agent-server-client",
+      "summary": "Agent daemon HTTP client, session replay, terminal streams, exports and remote actions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-config",
+      "capability": "agent-server-config",
+      "summary": "Agent server model selection, provider authentication and governed process launch.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-context",
+      "capability": "agent-server-context",
+      "summary": "Agent memory host, binding decisions, context receipts and status projection.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The daemon and inline hosts share one resident backend and binding decision. No HTTP transport or session owner lives here."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-driver",
+      "capability": "agent-server-driver",
+      "summary": "Vendor driver process lifecycle, approval correlation and live CLI recovery.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "One owner tracks active process generations, event taps, recovery epochs and pending control requests. HTTP authority and daemon composition stay above it."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-host",
+      "capability": "agent-server-host",
+      "summary": "Agent server host identity, startup, licensing, logging and launch integrations.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "One installed host identity is shared by the CLI and the daemon. The host version fallback tracks the server release."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-log",
+      "capability": "agent-server-log",
+      "summary": "Agent server event storage, audit trail, observations and transcript export.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "SharedStorage keeps a single writer and its optional read pool together. Both event writers apply the same schema stamp and projection rules."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-provider",
+      "capability": "agent-server-provider",
+      "summary": "Provider requests, inference routing, credential broker and background completions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-run",
+      "capability": "agent-server-run",
+      "summary": "Headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-session",
+      "capability": "agent-server-session",
+      "summary": "Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Transcript reconstruction, reminders and cancellation replay serve live turns and startup recovery. Storage writes share the event authority. The server supplies plugin schemas, live permissions, transport and HTTP routes."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-stores",
+      "capability": "agent-server-stores",
+      "summary": "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The daemon and CLI share path selection, file locking, damaged-file handling and typed rows. The caller opts in to environment-selected paths."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-supervision",
+      "capability": "agent-server-supervision",
+      "summary": "Agent daemon discovery, process ownership, lifecycle and client presence.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The CLI and service share a single daemon decision and shutdown deadline. Idle eviction remains with live session state."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-tools",
+      "capability": "agent-server-tools",
+      "summary": "Session tool catalogs, role profiles, local approval bindings and inline shell policy.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The same capability filters and tool catalog serve interactive and noninteractive sessions. The server owns routes, live sessions and command dispatch."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-tui",
       "capability": "agent-server-tui",
       "summary": "Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session.",
@@ -441,6 +571,26 @@
       "detection": "declaration-only",
       "policyNotes": [
         "The terminal session delegates server actions to its host and shares contract types."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-workflow",
+      "capability": "agent-server-workflow",
+      "summary": "Workflow supervision, queue processing, recovery, trigger admission and execution contracts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Durable workers and trigger admission use the same storage and execution contract. The daemon supplies the runtime dispatcher, feature selection and HTTP routes."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-workspace",
+      "capability": "agent-server-workspace",
+      "summary": "Run-scoped change inventory, sandboxed workspace operations, Git and completion checks.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Workspace mutation inventory, undo and completion checks share one store. The daemon owns authorization, live session lookup, HTTP and OpenAPI."
       ]
     },
     {

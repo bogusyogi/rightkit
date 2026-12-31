@@ -1,0 +1,98 @@
+//! Durable workflow storage, feature gate and package verification.
+#![forbid(unsafe_code)]
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use rightkit_agent_server_log::SharedStorage;
+use rightkit_workflow::control_plane::prelude::FeatureGate;
+use std::sync::Arc;
+
+/// Concrete verifier built at daemon startup from configured public trust
+/// roots. Invalid config entries are ignored; an empty valid set rejects all.
+pub struct Ed25519PackageVerifier {
+    keys: std::collections::BTreeMap<String, VerifyingKey>,
+}
+
+impl Ed25519PackageVerifier {
+    pub fn from_config(keys: &[rightkit_agent_config::WorkflowImportTrustedPublicKey]) -> Self {
+        let keys = keys
+            .iter()
+            .filter_map(|entry| {
+                let bytes = rightkit_crypto::base64_decode(&entry.public_key_base64).ok()?;
+                let bytes: [u8; 32] = bytes.try_into().ok()?;
+                let key = VerifyingKey::from_bytes(&bytes).ok()?;
+                (!entry.key_id.trim().is_empty()).then(|| (entry.key_id.clone(), key))
+            })
+            .collect();
+        Self { keys }
+    }
+}
+
+impl rightkit_workflow::control_plane::import_export::PackageSignatureVerifier
+    for Ed25519PackageVerifier
+{
+    fn verify(
+        &self,
+        manifest: &rightkit_workflow::control_plane::import_export::PackageManifest,
+        payload: &[u8],
+        signature: &[u8],
+    ) -> Result<(), String> {
+        let key = self
+            .keys
+            .get(&manifest.signing_key_id)
+            .ok_or_else(|| "untrusted workflow import signing key".to_string())?;
+        let signature = Signature::from_slice(signature)
+            .map_err(|_| "invalid workflow import signature".to_string())?;
+        let manifest = serde_json::to_vec(manifest)
+            .map_err(|_| "unable to canonicalize workflow import manifest".to_string())?;
+        let mut signed = manifest;
+        signed.extend_from_slice(payload);
+        key.verify(&signed, &signature)
+            .map_err(|_| "workflow import signature verification failed".to_string())
+    }
+}
+
+/// Per-router state for `/workflows`, `/runs`, and `/openapi.json`.
+///
+/// Paths are deliberately unversioned at the surface (the OpenAPI document
+/// still advertises v1, but the router itself uses the bare paths so the
+/// desktop UI does not have to know about the prefix). The
+/// `api_workflows::openapi` module is the single source of truth for
+/// the wire contract.
+///
+/// The struct is intentionally cheap to clone-free (every field is already
+/// `Arc`-wrapped or `Copy`) so handlers can hold a single `State<Arc<Self>>`
+/// without re-locking behind a mutex.
+///
+/// The supervisor is optional because the feature gate is V1-default
+/// `false` and the daemon is supposed to defer building the supervisor
+/// until it knows the gate is on. WP-03 leaves it to the harness to wire
+/// the supervisor in; this struct simply carries whatever the daemon
+/// decides to hand over.
+pub struct WorkflowApiState {
+    /// Durable SQLite-backed storage. Used by every read endpoint through
+    /// `WorkflowRepository`.
+    pub storage: SharedStorage,
+    /// Resolved workflow feature gate (mirrors
+    /// `rightkit_agent_config::FeatureConfig::workflows_enabled`). Every handler
+    /// calls `feature.is_enabled()` before doing any work.
+    pub feature: FeatureGate,
+    /// Injected cryptographic package verifier. Default rejects imports until
+    /// a daemon trust provider supplies a real verifier.
+    pub import_verifier:
+        Arc<dyn rightkit_workflow::control_plane::import_export::PackageSignatureVerifier>,
+}
+
+impl WorkflowApiState {
+    pub fn new_with_import_verifier(
+        storage: SharedStorage,
+        feature: FeatureGate,
+        import_verifier: Arc<
+            dyn rightkit_workflow::control_plane::import_export::PackageSignatureVerifier,
+        >,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            storage,
+            feature,
+            import_verifier,
+        })
+    }
+}

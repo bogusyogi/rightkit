@@ -6,14 +6,9 @@ use super::*;
 #[path = "onboarding.rs"]
 pub(super) mod onboarding;
 
-// R6/R7/R37/R38/R40: the `--yes` gate (dry-run receipts, bypass refusal).
-#[path = "main_runtime_cli_gate.rs"]
-pub(super) mod cli_gate;
-
 // R1 to R4: `{app} contract`, the machine-readable manifest and the per-command effect table
 // (used only on a host that sets `host_options::cli_contract`).
-#[path = "cli_contract.rs"]
-pub(super) mod cli_contract;
+use rightkit_agent_server_cli::cli_contract;
 
 // The `/providers` screen's list, status projection and key/test actions,
 // shared by the TUI host and `{app} provider ...`.
@@ -561,19 +556,6 @@ pub(super) fn run_main() {
     runtime.block_on(Box::pin(async_main(cli)));
 }
 
-/// Read workspace trust from the canonical persisted trust store. The CLI and
-/// TUI share the same JSON store used by the workspace-trust API.
-pub(crate) fn workspace_trust_for(workspace_root: &str) -> rightkit_agent_policy::WorkspaceTrust {
-    use rightkit_agent_policy::WorkspaceTrust;
-
-    // Rule 60: the nearest recorded ancestor decides.
-    let path = crate::api_stores::default_workspace_trust_store_path();
-    let store = crate::api_stores::load_workspace_trust_store(&path);
-    rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
-        .and_then(|record| crate::api::parse_workspace_trust_label(&record.trust))
-        .unwrap_or(WorkspaceTrust::Untrusted)
-}
-
 /// `run --fork`: fork the named session and return the fork's id.
 pub(super) async fn fork_run_session(source: &str, workspace_root: &str) -> Result<String, String> {
     let host = SessionExecutionHost::select_for_call().await?;
@@ -587,28 +569,6 @@ pub(super) async fn fork_run_session(source: &str, workspace_root: &str) -> Resu
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| "the fork did not return a session id".to_string())
-}
-
-/// Persist an explicit user trust decision through the existing workspace
-/// trust store, preserving other workspaces' records (read-modify-write under
-/// the store's cross-process lock; a corrupt store is refused, not replaced).
-pub(crate) fn trust_workspace(workspace_root: &str) -> Result<(), String> {
-    let key = crate::api::workspace_trust_key(workspace_root);
-    if key.is_empty() {
-        return Err("workspace root cannot be empty".to_string());
-    }
-    let path = crate::api_stores::default_workspace_trust_store_path();
-    crate::api_stores::upsert_workspace_trust_record(
-        &path,
-        key,
-        crate::api_stores::WorkspaceTrustRecord {
-            trust: "trusted".to_string(),
-            approved_by: Some("user".to_string()),
-            updated_at: rightkit_agent_engine_protocol::now_iso(),
-        },
-    )?;
-    crate::main_runtime::sync_inline_workspace_trust(workspace_root);
-    Ok(())
 }
 
 /// R38: `{app} trust` is manifest approval `in_app`. It never takes

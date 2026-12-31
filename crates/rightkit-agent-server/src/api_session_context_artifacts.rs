@@ -35,14 +35,6 @@ pub(crate) fn now_iso() -> String {
     rightkit_agent_engine_protocol::now_iso()
 }
 
-pub(crate) fn now_millis() -> u128 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
-}
-
 pub(crate) fn trust_envelope(
     trust: ContentTrust,
     source: impl Into<String>,

@@ -177,7 +177,7 @@ fn mcp_command_transport(
                 sandbox_required: true,
                 network_required: false,
             };
-            let launcher = match crate::main_runtime::governed_mcp_process_launcher() {
+            let launcher = match rightkit_agent_server_config::governed_mcp_process_launcher() {
                 Ok(launcher) => launcher,
                 Err(error) => {
                     tracing::warn!(server = %server.name, error = %error, "MCP slash-command launch denied: process resource authority unavailable");

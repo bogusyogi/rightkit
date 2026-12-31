@@ -207,8 +207,8 @@ impl DaemonState {
                 .map(|(id, route)| (id, route, model))
         });
         if let Some((provider_id, route, model)) = direct_route {
-            let api_key =
-                crate::main_runtime::route_api_key(&provider_id, route).unwrap_or_default();
+            let api_key = rightkit_agent_server_config::route_api_key(&provider_id, route)
+                .unwrap_or_default();
             if api_key.is_empty() && route.api_key_required {
                 return Err(format!(
                     "provider route `{provider_id}` requires an API key and none is configured"

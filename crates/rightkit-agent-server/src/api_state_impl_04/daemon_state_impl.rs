@@ -70,7 +70,7 @@ impl DaemonState {
         if explicit_native_provider.is_none() {
             if let Some((provider, model)) = selected_model.and_then(|m| m.split_once("::")) {
                 let known = workspace_config.provider_routes.contains_key(provider)
-                    || crate::main_runtime::provider_base_url(provider).is_some();
+                    || rightkit_agent_server_config::provider_base_url(provider).is_some();
                 if known && !model.is_empty() {
                     explicit_native_provider = Some(provider);
                     selected_model = Some(model);
@@ -629,7 +629,7 @@ impl DaemonState {
         let transcript: Arc<Mutex<Vec<TranscriptMessage>>> = Arc::new(Mutex::new(seed.clone().unwrap_or_default()));
         let tasks: Arc<Mutex<Vec<rightkit_agent_engine_protocol::TaskNode>>> = Arc::new(Mutex::new(stored_task_graph));
         let background_shells: rightkit_agent_coding_tools::background_shell::BgStore = Arc::new(Mutex::new(HashMap::new()));
-        let process_launch_adapter = crate::main_runtime::governed_child_process_launcher().ok();
+        let process_launch_adapter = rightkit_agent_server_config::governed_child_process_launcher().ok();
         let process_launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
             workspace_root: workspace_root.to_string(),
             sandbox_profile: options.safe_mode.then(|| "workspace".to_string()),
@@ -761,9 +761,9 @@ impl DaemonState {
             let wake_notify = compaction_wake_notify.clone();
             Arc::new(move || wake_notify.notify_one())
         };
-        let (context_fold_tx, mut context_fold_rx) = tokio::sync::mpsc::channel::<crate::api_context_folds::ContextFoldCommand>(4);
-        let (side_question_tx, mut side_question_rx) = tokio::sync::mpsc::channel::<crate::api_side_question::SideQuestionCommand>(1);
-        let fold_archive_dir = crate::api_context_folds::session_fold_archive_dir(&self.database_path, id).ok();
+        let (context_fold_tx, mut context_fold_rx) = tokio::sync::mpsc::channel::<crate::live_commands::ContextFoldCommand>(4);
+        let (side_question_tx, mut side_question_rx) = tokio::sync::mpsc::channel::<crate::live_commands::SideQuestionCommand>(1);
+        let fold_archive_dir = crate::live_commands::session_fold_archive_dir(&self.database_path, id).ok();
         let initial_compaction_policy =
             crate::provider_client::compaction_policy_for_model(&model_label);
         let (compaction_policy_tx, compaction_policy_rx) =
@@ -789,7 +789,7 @@ impl DaemonState {
             // (the same resolution `run` uses to decide whether a provider exists; without this the
             // run's pre-check passed and the session then answered "no model provider is active").
             selected_model.and_then(|model| {
-                crate::main_runtime::resolve_engine_config(&workspace_config, Some(model), explicit_native_provider)
+                rightkit_agent_server_config::resolve_engine_config(&workspace_config, Some(model), explicit_native_provider)
             })
         }).or_else(|| {
             // Issue 455: a qualified Direct route is the session's own engine; it needs no daemon-wide default.
@@ -1004,7 +1004,7 @@ impl DaemonState {
         let instruction_context = if zero_context || role_omits_instructions {
             None
         } else {
-            crate::main_runtime::load_cli_instruction_context_granted(
+            rightkit_agent_server_config::load_cli_instruction_context_granted(
                 std::path::Path::new(workspace_root),
                 &options.add_dir,
                 config_grant,
@@ -1212,7 +1212,7 @@ impl DaemonState {
         // Credentials belong to the route they were issued for: the global
         // key is only paired with the global base URL, never with another
         // provider's catalog route.
-        let catalog_provider = crate::main_runtime::provider_base_url(&d.provider_id);
+        let catalog_provider = rightkit_agent_server_config::provider_base_url(&d.provider_id);
         let api_key = if catalog_provider.is_some() {
             rightkit_llm::agent_providers::load_api_key(&d.provider_id).unwrap_or_default()
         } else {
@@ -1693,11 +1693,11 @@ impl DaemonState {
         // project instructions stay, as the flag's help says. Without it the role prompt joins the default blocks.
         let user_system_prompt = options.system_prompt.as_deref().filter(|text| !text.trim().is_empty());
         let combined_system = if user_system_prompt.is_some() {
-            crate::main_runtime::compose_cli_system_prompt(instruction_context.as_deref(), user_system_prompt, None)
+            rightkit_agent_server_config::compose_cli_system_prompt(instruction_context.as_deref(), user_system_prompt, None)
         } else {
             compose_session_system_prompt( SessionPromptParts { instruction_context: instruction_context.as_deref(), skill_context: skill_context_for_engine.as_deref(), plugin_prompt_context: plugin_prompt_context_for_engine.as_deref(), agent_persona: agent_persona.as_deref(), role_prompt: system_prompt, instinct_block: instinct_block.as_deref(), environment_snapshot: environment_snapshot.as_deref(), mcp_servers: mcp_manager.server_names(), },)
         };
-        let combined_system = crate::main_runtime::compose_cli_system_prompt(
+        let combined_system = rightkit_agent_server_config::compose_cli_system_prompt(
             combined_system.as_deref(),
             None,
             options.append_system_prompt.as_deref(),

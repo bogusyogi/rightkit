@@ -35,13 +35,11 @@ use crate::api::{lock_recover, now_millis, DaemonState, LiveSession};
 use crate::daemon::clients::{
     ClientId, ConnectionId, DaemonSupervisor, SessionId as SupervisorSessionId,
 };
-use crate::daemon::idle_eviction::{
-    run_idle_eviction_sweep, IdleEvictionSweepReport, MutationDrainFence,
-};
 use crate::daemon::residency::{
     can_passivate_session, IdleEvictionMinutes, SessionResidencySnapshot, WorkerLifecycle,
     WorkerResidencySnapshot,
 };
+use crate::idle_eviction::{run_idle_eviction_sweep, IdleEvictionSweepReport, MutationDrainFence};
 use std::sync::Arc;
 
 /// Process-local supervisor authority shared by HTTP attach/heartbeat/detach
@@ -358,7 +356,7 @@ fn split_off_crowded(
 ) {
     let (mut idle, mut kept): (Vec<_>, Vec<_>) = workers
         .into_iter()
-        .partition(crate::daemon::idle_eviction::is_idle_root);
+        .partition(crate::idle_eviction::is_idle_root);
     // Used last first; one without a known time counts as in use.
     idle.sort_by_key(|worker| {
         std::cmp::Reverse(last_in_use_ms(&worker.session_id.0).unwrap_or(u128::MAX))
@@ -701,7 +699,7 @@ pub(crate) fn run_daemon_idle_eviction_sweep(
             workers,
             policy,
             now_ms,
-            crate::daemon::idle_eviction::EvictionDrain {
+            crate::idle_eviction::EvictionDrain {
                 fence: idle_mutation_fence(),
                 timeout: Duration::from_secs(5),
             },

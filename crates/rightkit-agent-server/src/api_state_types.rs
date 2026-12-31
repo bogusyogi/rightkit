@@ -1,4 +1,5 @@
 use super::*;
+pub use rightkit_agent_server_log::{lock_recover, SharedStorage};
 
 /// Bounded engine mailbox capacity for `LiveSession::msg_tx`. A route update
 /// treats `capacity() < SESSION_MSG_CHANNEL_CAPACITY` as queued user work.
@@ -146,11 +147,11 @@ pub struct LiveSession {
         Option<tokio::sync::mpsc::Sender<rightkit_agent_engine_core::CompactionCommandV1>>,
     /// Request a structural, recoverable fold from the live engine task.
     pub context_fold_tx:
-        Option<tokio::sync::mpsc::Sender<crate::api_context_folds::ContextFoldCommand>>,
+        Option<tokio::sync::mpsc::Sender<crate::live_commands::ContextFoldCommand>>,
     /// Ask the live engine task one read-only side question (`/side`, `/btw`), answered between
     /// turns on the session's request prefix with nothing written back.
     pub side_question_tx:
-        Option<tokio::sync::mpsc::Sender<crate::api_side_question::SideQuestionCommand>>,
+        Option<tokio::sync::mpsc::Sender<crate::live_commands::SideQuestionCommand>>,
     /// Live active-model compaction capability sent to the engine on model changes.
     /// Unknown models remain explicit and disable deterministic auto-compaction.
     pub compaction_policy_tx:
@@ -774,67 +775,6 @@ pub struct DaemonState {
 impl axum::extract::FromRef<DaemonState> for rightkit_agent_engine_attention::AttentionRouterState {
     fn from_ref(_state: &DaemonState) -> Self {
         rightkit_agent_engine_attention::AttentionRouterState
-    }
-}
-
-#[derive(Clone)]
-pub struct SharedStorage {
-    pub(super) writer: Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>,
-    pub(super) read_pool: Option<rightkit_agent_engine_storage::StoragePool>,
-}
-
-impl SharedStorage {
-    pub fn new(storage: rightkit_agent_engine_storage::Storage) -> Self {
-        let read_pool = storage.read_pool();
-        Self {
-            writer: Arc::new(tokio::sync::Mutex::new(storage)),
-            read_pool,
-        }
-    }
-
-    pub async fn lock(
-        &self,
-    ) -> tokio::sync::MutexGuard<'_, rightkit_agent_engine_storage::Storage> {
-        self.writer.lock().await
-    }
-
-    pub fn try_lock(
-        &self,
-    ) -> Result<
-        tokio::sync::MutexGuard<'_, rightkit_agent_engine_storage::Storage>,
-        tokio::sync::TryLockError,
-    > {
-        self.writer.try_lock()
-    }
-
-    pub fn blocking_lock(
-        &self,
-    ) -> tokio::sync::MutexGuard<'_, rightkit_agent_engine_storage::Storage> {
-        self.writer.blocking_lock()
-    }
-
-    pub fn read_pool(&self) -> Option<rightkit_agent_engine_storage::StoragePool> {
-        self.read_pool.clone()
-    }
-}
-
-impl From<Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>> for SharedStorage {
-    fn from(writer: Arc<tokio::sync::Mutex<rightkit_agent_engine_storage::Storage>>) -> Self {
-        let read_pool = writer
-            .try_lock()
-            .ok()
-            .and_then(|storage| storage.read_pool());
-        Self { writer, read_pool }
-    }
-}
-
-pub(crate) fn lock_recover<'a, T>(mutex: &'a Mutex<T>, label: &str) -> MutexGuard<'a, T> {
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => {
-            tracing::error!(mutex = label, "recovering from poisoned daemon mutex");
-            poisoned.into_inner()
-        }
     }
 }
 

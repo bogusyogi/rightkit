@@ -102,13 +102,14 @@ use rightkit_agent_orchestration::coding::{
     ExecutionStrategy, JudgeSource,
 };
 use rightkit_agent_recipes::RecipeStore;
+pub(crate) use rightkit_agent_server_log::append_event_via_storage_authority;
 use rightkit_agent_skills::{CommandAction, CommandResult, SlashCommand};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use crate::api_benchmarks::benchmark_routes;
 use crate::api_clients::client_routes;
@@ -195,6 +196,7 @@ pub(crate) static SHUTDOWN_SETTLING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub use api_router::build_router;
+pub(crate) use rightkit_agent_server_log::now_millis;
 // The loopback host applies the CORS policy before this router, so the origin list has to leave
 // this private module for the host config to read it.
 pub(crate) use api_router::allowed_origins;
@@ -204,17 +206,16 @@ pub(crate) use api_session_bindings::{
 };
 pub(crate) use api_session_config::{
     api_workspace_root, build_session_tool_registry_for_plugins, compose_agent_persona,
-    effective_tool_filter, initial_license_features, load_workspace_config_with_env,
-    merge_active_skill_ids, normalize_driver_kind, normalize_effort, normalize_mcp_channel,
-    normalize_thinking_budget, parse_workspace_trust_label, require_license_feature,
-    resumed_permission_mode, run_dispatched_session_entry, session_row,
-    session_runtime_options_from_config, session_title_prompt, should_auto_title_for_workspace,
-    spawn_auto_title_task, stored_session_permission_mode, touch_session,
-    validate_execution_backend, web_search_config_from_config, workspace_trust_key,
-    workspace_trust_label, AfterQuery, AnswerQuestion, Attachment, AutoTitleSession,
-    AwaySummaryQuery, BindSessionSpecRequest, CreateSession, LlmDispatchClassifier,
-    OrchestrateBody, PatchSession, PostMessage, ResolveApproval, ResolvePlan, SessionQuery,
-    SetGoal, WorkspaceQuery,
+    initial_license_features, load_workspace_config_with_env, merge_active_skill_ids,
+    normalize_driver_kind, normalize_effort, normalize_mcp_channel, normalize_thinking_budget,
+    parse_workspace_trust_label, require_license_feature, resumed_permission_mode,
+    run_dispatched_session_entry, session_row, session_runtime_options_from_config,
+    session_title_prompt, should_auto_title_for_workspace, spawn_auto_title_task,
+    stored_session_permission_mode, touch_session, validate_execution_backend,
+    web_search_config_from_config, workspace_trust_key, workspace_trust_label, AfterQuery,
+    AnswerQuestion, Attachment, AutoTitleSession, AwaySummaryQuery, BindSessionSpecRequest,
+    CreateSession, LlmDispatchClassifier, OrchestrateBody, PatchSession, PostMessage,
+    ResolveApproval, ResolvePlan, SessionQuery, SetGoal, WorkspaceQuery,
 };
 #[cfg(feature = "benchmarks")]
 pub(crate) use api_session_context::shipping_prompt_digest;
@@ -225,12 +226,12 @@ pub(crate) use api_session_context::{
     discover_instruction_files, dynamic_user_turn_reminder, execute_daemon_command,
     first_told_session_state, forget_session_context, forget_told_session_state,
     get_instructions_handler, goal_state_from_row, instinct_guidance_block,
-    instinct_rules_within_cap, load_stored_artifacts, now_iso, now_millis,
-    persist_artifacts_snapshot, plugin_prompt_context, push_session_artifact,
-    remember_session_context, remote_channel_engine_payload, round_limit, seed_told_session_state,
-    session_context_block, session_context_of, session_posture_block, session_state_note,
-    session_state_text, told_session_state_at, trust_envelope, user_turn_reminder_with_state_at,
-    SessionPromptParts, ToldSessionState, MAX_INSTINCT_BYTES,
+    instinct_rules_within_cap, load_stored_artifacts, now_iso, persist_artifacts_snapshot,
+    plugin_prompt_context, push_session_artifact, remember_session_context,
+    remote_channel_engine_payload, round_limit, seed_told_session_state, session_context_block,
+    session_context_of, session_posture_block, session_state_note, session_state_text,
+    trust_envelope, user_turn_reminder_with_state_at, SessionPromptParts, ToldSessionState,
+    MAX_INSTINCT_BYTES,
 };
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,
@@ -275,52 +276,3 @@ pub use api_state::{
     DaemonSettingsStore, DaemonState, EngineConfig, LiveSession, PendingElicitation,
     PendingElicitationCleanup, SharedStorage,
 };
-
-/// Canonical composition-root ingress for durable event writes.
-///
-/// Stored events carry the schema version they were written under as a trailing `"v"` field. A row
-/// from an older build has none and reads as version 1, the shape written today, so no row needs
-/// rewriting; a later change to an event's shape bumps the number and branches on it.
-///
-/// The stamp is a storage-shape convention of the host: it is written only when the host option
-/// `stamp_event_schema_version` is on, and every other host keeps the payload byte for byte.
-pub(crate) fn stamp_event_schema_version(payload: &str) -> String {
-    // Both writers of an event's row come through here, so both store the same text.
-    let payload = rightkit_agent_engine_core::secret_redaction::mask_for_log(payload);
-    let payload = payload.as_ref();
-    if !crate::host_options::stamp_event_schema_version() {
-        return payload.to_string();
-    }
-    let trimmed = payload.trim_end();
-    match trimmed.strip_suffix('}') {
-        Some(body) if trimmed.starts_with('{') && !body.trim_end().ends_with('{') => format!(
-            "{body},\"v\":{}}}",
-            rightkit_agent_engine_protocol::event::EVENT_ENVELOPE_SCHEMA_V1
-        ),
-        _ => payload.to_string(),
-    }
-}
-
-/// API projections provide event data, but they do not select or call a
-/// storage writer directly. Keeping sequence assignment/replay handling here
-/// makes the host-composed `SharedStorage` writer the sole durable authority.
-pub(crate) fn append_event_via_storage_authority(
-    storage: &mut rightkit_agent_engine_storage::Storage,
-    session_id: &str,
-    seq: i64,
-    kind: &str,
-    payload: &str,
-) -> Result<(), String> {
-    let payload = stamp_event_schema_version(payload);
-    let payload = payload.as_str();
-    if seq >= 1 {
-        storage
-            .append_event_at_seq(session_id, seq, kind, payload)
-            .map_err(|error| error.to_string())
-    } else {
-        storage
-            .append_event(session_id, kind, payload)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    }
-}

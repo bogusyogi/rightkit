@@ -699,7 +699,8 @@ impl DaemonState {
         }
         if let Some(selection) = options.inference_selection.clone() {
             let route = match crate::inference_runtime::ensure_inference_selection_qualified(
-                self, &selection,
+                self.storage.as_ref(),
+                &selection,
             )
             .await
             {
@@ -714,7 +715,8 @@ impl DaemonState {
                 }
             };
             if let Err(error) =
-                crate::inference_runtime::resume_binding_matches(self, id, &route).await
+                crate::inference_runtime::resume_binding_matches(self.storage.as_ref(), id, &route)
+                    .await
             {
                 tracing::warn!(session_id = %id, error = ?error, "resume refused: stored inference binding does not match");
                 crate::resume_refusal::note(
@@ -1009,7 +1011,7 @@ fn load_resume_point(
     if !rightkit_agent_engine_storage::harness_options::bounded_resume() {
         return None;
     }
-    let format = crate::rehydrate::resume_state_format();
+    let format = crate::rehydrate::resume_state_format(env!("CARGO_PKG_VERSION"));
     let found = match pool {
         Some(pool) => pool.resume_checkpoint(session_id, &format, workspace_root),
         None => storage
@@ -1055,7 +1057,7 @@ fn store_resume_point(
     let checkpoint = rightkit_agent_engine_storage::ResumeCheckpoint {
         session_id: session_id.to_string(),
         through_seq,
-        format: crate::rehydrate::resume_state_format(),
+        format: crate::rehydrate::resume_state_format(env!("CARGO_PKG_VERSION")),
         workspace_root,
         state_json,
     };

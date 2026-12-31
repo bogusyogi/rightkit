@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-provider",
+  "capabilities": [
+    {
+      "capability": "agent-server-provider",
+      "summary": "Provider requests, inference routing, credential broker and background completions.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
+      ]
+    }
+  ]
+}

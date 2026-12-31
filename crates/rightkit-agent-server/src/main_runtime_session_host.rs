@@ -16,11 +16,6 @@ pub(in super::super) const RUN_INTERRUPT_SETTLE_WAIT: std::time::Duration =
 pub(in super::super) const TURN_SETTLE_TIMEOUT_MESSAGE: &str =
     "engine turn did not settle within ten seconds";
 
-/// The environment variable that names the run host (`{prefix}_RUN_HOST`), computed at use.
-pub(in super::super) fn run_host_env() -> String {
-    rightkit_agent_config::env_name("RUN_HOST")
-}
-
 /// Per-presentation-turn cancellation. Completion is published only before
 /// admission or after the engine has settled; dropping a feed is not completion.
 pub(in super::super) struct RunCancellation {
@@ -137,12 +132,6 @@ impl Drop for RunCompletionGuard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum RunHostMode {
-    Inline,
-    Service,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CliHostRoute {
     LocalUtility,
@@ -255,64 +244,6 @@ pub(in super::super) fn classify_cli_host_route_with_service_selection(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum HostCapabilityRequirement {
-    OrdinaryLocal,
-    ExplicitService,
-}
-
-impl HostCapabilityRequirement {
-    pub(in super::super) const fn host_mode(self) -> RunHostMode {
-        match self {
-            Self::OrdinaryLocal => RunHostMode::Inline,
-            Self::ExplicitService => RunHostMode::Service,
-        }
-    }
-}
-
-pub(in super::super) fn parse_run_host_mode(raw: Option<&str>) -> Result<RunHostMode, String> {
-    match raw.map(str::trim).filter(|value| !value.is_empty()) {
-        None | Some("inline") | Some("local") => {
-            Ok(HostCapabilityRequirement::OrdinaryLocal.host_mode())
-        }
-        Some("service") | Some("daemon") => {
-            Ok(HostCapabilityRequirement::ExplicitService.host_mode())
-        }
-        Some(other) => Err(format!(
-            "invalid {name}={other:?}; expected inline or service",
-            name = run_host_env()
-        )),
-    }
-}
-
-/// Whether this process's TUI and run presentation use ServiceHost: the
-/// operator named it (`{prefix}_RUN_HOST=service`), or a daemon already holds the
-/// database lock and answers (cli-and-tui R42, storage-and-state 27: with a
-/// daemon running the TUI submits to it and never opens a second writer).
-/// Decided once per process, so a TUI never switches host mid-session.
-/// Presentation/lifecycle adapters use it to avoid taking daemon
-/// presence/discovery leases on the in-process path.
-pub(crate) fn service_host_explicitly_selected() -> bool {
-    let mut route = HOST_ROUTE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *route.get_or_insert_with(|| {
-        let raw = std::env::var(run_host_env()).ok();
-        match parse_run_host_mode(raw.as_deref()) {
-            Ok(RunHostMode::Service) => true,
-            _ => resolve_daemon().is_some(),
-        }
-    })
-}
-
-/// The host route this process decided, `None` until the first question.
-pub(in super::super) static HOST_ROUTE: std::sync::Mutex<Option<bool>> =
-    std::sync::Mutex::new(None);
-
-/// The value composed once (per context mode) by [`InlineHost::build`] and
-/// cached by [`inline_host_initializer`]'s single-flight initializer.
-pub(in super::super) type InlineHostState = (api::DaemonState, ());
-
 /// Compose the memory backend for a fresh inline `DaemonState` through the
 /// Membrane CLI adapter. Pulse absent resolves to the adapter's `Unavailable`
 /// backend: context off with `rightkit_memory_client::membrane::OFF_REASON`, memory save
@@ -352,17 +283,6 @@ pub(in super::super) fn apply_membrane_cli_composition(
     state
 }
 
-/// The process-wide single-flight initializer for the InlineHost composition. Replaces the permanent-failure-caching
-/// `OnceLock<Result<...>>` this used to be: a failed attempt is never
-/// cached, concurrent callers share one in-flight attempt, and a success
-/// is kept for the life of the process.
-pub(in super::super) fn inline_host_initializer(
-) -> &'static crate::inline_host_init::InlineHostInitializer<InlineHostState> {
-    static INIT: OnceLock<crate::inline_host_init::InlineHostInitializer<InlineHostState>> =
-        OnceLock::new();
-    INIT.get_or_init(Default::default)
-}
-
 /// The workspace a `--trust-workspace` call trusts for this run only
 /// (headless R8). Set once before the InlineHost is built; never persisted.
 /// The `--request-id` of this call (headless R14), used as the first
@@ -372,30 +292,6 @@ pub(in super::super) static RUN_REQUEST_ID: std::sync::OnceLock<String> =
 
 pub(in super::super) static RUN_TRUSTED_WORKSPACE: std::sync::OnceLock<String> =
     std::sync::OnceLock::new();
-
-/// Keep an already-built InlineHost's in-memory trust view in step with the
-/// canonical persisted store after an explicit TUI/CLI trust decision.
-pub(crate) fn sync_inline_workspace_trust(workspace_root: &str) {
-    let key = api::workspace_trust_key(workspace_root);
-    if key.is_empty() {
-        return;
-    }
-    let Some((state, _)) = inline_host_initializer().peek() else {
-        return;
-    };
-    let mut store = state
-        .workspace_trust_store
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    store.projects.insert(
-        key,
-        crate::api_stores::WorkspaceTrustRecord {
-            trust: "trusted".to_string(),
-            approved_by: Some("user".to_string()),
-            updated_at: rightkit_agent_engine_protocol::now_iso(),
-        },
-    );
-}
 
 #[derive(Clone)]
 pub(in super::super) struct InlineHost {
@@ -1195,71 +1091,6 @@ impl InlineMcpProjection {
             .await
             .map_err(|_| "inline MCP governed executor dropped its result".to_string())
     }
-}
-
-/// Host-composed MCP child-process launcher shared by daemon reloads and the
-/// inline MCP execution host. Callers fail closed when resource authority is
-/// unavailable; no presentation surface gets a native-launch fallback.
-pub(crate) fn governed_mcp_process_launcher(
-) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
-    let governor =
-        rightkit_agent_coding_tools::process_resource_authority::require_process_resource_governor(
-        )
-        .map_err(|error| format!("MCP process authority unavailable: {error}"))?;
-    Ok(Arc::new(
-        rightkit_agent_coding_tools::process_resource_authority::GovernedProcessLaunchAdapter::new(
-            // MCP callers declare confinement through ProcessLaunchContext.
-            // Honor normal-mode launches & fail closed for required sandboxing.
-            rightkit_agent_coding_tools::process_launch::LocalProcessLaunchAdapter,
-            governor,
-            rightkit_agent_coding_tools::process_resource_authority::ResourceKind::Mcp,
-            true,
-        ),
-    ))
-}
-
-/// Host-composed launcher for plugin child processes. The native adapter keeps
-/// delivery sandbox preparation intact; governor admission remains attached to
-/// returned child until wait/cancel/drop completes.
-pub(crate) fn governed_child_process_launcher(
-) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
-    governed_launcher(rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter)
-}
-
-/// [`governed_child_process_launcher`] whose confined child may write `folders`, each a resolved path
-/// and one of them the sandbox root: refused when a link took the place of one. `named` is one more
-/// folder, which a person named; Windows grants none.
-pub(crate) fn governed_child_process_launcher_settled(
-    folders: Vec<std::path::PathBuf>,
-    named: Option<&std::path::Path>,
-) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
-    let adapter = rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::settled(folders);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if let Some(folder) = named {
-        return governed_launcher(adapter.granting(folder));
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    if named.is_some() {
-        return Err("a folder outside the workspace cannot be granted here".to_string());
-    }
-    governed_launcher(adapter)
-}
-
-pub(in super::super) fn governed_launcher(
-    adapter: impl rightkit_sandbox::execution::ProcessLaunchAdapter + 'static,
-) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
-    let governor =
-        rightkit_agent_coding_tools::process_resource_authority::require_process_resource_governor(
-        )
-        .map_err(|error| format!("child-process authority unavailable: {error}"))?;
-    Ok(Arc::new(
-        rightkit_agent_coding_tools::process_resource_authority::GovernedProcessLaunchAdapter::new(
-            adapter,
-            governor,
-            rightkit_agent_coding_tools::process_resource_authority::ResourceKind::ChildProcess,
-            true,
-        ),
-    ))
 }
 
 #[derive(Clone)]
@@ -2113,7 +1944,9 @@ impl SessionExecutionHost {
             Self::Inline(host) => {
                 crate::api_side_question::answer(&host.state, session_id, question.to_string())
                     .await
-                    .map_err(|status| crate::api_side_question::refusal(status.as_u16()))
+                    .map_err(|status| {
+                        rightkit_agent_server_client::side_question_refusal(status.as_u16())
+                    })
             }
             Self::Service(host) => host.client.side_question(session_id, question).await,
         }

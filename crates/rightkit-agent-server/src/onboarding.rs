@@ -213,11 +213,7 @@ pub async fn detect_from_config_with_native_auth<
         .provider_routes
         .keys()
         .any(|id| id.eq_ignore_ascii_case("openai"))
-        && crate::api_provider_auth::resolve_provider_model_auth("openai")
-            .await
-            .ok()
-            .flatten()
-            .is_some()
+        && rightkit_agent_server_provider::provider_auth::has_provider_model_auth("openai").await
     {
         state.has_credential = true;
     }

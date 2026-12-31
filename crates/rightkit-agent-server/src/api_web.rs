@@ -23,6 +23,8 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::Router;
 
+pub(crate) use rightkit_agent_server_host::web_client_enabled;
+
 /// No inline script, no third-party origin, no framing, no referrer.
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
 connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; \
@@ -54,11 +56,6 @@ fn valid_asset_path(path: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
     })
-}
-
-/// Whether this host serves a browser client at all.
-pub(crate) fn web_client_enabled() -> bool {
-    !crate::host_options::web_client_assets().is_empty()
 }
 
 /// Whether `path` is one of the files this host declared (the LAN listener answers exactly
