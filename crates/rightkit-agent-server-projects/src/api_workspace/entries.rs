@@ -6,7 +6,6 @@
 // exclusive rename.
 
 use axum::{
-    extract::State,
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -14,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
 use super::policy::{derive_trust_root, resolve_writable_within_trust_root};
@@ -69,7 +67,6 @@ pub(super) struct RestoreEntriesRequest {
 
 pub(super) async fn post_workspace_entry_handler(
     headers: HeaderMap,
-    State(_state): State<DaemonState>,
     Json(body): Json<CreateEntryRequest>,
 ) -> Result<Json<WorkspaceEntry>, Refusal> {
     let root = trusted_root(&headers, &body.workspace_root)?;
@@ -79,7 +76,6 @@ pub(super) async fn post_workspace_entry_handler(
 
 pub(super) async fn post_workspace_entry_rename_handler(
     headers: HeaderMap,
-    State(_state): State<DaemonState>,
     Json(body): Json<RenameEntryRequest>,
 ) -> Result<Json<WorkspaceEntry>, Refusal> {
     let root = trusted_root(&headers, &body.workspace_root)?;
@@ -88,7 +84,6 @@ pub(super) async fn post_workspace_entry_rename_handler(
 
 pub(super) async fn post_workspace_trash_handler(
     headers: HeaderMap,
-    State(_state): State<DaemonState>,
     Json(body): Json<TrashEntryRequest>,
 ) -> Result<Json<DeletedEntry>, Refusal> {
     let root = trusted_root(&headers, &body.workspace_root)?;
@@ -97,7 +92,6 @@ pub(super) async fn post_workspace_trash_handler(
 
 pub(super) async fn post_workspace_trash_restore_handler(
     headers: HeaderMap,
-    State(_state): State<DaemonState>,
     Json(body): Json<RestoreEntriesRequest>,
 ) -> Result<Json<Vec<WorkspaceEntry>>, Refusal> {
     let root = trusted_root(&headers, &body.workspace_root)?;

@@ -189,6 +189,7 @@ pub(crate) mod winapi {
 }
 mod permissions;
 use rightkit_tauri_window::shell_window;
+pub mod window_log;
 pub mod windows;
 #[cfg(all(feature = "companion", windows))]
 pub mod windows_notices;
@@ -1408,7 +1409,11 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
                 }
             }
         })
+        .on_window_ready(|window| {
+            window_log::note(window.app_handle(), window.label(), "created", "");
+        })
         .on_event(|app, event| {
+            window_log::event(app, event);
             // Before the lifecycle below stops the engine: the system may cut that wait short by ending the process.
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(feature = "quick-fill")]
@@ -1483,6 +1488,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     // Before Tauri's own drag script sees the press (window capture phase).
     if cfg!(target_os = "macos") {
         top_only.push(include_str!("titlebar_zoom.js").to_owned());
+    }
+    if cfg!(windows) && lifecycle::qa_hidden() {
+        top_only.push(include_str!("hidden_drag.js").to_owned());
     }
     let all_frames = matches!(script_scope, HardeningScript::AllFrames);
     if let Some(script) = startup_script(hardening_script.as_deref(), all_frames, &top_only) {
@@ -1692,6 +1700,7 @@ fn setup(
             .unwrap_or_else(|_| std::env::temp_dir().join(&cfg.app_id)),
     };
     lifecycle::take_open_window(&state_dir);
+    window_log::keep_in(app, state_dir.clone());
     let exe = std::env::current_exe().unwrap_or_default();
     let tray_runtime = cfg.tray.as_ref().map(|t| tray::TrayRuntime {
         icon: Mutex::new(None),

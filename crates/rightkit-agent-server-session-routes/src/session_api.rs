@@ -8,6 +8,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
 
+pub(crate) use crate::ctx::SessionRoutesCtx;
 pub(crate) use rightkit_agent_server_live::{
     events::{goal_state_from_row, now_iso, trust_envelope},
     live_session::session_state_note,
@@ -16,7 +17,7 @@ pub(crate) use rightkit_agent_server_session::reminders::{
     direct_message_engine_payload, user_turn_reminder_with_state_at,
 };
 pub(crate) use rightkit_agent_server_state::api::{
-    inherited_child_root, lock_recover, now_millis, DaemonState, DriverToolRequest, LiveSession,
+    inherited_child_root, lock_recover, now_millis, DriverToolRequest, LiveSession,
     SessionRuntimeOptions, SharedStorage,
 };
 
@@ -54,7 +55,7 @@ pub(crate) use api_session_utils::{
 pub use api_session_utils::{load_workspace_task_records, same_path, workspace_tasks_path};
 
 pub(crate) async fn persist_artifacts_snapshot(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     artifacts: &[rightkit_agent_engine_protocol::ArtifactRow],
 ) {
@@ -71,7 +72,7 @@ pub(crate) async fn persist_artifacts_snapshot(
 
 /// `Ok(None)` when the daemon has no store; a failed read is an error, not an empty list.
 pub(crate) async fn load_stored_artifacts(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
 ) -> Result<Option<Vec<rightkit_agent_engine_protocol::ArtifactRow>>, String> {
     let Some(storage) = state.storage.as_ref() else {

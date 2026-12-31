@@ -89,7 +89,7 @@ fn contains_any(haystack: &str, needles: &[&str]) -> bool {
 }
 
 pub(crate) async fn transcript_for_session(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
 ) -> Result<Vec<TranscriptMessage>, StatusCode> {
     if let Some(live) = state.get_session(id) {

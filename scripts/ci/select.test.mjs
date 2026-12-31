@@ -148,3 +148,17 @@ test("a changed shared entry of the root Cargo.toml selects the crates that inhe
   assert.throws(() => pick(before, { ...before, profile: { release: { lto: true } } }), /changes profile/);
   assert.throws(() => pick(before, root(before.workspace.dependencies, { resolver: "3" })), /changes workspace\.resolver/);
 });
+
+test("a changed third-party version in Cargo.lock tests its direct users and checks all it reaches", () => {
+  const lock = (versions, extra = "") => select.parseLock(`${[
+    ["near", "0.1.0", "", ["wire"]], ["far", "0.1.0", "", ["near"]], ["through", "0.1.0", "", ["outer"]], ["apart", "0.1.0", "", ["other"]],
+    ["outer", "1.0.0", "registry", ["wire"]], ["wire", "1.0.0", "registry", []], ["other", "1.0.0", "registry", []],
+  ].map(([name, version, source, deps]) => `[[package]]\nname = "${name}"\nversion = "${versions[name] ?? version}"\n${source && `source = "${source}"\n`}dependencies = [\n${deps.map((d) => ` "${d}",\n`).join("")}]\n`).join("\n")}${extra}`);
+  const members = ["near", "far", "through", "apart"];
+  const of = (next) => { const c = select.lockChange(lock({}), next, members); return [[...c.test].sort(), [...c.check].sort(), c.unreached]; };
+  assert.deepEqual(of(lock({ wire: "1.0.1" })), [["near"], ["far", "through"], []]);
+  assert.deepEqual(of(lock({ near: "0.1.1" })), [[], [], []], "our own crate: its directory says it");
+  assert.deepEqual(of(lock({}, '\n[[package]]\nname = "loose"\nversion = "1.0.0"\nsource = "registry"\n')), [[], [], ["loose"]]);
+  const rows = ["near", "far", "apart"].map((name) => ({ name, dir: `crates/${name}` }));
+  assert.deepEqual(selectRust({ changedPaths: ["Cargo.lock"], members: rows, configChanged: new Set(["near"]), lockChecked: new Set(["far", "near"]) }), { all: false, test: ["near"], check: ["far"] });
+});

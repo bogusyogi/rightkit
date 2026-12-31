@@ -15,7 +15,7 @@ use crate::api::{
     normalize_effort, normalize_mcp_channel, normalize_session_status, normalize_thinking_budget,
     now_iso, require_license_feature, same_path, session_row, touch_session, transcript_created_at,
     transcript_for_session, untrusted_content_item, update_session_route, AwaySummaryQuery,
-    CreateSession, DaemonState, LiveSession, PatchSession, SessionRuntimeOptions,
+    CreateSession, LiveSession, PatchSession, SessionRoutesCtx, SessionRuntimeOptions,
     SessionSearchQuery,
 };
 use rightkit_agent_daemon::enforce_trusted_source_authority;

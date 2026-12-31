@@ -1,4 +1,4 @@
-use crate::api::{lock_recover, DaemonState};
+use crate::api::{lock_recover, SessionRoutesCtx};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -17,7 +17,7 @@ pub struct ResolveCredentialRequest {
 }
 
 pub async fn resolve_credential_request(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ResolveCredentialRequest>,

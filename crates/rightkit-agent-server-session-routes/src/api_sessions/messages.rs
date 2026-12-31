@@ -15,8 +15,8 @@ use serde::Deserialize;
 use super::rewind::strip_system_reminders;
 use crate::api::{
     direct_message_engine_payload, lock_recover, now_iso, now_millis, require_license_feature,
-    run_dispatched_session_entry, set_goal_status_field, touch_session, trust_envelope,
-    DaemonState, EditGoal, PostMessage, SetGoal,
+    run_dispatched_session_entry, set_goal_status_field, touch_session, trust_envelope, EditGoal,
+    PostMessage, SessionRoutesCtx, SetGoal,
 };
 use rightkit_agent_daemon::{enforce_trusted_source_authority, lower_source_trust};
 
@@ -55,7 +55,7 @@ fn may_auto_create_session(id: &str) -> bool {
 }
 
 pub async fn post_message(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(mut body): Json<PostMessage>,
@@ -864,7 +864,7 @@ fn machine_error(
 // semantics and rejection rules (e.g. an already-dispatched item can no
 // longer be edited/reordered/removed).
 pub async fn steer_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<serde_json::Value>,
@@ -895,7 +895,7 @@ pub async fn steer_session(
 }
 
 async fn steer_session_once(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     id: String,
     headers: HeaderMap,
     body: serde_json::Value,
@@ -1001,7 +1001,7 @@ async fn steer_session_once(
     }
 }
 pub async fn set_goal(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SetGoal>,
@@ -1029,7 +1029,7 @@ pub async fn set_goal(
 }
 
 async fn set_goal_once(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     id: String,
     headers: HeaderMap,
     body: SetGoal,
@@ -1103,7 +1103,7 @@ async fn set_goal_once(
     ))
 }
 pub async fn get_goal_snapshot(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let live = state.get_session(&id);
@@ -1140,7 +1140,7 @@ pub async fn get_goal_snapshot(
     Ok(Json(serde_json::json!({"goal": goal})))
 }
 pub async fn clear_goal(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1175,7 +1175,7 @@ pub async fn clear_goal(
     Ok(Json(serde_json::json!({ "cleared": true })))
 }
 pub async fn pause_goal(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1193,7 +1193,7 @@ pub async fn pause_goal(
     Ok(Json(serde_json::json!({ "paused": ok })))
 }
 pub async fn resume_goal(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1230,7 +1230,7 @@ pub async fn resume_goal(
     Ok(Json(serde_json::json!({ "resumed": ok })))
 }
 pub async fn edit_goal(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<EditGoal>,

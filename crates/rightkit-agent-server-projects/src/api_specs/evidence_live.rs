@@ -1,12 +1,13 @@
 use super::*;
 
 pub(super) fn live_spec_evidence(
-    state: &DaemonState,
+    state: &SpecsCtx,
     spec: &FeatureSpec,
     tasks: &[FeatureTask],
 ) -> Vec<SpecEvidence> {
     let sessions = state
-        .sessions
+        .control
+        .sessions()
         .lock()
         .unwrap()
         .values()

@@ -119,7 +119,7 @@ pub(super) fn validated_mode(value: &str) -> Result<String, StatusCode> {
 }
 
 pub(super) async fn delete_schedule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,

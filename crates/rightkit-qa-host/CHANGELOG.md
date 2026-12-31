@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.6
+
+- Fixed (macOS): Cmd+A, C, X and V did nothing in a hidden app, which has no key window for the Edit menu. The page gets the chord first; if no listener takes it, the web view does the edit.
+- New (macOS): a `key` order with Cmd+C or Cmd+X is refused with `clipboard_consent` unless it says `"clipboard": true`, because it replaces what the person at the computer has copied.
+
 ## 0.4.5
 
 - New: `timing` lists `longFrames`, the frames that kept the page from reacting, each with the scripts that took the time (function, file name, forced layout). The first call starts the record. Chromium only; elsewhere the list is empty.

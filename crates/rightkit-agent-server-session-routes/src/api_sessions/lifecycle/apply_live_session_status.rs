@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn apply_live_session_status(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
     status: &str,
 ) -> Result<(), StatusCode> {
@@ -392,6 +392,7 @@ mod stored_row_permission_mode_tests {
         }
         let state = crate::scratch_state::scratch_daemon()
             .with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::ctx_of(&state);
         let Json(rows) = list_sessions(State(state.clone()), Query(SessionListQuery::default()))
             .await
             .expect("list sessions");
@@ -433,6 +434,7 @@ mod stored_row_permission_mode_tests {
             .expect("store parent");
         let state = crate::scratch_state::scratch_daemon()
             .with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::ctx_of(&state);
         let Json(response) = fork_session_once(
             state,
             "fork-parent".to_string(),
@@ -468,6 +470,7 @@ mod removed_session_shell_tests {
     async fn a_removed_session_ends_its_shells_but_not_its_terminal() {
         let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
         let state = crate::scratch_state::scratch_daemon();
+        let state = crate::ctx_of(&state);
         let workspace = std::env::temp_dir();
         let (program, flag, command) = if cfg!(windows) {
             ("cmd", "/C", "ping -n 60 127.0.0.1")
@@ -545,7 +548,7 @@ mod tombstone_tests {
     use super::*;
     use crate::api::SessionRuntimeOptions;
 
-    fn marked(state: &DaemonState, id: &str) -> bool {
+    fn marked(state: &SessionRoutesCtx, id: &str) -> bool {
         lock_recover(&state.deleted_session_ids, "deleted_session_ids").contains(id)
     }
 
@@ -557,6 +560,7 @@ mod tombstone_tests {
             rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
         let state = crate::scratch_state::scratch_daemon()
             .with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::ctx_of(&state);
         let workspace = tempfile::tempdir().unwrap();
         let store = state.storage.clone().expect("storage");
         let held = store.lock().await;
@@ -584,6 +588,7 @@ mod tombstone_tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_deleted_id_can_be_used_again_and_an_unknown_one_is_not_marked() {
         let state = crate::scratch_state::scratch_daemon();
+        let state = crate::ctx_of(&state);
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().to_str().unwrap();
         let delete = |id: &str| {

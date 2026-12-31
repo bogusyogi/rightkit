@@ -904,6 +904,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 }
                 // The app's close hook runs first: a vetoed or deferred close changes nothing else.
                 if close_vetoed(app, &state, label) {
+                    crate::window_log::note(app, label, "close_refused", "");
                     api.prevent_close();
                 } else {
                     if state.modules.contains(crate::Module::WindowState) {
@@ -914,6 +915,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                         && !state.exiting.load(Ordering::SeqCst)
                         && !state.quit_when_closed.load(Ordering::SeqCst)
                     {
+                        crate::window_log::note(app, label, "hidden", "");
                         api.prevent_close();
                         let destroyed = shell_window(app, label)
                             .and_then(|w| crate::windows::hide_or_destroy(app, &w).ok())

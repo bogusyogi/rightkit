@@ -77,7 +77,7 @@ pub(super) fn transcript_session_preview(messages: &[TranscriptMessage]) -> Opti
 }
 
 pub async fn list_sessions(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Query(query): Query<SessionListQuery>,
 ) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
     let mut live = state.list_sessions();
@@ -424,7 +424,7 @@ pub async fn list_sessions(
 /// Full-text search across past sessions' event payloads (cross-session recall).
 /// Returns the best-ranked snippet per matching session. Requires persistence.
 pub async fn search_sessions_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Query(query): Query<SessionSearchQuery>,
 ) -> Json<serde_json::Value> {
     let Some(storage) = &state.storage else {
@@ -465,7 +465,7 @@ pub async fn search_sessions_handler(
 /// Delete a session tree: interrupt every running descendant, drop the tree
 /// from the live map, and purge all of its persisted rows.
 pub async fn delete_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -798,7 +798,10 @@ impl axum::response::IntoResponse for CreateSessionError {
 
 /// Rule 62: `Bypass` combined with an untrusted workspace is refused at session create, whether
 /// the mode came from the request or from the workspace config.
-pub(super) fn create_bypass_refusal(state: &DaemonState, body: &CreateSession) -> Option<String> {
+pub(super) fn create_bypass_refusal(
+    state: &SessionRoutesCtx,
+    body: &CreateSession,
+) -> Option<String> {
     let root = body.workspace_root.trim();
     let requested = body
         .permission_mode
@@ -836,7 +839,7 @@ pub(super) fn create_bypass_refusal(state: &DaemonState, body: &CreateSession) -
 /// trusted source, the same authority every other mutation demands; from a lower-trust source
 /// (for example a mobile client) the grant is dropped and the session is created untrusted.
 pub(crate) async fn create_session_route(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     headers: HeaderMap,
     Json(mut body): Json<CreateSession>,
 ) -> Result<Json<serde_json::Value>, CreateSessionError> {
@@ -850,7 +853,7 @@ pub(crate) async fn create_session_route(
 }
 
 pub async fn create_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Json(body): Json<CreateSession>,
 ) -> Result<Json<serde_json::Value>, CreateSessionError> {
     if let Some(message) = create_bypass_refusal(&state, &body) {
@@ -889,7 +892,7 @@ impl Drop for CreatingSessionId {
 }
 
 pub(super) async fn create_session_checked(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Json(body): Json<CreateSession>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let explicit_id = body.id.is_some();
@@ -1302,7 +1305,7 @@ pub(crate) fn recoverable_marker(status: &str, last_active_at: &str) -> serde_js
 }
 
 pub async fn fork_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(parent_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ForkSessionRequest>,
@@ -1335,7 +1338,7 @@ pub async fn fork_session_handler(
 /// default permission mode, never Bypass (rule 35); it carries no child
 /// ceiling (rule 38).
 pub(super) async fn fork_session_once(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     parent_id: String,
     headers: HeaderMap,
     body: ForkSessionRequest,
@@ -1667,7 +1670,7 @@ pub(super) async fn fork_session_once(
 }
 
 pub(crate) async fn get_transcript(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
     // Live session: return the in-memory transcript.
@@ -1705,7 +1708,7 @@ pub(crate) async fn get_transcript(
 }
 
 pub(crate) async fn get_away_summary(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(query): Query<AwaySummaryQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1765,7 +1768,7 @@ pub(crate) async fn get_away_summary(
 }
 
 pub(crate) async fn get_untrusted_content(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let transcript = transcript_for_session(&state, &id).await?;
@@ -1784,7 +1787,7 @@ pub(crate) async fn get_untrusted_content(
 /// Bring a dormant session back to life (rehydrate + re-spawn the engine with
 /// its history seeded) without sending a message. Idempotent for live sessions.
 pub(crate) async fn resume_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
@@ -1813,7 +1816,7 @@ pub(crate) async fn resume_session_handler(
 }
 
 pub async fn interrupt_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1877,7 +1880,7 @@ pub async fn interrupt_session(
 }
 
 /// The live sessions below `root` in the parent chain, nearest first.
-pub(super) fn live_descendants(state: &DaemonState, root: &str) -> Vec<Arc<LiveSession>> {
+pub(super) fn live_descendants(state: &SessionRoutesCtx, root: &str) -> Vec<Arc<LiveSession>> {
     let sessions = lock_recover(&state.sessions, "sessions");
     let mut found: Vec<Arc<LiveSession>> = Vec::new();
     let mut seen = std::collections::HashSet::from([root.to_string()]);
@@ -1896,7 +1899,7 @@ pub(super) fn live_descendants(state: &DaemonState, root: &str) -> Vec<Arc<LiveS
 }
 
 pub async fn kill_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1939,7 +1942,7 @@ pub async fn kill_session(
 }
 
 pub async fn patch_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<PatchSession>,
@@ -2077,10 +2080,10 @@ pub async fn patch_session(
         };
         // Judged before the switch commits: afterwards the live model is already the new one.
         cache_warning = model_updated
-            .then(|| crate::api::model_switch_cache_warning(&state, &id, &model))
+            .then(|| crate::api::model_switch_cache_warning(&state.control, &id, &model))
             .flatten();
         let applied_live = update_session_route(
-            &state,
+            &state.control,
             &id,
             &model,
             body.provider_id.as_deref(),
@@ -2201,11 +2204,11 @@ pub async fn patch_session(
 /// send 409 against the conductor the user just picked — the switch would look
 /// accepted and then refuse to work until a restart.
 pub(crate) async fn update_session_driver_kind(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
     new_kind: &str,
 ) -> Result<(), StatusCode> {
-    let apply_live = |state: &DaemonState| {
+    let apply_live = |state: &SessionRoutesCtx| {
         if let Some(live) = state.get_session(id) {
             *lock_recover(&live.driver_kind, "session.driver_kind") = new_kind.to_string();
         }
@@ -2256,7 +2259,7 @@ pub(crate) async fn update_session_driver_kind(
 }
 
 pub async fn update_session_lifecycle_status(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
     status: &str,
 ) -> Result<(), StatusCode> {

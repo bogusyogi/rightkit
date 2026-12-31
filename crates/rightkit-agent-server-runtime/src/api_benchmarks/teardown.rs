@@ -1,19 +1,19 @@
 //! Teardown of sessions the daemon ends itself.
 
-use crate::api::{lock_recover, now_iso, DaemonState, LiveSession};
+use crate::api::{lock_recover, now_iso, BenchmarksCtx, LiveSession};
 use std::sync::Arc;
 
 /// Interrupt and remove every live in-memory session in `ids`, then
 /// best-effort persist a terminal "dormant" status for each — the same
 /// shutdown shape `kill_session` uses (see `api_sessions/lifecycle.rs`), so
 /// an evicted worker leaves storage in the same state an explicit kill does.
-pub(crate) fn terminate_sessions(state: &DaemonState, ids: &[String]) {
+pub(crate) fn terminate_sessions(state: &BenchmarksCtx, ids: &[String]) {
     terminate_sessions_with(state, ids, true);
 }
 
 /// The one teardown for sessions the daemon ends itself: stops them in memory, then persists
 /// their dormant status. `interrupt` is false when the sessions finished on their own.
-pub(crate) fn terminate_sessions_with(state: &DaemonState, ids: &[String], interrupt: bool) {
+pub(crate) fn terminate_sessions_with(state: &BenchmarksCtx, ids: &[String], interrupt: bool) {
     if ids.is_empty() {
         return;
     }
@@ -36,7 +36,7 @@ pub(crate) fn terminate_sessions_with(state: &DaemonState, ids: &[String], inter
 /// and clears their pending prompts. An idle session goes through
 /// `session_release::put_to_sleep` instead, which never stops one in use.
 pub(crate) fn stop_live_sessions(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     ids: &[String],
     interrupt: bool,
 ) -> Vec<Arc<LiveSession>> {

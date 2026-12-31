@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3
 
 - Changed (macOS): closing the window also takes the app out of the Dock; its menu bar icon stays and brings both back.
 

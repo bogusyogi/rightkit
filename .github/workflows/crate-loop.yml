@@ -1,8 +1,8 @@
 # The everyday compile loop: the named crates are linted, built and tested together, on a target folder kept between runs. An author
 # starts it on any pushed commit and waits for it; measure-build.yml is the stopwatch, always cold and one crate per job.
-#   gh workflow run crate-loop.yml --ref main -f commit=SHA -f crates="rightkit-a rightkit-b" -f system=windows
+#   gh workflow run crate-loop.yml --ref main -f commit=SHA -f crates="rightkit-a rightkit-b" -f system=windows -f lane=my-branch
 name: crate-loop
-run-name: crate-loop ${{ inputs.system }} @ ${{ inputs.commit }}
+run-name: crate-loop ${{ inputs.system }} @ ${{ inputs.commit }}${{ inputs.lane != '' && format(' [{0}]', inputs.lane) || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -20,11 +20,90 @@ on:
         default: linux
         type: choice
         options: [linux, macos, windows]
+      lane:
+        description: "The branch this commit is on: a newer run with the same lane and system replaces an older one still going"
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
 jobs:
+  # Asked once, before any part starts. Which run is the newer one is read from the commits, never from which run started first:
+  # a run replaces only runs of commits that came before its own on the same branch, and steps aside for a run of a later commit.
+  admit:
+    name: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    env:
+      COMMIT: ${{ inputs.commit }}
+      LANE: ${{ inputs.lane }}
+      SYSTEM: ${{ inputs.system }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Refuse a commit that is not a full SHA
+        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
+      # A mistyped SHA used to fail in checkout after its retries, with "not our ref". Only GitHub's own "no such commit" refuses:
+      # when it cannot be asked (rate limit, outage) the run goes on, and checkout decides.
+      - name: Refuse a commit the repository does not have
+        run: |
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq .sha 2>&1); then exit 0; fi
+          if grep -qE 'No commit found|HTTP 404' <<<"$out"; then
+            echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY, push it first and check the SHA"; exit 1
+          fi
+          echo "::warning::GitHub could not be asked about the commit, so it was not checked here"; echo "$out" | tail -n 3
+      # The lane is a branch of this repository that holds the commit: not a word two authors can both pick, not a tag, not a SHA.
+      - name: Refuse a lane that is not the branch this commit is on
+        if: ${{ inputs.lane != '' }}
+        run: |
+          [[ "$LANE" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "::error::lane must be a branch name of letters, digits, dot, dash, underscore and slash, or be left out"; exit 1; }
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$LANE" --jq .ref 2>&1) || ref=""
+          [[ "$ref" == "refs/heads/$LANE" ]] || { echo "::error::lane $LANE is not a branch of $GITHUB_REPOSITORY, give the branch you pushed the commit to or leave the lane out"; exit 1; }
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$LANE" --jq .status 2>&1) || status="unknown"
+          case "$status" in
+            identical|ahead) echo "branch $LANE holds commit $COMMIT" ;;
+            *) echo "::error::commit $COMMIT is not on branch $LANE ($status), give the branch you pushed it to as the lane"; exit 1 ;;
+          esac
+      # The other runs say their system, commit and lane in their names. Nothing here fails the run except finding a newer commit
+      # already admitted and under way: if GitHub cannot be asked, no run is replaced. Starting this workflow takes write access to
+      # the repository, and whoever has it can cancel any run directly, so a lane gives nobody a power they lack.
+      - name: Step aside for a later commit of this lane, and replace runs of earlier ones
+        if: ${{ inputs.lane != '' }}
+        run: |
+          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow crate-loop.yml --limit 100 --json databaseId,displayTitle,status \
+            --jq '.[] | select(.status != "completed") | "\(.databaseId) \(.displayTitle)"') || { echo "::warning::the other runs could not be listed, nothing is replaced"; exit 0; }
+          on_lane() { local st; st=$(gh api "repos/$GITHUB_REPOSITORY/compare/$1...$LANE" --jq .status 2>/dev/null) && [[ "$st" == "identical" || "$st" == "ahead" ]]; }
+          older=()
+          while read -r id title; do
+            [[ -n "$id" && "$id" != "$GITHUB_RUN_ID" ]] || continue
+            [[ "$title" =~ ^crate-loop\ ([a-z]+)\ @\ ([0-9a-f]{40})\ \[(.+)\]$ ]] || continue
+            [[ "${BASH_REMATCH[1]}" == "$SYSTEM" && "${BASH_REMATCH[3]}" == "$LANE" && "${BASH_REMATCH[2]}" != "$COMMIT" ]] || continue
+            other=${BASH_REMATCH[2]}
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$other" --jq .status 2>/dev/null) || continue
+            if [[ "$status" == "ahead" ]]; then
+              # A later commit counts only while the branch still holds it (the branch may have been moved back), and only once its
+              # own run has been admitted: one still being checked may yet be refused, and then neither would build. If it is
+              # admitted later, it replaces this run then.
+              if ! on_lane "$other"; then older+=("$id"); continue; fi
+              admitted=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "admit") | .conclusion' 2>/dev/null) || admitted=""
+              if [[ "$admitted" == "success" ]]; then
+                echo "::error::run $id already builds $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
+              fi
+              continue
+            fi
+            [[ "$status" == "behind" ]] && older+=("$id")
+          done <<<"$runs"
+          [[ ${#older[@]} -gt 0 ]] || exit 0
+          # The branch may have moved while this was being worked out: replace nothing unless it still holds this commit.
+          on_lane "$COMMIT" || { echo "::warning::$LANE no longer holds $COMMIT, so nothing is replaced"; exit 0; }
+          for id in "${older[@]}"; do
+            gh run cancel "$id" -R "$GITHUB_REPOSITORY" && echo "replaced run $id, which builds a commit that $LANE has moved past or away from" || echo "::warning::run $id could not be cancelled"
+          done
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
+    needs: admit
     # The parts run at the same time, each on a kept build of its own. Windows starts and links programs slowest, so it has four.
     strategy:
       fail-fast: false
@@ -40,8 +119,6 @@ jobs:
       CRATES: ${{ inputs.crates }}
       PART: ${{ matrix.part }}
     steps:
-      - name: Refuse a commit that is not a full SHA
-        run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
@@ -156,7 +233,8 @@ jobs:
   # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per part and list of crates is all a run takes.
   only-the-newest-build:
     needs: loop
-    if: ${{ !cancelled() }}
+    # A run refused in admit kept no build, so there is nothing to tidy.
+    if: ${{ !cancelled() && needs.loop.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:

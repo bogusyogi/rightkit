@@ -8,13 +8,13 @@
 //! HTTP request body.
 //!
 //! Workers are real `LiveSession` trees created through the same
-//! `DaemonState::create_session_with_options` seam the `/sessions` and
+//! `BenchmarksCtx::create_session_with_options` seam the `/sessions` and
 //! `/sessions/{id}/fork` HTTP routes use (see
 //! `engine/src/api_sessions/lifecycle.rs`). No new spawn
 //! mechanism is introduced. Cancellation mirrors `kill_session`: signal
 //! `interrupt_tx` when present, then remove the session from the live map.
 //! Containment is checked the same way `list_sessions` (S:P... session
-//! listing) checks it: by walking `DaemonState::list_sessions()` and looking
+//! listing) checks it: by walking `BenchmarksCtx::list_sessions()` and looking
 //! for any live session whose `parent_session_id` still points at a soak
 //! root the driver already tore down.
 
@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use rightkit_agent_engine_protocol::uuid_v7;
 
-use crate::api::{DaemonState, SessionRuntimeOptions};
+use crate::api::{BenchmarksCtx, SessionRuntimeOptions};
 
 /// Parameters for one bounded soak drive. `duration` is the only knob that
 /// distinguishes a short in-test run (seconds) from a real long soak
@@ -65,7 +65,10 @@ struct WorkerTree {
 /// Async because session creation spawns the per-session event pump on the
 /// daemon's runtime: it must be called with a reactor in context, never from
 /// `spawn_blocking`.
-pub(crate) async fn drive_soak(state: &DaemonState, config: &SoakDriveConfig) -> SoakDriveOutcome {
+pub(crate) async fn drive_soak(
+    state: &BenchmarksCtx,
+    config: &SoakDriveConfig,
+) -> SoakDriveOutcome {
     let mut trees: Vec<WorkerTree> = Vec::with_capacity(config.worker_count);
 
     for index in 0..config.worker_count {

@@ -1,7 +1,7 @@
 use super::*;
 
 pub async fn fire_schedule_by_id(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     schedule_id: &str,
 ) -> Result<(), String> {
@@ -116,7 +116,7 @@ pub(super) struct ScheduledJobSpan<'a> {
 }
 
 pub(super) fn record_scheduled_job_span(
-    state: &DaemonState,
+    state: &AutomationCtx,
     session_id: &str,
     root: &Path,
     entry: &ScheduleEntry,

@@ -1,7 +1,7 @@
 use super::*;
 
 /// The skills route that starts sessions and so still holds the whole daemon state (#3891).
-pub fn skill_benchmark_routes() -> Router<DaemonState> {
+pub fn skill_benchmark_routes() -> Router<BenchmarksCtx> {
     Router::new().route(
         "/skills/proposals/{id}/run-benchmark",
         post(run_skill_proposal_benchmark_handler),

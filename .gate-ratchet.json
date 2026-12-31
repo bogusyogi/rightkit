@@ -57,7 +57,7 @@
     "crates/rightkit-license": 20606,
     "crates/rightkit-mail-engine": 24397,
     "crates/rightkit-qa": 49793,
-    "crates/rightkit-tauri-shell": 67263,
+    "crates/rightkit-tauri-shell": 66657,
     "crates/rightkit-video-project": 21290
   }
 }

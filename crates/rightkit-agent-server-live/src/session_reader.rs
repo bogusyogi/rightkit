@@ -33,6 +33,19 @@ impl SessionReader {
         }
     }
 
+    /// Every live session.
+    pub fn list(&self) -> Vec<Arc<LiveSession>> {
+        lock_recover(&self.sessions, "sessions")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// The durable store, when this daemon has one.
+    pub fn storage(&self) -> Option<&SharedStorage> {
+        self.storage.as_ref()
+    }
+
     fn live(&self, session_id: &str) -> Option<Arc<LiveSession>> {
         lock_recover(&self.sessions, "sessions")
             .get(session_id)

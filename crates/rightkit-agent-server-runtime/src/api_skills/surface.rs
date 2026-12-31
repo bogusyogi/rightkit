@@ -1,4 +1,4 @@
-use crate::api::DaemonState;
+use crate::api::BenchmarksCtx;
 use crate::api_permissions::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},

@@ -5,8 +5,6 @@ use rightkit_agent_server_access::inline_host_init;
 use rightkit_agent_server_contract::store_write;
 use rightkit_agent_server_host::{github_signin, host_identity};
 
-#[cfg(test)]
-use rightkit_agent_server_state::scratch_state;
 use rightkit_agent_server_stores::api_stores;
 
 pub mod api_cloud_forge;
@@ -26,7 +24,7 @@ mod api {
     pub(crate) use rightkit_agent_server_state::api::workspace_trust_key;
     pub(crate) use rightkit_agent_server_state::api::{
         governed_workspace_worktree_pool, lock_recover, now_iso, now_millis,
-        open_subagent_worktree_pool, DaemonState, LiveSession,
+        open_subagent_worktree_pool, LiveSession,
     };
 }
 

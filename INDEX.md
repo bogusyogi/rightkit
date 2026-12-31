@@ -59,32 +59,32 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-plugins` | crates.io | 0.2.2 | 0.2.2 | ok | agent-plugins | Agent plugin manifests, discovery and loader |
 | `rightkit-agent-policy` | crates.io | 0.2.7 | 0.2.7 | ok | agent-policy | Agent tool-use policy: permission modes, command classification, path and network rules for agent hosts |
 | `rightkit-agent-recipes` | crates.io | 0.1.5 | 0.1.5 | ok | agent-recipes | Agent recipes: reusable, parameterised task recipes with validation |
-| `rightkit-agent-server` | crates.io | 0.7.6 | 0.7.5 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
+| `rightkit-agent-server` | crates.io | 0.7.7 | 0.7.5 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
 | `rightkit-agent-server-access` | crates.io | 0.1.5 | 0.1.4 | not yet published | agent-server-access | Agent server authentication, permission checks and client leases |
-| `rightkit-agent-server-automation` | crates.io | 0.1.3 | 0.1.3 | ok | agent-server-automation | Workflow scheduling, triggers, recipes, toolsets and notifications |
+| `rightkit-agent-server-automation` | crates.io | 0.2.0 | 0.1.3 | not yet published | agent-server-automation | Workflow scheduling, triggers, recipes, toolsets and notifications |
 | `rightkit-agent-server-cli` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-cli | Agent CLI declarations, input options, command metadata and dry-run contract |
 | `rightkit-agent-server-client` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-client | Agent daemon HTTP client, session replay, terminal streams, exports and remote actions |
 | `rightkit-agent-server-collaboration` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-collaboration | Session handoff, teams, peer coordination and workspace collaboration routes |
-| `rightkit-agent-server-commands` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-commands | Command execution, slash command rendering and instruction discovery |
+| `rightkit-agent-server-commands` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-commands | Command execution, slash command rendering and instruction discovery |
 | `rightkit-agent-server-config` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-config | Agent server model selection, provider authentication and governed process launch |
-| `rightkit-agent-server-console` | crates.io | 0.1.3 | 0.1.3 | ok | agent-server-console | Interactive and headless agent sessions, execution hosts and inline MCP |
+| `rightkit-agent-server-console` | crates.io | 0.1.4 | 0.1.3 | not yet published | agent-server-console | Interactive and headless agent sessions, execution hosts and inline MCP |
 | `rightkit-agent-server-context` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.3 | 0.1.3 | ok |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
 | `rightkit-agent-server-extensions` | crates.io | 0.2.1 | 0.2.0 | not yet published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
-| `rightkit-agent-server-host` | crates.io | 0.7.6 | 0.7.5 | not yet published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
-| `rightkit-agent-server-launch` | crates.io | 0.1.3 | 0.1.2 | not yet published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
-| `rightkit-agent-server-live` | crates.io | 0.1.1 | 0.1.0 | not yet published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
+| `rightkit-agent-server-host` | crates.io | 0.7.7 | 0.7.5 | not yet published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
+| `rightkit-agent-server-launch` | crates.io | 0.1.4 | 0.1.2 | not yet published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
+| `rightkit-agent-server-live` | crates.io | 0.1.2 | 0.1.0 | not yet published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-preferences` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-preferences | Local CLI settings, persistent model selection and provider setup |
-| `rightkit-agent-server-projects` | crates.io | 0.1.3 | 0.1.3 | ok | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
+| `rightkit-agent-server-projects` | crates.io | 0.2.0 | 0.1.3 | not yet published | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
 | `rightkit-agent-server-provider` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-provider | Provider requests, inference routing, credential broker and background completions |
 | `rightkit-agent-server-run` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-run | Headless run arguments, permission receipts, streaming input and output, schemas and exit codes |
-| `rightkit-agent-server-runtime` | crates.io | 0.2.0 | 0.2.0 | ok | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
+| `rightkit-agent-server-runtime` | crates.io | 0.3.0 | 0.2.0 | not yet published | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
 | `rightkit-agent-server-services` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
-| `rightkit-agent-server-session-routes` | crates.io | 0.1.3 | 0.1.2 | not yet published | agent-server-session-routes | Session lifecycle, messages, approvals and driver routes |
-| `rightkit-agent-server-state` | crates.io | 0.1.4 | 0.1.3 | not yet published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
+| `rightkit-agent-server-session-routes` | crates.io | 0.2.0 | 0.1.2 | not yet published | agent-server-session-routes | Session lifecycle, messages, approvals and driver routes |
+| `rightkit-agent-server-state` | crates.io | 0.1.5 | 0.1.3 | not yet published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
 | `rightkit-agent-server-stdio` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-stdio | Agent Client Protocol and headless JSON-RPC over standard input and output |
 | `rightkit-agent-server-stores` | crates.io | 0.1.2 | 0.1.2 | ok | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
 | `rightkit-agent-server-supervision` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
@@ -306,7 +306,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-pty` | crates.io | 0.1.4 | 0.1.4 | ok | managed-pty | Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY. |
 | `rightkit-pty-keeper` | crates.io | 0.1.0 | 0.1.0 | ok | pty-session-keeper | Keeps named shell sessions on rightkit-pty in the user's own process so a lost connection can resume them; ConPTY on Windows. |
 | `rightkit-qa` | crates.io | 0.12.0 | 0.12.0 | ok | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
-| `rightkit-qa-host` | crates.io | 0.4.5 | 0.4.5 | ok | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
+| `rightkit-qa-host` | crates.io | 0.4.6 | 0.4.5 | not yet published | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
 | `rightkit-record` | crates.io | 0.4.3 | 0.4.3 | ok | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reddit-reader` | crates.io | 0.1.0 | 0.1.0 | ok | reddit-reader | Reddit thread reader: one anonymous GET of a subreddit listing, checked and stored per channel scope over a host-implemented store port. The host owns the on/off gate, the role gate and the store. |
 | `rightkit-reframe` | crates.io | 0.3.1 | 0.3.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
@@ -360,7 +360,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-system-monitor` | crates.io | 0.3.7 | 0.3.7 | ok | system-monitor | Live system monitoring: CPU, memory pressure, hang-proof disk listing, per-process footprint/disk I/O/GPU rows, process groups and inspection, network counters, GPU temperature and drive health. |
 | `rightkit-tauri-daemon-bridge` | crates.io | 0.1.0 | 0.1.0 | ok | tauri-daemon-bridge | The Tauri side of a loopback daemon or resident engine: command policy, typed daemon calls, event forwarding, attach and companion tie. |
 | `rightkit-tauri-domain-bridges` | crates.io | 0.1.0 | 0.1.0 | ok | tauri-domain-bridges | Optional Tauri commands for one product domain each: Agent Room and vendor CLI accounts. |
-| `rightkit-tauri-shell` | crates.io | 0.10.9 | 0.10.9 | ok | desktop-shell | Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring. |
+| `rightkit-tauri-shell` | crates.io | 0.10.11 | 0.10.9 | not yet published | desktop-shell | Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring. |
 | `rightkit-tauri-updater` | crates.io | 0.1.1 | 0.1.1 | ok | tauri-background-update | Background update checks for Tauri apps: native scheduling around tauri-plugin-updater. |
 | `rightkit-tauri-window` | crates.io | 0.1.0 | 0.1.0 | ok | tauri-window | Tauri window visibility policy, presentation, geometry persistence and restore |
 | `rightkit-terminal-ui` | crates.io | 0.4.1 | 0.4.1 | ok | terminal-ui | Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets |
@@ -452,13 +452,13 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/platform-ui` | npm | 0.4.9 | 0.4.9 | ok |  | platform-ui | Brand-neutral platform, shortcut, and window-control primitives for Right Suite apps. |
 | `@rightkit/qa` | npm | 0.9.0 | 0.9.0 | ok |  | qa-evidence | Browser observations, accessibility checks, evidence and process guards for external tests. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.2.0 | ok | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
-| `@rightkit/react-shell` | npm | 0.9.8 | 0.9.6 | not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
+| `@rightkit/react-shell` | npm | 0.9.9 | 0.9.6 | not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
 | `@rightkit/send-ui` | npm | 0.1.1 | 0.1.1 | ok |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
 | `@rightkit/settings-ui` | npm | 0.9.4 | 0.9.3 | not yet published |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | ok |  | social-ui | Social media management UI: accounts, drafts, approvals and analytics screens with their data layer. |
 | `@rightkit/system-ui` | npm | 0.4.0 | 0.4.0 | ok |  | system-ui | System views (storage, cleanup, duplicates, drive health, apps, activity) and chart helpers for desktop utility apps, over typed clients the host supplies. |
 | `@rightkit/tauri` | npm | 0.4.10 | 0.4.10 | ok |  | tauri-host-adapters | Typed host adapters for shared Right Suite Tauri commands. |
-| `@rightkit/tauri-shell` | npm | 0.1.8 | 0.1.8 | ok |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
+| `@rightkit/tauri-shell` | npm | 0.1.9 | 0.1.8 | not yet published |  | desktop-shell | Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls. |
 | `@rightkit/terminal-ui` | npm | 0.2.0 | 0.2.0 | ok |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.4.0 | 0.4.0 | ok | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/vault-extension-core` | npm | 0.5.4 | 0.5.4 | ok |  | vault-extension-core | Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules. |

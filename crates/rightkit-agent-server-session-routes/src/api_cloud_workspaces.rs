@@ -32,7 +32,7 @@ use std::io::Write;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, Once};
 
-use crate::api::DaemonState;
+use crate::api::SessionRoutesCtx;
 use rightkit_agent_server_host::github_api::{
     github_api_base, github_api_base_overridden, github_client, github_get_json, json_error,
     list_installation_repositories, resolve_token, scrub_token, GithubError,
@@ -327,7 +327,7 @@ impl Store {
 
 /// `cloud-workspaces/` beside the daemon database file; with no database path (a bare test
 /// state) the host's state root.
-fn managed_root(state: &DaemonState) -> Option<PathBuf> {
+fn managed_root(state: &SessionRoutesCtx) -> Option<PathBuf> {
     let database = state.database_path.trim();
     let base = if database.is_empty() {
         rightkit_agent_config::state_root()
@@ -408,7 +408,7 @@ pub(crate) fn recover_on_start(managed_root: &FsPath) {
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-pub fn cloud_workspace_routes() -> Router<DaemonState> {
+pub fn cloud_workspace_routes() -> Router<SessionRoutesCtx> {
     RECOVERY_ONCE.call_once(|| {
         if let Some(root) = rightkit_agent_config::state_root().map(|base| base.join(MANAGED_DIR)) {
             ensure_recovered(&root);
@@ -448,7 +448,7 @@ pub(crate) fn storage_error(message: &str) -> Response {
 }
 
 /// The store for this daemon, with restart recovery already done.
-fn store_for(state: &DaemonState) -> Result<Store, Box<Response>> {
+fn store_for(state: &SessionRoutesCtx) -> Result<Store, Box<Response>> {
     let root = managed_root(state).ok_or_else(|| {
         Box::new(json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -461,7 +461,7 @@ fn store_for(state: &DaemonState) -> Result<Store, Box<Response>> {
 }
 
 async fn create_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     body: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body)) = body else {
@@ -581,7 +581,7 @@ async fn create_handler(
     (StatusCode::ACCEPTED, Json(ws.to_json())).into_response()
 }
 
-async fn list_handler(State(state): State<DaemonState>) -> Response {
+async fn list_handler(State(state): State<SessionRoutesCtx>) -> Response {
     let store = match store_for(&state) {
         Ok(store) => store,
         Err(response) => return *response,
@@ -595,7 +595,7 @@ async fn list_handler(State(state): State<DaemonState>) -> Response {
     }
 }
 
-async fn get_handler(State(state): State<DaemonState>, Path(id): Path<String>) -> Response {
+async fn get_handler(State(state): State<SessionRoutesCtx>, Path(id): Path<String>) -> Response {
     if !valid_id(&id) {
         return bad_id();
     }
@@ -616,7 +616,7 @@ struct EventsQuery {
 }
 
 async fn events_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(query): Query<EventsQuery>,
 ) -> Response {
@@ -643,7 +643,7 @@ async fn events_handler(
 
 /// A session is not ended while it is live or still persisted un-archived. Archiving and
 /// deleting a session both take it out of those two places.
-async fn session_is_live(state: &DaemonState, session_id: &str) -> bool {
+async fn session_is_live(state: &SessionRoutesCtx, session_id: &str) -> bool {
     let live = state
         .sessions
         .lock()
@@ -668,7 +668,7 @@ async fn session_is_live(state: &DaemonState, session_id: &str) -> bool {
     .unwrap_or(false)
 }
 
-async fn delete_handler(State(state): State<DaemonState>, Path(id): Path<String>) -> Response {
+async fn delete_handler(State(state): State<SessionRoutesCtx>, Path(id): Path<String>) -> Response {
     if !valid_id(&id) {
         return bad_id();
     }
@@ -738,7 +738,7 @@ struct SessionBody {
 }
 
 async fn create_session_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Json(body): Json<SessionBody>,
 ) -> Response {

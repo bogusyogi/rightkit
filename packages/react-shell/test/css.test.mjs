@@ -130,6 +130,7 @@ test("overlays and menu scrims leave out the corner of the window buttons", () =
   assert.equal(rule.length, 1);
   assert.match(rule[0], /\.rk-overlay/);
   assert.match(rule[0], /\.rk-menu-scrim/);
+  assert.match(rule[0], /\.rk-clear-caption/);
 });
 
 // The ring had 27 widths of its own, all 2px; there is one lighter ring now.
@@ -138,4 +139,10 @@ test("every focus ring takes the one shared width and the theme's colour", () =>
   assert.ok(rings.length > 25, `found ${rings.length} rings`);
   for (const ring of rings) assert.match(ring, /var\(--rk-focus-width, 1px\)/, ring);
   assert.ok(declarations(read("shell.css")).includes("| :root | --rk-focus-width: 1px"));
+});
+
+// One title bar height in every app, 40px (31 December 2026).
+test("the title bar is 40px in every layout", () => {
+  const heights = declarations(read("shell.css")).filter((d) => d.includes("| --rk-titlebar-height:"));
+  assert.deepEqual(heights, ["| :root | --rk-titlebar-height: 40px"]);
 });

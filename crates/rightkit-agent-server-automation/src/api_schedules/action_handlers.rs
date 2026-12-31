@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn update_schedule_timezone_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -39,7 +39,7 @@ pub(super) async fn update_schedule_timezone_handler(
 }
 
 pub(super) async fn run_schedule_now_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -77,7 +77,7 @@ pub(super) async fn run_schedule_now_handler(
 }
 
 pub(super) async fn run_schedule_now_inner(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &std::path::Path,
     id: String,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -139,7 +139,7 @@ pub(super) async fn run_schedule_now_inner(
 }
 
 pub(super) async fn pause_schedule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -150,7 +150,7 @@ pub(super) async fn pause_schedule_handler(
 }
 
 pub(super) async fn resume_schedule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,
@@ -161,7 +161,7 @@ pub(super) async fn resume_schedule_handler(
 }
 
 pub(super) fn update_schedule_paused(
-    state: &DaemonState,
+    state: &AutomationCtx,
     id: String,
     q: ScheduleWorkspaceQuery,
     paused: bool,

@@ -564,6 +564,21 @@ unsafe fn dispatch_key(
     Ok(())
 }
 
+/// Do an edit of the responder chain on the web view itself. In the key window the Edit menu has done it already.
+pub fn edit_unless_key<R: Runtime>(win: &Page<R>, edit: &'static str) -> Result<(), String> {
+    on_view_before(win, ORDER_BUDGET, move |wk| unsafe {
+        let window = msg!(Id; wk, "window");
+        if window.is_null() {
+            return Err("webview has no window".to_string());
+        }
+        if msg!(bool; window, "isKeyWindow") {
+            return Ok(());
+        }
+        msg!((); wk, edit, Id = std::ptr::null_mut());
+        Ok(())
+    })
+}
+
 pub fn keys<R: Runtime>(win: &Page<R>, evs: &[KeyEv]) -> Result<(), String> {
     keys_within(win, evs, ORDER_BUDGET)
 }

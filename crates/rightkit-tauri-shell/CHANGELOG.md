@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.10.12
 
 - Add `set_badge_fill([r, g, b])`: the colour behind the unread count on the Windows taskbar button and the tray icon. The default stays red.
+
+## 0.10.11
+
+- New: `window.log` beside the window state says what happened to each window: created, close asked, close refused, hidden, closed, each with the window and the process. An app that builds a window on its own adds `create_failed` with `window_log::note`.
+- Fixed (Windows): in a hidden session a press on an element with `data-tauri-drag-region` brought the hidden app to the front too.
+
+## 0.10.10
+
+- `rk_shell_window` answers `is-maximized` with the state of the calling window.
+- Fixed (Windows): in a hidden session a press on the title bar started a window drag, which brought the hidden app to the front.
 
 ## 0.10.9
 

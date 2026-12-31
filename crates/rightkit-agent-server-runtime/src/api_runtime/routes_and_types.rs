@@ -62,7 +62,7 @@ pub fn skillopt_routes() -> Router<SkillOptCtx> {
         )
 }
 
-pub fn runtime_routes() -> Router<DaemonState> {
+pub fn runtime_routes() -> Router<RuntimeCtx> {
     let mut router = Router::new()
         .route("/runtime/learning", get(get_learning))
         .route(

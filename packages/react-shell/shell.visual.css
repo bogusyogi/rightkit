@@ -480,9 +480,9 @@ button.rk-card__header:focus-visible { outline: var(--rk-focus-width, 1px) solid
   .rk-fused__tab-button:focus-visible, .rk-fused__close:focus-visible { outline-color: Highlight; }
 }
 
-/* Desk layout: the suite desktop frame from the Right Desktop design (Porcelain). 52px title bar; the app's identity
+/* Desk layout: the suite desktop frame from the Right Desktop design (Porcelain). 40px title bar; the app's identity
    heads the sidebar; the plane is an inset sheet with an outline; the selected row and the fused page tab join it. */
-.rk-shell--desk { --rk-titlebar-height: 52px; --rk-sidebar-width: 238px; --rk-plane-radius: 14px; --rk-fused-top-gap: 10px; --rk-desk-gutter: 8px; --rk-desk-outline: var(--rk-line); }
+.rk-shell--desk { --rk-sidebar-width: 238px; --rk-plane-radius: 14px; --rk-desk-gutter: 8px; --rk-desk-outline: var(--rk-line); }
 .rk-shell--desk .rk-body { padding: 0 var(--rk-desk-gutter) var(--rk-desk-gutter) 0; }
 .rk-shell--desk.is-collapsed .rk-body, .rk-shell--desk.no-sidebar .rk-body { padding-left: var(--rk-desk-gutter); }
 .rk-shell--desk .rk-plane { border-radius: var(--rk-plane-radius); box-shadow: 0 0 0 1px var(--rk-desk-outline), 0 2px 5px rgba(0, 0, 0, .016); }

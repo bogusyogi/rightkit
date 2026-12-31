@@ -1,6 +1,6 @@
 //! Capability schemas, governed execution and CLI profiles shared by the daemon and HTTP handlers.
 
-use crate::api::{DaemonState, DriverToolRequest};
+use crate::api::DriverToolRequest;
 use rightkit_agent_coding_tools::{ToolRegistry, ToolResult};
 use rightkit_agent_engine_protocol::ToolCall;
 use serde_json::{json, Value};
@@ -27,12 +27,13 @@ pub const DRIVER_BLOCKED_TOOLS: &[&str] = &[
 ];
 
 pub async fn governed_tool_call(
-    state: &DaemonState,
+    state: &impl crate::session_control::DaemonHandle,
     session_id: &str,
     call_id: String,
     name: String,
     arguments: Value,
 ) -> ToolResult {
+    let state = crate::session_control::Daemon::daemon(state);
     let Some(live) = state.get_session(session_id) else {
         return ToolResult::error("session is no longer live");
     };

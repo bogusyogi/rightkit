@@ -9,7 +9,6 @@
 //     same id flips the original cancel (cooperative, shared registry)
 
 use axum::{
-    extract::State,
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -18,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
 use super::policy::{derive_trust_root, is_secret_leaf, looks_binary};
@@ -155,10 +153,8 @@ fn rand_u32() -> u32 {
 
 pub(crate) async fn post_workspace_search_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Json(body): Json<WorkspaceSearchRequest>,
 ) -> Result<Json<WorkspaceSearchResponse>, StatusCode> {
-    let _ = state;
     enforce_trusted_source_authority(&headers)?;
     if body.query.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
