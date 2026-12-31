@@ -343,7 +343,7 @@ pub(crate) async fn run_live_executed_bakeoff(
         candidate_roles: body.candidate_roles,
         baseline_role: body.baseline_role,
     };
-    let runtime = state.executed_bakeoff_runtime.clone();
+    let runtime: Arc<dyn ExecutedBakeoffRuntime> = Arc::new(DaemonExecutedBakeoffRuntime);
     let candidate = RuntimeBakeoffExecutor::new(
         state.clone(),
         runtime.clone(),

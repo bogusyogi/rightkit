@@ -494,6 +494,26 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-launch",
+      "capability": "agent-server-launch",
+      "summary": "Session preparation, skill discovery, execution defaults and system prompts.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The daemon and its configuration routes use the same session preparation code. Live session ownership, persistence and request authorization remain outside the setup path."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-live",
+      "capability": "agent-server-live",
+      "summary": "Live session ownership, run budgets and engine-side rewind commands.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Live sessions own admission, cancellation guards, budget counters and transcript changes. The daemon manages the roster and HTTP leases."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-log",
       "capability": "agent-server-log",
       "summary": "Agent server event storage, audit trail, observations and transcript export.",
@@ -524,6 +544,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-services",
+      "capability": "agent-server-services",
+      "summary": "Daemon resource adapters for compaction, learning, notifications and workspace state.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "The concrete daemon uses these adapters without depending on its HTTP handlers. Store formats, host policy and filesystem-watch registrations are shared with the routes."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-session",
       "capability": "agent-server-session",
       "summary": "Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands.",
@@ -531,6 +561,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Transcript reconstruction, reminders and cancellation replay serve live turns and startup recovery. Storage writes share the event authority. The server supplies plugin schemas, live permissions, transport and HTTP routes."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-state",
+      "capability": "agent-server-state",
+      "summary": "Concrete agent daemon state, session lifecycle, routing and orchestration.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns the concrete daemon and its coordinated session transitions. HTTP handlers and executable composition remain in the server. The bundled role packs move with their router."
       ]
     },
     {

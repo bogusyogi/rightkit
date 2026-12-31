@@ -192,7 +192,7 @@ mod startup_settle_tests {
                 "riskLabel": "needs-approval",
             }))
             .expect("event");
-        crate::api::append_event_via_storage_authority(
+        rightkit_agent_server_log::append_event_via_storage_authority(
             &mut store,
             "s-killed",
             1,
@@ -277,7 +277,7 @@ mod startup_settle_tests {
                 arguments_json: "{}".to_string(),
             },
         };
-        crate::api::append_event_via_storage_authority(
+        rightkit_agent_server_log::append_event_via_storage_authority(
             &mut store,
             "s-killed",
             1,
@@ -322,7 +322,7 @@ mod startup_settle_tests {
             (3, "toolCallStarted", second),
             (4, "toolResultAdded", result),
         ] {
-            crate::api::append_event_via_storage_authority(
+            rightkit_agent_server_log::append_event_via_storage_authority(
                 &mut store,
                 "s-killed",
                 seq,

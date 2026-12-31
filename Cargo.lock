@@ -11662,7 +11662,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -11704,10 +11704,14 @@ dependencies = [
  "rightkit-agent-server-contract",
  "rightkit-agent-server-driver",
  "rightkit-agent-server-host",
+ "rightkit-agent-server-launch",
+ "rightkit-agent-server-live",
  "rightkit-agent-server-log",
  "rightkit-agent-server-provider",
  "rightkit-agent-server-run",
+ "rightkit-agent-server-services",
  "rightkit-agent-server-session",
+ "rightkit-agent-server-state",
  "rightkit-agent-server-stores",
  "rightkit-agent-server-supervision",
  "rightkit-agent-server-tools",
@@ -11864,7 +11868,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-host"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -11889,6 +11893,67 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml 1.2.0+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-launch"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-api-integrations",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-orchestration",
+ "rightkit-agent-policy",
+ "rightkit-agent-recipes",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-live",
+ "rightkit-agent-server-log",
+ "rightkit-agent-server-provider",
+ "rightkit-agent-server-tools",
+ "rightkit-agent-skills",
+ "rightkit-fs",
+ "rightkit-llm",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-live"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-orchestration",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-config",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-log",
+ "rightkit-agent-server-provider",
+ "rightkit-agent-server-session",
+ "rightkit-agent-server-stores",
+ "rightkit-agent-server-supervision",
+ "rightkit-agent-server-tools",
+ "rightkit-agent-server-workspace",
+ "rightkit-fs",
+ "rightkit-hooks",
+ "rightkit-mcp",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tokio",
  "tracing",
 ]
 
@@ -11974,6 +12039,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-agent-server-services"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-attention",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-learning",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-log",
+ "rightkit-agent-server-session",
+ "rightkit-agent-server-stores",
+ "rightkit-agent-server-workspace",
+ "rightkit-agent-skills",
+ "rightkit-db",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-hooks",
+ "rightkit-http",
+ "rightkit-mcp",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "rightkit-agent-server-session"
 version = "0.1.0"
 dependencies = [
@@ -11994,6 +12093,65 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-state"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "libc 0.2.191",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-api-integrations",
+ "rightkit-agent-engine-attention",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-middleware",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-engine-tasks",
+ "rightkit-agent-learning",
+ "rightkit-agent-orchestration",
+ "rightkit-agent-plugins",
+ "rightkit-agent-policy",
+ "rightkit-agent-recipes",
+ "rightkit-agent-server-config",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-driver",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-launch",
+ "rightkit-agent-server-live",
+ "rightkit-agent-server-log",
+ "rightkit-agent-server-provider",
+ "rightkit-agent-server-services",
+ "rightkit-agent-server-session",
+ "rightkit-agent-server-stores",
+ "rightkit-agent-server-supervision",
+ "rightkit-agent-server-tools",
+ "rightkit-agent-server-workflow",
+ "rightkit-agent-server-workspace",
+ "rightkit-agent-telemetry",
+ "rightkit-agents",
+ "rightkit-bot-messaging",
+ "rightkit-child-process",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-evidence",
+ "rightkit-fs",
+ "rightkit-hooks",
+ "rightkit-llm",
+ "rightkit-mcp",
+ "rightkit-memory-client",
+ "rightkit-sandbox",
+ "rightkit-time",
+ "rightkit-workflow",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -13745,7 +13903,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-app-cli",
@@ -14975,7 +15133,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -15462,7 +15620,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",

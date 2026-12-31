@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readRouteSchemas, readWithIncludes } from "../scripts/daemon-contract/index.mjs";
+import { readRouteSchemas, readServedRoutes, readWithIncludes } from "../scripts/daemon-contract/index.mjs";
 import { OPERATION_SCHEMAS } from "../scripts/daemon-contract/helper-routes.table.mjs";
 
 const from = (file) => fileURLToPath(new URL(`../${file}`, import.meta.url));
@@ -40,6 +40,21 @@ const listsManifestRoutes = (manifestRoutes, generatedRoutes, apiContract) => {
   assert.deepEqual(duplicates(generatedRoutes), []);
   assert.match(apiContract, /DAEMON_OPENAPI_OPERATIONS\.map/);
 };
+
+test("every served daemon route has a contract or a host option and its request schema follows its handler", () => {
+  const { served, published, optionGatedUnlisted, requestSchemas } = readServedRoutes({
+    crate: from(server),
+    lockPath: from("../../Cargo.lock"),
+  });
+  assert.deepEqual(
+    sorted(served.map(({ key }) => key)),
+    sorted([...published, ...optionGatedUnlisted.map(({ key }) => key)]),
+  );
+  assert.deepEqual(requestSchemas.AddPermissionRule, {
+    required: ["pattern", "effect"],
+    closedProperties: ["effect", "pattern"],
+  });
+});
 
 test("the generated client lists the routes of the Rust endpoint manifest", () => {
   const apiContract = read("src/lib/api-contract.ts");

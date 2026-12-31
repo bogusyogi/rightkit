@@ -162,18 +162,6 @@ pub(crate) struct DiagnosticsBundleDownload {
     pub(crate) content_base64: String,
 }
 
-/// The sandbox tier a shell command in `workspace_root` runs under: the shell's own rule, so what the
-/// model is told and what the shell does cannot differ.
-pub(crate) fn effective_sandbox_tier_for_session(
-    workspace_root: &str,
-    mode: rightkit_agent_policy::PermissionMode,
-) -> rightkit_agent_policy::SandboxTier {
-    rightkit_agent_coding_tools::shell::effective_sandbox_tier(
-        FsPath::new(workspace_root),
-        Some(mode),
-    )
-}
-
 fn diagnostics_bundle_dir() -> Option<PathBuf> {
     rightkit_agent_config::state_root().map(|root| root.join("diagnostics"))
 }

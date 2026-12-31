@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.2.0 (unpublished)
+## 0.2.1
+
+- The protocol event union recognizes the harness replay event `assistantStepRecorded`.
+- Follow daemon request schemas into the crates that mount their routes. The route reader also checks the same source files in a RightKit workspace.
+
+## 0.2.0
 - `lib/utils` exports `dataUrl` and `imageSource`, the one data URL rule of the desktop composer and the browser client. Not compiled.
 - `useNewSessionForm` returns `canCreate`, the rule exported as `canCreateSession`. Moved from a host, not compiled.
 - Fixed by hand in the generated daemon client: a stray trailing comma in the operation list, and a failed request reports the body's `message` first, as the generator writes it. No test in this package compares the client with its generator; the host's does. Not run.

@@ -21,19 +21,6 @@
 
 use super::*;
 
-/// Daemon-wide hook revocation registry. Initialised lazily on first access
-/// and swappable from tests via [`replace_shared_registry`].
-pub(crate) static REGISTRY: OnceLock<std::sync::Mutex<Arc<HookRegistry>>> = OnceLock::new();
-
-/// Return a clone of the daemon-wide registry, initialising on first use.
-pub(crate) fn shared_registry() -> Arc<HookRegistry> {
-    REGISTRY
-        .get_or_init(|| std::sync::Mutex::new(Arc::new(HookRegistry::default())))
-        .lock()
-        .expect("REGISTRY mutex poisoned")
-        .clone()
-}
-
 /// Mount the operator-facing endpoints onto an Axum `Router`.
 pub(crate) fn hook_management_routes() -> Router<crate::api::DaemonState> {
     Router::new()
