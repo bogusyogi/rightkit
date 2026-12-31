@@ -3,6 +3,7 @@
 ## 0.2.1
 
 - What is read is the file that passed the checks, or nothing: a path that came to lead somewhere else in between is refused.
+- The previews of `write_file` and `multi_edit` show no file the session may not read.
 
 ## 0.2.0
 

@@ -1,5 +1,6 @@
 //! `Roots`: a set of approved folders.
 
+use rightkit_fs::canonicalize_plain;
 use rightkit_fs::contain::*;
 use std::fs;
 use std::path::{Path, PathBuf};

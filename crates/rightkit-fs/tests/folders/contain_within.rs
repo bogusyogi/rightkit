@@ -113,7 +113,7 @@ fn verbatim_and_plain_drive_paths_compare_equal() {
     let (_t, root) = root();
     let verbatim = fs::canonicalize(&root).unwrap();
     assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
-    let plain = plain_path(verbatim.clone());
+    let plain = rightkit_fs::plain_path(verbatim.clone());
     assert!(is_within(&verbatim, &plain.join("sub")));
     assert!(is_within(&plain, &verbatim.join("sub").join("new.db")));
 }
