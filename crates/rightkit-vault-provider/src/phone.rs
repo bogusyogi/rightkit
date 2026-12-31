@@ -250,6 +250,75 @@ impl Door for FileDoor<'_> {
     }
 }
 
+/// The local record of the vault that keeps this device's encryption seed. The vault seals its local records under the root
+/// key and writes them again in the same step as a new root key, so the seed cannot be left under a key that is gone.
+const ENC_SEED_RECORD: &str = "sync-device-enc-seed";
+
+/// This device's seeds, the encryption seed from the vault. `given` is one the host still keeps: the vault takes it, and
+/// `true` says that it was read back, so the host can remove its own copy. A vault that cannot take it now leaves it with
+/// the host, and the pass goes on with it.
+pub fn seeds_kept(
+    vault_path: &Path,
+    root_key: &[u8],
+    sign_seed: &[u8; 32],
+    given: Option<&[u8; 32]>,
+) -> Result<(Zeroizing<[u8; 64]>, bool), Failure> {
+    let both = |enc: &[u8]| {
+        let mut seeds = Zeroizing::new([0u8; 64]);
+        let (first, second) = seeds.split_at_mut(32);
+        first.copy_from_slice(sign_seed);
+        if enc.len() != second.len() {
+            return Err(Failure::new(
+                "vault_format",
+                "the device's sync key is not readable",
+            ));
+        }
+        second.copy_from_slice(enc);
+        Ok(seeds)
+    };
+    match (enc_seed_in(vault_path, root_key, given), given) {
+        (Ok(kept), _) => Ok((both(&kept)?, true)),
+        (Err(_), Some(given)) => Ok((both(given)?, false)),
+        (Err(failure), None) => Err(failure),
+    }
+}
+
+fn enc_seed_in(
+    vault_path: &Path,
+    root_key: &[u8],
+    given: Option<&[u8; 32]>,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    if !vault_path.exists() {
+        return Err(Failure::new("no_vault", "there is no vault to sync"));
+    }
+    let open = || -> Result<Vault, Failure> {
+        let mut vault = Vault::open(vault_path)?;
+        vault.unlock_with_root_key(root_key_from(root_key)?)?;
+        Ok(vault)
+    };
+    let _claim = claim_process(CLAIM_WAIT)?;
+    let _write = filelock::hold(vault_path)?;
+    let mut vault = open()?;
+    let kept = vault.local_record(ENC_SEED_RECORD)?;
+    let Some(given) = given else {
+        return kept.ok_or_else(|| {
+            Failure::new(
+                "not_enrolled",
+                "the vault holds no sync key of this device",
+            )
+        });
+    };
+    if kept.as_ref().is_none_or(|kept| kept.as_slice() != given) {
+        vault.set_local_record(ENC_SEED_RECORD, Some(given))?;
+        // From the file, not from memory: the host removes its copy on the strength of this.
+        vault = open()?;
+    }
+    vault
+        .local_record(ENC_SEED_RECORD)?
+        .filter(|kept| kept.as_slice() == given)
+        .ok_or_else(|| Failure::internal("the sync key was not kept"))
+}
+
 /// The codes of a recovery this device is finishing: the one that was used, and the one that replaces it.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
