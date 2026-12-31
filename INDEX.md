@@ -72,7 +72,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-contract` | crates.io | 0.1.3 | 0.1.3 | ok |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
 | `rightkit-agent-server-extensions` | crates.io | 0.2.1 | 0.2.0 | not yet published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
-| `rightkit-agent-server-host` | crates.io | 0.7.6 | 0.7.5 | not yet published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
+| `rightkit-agent-server-host` | crates.io | 0.7.7 | 0.7.5 | not yet published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
 | `rightkit-agent-server-launch` | crates.io | 0.1.4 | 0.1.2 | not yet published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
 | `rightkit-agent-server-live` | crates.io | 0.1.2 | 0.1.0 | not yet published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
