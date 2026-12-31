@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Documentation: journeys use a separate test profile that the test host passes in (OD-54). No code change.
+
 ## 0.3.6
 - Additive, moved from a host, not compiled: `SettledAppRoot`, the one app root of a process (run-mode decision, suite kept alive, one root or error for every caller).
 

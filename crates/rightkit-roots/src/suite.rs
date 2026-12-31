@@ -77,8 +77,8 @@ fn absolute(p: PathBuf) -> Result<PathBuf, SuiteError> {
 impl Suite {
     /// The real per-user suite root, always [`Suite::per_user_default`]: no environment variable
     /// (`RIGHTKIT_SUITE_ROOT`, `HOME`, `LOCALAPPDATA` or any other) redirects it, in any build.
-    /// There is no test mode (Adrian, 2026-11-03: "dev mode, is mine ... real data. snapshot and
-    /// restore."); QA protects the real data with the `rightkit-qa` snapshot and restore.
+    /// A journey runs on a separate test profile (OD-54), which its host passes in as a root; it is
+    /// never chosen here.
     pub fn resolve() -> Result<Suite, SuiteError> {
         Self::per_user_default()
     }

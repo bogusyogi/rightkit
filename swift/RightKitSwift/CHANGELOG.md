@@ -1,5 +1,10 @@
 # RightKitSwift changelog
 
+## 0.24.1 - 2026-12-31
+
+- Fixed (`RightKitAppleCredentials`): with sync on, a credential deleted on one device is gone on the others. The copy a device kept from before the deletion is no longer returned or published again, and is erased; `reconcile` reports `.erased`. A credential saved after the deletion stays. With sync off nothing changes.
+- Added (`RightKitAppleCredentials`): `modificationDate` on `AppleCredentialBackend` (default nil) and `AppleCredentialStore`.
+
 ## 0.24.0 - 2026-12-31
 
 - Added (`RightKitVaultProvider`): `VaultPhoneAccount.checkRecoveryCode(_:)` and `strength(of:about:)`, both usable before there is a vault.

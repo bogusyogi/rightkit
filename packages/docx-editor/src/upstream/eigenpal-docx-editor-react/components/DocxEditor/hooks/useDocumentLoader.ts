@@ -55,9 +55,14 @@ export function useDocumentLoader({
   // result doesn't overwrite a newer load that started while we were
   // parsing.
   const loadGenerationRef = useRef(0);
+  // Whether the document on screen was opened through the editor, not handed over in the props. The
+  // host then learns the file's own comments even when there are none; a document from the props
+  // comes with the host's list, which a load must not empty.
+  const openedHereRef = useRef(false);
 
   const loadParsedDocument = useCallback(
-    (doc: Document) => {
+    (doc: Document, openedHere: boolean) => {
+      openedHereRef.current = openedHere;
       // A document set directly ends any load still parsing: its late result must not replace this one.
       loadGenerationRef.current += 1;
       resetForNewDocument();
@@ -72,14 +77,14 @@ export function useDocumentLoader({
   );
 
   const loadBuffer = useCallback(
-    async (buffer: DocxInput): Promise<boolean> => {
+    async (buffer: DocxInput, openedHere: boolean): Promise<boolean> => {
       const generation = ++loadGenerationRef.current;
       resetForNewDocument();
       setLoadingState({ isLoading: true, parseError: null });
       try {
         const doc = await parseDocx(buffer);
         if (loadGenerationRef.current !== generation) return false;
-        loadParsedDocument(doc);
+        loadParsedDocument(doc, openedHere);
         return true;
       } catch (error) {
         if (loadGenerationRef.current !== generation) return false;
@@ -100,12 +105,12 @@ export function useDocumentLoader({
 
     if (!documentBuffer) {
       if (initialDocument) {
-        loadParsedDocument(initialDocument);
+        loadParsedDocument(initialDocument, false);
       }
       return;
     }
 
-    loadBuffer(documentBuffer);
+    loadBuffer(documentBuffer, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentBuffer, initialDocument, externalContent]);
 
@@ -134,6 +139,8 @@ export function useDocumentLoader({
     if (bodyComments.length > 0) {
       setComments(bodyComments);
       setShowCommentsSidebar(true);
+    } else if (openedHereRef.current) {
+      setComments((prev) => (prev.length > 0 ? [] : prev));
     }
     // Revision ids of tracked changes share this id space, so the counter moves past them
     // even when the file has no comments.
@@ -159,7 +166,10 @@ export function useDocumentLoader({
   ]);
 
   return {
-    loadParsedDocument,
-    loadBuffer,
+    loadParsedDocument: useCallback(
+      (doc: Document) => loadParsedDocument(doc, true),
+      [loadParsedDocument]
+    ),
+    loadBuffer: useCallback((buffer: DocxInput) => loadBuffer(buffer, true), [loadBuffer]),
   };
 }

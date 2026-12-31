@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Fixed: loading a file told a host that holds the comment list that it was empty, so a host that saves the list lost its threads. The list is reported once a file opened in the editor has loaded.
+
 ## 0.2.4
 
 - Fixed: a loaded file with the dates and title of the open one was ignored, and a save could write the old text into it.
