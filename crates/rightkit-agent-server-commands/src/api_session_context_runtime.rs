@@ -1,9 +1,8 @@
 use super::*;
-pub(crate) use rightkit_agent_server_session::reminders::*;
 
 // ── Slash commands ────────────────────────────────────────────────────────────
 
-pub(crate) async fn execute_daemon_command(
+pub async fn execute_daemon_command(
     state: &DaemonState,
     cmd: &SlashCommand,
     active_session_id: Option<&str>,

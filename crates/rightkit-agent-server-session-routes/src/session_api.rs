@@ -37,8 +37,8 @@ pub use api_session_bindings::{session_workspace_root, SessionSearchQuery};
 pub(crate) use api_session_config::{
     api_workspace_root, normalize_driver_kind, normalize_effort, normalize_mcp_channel,
     normalize_thinking_budget, require_license_feature, run_dispatched_session_entry,
-    stored_session_permission_mode, touch_session, workspace_trust_label, Attachment,
-    AwaySummaryQuery, SessionQuery, SetGoal,
+    stored_session_permission_mode, touch_session, Attachment, AwaySummaryQuery, SessionQuery,
+    SetGoal,
 };
 pub use api_session_config::{
     session_row, AfterQuery, AnswerQuestion, BindSessionSpecRequest, CreateSession,

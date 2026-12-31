@@ -484,6 +484,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-commands",
+      "capability": "agent-server-commands",
+      "summary": "Command execution, slash command rendering and instruction discovery.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Provides the shared daemon and interactive command catalog, command dispatch, formatting and capability discovery. The host composes the HTTP routes and supplies active sessions."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-config",
       "capability": "agent-server-config",
       "summary": "Agent server model selection, provider authentication and governed process launch.",

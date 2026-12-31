@@ -11702,6 +11702,7 @@ dependencies = [
  "rightkit-agent-server-cli",
  "rightkit-agent-server-client",
  "rightkit-agent-server-collaboration",
+ "rightkit-agent-server-commands",
  "rightkit-agent-server-config",
  "rightkit-agent-server-context",
  "rightkit-agent-server-contract",
@@ -11930,6 +11931,50 @@ dependencies = [
  "tower",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "rightkit-agent-server-commands"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-engine-core",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-orchestration",
+ "rightkit-agent-plugins",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-access",
+ "rightkit-agent-server-automation",
+ "rightkit-agent-server-cli",
+ "rightkit-agent-server-collaboration",
+ "rightkit-agent-server-config",
+ "rightkit-agent-server-context",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-extensions",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-launch",
+ "rightkit-agent-server-live",
+ "rightkit-agent-server-log",
+ "rightkit-agent-server-projects",
+ "rightkit-agent-server-provider",
+ "rightkit-agent-server-runtime",
+ "rightkit-agent-server-session-routes",
+ "rightkit-agent-server-state",
+ "rightkit-agent-server-stores",
+ "rightkit-agent-server-tools",
+ "rightkit-agent-skills",
+ "rightkit-agent-telemetry",
+ "rightkit-evidence",
+ "rightkit-mcp",
+ "rightkit-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

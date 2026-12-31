@@ -54,7 +54,7 @@ async fn ensure_live(state: &DaemonState, session_id: &str) {
 /// Why a restore of files was refused before it touched one: another session may be writing in
 /// the folder (EFX-2, CJ-40).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LeaseRefusal {
+pub enum LeaseRefusal {
     /// The sessions holding a lease on an overlapping folder.
     Held(Vec<String>),
     /// The leases could not be read, so none can be ruled out.

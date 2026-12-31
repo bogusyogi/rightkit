@@ -54,16 +54,13 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::hooks::hook_routes())
         .route("/internal/takeover", post(takeover_handler))
         .route("/instructions", get(get_instructions_handler))
-        .route(
-            "/context/discovery",
-            get(super::api_session_context::get_capability_discovery_handler),
-        )
+        .route("/context/discovery", get(get_capability_discovery_handler))
         .merge(memory_routes())
         .merge(notification_routes())
         .merge(remote_routes())
         .merge(settings_routes())
         .merge(crate::api_provider_auth::provider_auth_routes())
-        .merge(command_routes())
+        .merge(rightkit_agent_server_commands::api_commands::command_routes())
         .merge(mcp_routes())
         .merge(lsp_routes())
         .merge(plugin_routes())

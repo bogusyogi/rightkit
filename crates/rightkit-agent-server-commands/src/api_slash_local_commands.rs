@@ -333,8 +333,7 @@ pub(crate) async fn command_debug_config(
 // ── /statusline ─────────────────────────────────────────────────────────────
 
 /// The footer items the terminal draws, in footer order.
-pub(crate) const STATUSLINE_ITEMS: &[&str] =
-    &["cwd", "branch", "model", "ctx", "cost", "cache", "goal"];
+pub const STATUSLINE_ITEMS: &[&str] = &["cwd", "branch", "model", "ctx", "cost", "cache", "goal"];
 
 pub(crate) async fn command_statusline(
     state: &DaemonState,

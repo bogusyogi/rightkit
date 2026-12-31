@@ -406,9 +406,9 @@ pub(crate) async fn command_effort(
 }
 
 pub(crate) struct SessionModelRow {
-    pub(crate) model: String,
-    pub(crate) effort: String,
-    pub(crate) status: String,
+    pub model: String,
+    pub effort: String,
+    pub status: String,
 }
 
 pub(crate) async fn read_session_model(

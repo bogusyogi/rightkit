@@ -59,7 +59,7 @@ fn shared_table_command_rows() -> Vec<CommandRow> {
         .collect()
 }
 
-pub(crate) fn command_openapi_components() -> Map<String, Value> {
+pub fn command_openapi_components() -> Map<String, Value> {
     let mut schemas = Map::new();
 
     schemas.insert(
@@ -138,15 +138,15 @@ pub(crate) fn command_openapi_components() -> Map<String, Value> {
     schemas
 }
 
-pub(crate) fn list_commands_response_schema() -> Value {
+pub fn list_commands_response_schema() -> Value {
     json!({"type": "array", "items": {"$ref": "#/components/schemas/CommandRow"}})
 }
 
-pub(crate) fn execute_command_request_schema() -> Value {
+pub fn execute_command_request_schema() -> Value {
     json!({"$ref": "#/components/schemas/ExecuteCommandRequest"})
 }
 
-pub(crate) fn execute_command_response_schema() -> Value {
+pub fn execute_command_response_schema() -> Value {
     json!({"$ref": "#/components/schemas/CommandResult"})
 }
 
@@ -194,7 +194,7 @@ tokio::task_local! {
 /// [`execute_command_on_state`] with the caller's workspace in scope: a plugin
 /// command whose session is not stored yet (a TUI before its first turn)
 /// runs there, when that folder is an existing trusted directory.
-pub(crate) async fn execute_command_in_workspace(
+pub async fn execute_command_in_workspace(
     state: &DaemonState,
     input: &str,
     session_id: Option<&str>,
@@ -226,7 +226,7 @@ fn trusted_caller_workspace(state: &DaemonState) -> Option<String> {
 /// -> plugin commands. Non-command input and unknown names return
 /// `success: false` results rather than errors, matching the route
 /// contract; per-command failures already surface inside `CommandResult`.
-pub(crate) async fn execute_command_on_state(
+pub async fn execute_command_on_state(
     state: &DaemonState,
     input: &str,
     session_id: Option<&str>,

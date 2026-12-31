@@ -900,6 +900,7 @@ extra_reads = [
   "crates/rightkit-agent-server-access/src",
   "crates/rightkit-agent-server-automation/src",
   "crates/rightkit-agent-server-collaboration/src",
+  "crates/rightkit-agent-server-commands/src",
   "crates/rightkit-agent-server-extensions/src",
   "crates/rightkit-agent-server-projects/src",
   "crates/rightkit-agent-server-runtime/src",

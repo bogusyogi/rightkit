@@ -1,5 +1,4 @@
 use super::*;
-pub(crate) use rightkit_agent_server_live::events::now_iso;
 
 pub(crate) fn discover_instruction_files(
     workspace_root: &str,
@@ -41,9 +40,7 @@ pub(crate) fn discover_instruction_files(
     (loader, files)
 }
 
-pub(crate) async fn get_instructions_handler(
-    Query(q): Query<WorkspaceQuery>,
-) -> Json<serde_json::Value> {
+pub async fn get_instructions_handler(Query(q): Query<WorkspaceQuery>) -> Json<serde_json::Value> {
     let workspace_root = q.workspace_root.trim().to_string();
     let (loader, files) = discover_instruction_files(&workspace_root);
     let composed = if files.is_empty() {
@@ -94,7 +91,7 @@ pub(crate) struct CapabilityIndexEntry {
 }
 
 #[derive(Debug, serde::Deserialize)]
-pub(crate) struct CapabilityDiscoveryQuery {
+pub struct CapabilityDiscoveryQuery {
     #[serde(default, rename = "workspaceRoot", alias = "workspace_root")]
     workspace_root: String,
     /// Comma-separated `kind:name` identifiers. Exclusion is request-scoped:
@@ -103,7 +100,7 @@ pub(crate) struct CapabilityDiscoveryQuery {
     exclude: Option<String>,
 }
 
-pub(crate) async fn get_capability_discovery_handler(
+pub async fn get_capability_discovery_handler(
     Query(query): Query<CapabilityDiscoveryQuery>,
 ) -> Json<serde_json::Value> {
     let excluded = query

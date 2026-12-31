@@ -27,7 +27,7 @@ use rightkit_agent_skills::custom_commands::{
 /// Per-turn settings from a command's frontmatter, tied to the prompt it expanded to.
 /// `allowed_tools` holds host tool names (already mapped from Claude Code names).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TurnOverrides {
+pub struct TurnOverrides {
     pub prompt: String,
     pub allowed_tools: Vec<String>,
     pub model: Option<String>,
@@ -118,14 +118,14 @@ pub(crate) fn map_allowed_tools(
 }
 
 impl TurnOverrides {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.allowed_tools.is_empty() && self.model.is_none()
     }
 
     /// Apply to a turn's run args when `turn_prompt` carries this command's
     /// prompt. `allowed-tools` narrows the session's tools (its own list and the launch
     /// `--tools` list) for the turn; when none of them is left the session's list stands; `model` replaces the turn model.
-    pub(crate) fn apply(
+    pub fn apply(
         &self,
         turn_prompt: &str,
         allowed_tools: &mut Vec<String>,
@@ -187,7 +187,7 @@ pub(crate) fn roots_for(
 
 /// Load commands visible from `workspace` using the persisted trust store and
 /// the real user state root.
-pub(crate) fn load(workspace: &Path) -> Vec<CustomCommand> {
+pub fn load(workspace: &Path) -> Vec<CustomCommand> {
     let trusted = rightkit_agent_config::workspace_trust::is_workspace_trusted(workspace);
     let mut roots = roots_for(
         workspace,
@@ -209,7 +209,7 @@ pub(crate) fn load(workspace: &Path) -> Vec<CustomCommand> {
 
 /// Build the prompt a custom command submits: arguments, then policy-gated
 /// shell expansion, then `@file` references.
-pub(crate) fn render(
+pub fn render(
     command: &CustomCommand,
     args: &str,
     mode: PermissionMode,
@@ -374,7 +374,7 @@ fn substitute(body: &str, args: &str) -> String {
 }
 
 /// Find `name` (case-insensitive, leading `/` optional) and render it.
-pub(crate) fn expand_by_name(
+pub fn expand_by_name(
     commands: &[CustomCommand],
     name: &str,
     args: &str,
@@ -426,7 +426,7 @@ static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 const CACHE_TTL: Duration = Duration::from_secs(2);
 
 /// Record the folder the interactive session runs in (launch folder, `/cd`).
-pub(crate) fn set_active_workspace(workspace: &Path) {
+pub fn set_active_workspace(workspace: &Path) {
     *ACTIVE_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(workspace.to_path_buf());
 }
 
@@ -441,7 +441,7 @@ fn active_workspace() -> PathBuf {
 
 /// Cached commands for the active workspace (re-read every couple of seconds
 /// so a new file shows up without a restart).
-pub(crate) fn cached_commands() -> Vec<CustomCommand> {
+pub fn cached_commands() -> Vec<CustomCommand> {
     let workspace = active_workspace();
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(cache) = guard.as_ref() {
@@ -460,7 +460,7 @@ pub(crate) fn cached_commands() -> Vec<CustomCommand> {
 
 /// `(name, description)` rows for the slash popup and `/help`. Names that a
 /// built-in command already owns are dropped so a custom file never shadows one.
-pub(crate) fn popup_rows() -> Vec<(String, String)> {
+pub fn popup_rows() -> Vec<(String, String)> {
     let commands = cached_commands();
     listing(&commands)
         .into_iter()
