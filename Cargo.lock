@@ -11684,7 +11684,6 @@ dependencies = [
  "rightkit-agent-server-access",
  "rightkit-agent-server-automation",
  "rightkit-agent-server-cli",
- "rightkit-agent-server-client",
  "rightkit-agent-server-collaboration",
  "rightkit-agent-server-commands",
  "rightkit-agent-server-config",
@@ -11697,7 +11696,6 @@ dependencies = [
  "rightkit-agent-server-log",
  "rightkit-agent-server-preferences",
  "rightkit-agent-server-projects",
- "rightkit-agent-server-run",
  "rightkit-agent-server-runtime",
  "rightkit-agent-server-session",
  "rightkit-agent-server-session-routes",
@@ -11819,34 +11817,27 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
- "rightkit-agent-config",
- "rightkit-agent-engine-cli",
- "rightkit-agent-policy",
- "rightkit-agent-server-contract",
- "rightkit-agent-server-host",
- "rightkit-agent-skills",
- "rightkit-terminal-ui",
- "serde_json",
-]
-
-[[package]]
-name = "rightkit-agent-server-client"
-version = "0.1.0"
-dependencies = [
  "futures-util",
+ "jsonschema",
+ "rightkit-agent-coding-tools",
  "rightkit-agent-config",
  "rightkit-agent-daemon",
+ "rightkit-agent-engine-cli",
+ "rightkit-agent-engine-protocol",
  "rightkit-agent-policy",
- "rightkit-agent-server-cli",
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
- "rightkit-agent-server-run",
  "rightkit-agent-server-supervision",
+ "rightkit-agent-server-tools",
+ "rightkit-agent-skills",
+ "rightkit-bot-messaging",
  "rightkit-daemon",
+ "rightkit-fs",
  "rightkit-http",
+ "rightkit-terminal-ui",
  "serde",
  "serde_json",
  "tokio",
@@ -11993,7 +11984,6 @@ dependencies = [
  "rightkit-agent-policy",
  "rightkit-agent-server-access",
  "rightkit-agent-server-cli",
- "rightkit-agent-server-client",
  "rightkit-agent-server-collaboration",
  "rightkit-agent-server-commands",
  "rightkit-agent-server-config",
@@ -12004,7 +11994,6 @@ dependencies = [
  "rightkit-agent-server-log",
  "rightkit-agent-server-preferences",
  "rightkit-agent-server-projects",
- "rightkit-agent-server-run",
  "rightkit-agent-server-runtime",
  "rightkit-agent-server-session",
  "rightkit-agent-server-session-routes",
@@ -12259,25 +12248,6 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "rightkit-agent-server-run"
-version = "0.1.0"
-dependencies = [
- "jsonschema",
- "rightkit-agent-coding-tools",
- "rightkit-agent-config",
- "rightkit-agent-engine-protocol",
- "rightkit-agent-policy",
- "rightkit-agent-server-cli",
- "rightkit-agent-server-host",
- "rightkit-agent-server-tools",
- "rightkit-bot-messaging",
- "rightkit-fs",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

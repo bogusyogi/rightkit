@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 413 (56 with fingerprints, 357 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 411 (56 with fingerprints, 355 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -51,7 +51,6 @@ Capabilities: 413 (56 with fingerprints, 357 declaration-only). Internal owners 
 | agent-server-access | `rightkit-agent-server-access` | none | declaration-only | 0 | rightkit-agent-server-access: published 0.1.4 (crates.io) |
 | agent-server-automation | `rightkit-agent-server-automation` | none | declaration-only | 0 | rightkit-agent-server-automation: published 0.1.3 (crates.io) |
 | agent-server-cli | `rightkit-agent-server-cli` | none | declaration-only | 0 | rightkit-agent-server-cli: published 0.1.0 (crates.io) |
-| agent-server-client | `rightkit-agent-server-client` | none | declaration-only | 0 | rightkit-agent-server-client: none recorded |
 | agent-server-collaboration | `rightkit-agent-server-collaboration` | none | declaration-only | 0 | rightkit-agent-server-collaboration: published 0.1.1 (crates.io) |
 | agent-server-commands | `rightkit-agent-server-commands` | none | declaration-only | 0 | rightkit-agent-server-commands: published 0.1.1 (crates.io) |
 | agent-server-config | `rightkit-agent-server-config` | none | declaration-only | 0 | rightkit-agent-server-config: published 0.1.0 (crates.io) |
@@ -63,7 +62,6 @@ Capabilities: 413 (56 with fingerprints, 357 declaration-only). Internal owners 
 | agent-server-log | `rightkit-agent-server-log` | none | declaration-only | 0 | rightkit-agent-server-log: published 0.1.0 (crates.io) |
 | agent-server-preferences | `rightkit-agent-server-preferences` | none | declaration-only | 0 | rightkit-agent-server-preferences: published 0.1.1 (crates.io) |
 | agent-server-projects | `rightkit-agent-server-projects` | none | declaration-only | 0 | rightkit-agent-server-projects: published 0.1.3 (crates.io) |
-| agent-server-run | `rightkit-agent-server-run` | none | declaration-only | 0 | rightkit-agent-server-run: none recorded |
 | agent-server-runtime | `rightkit-agent-server-runtime` | none | declaration-only | 0 | rightkit-agent-server-runtime: published 0.2.0 (crates.io) |
 | agent-server-services | `rightkit-agent-server-services` | none | declaration-only | 0 | rightkit-agent-server-services: published 0.1.1 (crates.io) |
 | agent-server-session | `rightkit-agent-server-session` | none | declaration-only | 0 | rightkit-agent-server-session: published 0.1.1 (crates.io) |
