@@ -83,7 +83,13 @@ pub async fn post_message(
             "none",
         ));
     }
-    crate::api_session_handoff::recover_orphaned_handoff(&state, &id).await;
+    rightkit_agent_server_live::handoff::recover_orphaned_handoff(
+        state.handoff_intake_is_fenced(&id),
+        state.storage.as_ref(),
+        state.get_session(&id),
+        &id,
+    )
+    .await;
     if state.handoff_intake_is_fenced(&id) {
         let correlation_id = rightkit_agent_engine_protocol::uuid_v7();
         return Err(machine_error(

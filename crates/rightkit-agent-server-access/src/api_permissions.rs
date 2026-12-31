@@ -98,15 +98,6 @@ pub struct WorkspaceTrustQuery {
 }
 
 #[derive(Deserialize)]
-pub struct AddPersistentPermissionRule {
-    pub scope: String,
-    pub pattern: String,
-    pub effect: String,
-    #[serde(rename = "workspaceRoot", alias = "workspace_root")]
-    pub workspace_root: Option<String>,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetWorkspaceTrust {
     pub workspace_root: String,

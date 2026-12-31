@@ -5,6 +5,7 @@ use rightkit_agent_server_host::{harness_options, host_identity};
 use rightkit_agent_server_provider::provider_client;
 use rightkit_agent_server_tools::session_tool_catalog;
 
+pub mod accounts;
 pub mod defaults;
 pub mod execution;
 pub mod prompt;

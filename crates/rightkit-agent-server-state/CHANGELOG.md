@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Goes with `rightkit-agent-server-host` 0.7.6; nothing else changed.
+
 ## 0.1.3
 
 - Add `DaemonState::skills_ctx`; `workspace_trust_record` delegates to the stores crate's `WorkspaceTrustRecords`.

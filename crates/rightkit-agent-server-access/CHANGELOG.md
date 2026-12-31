@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Adding a stored permission rule moved to `rightkit-agent-server-services::permission_rules`; `AddPersistentPermissionRule` and `add_persistent_permission_rule` are re-exported from `api_permissions`.
+
 ## 0.1.4
 
 - The guest-link store and the strict owner-auth switch moved to `rightkit-agent-server-host`; both are re-exported at their old paths.

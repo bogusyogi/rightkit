@@ -5,19 +5,16 @@ pub(super) use rightkit_agent_server_live::live_session::permission_mode_label;
 pub use rightkit_agent_server_live::live_session::{
     live_session_permission_mode, live_session_permission_mode_wire,
 };
+pub use rightkit_agent_server_services::permission_rules::{
+    add_persistent_permission_rule, AddPersistentPermissionRule,
+};
+pub(super) use rightkit_agent_server_services::permission_rules::{
+    permission_decision_label, permission_rule_update_status, persistent_permission_rule_row,
+    validate_persistent_permission_rule,
+};
 pub use rightkit_agent_server_services::project::{
     project_rule_key, project_rule_slots, project_rules_for,
 };
-
-pub(super) fn permission_decision_label(
-    decision: rightkit_agent_policy::PermissionDecision,
-) -> &'static str {
-    match decision {
-        rightkit_agent_policy::PermissionDecision::Allow => "allow",
-        rightkit_agent_policy::PermissionDecision::Ask => "ask",
-        rightkit_agent_policy::PermissionDecision::Deny => "deny",
-    }
-}
 
 pub(super) fn permission_rule_source_label(
     source: rightkit_agent_policy::RuleSource,
@@ -39,21 +36,6 @@ pub(super) fn permission_rule_row(
         "pattern": &rule.pattern,
         "effect": permission_decision_label(rule.effect),
         "source": permission_rule_source_label(rule.source),
-    })
-}
-
-pub(super) fn persistent_permission_rule_row(
-    index: usize,
-    rule: &PersistentPermissionRule,
-    scope: &str,
-    workspace_root: Option<&str>,
-) -> serde_json::Value {
-    serde_json::json!({
-        "index": index,
-        "pattern": &rule.pattern,
-        "effect": &rule.effect,
-        "scope": scope,
-        "workspaceRoot": workspace_root,
     })
 }
 
@@ -119,21 +101,4 @@ pub(super) fn validate_permission_rule_store(
         }
     }
     Ok(())
-}
-
-pub(super) fn validate_persistent_permission_rule(
-    rule: &PersistentPermissionRule,
-) -> Result<(), String> {
-    if rule.pattern.trim().is_empty() {
-        return Err("empty permission rule pattern".to_string());
-    }
-    let effect = parse_permission_decision(&rule.effect)
-        .ok_or_else(|| "invalid permission rule effect".to_string())?;
-    rightkit_agent_policy::Rule::new(
-        rule.pattern.clone(),
-        effect,
-        rightkit_agent_policy::RuleSource::User,
-    )
-    .validate()
-    .map_err(|e| e.to_string())
 }

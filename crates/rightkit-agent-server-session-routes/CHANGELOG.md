@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- No longer depends on `rightkit-agent-server-access`, `-extensions` or `-collaboration`: stored rules come from `-services`, accounts from `-launch`, handoff recovery and deleted-session clean-up from `-live`.
+
 ## 0.1.2
 
 - No longer depends on `rightkit-agent-server-automation` or `-projects`; items it took through them, and through `-access`, come from the crates that own them.
