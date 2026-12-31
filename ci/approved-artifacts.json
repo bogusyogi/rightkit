@@ -1518,6 +1518,14 @@
       "sha256": "05bc4d2d9f84817874a3779db07ff1251f68b70fdcb8e52d6be7b740bd2441f9",
       "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.24.0; it blocked three times on the license resolver, each point changed and tested, and approved f6bed464e7. It ran no tests; right-publish swift publish builds and tests the commit.",
       "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3951"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.25.0",
+      "sha256": "b23a5586f1969dd55749e92a5338d1404a235645eb76784f124587a8968e15ac",
+      "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.24.1; it blocked four times on the device keys read before Face ID, the early download then went over to the signing seed alone, and it approved 99b9c91ba9d5 and 08e4f92ebb18 (same Swift files). It ran no tests; right-publish swift publish builds and tests the commit.",
+      "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3950"
     }
   ]
 }
