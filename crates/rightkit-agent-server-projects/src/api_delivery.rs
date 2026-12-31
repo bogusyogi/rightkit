@@ -346,7 +346,7 @@ async fn get_delivery_status_handler(
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| default_workspace_root());
+        .unwrap_or_else(default_workspace_root);
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -470,7 +470,7 @@ async fn list_branches_handler(
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| default_workspace_root());
+        .unwrap_or_else(default_workspace_root);
     let host = parse_host_kind(query.host.as_deref());
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
@@ -488,7 +488,7 @@ pub async fn list_worktrees_handler(
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| default_workspace_root());
+        .unwrap_or_else(default_workspace_root);
     let host = parse_host_kind(query.host.as_deref());
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);

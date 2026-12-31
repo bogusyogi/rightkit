@@ -472,7 +472,7 @@ async fn list_environments_handler(
     let workspace_root = query
         .workspace_root
         .clone()
-        .unwrap_or_else(|| default_workspace_root());
+        .unwrap_or_else(default_workspace_root);
     if !enforce_workspace_root(&workspace_root) {
         return Err(StatusCode::BAD_REQUEST);
     }
