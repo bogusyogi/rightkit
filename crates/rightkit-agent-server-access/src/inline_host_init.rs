@@ -220,18 +220,7 @@ pub(crate) fn sync_inline_workspace_trust(workspace_root: &str) {
     );
 }
 
-/// Read workspace trust from the canonical persisted trust store. The CLI and
-/// TUI share the same JSON store used by the workspace-trust API.
-pub fn workspace_trust_for(workspace_root: &str) -> rightkit_agent_policy::WorkspaceTrust {
-    use rightkit_agent_policy::WorkspaceTrust;
-
-    // Rule 60: the nearest recorded ancestor decides.
-    let path = crate::api_stores::default_workspace_trust_store_path();
-    let store = crate::api_stores::load_workspace_trust_store(&path);
-    rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
-        .and_then(|record| crate::api::parse_workspace_trust_label(&record.trust))
-        .unwrap_or(WorkspaceTrust::Untrusted)
-}
+pub use rightkit_agent_server_stores::api_stores::workspace_trust_for;
 
 /// Persist an explicit user trust decision through the existing workspace
 /// trust store, preserving other workspaces' records (read-modify-write under

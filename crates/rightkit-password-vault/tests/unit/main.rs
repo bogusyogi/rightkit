@@ -1,3 +1,4 @@
+mod compare_tests;
 #[cfg(feature = "engine")]
 mod engine_tests;
 mod form_tests;

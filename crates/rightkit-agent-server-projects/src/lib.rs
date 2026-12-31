@@ -20,7 +20,6 @@ pub mod api_worktree_pool;
 
 mod api_permissions {
     pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
-    pub(crate) use rightkit_agent_server_stores::api_stores::strip_verbatim_prefix;
 }
 mod api {
     #[cfg(test)]

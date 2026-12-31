@@ -357,6 +357,10 @@ impl Bg {
         set_member(&mut out, "exists", flag("exists").into());
         set_member(&mut out, "unlocked", flag("unlocked").into());
         if !flag("unlocked") {
+            // Only an app that says so takes the device unlock away; an older one says nothing.
+            if status.get("device_unlock_ready") == Some(&Value::Bool(false)) {
+                set_member(&mut out, "deviceUnlock", false.into());
+            }
             return Ok(out);
         }
         let gesture = self.core.mode().gesture;

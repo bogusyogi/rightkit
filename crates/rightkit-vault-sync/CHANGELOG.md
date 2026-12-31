@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- `HttpSyncServer::trouble` says whether the latest request got no answer (`ServerTrouble::Unanswered`) or a server that could not serve it (`ServerTrouble::Unavailable`).
+
 ## 0.3.8
 
 - `driver::unsent_in`: the rule behind `vault.sync.set_aside`'s `unsent`, for a host with no `SyncHost`.

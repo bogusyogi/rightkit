@@ -24,6 +24,8 @@ impl Upstream for &Engine {
                 Ok(json!({ "code": "123456", "valid_for_seconds": 9, "period": 30, "seed": "no" }))
             }
             "vault.generate" => Ok(json!({ "value": "made-up", "entropy_bits": 90 })),
+            "vault.status" => Ok(json!({ "exists": true, "unlocked": false, "account": "no",
+                "device_unlock": { "state": "enrolled", "mechanism": "no" } })),
             "vault.fill.list" => Ok(
                 json!({ "items": [{ "id": "c", "title": "Card", "label": "4242", "number": "no" }] }),
             ),
@@ -101,6 +103,16 @@ fn result(reply: &Value) -> Value {
 
 fn error(reply: &Value) -> Option<&str> {
     reply.pointer("/error/code")?.as_str()
+}
+
+#[test]
+fn status_says_only_whether_the_device_unlock_is_ready() {
+    let engine = Engine::default();
+    let status = ask(&engine, "status", json!({}));
+    assert_eq!(
+        result(&status),
+        json!({ "exists": true, "unlocked": false, "device_unlock_ready": true })
+    );
 }
 
 #[test]

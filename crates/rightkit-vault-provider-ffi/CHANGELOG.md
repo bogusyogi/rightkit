@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- `rkvp_phone_account` takes `op: "check_recovery_code"` and `op: "strength"`. `recover` refuses a code of the wrong form before it spends the Cloudflare proof.
+- `rkvp_phone_sync` answers `waiting_to_upload` and, when the connection or the sign-in stopped the pass, `blocked_by`.
+- Requires `rightkit-vault-provider` 0.2.5 and `rightkit-vault-sync` 0.3.9. ABI 10 is unchanged.
+
 ## 0.6.1
 
 - Requires `rightkit-vault-provider` 0.2.4. ABI 10 is unchanged.

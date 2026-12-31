@@ -107,10 +107,23 @@ export interface ConflictHead {
   summary: ConflictSummary | null;
 }
 
+/** One field across the heads of a conflict, as the engine compared them. */
+export interface ConflictField {
+  name: string;
+  /** `item` is a part of the item itself (title, folder and so on); `field` is one of its named fields. */
+  place: "item" | "field";
+  secret: boolean;
+  changed: boolean;
+  /** One per head, in the order of `heads`, null where a head has none. Never present for a secret. */
+  values?: unknown[];
+}
+
 export interface VaultConflict {
   id: string;
   collection: string;
   heads: ConflictHead[];
+  /** Absent from an older engine. */
+  fields?: ConflictField[];
 }
 
 export interface PairDone {

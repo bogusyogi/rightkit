@@ -9,15 +9,7 @@ pub fn workspace_mcp_config_path(workspace_root: &str) -> Option<PathBuf> {
     }
 }
 
-pub fn read_mcp_config_file(
-    path: &FsPath,
-) -> Result<rightkit_mcp::agent_mcp::McpConfigFile, String> {
-    if !path.exists() {
-        return Ok(rightkit_mcp::agent_mcp::McpConfigFile::default());
-    }
-    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str::<rightkit_mcp::agent_mcp::McpConfigFile>(&raw).map_err(|e| e.to_string())
-}
+pub use rightkit_agent_server_tools::mcp_config::read_mcp_config_file;
 
 /// Read a config file for LISTING: an entry that does not parse is skipped and named instead of
 /// failing the whole file (EXT-05). Only listings use this; a read-modify-write (save, delete)

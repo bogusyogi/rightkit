@@ -19,7 +19,11 @@ pub fn view(state: &Value, tab_id: &Value) -> Value {
         return json!({ "kind": "noVault" });
     }
     if !flag("unlocked") {
-        return json!({ "kind": "appLocked" });
+        let mut view = json!({ "kind": "appLocked" });
+        if state.get("deviceUnlock") == Some(&Value::Bool(false)) {
+            view["deviceUnlock"] = false.into();
+        }
+        return view;
     }
     let document = state.get("documentId").and_then(Value::as_str);
     let message = |kind: &str, extra: Vec<(&str, Value)>| {
