@@ -27,13 +27,13 @@ const nextKey = (rows: readonly FieldRow[]): number => Math.max(-1, ...rows.map(
 
 /**
  * The rows for a record type's plain fields come first, one per field, even when empty. Rows that are not part of the
- * type stay after them, unchanged.
+ * type stay after them when they hold something or have no name yet: an empty named one is a box of the type before.
  */
 export function withTemplateRows(rows: readonly FieldRow[], fields: readonly TemplateField[]): FieldRow[] {
   let key = nextKey(rows);
   const plain = fields.filter((f) => !f.secret).map((f) => f.name);
   const fixed = plain.map((name) => rows.find((r) => r.name === name) ?? { key: key++, name, value: "" });
-  return [...fixed, ...rows.filter((r) => !plain.includes(r.name))];
+  return [...fixed, ...rows.filter((r) => !plain.includes(r.name) && (r.value !== "" || r.name === ""))];
 }
 
 /** What a form becomes once the record types are read: the type it follows, and its rows without the managed ones. */
