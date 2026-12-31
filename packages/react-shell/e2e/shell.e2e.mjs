@@ -37,6 +37,28 @@ describe("app-shell in real headless Chrome (muted)", { timeout: 60_000 }, () =>
     assert.equal(await exists(".rk-caption__close"), true);
   });
 
+  it("keeps the window buttons clickable under any layer, follows the maximized state and reports a refused close", async () => {
+    await open("p=windows&t=light&refuse=1");
+    const count = async (line) => (await log()).split("\n").filter((l) => l === line).length;
+    const closeHit = "(() => { const r = document.querySelector('.rk-caption__close').getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.rk-caption__close'); })()";
+    const cover = (cls) => page.eval(`(() => { document.getElementById('cover')?.remove(); const d = document.createElement('div'); d.id = 'cover'; d.className = ${JSON.stringify(cls)}; d.style.cssText = 'position:fixed;inset:0;z-index:999'; document.body.append(d); })()`);
+    await cover("");
+    assert.equal(await page.eval(closeHit), false, "a plain layer covers the button");
+    for (const cls of ["rk-clear-caption", "rk-overlay", "rk-menu-scrim"]) {
+      await cover(cls);
+      assert.equal(await page.eval(closeHit), true, cls);
+      assert.equal(await page.eval("document.elementFromPoint(innerWidth / 2, 10).id"), "cover", `${cls} still covers the rest of the bar`);
+    }
+    await page.click(".rk-caption__close");
+    assert.equal(await count("window:close"), 1);
+    await page.waitFor("document.getElementById('log').textContent.includes('refused:close:refused by host')");
+    assert.equal(await exists("[data-rk-restore]"), false);
+    await page.click(".rk-caption__btn:nth-child(2)");
+    await page.waitFor("!!document.querySelector('[data-rk-restore]')");
+    await page.click(".rk-caption__btn:nth-child(2)");
+    await page.waitFor("!document.querySelector('[data-rk-restore]')");
+  });
+
   it("navigates by click and arrow keys, and keeps one roving tab stop", async () => {
     await open("p=macos&t=light");
     await page.click("[data-nav-id=jobs]");
