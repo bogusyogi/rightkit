@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.8
+
+- Fixed: the package on crates.io left out the picture of the count's digits, so 0.10.7 did not compile.
+
 ## 0.10.7
 
 - Calls that see one engine death restart the engine once, and an engine spawned during shutdown is stopped.
