@@ -173,8 +173,11 @@ pub fn rk_shell_window(
     webview: Webview<Wry>,
     action: String,
     window: Window<Wry>,
-) -> Result<(), String> {
+) -> Result<Option<bool>, String> {
     guard_command(&webview, "rk_shell_window").map_err(|e| e.to_string())?;
+    if action == "is-maximized" {
+        return window.is_maximized().map(Some).map_err(|e| e.to_string());
+    }
     let may_change_state = crate::lifecycle::may_change_state(
         window.app_handle(),
         window.is_visible().unwrap_or(false),
@@ -231,7 +234,7 @@ pub fn rk_shell_window(
         "start-drag" => window.start_dragging().map_err(|e| e.to_string()),
         other => return Err(format!("unknown window action {other}")),
     };
-    r
+    r.map(|()| None)
 }
 
 /// Close the calling window past the app's close hook (see `ShellBuilder::on_close_requested`): the

@@ -44,7 +44,15 @@ const groups: NavGroup[] = [
   { title: "Library", items: [{ id: "jobs", label: "Jobs", icon: dot, badge: "2" }, { id: "gallery", label: "Gallery", icon: dot }] },
 ];
 const noop = async () => {};
-const win = { minimize: noop, toggleMaximize: noop, close: noop };
+// `refuse=1`: a host that refuses to close. `window.__max` is the host's maximized state.
+const host = window as unknown as { __max?: boolean };
+const win = {
+  minimize: noop,
+  toggleMaximize: async () => { log("window:maximize"); host.__max = !host.__max; window.dispatchEvent(new Event("resize")); },
+  close: async () => { log("window:close"); if (q.has("refuse")) throw new Error("refused by host"); },
+  isMaximized: async () => host.__max === true,
+  onRefused: (action: string, error: unknown) => log(`refused:${action}:${(error as Error).message}`),
+};
 const log = (line: string) => {
   const out = document.getElementById("log");
   if (out) out.textContent += `${line}\n`;

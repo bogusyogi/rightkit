@@ -130,6 +130,7 @@ test("overlays and menu scrims leave out the corner of the window buttons", () =
   assert.equal(rule.length, 1);
   assert.match(rule[0], /\.rk-overlay/);
   assert.match(rule[0], /\.rk-menu-scrim/);
+  assert.match(rule[0], /\.rk-clear-caption/);
 });
 
 // The ring had 27 widths of its own, all 2px; Adrian asked for one much lighter ring (31 December 2026).
