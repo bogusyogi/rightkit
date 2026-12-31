@@ -455,7 +455,11 @@ fn a_pass_tells_how_many_changes_still_wait_to_be_sent() -> R {
     held(&server.0).ops.clear();
     let status = run(&phone, &server, &desktop.account, &root, None)?;
     assert_eq!(status.get("state"), Some(&json!("halted")), "{status}");
-    assert_eq!(status.get("waiting_to_upload"), Some(&json!(null)), "{status}");
+    assert_eq!(
+        status.get("waiting_to_upload"),
+        Some(&json!(null)),
+        "{status}"
+    );
     Ok(())
 }
 

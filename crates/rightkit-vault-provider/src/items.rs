@@ -1036,9 +1036,7 @@ fn strength(asked: &StrengthArgs) -> Answer {
 pub fn password_strength(password: &str, about: &[String]) -> Result<Strength, Failure> {
     if password.len() > MAX_PASSWORD_BYTES
         || about.len() > 8
-        || about
-            .iter()
-            .any(|a| a.chars().count() > MAX_TITLE_CHARS)
+        || about.iter().any(|a| a.chars().count() > MAX_TITLE_CHARS)
     {
         return Err(Failure::malformed("the password is too long"));
     }
@@ -1420,7 +1418,10 @@ mod tests {
     fn a_favorite_is_set_by_a_save_shown_and_kept_until_named_again() -> TestResult {
         let f = Fixture::new()?;
         let id = f.login("Example")?;
-        assert_eq!(*at(&f.ask(json!({"op": "browse"}))?, "/rows/0/favorite"), false);
+        assert_eq!(
+            *at(&f.ask(json!({"op": "browse"}))?, "/rows/0/favorite"),
+            false
+        );
         let edit = |favorite: Option<bool>| {
             let mut draft = json!({"id": id, "kind": "login", "title": "Example",
                 "username": "pat@example.com"});
@@ -1433,7 +1434,10 @@ mod tests {
             f.ask(edit(named))?;
             let item = f.ask(json!({"op": "item", "id": id}))?;
             assert_eq!(*at(&item, "/favorite"), stored);
-            assert_eq!(*at(&f.ask(json!({"op": "browse"}))?, "/rows/0/favorite"), stored);
+            assert_eq!(
+                *at(&f.ask(json!({"op": "browse"}))?, "/rows/0/favorite"),
+                stored
+            );
         }
         Ok(())
     }

@@ -27,9 +27,7 @@ enum Request {
         pending: String,
     },
     /// Whether `recovery_code` has the form recovery reads; ask before the Cloudflare sign-in is spent. Reads no file.
-    CheckRecoveryCode {
-        recovery_code: String,
-    },
+    CheckRecoveryCode { recovery_code: String },
     /// The `strength` op of the vault's items, for a password typed before there is a vault. Reads no file.
     Strength {
         password: String,
