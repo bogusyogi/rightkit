@@ -818,7 +818,8 @@ pub(crate) async fn list_pending(
             .filter(|(_, sender)| !sender.is_closed())
             .map(|(question_id, _)| question_id.clone())
             .collect();
-    let questions = rightkit_agent_server_live::signals::pending_question_rows(&id, &question_ids);
+    let questions =
+        rightkit_agent_server_session::signals::pending_question_rows(&id, &question_ids);
     let mut plans: Vec<String> = lock_recover(&live.pending_plans, "session.pending_plans")
         .iter()
         .filter(|(_, sender)| !sender.is_closed())

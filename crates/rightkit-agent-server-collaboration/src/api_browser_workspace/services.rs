@@ -746,7 +746,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     // A deleted session's pause, policy, action log and annotations go with it.
-    rightkit_agent_server_live::session_end::on_session_deleted(|session_id| {
+    rightkit_agent_server_session::session_end::on_session_deleted(|session_id| {
         Box::pin(async move { forget_browser_session(&session_id).await })
     });
     super::routes::browser_workspace_routes(

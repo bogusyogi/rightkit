@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.2.0
 
 - Breaking: the collaboration routes, the slash-command renderers and the daily analyzer hold `ctx::CollaborationCtx` in place of the whole daemon state; `daemon_browser_workspace_routes` returns a router for any state.

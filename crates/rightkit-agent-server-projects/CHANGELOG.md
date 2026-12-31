@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.2.1
 
 - Follows `rightkit-agent-server-access` 0.2.0.

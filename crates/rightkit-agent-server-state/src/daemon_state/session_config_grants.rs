@@ -889,7 +889,7 @@ pub(super) fn subagent_may_write(
     });
     for name in [configured, from_pack].into_iter().flatten() {
         if let Ok(profile) =
-            rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(
+            rightkit_agent_server_session::defaults::resolve_toolset_profile_with_config(
                 &name, config,
             )
         {
@@ -1221,7 +1221,7 @@ impl rightkit_agent_coding_tools::SubagentSpawner for DaemonState {
             .agents
             .get(role)
             .and_then(|agent| {
-                rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(
+                rightkit_agent_server_session::defaults::resolve_toolset_profile_with_config(
                     agent.toolset.trim(),
                     &config,
                 )

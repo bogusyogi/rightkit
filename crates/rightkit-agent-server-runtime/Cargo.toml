@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-runtime"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Daemon health, diagnostics, skills and optional evaluation routes"
@@ -15,15 +15,14 @@ path = "src/lib.rs"
 
 [features]
 route-sources = []
-benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-state/benchmarks"]
+benchmarks = ["rightkit-agent-server-session/benchmarks", "rightkit-agent-server-state/benchmarks"]
 
 [dependencies]
 rightkit-agent-engine-runtime-middleware = { version = "0.1.5", path = "../rightkit-agent-engine-runtime-middleware" }
 rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
-rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
+rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-tools = { version = "0.1.1", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-supervision = { version = "0.1.1", path = "../rightkit-agent-server-supervision" }

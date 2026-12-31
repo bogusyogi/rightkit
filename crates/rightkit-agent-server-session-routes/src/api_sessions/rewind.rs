@@ -14,11 +14,11 @@
 //!   process changed since is left alone and reported as a conflict.
 //! - **both**.
 
-pub use rightkit_agent_server_live::rewind::RewindRequest;
-use rightkit_agent_server_live::rewind::{
+pub use rightkit_agent_server_session::reminders::strip_system_reminders;
+pub use rightkit_agent_server_session::rewind::RewindRequest;
+use rightkit_agent_server_session::rewind::{
     history_revision, rewindable, select_point, RedoStash, RemovedTails,
 };
-pub use rightkit_agent_server_session::reminders::strip_system_reminders;
 use std::collections::HashMap;
 
 use rightkit_agent_engine_protocol::{ProtocolEvent, TranscriptMessage};

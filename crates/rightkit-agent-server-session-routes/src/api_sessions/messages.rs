@@ -3,9 +3,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Json,
 };
-pub use rightkit_agent_server_live::signals::publish_turn_finished;
-use rightkit_agent_server_live::steering;
-pub use rightkit_agent_server_live::steering::retire_steering_queue;
+pub use rightkit_agent_server_session::signals::publish_turn_finished;
+use rightkit_agent_server_session::steering;
+pub use rightkit_agent_server_session::steering::retire_steering_queue;
 
 use rightkit_agent_engine_core::agents::is_website_task;
 use rightkit_agent_engine_protocol::{ContentTrust, ProtocolEvent, TranscriptMessage};
@@ -83,7 +83,7 @@ pub async fn post_message(
             "none",
         ));
     }
-    rightkit_agent_server_live::handoff::recover_orphaned_handoff(
+    rightkit_agent_server_session::handoff::recover_orphaned_handoff(
         state.handoff_intake_is_fenced(&id),
         state.storage.as_ref(),
         state.get_session(&id),
@@ -203,7 +203,7 @@ pub async fn post_message(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
     {
-        rightkit_agent_server_live::presence::supervisor_attach_session(client_id, &id);
+        rightkit_agent_server_session::presence::supervisor_attach_session(client_id, &id);
     }
 
     let correlation_id = rightkit_agent_engine_protocol::uuid_v7();
@@ -1187,7 +1187,7 @@ pub async fn pause_goal(
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.trim().is_empty())
     {
-        let _ = rightkit_agent_server_live::presence::supervisor_pause_session(client_id, &id);
+        let _ = rightkit_agent_server_session::presence::supervisor_pause_session(client_id, &id);
     }
     let ok = set_goal_status_field(&live, "paused");
     Ok(Json(serde_json::json!({ "paused": ok })))
@@ -1203,7 +1203,7 @@ pub async fn resume_goal(
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.trim().is_empty())
     {
-        rightkit_agent_server_live::presence::supervisor_resume_session(client_id, &id);
+        rightkit_agent_server_session::presence::supervisor_resume_session(client_id, &id);
     }
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
     touch_session(&live);

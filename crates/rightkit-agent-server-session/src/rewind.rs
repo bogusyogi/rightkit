@@ -1,9 +1,9 @@
 //! Engine-side rewind commands and atomic transcript changes.
 use crate::live_session::LiveSession;
+use crate::reminders::strip_system_reminders;
 use rightkit_agent_engine_protocol::TranscriptMessage;
 use rightkit_agent_server_contract::rewind::{RewindMode, RewindPoint};
 use rightkit_agent_server_log::lock_recover;
-use rightkit_agent_server_session::reminders::strip_system_reminders;
 use std::sync::Arc;
 /// A rewind (or redo) command for the engine task (which owns the engine transcript).
 pub struct RewindRequest {

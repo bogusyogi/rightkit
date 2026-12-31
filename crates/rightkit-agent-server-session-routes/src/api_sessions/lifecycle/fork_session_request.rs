@@ -357,7 +357,7 @@ pub async fn list_sessions(
             .unwrap_or_default();
         // Which account each chat runs on (a session's own choice, else its project's default).
         let accounts =
-            tokio::task::spawn_blocking(rightkit_agent_server_launch::accounts::accounts_snapshot)
+            tokio::task::spawn_blocking(rightkit_agent_server_session::accounts::accounts_snapshot)
                 .await
                 .ok();
         for row in out.iter_mut() {
@@ -722,7 +722,7 @@ pub async fn delete_session_handler(
     }
     // Browser pause, policy, action log and annotations are kept per session; drop them too.
     for session_id in &deleted_ids {
-        rightkit_agent_server_live::session_end::session_deleted(session_id).await;
+        rightkit_agent_server_session::session_end::session_deleted(session_id).await;
     }
     // A deleted chat's "seen" mark would otherwise stay in the seen file for good.
     for session_id in &deleted_ids {
@@ -864,7 +864,7 @@ pub async fn create_session_handler(
     }
     // An unknown or unready account is refused with a plain message before anything is created.
     if let Some(account_id) = body.account_id.as_deref() {
-        rightkit_agent_server_launch::accounts::validate_new_session_account(account_id)
+        rightkit_agent_server_session::accounts::validate_new_session_account(account_id)
             .map_err(|(status, Json(body))| CreateSessionError::Account { status, body })?;
     }
     create_session_checked(State(state), Json(body))
@@ -965,8 +965,10 @@ pub(super) async fn create_session_checked(
             FsPath::new(body.workspace_root.trim()),
             trust_grant,
         );
-        if rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(own, &config)
-            .is_err()
+        if rightkit_agent_server_session::defaults::resolve_toolset_profile_with_config(
+            own, &config,
+        )
+        .is_err()
         {
             tracing::warn!(toolset = %own, "create refused: ownToolset is not a known profile");
             return Err(StatusCode::BAD_REQUEST);
@@ -1126,7 +1128,7 @@ pub(super) async fn create_session_checked(
     // one asked for and a failed create leaves no selection behind.
     let account_selection = match body.account_id.as_deref() {
         Some(account_id) => Some(
-            rightkit_agent_server_launch::accounts::record_new_session_account(&id, account_id)
+            rightkit_agent_server_session::accounts::record_new_session_account(&id, account_id)
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         ),
         None => None,

@@ -2,7 +2,7 @@
 autotests = false
 autobins = false
 name = "rightkit-agent-server"
-version = "0.7.8"
+version = "0.7.9"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications"
@@ -29,7 +29,7 @@ state-store-env = ["rightkit-agent-server-stores/state-store-env"]
 # get an A2A adapter.
 workflow-a2a-env = ["rightkit-agent-server-workflow/workflow-a2a-env"]
 # The evaluation harness (benchmark, compare, terminal-bench, executed and corpus bake-offs, soak).
-benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-state/benchmarks", "rightkit-agent-server-access/benchmarks", "rightkit-agent-server-runtime/benchmarks"]
+benchmarks = ["rightkit-agent-server-session/benchmarks", "rightkit-agent-server-state/benchmarks", "rightkit-agent-server-access/benchmarks", "rightkit-agent-server-runtime/benchmarks"]
 qualification = ["rightkit-agent-engine-core/qualification", "rightkit-agent-server-session-routes/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
@@ -46,8 +46,7 @@ rightkit-agent-server-automation = { version = "0.2.0", path = "../rightkit-agen
 rightkit-agent-server-projects = { version = "0.2.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.2.0", path = "../rightkit-agent-server-access" }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
-rightkit-agent-server-live = { version = "0.1.2", path = "../rightkit-agent-server-live" }
+rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-workflow = { version = "0.1.0", path = "../rightkit-agent-server-workflow" }
 rightkit-agent-server-client = { version = "0.1.0", path = "../rightkit-agent-server-client" }
 rightkit-agent-server-run = { version = "0.1.0", path = "../rightkit-agent-server-run" }
@@ -59,7 +58,7 @@ rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-serve
 rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-cli = { version = "0.1.0", path = "../rightkit-agent-server-cli" }
-rightkit-agent-server-host = { version = "=0.7.8", path = "../rightkit-agent-server-host" }
+rightkit-agent-server-host = { version = "=0.7.9", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }
 rightkit-agent-server-tui = { version = "0.1.0", path = "../rightkit-agent-server-tui" }
 rightkit-agent-recipes = { version = "0.1.3", path = "../rightkit-agent-recipes" }

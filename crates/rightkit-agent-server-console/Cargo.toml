@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-console"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Interactive and headless agent sessions, execution hosts and inline MCP"
@@ -23,10 +23,8 @@ rightkit-agent-server-extensions = { version = "0.3.0", path = "../rightkit-agen
 rightkit-agent-server-projects = { version = "0.2.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.2.0", path = "../rightkit-agent-server-access" }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
-rightkit-agent-server-live = { version = "0.1.2", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
-rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
+rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-client = { version = "0.1.0", path = "../rightkit-agent-server-client" }
 rightkit-agent-server-run = { version = "0.1.0", path = "../rightkit-agent-server-run" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }

@@ -221,8 +221,8 @@ async fn api_not_found() -> StatusCode {
 /// The session reader the workspace, worktree-pool and environment routes hold.
 fn projects_session_reader(
     state: &DaemonState,
-) -> rightkit_agent_server_live::session_reader::SessionReader {
-    rightkit_agent_server_live::session_reader::SessionReader::new(
+) -> rightkit_agent_server_session::session_reader::SessionReader {
+    rightkit_agent_server_session::session_reader::SessionReader::new(
         state.sessions.clone(),
         state.storage.clone(),
         state.database_path.clone(),

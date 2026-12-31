@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.1.3
 
 - `composition` builds the access, collaboration and extension contexts.

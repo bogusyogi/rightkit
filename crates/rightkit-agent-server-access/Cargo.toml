@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-access"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent server authentication, permission checks and client leases"
@@ -19,9 +19,8 @@ benchmarks = []
 
 [dependencies]
 rightkit-agent-server-state = { version = "0.1.6", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
+rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-services = { version = "0.1.2", path = "../rightkit-agent-server-services" }
-rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-supervision = { version = "0.1.2", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }

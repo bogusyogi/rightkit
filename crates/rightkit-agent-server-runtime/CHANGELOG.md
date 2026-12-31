@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.3.0
 
 - Breaking: routes take `ctx::HealthCtx`, `ctx::RuntimeCtx` or `ctx::BenchmarksCtx` in place of the daemon state; `spawn_resource_sampler` takes a `RuntimeCtx`.

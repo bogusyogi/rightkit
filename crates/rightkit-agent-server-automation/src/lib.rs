@@ -2,8 +2,8 @@
 
 use rightkit_agent_server_contract::{host_options, store_write};
 use rightkit_agent_server_host::host_identity;
-use rightkit_agent_server_live::presence as api_clients;
 use rightkit_agent_server_session::plan_exit;
+use rightkit_agent_server_session::presence as api_clients;
 
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;

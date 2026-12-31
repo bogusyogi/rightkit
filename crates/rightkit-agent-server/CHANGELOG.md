@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.9
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.7.8
 
 - Mutating requests are counted by the idle-eviction fence, so an idle sweep waits for them instead of evicting under them.

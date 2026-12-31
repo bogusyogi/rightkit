@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
-pub use rightkit_agent_server_launch::skills::*;
+pub use rightkit_agent_server_session::skills::*;
 use rightkit_agent_server_stores::skills_ctx::SkillsCtx;
 use rightkit_agent_skills::{SkillCategory, SkillLifecycle, SkillManifest};
 use serde::{Deserialize, Serialize};

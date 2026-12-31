@@ -27,16 +27,16 @@ use rightkit_agent_server_workspace::git_workspace;
 mod api {
     pub(crate) use rightkit_agent_server_commands::api::STATUSLINE_ITEMS;
     pub(crate) use rightkit_agent_server_contract::Attachment;
-    pub(crate) use rightkit_agent_server_launch::prompt::{
+    pub(crate) use rightkit_agent_server_session::events::now_iso;
+    pub(crate) use rightkit_agent_server_session::prompt::{
         compose_session_system_prompt, plugin_prompt_context, session_context_block,
         SessionPromptParts,
     };
-    pub(crate) use rightkit_agent_server_launch::session_config::{
-        normalize_effort, workspace_trust_key,
-    };
-    pub(crate) use rightkit_agent_server_live::events::now_iso;
     pub(crate) use rightkit_agent_server_session::reminders::{
         build_session_environment_snapshot, round_limit, session_posture_block,
+    };
+    pub(crate) use rightkit_agent_server_session::session_config::{
+        normalize_effort, workspace_trust_key,
     };
     pub(crate) use rightkit_agent_server_session_routes::api::{
         same_path, AfterQuery, AnswerQuestion, CreateSession, PostMessage, ResolvePlan,

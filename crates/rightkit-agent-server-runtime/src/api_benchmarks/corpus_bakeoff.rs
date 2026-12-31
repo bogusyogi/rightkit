@@ -306,7 +306,7 @@ pub(super) async fn run_corpus_bakeoff_handler(
             )
         })?
         .map_err(|error| corpus_http_error(error.status, &error.message))?;
-    let system_prompt_sha256 = rightkit_agent_server_launch::prompt::shipping_prompt_digest();
+    let system_prompt_sha256 = rightkit_agent_server_session::prompt::shipping_prompt_digest();
     if let Some(profile) = &loaded.profile {
         if profile.system_prompt_sha256 != system_prompt_sha256 {
             return Err(corpus_http_error(

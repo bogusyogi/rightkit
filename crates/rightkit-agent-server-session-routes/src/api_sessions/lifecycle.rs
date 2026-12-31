@@ -19,10 +19,10 @@ use crate::api::{
     SessionSearchQuery,
 };
 use rightkit_agent_daemon::enforce_trusted_source_authority;
-use rightkit_agent_server_launch::defaults::{
+use rightkit_agent_server_session::defaults::{
     resolve_toolset_profile, resolve_toolset_profile_with_config,
 };
-use rightkit_agent_server_launch::execution::{
+use rightkit_agent_server_session::execution::{
     resolve_execution_backend_for_workspace, resolve_execution_workspace_id_for_session,
     resolve_execution_workspace_path_for_session,
 };

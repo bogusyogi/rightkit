@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.9
+
+- Released with the server; no change of its own.
+
 ## 0.7.8
 
 - Released with the server; no change of its own.

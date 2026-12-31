@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.1.2
 
 - Add `permission_rules`: the stored-rule checks, the row a rule is shown as, and `add_persistent_permission_rule` (moved from `rightkit-agent-server-access`).

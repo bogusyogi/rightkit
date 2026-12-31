@@ -7,7 +7,6 @@ use rightkit_agent_server_contract::{
 };
 use rightkit_agent_server_driver::{cli_recovery_runtime, driver_host_runtime};
 use rightkit_agent_server_host::{github_signin, harness_options, host_identity, license, startup};
-use rightkit_agent_server_live::{presence as api_clients, rewind, signals};
 use rightkit_agent_server_log::{
     audit, effect_receipt_sink, native_transcript_exporter, observation, rollout_store,
     run_origin_storage, trajectory, user_rules,
@@ -22,6 +21,7 @@ use rightkit_agent_server_session::{
     agent_roster, async_inbox_feed, daemon_self_review, goal_terminal, live_commands, plan_exit,
     pre_gate, rehydrate, resume_refusal,
 };
+use rightkit_agent_server_session::{presence as api_clients, rewind, signals};
 use rightkit_agent_server_stores::api_stores;
 use rightkit_agent_server_stores::api_stores as api_specs;
 use rightkit_agent_server_supervision::daemon;

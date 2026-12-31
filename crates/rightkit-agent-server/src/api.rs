@@ -92,10 +92,10 @@ use axum::{
 use rightkit_agent_server_commands::api::{
     get_capability_discovery_handler, get_instructions_handler,
 };
+pub(crate) use rightkit_agent_server_session::events::now_iso;
+pub(crate) use rightkit_agent_server_session::events::SHUTDOWN_SETTLING;
 #[cfg(test)]
-pub(crate) use rightkit_agent_server_launch::session_config::workspace_trust_key;
-pub(crate) use rightkit_agent_server_live::events::now_iso;
-pub(crate) use rightkit_agent_server_live::events::SHUTDOWN_SETTLING;
+pub(crate) use rightkit_agent_server_session::session_config::workspace_trust_key;
 use serde_json::{json, Map, Value};
 
 use crate::api_benchmarks::benchmark_routes;

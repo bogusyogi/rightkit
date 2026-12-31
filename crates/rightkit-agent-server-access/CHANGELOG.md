@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.2.0
 
 - `idle_eviction::admit_mutation` is a router layer that counts every mutating request in the idle-eviction fence; a sweep with nothing to evict no longer closes the fence, and the daemon sweep no longer waits with it closed: it skips a round when a request is in flight.

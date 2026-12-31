@@ -31,7 +31,7 @@ use axum::{
     response::Json,
 };
 use rightkit_agent_daemon::enforce_trusted_source_authority;
-use rightkit_agent_server_live::signals::delegated_session_id;
+use rightkit_agent_server_session::signals::delegated_session_id;
 
 use super::idempotency::run_idempotent;
 use super::lifecycle::{create_session_handler, CreateSessionError};

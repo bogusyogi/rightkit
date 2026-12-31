@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::api::{lock_recover, now_iso, CollaborationCtx, LiveSession};
-use rightkit_agent_server_launch::session_config::api_workspace_root;
+use rightkit_agent_server_session::session_config::api_workspace_root;
 
 pub fn session_handoff_routes() -> Router<CollaborationCtx> {
     Router::new().route("/sessions/{id}/handoff", get(get_session_handoff))
@@ -198,9 +198,9 @@ pub async fn command_handoff(
 }
 
 /// PL-008 restart recovery for one session of this daemon; see
-/// [`rightkit_agent_server_live::handoff::recover_orphaned_handoff`].
+/// [`rightkit_agent_server_session::handoff::recover_orphaned_handoff`].
 pub async fn recover_orphaned_handoff(state: &CollaborationCtx, session_id: &str) {
-    rightkit_agent_server_live::handoff::recover_orphaned_handoff(
+    rightkit_agent_server_session::handoff::recover_orphaned_handoff(
         state.handoff_intake_is_fenced(session_id),
         state.storage.as_ref(),
         state.get_session(session_id),
@@ -208,7 +208,7 @@ pub async fn recover_orphaned_handoff(state: &CollaborationCtx, session_id: &str
     )
     .await;
 }
-use rightkit_agent_server_live::handoff::{evaluate_quiescence, DaemonHandoffCallbacks};
+use rightkit_agent_server_session::handoff::{evaluate_quiescence, DaemonHandoffCallbacks};
 
 async fn get_session_handoff(
     State(state): State<CollaborationCtx>,

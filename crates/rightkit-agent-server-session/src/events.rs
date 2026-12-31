@@ -390,10 +390,7 @@ pub fn spawn_event_persister(
                         &payload,
                     )?;
                     if let Err(error) =
-                        rightkit_agent_server_session::invocations::persist_tool_invocation_event(
-                            &mut storage,
-                            &event,
-                        )
+                        crate::invocations::persist_tool_invocation_event(&mut storage, &event)
                     {
                         tracing::warn!(session_id = %sid, %error, "tool-invocation persist failed");
                     }

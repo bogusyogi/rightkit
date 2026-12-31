@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use http::StatusCode;
-use rightkit_agent_server_launch::defaults::parse_permission_decision;
+use rightkit_agent_server_session::defaults::parse_permission_decision;
 use rightkit_agent_server_stores::api_stores::{
     update_permission_rule_store, PermissionRuleUpdateError, PersistentPermissionRule,
     PersistentPermissionRuleStore,

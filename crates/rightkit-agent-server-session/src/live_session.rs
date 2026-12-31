@@ -1,10 +1,10 @@
 //! In-memory session state and its admission and cancellation guards.
 use crate::budget::{missing_provider_key_message, RunBudgetLedger};
+use crate::reminders::{record_session_state, sandbox_phrase};
 use rightkit_agent_daemon::LiveTurnHandle;
 use rightkit_agent_engine_core::Conduit;
 use rightkit_agent_engine_protocol::{now_iso, TranscriptMessage};
 use rightkit_agent_server_log::{lock_recover, SharedStorage};
-use rightkit_agent_server_session::reminders::{record_session_state, sandbox_phrase};
 use std::{
     collections::HashMap,
     path::{Path as FsPath, PathBuf},

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+
 ## 0.3.0
 
 - Breaking: the extension routes hold `ctx::ExtensionsCtx` in place of the whole daemon state; `render_memory_command` takes a `MemoryCtx`.
