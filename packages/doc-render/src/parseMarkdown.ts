@@ -4,10 +4,10 @@ import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
-import remarkSmartypants from "remark-smartypants";
 import { buildBlocks, type Block } from "./detectors/index.js";
 import { remarkCitations } from "./remarkCitations.js";
 import { remarkDefListAbbr } from "./remarkDefListAbbr.js";
+import { remarkSmartQuotes } from "./remarkSmartQuotes.js";
 import { remarkWikiLink } from "./remarkWikiLink.js";
 import { remarkAutolinkFlag, remarkHighlight, remarkPreserveSoftBreaks } from "./remarkPhrasing.js";
 
@@ -36,7 +36,7 @@ function buildProcessor(options: ParseOptions) {
   if (options.highlight === true) processor.use(remarkHighlight);
   processor.use(remarkAutolinkFlag, { keepEmail: options.emailAutolinks !== false });
   if (options.softBreaks === "preserve") processor.use(remarkPreserveSoftBreaks);
-  if (options.smartypants !== false) processor.use(remarkSmartypants);
+  if (options.smartypants !== false) processor.use(remarkSmartQuotes);
   return processor;
 }
 
