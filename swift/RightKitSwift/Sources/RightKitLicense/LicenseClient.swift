@@ -688,7 +688,10 @@ public struct LicenseActivationClient: Sendable {
     /// With no answer it is the stored record.
     func refreshedLicense() async -> StoredLicense? {
         guard let current = await store.load() else { return nil }
-        guard let answer = try? await fetchRefresh(for: current) else { return await store.load() }
+        let answer = try? await fetchRefresh(for: current)
+        // An activation or a removal during the wait owns the record; the answer was about the old one.
+        let latest = await store.load()
+        guard let answer, latest == current else { return latest }
         if answer.shouldPersist { try? await store.save(answer.license) }
         return answer.license
     }

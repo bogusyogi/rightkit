@@ -407,6 +407,47 @@ private actor UnsavableLicenseStore: LicenseStore {
     }
 }
 
+@Test func aRevokedLegacyLicenseThatCannotBeSavedStillRevokes() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let server = try await LoopbackLicenseServer(signingKey: key, deviceID: "device-a")
+    defer { server.stop() }
+    let active = StoredLicense(
+        status: "active", deviceId: "device-a", activationToken: "act", signedToken: signedToken(key, deviceID: "device-a"))
+    for (status, granted) in [("revoked", false), ("active", true)] {
+        server.bodyOverride = ["ok": true, "status": status, "signedToken": signedToken(key, deviceID: "device-a")]
+        let resolver = StoredLicenseResolver(
+            client: client(server, store: UnsavableLicenseStore(active), device: "device-a", publicKey: pubKey(key)),
+            publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+        #expect(await (resolver.resolve()?.isPro == true) == granted, "server said \(status)")
+    }
+}
+
+/// The record is replaced, by an activation, while the old one's renewal is on its way.
+private actor ReplacedLicenseStore: LicenseStore {
+    var records: [StoredLicense]
+    private(set) var saved: [StoredLicense] = []
+    init(_ records: [StoredLicense]) { self.records = records }
+    func load() async -> StoredLicense? { records.count > 1 ? records.removeFirst() : records.first }
+    func save(_ license: StoredLicense) async throws { saved.append(license) }
+    func remove() async throws {}
+}
+
+@Test func aLicenseActivatedDuringTheRenewalIsNotRevokedByTheOldAnswer() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let server = try await LoopbackLicenseServer(signingKey: key, deviceID: "device-a")
+    defer { server.stop() }
+    server.status = 404
+    let token = signedToken(key, deviceID: LicenseActivationClient.deviceIDHash("device-a"))
+    let old = StoredLicense(status: "active", deviceId: "device-a", activationToken: "old", signedToken: token, leaseId: "lease-1")
+    let new = StoredLicense(status: "active", deviceId: "device-a", activationToken: "new", signedToken: token, leaseId: "lease-2")
+    let store = ReplacedLicenseStore([old, new])
+    let resolver = StoredLicenseResolver(
+        client: client(server, store: store, device: "device-a", publicKey: pubKey(key)),
+        publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+    #expect(await resolver.resolve()?.isPro == true)
+    #expect(await store.saved.isEmpty, "the old answer is not written over the new record")
+}
+
 // MARK: - Lease removal by original identity
 
 private final class DeviceIDProbe: @unchecked Sendable {
