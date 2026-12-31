@@ -2187,11 +2187,12 @@ async fn a_batch_runs_the_calls_of_a_pass_and_no_other(
     let answer = send_http(addr, "POST", "/v2/sync/batch", &signed_in, &body).await?;
     assert_eq!(answer.status, 200);
     let answer = answer.json()?;
-    let statuses: Vec<Option<u64>> = answer["answers"]
-        .as_array()
+    let statuses: Vec<Option<u64>> = answer
+        .get("answers")
+        .and_then(serde_json::Value::as_array)
         .ok_or("no answers")?
         .iter()
-        .map(|a| a["status"].as_u64())
+        .map(|a| a.get("status").and_then(serde_json::Value::as_u64))
         .collect();
     // A write that is refused ends the batch.
     assert_eq!(
@@ -2199,7 +2200,7 @@ async fn a_batch_runs_the_calls_of_a_pass_and_no_other(
         [Some(200), Some(200), Some(404), Some(404), Some(404), None]
     );
     let alone = send_http(addr, "GET", log, &signed_in, b"").await?.json()?;
-    assert_eq!(answer["answers"][1]["body"], alone);
+    assert_eq!(answer.pointer("/answers/1/body"), Some(&alone));
 
     let open = [("Content-Type", "application/json")];
     let refused = send_http(addr, "POST", "/v2/sync/batch", &open, &body).await?;
