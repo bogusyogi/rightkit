@@ -3,6 +3,7 @@
 ## 0.4.22
 
 - Catalog: `rightkit-agent-server-live` and `rightkit-agent-server-launch` are gone; `agent-server-session` covers them.
+- Catalog: `rightkit-agent-server-provider` is gone; `agent-server-config` covers it.
 
 ## 0.4.21
 

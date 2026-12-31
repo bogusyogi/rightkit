@@ -1,10 +1,10 @@
 //! Session lifecycle, messages, approvals and driver routes.
 
+use rightkit_agent_server_config::inference_runtime;
 use rightkit_agent_server_contract::{host_options, store_write};
 use rightkit_agent_server_driver::driver_host_runtime;
 use rightkit_agent_server_host::{host_identity, refused, startup};
 use rightkit_agent_server_log::{native_transcript_exporter, user_rules};
-use rightkit_agent_server_provider::inference_runtime;
 use rightkit_agent_server_session::{plan_exit, rehydrate, resume_refusal};
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;

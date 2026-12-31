@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use rightkit_agent_daemon::DaemonSettingsStore;
 use rightkit_agent_orchestration::coding::AgentRegistry;
+use rightkit_agent_server_config::inference_runtime::InferenceScheduler;
 use rightkit_agent_server_host::license_handle::License;
-use rightkit_agent_server_provider::inference_runtime::InferenceScheduler;
 use rightkit_agent_server_session::invocations::ToolInvocationCancellation;
 use rightkit_agent_server_state::api::{LiveSession, SharedStorage};
 use rightkit_agent_server_state::session_control::SessionControl;

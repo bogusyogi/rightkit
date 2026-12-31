@@ -1,8 +1,8 @@
 //! Sessions: transcript recovery, interrupted tool effects, reminders and turn commands; live
 //! session ownership, budgets and rewind; session preparation, skills, defaults and prompts.
+use rightkit_agent_server_config::{inference_runtime, provider_client};
 use rightkit_agent_server_contract::{host_options, store_write};
 use rightkit_agent_server_host::{harness_options, host_identity};
-use rightkit_agent_server_provider::{inference_runtime, provider_client};
 use rightkit_agent_server_tools::session_tool_catalog;
 use rightkit_agent_server_workspace::git_workspace;
 

@@ -2,6 +2,7 @@
 
 use drivers as api_drivers;
 use plugins as api_plugins;
+use rightkit_agent_server_config::{inference_runtime, provider_client};
 use rightkit_agent_server_contract::{
     host_options, model_policy, project_binding, session_lease, store_write,
 };
@@ -11,7 +12,6 @@ use rightkit_agent_server_log::{
     audit, effect_receipt_sink, native_transcript_exporter, observation, rollout_store,
     run_origin_storage, trajectory, user_rules,
 };
-use rightkit_agent_server_provider::{inference_runtime, provider_client};
 use rightkit_agent_server_services::{
     archives as api_compaction_archives, hooks, lessons as learning,
     notifications as api_notifications, project as api_skills, watch as api_fs_watch,

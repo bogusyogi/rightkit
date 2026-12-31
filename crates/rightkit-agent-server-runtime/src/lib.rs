@@ -1,10 +1,10 @@
 //! Daemon health, diagnostics, skills and optional evaluation routes.
 
+use rightkit_agent_server_config::skill_loop;
 use rightkit_agent_server_context::{context_status, membrane_binding};
 use rightkit_agent_server_contract::{host_options, store_write};
 use rightkit_agent_server_host::{cli_log, host_identity, refused};
 use rightkit_agent_server_log::audit;
-use rightkit_agent_server_provider::skill_loop;
 use rightkit_agent_server_state::daemon_state;
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;

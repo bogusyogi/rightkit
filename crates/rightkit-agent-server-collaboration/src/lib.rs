@@ -1,8 +1,8 @@
 //! Session handoff, teams, peer coordination and workspace collaboration routes.
 
+use rightkit_agent_server_config::background_provider;
 use rightkit_agent_server_context::membrane_binding;
 use rightkit_agent_server_host::host_identity;
-use rightkit_agent_server_provider::background_provider;
 #[cfg(test)]
 use rightkit_agent_server_session::live_commands;
 use rightkit_agent_server_session::rehydrate;

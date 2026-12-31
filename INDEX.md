@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (391)
+## Rust crates (390)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -66,7 +66,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-client` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-client | Agent daemon HTTP client, session replay, terminal streams, exports and remote actions |
 | `rightkit-agent-server-collaboration` | crates.io | 0.2.1 | 0.1.1 | not yet published | agent-server-collaboration | Session handoff, teams, peer coordination and workspace collaboration routes |
 | `rightkit-agent-server-commands` | crates.io | 0.1.4 | 0.1.1 | not yet published | agent-server-commands | Command execution, slash command rendering and instruction discovery |
-| `rightkit-agent-server-config` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-config | Agent server model selection, provider authentication and governed process launch |
+| `rightkit-agent-server-config` | crates.io | 0.2.0 | 0.1.0 | not yet published | agent-server-config | Agent server model selection, provider authentication and governed process launch |
 | `rightkit-agent-server-console` | crates.io | 0.1.6 | 0.1.3 | not yet published | agent-server-console | Interactive and headless agent sessions, execution hosts and inline MCP |
 | `rightkit-agent-server-context` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.3 | 0.1.3 | ok |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
@@ -74,9 +74,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-extensions` | crates.io | 0.3.1 | 0.2.0 | not yet published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
 | `rightkit-agent-server-host` | crates.io | 0.7.9 | 0.7.5 | not yet published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
-| `rightkit-agent-server-preferences` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-preferences | Local CLI settings, persistent model selection and provider setup |
+| `rightkit-agent-server-preferences` | crates.io | 0.1.3 | 0.1.1 | not yet published | agent-server-preferences | Local CLI settings, persistent model selection and provider setup |
 | `rightkit-agent-server-projects` | crates.io | 0.2.2 | 0.1.3 | not yet published | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
-| `rightkit-agent-server-provider` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-provider | Provider requests, inference routing, credential broker and background completions |
 | `rightkit-agent-server-run` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-run | Headless run arguments, permission receipts, streaming input and output, schemas and exit codes |
 | `rightkit-agent-server-runtime` | crates.io | 0.3.1 | 0.2.0 | not yet published | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
 | `rightkit-agent-server-services` | crates.io | 0.1.3 | 0.1.1 | not yet published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
@@ -89,7 +88,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-tools` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
 | `rightkit-agent-server-tui` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-server-workflow` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-workflow | Workflow supervision, queue processing, recovery, trigger admission and execution contracts |
-| `rightkit-agent-server-workspace` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-workspace | Run-scoped change inventory, sandboxed workspace operations, Git and completion checks |
+| `rightkit-agent-server-workspace` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-workspace | Run-scoped change inventory, sandboxed workspace operations, Git and completion checks |
 | `rightkit-agent-skills` | crates.io | 0.3.1 | 0.3.1 | ok | agent-skills | Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects |
 | `rightkit-agent-syntax` | crates.io | 0.1.0 | 0.1.0 | ok | agent-syntax | Language selection and tree-sitter parsing shared by the agent coding tools. |
 | `rightkit-agent-task-contract` | crates.io | 0.1.6 | 0.1.6 | ok | agent-contracts | The agent task contract: task envelope, its ten statuses and legal transitions, principals, intent provenance, effect classes and the effect record, device references and placement, claims and the owner computer, threads, human requests, responsibilities, artifact references, approval binding on the approvals core and the voice hand-off. |
@@ -468,4 +467,4 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 ## Version records without a manifest
 
-rightkit-agent-server-launch (cargo), rightkit-agent-server-live (cargo), rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/ci (npm), @rightkit/git (npm), @rightkit/release (npm), @rightkit/shell (npm), @rightkit/updates (npm).
+rightkit-agent-server-launch (cargo), rightkit-agent-server-live (cargo), rightkit-agent-server-provider (cargo), rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/ax (npm), @rightkit/ci (npm), @rightkit/git (npm), @rightkit/release (npm), @rightkit/shell (npm), @rightkit/updates (npm).

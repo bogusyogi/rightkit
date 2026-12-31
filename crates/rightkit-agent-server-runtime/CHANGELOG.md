@@ -3,6 +3,7 @@
 ## 0.3.1
 
 - Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+- Follows the merge of `rightkit-agent-server-provider` into `rightkit-agent-server-config` 0.2.0.
 
 ## 0.3.0
 

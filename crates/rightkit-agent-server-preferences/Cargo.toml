@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-preferences"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Local CLI settings, persistent model selection and provider setup"
@@ -15,8 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-agent-server-extensions = { version = "0.3.0", path = "../rightkit-agent-server-extensions" }
-rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
-rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
+rightkit-agent-server-config = { version = "0.2.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-cli = { version = "0.1.0", path = "../rightkit-agent-server-cli" }
 rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }

@@ -638,8 +638,7 @@ impl ProviderLlmClient {
         match cached.as_ref() {
             Some((id, limits)) if id.as_str() == model_id => *limits,
             _ => {
-                let limits = rightkit_agent_server_config::load_current_merged_config()
-                    .context_limits_for(model_id);
+                let limits = crate::load_current_merged_config().context_limits_for(model_id);
                 *cached = Some((model_id.to_owned(), limits));
                 limits
             }
@@ -1003,8 +1002,7 @@ pub(super) async fn current_inference_route(
 pub fn compaction_policy_for_model(
     model_id: &str,
 ) -> rightkit_agent_engine_core::CompactionModelPolicy {
-    let limits =
-        rightkit_agent_server_config::load_current_merged_config().context_limits_for(model_id);
+    let limits = crate::load_current_merged_config().context_limits_for(model_id);
     compaction_policy_with_limits(model_id, limits)
 }
 

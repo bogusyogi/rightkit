@@ -496,11 +496,12 @@
     {
       "package": "rightkit-agent-server-config",
       "capability": "agent-server-config",
-      "summary": "Agent server model selection, provider authentication and governed process launch.",
+      "summary": "Agent server model selection, provider authentication and governed process launch; provider requests, inference routing, credential broker and background completions.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners."
+        "Both HTTP handlers and the CLI resolve the same routes and launch adapters here. Session state and the network server stay with their owners.",
+        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
       ]
     },
     {
@@ -581,16 +582,6 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Serves project data and coordinates delivery through the shared workspace services. The daemon host owns the route gates."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-provider",
-      "capability": "agent-server-provider",
-      "summary": "Provider requests, inference routing, credential broker and background completions.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Provider and background requests share a credential broker and request policy. Session lookup stays in the concrete daemon. Inference qualification receives the same storage handle as the caller."
       ]
     },
     {

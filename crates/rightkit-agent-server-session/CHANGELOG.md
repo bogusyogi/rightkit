@@ -3,6 +3,7 @@
 ## 0.2.0
 
 - Breaking: takes in `rightkit-agent-server-live` and `rightkit-agent-server-launch`. Their modules keep their names at the crate root (`live_session`, `session_reader`, `session_config`, `prompt` and the rest), and the `benchmarks` feature comes with them. Both crates are retired.
+- Follows the merge of `rightkit-agent-server-provider` into `rightkit-agent-server-config` 0.2.0.
 
 ## 0.1.1
 

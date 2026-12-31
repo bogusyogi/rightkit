@@ -31,7 +31,7 @@ struct CacheEntry {
 
 fn cache_path() -> Option<PathBuf> {
     // Same `~/.{app}/state` directory as `model-selection.json`.
-    let selection = rightkit_agent_server_config::model_selection_path()?;
+    let selection = crate::model_selection_path()?;
     Some(selection.parent()?.join(CACHE_FILE))
 }
 

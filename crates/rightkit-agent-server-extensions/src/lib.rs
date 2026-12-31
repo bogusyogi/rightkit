@@ -1,8 +1,8 @@
 //! Agent settings, providers, plugins, model and execution routes.
 
+use rightkit_agent_server_config::inference_runtime;
 use rightkit_agent_server_contract::{host_options, model_policy, store_write};
 use rightkit_agent_server_host::host_identity;
-use rightkit_agent_server_provider::inference_runtime;
 
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;
