@@ -50,7 +50,7 @@ pub(super) fn hoist_config_overrides(args: Vec<std::ffi::OsString>) -> Vec<std::
 }
 
 /// argv for the clap parsers: the real arguments with the `-c` pairs hoisted.
-pub(super) fn cli_args_os() -> Vec<std::ffi::OsString> {
+pub fn cli_args_os() -> Vec<std::ffi::OsString> {
     hoist_config_overrides(std::env::args_os().collect())
 }
 
@@ -101,7 +101,7 @@ pub(super) fn apply_config_flags(
 
 /// Exit 2 when a permission rule of the user's file or the project's cannot be applied: a glob
 /// that does not parse, a key that is not one, a project file that is not TOML.
-pub(crate) fn stop_on_bad_permission_rules(workspace: Option<&str>) {
+pub fn stop_on_bad_permission_rules(workspace: Option<&str>) {
     let workspace = workspace.map(std::path::PathBuf::from).unwrap_or_else(|| {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     });
@@ -118,7 +118,7 @@ pub(crate) fn stop_on_bad_permission_rules(workspace: Option<&str>) {
 
 /// Exit 2 when the user's own config file cannot be read or parsed. Going on without it would drop
 /// its permission rules and deny globs, so nothing runs; the file stays as it is.
-pub(crate) fn stop_on_broken_user_config() {
+pub fn stop_on_broken_user_config() {
     if rightkit_agent_config::cli_flags::ignore_user_config() {
         return;
     }
@@ -143,7 +143,7 @@ pub(crate) fn stop_on_broken_user_config() {
 }
 
 /// Exit 2 with the usage message when the global config flags are refused.
-pub(super) fn apply_config_flags_or_exit(
+pub fn apply_config_flags_or_exit(
     overrides: &[String],
     ignore_user_config: bool,
     strict_config: bool,
@@ -174,7 +174,7 @@ pub(super) fn keep_web_search_in_tool_list(tools: &mut Vec<String>) {
     }
 }
 
-pub(super) fn apply_search_flag(tools: &mut Vec<String>) {
+pub fn apply_search_flag(tools: &mut Vec<String>) {
     SEARCH_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     keep_web_search_in_tool_list(tools);
     rightkit_agent_config::cli_flags::add_override(
@@ -196,7 +196,7 @@ pub(crate) fn no_alt_screen_requested() -> bool {
 /// whole catalogue.
 pub(super) static CYCLE_MODEL_SCOPE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
-pub(crate) fn set_cycle_model_scope(entries: &[String]) {
+pub fn set_cycle_model_scope(entries: &[String]) {
     let entries: Vec<String> = entries
         .iter()
         .map(|entry| entry.trim().to_ascii_lowercase())
@@ -256,7 +256,7 @@ pub(crate) fn scoped_cycle_models(
 
 // ---- config --schema -----------------------------------------------------------------------
 
-pub(super) fn print_config_schema() -> i32 {
+pub fn print_config_schema() -> i32 {
     match rightkit_agent_config::schema::config_json_schema_text() {
         Ok(text) => {
             print!("{text}");
@@ -315,7 +315,7 @@ pub(super) fn execpolicy_verdict(
     (decision, verdict.reason, verdict.policy_source)
 }
 
-pub(super) fn execpolicy_check(
+pub fn execpolicy_check(
     mode: crate::cli::CliPermissionMode,
     trust: &str,
     json: bool,
@@ -348,7 +348,7 @@ pub(super) fn execpolicy_check(
 
 // ---- features list -------------------------------------------------------------------------
 
-pub(super) fn features_list(json: bool) -> i32 {
+pub fn features_list(json: bool) -> i32 {
     let config = load_current_merged_config();
     let rows = config.features.flag_rows();
     if json {
@@ -448,11 +448,7 @@ pub(super) fn debug_prompt_input_text(
     )
 }
 
-pub(super) fn debug_prompt_input(
-    json: bool,
-    trust_workspace: bool,
-    workspace: Option<&str>,
-) -> i32 {
+pub fn debug_prompt_input(json: bool, trust_workspace: bool, workspace: Option<&str>) -> i32 {
     let workspace = std::path::PathBuf::from(
         workspace
             .map(str::to_owned)
@@ -584,7 +580,7 @@ pub(super) fn local_provider_candidates(
 /// The window, in tokens, a local model with no catalogue entry and no `[model-limits]` is counted against.
 pub(super) const LOCAL_MODEL_DEFAULT_CONTEXT_WINDOW: i64 = 32768;
 
-pub(super) async fn apply_local_provider(
+pub async fn apply_local_provider(
     oss: bool,
     local_provider: Option<&str>,
     model: &mut Option<String>,
@@ -681,4 +677,8 @@ mod local_provider_tests {
         assert!(local_provider_candidates(None, false).unwrap().is_empty());
         assert!(local_provider_candidates(Some("nonsense"), false).is_err());
     }
+}
+
+pub fn set_no_alt_screen(disabled: bool) {
+    NO_ALT_SCREEN.store(disabled, std::sync::atomic::Ordering::Relaxed);
 }

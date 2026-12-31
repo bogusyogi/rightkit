@@ -89,26 +89,12 @@ use axum::{
     routing::{get, post},
     Router,
 };
-pub(crate) use rightkit_agent_server_commands::api::STATUSLINE_ITEMS;
 use rightkit_agent_server_commands::api::{
     get_capability_discovery_handler, get_instructions_handler,
 };
-pub(crate) use rightkit_agent_server_contract::Attachment;
-pub(crate) use rightkit_agent_server_launch::prompt::{
-    compose_session_system_prompt, plugin_prompt_context, session_context_block, SessionPromptParts,
-};
-pub(crate) use rightkit_agent_server_launch::session_config::{
-    normalize_effort, workspace_trust_key,
-};
+pub(crate) use rightkit_agent_server_launch::session_config::workspace_trust_key;
 pub(crate) use rightkit_agent_server_live::events::now_iso;
 pub(crate) use rightkit_agent_server_live::events::SHUTDOWN_SETTLING;
-pub(crate) use rightkit_agent_server_session::reminders::{
-    build_session_environment_snapshot, round_limit, session_posture_block,
-};
-pub(crate) use rightkit_agent_server_session_routes::api::{
-    same_path, AfterQuery, AnswerQuestion, CreateSession, PostMessage, ResolvePlan,
-    SessionSearchQuery,
-};
 use serde_json::{json, Map, Value};
 
 use crate::api_benchmarks::benchmark_routes;
@@ -163,7 +149,5 @@ pub(crate) use api_session_contract::{
     steer_session_response_schema,
 };
 pub(crate) use api_state::append_partial_reply_at_shutdown;
-pub(crate) use api_state::{
-    lock_recover, record_engine_unavailable_reason, DriverToolRequest, SessionRuntimeOptions,
-};
+pub(crate) use api_state::{lock_recover, record_engine_unavailable_reason, SessionRuntimeOptions};
 pub use api_state::{DaemonState, LiveSession, SharedStorage};

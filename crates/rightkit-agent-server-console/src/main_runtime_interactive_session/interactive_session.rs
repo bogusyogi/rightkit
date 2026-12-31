@@ -2,7 +2,7 @@ use std::io::Write as _;
 
 #[path = "prompt.rs"]
 mod prompt;
-pub(crate) use prompt::*;
+pub use prompt::*;
 
 #[path = "engine_turn_host.rs"]
 mod engine_turn_host;

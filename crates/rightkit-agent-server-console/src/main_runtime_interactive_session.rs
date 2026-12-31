@@ -21,4 +21,4 @@
 use super::*;
 
 #[path = "main_runtime_interactive_session/interactive_session.rs"]
-pub(super) mod interactive_session;
+pub mod interactive_session;

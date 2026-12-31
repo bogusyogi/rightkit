@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 415 (56 with fingerprints, 359 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 416 (56 with fingerprints, 360 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -55,6 +55,7 @@ Capabilities: 415 (56 with fingerprints, 359 declaration-only). Internal owners 
 | agent-server-collaboration | `rightkit-agent-server-collaboration` | none | declaration-only | 0 | rightkit-agent-server-collaboration: none recorded |
 | agent-server-commands | `rightkit-agent-server-commands` | none | declaration-only | 0 | rightkit-agent-server-commands: none recorded |
 | agent-server-config | `rightkit-agent-server-config` | none | declaration-only | 0 | rightkit-agent-server-config: none recorded |
+| agent-server-console | `rightkit-agent-server-console` | none | declaration-only | 0 | rightkit-agent-server-console: none recorded |
 | agent-server-context | `rightkit-agent-server-context` | none | declaration-only | 0 | rightkit-agent-server-context: none recorded |
 | agent-server-driver | `rightkit-agent-server-driver` | none | declaration-only | 0 | rightkit-agent-server-driver: none recorded |
 | agent-server-extensions | `rightkit-agent-server-extensions` | none | declaration-only | 0 | rightkit-agent-server-extensions: none recorded |

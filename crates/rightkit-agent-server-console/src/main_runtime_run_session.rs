@@ -9,7 +9,7 @@ use super::*;
 
 #[path = "main_runtime_session_host.rs"]
 mod main_runtime_session_host;
-pub(crate) use main_runtime_session_host::*;
+pub use main_runtime_session_host::*;
 
 pub(super) fn input_event_kind(event: &RunInputEvent) -> &'static str {
     match event {
@@ -47,7 +47,7 @@ pub(super) fn persistence_failed_message(event: &serde_json::Value) -> Option<St
 
 /// Shared CLI/TUI execution entry. Host selection is deliberately beneath
 /// presentation so both surfaces acquire InlineHost by default.
-pub(super) async fn run_session(args: RunArgs) -> i32 {
+pub async fn run_session(args: RunArgs) -> i32 {
     let code = run_session_controlled(args, RunCancellation::new()).await;
     say_abandoned_background_commands();
     code

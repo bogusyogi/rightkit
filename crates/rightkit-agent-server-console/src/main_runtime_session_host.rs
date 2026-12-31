@@ -133,7 +133,7 @@ impl Drop for RunCompletionGuard {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum CliHostRoute {
+pub enum CliHostRoute {
     LocalUtility,
     InlineHost,
     ServiceHost,
@@ -143,7 +143,7 @@ pub(crate) enum CliHostRoute {
 /// Production-owned top-level CLI capability classification used by entry
 /// dispatch for host-sensitive projections. The table below remains a
 /// qualification matrix covering every command and material mode.
-pub(crate) fn classify_cli_host_route(command: &Command) -> CliHostRoute {
+pub fn classify_cli_host_route(command: &Command) -> CliHostRoute {
     classify_cli_host_route_with_service_selection(command, service_host_explicitly_selected())
 }
 

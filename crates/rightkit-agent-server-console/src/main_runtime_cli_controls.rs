@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) async fn cli_migrate(command: crate::cli::MigrateCommand) -> i32 {
+pub async fn cli_migrate(command: crate::cli::MigrateCommand) -> i32 {
     use crate::cli::MigrateCommand;
 
     match command {
@@ -46,7 +46,7 @@ pub(super) async fn cli_migrate(command: crate::cli::MigrateCommand) -> i32 {
     }
 }
 
-pub(super) async fn cli_schedule(command: ScheduleCommand) -> i32 {
+pub async fn cli_schedule(command: ScheduleCommand) -> i32 {
     match command {
         ScheduleCommand::Create {
             payload,
@@ -210,7 +210,7 @@ pub(super) async fn daemon_patch_pretty_json(
     daemon_json_request(rightkit_http::Method::Patch, path, Some(body), label).await
 }
 
-pub(super) async fn cli_browser(command: crate::cli::BrowserCommand) -> i32 {
+pub async fn cli_browser(command: crate::cli::BrowserCommand) -> i32 {
     use crate::cli::BrowserCommand;
     let workspace = |session_id: &str| {
         format!(
@@ -340,7 +340,7 @@ pub(super) async fn cli_browser(command: crate::cli::BrowserCommand) -> i32 {
     }
 }
 
-pub(super) async fn cli_bot(command: crate::cli::BotCommand) -> i32 {
+pub async fn cli_bot(command: crate::cli::BotCommand) -> i32 {
     use crate::cli::BotCommand;
     match command {
         BotCommand::List => daemon_get_pretty_json("/bots", "bots list").await,
@@ -422,7 +422,7 @@ pub(super) async fn set_bot_enabled(id: &str, enabled: bool) -> i32 {
     .await
 }
 
-pub(super) async fn cli_permission(command: PermissionCommand) -> i32 {
+pub async fn cli_permission(command: PermissionCommand) -> i32 {
     match command {
         PermissionCommand::Mode { session_id, mode } => {
             daemon_post_pretty_json(
@@ -481,7 +481,7 @@ pub(super) async fn cli_permission(command: PermissionCommand) -> i32 {
 /// `provider_setup` / `api_provider_auth` — the same functions the
 /// `/providers` screen calls — so none of them needs a running daemon.
 /// `set-visibility` writes the one shared `model-visibility.json`.
-pub(super) async fn cli_provider(command: ProviderCommand) -> i32 {
+pub async fn cli_provider(command: ProviderCommand) -> i32 {
     use provider_setup::{screen_provider, vendor_facts};
     use rightkit_terminal_ui::nav::ProviderKind;
     let kind_of = |provider: &str| screen_provider(provider).map(|screen| screen.kind);
@@ -846,7 +846,7 @@ pub(crate) async fn provider_model_ids(
     }
 }
 
-pub(crate) async fn cli_model(command: ModelCommand) -> i32 {
+pub async fn cli_model(command: ModelCommand) -> i32 {
     let config = load_current_merged_config();
     match command {
         ModelCommand::List {
@@ -961,7 +961,7 @@ pub(super) fn cli_provider_key_remove(provider: &str) -> i32 {
 /// `{app} provider set-key <provider>` (headless R41): read the key from
 /// stdin and store it through the credential library. The key never comes from argv
 /// and is never printed.
-pub(super) fn cli_provider_set_key(provider: &str) -> i32 {
+pub fn cli_provider_set_key(provider: &str) -> i32 {
     if matches!(
         provider_setup::screen_provider(provider).map(|screen| screen.kind),
         Some(
@@ -1035,7 +1035,7 @@ pub(super) async fn cli_provider_key_write(provider: String) -> i32 {
     }
 }
 
-pub(super) async fn cli_local_model(command: LocalModelCommand) -> i32 {
+pub async fn cli_local_model(command: LocalModelCommand) -> i32 {
     match command {
         LocalModelCommand::Hardware => {
             daemon_get_pretty_json("/local-models/hardware", "local model hardware").await
@@ -1046,7 +1046,7 @@ pub(super) async fn cli_local_model(command: LocalModelCommand) -> i32 {
     }
 }
 
-pub(super) async fn cli_hooks(command: HooksCommand) -> i32 {
+pub async fn cli_hooks(command: HooksCommand) -> i32 {
     match command {
         HooksCommand::Status => daemon_get_pretty_json("/hooks/status", "hooks status").await,
         HooksCommand::List => daemon_get_pretty_json("/hooks/list", "hooks list").await,
@@ -1067,7 +1067,7 @@ pub(super) async fn cli_hooks(command: HooksCommand) -> i32 {
     }
 }
 
-pub(super) async fn cli_toolset(command: ToolsetCommand) -> i32 {
+pub async fn cli_toolset(command: ToolsetCommand) -> i32 {
     match command {
         ToolsetCommand::List { json: _json } => {
             daemon_get_pretty_json("/toolsets", "toolsets").await
@@ -1078,7 +1078,7 @@ pub(super) async fn cli_toolset(command: ToolsetCommand) -> i32 {
     }
 }
 
-pub(super) async fn cli_execution(command: ExecutionCommand) -> i32 {
+pub async fn cli_execution(command: ExecutionCommand) -> i32 {
     match command {
         ExecutionCommand::Backends {
             workspace_root,
@@ -1121,7 +1121,7 @@ pub(super) fn workspace_root_query(workspace_root: Option<&str>) -> String {
     format!("?workspaceRoot={}", url_encode_component(&root))
 }
 
-pub(super) async fn daemon_mcp_get(name: &str, workspace_root: Option<&str>) -> i32 {
+pub async fn daemon_mcp_get(name: &str, workspace_root: Option<&str>) -> i32 {
     let path = format!("/mcp{}", mcp_management_query(None, workspace_root));
     let value = match daemon_get_json_value(&path, "mcp servers").await {
         Ok(value) => value,
@@ -1154,7 +1154,7 @@ pub(super) async fn daemon_mcp_get(name: &str, workspace_root: Option<&str>) -> 
     0
 }
 
-pub(super) fn mcp_management_query(scope: Option<&str>, workspace_root: Option<&str>) -> String {
+pub fn mcp_management_query(scope: Option<&str>, workspace_root: Option<&str>) -> String {
     let mut parts = Vec::new();
     if let Some(scope) = scope.filter(|s| !s.trim().is_empty()) {
         parts.push(format!("scope={}", url_encode_component(scope)));
@@ -1176,7 +1176,7 @@ pub(super) fn mcp_management_query(scope: Option<&str>, workspace_root: Option<&
 /// This is the one place help text is generated — grouping is Common vs
 /// Advanced (`--all` includes Advanced) exactly as the registry declares it,
 /// so a command added to the registry appears here with no second edit.
-pub(crate) fn render_registry_help(show_all: bool) -> String {
+pub fn render_registry_help(show_all: bool) -> String {
     use crate::cli::command_registry::{entries_in_group, is_valid_mid_turn, HelpGroup};
 
     // `*` marks a command `is_valid_mid_turn` for the *current* registered

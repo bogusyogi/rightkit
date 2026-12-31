@@ -299,17 +299,17 @@ pub(in super::super) fn fresh_interactive_session_id() -> String {
 }
 
 #[derive(Debug, Clone)]
-pub(in super::super::super) struct LaunchSession {
-    pub(in super::super::super) id: String,
-    pub(in super::super::super) workspace: Option<String>,
+pub struct LaunchSession {
+    pub id: String,
+    pub workspace: Option<String>,
     pub(in super::super::super) provider: Option<String>,
     pub(in super::super::super) model: Option<String>,
-    pub(in super::super::super) effort: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// The session `--resume` or `--continue` names. With `within`, `--continue` takes the newest
 /// session of that workspace only.
-pub(in super::super::super) async fn resolve_launch_session(
+pub async fn resolve_launch_session(
     launch: &super::super::LaunchCli,
     within: Option<&str>,
 ) -> Result<Option<LaunchSession>, String> {
@@ -375,7 +375,7 @@ pub(in super::super) fn row_is_in_workspace(row: &serde_json::Value, workspace: 
         .is_some_and(|root| crate::api::same_path(root, std::path::Path::new(workspace)))
 }
 
-pub(in super::super::super) async fn resolve_launch_route_state(
+pub async fn resolve_launch_route_state(
     launch: &super::super::LaunchCli,
     session: Option<&LaunchSession>,
 ) -> Result<(String, String), String> {
@@ -1294,7 +1294,7 @@ pub(in super::super) fn group_catalog_by_provider(
 /// direct verification surface for the live fetch: fetch failures print
 /// the typed stage error and exit non-zero instead of collapsing to an
 /// empty list.
-pub(crate) async fn cli_models(provider_arg: Option<String>, json: bool) -> i32 {
+pub async fn cli_models(provider_arg: Option<String>, json: bool) -> i32 {
     let provider = provider_arg
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
@@ -1817,7 +1817,7 @@ where
 /// `crate::tui_host::terminal_available` reports that case rather than
 /// guessing, and this function falls back to the line-oriented loop when
 /// it does.
-pub(crate) async fn run(launch: super::super::LaunchCli) -> i32 {
+pub async fn run(launch: super::super::LaunchCli) -> i32 {
     let requested_session = match resolve_launch_session(&launch, None).await {
         Ok(session) => session,
         Err(error) => {

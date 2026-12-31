@@ -30,7 +30,7 @@ pub(crate) fn status_is_settled(status: &str) -> bool {
 /// (same status and `updated_at`, and older than `scan_started`), so a turn
 /// accepted while the scan runs and persisted as `running` is never replaced by
 /// a stale `interrupted` (ra-008). Returns how many rows were stamped.
-pub(crate) fn mark_unsettled_sessions_interrupted(
+pub fn mark_unsettled_sessions_interrupted(
     store: &rightkit_agent_engine_storage::Storage,
     scan_started: &str,
     now: &str,
@@ -75,7 +75,7 @@ fn mark_unsettled_sessions_interrupted_where(
 /// daemon accepts any request and before [`mark_unsettled_sessions_interrupted`] stamps the rows:
 /// only sessions that were mid-turn are read, and only calls recorded no later than
 /// `process_started` are settled. Returns how many calls were settled.
-pub(crate) fn settle_unfinished_tool_calls(
+pub fn settle_unfinished_tool_calls(
     store: &mut rightkit_agent_engine_storage::Storage,
     process_started: &str,
 ) -> usize {

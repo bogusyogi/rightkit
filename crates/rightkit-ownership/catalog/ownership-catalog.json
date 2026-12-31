@@ -504,6 +504,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-console",
+      "capability": "agent-server-console",
+      "summary": "Interactive and headless agent sessions, execution hosts and inline MCP.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns interactive and one-shot agent execution. Both modes use the same session and cancellation lifecycle. The inline MCP bridge shares that execution host. The parent server selects the command, starts the daemon and composes the HTTP services."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-context",
       "capability": "agent-server-context",
       "summary": "Agent memory host, binding decisions, context receipts and status projection.",

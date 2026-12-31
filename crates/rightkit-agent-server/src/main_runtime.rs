@@ -1,14 +1,10 @@
 use crate::api::{self, build_router, now_iso, DaemonState, SharedStorage};
 use crate::cli::{
-    cli_provider_ids, parse_provider_key_provider, AppCommand, Cli, Command, CompletionShell,
-    DebugCommand, DiagnosticsCommand, ExecpolicyCommand, ExecutionCommand, FeaturesCommand,
-    HooksCommand, ImportSource, LaunchCli, LocalModelCommand, McpCommand, ModelCommand,
-    OutputFormat, PermissionCommand, PluginCommand, ProviderCommand, RecipeCommand, RemoteCommand,
-    ScheduleCommand, SkillCommand, SpecCommand, ToolsetCommand,
+    AppCommand, Cli, Command, CompletionShell, DebugCommand, DiagnosticsCommand, ExecpolicyCommand,
+    FeaturesCommand, ImportSource, LaunchCli, McpCommand, OutputFormat, PluginCommand,
+    ProviderCommand, RecipeCommand, RemoteCommand, SkillCommand, SpecCommand,
 };
-use crate::inline_host_init::{
-    inline_host_initializer, trust_workspace, workspace_trust_for, InlineHostState,
-};
+use crate::inline_host_init::{trust_workspace, workspace_trust_for};
 use crate::startup::generate_token;
 use crate::{
     api_recipes, api_specs, audit, doctor, evo_db, learning, mcp_server, observation, scheduler,
@@ -28,30 +24,10 @@ use std::sync::Arc;
 
 use crate::api::lock_recover;
 pub use crate::cli::InputFormat;
-use axum::extract::{Path as AxumPath, Query as AxumQuery, State as AxumState};
-use axum::http::HeaderMap;
-use axum::response::Json as AxumJson;
-use hosted_run_session::{run_error_exit, select_run_output_mode, RunOutputMode};
-use rightkit_agent_engine_core::conduit::{
-    seq_of, ConduitReceive, ConduitReplay, ConduitSubscription,
-};
-use rightkit_agent_engine_protocol::{ProtocolEvent, ToolCall};
-use rightkit_agents::driver_host::vendor_cli::VendorCli;
-use rightkit_agents::driver_host::{
-    agy_harness, apply_claude_account_env, parse_claude_stream_events, ClaudeAccountIdentity,
-    ClaudeAccountLaunch, ClaudeLaunchOptions, NormalizedEvent, NormalizedEventKind,
-};
-use rightkit_terminal_ui::transcript::timeline::{DaemonEvent, ToolStatus};
-use serde_json::Value;
-use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
-
-#[path = "main_runtime_interactive_session.rs"]
-mod main_runtime_interactive_session;
-use main_runtime_interactive_session::*;
+pub(crate) use rightkit_agent_server_console::main_runtime::*;
 #[path = "main_runtime_entry.rs"]
 mod main_runtime_entry;
-pub use main_runtime_entry::*;
+pub(crate) use main_runtime_entry::*;
 #[path = "main_runtime_cli_management.rs"]
 mod main_runtime_cli_management;
 use main_runtime_cli_management::*;
@@ -61,9 +37,6 @@ use main_runtime_cli_extras::*;
 #[path = "main_runtime_mcp_catalog.rs"]
 mod main_runtime_mcp_catalog;
 use main_runtime_mcp_catalog::*;
-#[path = "main_runtime_cli_controls.rs"]
-mod main_runtime_cli_controls;
-pub(crate) use main_runtime_cli_controls::*;
 #[path = "main_runtime_diagnostics.rs"]
 mod main_runtime_diagnostics;
 pub(crate) use main_runtime_diagnostics::*;
@@ -86,18 +59,7 @@ use main_runtime_remote_daemon::*;
 mod main_runtime_skills;
 use main_runtime_skills::*;
 pub use rightkit_agent_server_client::*;
-#[path = "main_runtime_input.rs"]
-mod headless_input;
 pub(crate) use rightkit_agent_server_run::*;
-#[path = "main_runtime_cli_tools.rs"]
-mod main_runtime_cli_tools;
-pub(crate) use main_runtime_cli_tools::*;
-#[path = "main_runtime_run_session.rs"]
-mod main_runtime_run_session;
-pub(crate) use main_runtime_run_session::*;
-#[path = "main_runtime_vendor_turn.rs"]
-mod main_runtime_vendor_turn;
-use main_runtime_vendor_turn::*;
 pub(crate) use rightkit_agent_server_supervision::discovery::*;
 #[path = "main_runtime_daemon_status.rs"]
 mod main_runtime_daemon_status;
@@ -105,7 +67,3 @@ use main_runtime_daemon_status::*;
 #[path = "main_runtime_server.rs"]
 mod main_runtime_server;
 pub(crate) use main_runtime_server::*;
-
-#[cfg(test)]
-#[path = "main_runtime_vendor_initialize_tests.rs"]
-mod vendor_initialize_tests;
