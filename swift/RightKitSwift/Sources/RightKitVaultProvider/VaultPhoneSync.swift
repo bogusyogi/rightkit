@@ -78,6 +78,10 @@ public final class VaultPhoneSync {
     @ObservationIgnored private let session: VaultSessionLockController
     @ObservationIgnored private let deviceKeys: any VaultDeviceKeyPersistence
     @ObservationIgnored private let defaults: UserDefaults
+    /// The App Group's store, for the AutoFill extension's own sync.
+    @ObservationIgnored private let shared: UserDefaults?
+    /// Something was written while a pass ran: another follows it.
+    @ObservationIgnored private var again = false
     /// The pass in flight. A sign-out waits for it.
     @ObservationIgnored private var running: Task<PassOutcome, Never>?
     /// Moves at every sign-out: a pass started before one touches nothing after it.
@@ -92,7 +96,9 @@ public final class VaultPhoneSync {
     private static let lastSyncedKey = "rightkit.vault.phone.lastSynced"
 
     public init(library: any PhoneVaultLibrary, vaultURL: URL?, session: VaultSessionLockController,
-                deviceKeys: any VaultDeviceKeyPersistence, defaults: UserDefaults = .standard) {
+                deviceKeys: any VaultDeviceKeyPersistence, defaults: UserDefaults = .standard,
+                shared: UserDefaults? = nil) {
+        self.shared = shared
         self.library = library
         self.vaultURL = vaultURL
         self.session = session
@@ -103,6 +109,7 @@ public final class VaultPhoneSync {
         let stranded = defaults.string(forKey: Self.accountKey) != nil
             && vaultURL.map { !FileManager.default.fileExists(atPath: $0.path) } == true
         self.signOutUnfinished = defaults.bool(forKey: Self.signingOutKey) || stranded
+        session.onVaultWritten = { [weak self] in self?.sendWritten() }
     }
 
     public var isSetUp: Bool { defaults.string(forKey: Self.accountKey) != nil }
@@ -154,7 +161,43 @@ public final class VaultPhoneSync {
     /// One pass, when the vault is unlocked. Applies what websites signalled first, so it goes out with the pass.
     public func sync(manual: Bool = false) async {
         guard running == nil else { return }
-        _ = await startPass(manual: manual)
+        repeat {
+            again = false
+            _ = await startPass(manual: manual)
+        } while again && running == nil
+    }
+
+    /// What was just written goes out at once.
+    private func sendWritten() {
+        guard running == nil else { return again = true }
+        Task { await sync() }
+    }
+
+    /// Signs in and downloads while the person is still being verified, so that the pass after the unlock only has to
+    /// open what came. It costs nothing when it fails.
+    public func prepare() {
+        guard !signOutUnfinished, running == nil, let vaultURL, let stateURL,
+              let account = defaults.string(forKey: Self.accountKey),
+              let origin = defaults.string(forKey: Self.originKey),
+              let device = try? deviceKeys.loadDeviceState(account: account),
+              let fields = try? Self.json(Self.request(vaultURL: vaultURL, stateURL: stateURL, account: account,
+                                                       origin: origin, manual: false, device: device)) else { return }
+        let request = VaultOneUseRequest(fields)
+        let library = self.library
+        Task.detached(priority: .userInitiated) { try? request.use(library.preparePhoneSync) }
+    }
+
+    private static func request(vaultURL: URL, stateURL: URL, account: String, origin: String, manual: Bool,
+                                device: VaultPersistedDeviceState) -> [String: Any] {
+        [
+            "vault_path": vaultURL.path,
+            "state_path": stateURL.path,
+            "account": account,
+            "origin": origin,
+            "manual": manual,
+            "sign_seed_b64": device.signSeed.base64EncodedString(),
+            "enc_seed_b64": device.encSeed.base64EncodedString(),
+        ]
     }
 
     /// A pass, then the sign-out, only when the server has everything written here. The last look and the removal of
@@ -209,15 +252,9 @@ public final class VaultPhoneSync {
             let finished = defaults.string(forKey: Self.recoveredKey) == account
             if finished { forgetRecoveryCodes(account: account) }
             let recovery = finished ? nil : pendingRecovery ?? Self.decodePending(device.syncSnapshotJSON)
-            var fields: [String: Any] = [
-                "vault_path": vaultURL.path,
-                "state_path": stateURL.path,
-                "account": account,
-                "origin": origin,
-                "manual": manual,
-                "sign_seed_b64": device.signSeed.base64EncodedString(),
-                "enc_seed_b64": device.encSeed.base64EncodedString(),
-            ]
+            var fields = Self.request(vaultURL: vaultURL, stateURL: stateURL, account: account, origin: origin,
+                                      manual: manual, device: device)
+            if let shared { VaultSyncAddress(account: account, origin: origin).write(shared) }
             if let recovery {
                 fields["recovery"] = [
                     "old_code": recovery.oldCode,
@@ -274,7 +311,7 @@ public final class VaultPhoneSync {
             } else {
                 state = .problem(status.problem ?? status.message)
             }
-            await session.notifyVaultMutated()
+            await session.notifyVaultMutated(written: false)
             // A `problem` is a step that did not happen, such as AutoFill's writes not being read: not all sent.
             let allSent = current && status.code == "ok" && status.problem == nil && status.pendingOps == 0
                 && (status.deferredExports ?? 0) == 0 && (status.divergedExports ?? 0) == 0
@@ -284,6 +321,8 @@ public final class VaultPhoneSync {
             if current {
                 state = .problem("Could not sync.")
                 blockedBy = nil
+                // It may have sent some of them.
+                waitingToUpload = nil
             }
             return .notSent
         }
@@ -307,6 +346,7 @@ public final class VaultPhoneSync {
 
     private func beginSignOut() {
         signOuts &+= 1
+        if let shared { VaultSyncAddress.remove(shared) }
         // Written first: an app that ends part way through still knows.
         defaults.set(true, forKey: Self.signingOutKey)
         signOutUnfinished = true

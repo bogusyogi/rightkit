@@ -235,6 +235,11 @@ public struct FallbackBackend: MasterPasswordBackend {
         try await attempt({ try await primary.registerPasskey(request) }, { try await fallback.registerPasskey(request) })
     }
 
+    public func signInChoices(forServiceURLs serviceURLs: [String], rpID: String,
+                              allowed: [Data]) async throws -> VaultSignInChoices {
+        try await fallback.signInChoices(forServiceURLs: serviceURLs, rpID: rpID, allowed: allowed)
+    }
+
     public func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord] {
         try await attempt({ try await primary.passwordCandidates(forServiceURLs: serviceURLs) },
                           { try await fallback.passwordCandidates(forServiceURLs: serviceURLs) })

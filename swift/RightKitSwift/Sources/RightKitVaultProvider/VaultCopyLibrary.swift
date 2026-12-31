@@ -64,6 +64,12 @@ public protocol PhoneVaultLibrary: VaultCopyLibrary {
     func installPhoneVault(requestJSON: Data, key: Data) throws
     /// Blocks for the requests: never call it on the main thread.
     func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data
+    /// Downloads for the next `syncPhoneVault` of the same request. Needs no key, changes nothing, and blocks too.
+    func preparePhoneSync(requestJSON: Data) throws
+}
+
+public extension PhoneVaultLibrary {
+    func preparePhoneSync(requestJSON: Data) throws {}
 }
 
 public extension VaultCopyLibrary {

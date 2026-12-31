@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- `rkvp_phone_prepare` signs in and downloads for the next `rkvp_phone_sync`. Both take `autofill: true` from the AutoFill extension. ABI 10 is unchanged.
+
 ## 0.6.2
 
 - `rkvp_phone_account` takes `op: "check_recovery_code"` and `op: "strength"`. `recover` refuses a code of the wrong form before it spends the Cloudflare proof.

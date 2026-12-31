@@ -1956,6 +1956,22 @@ final class VaultViewModelsTests: XCTestCase {
         let restarted = VaultPhoneSync(library: phoneLib, vaultURL: vaultURL, session: session,
                                        deviceKeys: deviceStore, defaults: defaults)
         XCTAssertEqual(restarted.lastSyncedAt, synced)
+
+        // A pass that broke off may have sent some: no count is better than an old one.
+        phoneLib.nextSyncReply = "no answer"
+        await phoneSync.sync(manual: true)
+        XCTAssertNil(phoneSync.waitingToUpload)
+        XCTAssertEqual(phoneSync.lastSyncedAt, synced)
+    }
+
+    func testARequestIsClearedInTheBufferThatWasSent() {
+        let request = VaultOneUseRequest(Data(repeating: 0x5A, count: 4096))
+        let sentFrom = request.use { $0.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) } }
+        request.withBytes { left in
+            XCTAssertEqual(UInt(bitPattern: left.baseAddress), sentFrom)
+            XCTAssertEqual(left.count, 4096)
+            XCTAssertTrue(left.allSatisfy { $0 == 0 })
+        }
     }
 
     @MainActor
@@ -1982,7 +1998,12 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     func checkABI() throws {}
     func open(path: String, key: Data) throws -> Int { 1 }
     func close(_ vault: Int) {}
-    func identities(_ vault: Int) throws -> Data { Data(#"{"identities":[]}"#.utf8) }
+    /// What the vault lists now; `onSync` is what a pass brings.
+    var listing = #"{"identities":[]}"#
+    var onSync: (() -> Void)?
+    var prepared: [Data] = []
+    func identities(_ vault: Int) throws -> Data { Data(listing.utf8) }
+    func preparePhoneSync(requestJSON: Data) throws { prepared.append(requestJSON) }
     func passwordFill(_ vault: Int, recordID: String, serviceURL: String, expectedUser: String?) throws -> Data { Data() }
     func passkeyAssert(_ vault: Int, rpID: String, clientDataHash: Data, credentialID: Data, userVerified: Bool) throws -> Data { Data() }
     func saveLogin(path: String, key: Data, targetJSON: String, title: String, username: String, password: String) throws -> Data { Data() }
@@ -2060,6 +2081,7 @@ private final class FakePhoneVaultLibrary: PhoneVaultLibrary, @unchecked Sendabl
     func installPhoneVault(requestJSON: Data, key: Data) throws {}
     func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
         syncRequests.append(requestJSON)
+        onSync?()
         if let gate = holdNextSync {
             holdNextSync = nil
             syncHeld = true
@@ -3730,4 +3752,137 @@ private final class FaultController: VaultProviderController {
     }
 }
 #endif
+
+private final class ReadyKeys: RootKeyStore, @unchecked Sendable {
+    let protection = RootKeyProtection.biometryCurrentSet
+    var reads = 0
+    func store(_ key: Data) throws {}
+    func read(reason: String) async throws -> Data {
+        reads += 1
+        return Data(repeating: 7, count: 32)
+    }
+    func exists() -> Bool { true }
+    func remove() throws {}
+}
+
+private final class SyncingController: VaultProviderController {
+    var made: ProviderEnvironment?
+    var lists: [[String]] = []
+    var choose: ((PasswordIdentityRecord) -> Void)?
+    override func loadView() { view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)) }
+    override func makeEnvironment() -> ProviderEnvironment? { made }
+    override func presentNoMatch(sites: [String], oneTimeCodesOnly: Bool, onClose: @escaping () -> Void) { lists.append([]) }
+    override func presentCandidates(_ candidates: [PasswordIdentityRecord],
+                                    onSelect: @escaping (PasswordIdentityRecord) -> Void,
+                                    onCancel: @escaping () -> Void) {
+        lists.append(candidates.map(\.recordID))
+        choose = onSelect
+    }
+}
+
+@MainActor
+final class VaultAutoFillSyncTests: XCTestCase {
+    private let library = FakePhoneVaultLibrary()
+    private let keys = ReadyKeys()
+    private let devices = InMemoryDeviceKeyStore()
+
+    private func listing(_ ids: [String]) -> String {
+        let logins = ids.map { #"{"record_id":"\#($0)","title":"Made up","user":"u","origins":["https://shop.example"]}"# }
+        return #"{"version":1,"passwords":[\#(logins.joined(separator: ","))],"passkeys":[]}"#
+    }
+
+    private func open() throws -> (SyncingController, UserDefaults) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let name = "rightkit.test.autofill.\(UUID().uuidString)"
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+            UserDefaults.standard.removePersistentDomain(forName: name)
+        }
+        let url = dir.appendingPathComponent("vault.rkpv")
+        try Data([1]).write(to: url)
+        let shared = try XCTUnwrap(UserDefaults(suiteName: name))
+        VaultSyncAddress(account: "acct_made_up", origin: "https://sync.example").write(shared)
+        try devices.saveDeviceState(VaultPersistedDeviceState(
+            account: "acct_made_up", deviceID: "", rootDevice: "", signSeed: Data(repeating: 1, count: 32),
+            encSeed: Data(repeating: 2, count: 32), syncSnapshotJSON: ""))
+        let sync = VaultAutoFillSync(library: library, vaultURL: url, deviceKeys: devices, shared: shared)
+        let backend = VaultCopyBackend(library: library, vaultURL: url, rootKeys: keys, writes: true, sync: sync)
+        let controller = SyncingController()
+        controller.cancelSystemRequest = { _ in }
+        controller.made = ProviderEnvironment(backend: backend, identitySync: nil, vaultSync: sync)
+        return (controller, shared)
+    }
+
+    private func eventually(_ condition: () -> Bool) async {
+        for _ in 0..<2000 where !condition() { try? await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertTrue(condition())
+    }
+
+    private let site = [ASCredentialServiceIdentifier(identifier: "https://shop.example", type: .URL)]
+
+    func testWhatAnotherDeviceSavedJoinsTheOpenListWithOneVerification() async throws {
+        let (controller, _) = try open()
+        library.listing = listing(["old"])
+        library.onSync = { [library] in library.listing = self.listing(["old", "new"]) }
+        controller.prepareCredentialList(for: site)
+        await eventually { controller.lists.count == 2 }
+        XCTAssertEqual(controller.lists, [["old"], ["old", "new"]])
+        XCTAssertEqual(keys.reads, 1)
+        let asked = try XCTUnwrap(library.syncRequests.last.flatMap {
+            try JSONSerialization.jsonObject(with: $0) as? [String: Any]
+        })
+        XCTAssertEqual(asked["autofill"] as? Bool, true)
+        XCTAssertEqual(library.prepared.count, 1)
+    }
+
+    func testAChosenListIsNotReplacedAndANewItemFillsAnEmptyOne() async throws {
+        let (controller, _) = try open()
+        library.listing = listing([])
+        library.onSync = { [library] in library.listing = self.listing(["new"]) }
+        controller.prepareCredentialList(for: site)
+        await eventually { controller.lists.count == 2 }
+        XCTAssertEqual(controller.lists, [[], ["new"]])
+
+        let gate = DispatchSemaphore(value: 0)
+        library.holdNextSync = gate
+        library.onSync = { [library] in library.listing = self.listing(["new", "newer"]) }
+        library.listing = listing(["new"])
+        controller.prepareCredentialList(for: site)
+        await eventually { controller.lists.count == 3 && self.library.syncHeld }
+        controller.choose?(PasswordIdentityRecord(recordID: "new", title: "", user: "u", origins: ["https://shop.example"]))
+        gate.signal()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(controller.lists.count, 3)
+    }
+
+    func testNothingIsAskedWithoutAnAddressOrWithARecoveryToFinish() async throws {
+        let (controller, shared) = try open()
+        library.listing = listing(["old"])
+        VaultSyncAddress.remove(shared)
+        controller.prepareCredentialList(for: site)
+        await eventually { controller.lists.count == 1 }
+        VaultSyncAddress(account: "acct_made_up", origin: "https://sync.example").write(shared)
+        try devices.updateSyncSnapshot(account: "acct_made_up", snapshotJSON: "{}")
+        controller.prepareCredentialList(for: site)
+        await eventually { controller.lists.count == 2 }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(library.syncRequests.isEmpty && library.prepared.isEmpty)
+    }
+
+    func testOnlyFillablePasskeysOfTheSiteAreOffered() throws {
+        func passkey(_ id: UInt8, _ rp: String, fillable: Bool = true) throws -> PasskeyIdentityRecord {
+            let b64 = Base64URL.encode(Data([id]))
+            let json = #"{"record_id":"\#(id)","rp_id":"\#(rp)","user_name":"u","user_display_name":"","credential_id":"\#(b64)","user_handle":"AQ","fillable":\#(fillable)}"#
+            return try JSONDecoder().decode(PasskeyIdentityRecord.self, from: Data(json.utf8))
+        }
+        let all = VaultIdentities(version: 1, passwords: [], passkeys: [
+            try passkey(1, "shop.example"), try passkey(2, "shop.example", fillable: false),
+            try passkey(3, "other.example"), try passkey(4, "shop.example"),
+        ])
+        XCTAssertEqual(all.choices(forServiceURLs: [], rpID: "shop.example").passkeys.map(\.recordID), ["1", "4"])
+        XCTAssertEqual(all.choices(forServiceURLs: [], rpID: "shop.example", allowed: [Data([4])]).passkeys.map(\.recordID), ["4"])
+        XCTAssertTrue(all.choices(forServiceURLs: []).isEmpty)
+    }
+}
 #endif

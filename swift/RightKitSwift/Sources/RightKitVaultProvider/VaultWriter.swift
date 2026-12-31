@@ -37,9 +37,13 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
     private let vaultURL: URL
     private let rootKeys: RootKeyStore
     let reasons: VaultCopyReasons
+    /// Told the key that was released for a write, before the write.
+    private let released: @Sendable (Data) -> Void
 
     public init(library: Library, vaultURL: URL, rootKeys: RootKeyStore,
-                reasons: VaultCopyReasons = VaultCopyReasons()) {
+                reasons: VaultCopyReasons = VaultCopyReasons(),
+                released: @escaping @Sendable (Data) -> Void = { _ in }) {
+        self.released = released
         self.library = library
         self.vaultURL = vaultURL
         self.rootKeys = rootKeys
@@ -153,7 +157,9 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         guard rootKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
         // A request that was ended asks for nothing.
         try Task.checkCancellation()
-        return try await rootKeys.read(reason: reason)
+        let key = try await rootKeys.read(reason: reason)
+        released(key)
+        return key
     }
 
     private static func encode<T: Encodable>(_ value: T) throws -> String {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6
+
+- `phone::sync_by`: the AutoFill extension runs a pass of its own (`Runner::AutoFill`). It and the app take turns with a lease, and it leaves a changed vault header to the app.
+- `phone::read_ahead`: what the next pass reads is downloaded before the person is verified.
+
 ## 0.2.5
 
 - `signin::is_recovery_code` and `items::password_strength`: the recovery code's form and the `strength` op's scoring, with no vault.

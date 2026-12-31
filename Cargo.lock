@@ -17732,7 +17732,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17756,7 +17756,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-android",

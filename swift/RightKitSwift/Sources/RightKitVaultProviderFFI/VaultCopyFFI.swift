@@ -339,6 +339,12 @@ extension VaultCopyFFI: PhoneVaultLibrary {
         guard code == 0 else { throw ProviderError.failed("the vault was not installed (\(code))") }
     }
 
+    public func preparePhoneSync(requestJSON: Data) throws {
+        try checkABI()
+        let code = Self.withText(requestJSON) { rkvp_phone_prepare($0) }
+        guard code == 0 else { throw ProviderError.failed("the sync was not prepared (\(code))") }
+    }
+
     public func syncPhoneVault(requestJSON: Data, key: Data) throws -> Data {
         try checkABI()
         return try answer { out in

@@ -211,6 +211,9 @@ public protocol CredentialBackend: Sendable {
     func registerPasskey(_ request: PasskeyRegistrationRequest) async throws -> PasskeyRegistration
     /// Logins saved for exactly one of `serviceURLs`, for the credential list the person picks from.
     func passwordCandidates(forServiceURLs serviceURLs: [String]) async throws -> [PasswordIdentityRecord]
+    /// The passkeys of `rpID` among `allowed` (all when empty) and the logins of `serviceURLs`, for a site that asked for a
+    /// passkey. One verification for both.
+    func signInChoices(forServiceURLs serviceURLs: [String], rpID: String, allowed: [Data]) async throws -> VaultSignInChoices
     /// The logins to pick a value from: those saved for one of `serviceURLs` (all when empty).
     func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry]
     /// The current one-time code of a login saved for exactly `serviceURL`.
@@ -226,6 +229,11 @@ public protocol CredentialBackend: Sendable {
 
 /// A path that does none of these says so; another path may.
 public extension CredentialBackend {
+    func signInChoices(forServiceURLs serviceURLs: [String], rpID: String,
+                       allowed: [Data]) async throws -> VaultSignInChoices {
+        VaultSignInChoices(passkeys: [], passwords: try await passwordCandidates(forServiceURLs: serviceURLs))
+    }
+
     func loginEntries(forServiceURLs serviceURLs: [String], codesOnly: Bool) async throws -> [LoginEntry] {
         throw ProviderError.unavailable
     }
