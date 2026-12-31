@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Follows `rightkit-agent-server-access` 0.2.0.
+
 ## 0.2.0
 
 - Breaking: no route takes the daemon state. Delivery, run-changes, cloud-forge and most workspace handlers take no state; workspace and worktree-pool routers are `Router<SessionReader>`, environments `Router<EnvironmentsCtx>`, specs `Router<SpecsCtx>`.

@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn get_remote_channels_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
 ) -> Json<serde_json::Value> {
     let sql_telegram_binding_count = remote_binding_count(&state, "telegram").await;
     let stored_channels = stored_remote_channels(&state).await;
@@ -16,14 +16,14 @@ pub(super) async fn get_remote_channels_handler(
 }
 
 pub(super) async fn get_telegram_status_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
 ) -> Json<serde_json::Value> {
     let sql_count = telegram_sql_binding_count(&state).await;
     Json(telegram_status_payload(&state, sql_count))
 }
 
 pub(super) async fn get_telegram_test_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
 ) -> Json<serde_json::Value> {
     let sql_count = telegram_sql_binding_count(&state).await;
     Json(telegram_test_payload(&state, sql_count))
@@ -118,7 +118,7 @@ pub(super) struct RemoteChannelOutboundRequest {
 }
 
 pub(super) async fn post_remote_binding_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     headers: HeaderMap,
     Json(body): Json<RemoteBindingRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
@@ -160,7 +160,7 @@ pub(super) async fn post_remote_binding_handler(
 }
 
 pub(super) async fn post_remote_channel_profile_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<RemoteChannelProfileRequest>,

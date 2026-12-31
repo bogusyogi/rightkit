@@ -13,12 +13,12 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use crate::api::{lock_recover, now_iso, DaemonState, WorkspaceQuery};
+use crate::api::{lock_recover, now_iso, ExtensionsCtx, WorkspaceQuery};
 use crate::api_permissions::enforce_trusted_source_authority;
 use rightkit_agent_server_tools::profiles::toolset_profiles_for_config;
 use serde_json::{json, Map, Value};
 
-pub fn settings_routes() -> Router<DaemonState> {
+pub fn settings_routes() -> Router<ExtensionsCtx> {
     Router::new()
         .route(
             "/settings/orchestration",

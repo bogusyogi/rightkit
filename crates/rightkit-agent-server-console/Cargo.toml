@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-console"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Interactive and headless agent sessions, execution hosts and inline MCP"
@@ -17,11 +17,11 @@ path = "src/lib.rs"
 rightkit-agent-server-preferences = { version = "0.1.0", path = "../rightkit-agent-server-preferences" }
 rightkit-agent-server-commands = { version = "0.1.2", path = "../rightkit-agent-server-commands" }
 rightkit-agent-server-session-routes = { version = "0.2.0", path = "../rightkit-agent-server-session-routes" }
-rightkit-agent-server-collaboration = { version = "0.1.0", path = "../rightkit-agent-server-collaboration" }
+rightkit-agent-server-collaboration = { version = "0.2.0", path = "../rightkit-agent-server-collaboration" }
 rightkit-agent-server-runtime = { version = "0.3.0", path = "../rightkit-agent-server-runtime" }
-rightkit-agent-server-extensions = { version = "0.2.0", path = "../rightkit-agent-server-extensions" }
+rightkit-agent-server-extensions = { version = "0.3.0", path = "../rightkit-agent-server-extensions" }
 rightkit-agent-server-projects = { version = "0.2.0", path = "../rightkit-agent-server-projects" }
-rightkit-agent-server-access = { version = "0.1.4", path = "../rightkit-agent-server-access" }
+rightkit-agent-server-access = { version = "0.2.0", path = "../rightkit-agent-server-access" }
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-live = { version = "0.1.2", path = "../rightkit-agent-server-live" }

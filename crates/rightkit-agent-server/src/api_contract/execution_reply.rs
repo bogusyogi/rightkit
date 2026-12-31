@@ -39,7 +39,9 @@ async fn create_workspace_reply_matches_its_contract_schema() {
         .body(Body::from(r#"{"backendId":"local","workspaceId":"w2238"}"#))
         .expect("execution workspace request");
     let response = execution_routes()
-        .with_state(state)
+        .with_state(rightkit_agent_server_commands::composition::extensions_ctx(
+            &state,
+        ))
         .oneshot(request)
         .await
         .expect("execution workspace route");

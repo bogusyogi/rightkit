@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
 use crate::api::lock_recover;
-use crate::api::DaemonState;
+use crate::api::ExtensionsCtx;
 use rightkit_agent_config::accounts::LinkedProfileStore;
 use rightkit_agent_server_launch::accounts::{accounts_err, os_keys, Ctx};
 pub use rightkit_agent_server_launch::accounts::{
@@ -34,7 +34,7 @@ pub use rightkit_agent_server_launch::accounts::{
     AccountsSnapshot, ApiError, NewSessionAccount,
 };
 
-pub fn account_routes() -> Router<DaemonState> {
+pub fn account_routes() -> Router<ExtensionsCtx> {
     Router::new()
         .route("/accounts", get(list_accounts))
         .route("/accounts/api-key", post(add_api_key_account))
@@ -68,7 +68,7 @@ struct AddApiKeyBody {
 }
 
 async fn add_api_key_account(
-    State(_state): State<DaemonState>,
+    State(_state): State<ExtensionsCtx>,
     Json(body): Json<AddApiKeyBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let keys = os_keys();
@@ -146,7 +146,7 @@ struct SelectBody {
 
 /// Whether the daemon holds a turn of this chat. A client's `threadStarted: false` cannot lift the
 /// same-home rule over one. A history that cannot be read counts as a turn.
-async fn session_has_run(state: &DaemonState, session_id: &str) -> bool {
+async fn session_has_run(state: &ExtensionsCtx, session_id: &str) -> bool {
     let live = state.get_session(session_id);
     let in_memory = live.as_ref().is_some_and(|live| {
         live.pending_admissions.load(Ordering::SeqCst) > 0
@@ -173,7 +173,7 @@ async fn session_has_run(state: &DaemonState, session_id: &str) -> bool {
 }
 
 async fn put_session_account(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(session_id): Path<String>,
     Json(body): Json<SelectBody>,
 ) -> Result<Json<Value>, ApiError> {
@@ -214,6 +214,7 @@ mod tests {
             .unwrap();
         let state = crate::scratch_state::scratch_daemon()
             .with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::ctx_of(&state);
         assert!(session_has_run(&state, "ran").await);
         assert!(!session_has_run(&state, "new").await);
     }

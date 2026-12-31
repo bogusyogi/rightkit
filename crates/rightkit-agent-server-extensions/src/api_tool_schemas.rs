@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use crate::api::DaemonState;
+use crate::api::ExtensionsCtx;
 
-pub fn tool_schema_routes() -> Router<DaemonState> {
+pub fn tool_schema_routes() -> Router<ExtensionsCtx> {
     Router::new()
         .route("/tool-schemas", get(list_tool_schemas_handler))
         .route("/tool-schemas/validate", post(validate_tool_schema_handler))
@@ -48,12 +48,12 @@ struct ValidateToolSchemaResponse {
     errors: Vec<String>,
 }
 
-async fn list_tool_schemas_handler(State(state): State<DaemonState>) -> Json<Vec<ToolSchemaRow>> {
+async fn list_tool_schemas_handler(State(state): State<ExtensionsCtx>) -> Json<Vec<ToolSchemaRow>> {
     Json(tool_schema_rows(&state))
 }
 
 async fn validate_tool_schema_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Json(body): Json<ValidateToolSchemaRequest>,
 ) -> Result<Json<ValidateToolSchemaResponse>, StatusCode> {
     let mut registry = ToolRegistry::build_default_with_plugins(state.plugin_dir);
@@ -72,7 +72,7 @@ async fn validate_tool_schema_handler(
     }))
 }
 
-fn tool_schema_rows(state: &DaemonState) -> Vec<ToolSchemaRow> {
+fn tool_schema_rows(state: &ExtensionsCtx) -> Vec<ToolSchemaRow> {
     let mut registry = ToolRegistry::build_default_with_plugins(state.plugin_dir.clone());
     crate::host_options::apply_tool_registry_controls(&mut registry);
     let categories: HashMap<_, _> = registry

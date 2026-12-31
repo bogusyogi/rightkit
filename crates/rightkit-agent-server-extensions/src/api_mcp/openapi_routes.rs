@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn mcp_routes() -> Router<DaemonState> {
+pub fn mcp_routes() -> Router<ExtensionsCtx> {
     let router = Router::new()
         .route("/mcp", get(list_mcp_handler))
         .route("/mcp/servers", post(save_mcp_server_handler))

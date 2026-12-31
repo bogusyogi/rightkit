@@ -416,12 +416,18 @@ pub const FFMPEG_VARIANT: &str = rightkit_ffmpeg::DECODE_AV1_VARIANT;
 #[cfg(not(target_os = "macos"))]
 pub const FFMPEG_VARIANT: &str = rightkit_ffmpeg::DECODE_VARIANT;
 
-/// Verify the bundled ffmpeg at `path` through rightkit-ffmpeg: the path must be the
-/// approved LGPL build for this host (catalog digest), and it must pass the `-version`
-/// build probe. Nothing is downloaded and no other path is tried.
+/// Verify the bundled ffmpeg at `path` through rightkit-ffmpeg: the path must be an approved LGPL
+/// build for this host (catalog digest), and it must pass the `-version` build probe: this
+/// crate's [`FFMPEG_VARIANT`], or the plain decode build that a dictation app bundles. Fetching
+/// extracts sound and copies streams, which both do; only dav1d is missing from the plain one.
+/// Nothing is downloaded and no other path is tried.
 pub fn verify_ffmpeg_path(path: &Path) -> Result<VerifiedFfmpeg, String> {
     const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
     verify_bundled_ffmpeg(path, FFMPEG_VARIANT, PROBE_TIMEOUT)
+        .or_else(|refused| {
+            verify_bundled_ffmpeg(path, rightkit_ffmpeg::DECODE_VARIANT, PROBE_TIMEOUT)
+                .map_err(|_| refused)
+        })
         .map_err(|e| ffmpeg_verification_error(path, e))
 }
 
@@ -626,6 +632,33 @@ mod tests {
             assert!(err.starts_with("failed to launch ffmpeg"), "{err}");
         } else {
             assert!(err.contains("no approved FFmpeg artifact"), "{err}");
+        }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn both_approved_decode_builds_are_accepted_and_an_export_build_is_not() {
+        let artifacts =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rightkit-ffmpeg/artifacts");
+        for (build, accepted) in [
+            ("decode-av1-macos-arm64", true),
+            ("macos-arm64", true),
+            ("export-ass-macos-arm64", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut unpack = rightkit_child_process::OwnedCommand::new("/usr/bin/tar");
+            unpack
+                .command_mut()
+                .arg("-xzf")
+                .arg(artifacts.join(format!("ffmpeg-7.1.5-{build}.tar.gz")))
+                .arg("-C")
+                .arg(dir.path());
+            let options =
+                rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(60));
+            let unpacked = rightkit_child_process::run_command(unpack, None, &options).unwrap();
+            assert!(unpacked.status.success(), "{build}");
+            let verdict = verify_ffmpeg_path(&dir.path().join("ffmpeg"));
+            assert_eq!(verdict.is_ok(), accepted, "{build}");
         }
     }
 

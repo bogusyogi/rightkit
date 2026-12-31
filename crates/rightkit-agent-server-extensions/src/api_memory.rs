@@ -11,7 +11,6 @@ use rightkit_memory_client::backend::{CallContext, MemoryBackendError, MemoryEnt
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
 pub fn memory_routes() -> Router<MemoryCtx> {
@@ -255,7 +254,7 @@ fn memory_entry_json(entry: &MemoryEntry) -> serde_json::Value {
     })
 }
 
-pub async fn render_memory_command(state: &DaemonState, args: &[String]) -> CommandResult {
+pub async fn render_memory_command(state: &MemoryCtx, args: &[String]) -> CommandResult {
     let query = args.join(" ");
     let query = query.trim();
     if query.is_empty() {

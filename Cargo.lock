@@ -11662,7 +11662,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "axum",
  "clap",
@@ -11741,7 +11741,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-access"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -11858,7 +11858,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-collaboration"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -11904,7 +11904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-commands"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "axum",
  "rightkit-agent-coding-tools",
@@ -11963,7 +11963,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-console"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "axum",
  "rightkit-agent-coding-tools",
@@ -12076,7 +12076,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-extensions"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "axum",
  "ed25519-dalek",
@@ -12088,9 +12088,11 @@ dependencies = [
  "rightkit-agent-engine-api-integrations",
  "rightkit-agent-engine-api-platform",
  "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-runtime-middleware",
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-engine-storage",
  "rightkit-agent-local-models",
+ "rightkit-agent-orchestration",
  "rightkit-agent-plugins",
  "rightkit-agent-policy",
  "rightkit-agent-server-config",
@@ -12126,7 +12128,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-host"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -12251,7 +12253,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-preferences"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "libc 0.2.191",
@@ -12280,7 +12282,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-projects"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "rightkit-agent-coding-tools",
@@ -12547,7 +12549,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-state"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "axum",
@@ -12643,7 +12645,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-supervision"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "rightkit-agent-coding-tools",
@@ -15139,7 +15141,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ingest-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossbeam-channel",
  "image",
@@ -15607,7 +15609,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",

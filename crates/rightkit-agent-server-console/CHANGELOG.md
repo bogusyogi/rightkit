@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Follows the access, collaboration and extension contexts.
+
 ## 0.1.4
 
 - Calls session and worktree handlers with their own contexts. Requires `rightkit-agent-server-commands` 0.1.2.

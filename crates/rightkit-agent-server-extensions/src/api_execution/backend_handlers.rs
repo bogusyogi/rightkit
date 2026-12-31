@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn list_execution_backends(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Query(query): Query<BackendRegistryQuery>,
 ) -> Result<Json<rightkit_sandbox::execution::ExecutionBackendRegistry>, ExecutionError> {
     let mut registry = lock_recover(&state.execution_backends, "state.execution_backends").clone();
@@ -12,7 +12,7 @@ pub(super) async fn list_execution_backends(
 }
 
 pub(super) async fn set_execution_backend_default(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Query(query): Query<BackendRegistryQuery>,
     Json(request): Json<SetExecutionBackendDefaultRequest>,
@@ -45,7 +45,7 @@ pub(super) async fn set_execution_backend_default(
 }
 
 pub(super) async fn update_execution_backend(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<BackendRegistryQuery>,
@@ -101,7 +101,7 @@ pub(super) async fn update_execution_backend(
 }
 
 pub(super) async fn save_execution_network_profile(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<BackendRegistryQuery>,
@@ -143,7 +143,7 @@ pub(super) async fn save_execution_network_profile(
 }
 
 pub(super) async fn delete_execution_network_profile(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<BackendRegistryQuery>,

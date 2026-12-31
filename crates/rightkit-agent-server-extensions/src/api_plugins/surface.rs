@@ -1,4 +1,4 @@
-use crate::api::{now_iso, now_millis, DaemonState};
+use crate::api::{now_iso, now_millis, ExtensionsCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, Query, State},

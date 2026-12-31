@@ -42,8 +42,8 @@ mod fanout_idempotency_tests {
             .expect("upsert binding");
     }
 
-    async fn post_fanout(state: DaemonState, payload: Value) -> (StatusCode, Value) {
-        let router = remote_routes().with_state(state);
+    async fn post_fanout(state: crate::api::DaemonState, payload: Value) -> (StatusCode, Value) {
+        let router = remote_routes().with_state(crate::ctx_of(&state));
         let request = axum::http::Request::post("/remote/channels/telegram/fanout")
             .header("content-type", "application/json")
             .body(axum::body::Body::from(payload.to_string()))
@@ -57,7 +57,7 @@ mod fanout_idempotency_tests {
         (status, json)
     }
 
-    fn user_turn_count(state: &DaemonState, session_id: &str) -> usize {
+    fn user_turn_count(state: &crate::api::DaemonState, session_id: &str) -> usize {
         let live = state.get_session(session_id).expect("session live");
         let transcript = live.transcript.lock().expect("transcript lock");
         transcript

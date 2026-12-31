@@ -4,7 +4,7 @@ use super::*;
 /// at the start of its next turn. Accepts `plan` / `ask` / `accept-edits` /
 /// `auto-safe` / `bypass`.
 pub(super) async fn set_permission_mode_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SetPermissionMode>,
@@ -49,7 +49,7 @@ pub(super) async fn set_permission_mode_handler(
 /// a link keeps the session out of its own worktree, or where it lacks the worktree a session
 /// starting in its folder would be given. The link is told first: a new session would not help.
 pub(crate) fn permission_mode_refusal(
-    state: &DaemonState,
+    state: &AccessCtx,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
     granted: bool,
@@ -74,7 +74,7 @@ pub fn parse_requested_permission_mode(
 }
 
 pub(super) fn set_permission_mode_and_tighten_descendants(
-    state: &DaemonState,
+    state: &AccessCtx,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
 ) {
@@ -152,7 +152,7 @@ pub(super) fn permission_mode_rank(mode: rightkit_agent_policy::PermissionMode) 
 }
 
 pub async fn list_permission_rules_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
@@ -168,7 +168,7 @@ pub async fn list_permission_rules_handler(
 }
 
 pub async fn add_permission_rule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<AddPermissionRule>,
@@ -197,7 +197,7 @@ pub async fn add_permission_rule_handler(
 }
 
 pub(super) async fn delete_permission_rule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Path((id, index)): Path<(String, usize)>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -217,14 +217,14 @@ pub(super) async fn delete_permission_rule_handler(
 }
 
 pub(super) async fn get_workspace_trust_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Query(query): Query<WorkspaceTrustQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     workspace_trust_json(&state, &query.workspace_root)
 }
 
 pub(super) async fn set_workspace_trust_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     headers: HeaderMap,
     Json(body): Json<SetWorkspaceTrust>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -257,7 +257,7 @@ pub(super) async fn set_workspace_trust_handler(
 }
 
 pub(super) fn workspace_trust_json(
-    state: &DaemonState,
+    state: &AccessCtx,
     workspace_root: &str,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let key = workspace_trust_key(workspace_root);
@@ -281,7 +281,7 @@ pub(super) fn workspace_trust_json(
 }
 
 pub async fn list_persistent_permission_rules_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Query(query): Query<PersistentPermissionRuleQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let scope = query.scope.as_deref().unwrap_or("all");
@@ -300,7 +300,7 @@ pub async fn list_persistent_permission_rules_handler(
 }
 
 pub async fn add_persistent_permission_rule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     headers: HeaderMap,
     Json(body): Json<AddPersistentPermissionRule>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -314,7 +314,7 @@ pub async fn add_persistent_permission_rule_handler(
 }
 
 pub(super) async fn delete_persistent_permission_rule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Path(index): Path<usize>,
     Query(query): Query<PersistentPermissionRuleQuery>,
     headers: HeaderMap,
@@ -441,7 +441,7 @@ pub(super) fn persistent_rule_is_expected(
 }
 
 pub(super) async fn export_permission_rules_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
 ) -> Json<PersistentPermissionRuleStore> {
     // Also picks up rules another host process wrote since this one last read the file.
     crate::api_stores::refresh_permission_rule_store(
@@ -452,7 +452,7 @@ pub(super) async fn export_permission_rules_handler(
 }
 
 pub(super) async fn import_permission_rules_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     headers: HeaderMap,
     Json(body): Json<PersistentPermissionRuleStore>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -487,7 +487,7 @@ pub(super) async fn import_permission_rules_handler(
 }
 
 pub(super) async fn list_permission_denials_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Query(query): Query<PermissionDenialQuery>,
 ) -> Json<serde_json::Value> {
     let limit = query.limit.unwrap_or(50).min(500);

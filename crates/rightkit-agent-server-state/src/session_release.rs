@@ -217,7 +217,11 @@ fn session_grants(rules: &RuleStore) -> RuleStore {
 }
 
 /// Take the whole tree out of the live map, or none of it when any of its sessions is in use.
-pub fn put_to_sleep(state: &DaemonState, ids: &[String]) -> Result<(), String> {
+pub fn put_to_sleep(
+    state: &impl crate::session_control::DaemonHandle,
+    ids: &[String],
+) -> Result<(), String> {
+    let state = crate::session_control::Daemon::daemon(state);
     let asleep: Vec<Arc<LiveSession>> = {
         let mut sessions = lock_recover(&state.sessions, "sessions");
         for id in ids {

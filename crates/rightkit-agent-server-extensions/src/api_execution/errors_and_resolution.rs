@@ -9,11 +9,16 @@ pub(super) fn enforce_execution_trusted_source_authority(
     })
 }
 
-pub(super) fn enforce_execution_backend_license(state: &DaemonState) -> Result<(), ExecutionError> {
-    require_license_feature(state, "execution_backends").map_err(|status| ExecutionError {
-        status,
-        message: "execution backends require a Pro license".to_string(),
-    })
+pub(super) fn enforce_execution_backend_license(
+    state: &ExtensionsCtx,
+) -> Result<(), ExecutionError> {
+    state
+        .license
+        .require_license_feature("execution_backends")
+        .map_err(|status| ExecutionError {
+            status,
+            message: "execution backends require a Pro license".to_string(),
+        })
 }
 
 pub(super) fn allows_free_terminal_control(process: &ExecutionProcessRow) -> bool {

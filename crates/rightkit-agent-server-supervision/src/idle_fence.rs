@@ -67,6 +67,20 @@ impl MutationDrainFence {
         })
     }
 
+    /// Admit one mutation, unless an eviction holds the fence. The eviction waits until the
+    /// returned admission is dropped.
+    pub fn try_admit(&self) -> Option<MutationAdmission> {
+        let (lock, _) = &*self.state;
+        let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.fenced {
+            return None;
+        }
+        state.active_mutations += 1;
+        Some(MutationAdmission {
+            state: Arc::clone(&self.state),
+        })
+    }
+
     pub fn is_fenced(&self) -> bool {
         let (lock, _) = &*self.state;
         lock.lock()
@@ -79,6 +93,21 @@ impl MutationDrainFence {
         lock.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .active_mutations
+    }
+}
+
+/// One admitted mutation. Dropping it lowers the count and wakes a waiting eviction.
+#[derive(Debug)]
+pub struct MutationAdmission {
+    state: Arc<(Mutex<DrainState>, Condvar)>,
+}
+
+impl Drop for MutationAdmission {
+    fn drop(&mut self) {
+        let (lock, condition) = &*self.state;
+        let mut state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.active_mutations = state.active_mutations.saturating_sub(1);
+        condition.notify_all();
     }
 }
 
@@ -117,4 +146,49 @@ pub fn idle_resource_metrics() -> serde_json::Value {
         "mutationDrainFenced": idle_mutation_fence().is_fenced(),
         "activeMutations": idle_mutation_fence().active_mutations(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sweep_that_does_not_wait_never_delays_another_request() {
+        let fence = MutationDrainFence::new();
+        // One request stays active for as long as this test runs.
+        let _slow = fence.try_admit().expect("an open fence admits");
+        for _sweep in 0..3 {
+            let started = Instant::now();
+            assert!(fence.try_begin_eviction(Duration::ZERO).is_err());
+            assert!(started.elapsed() < Duration::from_millis(500));
+            assert!(!fence.is_fenced());
+            assert!(
+                fence.try_admit().is_some(),
+                "another request passes at once"
+            );
+        }
+    }
+
+    #[test]
+    fn an_eviction_waits_for_an_admitted_mutation() {
+        let fence = MutationDrainFence::new();
+        let admission = fence.try_admit().expect("an open fence admits");
+        assert_eq!(fence.active_mutations(), 1);
+        assert!(fence.try_begin_eviction(Duration::from_millis(20)).is_err());
+        assert!(!fence.is_fenced(), "a timed-out eviction reopens the fence");
+
+        let waiting = fence.clone();
+        let eviction = std::thread::spawn(move || {
+            waiting
+                .try_begin_eviction(Duration::from_secs(30))
+                .map(|_guard| waiting.active_mutations())
+        });
+        while !fence.is_fenced() {
+            std::thread::yield_now();
+        }
+        assert!(fence.try_admit().is_none(), "a fenced gate admits nothing");
+        drop(admission);
+        assert_eq!(eviction.join().expect("eviction thread"), Ok(0));
+        assert!(fence.try_admit().is_some(), "the gate reopens after it");
+    }
 }

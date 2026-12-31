@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Fixed: with pdfium-render 0.9.8 no PDF opened, because the engine asked PDFium for functions that the library of an app (chromium/8021) does not have. It asks for the interface of chromium/7881 now; every PDFium from there on works.
+
 ## 0.1.0 (unpublished)
 - Fixed, not compiled: an Instagram post behind the sign-in is tried again with the signed-in browser profile, when the user has one and signed-in sources are allowed. The first try stays without it, so a post that opens without a sign-in never opens the profile. A sign-in that exported only a cookies file (in the app on macOS) does not reach this browser yet.
 - Fixed, not compiled: the text of an X post is saved as written. The web page filters removed a line that said "share" or "terms", or was shorter than 15 characters.

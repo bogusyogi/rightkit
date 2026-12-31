@@ -1,7 +1,7 @@
 use super::*;
 
 /// A daily background analysis task that feeds into the learning harness.
-pub fn spawn_daily_analyzer(state: std::sync::Arc<crate::api::DaemonState>) {
+pub fn spawn_daily_analyzer(state: std::sync::Arc<crate::api::CollaborationCtx>) {
     tokio::spawn(async move {
         tokio::time::sleep(tokio::time::Duration::from_secs(60)).await;
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(86_400));
@@ -12,7 +12,7 @@ pub fn spawn_daily_analyzer(state: std::sync::Arc<crate::api::DaemonState>) {
     });
 }
 
-pub(super) async fn run_daily_analysis(state: &crate::api::DaemonState) {
+pub(super) async fn run_daily_analysis(state: &crate::api::CollaborationCtx) {
     let started_at = crate::api::now_iso();
     let source = DaemonAnalyzerSource { state };
     let report = DailyAnalyzer::new().analyze(&source);
@@ -24,8 +24,8 @@ pub(super) async fn run_daily_analysis(state: &crate::api::DaemonState) {
     // records its outcome so a status/roster surface can report it, instead
     // of the cycle running invisibly in the background. `memory_consolidation_status`
     // is a `rightkit_memory_client::ConsolidationStatusState` field the orchestrator
-    // adds to `DaemonState` (see the A11 wiring doc — this lane cannot edit
-    // `DaemonState` itself).
+    // adds to `CollaborationCtx` (see the A11 wiring doc — this lane cannot edit
+    // `CollaborationCtx` itself).
     state
         .memory_consolidation_status
         .record_run(rightkit_memory_client::ConsolidationRunOutcome {
@@ -42,7 +42,7 @@ pub(super) async fn run_daily_analysis(state: &crate::api::DaemonState) {
 /// Turn a daily report's review candidates into learning proposals, deduped by
 /// a stable `daily-analyzer-<session>` id so re-running the analysis is
 /// idempotent. Pure over `(harness, report)` so it is unit-testable without a
-/// full `DaemonState`.
+/// full `CollaborationCtx`.
 pub(super) fn mint_review_proposals(harness: &LearningHarness, report: &DailyReport) -> u64 {
     let mut minted = 0u64;
     for candidate in &report.review_candidates {

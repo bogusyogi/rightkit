@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- `idle_eviction::admit_mutation` is a router layer that counts every mutating request in the idle-eviction fence; a sweep with nothing to evict no longer closes the fence, and the daemon sweep no longer waits with it closed: it skips a round when a request is in flight.
+- Breaking: the access routes and the client supervisor hold `ctx::AccessCtx` in place of the whole daemon state; `put_to_sleep` takes the daemon state or a `SessionControl`.
+
 ## 0.1.5
 
 - Adding a stored permission rule moved to `rightkit-agent-server-services::permission_rules`; `AddPersistentPermissionRule` and `add_persistent_permission_rule` are re-exported from `api_permissions`.
