@@ -55,8 +55,9 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Assign one owner per capability; when changing a shared capability, migrate named consumers, verify them & retire superseded paths in the same change.
 
 ## Working
-- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch: Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
+- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch, the RightKit loop below excepted: Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
 - Use worktrees only for a swarm, never to build; whoever merges its branches builds there & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
+- Iterate on a RightKit change an app needs in a scratch copy of RightKit with the app pointed at it, compiled & tested on Linux in a cloud container or CI; open the RightKit PR & publish only once that passes, then build on Windows & Mac in the repository's own folder. Never wait on a publish to go on (Adrian, 29 Dec 2026).
 - Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish.
 - Read files & repo state before asking; message chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
@@ -68,7 +69,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 ## Evidence and reporting
 - Claim only what output from the real target shows this turn or, for builds & tests, on this same commit; report every check as pass, fail, blocked, or not run; run UI QA headless.
 - Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & name only what Adrian alone can do.
-- Keep chat output to one or two short lines; details go to the watchdog by Pulse & to status files. When Adrian writes in that chat, answer Adrian there: answer first, brief, include exact evidence & the next step, times as `HH:MM IST`; deliver reports as Markdown.
+- Unprompted chat output stays at one or two short lines; details go to the watchdog by Pulse & to status files (OD-37). When Adrian writes in that chat the limit is off: answer him there in full, as long as the question needs, answer first, include exact evidence & the next step, times as `HH:MM IST`; deliver reports as Markdown.
 
 ## Machines and access
 - Develop in the workspace with no symlinks, write scratch under `/Volumes/D/scratch` or `D:\scratch` & keep `/Volumes/E` off limits.
