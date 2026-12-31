@@ -299,8 +299,10 @@ const WIDE_WRITES: &[&str] = &["vault.trash.purge", "vault.collection.add"];
 
 /// Longest wait between two sync passes while unlocked.
 const TICK: Duration = Duration::from_secs(60);
-/// Shortest gap between two passes when a write asks for one.
-const MIN_GAP: Duration = Duration::from_secs(5);
+/// Shortest gap between two passes when a write asks for one: writes that come together go out together.
+const MIN_GAP: Duration = Duration::from_millis(50);
+/// The gap while there are files left to send or fetch.
+const FILE_GAP: Duration = Duration::from_secs(5);
 /// How long a window call waits for the actor (a pass in flight is bounded by the HTTP client's timeouts).
 const REPLY_WAIT: Duration = Duration::from_secs(120);
 /// A pairing session that is not finished in this time is dropped.
@@ -1764,7 +1766,7 @@ impl Actor {
     /// channel or when the vault locked under it, then writes its state.
     fn run(&mut self, rx: &Receiver<Cmd>, stop: &AtomicBool) {
         let mut last_pass: Option<Instant> = None;
-        let mut soon = false;
+        let mut gap = TICK;
         while !stop.load(Ordering::SeqCst) && !self.mirror.locked {
             if self.mirror.unsaved {
                 self.persist();
@@ -1772,19 +1774,19 @@ impl Actor {
             let now = Instant::now();
             let due = match last_pass {
                 None => now,
-                Some(at) => at + if soon { MIN_GAP } else { TICK },
+                Some(at) => at + gap,
             };
             if now >= due {
                 self.pass(false);
                 last_pass = Some(Instant::now());
-                soon = self.more_files;
+                gap = if self.more_files { FILE_GAP } else { TICK };
                 continue;
             }
             match rx.recv_timeout(due - now) {
                 Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(cmd) => {
-                    if self.handle(cmd) || self.more_files {
-                        soon = true;
+                    if self.handle(cmd) {
+                        gap = MIN_GAP;
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}

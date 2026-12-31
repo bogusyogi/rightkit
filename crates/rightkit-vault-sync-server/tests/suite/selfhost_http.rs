@@ -2155,6 +2155,65 @@ async fn selfhost_keepalive_second_request_header_timeout_and_unauth_lifetime(
     Ok(())
 }
 
+/// A batch answers what each route answers alone, and carries nothing but the calls of a pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_runs_the_calls_of_a_pass_and_no_other(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("sync-batch")?;
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+    let mut env = base_env(&tmp.path);
+    env.insert("DEPLOYMENT_MODE".to_owned(), "multi-tenant".to_owned());
+    let running = serve_selfhost_with_clock(config_from_map(&env)?, clock).await?;
+    let addr = running.addr();
+    let bearer = format!(
+        "Bearer {}",
+        mint_account_jwt(SECRET, "ward", "alice", NOW_MS / 1000)?
+    );
+    let signed_in = [
+        ("Authorization", bearer.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let ask = |calls: serde_json::Value| serde_json::to_vec(&serde_json::json!({ "calls": calls }));
+
+    let log = "/v2/sync/log?after=0&limit=10&compacted=1";
+    let body = ask(serde_json::json!([
+        { "path": "/v2/sync/roster?after=0" },
+        { "path": log },
+        { "path": "/v2/files" },
+        { "path": "/v1/sync/account" },
+        { "path": "/v2/sync/batch", "post": { "calls": [{ "path": log }] } },
+        { "path": log },
+    ]))?;
+    let answer = send_http(addr, "POST", "/v2/sync/batch", &signed_in, &body).await?;
+    assert_eq!(answer.status, 200);
+    let answer = answer.json()?;
+    let statuses: Vec<Option<u64>> = answer["answers"]
+        .as_array()
+        .ok_or("no answers")?
+        .iter()
+        .map(|a| a["status"].as_u64())
+        .collect();
+    // A write that is refused ends the batch.
+    assert_eq!(
+        statuses,
+        [Some(200), Some(200), Some(404), Some(404), Some(404), None]
+    );
+    let alone = send_http(addr, "GET", log, &signed_in, b"").await?.json()?;
+    assert_eq!(answer["answers"][1]["body"], alone);
+
+    let open = [("Content-Type", "application/json")];
+    let refused = send_http(addr, "POST", "/v2/sync/batch", &open, &body).await?;
+    assert_eq!(refused.status, 401);
+    let many = ask(serde_json::json!(vec![
+        serde_json::json!({ "path": log });
+        9
+    ]))?;
+    let refused = send_http(addr, "POST", "/v2/sync/batch", &signed_in, &many).await?;
+    assert_eq!(refused.status, 400);
+    running.shutdown().await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rightkit_vault_sync_http_transport_a_b_c(
 ) -> core::result::Result<(), Box<dyn std::error::Error>> {

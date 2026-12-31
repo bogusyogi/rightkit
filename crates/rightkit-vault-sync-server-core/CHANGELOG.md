@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- `POST /v2/sync/batch`: the calls of one sync pass in one request. Each is admitted and answered by its own route.
+
 ## 0.2.1
 
 - `ServiceConfig::app`, read from `APP_PROFILE` (Ward where unset, an unknown value refused): whose tickets and proofs a Worker accepts.

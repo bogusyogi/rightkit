@@ -144,6 +144,10 @@ pub enum AdmittedRoute {
         scope: Scope,
         device: Option<DeviceId>,
     },
+    /// The caller's own bearer, which every call of the batch is admitted with again.
+    Batch {
+        authorization: String,
+    },
 }
 
 /// Request headers inspected during admission before reading the request body.
@@ -234,7 +238,7 @@ impl AdmittedRoute {
             Self::RecoveryEnroll { .. } => RECOVERY_ENROLL_BYTES,
             Self::DeleteFiles { .. } => FILES_DELETE_MAX_BODY_BYTES,
             Self::PutFile { .. } => MAX_FILE_BYTES,
-            Self::ZoneSave { .. } | Self::PushLog { .. } => MAX_BODY_BYTES,
+            Self::ZoneSave { .. } | Self::PushLog { .. } | Self::Batch { .. } => MAX_BODY_BYTES,
         }
     }
 }

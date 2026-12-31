@@ -117,6 +117,7 @@ const RESERVATION_TTL_MS: i64 = 3_600_000;
 const RECONCILE_BATCH: usize = 16;
 
 mod admission;
+mod batch;
 mod browser;
 mod checkpoint_pair;
 mod compact;

@@ -249,6 +249,18 @@ pub trait FileStore {
 }
 
 pub trait SyncServer {
+    /// A pass begins and will read all of this: a server that can asks for it in one request. The calls below still
+    /// give every answer, and the client checks each as before.
+    fn read_ahead(
+        &self,
+        _roster_after: u64,
+        _cursor: u64,
+        _limit: usize,
+        _device: &DeviceId,
+    ) -> core::result::Result<(), TransportError> {
+        Ok(())
+    }
+
     /// Roster entries with `seq > after_seq`, in order.
     fn roster_since(
         &self,

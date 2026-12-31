@@ -1118,6 +1118,12 @@ impl SyncClient {
     }
 
     fn run(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<()> {
+        server.read_ahead(
+            self.st.confirmed.head_seq(),
+            self.applied_seq(),
+            self.cfg.page_size,
+            self.keys.id(),
+        )?;
         self.pull_roster(server, report)?;
         if self.st.self_revoked {
             return Err(Error::SelfRevoked);

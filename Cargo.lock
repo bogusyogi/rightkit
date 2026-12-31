@@ -17785,7 +17785,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -17812,7 +17812,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -17837,11 +17837,12 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-server-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "data-encoding",
  "ed25519-dalek",
+ "futures-util",
  "hmac",
  "p256",
  "rightkit-account-client",
@@ -17855,7 +17856,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync-worker"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "futures-util",

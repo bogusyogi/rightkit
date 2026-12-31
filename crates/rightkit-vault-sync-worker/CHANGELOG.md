@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Serves `POST /v2/sync/batch` (`rightkit-vault-sync-server-core` 0.2.2).
+
 ## 0.3.0
 
 - Migrations `0009_worker_auth.sql` and `0010_log_compaction.sql`; D1 `AuthStore` and `CompactionStore`. A claimed Worker applies them on its first request after an upload.

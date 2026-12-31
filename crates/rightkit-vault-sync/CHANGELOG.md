@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.10
+
+- A pass asks for all it reads in one request (`SyncServer::read_ahead`), and a push brings back the log after it. A server without `POST /v2/sync/batch` is asked call by call as before.
+- A change is sent 50 ms after it is made; it waited up to 5 seconds.
+
 ## 0.3.9
 
 - `HttpSyncServer::trouble` says whether the latest request got no answer (`ServerTrouble::Unanswered`) or a server that could not serve it (`ServerTrouble::Unavailable`).
