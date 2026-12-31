@@ -523,17 +523,16 @@ where
     R: Read,
     W: Write + Send + 'static,
 {
-    let mut socket_out = match tcp.try_clone() {
-        Ok(socket) => socket,
-        Err(error) => return Some(error),
-    };
-    let mut socket_in = tcp;
+    // One handle for both threads: Windows now and then answers "not connected" to a shutdown of a duplicate of a
+    // socket opened by `connect_timeout`, and the connection stays open.
+    let socket = std::sync::Arc::new(tcp);
+    let socket_in = socket.clone();
     let upstream = std::thread::Builder::new()
         .name(thread_name.to_string())
         .spawn(move || -> Option<io::Error> {
             let mut buf = vec![0u8; buffer_bytes];
             loop {
-                match socket_in.read(&mut buf) {
+                match (&*socket_in).read(&mut buf) {
                     Ok(0) => return None,
                     Ok(n) => {
                         if let Err(error) = writer.write_all(&buf[..n]) {
@@ -555,11 +554,11 @@ where
     loop {
         match reader.read(&mut buf) {
             Ok(0) => {
-                let _ = socket_out.shutdown(Shutdown::Write);
+                let _ = socket.shutdown(Shutdown::Write);
                 break;
             }
             Ok(n) => {
-                if let Err(error) = socket_out.write_all(&buf[..n]) {
+                if let Err(error) = (&*socket).write_all(&buf[..n]) {
                     down = Some(error);
                     break;
                 }
@@ -572,7 +571,7 @@ where
         }
     }
     if down.is_some() {
-        let _ = socket_out.shutdown(Shutdown::Both);
+        let _ = socket.shutdown(Shutdown::Both);
     }
     let up = upstream.join().ok().flatten();
     down.or(up)
