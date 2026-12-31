@@ -349,7 +349,7 @@ pub struct Early {
 }
 
 impl Early {
-    /// With who signs in, for [`server_for`].
+    /// With who signs in, for [`server_as`].
     pub fn of(
         state_path: &Path,
         account: &str,
@@ -578,6 +578,15 @@ fn follow_header<D: Door>(
 
 /// The user's sync server at `origin` (`https://host`), signed in to as this device.
 pub fn server_for(
+    origin: &str,
+    account: &str,
+    seeds: &[u8; 64],
+) -> Result<HttpSyncServer, Failure> {
+    server_as(origin, account, device_keys(seeds)?)
+}
+
+/// [`server_for`], for what signs in alone.
+pub fn server_as(
     origin: &str,
     account: &str,
     device: impl Into<DeviceSigner>,

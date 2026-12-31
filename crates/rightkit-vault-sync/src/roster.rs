@@ -97,7 +97,8 @@ pub struct RosterEntry {
 
 impl RosterEntry {
     /// The first entry of an account: `keys` enrolls itself.
-    pub fn bootstrap(account: &str, keys: &DeviceSigner) -> RosterEntry {
+    pub fn bootstrap(account: &str, keys: &impl AsRef<DeviceSigner>) -> RosterEntry {
+        let keys = keys.as_ref();
         let mut entry = RosterEntry {
             suite: SUITE_HYBRID,
             account: account.to_string(),
@@ -156,12 +157,14 @@ impl RosterEntry {
     }
 
     /// Set the signer's signature. `keys` must be the signer's.
-    pub fn sign(&mut self, keys: &DeviceSigner) {
+    pub fn sign(&mut self, keys: &impl AsRef<DeviceSigner>) {
+        let keys = keys.as_ref();
         self.signature = keys.sign(&self.signing_bytes());
     }
 
     /// Set the enrolled device's own signature. `keys` must be the enrolled device's.
-    pub fn countersign(&mut self, keys: &DeviceSigner) {
+    pub fn countersign(&mut self, keys: &impl AsRef<DeviceSigner>) {
+        let keys = keys.as_ref();
         self.subject_signature = keys.sign(&self.signing_bytes());
     }
 

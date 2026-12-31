@@ -103,6 +103,18 @@ impl core::ops::Deref for DeviceKeys {
     }
 }
 
+impl AsRef<DeviceSigner> for DeviceKeys {
+    fn as_ref(&self) -> &DeviceSigner {
+        &self.signer
+    }
+}
+
+impl AsRef<DeviceSigner> for DeviceSigner {
+    fn as_ref(&self) -> &DeviceSigner {
+        self
+    }
+}
+
 /// The seed that opens wraps is zeroed here.
 impl From<DeviceKeys> for DeviceSigner {
     fn from(keys: DeviceKeys) -> DeviceSigner {

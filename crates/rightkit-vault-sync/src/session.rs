@@ -44,10 +44,11 @@ pub fn session_bytes(account: &str, device: &DeviceId, asked: &SessionChallenge)
 
 /// Signs `asked` for `keys`' device.
 pub fn sign_session(
-    keys: &DeviceSigner,
+    keys: &impl AsRef<DeviceSigner>,
     account: &str,
     asked: &SessionChallenge,
 ) -> Result<Vec<u8>> {
+    let keys = keys.as_ref();
     if !crate::codec::valid_name(account) || !asked.audience.starts_with("https://") {
         return Err(Error::Invalid {
             what: "session challenge",
@@ -86,8 +87,9 @@ pub fn sign_in(
     post: &Post<'_>,
     audience: &str,
     account: &str,
-    keys: &DeviceSigner,
+    keys: &impl AsRef<DeviceSigner>,
 ) -> Option<(Zeroizing<String>, Duration)> {
+    let keys = keys.as_ref();
     let device = keys.id().as_str();
     let ask = serde_json::json!({ "account": account, "device": device });
     let asked = post("/v2/device/challenge", ask.to_string().into_bytes())?;

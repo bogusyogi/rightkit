@@ -154,7 +154,7 @@ impl Early {
         let (early, signer) =
             phone::Early::of(Path::new(&input.state_path), &input.account, &seed)?;
         let device = signer.id().clone();
-        let server = phone::server_for(&input.origin, &input.account, signer)?;
+        let server = phone::server_as(&input.origin, &input.account, signer)?;
         Ok((early, server, input, device))
     }
 }
@@ -350,10 +350,7 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         });
         let (server, ahead) = match ready {
             Some(ready) => (ready.server, Some(ready.mark)),
-            None => (
-                phone::server_for(&input.origin, &input.account, keys)?,
-                None,
-            ),
+            None => (phone::server_as(&input.origin, &input.account, keys)?, None),
         };
         let now_ms = u64::try_from(now()?.as_millis())
             .map_err(|_| Failure::internal("the clock is out of range"))?;
