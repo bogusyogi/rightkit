@@ -87,3 +87,81 @@ fn a_secret_kept_among_plain_fields_and_a_trashed_version_are_told() -> Result<(
     assert!(!format!("{fields:?}").contains("made-up"));
     Ok(())
 }
+
+/// Two copies of one item, each changed by its own hand, met again in the first. `there_edit` gives its new revision.
+fn met(
+    first: impl Fn() -> ItemDraft,
+    here_edit: impl FnOnce(&mut ItemDraft),
+    there_edit: impl FnOnce(&mut Vault, &str, ItemDraft) -> Result<String>,
+) -> Result<Vec<FieldComparison>> {
+    let mut here = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+    let collection = here.collections()?.remove(0).id;
+    let draft = |id: Option<String>| ItemDraft {
+        id,
+        collection: collection.clone(),
+        ..first()
+    };
+    let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
+    there.unlock("correct horse")?;
+    let item = here.save(draft(None), 1)?.id;
+    let shared = here.primary_revision(&item)?;
+    there.import_revision(&here.export_revision(&item, &shared)?, 2)?;
+    let mut edited = draft(Some(item.clone()));
+    here_edit(&mut edited);
+    here.save(edited, 3)?;
+    let head = there_edit(&mut there, &item, draft(Some(item.clone())))?;
+    here.import_revision(&there.export_revision(&item, &head)?, 5)?;
+    here.compare_heads(&item)
+}
+
+/// The deletion is the head's own mark. It has no content, so no field is said to differ from it.
+#[test]
+fn a_deleted_version_has_no_values_and_differs_in_no_field() -> Result<()> {
+    let fields = met(
+        || login("", "Shared", "made-up-one"),
+        |draft| draft.title = "Here".into(),
+        |there, item, _| there.delete_at(item, 4),
+    )?;
+    assert!(fields.iter().all(|f| !f.changed), "{fields:?}");
+    let title = fields.iter().find(|f| f.name == "title").expect("title");
+    let values = title.values.as_ref().expect("values");
+    assert_eq!(values.len(), 2);
+    assert!(values.contains(&serde_json::json!("Here")));
+    assert!(values.contains(&serde_json::Value::Null));
+    Ok(())
+}
+
+#[test]
+fn filing_and_a_field_only_one_version_has_are_told() -> Result<()> {
+    let filed = |tag: &str, folder: &str, favorite: bool| {
+        Some(ItemMeta {
+            tags: vec![tag.into()],
+            folder: Some(folder.into()),
+            favorite,
+            ..ItemMeta::default()
+        })
+    };
+    let fields = met(
+        || ItemDraft {
+            meta: filed("home", "one", false),
+            ..login("", "Shared", "made-up-one")
+        },
+        |draft| draft.meta = filed("work", "two", true),
+        |there, item, mut draft| {
+            draft.fields = BTreeMap::from([("memo".to_string(), "a line".to_string())]);
+            there.save(draft, 4)?;
+            there.primary_revision(item)
+        },
+    )?;
+    for name in ["tags", "folder", "favorite", "memo"] {
+        let field = fields.iter().find(|f| f.name == name).expect(name);
+        assert!(field.changed && !field.secret, "{name}");
+    }
+    let memo = fields.iter().find(|f| f.name == "memo").expect("memo");
+    assert!(memo
+        .values
+        .as_ref()
+        .expect("values")
+        .contains(&serde_json::Value::Null));
+    Ok(())
+}

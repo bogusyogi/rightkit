@@ -377,6 +377,40 @@ fn an_invitation_becomes_an_installed_vault_once_the_code_matches() -> R {
     let finished = join.step(&cloud, Some(&code))?;
     assert_eq!(finished.get("screen"), Some(&json!("done")), "{finished}");
     assert!(path.exists());
+
+    // A pass through the C ABI to a name that never resolves: the status says why it did not reach the end.
+    let request = std::ffi::CString::new(
+        json!({
+            "vault_path": path,
+            "state_path": dir.path().join("phone.sync"),
+            "account": account,
+            "origin": "https://sync.invalid",
+            "sign_seed_b64": field(&finished, "sign_seed_b64")?,
+            "enc_seed_b64": field(&finished, "enc_seed_b64")?,
+        })
+        .to_string(),
+    )?;
+    let root = rightkit_vault_sync::wire::base64_decode(field(&finished, "root_key_b64")?)
+        .ok_or("root key")?;
+    let mut out = crate::RkvpBuffer {
+        data: std::ptr::null_mut(),
+        len: 0,
+    };
+    // SAFETY: the string is NUL-terminated, the key is `root.len()` readable bytes and `out` is writable.
+    let code = unsafe {
+        crate::phone_ffi::rkvp_phone_sync(request.as_ptr(), root.as_ptr(), root.len(), &mut out)
+    };
+    assert_eq!(code, 0);
+    // SAFETY: the call succeeded, so `out` holds `len` readable bytes until it is freed.
+    let status: Value =
+        serde_json::from_slice(unsafe { std::slice::from_raw_parts(out.data, out.len) })?;
+    // SAFETY: `out` came from the library and is freed once.
+    unsafe { crate::rkvp_buffer_free(&mut out) };
+    assert_eq!(
+        status.get("blocked_by"),
+        Some(&json!("offline")),
+        "{status}"
+    );
     Ok(())
 }
 
