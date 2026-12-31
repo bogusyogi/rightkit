@@ -47,7 +47,7 @@ pub fn runtime_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::R
 pub fn benchmarks_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::BenchmarksCtx {
     rightkit_agent_server_runtime::ctx::BenchmarksCtx {
         audit: state.audit.clone(),
-        comparisons: state.comparisons.clone(),
+        comparisons: state.benchmark_comparisons(),
         storage: state.storage.clone(),
         agent_registry: state.agent_registry.clone(),
         database_path: state.database_path.clone(),

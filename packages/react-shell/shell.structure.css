@@ -79,6 +79,12 @@
 .rk-overlay { position: fixed; inset: 0; z-index: 70; display: flex; justify-content: center; }
 .rk-overlay--center { align-items: center; }
 .rk-overlay--top { align-items: flex-start; }
+/* An overlay and a menu's scrim leave out the corner of the window buttons, so minimise, maximise and close work
+   while one is open. Only where the shell draws those buttons. */
+:root:has(.rk-caption) :is(.rk-overlay, .rk-menu-scrim) {
+  --rk-caption-corner: calc(100% - 3 * var(--rk-caption-width, 46px));
+  clip-path: polygon(0 0, var(--rk-caption-corner) 0, var(--rk-caption-corner) var(--rk-titlebar-height), 100% var(--rk-titlebar-height), 100% 100%, 0 100%);
+}
 .rk-overlay *, .rk-menu *, .rk-toasts * { box-sizing: border-box; }
 .rk-modal__form { display: flex; flex-direction: column; }
 .rk-modal__actions { display: flex; justify-content: flex-end; }
