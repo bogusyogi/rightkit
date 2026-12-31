@@ -52,6 +52,7 @@ export * from "./totpFormat.js";
 export * from "./captureConfirm.js";
 export * from "./sessionContext.js";
 export * from "./vaultList.js";
+export * from "./neverSites.js";
 export * from "./itemFormController.js";
 export * from "./syncController.js";
 export * from "./healthController.js";

@@ -59,7 +59,7 @@ const FIELDS = [field("user", "text", "username"), field("pass", "password", "cu
 const CARD_FIELDS = [field("num", "text", "cc-number"), field("exp", "text", "cc-exp")];
 const ADDRESS_FIELDS = [field("line", "text", "address-line1"), field("zip", "text", "postal-code")];
 function reportOf(fields: ReturnType<typeof field>[]) {
-  return { viewport: VIEWPORT, forms: { form0: JSON.stringify([`${ORIGIN}/in`]) }, fields };
+  return { viewport: VIEWPORT, forms: { form0: JSON.stringify([`${ORIGIN}/in`]) }, fields, otherControls: [], address: `${ORIGIN}/login` };
 }
 const CAPTURE = {
   type: PAGE_MESSAGES.captured,
@@ -461,6 +461,38 @@ test("background: on a page that asks only for a one-time code, the fill writes 
   const write = f.toPage.find((sent) => sent.message.type === PAGE_MESSAGES.write);
   assert.deepEqual(write?.message.steps, [{ fieldKey: "otp", value: "123456" }]);
   assert.equal(f.asked("fill").length, 0);
+});
+
+test("background: on a page that asks only for the user name, the fill writes the name and sends the page no password", async () => {
+  const f = fake();
+  f.state.fields = [field("user", "text", "username")];
+  assert.deepEqual(await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1" }), { ok: true, result: {} });
+  const write = f.toPage.find((sent) => sent.message.type === PAGE_MESSAGES.write);
+  assert.deepEqual(write?.message.steps, [{ fieldKey: "user", value: "sam" }]);
+  assert.equal(JSON.stringify(f.toPage).includes("synthetic-pass"), false);
+  assert.equal(f.asked("fill").length, 0, "the password was never fetched");
+});
+
+test("background: a hidden password field that shows itself before the write stops the fill", async () => {
+  const hidden = field("pass", "password", "current-password");
+  hidden.facts.display = "none";
+  const f = fake(OPTIONS, [], (method) => {
+    if (method === "matches") f.state.fields = [field("user", "text", "username"), field("pass", "password", "current-password")];
+    return undefined;
+  });
+  f.state.fields = [field("user", "text", "username"), hidden];
+  assert.deepEqual(await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1" }), { ok: false, code: "binding_changed" });
+  assert.equal(f.toPage.some((sent) => sent.message.type === PAGE_MESSAGES.write || sent.message.type === PAGE_MESSAGES.fill), false);
+});
+
+test("background: a user name step that changes while the host answers is not written", async () => {
+  const f = fake(OPTIONS, [], (method) => {
+    if (method === "matches") f.state.fields = [field("other", "text", "username")];
+    return undefined;
+  });
+  f.state.fields = [field("user", "text", "username")];
+  assert.deepEqual(await f.send({ type: "popup:fill", tabId: TAB, itemId: "i1" }), { ok: false, code: "binding_changed" });
+  assert.equal(f.toPage.some((sent) => sent.message.type === PAGE_MESSAGES.write), false);
 });
 
 test("background: a held sign-in goes when an agent appears or its time is up, and no page is left locked", async (t) => {

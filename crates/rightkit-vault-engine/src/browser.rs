@@ -148,12 +148,23 @@ impl BrowserGuard {
         pairing: Arc<BrowserPairing>,
     ) -> Result<Service, String> {
         let guard = Arc::clone(self);
-        let dispatch = Arc::new(move |method: &str, params: &Value| match method {
+        let dispatch =
+            Arc::new(move |method: &str, params: &Value| guard.dispatch(&pairing, method, params));
+        who.start(suite, "browser", METHODS, dispatch)
+    }
+
+    /// One call of the browser endpoint. A method that is not of [`METHODS`] is refused here too, so no window method is
+    /// reachable from the browser host.
+    fn dispatch(&self, pairing: &BrowserPairing, method: &str, params: &Value) -> JobResult<Value> {
+        match method {
+            LOCKDOWN => Ok(self.lockdown(Instant::now())),
             PAIR => pairing.pair(params, Instant::now()),
             AUTHORIZE => pairing.authorize(params, Instant::now()),
-            _ => Ok(guard.lockdown(Instant::now())),
-        });
-        who.start(suite, "browser", METHODS, dispatch)
+            _ => Err(crate::refuse(
+                "unknown_method",
+                "the browser endpoint has no such method",
+            )),
+        }
     }
 
     /// Whether any agent session is known now.
@@ -233,6 +244,30 @@ mod tests {
         assert_eq!(quiet(&mut s, now).0, 1);
         s.connection_closed(7);
         assert_eq!(quiet(&mut s, now).0, 0);
+    }
+
+    #[test]
+    fn the_browser_endpoint_refuses_the_never_list_methods() {
+        struct Nothing;
+        impl crate::pairing::PairingStore for Nothing {
+            fn load(&self) -> Result<Option<Vec<u8>>, String> {
+                Ok(None)
+            }
+            fn save(&self, _: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let guard = BrowserGuard::new();
+        let pairing = BrowserPairing::new(Box::new(Nothing));
+        for method in ["vault.browser.never_list", "vault.browser.never_remove"] {
+            assert!(!METHODS.contains(&method), "{method}");
+            let answer = guard.dispatch(&pairing, method, &json!({}));
+            assert_eq!(
+                answer.err().map(|e| e.code.to_string()),
+                Some("unknown_method".to_string()),
+                "{method}"
+            );
+        }
     }
 
     #[test]

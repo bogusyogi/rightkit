@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use rightkit_overlay::windows as rk;
 use rightkit_overlay::{OverlayRect, OverlayStyle, Rect};
 use windows_sys::Win32::Foundation::{
-    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::{
@@ -189,9 +189,6 @@ struct State {
     events: EventQueue,
     tracking_leave: bool,
     pressed: Option<u32>,
-    /// The pointer of an offscreen QA window, in screen pixels: where the last posted move put it.
-    #[cfg(feature = "offscreen-qa")]
-    posted_pointer: Option<(i32, i32)>,
     /// The session is locked or disconnected: nothing is shown, so animation frames are not
     /// painted until it is back.
     session_locked: bool,
@@ -402,8 +399,6 @@ impl Owner {
                     events: EventQueue::default(),
                     tracking_leave: false,
                     pressed: None,
-                    #[cfg(feature = "offscreen-qa")]
-                    posted_pointer: None,
                     session_locked: false,
                 }),
                 session_registered,
@@ -947,29 +942,14 @@ impl Owner {
                 _ => return Sample::outside(),
             }
         };
-        let Some(point) = self.pointer() else {
+        let Some((x, y)) = pointer_position() else {
             return Sample::outside();
         };
-        let (x, y) = (point.x - placement.device.x, point.y - placement.device.y);
+        let (x, y) = (x - placement.device.x, y - placement.device.y);
         if x < 0 || y < 0 || x >= placement.device.width || y >= placement.device.height {
             return Sample::outside();
         }
         self.sample_client(x, y)
-    }
-
-    #[cfg(not(feature = "offscreen-qa"))]
-    fn pointer(&self) -> Option<POINT> {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-        let mut point = POINT { x: 0, y: 0 };
-        // SAFETY: GetCursorPos writes one POINT.
-        (unsafe { GetCursorPos(&mut point) } != 0).then_some(point)
-    }
-
-    /// The person's own pointer is never over a window that is not shown, so it does not count here.
-    #[cfg(feature = "offscreen-qa")]
-    fn pointer(&self) -> Option<POINT> {
-        let (x, y) = self.state.borrow().posted_pointer?;
-        Some(POINT { x, y })
     }
 
     /// Re-reads the pointer after the window, its regions or its visibility changed under it.
@@ -1035,12 +1015,12 @@ impl Owner {
     fn on_mouse_move(&self, lparam: LPARAM) {
         let (x, y) = lparam_point(lparam);
         #[cfg(feature = "offscreen-qa")]
-        {
-            let mut state = self.state.borrow_mut();
-            state.posted_pointer = state
+        offscreen::post_pointer(
+            self.state
+                .borrow()
                 .placement
-                .map(|placement| (placement.device.x + x, placement.device.y + y));
-        }
+                .map(|placement| (placement.device.x + x, placement.device.y + y)),
+        );
         // Windows would say at once that the person's pointer is elsewhere.
         let need_tracking = !cfg!(feature = "offscreen-qa") && !self.state.borrow().tracking_leave;
         if need_tracking {
@@ -1060,6 +1040,8 @@ impl Owner {
     }
 
     fn on_mouse_leave(&self) {
+        #[cfg(feature = "offscreen-qa")]
+        offscreen::post_pointer(None);
         self.state.borrow_mut().tracking_leave = false;
         self.on_pointer(Sample::outside());
     }
@@ -1276,6 +1258,20 @@ fn edit_key(wparam: WPARAM) -> Option<OverlayKey> {
         _ => None,
     }
 }
+
+/// The pointer in physical screen pixels. In an `offscreen-qa` binary, whose windows are never
+/// shown, it is the last one posted to an overlay: the person's own is never over them.
+#[cfg(not(feature = "offscreen-qa"))]
+pub fn pointer_position() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: GetCursorPos writes one POINT.
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+#[cfg(feature = "offscreen-qa")]
+pub use offscreen::pointer as pointer_position;
 
 fn lparam_point(lparam: LPARAM) -> (i32, i32) {
     (

@@ -91,6 +91,16 @@ pub fn profile_choices_of(found: &Value, max: usize) -> Vec<ProfileChoice> {
         .collect()
 }
 
+/// The user name of the chosen item out of the host's `matches` for this page, as the answer of a name step. The host
+/// lists only the logins that fill on the page.
+pub fn username_of(found: &Value, item_id: &str, max: usize) -> Result<Value, &'static str> {
+    summaries_of(found, max)
+        .into_iter()
+        .find(|summary| summary.id == item_id)
+        .map(|summary| json!({ "username": summary.username }))
+        .ok_or("no_match")
+}
+
 /// The body of a capture request: a new login, or an update of the item the owner was offered.
 pub fn capture_params(
     target: &FillTarget,

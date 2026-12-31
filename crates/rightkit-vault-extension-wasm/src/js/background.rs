@@ -7,7 +7,7 @@
 //! * Navigation, frame, focus and lockdown are re-verified after the host answers and before anything is delivered.
 //! * Secrets live only in one call's locals, plus one pending captured login in memory. Nothing is written to storage.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use js_sys::{Function, Promise};
@@ -593,6 +593,7 @@ impl Bg {
                 bg: self,
                 tab,
                 item,
+                name_only: Cell::new(false),
             },
         )
         .await
@@ -895,25 +896,41 @@ impl Ports for Gesture<'_> {
     }
 }
 
-fn login_or_refuse(page: &Described, target: &FillTarget) -> Res<login::Login> {
-    login::choose_login(&page.report, target).map_err(Fail::from)
+/// The password form of the page, or else its user name step.
+fn login_or_refuse(page: &Described, target: &FillTarget) -> Res<login::Chosen> {
+    login::choose_fill(&page.report, &page.raw, target).map_err(Fail::from)
 }
 
 struct LoginFill<'a> {
     bg: &'a Bg,
     tab: &'a JsValue,
     item: String,
+    /// The page asks for the user name alone, so no password is asked for.
+    name_only: Cell<bool>,
 }
 
 impl Spec<Described> for LoginFill<'_> {
     type Answer = Value;
-    type Step = (login::Login, Value, Value);
+    type Step = (login::Chosen, Value, Value);
 
     /// Refuses before any secret is asked for when the page has no login form accepted here.
     fn precheck(&self, page: &Described, target: &FillTarget) -> Res<()> {
-        login_or_refuse(page, target).map(drop)
+        let chosen = login_or_refuse(page, target)?;
+        self.name_only
+            .set(matches!(chosen, login::Chosen::UserName(_)));
+        Ok(())
     }
     async fn ask(&self, target: &FillTarget) -> Res<Value> {
+        // The host's `matches` already gives the user name, for this page's logins only. `fill` would reveal the
+        // password, so it is not called, and no click token is made: only `fill` would spend it.
+        if self.name_only.get() {
+            let found = self
+                .bg
+                .host_call("matches", wire::page_params(target))
+                .await?;
+            let max = self.bg.core.options.max_matches;
+            return wire::username_of(&found, &self.item, max).map_err(Fail::from);
+        }
         // With pairing the fill spends the single-use token of this click, bound to this page load.
         let token = if self.bg.core.options.signer.is_some() {
             let made = self
@@ -932,29 +949,42 @@ impl Spec<Described> for LoginFill<'_> {
             .await
     }
     fn check(&self, secret: &Value) -> Res<()> {
-        match secret.get("password").and_then(Value::as_str) {
-            Some(p) if !p.is_empty() => Ok(()),
+        let wanted = if self.name_only.get() {
+            "username"
+        } else {
+            "password"
+        };
+        match secret.get(wanted).and_then(Value::as_str) {
+            Some(value) if !value.is_empty() => Ok(()),
             _ => Err("no_secret".into()),
         }
     }
     fn plan(
         &self,
-        _: &Described,
+        before: &Described,
         after: &Described,
         target: &FillTarget,
         secret: &Value,
     ) -> Res<Self::Step> {
-        Ok((
-            login_or_refuse(after, target)?,
-            after.raw.clone(),
-            secret.clone(),
-        ))
+        let chosen = login_or_refuse(after, target)?;
+        login::same_step(&login_or_refuse(before, target)?, &chosen).map_err(Fail::from)?;
+        Ok((chosen, after.raw.clone(), secret.clone()))
     }
-    async fn deliver(&self, target: &FillTarget, (login, raw, secret): Self::Step) -> Res<()> {
+    async fn deliver(&self, target: &FillTarget, (chosen, raw, secret): Self::Step) -> Res<()> {
         let username = match secret.get("username") {
             Some(Value::String(s)) => s.clone(),
             None | Some(Value::Null) => String::new(),
             Some(other) => other.to_string(),
+        };
+        let login = match chosen {
+            login::Chosen::Password(login) => login,
+            login::Chosen::UserName(step) => {
+                if crate::rules::js_len(&username) > page::MAX_VALUE_CHARS {
+                    return Err("bad_message".into());
+                }
+                let message = page::user_name_write(&step, &raw, &target.origin, &username);
+                return self.bg.write(self.tab, target, message).await;
+            }
         };
         let password = wire::text_of(secret.get("password"));
         let mut steps = Vec::new();

@@ -135,6 +135,20 @@ test("page agent: a frame that is not the top one is left alone, and a fill ther
   assert.equal(p.password.value, "");
 });
 
+test("page agent: the description names the forms that hold a text area or a list, and the page's address", () => {
+  const p = page();
+  const scope = globalThis as unknown as { document: { forms: FakeForm[]; querySelectorAll: (selector: string) => unknown[] }; location: object };
+  const control = (form: FakeForm | null) => ({ form, tabIndex: -1, getAttribute: () => "true", getBoundingClientRect: () => ({ width: 0, height: 0 }) });
+  scope.document.querySelectorAll = (selector) => (selector === "input" ? p.form.inputs : selector === "textarea, select" ? [control(scope.document.forms[0] ?? null), control(null)] : []);
+  Object.assign(scope.location, { href: "https://site.example/login" });
+  const result = p.send({ type: PAGE_MESSAGES.describe })?.result as unknown as { otherControls: Array<{ formId: string; tabIndex: number; box: object; facts: object }>; address: string };
+  assert.deepEqual(result.otherControls.map((entry) => entry.formId), ["form0", "document"]);
+  assert.deepEqual(result.otherControls[0]?.box, { width: 0, height: 0 });
+  assert.deepEqual(result.otherControls[0]?.facts, { display: "block", visibility: "visible", opacity: "1", ariaHidden: true });
+  assert.equal(result.otherControls[0]?.tabIndex, -1);
+  assert.equal(result.address, "https://site.example/login");
+});
+
 test("page agent: a message from a sender that has a tab is ignored", () => {
   const p = page();
   const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
