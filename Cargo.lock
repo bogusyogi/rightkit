@@ -16052,7 +16052,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-owner-approvals"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-host",
@@ -16508,7 +16508,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "rightkit-agent-engine-attention",
  "rightkit-agent-gateway",
@@ -16543,7 +16543,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc 0.2.191",
  "portable-pty",

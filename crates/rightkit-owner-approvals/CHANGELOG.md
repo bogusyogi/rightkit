@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- `audit::append_activity` returns `std::io::Result<()>`: a line that was not written is an error, no longer dropped (bogusyogi/prana#654).
+
 ## 0.1.7
 
 - Test: security audit lines are cleaned and repeated refusals are held to one a minute.

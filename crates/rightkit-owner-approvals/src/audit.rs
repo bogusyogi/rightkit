@@ -151,11 +151,11 @@ pub fn short_id(id: &str) -> String {
         .collect()
 }
 
-/// Appends one finished-call record to the Activity file, owner-only. Best effort: failures are
-/// ignored. The gateway builds the record from its call; this module owns the file.
-pub fn append_activity(record: &Value) {
-    let Some(path) = path() else { return };
-    let _ = store(path).append_value(record);
+/// Appends one finished-call record to the Activity file, owner-only. The error says the line was
+/// not written (no state folder, or the append failed), so a caller that requires the record can
+/// refuse. The gateway builds the record from its call; this module owns the file.
+pub fn append_activity(record: &Value) -> std::io::Result<()> {
+    store(rightkit_app_host::state_directory()?.join(FILE)).append_value(record)
 }
 
 /// The record of one saved-login or saved-card step (`agent_secrets.rs`): the tool, the client's
