@@ -45,6 +45,15 @@ fn sync_retry_policy() -> RetryPolicy {
     }
 }
 
+/// Why the server's last word, or the lack of one, was no use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerTrouble {
+    /// No answer: no network, or nothing reached the server in time.
+    Unanswered,
+    /// The server answered that it cannot serve now (429 or 5xx), or a sign-in got an answer of no use.
+    Unavailable,
+}
+
 /// First-party HTTP client paired with a device-key session cache and bounded 1x retry when a
 /// deviceless fallback account token receives `401 device_token_needed`.
 pub(crate) struct DeviceSession {
@@ -56,6 +65,8 @@ pub(crate) struct DeviceSession {
     stored: TokenSource,
     // The token, or `None` after a refusal, and when to ask again.
     kept: Mutex<Option<(Option<Zeroizing<String>>, Instant)>>,
+    // Of the latest request, whichever call sent it.
+    trouble: Mutex<Option<ServerTrouble>>,
 }
 
 impl DeviceSession {
@@ -78,6 +89,7 @@ impl DeviceSession {
             keys,
             stored,
             kept: Mutex::new(None),
+            trouble: Mutex::new(None),
         })
     }
 
@@ -104,6 +116,7 @@ impl DeviceSession {
             keys,
             stored,
             kept: Mutex::new(None),
+            trouble: Mutex::new(None),
         })
     }
 
@@ -111,12 +124,30 @@ impl DeviceSession {
         &self.base
     }
 
+    /// Every request of this session goes through here, so `trouble` is of the latest one.
+    fn send_any(&self, req: &Request) -> Result<Response, HttpError> {
+        let answer = self.client.send_any(req);
+        let trouble = match &answer {
+            Ok(answer) if answer.status == 429 || (500..600).contains(&answer.status) => {
+                Some(ServerTrouble::Unavailable)
+            }
+            Ok(_) => None,
+            Err(error) => matches!(
+                error.class(),
+                ErrorClass::Transport | ErrorClass::Timeout | ErrorClass::Cancelled
+            )
+            .then_some(ServerTrouble::Unanswered),
+        };
+        *self.trouble.lock().unwrap_or_else(PoisonError::into_inner) = trouble;
+        answer
+    }
+
     /// The token and how long to use it. A failure says whether the server refused this device or gave no usable answer.
     pub(crate) fn sign_in(&self) -> Result<(Zeroizing<String>, Duration), TransportError> {
         let failed = Cell::new(None);
         let post = |path: &str, json: Vec<u8>| {
             let req = request(&self.base, true, path, Some(json)).max_response_bytes(16 * 1024);
-            match self.client.send_any(&req) {
+            match self.send_any(&req) {
                 Ok(answer) if (200..300).contains(&answer.status) => return Some(answer.body),
                 Ok(answer) => failed.set(Some(match answer.status {
                     status @ (401 | 403) => TransportError::Refused {
@@ -132,9 +163,17 @@ impl DeviceSession {
             None
         };
         sign_in(&post, &self.audience, &self.account, &self.keys).ok_or_else(|| {
-            failed.take().unwrap_or(TransportError::Unavailable {
+            let error = failed.take().unwrap_or(TransportError::Unavailable {
                 retry_after_ms: None,
-            })
+            });
+            // An answer that is not the server's, such as a hotel's sign-in page, refuses nobody.
+            if !matches!(error, TransportError::Refused { .. }) {
+                self.trouble
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_or_insert(ServerTrouble::Unavailable);
+            }
+            error
         })
     }
 
@@ -155,7 +194,7 @@ impl DeviceSession {
         )
         .secret_header("authorization", format!("Claim {claim_secret}"))
         .max_response_bytes(16 * 1024);
-        let answer = self.client.send_any(&req).map_err(transport_error)?;
+        let answer = self.send_any(&req).map_err(transport_error)?;
         if (200..300).contains(&answer.status) {
             return Ok(());
         }
@@ -222,14 +261,14 @@ impl DeviceSession {
             _ => return None,
         };
         let req = build().bearer(&token).max_response_bytes(cap);
-        let response = match self.client.send_any(&req) {
+        let response = match self.send_any(&req) {
             Ok(resp) => resp,
             Err(err) => return Some(Err(err)),
         };
         if response.status == 401 && used_fallback && is_device_token_needed(&response.body) {
             if let Some(device_token) = self.refresh_after_device_token_needed() {
                 let retry_req = build().bearer(&device_token).max_response_bytes(cap);
-                return Some(self.client.send_any(&retry_req));
+                return Some(self.send_any(&retry_req));
             }
         }
         Some(Ok(response))
@@ -244,7 +283,7 @@ impl DeviceSession {
         cap: usize,
     ) -> Result<Response, HttpError> {
         let req = build().bearer(bearer).max_response_bytes(cap);
-        self.client.send_any(&req)
+        self.send_any(&req)
     }
 
     /// Sends a request carrying a large owned body (e.g. up to 50 MiB sealed attachment),
@@ -261,7 +300,7 @@ impl DeviceSession {
         };
         let retry_body = used_fallback.then(|| body.clone());
         let req = build(body).bearer(&token).max_response_bytes(cap);
-        let response = match self.client.send_any(&req) {
+        let response = match self.send_any(&req) {
             Ok(resp) => resp,
             Err(err) => return Some(Err(err)),
         };
@@ -271,7 +310,7 @@ impl DeviceSession {
                     let retry_req = build(retry_body)
                         .bearer(&device_token)
                         .max_response_bytes(cap);
-                    return Some(self.client.send_any(&retry_req));
+                    return Some(self.send_any(&retry_req));
                 }
             }
         }
@@ -300,6 +339,17 @@ pub struct HttpCarrier {
 pub type HttpSyncServer = WireServer<HttpCarrier>;
 
 impl HttpSyncServer {
+    /// What was wrong with the latest request, if the server was the reason. A sign-in that failed for want of a server
+    /// otherwise shows as a refusal for want of a token.
+    pub fn trouble(&self) -> Option<ServerTrouble> {
+        *self
+            .carrier
+            .session
+            .trouble
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// A first-party HTTPS server integrated with device-key sign-in and bounded 1x retry when a
     /// deviceless fallback account token receives `401 device_token_needed` (for example right
     /// after bootstrap or pairing finishes).
@@ -694,6 +744,42 @@ mod retry_tests {
             let _ = handle.join();
             assert_eq!(count.load(Ordering::SeqCst), 1, "{path}");
         }
+    }
+
+    /// With no token the call reads as refused; `trouble` still says the server was the reason.
+    #[test]
+    fn a_sign_in_the_server_could_not_take_is_told_apart_from_no_answer() {
+        use crate::transport::SyncServer;
+        let ask = |base: &str| {
+            let keys = DeviceKeys::from_seeds(&[1; 32], &[2; 32]).expect("keys");
+            let server = HttpSyncServer::with_device_session(
+                loopback_client(),
+                base,
+                "https://sync.example.com",
+                "acct_1",
+                keys,
+                Box::new(|| None),
+            )
+            .expect("server");
+            assert!(server.checkpoints().is_err());
+            server.trouble()
+        };
+        let (base, _, handle) = spawn_sequence_server(vec![503, 503]);
+        assert_eq!(ask(&base), Some(ServerTrouble::Unavailable));
+        let _ = handle.join();
+        // An answer that is no challenge, and a plain refusal of this device.
+        for (status, trouble) in [(200, Some(ServerTrouble::Unavailable)), (403, None)] {
+            let (base, _, handle) = spawn_sequence_server(vec![status]);
+            assert_eq!(ask(&base), trouble, "{status}");
+            let _ = handle.join();
+        }
+        let gone = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = gone.local_addr().expect("local addr").port();
+        drop(gone);
+        assert_eq!(
+            ask(&format!("http://127.0.0.1:{port}")),
+            Some(ServerTrouble::Unanswered)
+        );
     }
 
     #[test]

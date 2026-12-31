@@ -206,6 +206,8 @@ struct Draft {
     /// On an edit a stored secret that is not named here stays; an empty one removes it.
     #[serde(default)]
     secrets: BTreeMap<String, Secret>,
+    /// Absent keeps what the item has.
+    favorite: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -408,6 +410,7 @@ struct Row {
     origin: Option<String>,
     collection: String,
     updated_at: u64,
+    favorite: bool,
 }
 
 #[derive(Serialize)]
@@ -501,6 +504,7 @@ fn browse(vault: &Vault, query: BrowseArgs) -> Answer {
             username: i.username,
             collection: i.collection,
             updated_at: i.updated_at,
+            favorite: i.meta.favorite,
         })
         .collect();
     secret_json(&Page {
@@ -563,6 +567,7 @@ struct ItemReply<'a> {
     editable: bool,
     fields: Vec<PlainField<'a>>,
     secrets: Vec<SecretField<'a>>,
+    favorite: bool,
 }
 
 fn item(vault: &Vault, layout: &Layout, id: &str) -> Answer {
@@ -614,6 +619,7 @@ fn item(vault: &Vault, layout: &Layout, id: &str) -> Answer {
         editable: form.editable,
         fields,
         secrets,
+        favorite: item.meta.favorite,
     })
 }
 
@@ -652,6 +658,7 @@ fn save(vault: &mut Vault, layout: &Layout, draft: Draft, now: u64) -> Answer {
         mut origins,
         mut fields,
         secrets: asked,
+        favorite,
     } = draft;
     if asked.len() > MAX_SECRETS {
         return Err(Failure::malformed("too many secret fields"));
@@ -664,7 +671,7 @@ fn save(vault: &mut Vault, layout: &Layout, draft: Draft, now: u64) -> Answer {
         Some(id) => Some(visible(vault, id)?),
         None => None,
     };
-    let meta = match template {
+    let mut meta = match template {
         Some(_) if old.is_some() => {
             return Err(Failure::malformed("an item keeps its type"));
         }
@@ -682,6 +689,16 @@ fn save(vault: &mut Vault, layout: &Layout, draft: Draft, now: u64) -> Answer {
         }
         None => None,
     };
+    if let Some(favorite) = favorite {
+        if favorite != old.as_ref().is_some_and(|o| o.meta.favorite) {
+            let mut changed = meta
+                .take()
+                .or_else(|| old.as_ref().map(|o| o.meta.clone()))
+                .unwrap_or_default();
+            changed.favorite = favorite;
+            meta = Some(changed);
+        }
+    }
     match &old {
         Some(old) => {
             if old.kind != kind {
@@ -1002,8 +1019,9 @@ fn import_file(vault: &mut Vault, asked: ImportArgs, now: u64) -> Answer {
 
 // ---- strength and check-up -------------------------------------------------------------------------------------------
 
+/// How strong a password is, as a screen draws it. Holds nothing of the password.
 #[derive(Serialize)]
-struct Strength {
+pub struct Strength {
     score: u8,
     weak: bool,
     reasons: Vec<WeakReason>,
@@ -1011,18 +1029,21 @@ struct Strength {
 }
 
 fn strength(asked: &StrengthArgs) -> Answer {
-    let password = &asked.password.0;
+    secret_json(&password_strength(&asked.password.0, &asked.about)?)
+}
+
+/// The `strength` op's own check and scoring. It reads no vault, so a host may ask before one exists.
+pub fn password_strength(password: &str, about: &[String]) -> Result<Strength, Failure> {
     if password.len() > MAX_PASSWORD_BYTES
-        || asked.about.len() > 8
-        || asked
-            .about
+        || about.len() > 8
+        || about
             .iter()
             .any(|a| a.chars().count() > MAX_TITLE_CHARS)
     {
         return Err(Failure::malformed("the password is too long"));
     }
-    let found = assess(password, &asked.about);
-    secret_json(&Strength {
+    let found = assess(password, about);
+    Ok(Strength {
         score: found.score,
         weak: found.score < 2,
         reasons: found.reasons,
@@ -1392,6 +1413,28 @@ mod tests {
         let item = f.ask(json!({"op": "item", "id": id}))?;
         assert_eq!(*at(&item, "/template"), "wifi");
         assert_eq!(*at(&item, "/title"), "Away");
+        Ok(())
+    }
+
+    #[test]
+    fn a_favorite_is_set_by_a_save_shown_and_kept_until_named_again() -> TestResult {
+        let f = Fixture::new()?;
+        let id = f.login("Example")?;
+        assert_eq!(*at(&f.ask(json!({"op": "browse"}))?, "/rows/0/favorite"), false);
+        let edit = |favorite: Option<bool>| {
+            let mut draft = json!({"id": id, "kind": "login", "title": "Example",
+                "username": "pat@example.com"});
+            if let (Some(favorite), Some(map)) = (favorite, draft.as_object_mut()) {
+                map.insert("favorite".into(), json!(favorite));
+            }
+            json!({"op": "save", "draft": draft})
+        };
+        for (named, stored) in [(Some(true), true), (None, true), (Some(false), false)] {
+            f.ask(edit(named))?;
+            let item = f.ask(json!({"op": "item", "id": id}))?;
+            assert_eq!(*at(&item, "/favorite"), stored);
+            assert_eq!(*at(&f.ask(json!({"op": "browse"}))?, "/rows/0/favorite"), stored);
+        }
         Ok(())
     }
 

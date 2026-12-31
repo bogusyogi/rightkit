@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rightkit_vault_provider::net::{Http, Https};
 use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin};
-use rightkit_vault_provider::{cloudflare, lock, phone, signin, Failure};
+use rightkit_vault_provider::{cloudflare, items, lock, phone, signin, Failure};
 use rightkit_vault_sync::wire::base64_encode;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,6 +25,16 @@ enum Request {
     SiteFinish {
         returned_url: String,
         pending: String,
+    },
+    /// Whether `recovery_code` has the form recovery reads; ask before the Cloudflare sign-in is spent. Reads no file.
+    CheckRecoveryCode {
+        recovery_code: String,
+    },
+    /// The `strength` op of the vault's items, for a password typed before there is a vault. Reads no file.
+    Strength {
+        password: String,
+        #[serde(default)]
+        about: Vec<String>,
     },
     /// Opens the vault of the sign-in [`Request::SiteFinish`] answered. A wrong master password (`wrong_password`) can
     /// be tried again with the same `signed_in`, until that ends (`signed_out`).
@@ -99,6 +109,24 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             let signed_in = signin::site_finish(http, &returned_url, &pending)?;
             Ok(json!({ "screen": "signed_in", "signed_in": signed_in.as_str() }))
         }
+        Request::CheckRecoveryCode { recovery_code } => {
+            let code = Zeroizing::new(recovery_code);
+            let check = if signin::is_recovery_code(&code) {
+                "fine"
+            } else {
+                "wrong_form"
+            };
+            Ok(json!({ "screen": "code_checked", "check": check }))
+        }
+        Request::Strength { password, about } => {
+            let password = Zeroizing::new(password);
+            let mut scored = serde_json::to_value(items::password_strength(&password, &about)?)
+                .map_err(|_| Failure::internal("the answer could not be written"))?;
+            if let Some(map) = scored.as_object_mut() {
+                map.insert("screen".into(), json!("strength"));
+            }
+            Ok(scored)
+        }
         Request::SignIn {
             vault_path,
             state_path,
@@ -136,6 +164,10 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
         } => {
             let new_password = Zeroizing::new(new_password);
             let code = Zeroizing::new(recovery_code);
+            // Refused here, so a code of the wrong form does not spend the proof.
+            if !signin::is_recovery_code(&code) {
+                return Err(Failure::malformed("that is not a recovery code"));
+            }
             let proof = cloudflare::open_proof(&proof)?;
             let cf = signin::cloudflare_proof(
                 http,
@@ -193,7 +225,7 @@ fn reply(result: Result<Value, Failure>) -> Value {
     )
 }
 
-/// One step of getting in (`op`: `site_begin`, `site_finish`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `wipe`, `wipe_sent`). `out` is `{screen, ...}`; a refusal is the
+/// One step of getting in (`op`: `site_begin`, `site_finish`, `check_recovery_code`, `strength`, `sign_in`, `cf_begin`, `cf_finish`, `recover`, `wipe`, `wipe_sent`). `out` is `{screen, ...}`; a refusal is the
 /// screen `refused` with `code` and `message`. Blocks for the requests and the password derivation: never on the main
 /// thread.
 ///
