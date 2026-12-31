@@ -2,7 +2,7 @@
 
 ## 0.4.4
 
-- Requires `rightkit-overlay-win` 0.1.13. No other change.
+- Requires `rightkit-overlay-win` 0.1.13 and asks it for the pointer, so a posted pointer keeps the pill open in an `offscreen-qa` binary. Installed apps are unchanged.
 
 ## 0.4.3
 
