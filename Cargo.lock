@@ -16110,7 +16110,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -17621,7 +17621,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-extension-wasm"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "data-encoding",
  "js-sys",
@@ -17713,7 +17713,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",

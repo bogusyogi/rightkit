@@ -512,7 +512,12 @@ impl<U: Upstream> Host<U> {
                 no_params(&params)?;
                 let status = self.ask("vault.status", json!({}))?;
                 let flag = |name: &str| status.get(name).and_then(Value::as_bool).unwrap_or(false);
-                Ok(json!({ "exists": flag("exists"), "unlocked": flag("unlocked") }))
+                let mut answer = json!({ "exists": flag("exists"), "unlocked": flag("unlocked") });
+                // Only whether the device unlock is set up and can be used now; an app that does not say adds nothing.
+                if let Some(state) = status.pointer("/device_unlock/state") {
+                    answer["device_unlock_ready"] = json!(state == "enrolled");
+                }
+                Ok(answer)
             }
             "matches" => {
                 let p: MatchesParams = parse_params(params)?;

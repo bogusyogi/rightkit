@@ -1017,3 +1017,14 @@ fn login_fallback_to_password_only_is_decided_in_rust() {
     });
     assert!(!page::login_password_only_fallback(&password_changed, &msg));
 }
+
+#[test]
+fn a_locked_app_takes_the_device_unlock_away_only_when_it_says_so() {
+    let mut state = json!({ "lock": "open", "exists": true, "unlocked": false });
+    assert_eq!(popup::view(&state, &1.into()), json!({ "kind": "appLocked" }));
+    state["deviceUnlock"] = false.into();
+    assert_eq!(
+        popup::view(&state, &1.into()),
+        json!({ "kind": "appLocked", "deviceUnlock": false })
+    );
+}

@@ -76,7 +76,8 @@ export type PopupView =
   // This browser is not paired: the person approves it in the app, where the same six digits show.
   | { kind: "unpaired"; code: string; retry(): void }
   | { kind: "noVault" }
-  | { kind: "appLocked" }
+  // `deviceUnlock: false`: the app says Touch ID or Windows Hello is not set up or cannot be used, so it is not offered.
+  | { kind: "appLocked"; deviceUnlock?: false }
   | { kind: "noPage" }
   | { kind: "waiting" }
   | { kind: "sent" }
