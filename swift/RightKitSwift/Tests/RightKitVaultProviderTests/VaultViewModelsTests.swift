@@ -3530,6 +3530,37 @@ final class VaultPhoneFaultTests: XCTestCase {
         XCTAssertNotNil(try device.loadDeviceState(account: "acct_made_up"))
     }
 
+    func testTheKeychainGivesUpTheEncryptionSeedOnceTheVaultKeepsIt() async throws {
+        let url = try vaultFile()
+        let session = makeSession(url)
+        let phone = makePhone(url, session, try ownDefaults())
+        try await adopt(phone, "acct_made_up")
+        func fields(_ request: Data?) throws -> [String: Any] {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request)) as? [String: Any])
+        }
+        func seed() throws -> Data? { try device.loadDeviceState(account: "acct_made_up")?.encSeed }
+        let whole = try XCTUnwrap(try seed())
+        XCTAssertEqual(whole.count, 32)
+
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"enc_seed_kept":false}"#
+        await phone.sync()
+        XCTAssertEqual(try seed(), whole, "a vault that did not keep it leaves it here")
+
+        library.nextSyncReply = #"{"code":"ok","message":"ok","revoked":false,"pending_ops":0,"enc_seed_kept":true}"#
+        await phone.sync()
+        XCTAssertEqual(try fields(library.syncRequests.last)["enc_seed_b64"] as? String, whole.base64EncodedString())
+        XCTAssertEqual(try seed(), Data())
+        await phone.sync()
+        let later = try fields(library.syncRequests.last)
+        XCTAssertNil(later["enc_seed_b64"])
+        XCTAssertNotNil(later["sign_seed_b64"])
+
+        try? await phone.sendThenForget()
+        let wipe = try XCTUnwrap(try library.accountRequests.map(fields).first { $0["op"] as? String == "wipe_sent" })
+        XCTAssertNil(wipe["enc_seed_b64"])
+        XCTAssertNotNil(wipe["root_key_b64"])
+    }
+
     func testAPassThatAnswersAfterASignOutChangesNothing() async throws {
         let url = try vaultFile()
         let session = makeSession(url)

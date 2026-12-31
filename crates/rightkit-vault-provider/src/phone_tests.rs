@@ -1386,3 +1386,57 @@ fn a_waiter_that_gets_the_lock_after_the_wipe_writes_nothing() -> R {
     assert_eq!(std::fs::metadata(&lock)?.ino(), before);
     Ok(())
 }
+
+/// The host may stop at any point: each part runs again from what that point leaves.
+#[test]
+fn the_vault_keeps_the_encryption_seed_through_a_new_root_key() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, root) = recovered_phone(&server, &mut desktop)?;
+    let sign: [u8; 32] = phone.seeds[..32].try_into()?;
+    let enc: [u8; 32] = phone.seeds[32..].try_into()?;
+    let kept = |root: &[u8], given: Option<&[u8; 32]>| seeds_kept(&phone.vault, root, &sign, given);
+    assert!(kept(&root, None).is_err(), "nothing was given yet");
+    // Given twice: the host stopped before it removed its own copy.
+    for _ in 0..2 {
+        let (seeds, done) = kept(&root, Some(&enc))?;
+        assert_eq!((seeds.as_slice(), done), (phone.seeds.as_slice(), true));
+    }
+    let before = std::fs::read(&phone.vault)?;
+    assert_eq!(kept(&root, None)?.0.as_slice(), phone.seeds.as_slice());
+    assert_eq!(
+        std::fs::read(&phone.vault)?,
+        before,
+        "a read writes nothing"
+    );
+    let text = String::from_utf8_lossy(&before);
+    assert!(!text.contains(&rightkit_vault_sync::wire::base64_encode(&enc)));
+
+    run(&phone, &server, &desktop.account, &root, codes())?;
+    desktop.pass(&server);
+    desktop.publish(&server)?;
+    run(&phone, &server, &desktop.account, &root, None)?;
+    desktop.vault.rotate_root()?;
+    desktop.publish(&server)?;
+    run(&phone, &server, &desktop.account, &root, None)?;
+    // The host stopped before it stored the new root key: the old one opens nothing, the master password gives the new one.
+    assert!(kept(&root, None).is_err());
+    let new = ops::enrol(&phone.vault, PASSWORD)?;
+    let (seeds, _) = kept(&new, None)?;
+    assert_eq!(seeds.as_slice(), phone.seeds.as_slice());
+    let status = run(&phone, &server, &desktop.account, &new, None)?;
+    assert_eq!(status.get("code"), Some(&json!("ok")), "{status}");
+    Ok(())
+}
+
+#[test]
+fn a_vault_that_cannot_take_the_encryption_seed_leaves_it_with_the_host() -> R {
+    let server = MemServer::default();
+    let mut desktop = Desktop::new(&server)?;
+    let (phone, _root) = recovered_phone(&server, &mut desktop)?;
+    let sign: [u8; 32] = phone.seeds[..32].try_into()?;
+    let enc: [u8; 32] = phone.seeds[32..].try_into()?;
+    let (seeds, done) = seeds_kept(&phone.vault, &[9; 32], &sign, Some(&enc))?;
+    assert_eq!((seeds.as_slice(), done), (phone.seeds.as_slice(), false));
+    Ok(())
+}

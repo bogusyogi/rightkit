@@ -275,15 +275,25 @@ public final class VaultPhoneSync {
 
     private static func request(vaultURL: URL, stateURL: URL, account: String, origin: String, manual: Bool,
                                 device: VaultPersistedDeviceState) -> [String: Any] {
-        [
+        var fields: [String: Any] = [
             "vault_path": vaultURL.path,
             "state_path": stateURL.path,
             "account": account,
             "origin": origin,
             "manual": manual,
             "sign_seed_b64": device.signSeed.base64EncodedString(),
-            "enc_seed_b64": device.encSeed.base64EncodedString(),
         ]
+        if !device.encSeed.isEmpty { fields["enc_seed_b64"] = device.encSeed.base64EncodedString() }
+        return fields
+    }
+
+    /// The vault keeps the encryption seed now, sealed under the root key: the Keychain need not. When this fails, the
+    /// next pass gives it to the vault again.
+    private func dropEncryptionSeed(account: String) {
+        guard let device = try? deviceKeys.loadDeviceState(account: account), !device.encSeed.isEmpty else { return }
+        try? deviceKeys.saveDeviceState(VaultPersistedDeviceState(
+            account: device.account, deviceID: device.deviceID, rootDevice: device.rootDevice,
+            signSeed: device.signSeed, encSeed: Data(), syncSnapshotJSON: device.syncSnapshotJSON))
     }
 
     /// A pass, then the sign-out, only when the server has everything written here. The last look and the removal of
@@ -300,7 +310,7 @@ public final class VaultPhoneSync {
         case .notSent:
             throw VaultSignOutError.notSent
         case .sent:
-            try wipeSentFiles()
+            try await wipeSentFiles()
             try await forget()
         }
     }
@@ -382,6 +392,7 @@ public final class VaultPhoneSync {
                 defaults.set(account, forKey: Self.recoveredKey)
                 forgetRecoveryCodes(account: account)
             }
+            if status.encSeedKept == true { dropEncryptionSeed(account: account) }
             rootRotationOwed = status.rootRotationOwed ?? false
             // Another device rotated the root key: the old one no longer opens this vault.
             if let text = status.rootKey, var key = Data(base64Encoded: text) {
@@ -491,16 +502,22 @@ public final class VaultPhoneSync {
     }
 
     /// Removes the vault files only if the server has all they hold; Rust looks and removes under one write lock.
-    private func wipeSentFiles() throws {
+    private func wipeSentFiles() async throws {
         guard let vaultURL, let stateURL, let account = defaults.string(forKey: Self.accountKey),
               let device = try? deviceKeys.loadDeviceState(account: account) else { throw VaultSignOutError.notSent }
-        let screen = try? wipe([
+        var fields: [String: Any] = [
             "op": "wipe_sent",
             "vault_path": vaultURL.path,
             "state_path": stateURL.path,
             "sign_seed_b64": device.signSeed.base64EncodedString(),
-            "enc_seed_b64": device.encSeed.base64EncodedString(),
-        ])
+        ]
+        if device.encSeed.isEmpty {
+            // The vault keeps it. One that locked meanwhile cannot say what it holds, so nothing is removed.
+            fields["root_key_b64"] = try? await session.withActiveRootKey(countsAsActivity: false) { $0.base64EncodedString() }
+        } else {
+            fields["enc_seed_b64"] = device.encSeed.base64EncodedString()
+        }
+        let screen = try? wipe(fields)
         // The vault goes first: while it is there, nothing was removed. Once it is gone the sign-out goes on.
         if screen != "wiped", FileManager.default.fileExists(atPath: vaultURL.path) {
             throw VaultSignOutError.notSent
@@ -564,6 +581,7 @@ public final class VaultPhoneSync {
         let revoked: Bool
         let recovered: Bool?
         let rootRotationOwed: Bool?
+        let encSeedKept: Bool?
         let rootKey: String?
         let pendingOps: Int?
         let deferredExports: Int?
@@ -574,6 +592,7 @@ public final class VaultPhoneSync {
         enum CodingKeys: String, CodingKey {
             case code, message, problem, revoked, recovered
             case rootRotationOwed = "root_rotation_owed"
+            case encSeedKept = "enc_seed_kept"
             case rootKey = "root_key_b64"
             case pendingOps = "pending_ops"
             case deferredExports = "deferred_exports"
