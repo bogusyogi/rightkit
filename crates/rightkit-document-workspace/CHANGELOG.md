@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Faster: `explorer_list_dir` resolves only links. Every other entry takes its path and metadata from the folder read, so a folder of 1,700 entries no longer costs two or more disk calls per entry.
+
 ## 0.5.2
 
 - Requires `rightkit-pdf` 0.5.0, which is split into `rightkit-pdf-core`. (bogusyogi/rightkit#2960)
