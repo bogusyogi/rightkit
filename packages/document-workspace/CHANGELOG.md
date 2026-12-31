@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+
+- Fixed: typing in a line of 2,000 characters or more (JSON on one line) no longer freezes the page. The editor inserts the text itself there; the browser's insertion took 0.1 to 0.25 s a letter in a 12 KB line. Input methods, corrections and shorter lines are as before.
+
 ## 0.4.9
 
 - Added: `pane:active:paint` carries the time since the click or key that asked for the tab, and `ui:blocked` records each stretch of half a second or more in which the page could not react. Durations only; the diagnostics setting turns both off.

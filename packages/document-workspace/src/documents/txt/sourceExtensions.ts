@@ -259,6 +259,30 @@ export function readOnlyExtension(readOnly: boolean): Extension[] {
   return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
 }
 
+/** Lines from this length get their typed text from the editor, not from the browser. */
+const DIRECT_INPUT_LINE_LENGTH = 2000;
+
+/** Typing into a very long line. The browser's own insertion looks through every coloured piece of the
+ *  line for each letter: about 0.1 to 0.25 s a letter in a 12 KB line of JSON, so a sentence froze the
+ *  app for 16 s. The editor's own change to the same line takes about 10 ms. Input methods (composition)
+ *  and corrections stay with the browser. */
+export const longLineInputExtension: Extension = EditorView.domEventHandlers({
+  beforeinput(event, view) {
+    if (event.inputType !== "insertText" || !event.data || event.isComposing || view.composing) return false;
+    const { state } = view;
+    const { from, to, head } = state.selection.main;
+    if (state.readOnly || state.doc.lineAt(head).length < DIRECT_INPUT_LINE_LENGTH) return false;
+    const text = event.data;
+    const insert = () =>
+      state.update(state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true });
+    event.preventDefault();
+    if (!state.facet(EditorView.inputHandler).some((handle) => handle(view, from, to, text, insert))) {
+      view.dispatch(insert());
+    }
+    return true;
+  },
+});
+
 export function contentAttributesExtension(spellcheck: boolean, readOnly: boolean): Extension {
   return EditorView.contentAttributes.of({
     spellcheck: String(spellcheck && !readOnly),

@@ -21,6 +21,7 @@ import { bytesToBase64 } from "@rightkit/document-core/documents/base64";
 import {
   completionExtension,
   contentAttributesExtension,
+  longLineInputExtension,
   diagnosticsExtension,
   gutterExtension,
   imagePasteExtension,
@@ -204,6 +205,7 @@ export function useCodeMirrorSourceEditor(args: UseCodeMirrorSourceEditorArgs) {
       indentOnInput(),
       bracketMatching(),
       closeBrackets(),
+      longLineInputExtension,
       completionCompartment.of(completionExtension(args.language)),
       syntaxHighlighting(args.codeFormat ? codeHighlightStyle : sourceHighlightStyle, {
         fallback: true,
