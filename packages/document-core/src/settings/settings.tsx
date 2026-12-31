@@ -100,7 +100,7 @@ const DEFAULTS: Settings = {
   sourceFontSizePx: 12,
   lineHeight: 1.7,
   readingWidthPx: 700,
-  readingWidthMode: "column",
+  readingWidthMode: "full",
   markdownReadingWidthPx: MARKDOWN_READING_DEFAULTS.markdownReadingWidthPx,
   markdownFontSizePx: MARKDOWN_READING_DEFAULTS.markdownFontSizePx,
   markdownLineHeight: MARKDOWN_READING_DEFAULTS.markdownLineHeight,
@@ -142,10 +142,8 @@ function parseSettingsDocument(stored: SettingsValues): Settings {
     1100,
     Math.max(480, Number(merged.readingWidthPx) || DEFAULTS.readingWidthPx),
   );
-  // Settings saved before the redesign carry a retired theme id and the old full-width default.
-  const retiredTheme = typeof stored.themeId === "string" && stored.themeId in REMOVED_THEME_IDS;
-  merged.readingWidthMode =
-    retiredTheme || merged.readingWidthMode === "column" ? "column" : "full";
+  // The reading column is only ever the user's choice; anything else is full width.
+  merged.readingWidthMode = merged.readingWidthMode === "column" ? "column" : "full";
   Object.assign(merged, normalizeMarkdownReading(merged));
   merged.lineHeight = Math.min(
     READING_LINE_HEIGHT.max,
