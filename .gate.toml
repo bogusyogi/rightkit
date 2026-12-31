@@ -60,8 +60,11 @@ kind = "node"
 cmd = "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\""
 reads = ["package.json"]
 
+# Five checks test this repository's own scripts, which are the same on each system. On the Dell they took 2 to 3 minutes each
+# (31 December 2026) before anything compiled. A release needs the Mac too, and CI has Linux: each commit still gets them.
 [[check]]
 id = "ci-workflow-contracts"
+systems = ["macos", "linux"]
 kind = "node"
 cmd = "node --test scripts/ci/gate-preflight.test.mjs scripts/ci/release-app-workflow.test.mjs"
 reads = ["scripts", ".github/workflows", "docs", ".gate.toml", "ci", "e2e-app", "desktop-app-template"]
@@ -70,6 +73,7 @@ reads = ["scripts", ".github/workflows", "docs", ".gate.toml", "ci", "e2e-app", 
 # so a version raise, which changes the feed, the package's version and its changelog, does not run them.
 [[check]]
 id = "ci-script-contracts"
+systems = ["macos", "linux"]
 kind = "node"
 cmd = "node --test scripts/ci/fixture-repo.test.mjs scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/check-live-consumer-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/workflow-job-limits.test.mjs scripts/ci/ci-script-contracts.test.mjs scripts/ci/provision-chrome.test.mjs scripts/ci/crate-loop.test.mjs scripts/ci/measure-build.test.mjs scripts/ci/measure-build-workflow.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "package.json"]
@@ -88,6 +92,7 @@ reads = [
 # check: a crate's version, changelog or docs line never runs it, and a change to the step or the secret scan always does.
 [[check]]
 id = "preflight-secret-scan"
+systems = ["macos", "linux"]
 kind = "node"
 cmd = "node --test scripts/ci/planted-key.test.mjs"
 reads = [
@@ -112,6 +117,7 @@ reads = ["scripts/ci", ".github/workflows", "packages", "ci/gate.config.json", "
 # The named repository preflight still checks the sources of every requested crate.
 [[check]]
 id = "repository-script-contracts"
+systems = ["macos", "linux"]
 kind = "node"
 cmd = "node --import ./scripts/test-support/real-home-guard.mjs --test scripts/ci/feature-sets.test.mjs scripts/ci/growth-guards.test.mjs scripts/ci/breaking-version.test.mjs scripts/ci/build-script-scope.test.mjs scripts/ci/ci-closure.test.mjs scripts/ci/ci-plan-base.test.mjs scripts/ci/go-owners.test.mjs scripts/ci/ci-scans-contract.test.mjs scripts/ci/ci-summary.test.mjs scripts/ci/codeowners.test.mjs scripts/ci/crate-scan-workspaces.test.mjs scripts/ci/failed-test-logs.test.mjs scripts/ci/generate-index-refuse.test.mjs scripts/ci/last-green.test.mjs scripts/ci/pnpm-identity.test.mjs scripts/ci/provision-ort.test.mjs scripts/ci/swift-workflow-contract.test.mjs scripts/ci/published-manifest.test.mjs scripts/ci/refresh-registry-record.test.mjs scripts/ci/release-switch-reads.test.mjs scripts/ci/reported-failures.test.mjs scripts/ci/rk-setup-cache.test.mjs scripts/ci/setup-contract.test.mjs scripts/generate-port-matrix.test.mjs scripts/preflight.test.mjs scripts/swift-root-manifest.test.mjs"
 reads = [".github", ".gate.toml", ".gitattributes", "ci", "crates/rightkit-document-workspace", "crates/rightkit-ffmpeg/catalog", "packages", "scripts", "swift", "docs", "contracts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "Cargo.toml", "Cargo.lock", "Package.swift", "INDEX.md", "deny.toml", "desktop-app-template", "e2e-app", "spikes"]
@@ -138,6 +144,7 @@ reads = [".gitattributes", "contracts", "crates/rightkit-credentials", "crates/r
 # It runs the whole preflight and accepts any verdict on the crates, so only a change to preflight itself runs it again.
 [[check]]
 id = "preflight-offline"
+systems = ["macos", "linux"]
 kind = "node"
 cmd = "node --test scripts/preflight-offline.test.mjs"
 reads = ["scripts", "ci", ".gate.toml", "package.json", "pnpm-lock.yaml", "regressions.json"]
