@@ -92,7 +92,7 @@ pub async fn daemon_get_json_value(path: &str, label: &str) -> Result<serde_json
     // loudly, not hang the command.
     let resolved = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        crate::cli_presence::resolve_daemon_or_autostart(),
+        crate::client::cli_presence::resolve_daemon_or_autostart(),
     )
     .await;
     let (base_url, token) = match resolved {
@@ -149,7 +149,7 @@ pub async fn daemon_json_request(
     body: Option<serde_json::Value>,
     label: &str,
 ) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);

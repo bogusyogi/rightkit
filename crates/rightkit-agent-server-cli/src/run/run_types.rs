@@ -50,7 +50,7 @@ pub struct RunArgs {
     pub image: Vec<String>,
     pub ephemeral: bool,
     pub output_last_message: Option<String>,
-    pub color: crate::cli::CliColor,
+    pub color: crate::run::cli::CliColor,
     pub tools: Vec<String>,
     pub exclude_tools: Vec<String>,
     pub no_mcp: bool,
@@ -80,7 +80,7 @@ Nobody is attached: a refused call stays refused and a question gets no answer. 
 </unattended_run>";
 
 pub fn unattended_run_note() -> &'static str {
-    if crate::harness_options::small_prompt() {
+    if crate::run::harness_options::small_prompt() {
         SMALL_UNATTENDED_RUN_NOTE
     } else {
         UNATTENDED_RUN_NOTE
@@ -116,7 +116,7 @@ pub(super) const MCP_GATEWAY_TOOLS: [&str; 5] = [
 /// Non-matching allowlist entry that keeps a fully-excluded allowlist
 /// non-empty (an empty allowlist would mean "allow everything").
 pub(super) fn cli_no_tools_sentinel() -> String {
-    format!("__{}_no_tools__", crate::host_identity::app())
+    format!("__{}_no_tools__", crate::run::host_identity::app())
 }
 
 #[cfg(test)] // used only by the #[cfg(test)] tool_delta_tests module (clippy sweep)

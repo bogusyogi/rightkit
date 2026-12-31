@@ -12,7 +12,7 @@
 //!
 //! Included as a module of `main_runtime` (see `main_runtime_entry.rs`).
 
-use crate::cli::{
+use crate::run::cli::{
     CliRunArgs, Command, McpCommand, MigrateCommand, PermissionCommand, PluginCommand,
     ProviderCommand, SessionCommand,
 };
@@ -22,7 +22,7 @@ use super::{run_error_exit_on_stderr, RunExitCode};
 
 /// `schema_version` carried by every receipt this gate prints (R12).
 fn receipt_schema() -> String {
-    crate::host_identity::schema("cli.receipt.v1")
+    crate::run::host_identity::schema("cli.receipt.v1")
 }
 
 /// The CLI name of a permission mode, as `--permission-mode` spells it.
@@ -92,7 +92,7 @@ pub fn bypass_refusal(
     if trust != rightkit_agent_policy::WorkspaceTrust::Trusted {
         return Some(format!(
             "`--permission-mode bypass` needs a workspace trusted with `{} trust`, or `--trust-workspace` for this run",
-            crate::host_identity::app()
+            crate::run::host_identity::app()
         ));
     }
     None
@@ -102,7 +102,7 @@ pub fn bypass_refusal(
 /// on every path. A digest, so the id itself is not in the session id.
 pub fn request_session_id(request_id: &str) -> String {
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
-    hasher.update(format!("{}-run-request\n", crate::host_identity::app()).as_bytes());
+    hasher.update(format!("{}-run-request\n", crate::run::host_identity::app()).as_bytes());
     hasher.update(request_id.as_bytes());
     let digest = hasher.finalize();
     format!("req-{}", &digest[..32.min(digest.len())])

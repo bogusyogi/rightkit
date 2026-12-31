@@ -456,21 +456,13 @@
     {
       "package": "rightkit-agent-server-cli",
       "capability": "agent-server-cli",
-      "summary": "Agent CLI declarations, input options, command metadata and dry-run contract.",
+      "summary": "Agent CLI declarations, input options, command metadata and dry-run contract; agent daemon HTTP client, session replay, terminal streams, exports and remote actions; headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "The command vocabulary and validation live here. The embedding server owns execution and process exit."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-client",
-      "capability": "agent-server-client",
-      "summary": "Agent daemon HTTP client, session replay, terminal streams, exports and remote actions.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution."
+        "The command vocabulary and validation live here. The embedding server owns execution and process exit.",
+        "The HTTP client depends on the daemon contract, startup discovery and headless run options. The server owns routing, live state and inline execution.",
+        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
       ]
     },
     {
@@ -582,16 +574,6 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Serves project data and coordinates delivery through the shared workspace services. The daemon host owns the route gates."
-      ]
-    },
-    {
-      "package": "rightkit-agent-server-run",
-      "capability": "agent-server-run",
-      "summary": "Headless run arguments, permission receipts, streaming input and output, schemas and exit codes.",
-      "fingerprints": [],
-      "detection": "declaration-only",
-      "policyNotes": [
-        "Host-specific execution and session state stay in the daemon. Shared command profiles, protocol rows, output validation and exit policy are independent of both transports."
       ]
     },
     {

@@ -1163,11 +1163,8 @@ pub fn daemon_session_create_body(args: &RunArgs, session_id: &str, workspace_ro
     // A headless run tells the session nobody is attached (after the user's own appended text).
     let append_system_prompt = if args.unattended {
         Some(match args.append_system_prompt.as_deref() {
-            Some(user) => format!(
-                "{user}\n\n{}",
-                rightkit_agent_server_run::unattended_run_note()
-            ),
-            None => rightkit_agent_server_run::unattended_run_note().to_string(),
+            Some(user) => format!("{user}\n\n{}", crate::run::unattended_run_note()),
+            None => crate::run::unattended_run_note().to_string(),
         })
     } else {
         args.append_system_prompt.clone()

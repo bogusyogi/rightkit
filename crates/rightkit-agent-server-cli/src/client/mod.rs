@@ -1,12 +1,12 @@
 //! HTTP and replay clients for agent daemon sessions and management commands.
 
-use futures_util::{Stream, StreamExt};
-use rightkit_agent_server_cli::cli::{LearningCommand, SessionCommand};
-use rightkit_agent_server_host::{host_identity, open_url};
-use rightkit_agent_server_run::{
+use crate::cli::{LearningCommand, SessionCommand};
+use crate::run::{
     cli_gate, daemon_error_exit, final_assistant_content, host_unreachable_exit,
     is_auditor_transcript_artifact, no_daemon_message, output_schema_value, RunArgs,
 };
+use futures_util::{Stream, StreamExt};
+use rightkit_agent_server_host::{host_identity, open_url};
 use rightkit_agent_server_supervision::{cli_presence, daemon};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};

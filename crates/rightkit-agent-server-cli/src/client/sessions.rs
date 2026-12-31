@@ -40,7 +40,7 @@ pub(super) fn sessions_json_envelope(listed: &str) -> String {
     let rows: serde_json::Value =
         serde_json::from_str(listed).unwrap_or_else(|_| serde_json::json!([]));
     serde_json::json!({
-        "schema_version": crate::host_identity::schema("cli.sessions.v1"),
+        "schema_version": crate::client::host_identity::schema("cli.sessions.v1"),
         "sessions": rows,
     })
     .to_string()
@@ -56,7 +56,7 @@ pub async fn daemon_session_list(status: Option<String>, tag: Option<String>, js
     // leave `{app} ps` hanging forever.
     let resolved = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        crate::daemon::lifecycle_backend::resolve_daemon_endpoint_via_authority(),
+        crate::client::daemon::lifecycle_backend::resolve_daemon_endpoint_via_authority(),
     )
     .await;
     let (base_url, token) = match resolved {
@@ -121,7 +121,7 @@ pub async fn daemon_session_list(status: Option<String>, tag: Option<String>, js
 }
 
 pub(super) async fn daemon_session_search(query: &str, limit: usize) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -155,7 +155,7 @@ pub(super) async fn daemon_session_search(query: &str, limit: usize) -> i32 {
 }
 
 pub(super) async fn daemon_session_delete(session_id: &str) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -191,7 +191,7 @@ pub(super) async fn daemon_session_delete(session_id: &str) -> i32 {
 }
 
 pub(super) async fn daemon_session_set_status(session_id: &str, status: &str) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -234,7 +234,7 @@ pub(super) async fn daemon_session_set(
     tags: Vec<String>,
     clear_tags: bool,
 ) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);

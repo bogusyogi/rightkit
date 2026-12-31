@@ -1,7 +1,7 @@
 use super::*;
 
 pub async fn daemon_logs(session_id: &str) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -236,7 +236,7 @@ pub async fn daemon_conduct(
     model: Option<&str>,
     permission_mode: Option<rightkit_agent_policy::PermissionMode>,
 ) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -321,7 +321,9 @@ pub async fn daemon_attach(session_id: &str) -> i32 {
     // autostart coordinator directly; see
     // `daemon::lifecycle_backend::resolve_daemon_endpoint_via_authority`.
     let (base_url, token) =
-        match crate::daemon::lifecycle_backend::resolve_daemon_endpoint_via_authority().await {
+        match crate::client::daemon::lifecycle_backend::resolve_daemon_endpoint_via_authority()
+            .await
+        {
             Some(p) => p,
             None => {
                 return host_unreachable_exit(false);

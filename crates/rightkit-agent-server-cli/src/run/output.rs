@@ -42,7 +42,7 @@ pub fn host_unreachable_exit(machine: bool) -> i32 {
 pub fn no_daemon_message() -> String {
     format!(
         "No running daemon found. Start one with `{app} serve`.",
-        app = crate::host_identity::app()
+        app = crate::run::host_identity::app()
     )
 }
 
@@ -162,7 +162,7 @@ pub fn render_cli_stream_event(
         })
     });
     let mut value = serde_json::json!({
-        "schema_version": crate::host_identity::schema("cli.stream_event.v1"),
+        "schema_version": crate::run::host_identity::schema("cli.stream_event.v1"),
         "event": data.get("$kind").and_then(|value| value.as_str()).unwrap_or("unknown"),
         "seq": data.get("seq").and_then(|value| value.as_i64()).unwrap_or_else(|| event_seq(ev)),
         "session_id": data.get("sessionId").and_then(|value| value.as_str()).unwrap_or(""),
@@ -180,20 +180,20 @@ pub fn render_cli_stream_event(
 /// `--color` resolution: `always`/`never` are absolute; `auto` colors only
 /// when the destination stream is a terminal and `NO_COLOR` is unset.
 pub(crate) fn resolve_color_enabled(
-    color: crate::cli::CliColor,
+    color: crate::run::cli::CliColor,
     stream_is_terminal: bool,
     no_color_env: bool,
 ) -> bool {
     match color {
-        crate::cli::CliColor::Always => true,
-        crate::cli::CliColor::Never => false,
-        crate::cli::CliColor::Auto => stream_is_terminal && !no_color_env,
+        crate::run::cli::CliColor::Always => true,
+        crate::run::cli::CliColor::Never => false,
+        crate::run::cli::CliColor::Auto => stream_is_terminal && !no_color_env,
     }
 }
 
 pub fn print_event(
     ev: &rightkit_agent_engine_protocol::ProtocolEvent,
-    color: crate::cli::CliColor,
+    color: crate::run::cli::CliColor,
 ) {
     use std::io::IsTerminal as _;
     // The ANSI sequences below are written to stderr, so auto mode keys on
@@ -472,7 +472,7 @@ pub fn review_findings_session_arg(
         .ok_or_else(|| {
             format!(
                 "Usage: {app} review findings <session-id> [--json]",
-                app = crate::host_identity::app()
+                app = crate::run::host_identity::app()
             )
         })
 }
@@ -531,7 +531,7 @@ pub fn read_secret_line(label: &str) -> Result<String, String> {
     match std::io::stdin().read_line(&mut line) {
         Ok(0) => Err(format!(
             "{label}: no secret received on stdin (pipe it: printf '%s' \"$KEY\" | {app} ...)",
-            app = crate::host_identity::app()
+            app = crate::run::host_identity::app()
         )),
         Ok(_) => {
             let secret = line.trim();

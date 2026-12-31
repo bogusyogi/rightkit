@@ -50,7 +50,7 @@ pub(super) async fn daemon_logs_until_terminal(
 }
 
 pub async fn daemon_kill(session_id: &str) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -94,11 +94,11 @@ pub async fn daemon_queue(session_id: &str, message: &str, resume: bool) -> i32 
     if message.trim().is_empty() {
         eprintln!(
             "`{app} queue` needs a non-empty --message",
-            app = crate::host_identity::app()
+            app = crate::client::host_identity::app()
         );
         return 2;
     }
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(false);
@@ -189,7 +189,7 @@ pub async fn daemon_app_open(session_id: &str) -> i32 {
     }
 
     let url = session_deeplink_url(session_id);
-    match crate::open_url::open_url(&url) {
+    match crate::client::open_url::open_url(&url) {
         Ok(status) if status.success() => {
             println!("Opening {}: {url}", rightkit_agent_config::app_name());
             0
@@ -224,12 +224,12 @@ pub(super) fn render_handoff_payload(payload: &serde_json::Value) -> String {
 pub(super) fn render_app_open_handoff_hint(session_id: &str) -> String {
     format!(
         "For machine handoff JSON, run `{app} app handoff` with session ID: {session_id}",
-        app = crate::host_identity::app()
+        app = crate::client::host_identity::app()
     )
 }
 
 pub(super) async fn fetch_daemon_handoff(session_id: &str) -> Result<serde_json::Value, String> {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return Err(no_daemon_message());
@@ -264,7 +264,7 @@ pub(super) fn session_deeplink_url(session_id: &str) -> String {
     format!(
         "{app}://sessions/{}",
         percent_encode_path_segment(session_id),
-        app = crate::host_identity::app()
+        app = crate::client::host_identity::app()
     )
 }
 

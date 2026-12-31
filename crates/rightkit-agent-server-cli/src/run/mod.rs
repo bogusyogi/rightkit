@@ -1,8 +1,8 @@
 //! Headless run contract and terminal output shared by inline and daemon hosts.
 
+use crate::cli;
 use cli::{InputFormat, OutputFormat};
 use rightkit_agent_engine_protocol::TrustEnvelope;
-use rightkit_agent_server_cli::cli;
 use rightkit_agent_server_host::{harness_options, host_identity};
 use rightkit_agent_server_tools::profiles;
 use rightkit_bot_messaging::daemon::event_seq;

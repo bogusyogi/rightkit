@@ -1,7 +1,7 @@
 use super::*;
 
 pub async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(as_json);
@@ -54,7 +54,7 @@ pub async fn daemon_export(session_id: &str, as_json: bool) -> i32 {
 }
 
 pub async fn daemon_review_findings(session_id: &str, as_json: bool) -> i32 {
-    let (base_url, token) = match crate::cli_presence::resolve_daemon_or_autostart().await {
+    let (base_url, token) = match crate::client::cli_presence::resolve_daemon_or_autostart().await {
         Some(p) => p,
         None => {
             return host_unreachable_exit(as_json);
@@ -138,7 +138,7 @@ pub(super) fn review_findings_body(
     findings: Vec<serde_json::Value>,
 ) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": crate::host_identity::schema("cli.review_findings.v1"),
+        "schema_version": crate::client::host_identity::schema("cli.review_findings.v1"),
         "sessionId": session_id,
         "source": "auditor_subagent_transcripts",
         "findingCount": findings.len(),
@@ -215,7 +215,7 @@ pub async fn daemon_post_raw(
     path: &str,
     body: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let (base_url, token) = crate::cli_presence::resolve_daemon_or_autostart()
+    let (base_url, token) = crate::client::cli_presence::resolve_daemon_or_autostart()
         .await
         .ok_or_else(no_daemon_message)?;
     let resp = rightkit_agent_daemon::http_client::daemon_call(
