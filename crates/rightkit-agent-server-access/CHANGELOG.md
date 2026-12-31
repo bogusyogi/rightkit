@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- The guest-link store and the strict owner-auth switch moved to `rightkit-agent-server-host`; both are re-exported at their old paths.
+
 ## 0.1.3
 
 - Guest links end when their session is deleted, and when its id is given to a new or imported session.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- No longer depends on `rightkit-agent-server-automation` or `-projects`; items it took through them, and through `-access`, come from the crates that own them.
+- Requires `rightkit-agent-server-extensions` 0.2.0.
+
 ## 0.1.1
 
 - Deleting a session ends its guest links.

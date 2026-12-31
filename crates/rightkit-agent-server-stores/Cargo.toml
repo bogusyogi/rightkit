@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-stores"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs"
@@ -18,7 +18,7 @@ state-store-env = []
 
 [dependencies]
 rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-server-contract" }
-rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }
+rightkit-agent-server-host = { version = "0.7.5", path = "../rightkit-agent-server-host" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config", features = ["host-env"] }
