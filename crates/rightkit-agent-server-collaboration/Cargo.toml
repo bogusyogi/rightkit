@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-collaboration"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Session handoff, teams, peer coordination and workspace collaboration routes"
@@ -17,8 +17,7 @@ path = "src/lib.rs"
 route-sources = []
 
 [dependencies]
-rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
@@ -59,4 +58,4 @@ tracing = { version = "0.1" }
 rightkit-db = { version = "0.5.11", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
 tower = { version = "0.5", features = ["util"] }
 tempfile = { version = "3" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state", features = ["test-support"] }

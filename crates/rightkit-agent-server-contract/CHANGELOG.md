@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Add `WorkspaceQuery`, moved from `rightkit-agent-server-access`.
+
 ## 0.1.2
 
 - Share the existing message attachment wire type between the HTTP client and server.

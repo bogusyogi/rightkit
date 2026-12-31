@@ -25,23 +25,8 @@ mod api {
     };
 }
 
-use axum::http::StatusCode;
-use rightkit_agent_server_state::api::DaemonState;
-
-#[derive(serde::Deserialize)]
-pub struct WorkspaceQuery {
-    #[serde(default)]
-    #[serde(rename = "workspaceRoot", alias = "workspace_root")]
-    pub workspace_root: String,
-}
-
-pub fn require_license_feature(state: &DaemonState, feature: &str) -> Result<(), StatusCode> {
-    if state.has_license_feature(feature) {
-        Ok(())
-    } else {
-        Err(StatusCode::PAYMENT_REQUIRED)
-    }
-}
+pub use rightkit_agent_server_contract::WorkspaceQuery;
+pub use rightkit_agent_server_state::api::require_license_feature;
 
 /// Rust sources for the server's route coverage check. Enabled by its tests only.
 #[cfg(feature = "route-sources")]

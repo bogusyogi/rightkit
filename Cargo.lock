@@ -11741,7 +11741,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-access"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -11775,7 +11775,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-automation"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -11793,10 +11793,10 @@ dependencies = [
  "rightkit-agent-learning",
  "rightkit-agent-policy",
  "rightkit-agent-recipes",
- "rightkit-agent-server-access",
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
  "rightkit-agent-server-launch",
+ "rightkit-agent-server-live",
  "rightkit-agent-server-services",
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
@@ -11857,7 +11857,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-collaboration"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
@@ -11872,7 +11872,6 @@ dependencies = [
  "rightkit-agent-learning",
  "rightkit-agent-orchestration",
  "rightkit-agent-policy",
- "rightkit-agent-server-access",
  "rightkit-agent-server-context",
  "rightkit-agent-server-host",
  "rightkit-agent-server-launch",
@@ -12038,7 +12037,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-contract"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
@@ -12075,7 +12074,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-extensions"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "ed25519-dalek",
@@ -12092,7 +12091,6 @@ dependencies = [
  "rightkit-agent-local-models",
  "rightkit-agent-plugins",
  "rightkit-agent-policy",
- "rightkit-agent-server-access",
  "rightkit-agent-server-config",
  "rightkit-agent-server-contract",
  "rightkit-agent-server-host",
@@ -12269,7 +12267,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-projects"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "rightkit-agent-coding-tools",
@@ -12533,7 +12531,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-state"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "axum",

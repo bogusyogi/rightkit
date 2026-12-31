@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-projects"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Workspace files, specifications, worktrees, environments and delivery routes"
@@ -17,8 +17,7 @@ path = "src/lib.rs"
 route-sources = []
 
 [dependencies]
-rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
 rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
@@ -48,4 +47,5 @@ tracing = { version = "0.1" }
 tempfile = { version = "3" }
 
 [dev-dependencies]
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state", features = ["test-support"] }

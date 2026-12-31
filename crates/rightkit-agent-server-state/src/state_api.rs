@@ -47,6 +47,16 @@ use std::{
 pub mod api_state;
 pub use api_state::*;
 
+pub use rightkit_agent_daemon::enforce_trusted_source_authority;
+
+pub fn require_license_feature(state: &DaemonState, feature: &str) -> Result<(), StatusCode> {
+    if state.has_license_feature(feature) {
+        Ok(())
+    } else {
+        Err(StatusCode::PAYMENT_REQUIRED)
+    }
+}
+
 pub fn load_workspace_config_with_env(workspace: &FsPath) -> rightkit_agent_config::HostConfig {
     // One loader for both paths (issue 445 review): the granted path differs only in the
     // grant bit, so the two cannot drift.
