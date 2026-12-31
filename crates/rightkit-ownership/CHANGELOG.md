@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.22
+
+- Catalog: `rightkit-agent-server-live` and `rightkit-agent-server-launch` are gone; `agent-server-session` covers them.
+
 ## 0.4.21
 
 - Register server preferences, standard I/O transports and console sessions.
