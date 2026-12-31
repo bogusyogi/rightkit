@@ -67,7 +67,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-collaboration` | crates.io | 0.1.1 | none recorded | never published | agent-server-collaboration | Session handoff, teams, peer coordination and workspace collaboration routes |
 | `rightkit-agent-server-commands` | crates.io | 0.1.0 | none recorded | never published | agent-server-commands | Command execution, slash command rendering and instruction discovery |
 | `rightkit-agent-server-config` | crates.io | 0.1.0 | none recorded | never published | agent-server-config | Agent server model selection, provider authentication and governed process launch |
-| `rightkit-agent-server-console` | crates.io | 0.1.1 | none recorded | never published | agent-server-console | Interactive and headless agent sessions, execution hosts and inline MCP |
+| `rightkit-agent-server-console` | crates.io | 0.1.2 | none recorded | never published | agent-server-console | Interactive and headless agent sessions, execution hosts and inline MCP |
 | `rightkit-agent-server-context` | crates.io | 0.1.0 | none recorded | never published | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.3 | 0.1.0 | not yet published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | none recorded | never published | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
@@ -331,7 +331,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-research` | crates.io | 0.1.3 | 0.1.3 | ok | research | Research pipeline: sources, claims and evidence with provenance |
 | `rightkit-research-digest` | crates.io | 0.1.0 | 0.1.0 | ok | research-digest | Research digests: dated findings the caller supplies, planned onto free posting slots and applied as draft calendar entries over a host-implemented store port. Fetches nothing. |
 | `rightkit-review` | crates.io | 0.6.2 | 0.6.2 | ok | content-review | Shared review capability for the content pipeline: deterministic checks over a media or text description, declared holds, a capped repair loop, an advisory judge interface, and versioned verdict records. |
-| `rightkit-roots` | crates.io | 0.3.6 | 0.3.6 | ok | app-data-roots | Where a Right Suite app keeps its data: the one run-mode decision, the per-user suite root, app roots with their migration, and the crash-safe root cutover. |
+| `rightkit-roots` | crates.io | 0.3.7 | 0.3.6 | not yet published | app-data-roots | Where a Right Suite app keeps its data: the one run-mode decision, the per-user suite root, app roots with their migration, and the crash-safe root cutover. |
 | `rightkit-sandbox` | crates.io | 0.7.4 | 0.7.3 | not yet published | os-sandbox | Shared OS sandbox, PTY lease, process-tree, and reserve-before-spawn resource authority for Right Suite apps. |
 | `rightkit-scheduler` | crates.io | 0.4.1 | 0.4.1 | ok | scheduler | Agent schedule model: bot profiles, schedule specs (cron, once, interval, monitor), due-minute computation in IANA time zones |
 | `rightkit-search` | crates.io | 0.4.10 | 0.4.10 | ok | search | Product-neutral search query language: lexer, AST, operator values, SQL/FTS5 predicate compiler, snippets, and an in-memory filename index. |
@@ -430,7 +430,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/doc-render` | npm | 0.2.4 | 0.2.4 | ok | rightkit-doc-render-check-katex | document-rendering | Brand-neutral, read-only document renderer (Markdown, sanitized HTML, safe email frame) for Right Suite readers. |
 | `@rightkit/document-core` | npm | 0.4.2 | 0.4.1 | not yet published |  | document-core | Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store. |
 | `@rightkit/document-workspace` | npm | 0.4.8 | 0.4.7 | not yet published |  | document-workspace-ui | The logic of a multi-format document workspace (tabs, sidebar, document router, loaders, savers, commands, settings) and its document viewers and editors; the host brings screens, words and styles. |
-| `@rightkit/docx-editor` | npm | 0.2.4 | 0.2.3 | not yet published |  | docx-editor | DOCX editing pane with a host-owned toolbar, find, print and Markdown export, over a patched @eigenpal/docx-editor React adapter. |
+| `@rightkit/docx-editor` | npm | 0.2.5 | 0.2.3 | not yet published |  | docx-editor | DOCX editing pane with a host-owned toolbar, find, print and Markdown export, over a patched @eigenpal/docx-editor React adapter. |
 | `@rightkit/hooks` | npm | 0.1.3 | 0.1.3 | ok | rightkit-hooks | lifecycle-hooks | Neutral lifecycle runtime shared by independently installable agent systems. |
 | `@rightkit/html-editor` | npm | 0.3.10 | 0.3.10 | ok |  | html-editor | HTML document editor and viewer: ProseMirror editing, sanitising and source view. |
 | `@rightkit/i18n` | npm | 0.2.3 | 0.2.3 | ok |  | localization | Shared locale catalog and React provider for Right Suite apps. |

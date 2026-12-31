@@ -1,12 +1,9 @@
 //! The one runtime decision about where an app keeps its data (M21).
 //!
-//! There is no test mode. Adrian, 2026-11-03: "dev mode, is mine. im the fucking owner, my data. no
-//! dummy data, no fucking made up shit. real data. snapshot and restore." Every build, release or
-//! dev, resolves the real per-user roots from the operating system's account database
-//! ([`Suite::per_user_default`]) and reads no environment variable, argument or marker to choose
-//! them. QA runs on that real data and protects it with the snapshot and restore of `rightkit-qa`
-//! (rightkit#1437), not with a throwaway root. The former `test-mode` feature, `Mode::Test`, the
-//! override selectors and the `RIGHTKIT-TEST-MODE-COMPILED` marker are gone (rightkit-daemon 0.5.3).
+//! Every build, release or dev, resolves the real per-user roots from the operating system's account
+//! database ([`Suite::per_user_default`]) and reads no environment variable, argument or marker to
+//! choose them. Tests and journeys use made-up data in a separate test profile (OD-54, which overturns
+//! the earlier rule of real data with snapshot and restore): the test host passes that root in.
 
 use std::fmt;
 use std::io;

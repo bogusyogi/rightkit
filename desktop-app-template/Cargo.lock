@@ -3708,7 +3708,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.6"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff27e009244ffc5a81830925d3ee761facbf1176f9f3edf6a62dc4e85b9fbdab"
 dependencies = [

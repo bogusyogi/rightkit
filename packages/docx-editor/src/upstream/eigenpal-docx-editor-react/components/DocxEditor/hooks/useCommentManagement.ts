@@ -79,6 +79,11 @@ export function useCommentManagement({
     [isControlledComments]
   );
 
+  /** Empties the list for a document about to load. A controlled list is the host's: it is not reported empty. */
+  const clearOwnComments = useCallback(() => {
+    if (!isControlledComments) setComments([]);
+  }, [isControlledComments, setComments]);
+
   // Comments that had a mark in the text at some time, and the threads taken off the list since.
   const markedIdsRef = useRef(new Set<number>());
   const removedRef = useRef(new Map<number, Comment[]>());
@@ -183,6 +188,7 @@ export function useCommentManagement({
   return {
     comments,
     setComments,
+    clearOwnComments,
     isAddingComment,
     setIsAddingComment,
     isAddingCommentRef,

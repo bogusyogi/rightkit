@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- A `!{command}` in a typed prompt runs here, under the shell policy and approval card, on the routes of a vendor's program too. The text was sent to the program unexpanded.
+
 ## 0.1.1
 
 - The effort levels xhigh and max are offered where the model has them, and a bare `/effort` keeps the earlier choice.
