@@ -3,6 +3,8 @@
 use drivers as api_drivers;
 use plugins as api_plugins;
 use rightkit_agent_server_config::{inference_runtime, provider_client};
+use rightkit_agent_server_contract::api_stores;
+use rightkit_agent_server_contract::api_stores as api_specs;
 use rightkit_agent_server_contract::{
     host_options, model_policy, project_binding, session_lease, store_write,
 };
@@ -22,8 +24,6 @@ use rightkit_agent_server_session::{
     pre_gate, rehydrate, resume_refusal,
 };
 use rightkit_agent_server_session::{presence as api_clients, rewind, signals};
-use rightkit_agent_server_stores::api_stores;
-use rightkit_agent_server_stores::api_stores as api_specs;
 use rightkit_agent_server_supervision::daemon;
 use rightkit_agent_server_tools::profiles as api_toolsets;
 use rightkit_agent_server_tools::{

@@ -165,7 +165,7 @@ pub(super) fn schedule_workspace_root(q: &ScheduleWorkspaceQuery) -> PathBuf {
     }
 }
 
-pub use rightkit_agent_server_stores::api_stores::{schedule_store, schedules_store_path};
+pub use rightkit_agent_server_contract::api_stores::{schedule_store, schedules_store_path};
 
 pub(super) fn schedule_runs_store_path(root: &FsPath) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())

@@ -23,7 +23,6 @@ rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agen
 rightkit-agent-server-state = { version = "0.1.5", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-server-services" }
 rightkit-agent-server-session = { version = "0.2.0", path = "../rightkit-agent-server-session" }
-rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-tools = { version = "0.1.1", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-supervision = { version = "0.1.1", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-workspace = { version = "0.1.1", path = "../rightkit-agent-server-workspace" }
@@ -31,7 +30,7 @@ rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-serve
 rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-config = { version = "0.2.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-host = { version = "0.7.6", path = "../rightkit-agent-server-host" }
-rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }
+rightkit-agent-server-contract = { version = "0.1.4", path = "../rightkit-agent-server-contract" }
 rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor" }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }

@@ -1,6 +1,7 @@
 use crate::api::{lock_recover, now_iso, now_millis, require_license_feature, RuntimeCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 use crate::api_stores::default_instincts_store_path;
+use crate::ctx::SkillOptCtx;
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -8,7 +9,6 @@ use axum::{
     routing::{get, post, put},
     Router,
 };
-use rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::io::Write as _;

@@ -3,6 +3,7 @@
 ## 0.2.1
 
 - Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
+- Follows the merge of `rightkit-agent-server-stores` into `rightkit-agent-server-contract` 0.1.4.
 
 ## 0.2.0
 

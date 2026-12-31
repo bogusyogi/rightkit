@@ -32,7 +32,7 @@ pub(crate) fn scratch_runtime_ctx() -> ctx::RuntimeCtx {
         license: state.license(),
     }
 }
-use rightkit_agent_server_stores::api_stores;
+use rightkit_agent_server_contract::api_stores;
 
 pub mod api_health;
 pub mod api_runtime;
@@ -65,7 +65,7 @@ mod api_plugins {
     pub(crate) use rightkit_agent_server_state::plugins::sync_plugin_middleware;
 }
 mod api_schedules {
-    pub(crate) use rightkit_agent_server_stores::api_stores::{
+    pub(crate) use rightkit_agent_server_contract::api_stores::{
         schedule_store, schedules_store_path,
     };
 }
@@ -73,7 +73,7 @@ mod api_workspace {
     pub(crate) use rightkit_agent_server_workspace::file_policy::resolve_workspace_file;
 }
 mod inline_host_init {
-    pub(crate) use rightkit_agent_server_stores::api_stores::workspace_trust_for;
+    pub(crate) use rightkit_agent_server_contract::api_stores::workspace_trust_for;
 }
 mod scheduler {
     pub(crate) use rightkit_scheduler::model::{DeliveryTarget, ScheduleEntry};

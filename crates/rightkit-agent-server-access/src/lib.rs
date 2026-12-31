@@ -22,8 +22,8 @@ pub(crate) fn ctx_of(state: &rightkit_agent_server_state::api::DaemonState) -> c
         control: state.session_control(),
     }
 }
+use rightkit_agent_server_contract::api_stores;
 use rightkit_agent_server_state::{daemon_state, session_release};
-use rightkit_agent_server_stores::api_stores;
 use rightkit_agent_server_supervision::daemon;
 
 pub mod api_browser_consent;

@@ -12,9 +12,9 @@ use rightkit_agent_server_projects::api_specs;
 use rightkit_agent_server_runtime::{api_benchmarks, api_skills, doctor};
 use rightkit_agent_server_session_routes::api_sessions;
 
+use rightkit_agent_server_contract::api_stores;
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;
-use rightkit_agent_server_stores::api_stores;
 use rightkit_agent_server_tools::inline_shell_runner;
 
 mod api_command_mcp;

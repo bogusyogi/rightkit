@@ -925,7 +925,6 @@ extra_reads = [
   "crates/rightkit-agent-server-session/src",
   "crates/rightkit-agent-server-state/src",
   "crates/rightkit-agent-server-stdio/src",
-  "crates/rightkit-agent-server-stores/src",
   "crates/rightkit-agent-server-supervision/src",
   "crates/rightkit-agent-server-tools/src",
   "crates/rightkit-agent-server-tui/src",

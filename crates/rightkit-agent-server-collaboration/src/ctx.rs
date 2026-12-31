@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use rightkit_agent_daemon::EngineConfig;
+use rightkit_agent_server_contract::api_stores::{MessageHistoryRow, WorkspaceTrustStore};
 use rightkit_agent_server_host::license::LicenseGate;
 use rightkit_agent_server_host::license_handle::License;
 use rightkit_agent_server_services::lessons::LearningHarness;
@@ -12,7 +13,6 @@ use rightkit_agent_server_state::api::{
     LiveSession, SessionRuntimeOptions, SharedStorage, TelegramRemoteStatus,
 };
 use rightkit_agent_server_state::session_control::SessionControl;
-use rightkit_agent_server_stores::api_stores::{MessageHistoryRow, WorkspaceTrustStore};
 
 type Sessions = Arc<Mutex<HashMap<String, Arc<LiveSession>>>>;
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Takes in `rightkit-agent-server-stores`: the modules `api_stores` and `skills_ctx` and the feature `state-store-env`. `rightkit-agent-server-stores` is retired.
+
 ## 0.1.3
 
 - Add `WorkspaceQuery`, moved from `rightkit-agent-server-access`.

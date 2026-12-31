@@ -4,8 +4,8 @@ use axum::http::StatusCode;
 use rightkit_agent_daemon::EngineConfig;
 use rightkit_agent_engine_core::Conduit;
 use rightkit_agent_engine_protocol::{now_iso, ProtocolEvent, TranscriptMessage};
+pub use rightkit_agent_server_contract::api_stores::parse_workspace_trust_label;
 use rightkit_agent_server_log::{lock_recover, SharedStorage};
-pub use rightkit_agent_server_stores::api_stores::parse_workspace_trust_label;
 use std::sync::{Arc, Mutex};
 
 pub fn normalize_mcp_channel(channel: Option<String>) -> String {

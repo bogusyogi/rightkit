@@ -106,7 +106,7 @@ pub fn session_routes_ctx(
         transcript_exporter: state.transcript_exporter.clone(),
         execution_backends: state.execution_backends.clone(),
         license: state.license(),
-        trust: rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+        trust: rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords::new(
             state.workspace_trust_store.clone(),
             state.workspace_trust_store_path.clone(),
         ),
@@ -177,5 +177,14 @@ pub fn extensions_ctx(state: &DaemonState) -> rightkit_agent_server_extensions::
         runtime_middleware: state.runtime_middleware.clone(),
         license: state.license(),
         control: state.session_control(),
+    }
+}
+
+/// What the SkillOpt routes hold.
+pub fn skillopt_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::SkillOptCtx {
+    rightkit_agent_server_runtime::ctx::SkillOptCtx {
+        skillopt_runs: state.skillopt_runs.clone(),
+        skillopt_store_path: state.skillopt_store_path.clone(),
+        license: state.license(),
     }
 }

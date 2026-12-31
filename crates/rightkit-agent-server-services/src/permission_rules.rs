@@ -3,11 +3,11 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use http::StatusCode;
-use rightkit_agent_server_session::defaults::parse_permission_decision;
-use rightkit_agent_server_stores::api_stores::{
+use rightkit_agent_server_contract::api_stores::{
     update_permission_rule_store, PermissionRuleUpdateError, PersistentPermissionRule,
     PersistentPermissionRuleStore,
 };
+use rightkit_agent_server_session::defaults::parse_permission_decision;
 use serde::Deserialize;
 
 use crate::project::{project_rule_key, project_rule_slots};

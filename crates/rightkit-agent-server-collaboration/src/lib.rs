@@ -7,9 +7,9 @@ use rightkit_agent_server_host::host_identity;
 use rightkit_agent_server_session::live_commands;
 use rightkit_agent_server_session::rehydrate;
 
+use rightkit_agent_server_contract::api_stores;
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;
-use rightkit_agent_server_stores::api_stores;
 use rightkit_agent_server_supervision::daemon;
 
 pub mod api_adapt;

@@ -35,8 +35,8 @@ pub use rightkit_agent_server_workspace::managed::run_managed_process;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords;
 use rightkit_agent_server_session::session_reader::SessionReader;
-use rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords;
 
 /// What the environment routes read: the sessions, for a live session's own trust, and the
 /// recorded workspace trust.

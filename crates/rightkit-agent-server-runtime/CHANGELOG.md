@@ -4,6 +4,8 @@
 
 - Follows the merge of `rightkit-agent-server-live` and `rightkit-agent-server-launch` into `rightkit-agent-server-session` 0.2.0.
 - Follows the merge of `rightkit-agent-server-provider` into `rightkit-agent-server-config` 0.2.0.
+- Follows the merge of `rightkit-agent-server-stores` into `rightkit-agent-server-contract` 0.1.4.
+- `ctx::SkillOptCtx` moves here from `rightkit-agent-server-stores`.
 
 ## 0.3.0
 

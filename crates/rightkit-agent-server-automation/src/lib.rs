@@ -25,7 +25,7 @@ pub(crate) fn scratch_ctx() -> ctx::AutomationCtx {
         control: state.session_control(),
     }
 }
-use rightkit_agent_server_stores::api_stores;
+use rightkit_agent_server_contract::api_stores;
 use rightkit_agent_server_tools::session_tool_catalog;
 use rightkit_agent_server_workflow::workflow;
 

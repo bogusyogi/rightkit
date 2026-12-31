@@ -38,15 +38,15 @@ pub(crate) fn ctx_of(
         transcript_exporter: state.transcript_exporter.clone(),
         execution_backends: state.execution_backends.clone(),
         license: state.license(),
-        trust: rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+        trust: rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords::new(
             state.workspace_trust_store.clone(),
             state.workspace_trust_store_path.clone(),
         ),
         control: state.session_control(),
     }
 }
+use rightkit_agent_server_contract::api_stores;
 use rightkit_agent_server_state::{daemon_state, session_release};
-use rightkit_agent_server_stores::api_stores;
 use rightkit_agent_server_tools::approval_binding;
 
 pub mod api_cloud_workspaces;

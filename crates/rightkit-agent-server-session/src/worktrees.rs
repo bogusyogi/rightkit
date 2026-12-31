@@ -169,12 +169,12 @@ pub fn plain_worktree_refusal(parent_workspace: &str, path: &std::path::Path) ->
 pub fn resolved_worktree_path(path: &std::path::Path) -> String {
     if let (Some(above), Some(name)) = (path.parent(), path.file_name()) {
         if let Some(real) = above.canonicalize().ok().filter(|real| real != above) {
-            return rightkit_agent_server_stores::api_stores::strip_verbatim_prefix(
+            return rightkit_agent_server_contract::api_stores::strip_verbatim_prefix(
                 &real.join(name).to_string_lossy(),
             );
         }
     }
-    rightkit_agent_server_stores::api_stores::strip_verbatim_prefix(&path.to_string_lossy())
+    rightkit_agent_server_contract::api_stores::strip_verbatim_prefix(&path.to_string_lossy())
 }
 
 /// Where a sub-agent's own worktree goes when the caller names no path: inside the project,

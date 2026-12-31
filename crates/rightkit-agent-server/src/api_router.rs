@@ -1,7 +1,7 @@
 use super::*;
 use rightkit_agent_server_commands::composition::{
     access_ctx, automation_ctx, benchmarks_ctx, collaboration_ctx, extensions_ctx, health_ctx,
-    runtime_ctx, session_routes_ctx,
+    runtime_ctx, session_routes_ctx, skillopt_ctx,
 };
 
 pub fn build_router(state: DaemonState) -> Router {
@@ -57,7 +57,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::api_environments::environments_routes().with_state(
             crate::api_environments::EnvironmentsCtx {
                 sessions: projects_session_reader(&state),
-                trust: rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+                trust: rightkit_agent_server_contract::skills_ctx::WorkspaceTrustRecords::new(
                     state.workspace_trust_store.clone(),
                     state.workspace_trust_store_path.clone(),
                 ),
@@ -114,7 +114,7 @@ pub fn build_router(state: DaemonState) -> Router {
                 .with_state(automation_ctx(&state)),
         )
         .merge(runtime_routes().with_state(runtime_ctx(&state)))
-        .merge(skillopt_routes().with_state(state.skillopt_ctx()))
+        .merge(skillopt_routes().with_state(skillopt_ctx(&state)))
         .merge(benchmark_routes().with_state(benchmarks_ctx(&state)))
         .merge(crate::api_benchmarks::soak_routes::soak_routes().with_state(benchmarks_ctx(&state)))
         .merge(

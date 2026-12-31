@@ -68,7 +68,7 @@ Capabilities: 411 (56 with fingerprints, 355 declaration-only). Internal owners 
 | agent-server-session-routes | `rightkit-agent-server-session-routes` | none | declaration-only | 0 | rightkit-agent-server-session-routes: published 0.1.2 (crates.io) |
 | agent-server-state | `rightkit-agent-server-state` | none | declaration-only | 0 | rightkit-agent-server-state: published 0.1.3 (crates.io) |
 | agent-server-stdio | `rightkit-agent-server-stdio` | none | declaration-only | 0 | rightkit-agent-server-stdio: published 0.1.0 (crates.io) |
-| agent-server-stores | `rightkit-agent-server-stores` | none | declaration-only | 0 | rightkit-agent-server-stores: published 0.1.2 (crates.io) |
+| agent-server-stores | `rightkit-agent-server-stores` | none | declaration-only | 0 | rightkit-agent-server-stores: none recorded |
 | agent-server-supervision | `rightkit-agent-server-supervision` | none | declaration-only | 0 | rightkit-agent-server-supervision: published 0.1.1 (crates.io) |
 | agent-server-tools | `rightkit-agent-server-tools` | none | declaration-only | 0 | rightkit-agent-server-tools: published 0.1.1 (crates.io) |
 | agent-server-tui | `rightkit-agent-server-tui` | none | declaration-only | 0 | rightkit-agent-server-tui: published 0.1.0 (crates.io) |
