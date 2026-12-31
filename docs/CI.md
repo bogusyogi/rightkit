@@ -337,6 +337,10 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
 
 2. Read the errors with `gh run view <id> -R bogusyogi/rightkit --log-failed`, fix all of them, push, start again.
 
+   A macOS job that ends as cancelled after 15 minutes with no step run is not your commit: GitHub had no runner for it ("The job was
+   not acquired by Runner of type hosted"). `lost-runner.yml` starts such a run again by itself, once, when nothing else in it failed:
+   the run shows a second attempt, so watch it again. If the second attempt loses its runner too, the failure stands; start it again by hand.
+
 All the crates are taken together: tests are built, clippy runs with warnings as errors, the test programs run side by side, then
 the examples in the docs. One crate's error does not hide another's. The build is kept, also after a failure, and the next run on that
 system compiles only what changed. A broken file never passes on an old build: only files whose crate finished count as built.
