@@ -119,6 +119,17 @@ test("the page probe answers", { skip: chrome.path ? false : `Chrome for Testing
     assert.match(JSON.stringify(errors), /lost one.*lost two|lost two.*lost one/);
   });
 
+  // Before another page opens over this one: a page in the background paints no frames.
+  await t.test("timing: a blocked frame names the function and the file, never the page's own address", async () => {
+    await page.ask({ op: "timing" });
+    // A script of the page itself: code run through the debugger has no file or function name.
+    await page.run("const tag = document.createElement('script'); tag.textContent = 'function slowOne() { const end = performance.now() + 200; while (performance.now() < end); } requestAnimationFrame(slowOne)'; document.head.append(tag); new Promise((r) => setTimeout(r, 600)).then(() => true)");
+    const { longFrames } = await page.ask({ op: "timing" });
+    const slow = longFrames.flatMap((f) => f.scripts).find((s) => s.fn === "slowOne");
+    assert.ok(slow && slow.duration >= 190, JSON.stringify(longFrames));
+    assert.doesNotMatch(JSON.stringify(longFrames), /https?:|127\.0\.0\.1/);
+  });
+
   await t.test("script_policy: a strict page refuses all three, a page with no policy refuses none", async () => {
     const strict = await (await open("/strict")).ask({ op: "script_policy", sliceMs: 5000 });
     assert.deepEqual([strict.evalRefused, strict.functionRefused], [true, true]);
@@ -126,15 +137,6 @@ test("the page probe answers", { skip: chrome.path ? false : `Chrome for Testing
     assert.ok(strict.remoteScript.violations.every((v) => v.startsWith("script-src")), JSON.stringify(strict));
     const lax = await page.ask({ op: "script_policy", sliceMs: 1000 });
     assert.deepEqual([lax.evalRefused, lax.functionRefused, lax.remoteScript.violations], [false, false, []]);
-  });
-
-  await t.test("timing: a blocked frame names the function and the file, never the page's own address", async () => {
-    await page.ask({ op: "timing" });
-    await page.run("requestAnimationFrame(function slowOne() { const end = performance.now() + 200; while (performance.now() < end); }); new Promise((r) => setTimeout(r, 600)).then(() => true)");
-    const { longFrames } = await page.ask({ op: "timing" });
-    const slow = longFrames.flatMap((f) => f.scripts).find((s) => s.fn === "slowOne");
-    assert.ok(slow && slow.duration >= 190, JSON.stringify(longFrames));
-    assert.doesNotMatch(JSON.stringify(longFrames), /https?:|127\.0\.0\.1/);
   });
 
   await t.test("storage_clear empties the page's local storage", async () => {
