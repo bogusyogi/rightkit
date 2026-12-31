@@ -231,6 +231,8 @@ pub fn rk_shell_window(
             r.map(|_| ())
         }
         "close" => window.close().map_err(|e| e.to_string()),
+        // Windows brings a dragged window to the front, and the keyboard with it.
+        "start-drag" if crate::lifecycle::qa_hidden() => Ok(()),
         "start-drag" => window.start_dragging().map_err(|e| e.to_string()),
         other => return Err(format!("unknown window action {other}")),
     };

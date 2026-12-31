@@ -3,6 +3,7 @@
 ## 0.10.10
 
 - `rk_shell_window` answers `is-maximized` with the state of the calling window.
+- Fixed (Windows): in a hidden session a press on the title bar started a window drag, which brought the hidden app to the front.
 
 ## 0.10.9
 
