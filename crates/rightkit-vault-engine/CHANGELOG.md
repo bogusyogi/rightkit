@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.4
+
+- A sign-in no longer picks the login to update by itself unless exactly one login of the origin has the captured user name. With no user name (even for a site with one login), or several logins with it, `popup.offer` answers `{kind: "new", title: "", offer, candidates: [{id, title, username}]}` (at most 10, no password). `popup.keep {origin, username, password, offer, id}` changes the picked login, only if it was among the offered, for that origin, unchanged since (`not_offered`, `conflict`). Without `id` a new login is saved, which is what an older extension does.
+- `popup.keep {new: true}` only ever creates a login. An offer belongs to the browser that asked for it, at most 4 for one origin and 32 in all, and a lock of the vault or the pop-up drops it.
+
 ## 0.8.3
 
 - "Never for this site" can be undone: the window's `vault.browser.never_list` answers `{origins}` and `vault.browser.never_remove {origin}` removes one. Both need an unlocked vault; the extension, agents and the command line cannot call them.

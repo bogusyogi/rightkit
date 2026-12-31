@@ -6,7 +6,7 @@ use super::forms::Field;
 use super::frames::{propose_origin, FillTarget};
 use super::lockdown::{self, Event, LockState};
 use super::routing::{self, Action, Mode, Relay, Sender};
-use super::{login, page, popup, sites, wire};
+use super::{holds, login, page, popup, sites, wire};
 
 fn target() -> FillTarget {
     FillTarget {
@@ -250,6 +250,75 @@ fn a_refused_state_offers_nothing() {
             json!({ "kind": kind })
         );
     }
+}
+
+#[test]
+fn an_offer_with_candidates_holds_no_secret_and_each_choice_names_its_login() {
+    let verdict = json!({ "kind": "new", "title": "", "offer": 7,
+        "candidates": [{ "id": "a", "title": "Shop", "username": "sam", "password": "made-up" }] });
+    let offer = holds::Offer::read(&verdict).unwrap_or_else(|| holds::Offer {
+        kind: String::new(),
+        title: String::new(),
+        offer: None,
+        candidates: Vec::new(),
+    });
+    assert_eq!(offer.offer, Some(7));
+    assert!(offer.names("a") && !offer.names("b"));
+    let held = json!(offer);
+    assert!(!held.to_string().contains("made-up"), "{held}");
+    // An older app's answer has neither.
+    let plain = holds::Offer::read(&json!({ "kind": "update", "title": "Shop" }));
+    assert_eq!(
+        plain.map(|o| (o.offer, o.candidates.len())),
+        Some((None, 0))
+    );
+    assert_eq!(holds::Offer::read(&json!({ "kind": "none" })), None);
+
+    let state = json!({ "lock": "open", "exists": true, "unlocked": true,
+        "pending": { "username": "", "updateId": null, "choices": held.get("candidates") } });
+    let view = popup::view(&state, &1.into());
+    assert_eq!(view.pointer("/pending/update"), Some(&json!(false)));
+    assert_eq!(
+        view.pointer("/pending/choices/0/send/choiceId"),
+        Some(&json!("a"))
+    );
+}
+
+#[test]
+fn an_answer_names_the_capture_held_and_some_refusals_keep_it() {
+    let capture = |id: u64| holds::Captured {
+        origin: "https://shop.example".to_string(),
+        username: "sam".to_string(),
+        password: "made-up".to_string(),
+        at: 10.0,
+        offer: None,
+        id: Some(id),
+    };
+    let mut pending = holds::PendingStore::default();
+    assert_eq!(pending.answers(1, Some(4)), Ok(()));
+    pending.set(1, capture(4));
+    assert_eq!(pending.answers(1, Some(4)), Ok(()));
+    pending.set(1, capture(5));
+    assert_eq!(pending.answers(1, Some(4)), Err("offer_replaced"));
+    assert_eq!(pending.answers(1, None), Err("offer_replaced"));
+    assert!(pending.waiting(1, 11.0) && !pending.waiting(2, 11.0));
+    assert!(!pending.waiting(1, 10.0 + holds::PENDING_TTL_MS));
+
+    // A restarted worker starts from the clock, past anything the last one gave out.
+    assert_eq!(holds::next_capture(0, 5000.5), 5000);
+    assert_eq!(holds::next_capture(5000, 5000.5), 5001);
+
+    for code in [
+        "not_offered",
+        "conflict",
+        "offer_replaced",
+        "timeout",
+        "host_unavailable",
+        "engine_unavailable",
+    ] {
+        assert!(holds::keeps_after(code), "{code}");
+    }
+    assert!(!holds::keeps_after("nothing_to_save") && !holds::keeps_after("locked"));
 }
 
 #[test]

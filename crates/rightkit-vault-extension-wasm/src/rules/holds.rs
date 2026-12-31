@@ -3,6 +3,7 @@
 //! on a lockdown. The caller passes a monotonic time in milliseconds.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::frames::valid_capture_fields;
 
@@ -64,11 +65,67 @@ fn live(at: f64, ttl: f64, now: f64) -> bool {
     now >= at && now - at < ttl
 }
 
+/// The most logins of an offer that are held and shown.
+const MAX_CANDIDATES: usize = 10;
+
 /// What the app said keeping a capture would do, where the app decides that.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
     pub kind: String,
     pub title: String,
+    /// The app's number for the candidates, sent back with the one picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<u64>,
+    /// The logins the person may pick, where the app could not tell which is meant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<Candidate>,
+}
+
+/// One login of an offer: nothing secret, and any other member of the app's answer is dropped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub username: String,
+}
+
+impl Offer {
+    /// The app's answer to a captured sign-in. `None` where there is nothing to offer.
+    pub fn read(verdict: &Value) -> Option<Offer> {
+        let text = |name: &str| {
+            verdict
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let kind = text("kind");
+        if kind != "new" && kind != "update" {
+            return None;
+        }
+        let candidates = verdict
+            .get("candidates")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|one| Candidate::deserialize(one).ok())
+                    .take(MAX_CANDIDATES)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Offer {
+            title: text("title"),
+            offer: verdict.get("offer").and_then(Value::as_u64),
+            candidates,
+            kind,
+        })
+    }
+
+    pub fn names(&self, id: &str) -> bool {
+        self.candidates.iter().any(|one| one.id == id)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -79,6 +136,28 @@ pub struct Captured {
     pub at: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Offer>,
+    /// This capture's own number, which every answer to it names. Never used twice while the browser runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+/// The number for the next capture. It starts from the wall clock, so a restarted worker repeats none an open pop-up
+/// still holds.
+pub fn next_capture(last: u64, wall_ms: f64) -> u64 {
+    last.saturating_add(1).max(wall_ms as u64)
+}
+
+/// A refused answer after which the person can try again: the held password stays, within its time.
+pub fn keeps_after(code: &str) -> bool {
+    matches!(
+        code,
+        "not_offered"
+            | "conflict"
+            | "offer_replaced"
+            | "timeout"
+            | "host_unavailable"
+            | "engine_unavailable"
+    )
 }
 
 #[derive(Default)]
@@ -103,6 +182,22 @@ impl PendingStore {
 
     pub fn drop_tab(&mut self, tab: i64) -> bool {
         self.by_tab.remove(tab).is_some()
+    }
+
+    /// Whether an answer naming `id` is about the capture the tab holds. No id names none, and a tab that holds
+    /// nothing has nothing to replace.
+    pub fn answers(&self, tab: i64, id: Option<u64>) -> Result<(), &'static str> {
+        match self.by_tab.get(tab) {
+            Some(held) if id.is_none() || held.id != id => Err("offer_replaced"),
+            _ => Ok(()),
+        }
+    }
+
+    /// The tab has a capture still in its time.
+    pub fn waiting(&self, tab: i64, now: f64) -> bool {
+        self.by_tab
+            .get(tab)
+            .is_some_and(|held| live(held.at, PENDING_TTL_MS, now))
     }
 
     /// A top-frame navigation committed. A capture never follows the person to another origin.

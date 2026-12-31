@@ -76,14 +76,38 @@ pub fn view(state: &Value, tab_id: &Value) -> Value {
     let pending = match state.get("pending") {
         Some(waiting) if !waiting.is_null() => {
             let never = waiting.get("never").and_then(Value::as_bool) == Some(true);
-            json!({
+            // Every answer names the capture that was drawn.
+            let answer = |kind: &str, mut extra: Vec<(&str, Value)>| {
+                if let Some(id) = waiting.get("captureId") {
+                    extra.push(("captureId", id.clone()));
+                }
+                message(kind, extra)
+            };
+            let mut pending = json!({
                 "username": get(waiting, "username"),
                 "update": !get(waiting, "updateId").is_null(),
                 "updateTitle": text(waiting.get("updateTitle")),
-                "save": message(types::SAVE, vec![("updateId", get(waiting, "updateId"))]),
-                "never": if never { message(types::NEVER, vec![]) } else { Value::Null },
-                "dismiss": message(types::DISMISS, vec![]),
-            })
+                "save": answer(types::SAVE, vec![("updateId", get(waiting, "updateId"))]),
+                "never": if never { answer(types::NEVER, vec![]) } else { Value::Null },
+                "dismiss": answer(types::DISMISS, vec![]),
+            });
+            // The logins the person may pick; `save` above then saves a new one.
+            let choices: Vec<Value> = waiting
+                .get("choices")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .map(|c| {
+                            json!({ "id": get(c, "id"), "title": get(c, "title"), "username": get(c, "username"),
+                                "send": answer(types::SAVE, vec![("choiceId", get(c, "id"))]) })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let (false, Some(pending)) = (choices.is_empty(), pending.as_object_mut()) {
+                pending.insert("choices".into(), choices.into());
+            }
+            pending
         }
         _ => Value::Null,
     };

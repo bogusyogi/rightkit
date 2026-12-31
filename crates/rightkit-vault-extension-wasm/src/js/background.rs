@@ -21,7 +21,7 @@ use super::fill::{
 use super::host::{Client, SESSION_ALARM};
 use super::{call, call_async, fire, get, js, now, object, set_timeout, settled, value, Fail, Res};
 use crate::rules::frames::{self, FillTarget, FrameSnapshot};
-use crate::rules::holds::{Captured, Offer, PendingStore, PENDING_TTL_MS};
+use crate::rules::holds::{self, Captured, Offer, PendingStore, PENDING_TTL_MS};
 use crate::rules::lockdown::{self, Event, LockState};
 use crate::rules::login::{self, PageReport};
 use crate::rules::plan::{self, CardSelection, FillPlan};
@@ -66,6 +66,8 @@ struct Options {
 #[derive(Default)]
 struct Shared {
     pending: PendingStore,
+    /// The number of the last capture held.
+    last_capture: u64,
     lock: Option<LockState>,
     /// The state this worker has put on the toolbar and the pages. None until it has announced one: they may still show
     /// what an earlier worker left, so the first answer is announced even when it equals the initial state.
@@ -123,6 +125,35 @@ impl Core {
         let dropped = tab_number(tab).is_some_and(|t| self.shared.borrow_mut().pending.drop_tab(t));
         if dropped {
             self.clear_badge(tab);
+        }
+    }
+
+    fn next_capture(&self) -> u64 {
+        let mut shared = self.shared.borrow_mut();
+        shared.last_capture = holds::next_capture(shared.last_capture, js_sys::Date::now());
+        shared.last_capture
+    }
+
+    /// Whether a sign-in nobody touched the page for must leave the unanswered capture of the tab alone.
+    fn held_back(&self, tab: &JsValue, activated: bool) -> bool {
+        let number = tab_number(tab).unwrap_or_default();
+        !activated && self.shared.borrow().pending.waiting(number, now())
+    }
+
+    /// Whether an answer naming `id` is about what the tab holds.
+    fn answers(&self, tab: &JsValue, id: Option<u64>) -> Result<(), &'static str> {
+        let number = tab_number(tab).unwrap_or_default();
+        self.shared.borrow().pending.answers(number, id)
+    }
+
+    /// The capture an answer was about is dropped, unless the person can try again. A newer one stays.
+    fn settle(&self, tab: &JsValue, id: Option<u64>, answered: &Res<()>) {
+        let again = answered
+            .as_ref()
+            .err()
+            .is_some_and(|fail| holds::keeps_after(fail.code()));
+        if !again && self.answers(tab, id).is_ok() {
+            self.drop_pending(tab);
         }
     }
 
@@ -362,11 +393,20 @@ impl Bg {
             .borrow_mut()
             .pending
             .get(number, now(), &target.origin)
-            .map(|h| (h.username.clone(), h.offer.clone()));
-        let pending = match held {
+            .map(|h| (h.username.clone(), h.offer.clone(), h.id));
+        let id = held.as_ref().and_then(|held| held.2);
+        let pending = match held.map(|(username, offer, _)| (username, offer)) {
             // The app said what keeping it would do.
-            Some((username, Some(offer))) if gesture => Some(json!({ "username": username,
-                "updateId": (offer.kind == "update").then_some("offer"), "updateTitle": offer.title, "never": true })),
+            Some((username, Some(offer))) if gesture => {
+                let mut pending = json!({ "username": username,
+                    "updateId": (offer.kind == "update").then_some("offer"), "updateTitle": offer.title, "never": true });
+                if let (false, Some(pending)) =
+                    (offer.candidates.is_empty(), pending.as_object_mut())
+                {
+                    pending.insert("choices".into(), json!(offer.candidates));
+                }
+                Some(pending)
+            }
             Some((username, _)) if !gesture => {
                 let update = frames::propose_update(&username, &items);
                 Some(
@@ -377,14 +417,20 @@ impl Bg {
             _ => None,
         };
         match pending {
-            Some(pending) => set_member(&mut out, "pending", pending),
+            Some(mut pending) => {
+                // Every answer to it names this capture.
+                if let Some(map) = pending.as_object_mut() {
+                    map.insert("captureId".into(), json!(id));
+                }
+                set_member(&mut out, "pending", pending)
+            }
             None => self.core.clear_badge(tab),
         }
         Ok(out)
     }
 
-    /// The capture for the tab, if it is still for the origin the tab shows.
-    async fn held_for(&self, tab: &JsValue) -> Res<(FillTarget, Captured)> {
+    /// The capture the answer names, if it is still the tab's and for the origin the tab shows.
+    async fn held_for(&self, tab: &JsValue, id: Option<u64>) -> Res<(FillTarget, Captured)> {
         require_open(self).await?;
         self.active_tab(tab).await?;
         let target = self.target(tab).await?;
@@ -398,61 +444,103 @@ impl Bg {
             .cloned();
         // Saved under the origin it was typed on, or not at all.
         let held = held.ok_or_else(|| Fail::from("nothing_to_save"))?;
+        // Read after the last wait, so what is written is what was drawn.
+        if id.is_none() || held.id != id {
+            return Err("offer_replaced".into());
+        }
         Ok((target, held))
     }
 
-    async fn save_captured(&self, tab: &JsValue, update: &Value) -> Res<()> {
+    async fn save_captured(&self, tab: &JsValue, update: &Value, id: Option<u64>) -> Res<()> {
         let saved = async {
-            let (target, held) = self.held_for(tab).await?;
+            let (target, held) = self.held_for(tab, id).await?;
             let params = wire::capture_params(&target, &held.username, &held.password, update);
             self.host_call("capture", params).await.map(drop)
         }
         .await;
-        self.core.drop_pending(tab);
+        self.core.settle(tab, id, &saved);
         saved
     }
 
-    /// The person's answer to an offer: keep it, or never ask on this site again. Either way it is dropped here.
-    async fn answer_offer(&self, tab: &JsValue, never: bool) -> Res<()> {
+    /// The person's answer to an offer: keep it (as the login picked among the offer's candidates, or as the app
+    /// decides), or never ask on this site again. It is dropped here unless the person can try again.
+    async fn answer_offer(
+        &self,
+        tab: &JsValue,
+        never: bool,
+        choice: Option<String>,
+        id: Option<u64>,
+    ) -> Res<()> {
         let answered = async {
-            let (_, held) = self.held_for(tab).await?;
+            let (_, held) = self.held_for(tab, id).await?;
             if never {
                 self.host_call("popup.never", json!({ "origin": held.origin })).await.map(drop)
             } else {
+                // Only a login the held offer names: a later sign-in may have replaced the one the popup drew.
+                let chosen = match &choice {
+                    None => None,
+                    Some(id) => Some((
+                        id,
+                        held.offer
+                            .as_ref()
+                            .filter(|offer| offer.names(id))
+                            .ok_or_else(|| Fail::from("not_offered"))?,
+                    )),
+                };
                 let click = json!({ "origin": "popup", "item_id": held.origin });
                 let token = self.host_call("gesture", click).await?;
-                let keep = json!({ "origin": held.origin, "username": held.username, "password": held.password,
+                let mut keep = json!({ "origin": held.origin, "username": held.username, "password": held.password,
                     "token": token.get("token") });
+                if let Some(keep) = keep.as_object_mut() {
+                    if let Some((id, offer)) = chosen {
+                        keep.insert("id".into(), json!(id));
+                        keep.insert("offer".into(), json!(offer.offer));
+                    } else if held.offer.as_ref().is_some_and(|offer| offer.kind == "new") {
+                        // Drawn as "save new": the app must not update anything for it.
+                        keep.insert("new".into(), true.into());
+                    }
+                }
                 self.host_call("popup.keep", keep).await.map(drop)
             }
         }
         .await;
-        self.core.drop_pending(tab);
+        self.core.settle(tab, id, &answered);
         answered
     }
 
     /// A submitted login, offered only if the app says keeping it would change something.
-    async fn offer(&self, tab: JsValue, origin: String, capture: page::Capture) -> Res<()> {
+    async fn offer(
+        &self,
+        tab: JsValue,
+        origin: String,
+        capture: page::Capture,
+        activated: bool,
+    ) -> Res<()> {
         require_open(self).await?;
+        if self.core.held_back(&tab, activated) {
+            return Ok(());
+        }
         let params =
             json!({ "origin": origin, "username": capture.username, "password": capture.password });
         let verdict = self.host_call("popup.offer", params).await?;
-        let kind = wire::text_of(verdict.get("kind"));
-        if kind != "new" && kind != "update" {
+        let Some(offer) = Offer::read(&verdict) else {
+            return Ok(());
+        };
+        // One may have been held while the app answered.
+        if self.core.held_back(&tab, activated) {
             return Ok(());
         }
         let number = tab_number(&tab).unwrap_or_default();
+        let id = Some(self.core.next_capture());
         self.core.shared.borrow_mut().pending.set(
             number,
             Captured {
+                id,
                 origin: origin.clone(),
                 username: capture.username,
                 password: capture.password,
                 at: now(),
-                offer: Some(Offer {
-                    kind,
-                    title: wire::text_of(verdict.get("title")),
-                }),
+                offer: Some(offer),
             },
         );
         // No alarm runs here: the offer's own timer drops it. A worker stopped sooner has dropped it already.
@@ -486,14 +574,21 @@ impl Bg {
             return Err("bad_message".into());
         }
         let tab = get(&get(sender, "tab"), "id");
+        // A page script that cannot tell says nothing, and counts as touched.
+        let activated = message.get("activated").and_then(Value::as_bool) != Some(false);
         if self.core.mode().offers {
-            return self.offer(tab, origin, capture).await;
+            return self.offer(tab, origin, capture, activated).await;
         }
         // Nothing is kept while an agent session is active or the engine cannot say there is none.
         require_open(self).await?;
+        if self.core.held_back(&tab, activated) {
+            return Ok(());
+        }
+        let id = Some(self.core.next_capture());
         self.core.shared.borrow_mut().pending.set(
             tab_number(&tab).unwrap_or_default(),
             Captured {
+                id,
                 origin,
                 username: capture.username,
                 password: capture.password,
@@ -673,6 +768,7 @@ impl Bg {
     async fn act(&self, action: Action, message: JsValue, sender: JsValue) -> Res<JsValue> {
         let field = |name: &str| get(&message, name);
         let tab = field("tabId");
+        let capture_id = field("captureId").as_f64().map(|id| id as u64);
         let empty = || js(&json!({}));
         match action {
             Action::Relay => return self.relay(&field("method"), &field("params")).await,
@@ -706,11 +802,18 @@ impl Bg {
                 )
                 .await?
             }
-            Action::KeepOffer => self.answer_offer(&tab, false).await?,
-            Action::Never => self.answer_offer(&tab, true).await?,
-            Action::SaveCaptured => self.save_captured(&tab, &value(&field("updateId"))).await?,
+            Action::KeepOffer => {
+                let choice = field("choiceId").as_string();
+                self.answer_offer(&tab, false, choice, capture_id).await?
+            }
+            Action::Never => self.answer_offer(&tab, true, None, capture_id).await?,
+            Action::SaveCaptured => {
+                let update = value(&field("updateId"));
+                self.save_captured(&tab, &update, capture_id).await?
+            }
             Action::Dismiss { holds } => {
                 if holds && tab.as_f64().is_some() {
+                    self.core.answers(&tab, capture_id).map_err(Fail::from)?;
                     self.core.drop_pending(&tab);
                 }
             }

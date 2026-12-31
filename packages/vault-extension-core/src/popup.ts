@@ -57,6 +57,16 @@ export interface PopupPending {
   dismiss(): void;
   // Never ask about this site again, where the app keeps that list.
   never?(): void;
+  // Present where the app could not tell which login is meant: each `save` changes that one, and `save` above then saves
+  // a new login.
+  choices?: PopupChoice[];
+}
+
+export interface PopupChoice {
+  id: string;
+  title: string;
+  username: string;
+  save(): void;
 }
 
 export type PopupView =

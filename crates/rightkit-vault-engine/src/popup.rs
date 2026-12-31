@@ -33,6 +33,7 @@ use std::sync::Arc;
 use rightkit_password_vault::engine::{CommandSet, JobResult, Sink, VaultHandle};
 use serde_json::{json, Map, Value};
 
+use crate::offers::Asker;
 use crate::pairing::PairingStore;
 use crate::refuse;
 
@@ -167,6 +168,7 @@ impl PopupVault {
         vault: &VaultHandle,
         call: &PopupCall,
         params: &Value,
+        asker: &Asker<'_>,
     ) -> JobResult<Value> {
         // Nothing is given to the browser while an agent is at work; locking, status, and owner-approved
         // agent fills (`popup.agent_fill`, which reads only from the single-use `FillSink` queue) are allowed.
@@ -182,13 +184,14 @@ impl PopupVault {
         }
         // A fill waiting for the browser does not outlive its Lock button.
         if call.name == "popup.lock" {
+            asker.offers().drop_key(asker.key);
             if let Some(queue) = &self.fill_queue {
                 queue.clear();
             }
         }
         match call.name {
-            "popup.offer" => return self.offer(vault, params),
-            "popup.keep" => return self.keep(vault, params),
+            "popup.offer" => return self.offer(vault, params, asker),
+            "popup.keep" => return self.keep(vault, params, asker),
             "popup.never" => return self.never(params),
             "popup.create" => return self.create(params),
             "popup.recent" => return self.recent_items(),
