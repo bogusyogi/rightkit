@@ -1,8 +1,8 @@
 //! Workflow scheduling, triggers, recipes, toolsets and notifications.
 
-use rightkit_agent_server_access::{api_clients, api_permissions};
 use rightkit_agent_server_contract::{host_options, store_write};
 use rightkit_agent_server_host::host_identity;
+use rightkit_agent_server_live::presence as api_clients;
 use rightkit_agent_server_session::plan_exit;
 
 #[cfg(test)]
@@ -21,8 +21,11 @@ pub mod scheduler;
 pub mod unattended_guard;
 pub mod workflow_dispatcher;
 
+mod api_permissions {
+    pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
+}
 mod api {
-    pub(crate) use rightkit_agent_server_access::require_license_feature;
+    pub(crate) use rightkit_agent_server_state::api::require_license_feature;
     pub(crate) use rightkit_agent_server_state::api::{
         lock_recover, now_iso, now_millis, push_session_artifact, trust_envelope, DaemonState,
         LiveSession, SessionRuntimeOptions,

@@ -1,6 +1,5 @@
 //! Agent settings, providers, plugins, model and execution routes.
 
-use rightkit_agent_server_access::api_permissions;
 use rightkit_agent_server_contract::{host_options, model_policy, store_write};
 use rightkit_agent_server_host::host_identity;
 use rightkit_agent_server_provider::inference_runtime;
@@ -24,9 +23,12 @@ pub mod api_settings;
 pub mod api_tool_invocations;
 pub mod api_tool_schemas;
 
+mod api_permissions {
+    pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
+}
 mod api {
-    pub(crate) use rightkit_agent_server_access::require_license_feature;
-    pub(crate) use rightkit_agent_server_access::WorkspaceQuery;
+    pub(crate) use rightkit_agent_server_contract::WorkspaceQuery;
+    pub(crate) use rightkit_agent_server_state::api::require_license_feature;
     #[cfg(test)]
     pub(crate) use rightkit_agent_server_state::api::SharedStorage;
     pub(crate) use rightkit_agent_server_state::api::{

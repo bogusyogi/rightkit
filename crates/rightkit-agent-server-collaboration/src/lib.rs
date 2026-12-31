@@ -1,6 +1,5 @@
 //! Session handoff, teams, peer coordination and workspace collaboration routes.
 
-use rightkit_agent_server_access::api_permissions;
 use rightkit_agent_server_context::membrane_binding;
 use rightkit_agent_server_host::host_identity;
 use rightkit_agent_server_provider::background_provider;
@@ -25,6 +24,9 @@ pub mod api_teams;
 pub mod hooks;
 pub mod learning;
 
+mod api_permissions {
+    pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
+}
 mod api {
     pub(crate) use rightkit_agent_server_state::api::{
         lock_recover, now_iso, DaemonState, LiveSession, SharedStorage,

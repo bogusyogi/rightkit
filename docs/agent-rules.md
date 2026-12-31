@@ -19,6 +19,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Commands
 - Loop on Linux CI while fixing: each crate's author pushes a branch & starts `crate-loop.yml` on it, all crates in one run, without a slot, approval or wait for the Mac or Dell; use `system=windows|macos` or a local build only for OS-specific code (`docs/CI.md` "The compile loop").
+- Iterate on a RightKit change an app needs in a scratch copy of RightKit with the app pointed at it, compiled & tested on Linux in a cloud container or CI; open the RightKit PR & publish only once that passes, then build on Windows & Mac in the repository's own folder. Never wait on a publish to go on (Adrian, 29 Dec 2026).
 - Run the one `gate` build before publish on the Mac & Dell, naming every crate, never per fix; when they are busy use RightKit CI or a cloud chat on Linux, & never wait in line behind apps (OD-35).
 - Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only).
 - Qualify each named package through `gate` before publish; never hand-format.
