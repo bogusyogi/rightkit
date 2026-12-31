@@ -33,6 +33,7 @@ export type ProtocolEvent =
   | (BaseProtocolEvent & { $kind: 'sessionContextFolded'; subtaskId: string; startMarker: string; endMarker: string; fold: TranscriptLikeMessage })
   | (BaseProtocolEvent & { $kind: 'selfReviewProposalReceived'; proposal: { id: string; kind: string; summary: string; evidence: string } })
   | (BaseProtocolEvent & { $kind: 'assistantDelta'; text: string; isReasoning: boolean })
+  | (BaseProtocolEvent & { $kind: 'assistantStepRecorded'; message: TranscriptLikeMessage; nativeReasoning?: unknown })
   | (BaseProtocolEvent & { $kind: 'assistantMessageCompleted'; message?: TranscriptLikeMessage; phase?: 'interim' | 'final' })
   | (BaseProtocolEvent & { $kind: 'toolCallStarted'; call: ToolCall })
   | (BaseProtocolEvent & { $kind: 'toolApprovalRequested'; call: ToolCall; riskLabel: string; proposedChange?: string })
@@ -100,6 +101,7 @@ export function protocolEventKinds(): string[] {
     'sessionContextFolded',
     'selfReviewProposalReceived',
     'assistantDelta',
+    'assistantStepRecorded',
     'assistantMessageCompleted',
     'toolArgumentsPartial',
     'toolCallStarted',
@@ -162,6 +164,7 @@ export function messageFromProtocolEvent(ev: ProtocolEvent): DisplayEventMessage
     case 'sessionTitleUpdated':
     case 'sessionContextFolded':
     case 'selfReviewProposalReceived':
+    case 'assistantStepRecorded':
     case 'assistantDelta':
     case 'usageUpdated':
     case 'dispatchDecided':

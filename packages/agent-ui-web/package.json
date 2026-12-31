@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-web",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

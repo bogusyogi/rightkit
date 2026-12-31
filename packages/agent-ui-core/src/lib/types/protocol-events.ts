@@ -119,6 +119,15 @@ export type ProtocolEvent =
       message: Extract<TranscriptMessage, { $kind: "assistant" }>;
       phase: "interim" | "final";
     }
+  // Replay-only step. The display message is assistantMessageCompleted.
+  | {
+      $kind: "assistantStepRecorded";
+      sessionId: string;
+      seq: number;
+      createdAt: string;
+      message: TranscriptMessage;
+      nativeReasoning?: unknown;
+    }
   | {
       $kind: "toolCallStarted";
       sessionId: string;
