@@ -51,6 +51,7 @@ fn delta(changed: &[&str], deleted: &[&str], cursor: &str) -> SyncWork {
         stale: false,
         failed: 0,
         failed_ids: vec![],
+        throttled_ids: vec![],
     })
 }
 

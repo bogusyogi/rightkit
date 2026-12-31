@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Accounts sync side by side, four at once, instead of one after another.
+- Each pass asks again for up to 25 messages an earlier pass could not fetch.
+
 ## 0.2.1
 
 - Use the new rightkit-mail-gateway 0.4 registry consistently with the mail shell.

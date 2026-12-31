@@ -135,6 +135,7 @@ impl MailRemote for FakeAccounts {
             stale: false,
             failed: 0,
             failed_ids: Vec::new(),
+            throttled_ids: Vec::new(),
         }))
     }
     fn fetch_older(

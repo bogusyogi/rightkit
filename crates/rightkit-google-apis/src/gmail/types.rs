@@ -118,5 +118,18 @@ pub struct DeltaOutcome {
     /// `new_history_id` is forced to None so the cursor is NOT advanced and the
     /// next delta re-attempts them — otherwise an inbound message could be lost.
     pub failed: usize,
+    /// The failed ids Gmail refused for a reason other than its rate limit.
     pub failed_ids: Vec<String>,
+    /// The failed ids Gmail refused for its rate limit; a caller never gives these up.
+    pub throttled_ids: Vec<String>,
+}
+
+/// What fetching a list of message ids gave: every id is in exactly one of the four.
+#[derive(Clone, Default)]
+pub struct Refetched {
+    pub messages: Vec<FetchedMessage>,
+    /// Ids Gmail no longer has.
+    pub gone: Vec<String>,
+    pub failed_ids: Vec<String>,
+    pub throttled_ids: Vec<String>,
 }

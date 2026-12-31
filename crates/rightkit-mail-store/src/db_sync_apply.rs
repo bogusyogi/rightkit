@@ -269,58 +269,129 @@ fn read_delta_failures(
 /// A failing message is counted at most once in this long, however often mail is polled, so
 /// giving it up takes minutes rather than a few fast passes.
 const DELTA_FAILURE_COUNT_GAP_MS: i64 = 60_000;
-/// Maximum number of message_ids kept in the delta_failures blob (a2-09).
+/// Most messages remembered as missing. With more than this the cursor is held instead.
 const DELTA_FAILURE_MAX_ENTRIES: usize = 500;
 fn write_delta_failures(
     conn: &Connection,
     account_id: &str,
     failures: &HashMap<String, (i64, i64)>,
 ) -> Result<(), String> {
-    let pruned: HashMap<&String, &(i64, i64)> = if failures.len() > DELTA_FAILURE_MAX_ENTRIES {
-        let mut sorted: Vec<(&String, &(i64, i64))> = failures.iter().collect();
-        sorted.sort_by(|a, b| b.1.cmp(a.1));
-        sorted.into_iter().take(DELTA_FAILURE_MAX_ENTRIES).collect()
-    } else {
-        failures.iter().collect()
-    };
-    let raw = serde_json::to_string(&pruned).unwrap_or_else(|_| "{}".to_string());
+    let raw = serde_json::to_string(failures).map_err(|e| format!("missing messages: {e}"))?;
     set_setting(conn, &delta_failures_key(account_id), &raw)
 }
-fn update_delta_failure_counts(
+/// What [`note_missing`] did with the messages a fetch did not bring.
+struct Missing {
+    /// Every one of them is remembered or given up, so the cursor may move past them.
+    noted: bool,
+    /// How many were given up, after `DELTA_FAILURE_ADVANCE_THRESHOLD` counted failures.
+    given_up: usize,
+}
+/// Forget the `settled` messages and remember the ones still missing, so the cursor can move on and
+/// [`missing_messages`] names them. A rate-limited one is never counted and never given up.
+fn note_missing<'a>(
     conn: &Connection,
     account_id: &str,
-    successful_ids: &[String],
+    settled: impl Iterator<Item = &'a String>,
     failed_ids: &[String],
-    throttled: bool,
-) -> Result<bool, String> {
-    let mut failures = read_delta_failures(conn, account_id)?;
-    for id in successful_ids {
-        failures.remove(id);
+    throttled_ids: &[String],
+) -> Result<Missing, String> {
+    let mut missing = read_delta_failures(conn, account_id)?;
+    let before = missing.len();
+    for id in settled {
+        missing.remove(id);
     }
-    if failed_ids.is_empty() {
-        write_delta_failures(conn, account_id, &failures)?;
-        return Ok(false);
+    if failed_ids.is_empty() && throttled_ids.is_empty() {
+        if missing.len() != before {
+            write_delta_failures(conn, account_id, &missing)?;
+        }
+        return Ok(Missing {
+            noted: true,
+            given_up: 0,
+        });
     }
+    let known = missing.clone();
     let now = now_ms();
+    let mut given_up = 0;
     for id in failed_ids {
-        let (count, counted_at) = failures.entry(id.clone()).or_insert((0, 0));
+        let (count, counted_at) = missing.entry(id.clone()).or_insert((0, 0));
         if now.saturating_sub(*counted_at) >= DELTA_FAILURE_COUNT_GAP_MS {
             *count += 1;
             *counted_at = now;
         }
-    }
-    // A rate-limited message is not in `failed_ids`, and the cursor never moves past it.
-    let exhausted = !throttled
-        && failed_ids.iter().all(|id| {
-            failures.get(id).copied().unwrap_or_default().0 >= DELTA_FAILURE_ADVANCE_THRESHOLD
-        });
-    if exhausted {
-        for id in failed_ids {
-            failures.remove(id);
+        if *count >= DELTA_FAILURE_ADVANCE_THRESHOLD {
+            missing.remove(id);
+            given_up += 1;
         }
     }
-    write_delta_failures(conn, account_id, &failures)?;
-    Ok(exhausted)
+    for id in throttled_ids {
+        missing.entry(id.clone()).or_insert((0, 0));
+    }
+    let noted = missing.len() <= DELTA_FAILURE_MAX_ENTRIES;
+    write_delta_failures(conn, account_id, if noted { &missing } else { &known })?;
+    Ok(Missing {
+        noted,
+        given_up: if noted { given_up } else { 0 },
+    })
+}
+/// Up to `limit` messages an earlier sync could not fetch and that are due for another try, the
+/// longest waiting first.
+pub fn missing_messages(
+    conn: &Connection,
+    account_id: &str,
+    limit: usize,
+) -> Result<Vec<String>, String> {
+    let now = now_ms();
+    let mut due: Vec<(i64, String)> = read_delta_failures(conn, account_id)?
+        .into_iter()
+        .filter(|(_, (_, at))| now.saturating_sub(*at) >= DELTA_FAILURE_COUNT_GAP_MS)
+        .map(|(id, (_, at))| (at, id))
+        .collect();
+    due.sort();
+    due.truncate(limit);
+    Ok(due.into_iter().map(|(_, id)| id).collect())
+}
+/// Store what a second fetch of [`missing_messages`] brought. A message that is no longer missing
+/// was stored or deleted by a newer sync meanwhile, and this older copy is not stored over it.
+pub fn apply_refetched(
+    conn: &Connection,
+    account_id: &str,
+    fetched: rightkit_google_apis::gmail::Refetched,
+) -> Result<usize, String> {
+    in_txn(conn, || {
+        let missing = read_delta_failures(conn, account_id)?;
+        let still = |ids: &[String]| -> Vec<String> {
+            ids.iter()
+                .filter(|id| missing.contains_key(*id))
+                .cloned()
+                .collect()
+        };
+        let messages: Vec<FetchedMessage> = fetched
+            .messages
+            .iter()
+            .filter(|m| missing.contains_key(&m.id))
+            .cloned()
+            .collect();
+        let stored = store_messages(conn, account_id, &messages)?;
+        let noted = note_missing(
+            conn,
+            account_id,
+            messages.iter().map(|m| &m.id).chain(&fetched.gone),
+            &still(&fetched.failed_ids),
+            &still(&fetched.throttled_ids),
+        )?;
+        if stored > 0 || noted.given_up > 0 {
+            audit(
+                conn,
+                "sync",
+                Some(account_id),
+                &format!(
+                    "missing messages: +{stored}, {} given up after retries",
+                    noted.given_up
+                ),
+            )?;
+        }
+        Ok(stored)
+    })
 }
 /// Store a sync result with its audit record and cursor in one transaction: a result that cannot be
 /// recorded is not stored, and the next sync fetches it again.
@@ -353,24 +424,28 @@ fn store_sync_work(
             Ok(n)
         }
         rightkit_google_apis::gmail::SyncWork::Delta(d) => {
-            let successful_ids: Vec<String> = d.changed.iter().map(|m| m.id.clone()).collect();
-            let exhausted_failures = update_delta_failure_counts(
+            let missing = note_missing(
                 conn,
                 account_id,
-                &successful_ids,
+                d.changed.iter().map(|m| &m.id).chain(&d.deleted),
                 &d.failed_ids,
-                d.failed > d.failed_ids.len(),
+                &d.throttled_ids,
             )?;
-            if !d.changed.is_empty() || !d.deleted.is_empty() {
-                let (changed, deleted) = store_delta(conn, account_id, &d.changed, &d.deleted)?;
-                let note = if d.failed > 0 {
-                    if exhausted_failures {
-                        format!(", {} unreconciled skipped after retries", d.failed)
-                    } else {
-                        format!(", {} unreconciled (cursor held)", d.failed)
-                    }
-                } else {
-                    String::new()
+            // A failure without its id cannot be fetched later, so it holds the cursor.
+            let noted = missing.noted && d.failed == d.failed_ids.len() + d.throttled_ids.len();
+            let (changed, deleted) = if d.changed.is_empty() && d.deleted.is_empty() {
+                (0, 0)
+            } else {
+                store_delta(conn, account_id, &d.changed, &d.deleted)?
+            };
+            if changed + deleted + d.failed > 0 {
+                let note = match (d.failed, noted) {
+                    (0, _) => String::new(),
+                    (n, true) => format!(
+                        ", {n} not fetched ({} given up after retries)",
+                        missing.given_up
+                    ),
+                    (n, false) => format!(", {n} not fetched (cursor held)"),
                 };
                 audit(
                     conn,
@@ -378,24 +453,11 @@ fn store_sync_work(
                     Some(account_id),
                     &format!("delta sync: +{changed} -{deleted}{note}"),
                 )?;
-            } else if d.failed > 0 {
-                let note = if exhausted_failures {
-                    format!("{} unreconciled skipped after retries", d.failed)
-                } else {
-                    format!("{} unreconciled (cursor held)", d.failed)
-                };
-                audit(
-                    conn,
-                    "sync",
-                    Some(account_id),
-                    &format!("delta sync: {note}"),
-                )?;
             }
-            let cursor = d.new_history_id.as_ref().or_else(|| {
-                exhausted_failures
-                    .then_some(())
-                    .and(d.latest_history_id.as_ref())
-            });
+            let cursor = d
+                .new_history_id
+                .as_ref()
+                .or(d.latest_history_id.as_ref().filter(|_| noted));
             if let Some(h) = cursor {
                 set_history_id(conn, account_id, h)?;
             }
@@ -419,7 +481,8 @@ pub fn get_history_id(conn: &Connection, account_id: &str) -> Result<Option<Stri
 mod tests {
     use super::*;
     use rightkit_google_apis::gmail::{
-        DeltaOutcome, FetchedAttachment, FetchedMessage, SyncOutcome, SyncResult, SyncWork,
+        DeltaOutcome, FetchedAttachment, FetchedMessage, Refetched, SyncOutcome, SyncResult,
+        SyncWork,
     };
 
     fn test_conn() -> Connection {
@@ -546,8 +609,8 @@ mod tests {
         );
     }
 
-    /// A delta to history 200. A clean one carries its new cursor; one with failed fetches
-    /// does not (the cursor is clamped), so it can only move past them by the retry rule.
+    /// A delta to history 200. A clean one carries its new cursor; one with failed fetches only
+    /// the latest one, which the store uses once it has noted them.
     fn delta(changed: Vec<FetchedMessage>, failed_ids: Vec<String>) -> SyncWork {
         SyncWork::Delta(DeltaOutcome {
             changed,
@@ -557,6 +620,7 @@ mod tests {
             stale: false,
             failed: failed_ids.len(),
             failed_ids,
+            throttled_ids: Vec::new(),
         })
     }
 
@@ -626,32 +690,68 @@ mod tests {
         assert_eq!(audits, 0, "no audit row for a no-op delta");
     }
 
+    /// One message Gmail would not give does not hold up the account: the rest is stored, the
+    /// cursor moves on, and the message is fetched again by its id.
     #[test]
-    fn delta_with_failed_fetch_holds_cursor() {
+    fn a_message_that_could_not_be_fetched_is_remembered_and_the_cursor_moves_on() {
         let conn = test_conn();
         upsert_account(&conn, "a@x.com").unwrap();
         set_history_id(&conn, "a@x.com", "100").unwrap();
-        let work = SyncWork::Delta(DeltaOutcome {
-            changed: vec![msg("t1", &["INBOX"], false, 10)],
-            deleted: Vec::new(),
-            new_history_id: None,
-            latest_history_id: Some("200".into()),
-            stale: false,
-            failed: 1,
-            failed_ids: vec!["missing-later".into()],
-        });
+        let mut work = delta(vec![msg("t1", &["INBOX"], false, 10)], Vec::new());
+        if let SyncWork::Delta(d) = &mut work {
+            d.new_history_id = None;
+            d.failed = 1;
+            d.throttled_ids = vec!["t2-20".into()];
+        }
         apply_sync_work(&conn, "a@x.com", work).unwrap();
-        // The fetched change is applied, but the cursor is held so the next delta retries the id.
         assert_eq!(list_threads(&conn, None, "INBOX").unwrap().len(), 1);
         assert_eq!(
             get_history_id(&conn, "a@x.com").unwrap().as_deref(),
-            Some("100"),
-            "cursor not advanced while a change is unreconciled"
+            Some("200")
+        );
+        assert_eq!(missing_messages(&conn, "a@x.com", 25).unwrap(), ["t2-20"]);
+
+        let again = Refetched {
+            messages: vec![msg("t2", &["INBOX"], true, 20)],
+            ..Default::default()
+        };
+        assert_eq!(apply_refetched(&conn, "a@x.com", again).unwrap(), 1);
+        assert_eq!(list_threads(&conn, None, "INBOX").unwrap().len(), 2);
+        assert!(missing_messages(&conn, "a@x.com", 25).unwrap().is_empty());
+    }
+
+    /// A newer sync stored the message while it was being fetched again: the older copy is dropped.
+    #[test]
+    fn a_late_copy_of_a_missing_message_is_not_stored_over_a_newer_one() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        apply_sync_work(&conn, "a@x.com", delta(Vec::new(), vec!["t1-10".into()])).unwrap();
+        let newer = delta(vec![msg("t1", &["SENT"], false, 10)], Vec::new());
+        apply_sync_work(&conn, "a@x.com", newer).unwrap();
+        let late = Refetched {
+            messages: vec![msg("t1", &["INBOX"], true, 10)],
+            ..Default::default()
+        };
+        assert_eq!(apply_refetched(&conn, "a@x.com", late).unwrap(), 0);
+        assert!(list_threads(&conn, None, "INBOX").unwrap().is_empty());
+    }
+
+    /// More missing messages than are remembered: none is dropped, the cursor waits.
+    #[test]
+    fn too_many_missing_messages_hold_the_cursor() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        set_history_id(&conn, "a@x.com", "100").unwrap();
+        let ids = (0..=DELTA_FAILURE_MAX_ENTRIES).map(|n| format!("m{n}"));
+        apply_sync_work(&conn, "a@x.com", delta(Vec::new(), ids.collect())).unwrap();
+        assert_eq!(
+            get_history_id(&conn, "a@x.com").unwrap().as_deref(),
+            Some("100")
         );
     }
 
     /// A message that already failed twice, long enough ago to count again, is given up on
-    /// this pass: the cursor moves past it so the account keeps syncing.
+    /// this pass.
     #[test]
     fn delta_failure_past_the_retry_budget_advances_the_cursor() {
         let conn = test_conn();
@@ -674,6 +774,7 @@ mod tests {
             Some("200"),
             "the third counted failure is skipped so the account can keep syncing"
         );
+        assert!(read_delta_failures(&conn, "a@x.com").unwrap().is_empty());
     }
 
     /// A metadata-only refresh of a message must not clear the attachment flag or body
