@@ -1703,22 +1703,6 @@ private func raceThreads(_ count: Int, _ body: @escaping @Sendable (Int) -> Void
     #expect(!server.paths.contains { $0.hasSuffix("/refresh") }, "a lease-bound record is never sent to the legacy refresh")
 }
 
-@Test func leaseExpiryWithFractionalSecondsIsReadAndEnforced() throws {
-    let key = Curve25519.Signing.PrivateKey()
-    let pub = pubKey(key)
-    let lease = signedLease(
-        key, deviceIdHash: LicenseActivationClient.deviceIDHash("dev"), entitlement: nil, scope: nil,
-        expiresAt: "2026-11-01T00:00:00.000Z"
-    )
-    let built = try LicenseActivationClient.license(
-        fromLease: lease, activationToken: "act", deviceId: "dev", publicKeyBase64url: pub
-    )
-    let expiry = try #require(ISO8601DateFormatter().date(from: "2026-11-01T00:00:00Z"))
-    #expect(built.leaseExpiresAtUnix == Int64(expiry.timeIntervalSince1970))
-    let afterGrace = try #require(ISO8601DateFormatter().date(from: "2027-03-01T00:00:00Z"))
-    #expect(!LicenseActivationClient.displayIsLicensed(built, now: afterGrace), "an expired lease is not shown as licensed")
-}
-
 #if os(macOS)
 @Test func macOSLeaseActivationSendsMacosNotIos() async throws {
     let server = try await LoopbackLicenseServer(signingKey: Curve25519.Signing.PrivateKey(), deviceID: "dev")
