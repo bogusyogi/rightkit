@@ -133,7 +133,7 @@ test("overlays and menu scrims leave out the corner of the window buttons", () =
   assert.match(rule[0], /\.rk-clear-caption/);
 });
 
-// The ring had 27 widths of its own, all 2px; Adrian asked for one much lighter ring (31 December 2026).
+// The ring had 27 widths of its own, all 2px; there is one lighter ring now.
 test("every focus ring takes the one shared width and the theme's colour", () => {
   const rings = declarations(read("shell.css")).filter((d) => d.includes("var(--rk-focus)") && !d.includes("| --rk-focus:"));
   assert.ok(rings.length > 25, `found ${rings.length} rings`);

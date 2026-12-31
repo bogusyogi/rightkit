@@ -5,7 +5,7 @@
 - Added: the maximize button shows the restore icon while the window is maximized, when the window adapter has `isMaximized` (`@rightkit/tauri-shell` 0.1.9 on rightkit-tauri-shell 0.10.10). `maximized` still decides when passed.
 ## 0.9.8
 
-- Changed: the keyboard focus ring is 1px instead of 2px, still a light tint of the theme's accent (35% light, 50% dark). One width for all, `--rk-focus-width`; high contrast keeps 2px. (Adrian, 31 December 2026.)
+- Changed: the keyboard focus ring is 1px instead of 2px, still a light tint of the theme's accent (35% light, 50% dark). One width for all, `--rk-focus-width`; high contrast keeps 2px.
 - Added: class `rk-focusable` gives an app's own control the same ring; `--rk-focus-offset` moves it.
 
 ## 0.9.7
