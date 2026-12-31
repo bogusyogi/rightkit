@@ -2574,12 +2574,11 @@ mod interactive_loop_tests {
     use rightkit_agent_policy::PermissionMode;
     use std::sync::{Arc, Mutex};
 
+    type Sent = (Option<String>, Option<PermissionMode>);
+
     /// What each turn the piped loop runs over `input` would send: (effort, permission mode).
-    async fn piped_turns(
-        input: &str,
-        launch_mode: Option<PermissionMode>,
-    ) -> Vec<(Option<String>, Option<PermissionMode>)> {
-        let seen: Arc<Mutex<Vec<(Option<String>, Option<PermissionMode>)>>> = Arc::default();
+    async fn piped_turns(input: &str, launch_mode: Option<PermissionMode>) -> Vec<Sent> {
+        let seen: Arc<Mutex<Vec<Sent>>> = Arc::default();
         let sink = Arc::clone(&seen);
         run_loop(
             std::io::Cursor::new(input.as_bytes().to_vec()),
