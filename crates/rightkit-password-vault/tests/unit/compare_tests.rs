@@ -64,6 +64,10 @@ fn a_secret_kept_among_plain_fields_and_a_trashed_version_are_told() -> Result<(
         draft.id = id;
         draft.secrets.clear();
         draft.fields = BTreeMap::from([("password".to_string(), value.to_string())]);
+        draft.meta = Some(ItemMeta {
+            template: Some("of_a_newer_version".into()),
+            ..ItemMeta::default()
+        });
         draft
     };
     let item = here.save(misplaced(None, "made-up-one"), 1)?.id;

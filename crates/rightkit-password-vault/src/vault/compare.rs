@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::{heads_of, Body, Vault};
+use super::{heads_of, Body, ItemMeta, Vault};
 use crate::error::Result;
+use crate::revealable::PASSKEY_RECORD_FIELD;
 use crate::template::template_of;
-use crate::{hotp, totp};
+use crate::{hotp, recovery_codes, totp};
 
 /// Where a compared field sits: a part of the item itself, or one of its named fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,9 +43,19 @@ fn differs<T: PartialEq>(mut each: impl Iterator<Item = T>) -> bool {
 /// Whether `name` is a secret of this content, by where it is kept or by what its record type or owner says it is.
 fn is_secret(body: &Body, name: &str) -> bool {
     body.secrets.contains_key(name)
-        || [hotp::SEED_FIELD, totp::SEED_FIELD, totp::FALLBACK_SEED_FIELD].contains(&name)
-        || template_of(body.kind, &body.meta)
-            .is_some_and(|t| t.fields.iter().any(|f| f.secret && f.name == name))
+        || [
+            hotp::SEED_FIELD,
+            totp::SEED_FIELD,
+            totp::FALLBACK_SEED_FIELD,
+            recovery_codes::SECRET_FIELD,
+            PASSKEY_RECORD_FIELD,
+        ]
+        .contains(&name)
+        // The kind's own type too: the one the item names may be of a newer version.
+        || [&body.meta, &ItemMeta::default()]
+            .into_iter()
+            .filter_map(|meta| template_of(body.kind, meta))
+            .any(|t| t.fields.iter().any(|f| f.secret && f.name == name))
         || body
             .meta
             .sections
