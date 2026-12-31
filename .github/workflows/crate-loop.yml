@@ -200,7 +200,8 @@ jobs:
   # GitHub keeps 10 GB for the whole repository and drops the least used beyond it. One build per part and list of crates is all a run takes.
   only-the-newest-build:
     needs: loop
-    if: ${{ !cancelled() }}
+    # A run refused in admit kept no build, so there is nothing to tidy.
+    if: ${{ !cancelled() && needs.loop.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
