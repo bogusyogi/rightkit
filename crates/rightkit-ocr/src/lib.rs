@@ -30,8 +30,9 @@ pub use router::{
     OcrResult, OnnxConfig,
 };
 pub use types::{
-    decode_encoded, flatten_to_rgb, is_backend_unavailable, OcrBackend, OcrErrorKind, OcrLine, OcrRect,
-    MACOS_VISION_UNAVAILABLE, MAX_PIXELS, OCR_UNSUPPORTED_PLATFORM, WINDOWS_OCR_UNAVAILABLE,
+    decode_encoded, flatten_to_rgb, is_backend_unavailable, OcrBackend, OcrErrorKind, OcrLine,
+    OcrRect, MACOS_VISION_UNAVAILABLE, MAX_PIXELS, OCR_UNSUPPORTED_PLATFORM,
+    WINDOWS_OCR_UNAVAILABLE,
 };
 pub use worker::{RunRecord, WorkerCommand, WorkerEvent, WorkerEvents, WorkerFailure, WorkerRun};
 
