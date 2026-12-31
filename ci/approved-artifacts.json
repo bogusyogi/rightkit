@@ -1502,6 +1502,14 @@
       "sha256": "d9dfd07feafb1834d150490d188f4b66f628104eac82edc660f9401f74076177",
       "reviewer": "Independent legion:oracle source review (claude-haiku-5-5) of main..c73da9baf9: claims 1, 2, 4 and 5 pass. It blocked on claim 3, a structurally broken file answering \"damaged\" before a password is used; the merger judged that not blocking, with the reason in the reference. Open, not blocking: enrolWithPassphrase keeps a rotated key in memory when a rotation overlaps it. The whole Swift test run passed at that head; right-publish swift publish builds and tests the commit.",
       "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3866"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.24.0",
+      "sha256": "50646da6d6839cda033109d7bded4967b89cbcae0d01ea85d65706b5eb28564c",
+      "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.23.1; it blocked three times on the credential sync-off and re-entry paths, each changed and tested, and approved 75cf94555b. It ran no tests; right-publish swift publish builds and tests the commit.",
+      "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3939"
     }
   ]
 }
