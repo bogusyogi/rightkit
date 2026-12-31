@@ -13,7 +13,7 @@ pub async fn execute_daemon_command(
         "caps" => Some(command_caps()),
         "doctor" => Some(command_doctor()),
         "permissions" => Some(render_permissions_command(
-            state,
+            &crate::composition::access_ctx(state),
             &cmd.args,
             active_session_id,
         )),

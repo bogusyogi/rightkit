@@ -734,15 +734,19 @@ pub(super) async fn serve(
         std::time::Duration::from_secs(60),
         move || {
             rightkit_agent_telemetry::record_wakeup();
-            let _ = crate::api_clients::reap_expired_clients(&idle_state);
+            let _ = crate::api_clients::reap_expired_clients(
+                &rightkit_agent_server_commands::composition::access_ctx(&idle_state),
+            );
             if !matches!(
                 idle_eviction_policy,
                 crate::daemon::residency::IdleEvictionMinutes::Off
             ) {
-                crate::idle_eviction::claim_idle_root_sessions(&idle_state);
+                crate::idle_eviction::claim_idle_root_sessions(
+                    &rightkit_agent_server_commands::composition::access_ctx(&idle_state),
+                );
             }
             let report = crate::api_clients::run_daemon_idle_eviction_sweep(
-                &idle_state,
+                &rightkit_agent_server_commands::composition::access_ctx(&idle_state),
                 idle_eviction_policy,
             );
             if report.evicted_workers > 0
