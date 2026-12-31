@@ -546,7 +546,9 @@ pub fn run_daemon_idle_eviction_sweep(
             now_ms,
             crate::idle_eviction::EvictionDrain {
                 fence: idle_mutation_fence(),
-                timeout: Duration::from_secs(5),
+                // Never wait with the gate closed: a request that answers late would hold
+                // every other change back. A sweep that meets one gives up until the next.
+                timeout: Duration::ZERO,
             },
             |worker| Ok(build_worker_residency_snapshot(state, worker)),
             |worker, _snapshot, policy, now_ms| {

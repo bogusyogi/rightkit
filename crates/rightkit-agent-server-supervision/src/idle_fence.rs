@@ -153,6 +153,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sweep_that_does_not_wait_never_delays_another_request() {
+        let fence = MutationDrainFence::new();
+        // One request stays active for as long as this test runs.
+        let _slow = fence.try_admit().expect("an open fence admits");
+        for _sweep in 0..3 {
+            let started = Instant::now();
+            assert!(fence.try_begin_eviction(Duration::ZERO).is_err());
+            assert!(started.elapsed() < Duration::from_millis(500));
+            assert!(!fence.is_fenced());
+            assert!(
+                fence.try_admit().is_some(),
+                "another request passes at once"
+            );
+        }
+    }
+
+    #[test]
     fn an_eviction_waits_for_an_admitted_mutation() {
         let fence = MutationDrainFence::new();
         let admission = fence.try_admit().expect("an open fence admits");
