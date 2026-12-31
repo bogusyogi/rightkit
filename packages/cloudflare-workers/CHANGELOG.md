@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+`vault-sync` is `rightkit-vault-sync-worker` 0.3.1. `relay` and `signal` have the same source as in 0.2.0.
+
+- A device that is open is told at once when another one changed something (`GET /v2/sync/live`), and a pass reads all it needs in one request (`POST /v2/sync/batch`).
+- New binding `LIVE`, the Durable Object `LiveLine`, with its migration `v1`; both are in `manifest.json`. A set-up that leaves them out works as before: devices then ask now and then.
+
 ## 0.2.0
 
 `relay` and `signal` have the same source as in 0.1.0. `vault-sync` is `rightkit-vault-sync-worker` 0.3.0; do not set up a vault with 0.1.0, whose Worker has no sign-in for a new browser.
