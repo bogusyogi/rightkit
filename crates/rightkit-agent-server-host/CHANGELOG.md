@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.4
+- Add `License`, the handle that answers licence queries.
 
 - Keep the default host identity and resume checks aligned with the server release.
 

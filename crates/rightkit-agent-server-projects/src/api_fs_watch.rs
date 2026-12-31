@@ -8,7 +8,6 @@ use axum::{
     Router,
 };
 pub use rightkit_agent_server_services::watch::*;
-use rightkit_agent_server_state::fs_watch_ctx::FsWatchCtx;
 
 pub fn router() -> Router<FsWatchCtx> {
     Router::new()

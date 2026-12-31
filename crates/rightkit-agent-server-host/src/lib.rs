@@ -11,6 +11,7 @@ pub mod github_signin;
 pub mod harness_options;
 pub mod host_identity;
 pub mod license;
+pub mod license_handle;
 pub mod license_ipc;
 pub mod listener_guard;
 pub mod open_url;

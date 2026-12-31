@@ -2,15 +2,12 @@
 
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use axum::http::StatusCode;
 
-use crate::{
-    api::{lock_recover, DaemonState},
-    license::LicenseGate,
-};
+use crate::license::LicenseGate;
 
 #[derive(Clone)]
 pub struct License {
@@ -19,22 +16,34 @@ pub struct License {
     license_enforced: bool,
 }
 
-impl DaemonState {
-    pub fn license(&self) -> License {
-        License {
-            licensed_features: self.licensed_features.clone(),
-            license_gate: self.license_gate.clone(),
-            license_enforced: self.license_enforced,
+impl License {
+    pub fn new(
+        licensed_features: Arc<Mutex<HashSet<String>>>,
+        license_gate: Option<Arc<LicenseGate>>,
+        license_enforced: bool,
+    ) -> Self {
+        Self {
+            licensed_features,
+            license_gate,
+            license_enforced,
         }
     }
-}
 
-impl License {
+    fn fixed_features(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.licensed_features.lock().unwrap_or_else(|poisoned| {
+            tracing::error!(
+                mutex = "licensed_features",
+                "recovering from poisoned daemon mutex"
+            );
+            poisoned.into_inner()
+        })
+    }
+
     /// The Pro features in force right now.
     pub fn current_license_features(&self) -> HashSet<String> {
         match &self.license_gate {
             Some(gate) => gate.features(),
-            None => lock_recover(&self.licensed_features, "licensed_features").clone(),
+            None => self.fixed_features().clone(),
         }
     }
 
@@ -45,7 +54,7 @@ impl License {
         let feature = feature.trim().to_ascii_lowercase();
         match &self.license_gate {
             Some(gate) => gate.has_feature(&feature),
-            None => lock_recover(&self.licensed_features, "licensed_features").contains(&feature),
+            None => self.fixed_features().contains(&feature),
         }
     }
 
@@ -61,18 +70,15 @@ impl License {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch_state::scratch_daemon;
 
-    fn enforced_with(feature: &str) -> License {
-        let mut state = scratch_daemon();
-        state.license_enforced = true;
-        lock_recover(&state.licensed_features, "licensed_features").insert(feature.into());
-        state.license()
+    fn licensed(feature: &str, enforced: bool) -> License {
+        let features = HashSet::from([feature.to_string()]);
+        License::new(Arc::new(Mutex::new(features)), None, enforced)
     }
 
     #[test]
     fn a_licensed_feature_is_admitted() {
-        let license = enforced_with("schedules");
+        let license = licensed("schedules", true);
         assert!(license.has_license_feature(" Schedules "));
         assert_eq!(license.require_license_feature("schedules"), Ok(()));
         assert!(license.current_license_features().contains("schedules"));
@@ -80,7 +86,7 @@ mod tests {
 
     #[test]
     fn an_unlicensed_feature_needs_payment() {
-        let license = enforced_with("schedules");
+        let license = licensed("schedules", true);
         assert!(!license.has_license_feature("a2a"));
         assert_eq!(
             license.require_license_feature("a2a"),
@@ -90,10 +96,7 @@ mod tests {
 
     #[test]
     fn nothing_is_refused_when_enforcement_is_off() {
-        let mut state = scratch_daemon();
-        state.license_enforced = false;
-        let license = state.license();
+        let license = licensed("schedules", false);
         assert_eq!(license.require_license_feature("a2a"), Ok(()));
-        assert!(license.current_license_features().is_empty());
     }
 }

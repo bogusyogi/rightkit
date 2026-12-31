@@ -36,8 +36,6 @@ use rightkit_agent_server_workspace::{completion_tests, git_workspace};
 pub mod cli_delegation;
 pub mod daemon_state;
 pub mod drivers;
-pub mod fs_watch_ctx;
-pub mod license_handle;
 pub mod orchestrator;
 pub mod plugins;
 pub mod router_seam;
