@@ -54,6 +54,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use crate::clock::SAME_MOMENT_TRIES;
 use crate::{
     system_now_unix, verify_token_not_revoked, ClockRefusal, Entitlement, LicenseRequirement,
     RevocationError, RevokedIds, SystemClock, TrustedClock, VerifyError,
@@ -334,17 +335,30 @@ impl<C: TrustedClock> EngineEntitlements<C> {
         // verdict marked with the older generation, so it is not served afterwards.
         let generation = self.generation_now();
         let invalidations = self.invalidations.load(Ordering::SeqCst);
-        let wall = (self.wall)()
-            .map_err(|e| EngineEntitlementError::Clock(ClockRefusal::Unavailable(e)))?;
+        let wall = || {
+            (self.wall)().map_err(|e| EngineEntitlementError::Clock(ClockRefusal::Unavailable(e)))
+        };
         let initialized = self
             .cfg
             .clock_initialized
             .as_ref()
             .is_some_and(|flag| flag());
-        let now = self
-            .clock
-            .trusted_now(wall, initialized)
-            .map_err(EngineEntitlementError::Clock)?;
+        let mut tries = 0;
+        let now = loop {
+            let refusal = match self.clock.trusted_now(wall()?, initialized) {
+                Ok(now) => break now,
+                Err(refusal) => refusal,
+            };
+            let wait = (tries < SAME_MOMENT_TRIES
+                && matches!(refusal, ClockRefusal::Rollback { .. }))
+            .then(|| self.clock.same_moment())
+            .flatten();
+            let Some(wait) = wait else {
+                return Err(EngineEntitlementError::Clock(refusal));
+            };
+            std::thread::sleep(wait);
+            tries += 1;
+        };
         if let Ok(guard) = self.cache.lock() {
             if let Some(c) = guard.as_ref() {
                 let age = now.saturating_sub(c.verified_at);
