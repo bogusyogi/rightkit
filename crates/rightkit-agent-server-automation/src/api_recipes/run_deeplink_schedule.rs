@@ -23,6 +23,7 @@ pub(super) async fn run_recipe_handler(
         .unwrap()
         .get(&id)
         .ok_or_else(|| RecipeApiError::not_found("recipe not found"))?;
+    require_runnable(&installed)?;
     let rendered = render_recipe(&installed.recipe, &body.params)
         .map_err(|e| RecipeApiError::bad_request(serde_json::json!({ "error": e.message })))?;
     let workspace_root = body
@@ -131,6 +132,28 @@ pub(super) async fn run_recipe_handler(
     Ok(Json(run))
 }
 
+/// Why this recipe may not run, or `None`. Its text goes to the agent as the workspace's own instructions, so the owner
+/// must have trusted it and its last validation must not have blocked it. Every way to run one asks here: a direct
+/// run, a new schedule, each time a schedule fires, and a workflow step.
+pub(crate) fn recipe_refusal(installed: &InstalledRecipe) -> Option<String> {
+    let validated = installed
+        .latest_validation
+        .as_ref()
+        .is_some_and(|run| run.verdict != rightkit_agent_recipes::RecipeVerdict::Block);
+    (!installed.trusted || !validated)
+        .then(|| format!("recipe `{}` is not trusted and validated", installed.id))
+}
+
+fn require_runnable(installed: &InstalledRecipe) -> Result<(), RecipeApiError> {
+    match recipe_refusal(installed) {
+        Some(error) => Err(RecipeApiError {
+            status: StatusCode::FORBIDDEN,
+            body: serde_json::json!({ "error": error, "code": "recipe_not_trusted" }),
+        }),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn recipe_run_artifact(
     installed: &InstalledRecipe,
     rendered: &RenderedRecipe,
@@ -223,6 +246,7 @@ pub(super) async fn schedule_recipe_handler(
         .unwrap()
         .get(&id)
         .ok_or_else(|| RecipeApiError::not_found("recipe not found"))?;
+    require_runnable(&installed)?;
     let rendered = render_recipe(&installed.recipe, &body.params)
         .map_err(|e| RecipeApiError::bad_request(serde_json::json!({ "error": e.message })))?;
     let root = schedule_recipe_workspace_root(&body, &rendered)?;
@@ -295,4 +319,35 @@ pub(super) async fn schedule_recipe_handler(
             "schedule": crate::api_schedules::schedule_entry_json(&entry),
         })),
     ))
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_trusted_recipe_that_passed_validation_may_run() {
+        let installed = |trusted: bool, verdict: Option<&str>| -> InstalledRecipe {
+            serde_json::from_value(serde_json::json!({
+                "id": "r1", "source": "github", "sourceUri": null, "title": "t", "version": "1",
+                "checksum": "c", "trusted": trusted, "installedAt": "2026-01-01T00:00:00Z",
+                "recipe": {"version": "1", "title": "t", "description": "d", "prompt": "p"},
+                "latestValidation": verdict.map(|verdict| serde_json::json!({
+                    "id": "v", "recipeId": "r1", "verdict": verdict, "createdAt": "2026-01-01T00:00:00Z",
+                })),
+            }))
+            .expect("an installed recipe")
+        };
+        assert_eq!(recipe_refusal(&installed(true, Some("pass"))), None);
+        assert_eq!(recipe_refusal(&installed(true, Some("warn"))), None);
+        for refused in [
+            installed(false, Some("pass")),
+            installed(true, Some("block")),
+            installed(true, None),
+        ] {
+            assert!(recipe_refusal(&refused).is_some());
+            let error = require_runnable(&refused).expect_err("refused");
+            assert_eq!(error.status, StatusCode::FORBIDDEN);
+        }
+    }
 }

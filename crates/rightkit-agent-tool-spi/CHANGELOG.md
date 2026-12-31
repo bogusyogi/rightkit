@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `Tool::returns_foreign_content`: the answer is written by code installed from someone else.
+
 ## 0.2.0
 
 - The file lifecycle tool and parser-backed annotations moved to `rightkit-agent-tools-fs`. Tool implementers no longer depend on the source parsers. Use `rightkit-agent-coding-tools` for the assembled tool API.

@@ -29,8 +29,9 @@ pub use manifest::{
 pub use marketplace::{CatalogSort, Marketplace, MarketplaceEntry};
 pub use runtime::{
     check_plugin_active_for_session, new_shared_activations,
-    run_plugin_entry_with_policy_and_adapter, PluginInvocation, PluginInvocationResult,
-    PluginRegistrationScope, SessionPluginActivations, SharedSessionActivations,
+    run_plugin_entry_with_policy_and_adapter, PluginGrant, PluginInvocation,
+    PluginInvocationResult, PluginRegistrationScope, SessionPluginActivations,
+    SharedSessionActivations,
 };
 pub use scope::{PluginScope, ScopedPlugins};
 

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools-runtime-ext"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding tools for MCP, LSP, notebooks, media, tasks, sub-agents and the other runtime extensions."
@@ -13,7 +13,7 @@ include = ["src/**", "assets/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "L
 
 [features]
 default = []
-host = ["rightkit-agent-tool-spi/host", "rightkit-agent-tools-fs-exec/host", "rightkit-agent-tools-vcs/host", "rightkit-agent-tools-web-cloud/host", "rightkit-sandbox/pty", "dep:rightkit-ocr", "dep:rightkit-ffmpeg", "dep:rightkit-agent-plugins", "os-keyring", "rightkit-agent-config/host-env", "rightkit-mcp/agent_mcp-host-env", "rightkit-llm/agent_providers-host-env"]
+host = ["rightkit-agent-tool-spi/host", "rightkit-agent-tools-fs-exec/host", "rightkit-agent-tools-vcs/host", "rightkit-agent-tools-web-cloud/host", "rightkit-sandbox/pty", "dep:rightkit-ocr", "dep:rightkit-ffmpeg", "dep:rightkit-media-fetch", "dep:rightkit-agent-plugins", "os-keyring", "rightkit-agent-config/host-env", "rightkit-mcp/agent_mcp-host-env", "rightkit-llm/agent_providers-host-env"]
 qualification = ["rightkit-agent-tool-spi/qualification", "rightkit-agent-tools-fs-exec/qualification", "rightkit-agent-tools-vcs/qualification", "rightkit-agent-tools-web-cloud/qualification"]
 test-support = ["rightkit-agent-tool-spi/test-support", "rightkit-agent-tools-fs-exec/test-support", "rightkit-agent-tools-vcs/test-support", "rightkit-agent-tools-web-cloud/test-support"]
 os-keyring = ["rightkit-agent-tool-spi/os-keyring", "rightkit-agent-tools-fs-exec/os-keyring", "rightkit-agent-tools-vcs/os-keyring", "rightkit-agent-tools-web-cloud/os-keyring", "rightkit-mcp/agent_mcp-os-keyring", "rightkit-llm/agent_providers-os-keyring"]
@@ -32,7 +32,7 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
-rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp"] }
+rightkit-mcp = { version = "0.11.4", path = "../rightkit-mcp", features = ["agent_mcp"] }
 rightkit-agent-engine-history = { version = "0.1.7", path = "../rightkit-agent-engine-history" }
 rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host-traits" }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
@@ -45,9 +45,10 @@ rightkit-child-process = { version = "0.5.22", features = ["tokio"], path = "../
 tempfile = "3"
 rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", default-features = false, features = ["native"], optional = true }
 rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", features = ["agent_media"], optional = true }
-rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins", optional = true }
+rightkit-media-fetch = { version = "0.3.3", path = "../rightkit-media-fetch", optional = true }
+rightkit-agent-plugins = { version = "0.2.2", path = "../rightkit-agent-plugins", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-rightkit-agent-tool-spi = { version = "0.2.0", path = "../rightkit-agent-tool-spi" }
+rightkit-agent-tool-spi = { version = "0.2.1", path = "../rightkit-agent-tool-spi" }
 rightkit-agent-tools-fs-exec = { version = "0.2.0", path = "../rightkit-agent-tools-fs-exec" }
 rightkit-agent-tools-vcs = { version = "0.2.0", path = "../rightkit-agent-tools-vcs" }
 rightkit-agent-tools-web-cloud = { version = "0.2.0", path = "../rightkit-agent-tools-web-cloud" }

@@ -28,7 +28,11 @@ const MAX_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
 const MAX_PROMPT_BYTES: usize = 8 * 1024;
 const MAX_TITLE_CHARS: usize = 128;
 const MAX_DELIVERY_ID_CHARS: usize = 128;
-const MAX_RECEIPTS: usize = 4096;
+/// Live replay receipts one trigger may hold. The bound is per trigger: a sender that knows one trigger's secret must not
+/// use up the window of the others.
+const MAX_RECEIPTS_PER_TRIGGER: usize = 4096;
+/// How far the signed time of a delivery may be from this computer's clock.
+const MAX_SIGNED_AGE_SECS: u64 = 300;
 const REPLAY_RETENTION_MILLIS: u64 = 7 * 24 * 60 * 60 * 1_000;
 const MAX_AUDIT_ROWS: usize = 500;
 
@@ -119,6 +123,9 @@ struct DeliveryReceipt {
     trigger_id: String,
     provider: TriggerProvider,
     delivery_id: String,
+    /// Set when only the body was signed: the body is then what identifies the delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signed_body: Option<String>,
     received_at: String,
     /// Numeric timestamp makes retention deterministic without reparsing the
     /// display-oriented RFC3339 value.
@@ -459,7 +466,14 @@ async fn deliver_trigger(
     // `github_signature_creates_workspace_bound_untrusted_ask_session` and
     // `invalid_signature_fails_closed_without_creating_a_session` in
     // `api_triggers/tests.rs`.
-    if !valid_signature(&headers, provider, secret.as_bytes(), &body) {
+    let Some(signed) = verified_signature(
+        &headers,
+        provider,
+        secret.as_bytes(),
+        &delivery_id,
+        &body,
+        trigger_now_millis() / 1_000,
+    ) else {
         record_delivery_audit(
             &state,
             delivery_audit(
@@ -472,7 +486,7 @@ async fn deliver_trigger(
             ),
         );
         return Err(StatusCode::UNAUTHORIZED);
-    }
+    };
     let payload: Value = match serde_json::from_slice(&body) {
         Ok(payload) => payload,
         Err(_) => {
@@ -505,7 +519,9 @@ async fn deliver_trigger(
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
 
-    reserve_delivery(&state, &trigger_id, provider, &delivery_id)?;
+    let content_hash = format!("sha256:{}", rightkit_fs::digest::sha256_bytes(&body));
+    let signed_body = (!signed.covers_delivery).then(|| content_hash.clone());
+    reserve_delivery(&state, &trigger_id, provider, &delivery_id, signed_body)?;
 
     // R41: a workspace with no trust record fails the delivery at once, before any provider call
     // and before a workflow admission can be made on its behalf.
@@ -529,8 +545,7 @@ async fn deliver_trigger(
     // Shadow mode compares verified facts while deliberately retaining one
     // legacy execution; cutover returns before session creation, so dual
     // execution is impossible.
-    let content_hash = format!("sha256:{}", rightkit_fs::digest::sha256_bytes(&body));
-    let signature_hash = signature_hash(&headers, provider).ok_or(StatusCode::UNAUTHORIZED)?;
+    let signature_hash = format!("sha256:{}", rightkit_crypto::hex_encode(&signed.mac));
     let workflow_delivery = crate::api_workflows::routes::LegacyTriggerDelivery {
         trigger_id: trigger_id.clone(),
         provider: provider.label().to_string(),
@@ -679,6 +694,7 @@ fn reserve_delivery(
     trigger_id: &str,
     provider: TriggerProvider,
     delivery_id: &str,
+    signed_body: Option<String>,
 ) -> Result<(), StatusCode> {
     let _guard = trigger_store_lock()
         .lock()
@@ -687,7 +703,10 @@ fn reserve_delivery(
     let now_millis = trigger_now_millis();
     prune_expired_receipts(&mut store.receipts, now_millis);
     if store.receipts.iter().any(|row| {
-        row.trigger_id == trigger_id && row.provider == provider && row.delivery_id == delivery_id
+        row.trigger_id == trigger_id
+            && row.provider == provider
+            && (row.delivery_id == delivery_id
+                || signed_body.is_some() && row.signed_body == signed_body)
     }) {
         append_delivery_audit(
             &mut store,
@@ -712,7 +731,12 @@ fn reserve_delivery(
         );
         return Err(StatusCode::CONFLICT);
     }
-    if store.receipts.len() >= MAX_RECEIPTS {
+    let held = store
+        .receipts
+        .iter()
+        .filter(|row| row.trigger_id == trigger_id)
+        .count();
+    if held >= MAX_RECEIPTS_PER_TRIGGER {
         append_delivery_audit(
             &mut store,
             delivery_audit(
@@ -743,6 +767,7 @@ fn reserve_delivery(
         trigger_id: trigger_id.to_string(),
         provider,
         delivery_id: delivery_id.to_string(),
+        signed_body,
         received_at: now_iso(),
         received_at_millis: now_millis,
         status: "reserved".to_string(),
@@ -1034,33 +1059,61 @@ fn validated_event_name(headers: &HeaderMap, provider: TriggerProvider) -> Optio
     .then(|| event.to_string())
 }
 
-fn valid_signature(
+/// What a verified signature vouches for.
+struct SignedDelivery {
+    mac: [u8; 32],
+    /// The delivery id, the event and the time are signed too, not only the body.
+    covers_delivery: bool,
+}
+
+/// Verifies a delivery. GitHub signs the body alone, and so may a generic sender. A generic sender that repeats the same
+/// body signs the whole delivery instead: `signature-v2` is the MAC over `v2`, the Unix time in `timestamp`, the
+/// delivery id and the event, each followed by a line feed, and then the body.
+fn verified_signature(
     headers: &HeaderMap,
     provider: TriggerProvider,
     secret: &[u8],
-    body: &Bytes,
-) -> bool {
-    let Some(signature) = signature_bytes(headers, provider) else {
-        return false;
-    };
+    delivery_id: &str,
+    body: &[u8],
+    now_secs: u64,
+) -> Option<SignedDelivery> {
+    if provider == TriggerProvider::Generic {
+        if let Some(value) = headers.get(crate::host_identity::header("signature-v2")) {
+            // A delivery that carries this header is judged by it alone.
+            let mac = mac_bytes(value)?;
+            let timestamp = headers
+                .get(crate::host_identity::header("timestamp"))?
+                .to_str()
+                .ok()?
+                .trim();
+            if timestamp.parse::<u64>().ok()?.abs_diff(now_secs) > MAX_SIGNED_AGE_SECS {
+                return None;
+            }
+            let event = match headers.get(provider.event_header()) {
+                Some(_) => validated_event_name(headers, provider)?,
+                None => String::new(),
+            };
+            let mut signed = format!("v2\n{timestamp}\n{delivery_id}\n{event}\n").into_bytes();
+            signed.extend_from_slice(body);
+            let expected = rightkit_crypto::hmac_sha256(secret, &signed);
+            return rightkit_crypto::ct_eq(&mac, &expected).then_some(SignedDelivery {
+                mac,
+                covers_delivery: true,
+            });
+        }
+    }
+    let mac = mac_bytes(headers.get(provider.signature_header())?)?;
     let expected = rightkit_crypto::hmac_sha256(secret, body);
-    rightkit_crypto::ct_eq(&signature, &expected)
+    rightkit_crypto::ct_eq(&mac, &expected).then_some(SignedDelivery {
+        mac,
+        covers_delivery: false,
+    })
 }
 
-pub(crate) fn signature_hash(headers: &HeaderMap, provider: TriggerProvider) -> Option<String> {
-    signature_bytes(headers, provider)
-        .map(|signature| format!("sha256:{}", rightkit_crypto::hex_encode(&signature)))
-}
-
-/// The 32 MAC bytes of the provider's `sha256=<64 hex>` signature header (hex of either case;
-/// decoded by `rightkit-fs`'s `digest::unhex`).
-fn signature_bytes(headers: &HeaderMap, provider: TriggerProvider) -> Option<[u8; 32]> {
-    let value = headers
-        .get(provider.signature_header())?
-        .to_str()
-        .ok()?
-        .trim()
-        .strip_prefix("sha256=")?;
+/// The 32 MAC bytes of a `sha256=<64 hex>` signature header (hex of either case; decoded by `rightkit-fs`'s
+/// `digest::unhex`).
+fn mac_bytes(value: &axum::http::HeaderValue) -> Option<[u8; 32]> {
+    let value = value.to_str().ok()?.trim().strip_prefix("sha256=")?;
     rightkit_fs::digest::unhex(value)?.try_into().ok()
 }
 
@@ -1263,5 +1316,139 @@ pub fn trigger_openapi_response_schema(method: &str, path: &str) -> Option<Value
             Some(json!({"$ref": "#/components/schemas/TriggerDeliveryResponse"}))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    const SECRET: &[u8] = b"a secret of sixteen or more";
+
+    fn mac(data: &[u8]) -> String {
+        let mac = rightkit_crypto::hmac_sha256(SECRET, data);
+        format!("sha256={}", rightkit_crypto::hex_encode(&mac))
+    }
+
+    fn headers(rows: &[(String, String)]) -> HeaderMap {
+        rows.iter()
+            .map(|(name, value)| {
+                let name = axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap();
+                (name, value.parse().unwrap())
+            })
+            .collect()
+    }
+
+    fn own(name: &str) -> String {
+        crate::host_identity::header(name)
+    }
+
+    #[test]
+    fn a_whole_delivery_signature_covers_its_id_event_and_time() {
+        let signed = mac(b"v2\n1000\nd-1\npush\n{}");
+        let sent = |event: &str| {
+            headers(&[
+                (own("signature-v2"), signed.clone()),
+                (own("timestamp"), "1000".into()),
+                (own("event"), event.into()),
+                // A valid signature of the body alone does not rescue a wrong whole signature.
+                (own("signature-256"), mac(b"{}")),
+            ])
+        };
+        let check = |event: &str, id: &str, now: u64| {
+            verified_signature(
+                &sent(event),
+                TriggerProvider::Generic,
+                SECRET,
+                id,
+                b"{}",
+                now,
+            )
+        };
+        assert!(check("push", "d-1", 1_200).is_some_and(|signed| signed.covers_delivery));
+        assert!(check("push", "d-2", 1_200).is_none());
+        assert!(check("other", "d-1", 1_200).is_none());
+        assert!(check("push", "d-1", 1_301).is_none());
+        assert!(check("push", "d-1", 699).is_none());
+    }
+
+    #[test]
+    fn a_body_signature_vouches_for_the_body_only() {
+        for provider in [TriggerProvider::Github, TriggerProvider::Generic] {
+            let sent = headers(&[(provider.signature_header().into(), mac(b"{}"))]);
+            let check = |body: &[u8]| verified_signature(&sent, provider, SECRET, "d", body, 0);
+            assert!(check(b"{}").is_some_and(|signed| !signed.covers_delivery));
+            assert!(check(b"{ }").is_none());
+        }
+    }
+
+    fn reserve(state: &DaemonState, trigger: &str, id: &str, body: Option<&str>) -> StatusCode {
+        reserve_delivery(
+            state,
+            trigger,
+            TriggerProvider::Github,
+            id,
+            body.map(str::to_string),
+        )
+        .err()
+        .unwrap_or(StatusCode::OK)
+    }
+
+    #[test]
+    fn a_signed_body_is_accepted_once_whatever_id_it_comes_with() {
+        let state = crate::scratch_state::scratch_daemon();
+        let trigger = "replay-body";
+        assert_eq!(
+            reserve(&state, trigger, "one", Some("sha256:a")),
+            StatusCode::OK
+        );
+        assert_eq!(
+            reserve(&state, trigger, "two", Some("sha256:a")),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            reserve(&state, trigger, "one", Some("sha256:b")),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            reserve(&state, trigger, "two", Some("sha256:b")),
+            StatusCode::OK
+        );
+        // Each trigger has its own secret, so the same body there is another delivery.
+        assert_eq!(
+            reserve(&state, "replay-body-2", "one", Some("sha256:a")),
+            StatusCode::OK
+        );
+        // Whole deliveries are told apart by their signed id.
+        assert_eq!(reserve(&state, trigger, "three", None), StatusCode::OK);
+        assert_eq!(reserve(&state, trigger, "four", None), StatusCode::OK);
+        assert_eq!(reserve(&state, trigger, "four", None), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn one_full_trigger_does_not_stop_another() {
+        let state = crate::scratch_state::scratch_daemon();
+        {
+            let _guard = trigger_store_lock().lock().unwrap();
+            let mut store = load_trigger_store(&state).unwrap();
+            for n in 0..MAX_RECEIPTS_PER_TRIGGER {
+                store.receipts.push(DeliveryReceipt {
+                    trigger_id: "full".into(),
+                    provider: TriggerProvider::Github,
+                    delivery_id: format!("d-{n}"),
+                    signed_body: None,
+                    received_at: now_iso(),
+                    received_at_millis: trigger_now_millis(),
+                    status: "accepted".into(),
+                });
+            }
+            save_trigger_store(&state, &store).unwrap();
+        }
+        assert_eq!(
+            reserve(&state, "full", "new", None),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(reserve(&state, "full", "d-0", None), StatusCode::CONFLICT);
+        assert_eq!(reserve(&state, "free", "new", None), StatusCode::OK);
     }
 }

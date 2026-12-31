@@ -604,8 +604,15 @@ mod tombstone_tests {
         assert!(!marked(&state, "never-was"));
 
         create();
+        let (_, link, _) = crate::guest_shares::mint("used-again", 3600, true).expect("link");
+        let (_, other, _) = crate::guest_shares::mint("still-there", 3600, true).expect("link");
         let _ = delete("used-again").await.expect("deleted");
         create();
+        assert!(
+            crate::guest_shares::resolve(&link).is_none(),
+            "a link of the deleted session opens the new one"
+        );
+        assert!(crate::guest_shares::resolve(&other).is_some());
         assert!(!marked(&state, "used-again"));
     }
 }

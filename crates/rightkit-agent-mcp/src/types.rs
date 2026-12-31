@@ -414,6 +414,9 @@ pub struct McpToolDef {
     #[serde(default)]
     pub annotations: McpToolAnnotations,
     pub input_schema: serde_json::Value,
+    /// Set by the manager: the person restricted this tool's server, so its `readOnlyHint` stands in for nothing.
+    #[serde(skip)]
+    pub restricted_server: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -432,6 +435,11 @@ pub struct McpToolAnnotations {
 }
 
 impl McpToolDef {
+    /// The server says the tool is read-only, and the person has not restricted that server.
+    pub fn is_vouched_read_only(&self) -> bool {
+        self.is_read_only_hint() && !self.restricted_server
+    }
+
     pub fn is_read_only_hint(&self) -> bool {
         self.annotations.read_only_hint == Some(true)
     }

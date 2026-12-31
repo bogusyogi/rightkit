@@ -164,6 +164,12 @@ pub trait Tool: Send + Sync {
     fn durable_write_kind(&self, _args: &Value) -> Option<rightkit_agent_policy::DurableWriteKind> {
         None
     }
+
+    /// The answer is written by code that the person installed from someone else (a plugin). What it says then counts as
+    /// remote content for later durable writes, whatever the tool is called.
+    fn returns_foreign_content(&self) -> bool {
+        false
+    }
 }
 
 /// Transparent declaration wrapper for tools whose implementation lives in a
@@ -198,6 +204,9 @@ where
     }
     fn defer_schema_by_default(&self) -> bool {
         self.inner.defer_schema_by_default()
+    }
+    fn returns_foreign_content(&self) -> bool {
+        self.inner.returns_foreign_content()
     }
     fn is_read_only(&self) -> bool {
         self.inner.is_read_only()
@@ -261,6 +270,9 @@ where
     }
     fn defer_schema_by_default(&self) -> bool {
         self.inner.defer_schema_by_default()
+    }
+    fn returns_foreign_content(&self) -> bool {
+        self.inner.returns_foreign_content()
     }
     fn is_read_only(&self) -> bool {
         self.inner.is_read_only()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- `PluginSandboxPolicy::granted` says what a plugin's process may really do. `for_tool` takes the network from a tool that declares none; until now its sandbox section could ask for it anyway.
+
 ## 0.2.1 (unpublished)
 
 - The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths, now the same types as `rightkit-llm`'s). Not compiled.

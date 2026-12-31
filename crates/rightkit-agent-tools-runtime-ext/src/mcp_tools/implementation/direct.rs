@@ -36,7 +36,7 @@ impl McpDirectTool {
             name: def.name.clone(),
             description,
             input_schema,
-            read_only: def.is_read_only_hint(),
+            read_only: def.is_vouched_read_only(),
             deferred,
         }
     }

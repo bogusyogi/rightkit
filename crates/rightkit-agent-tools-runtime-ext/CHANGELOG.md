@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- A plugin tool is judged by what its process gets, not by what its manifest claims: one with the network or the host's environment is not read-only. A tool that declares no network has none.
+- `media_fetch` and `web_extract` send every request, redirects included, through a local proxy that reaches public addresses only.
+
 ## 0.2.0
 
 - Breaking in name only: the tool types are those of `rightkit-agent-tool-spi` 0.2.0, so this version never mixes with crates on 0.1.

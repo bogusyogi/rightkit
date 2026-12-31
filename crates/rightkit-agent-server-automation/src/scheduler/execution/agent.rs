@@ -734,6 +734,10 @@ pub(super) fn render_scheduled_recipe(
         .unwrap()
         .get(recipe_id)
         .ok_or_else(|| format!("scheduled recipe '{recipe_id}' is not installed"))?;
+    // Asked again each time: the recipe may have been installed anew, or lost its trust, since it was scheduled.
+    if let Some(refusal) = crate::api_recipes::recipe_refusal(&installed) {
+        return Err(refusal);
+    }
     render_recipe(&installed.recipe, &entry.recipe_params)
         .map(Some)
         .map_err(|e| e.message)

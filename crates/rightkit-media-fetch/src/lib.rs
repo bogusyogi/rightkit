@@ -58,6 +58,7 @@ pub mod slide_folder;
 pub mod source_auth;
 mod spec;
 mod ssrf_proxy;
+pub use ssrf_proxy::EgressProxy;
 pub mod text;
 pub mod tiktok;
 pub mod web;

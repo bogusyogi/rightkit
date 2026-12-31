@@ -203,6 +203,19 @@ pub fn revoke(id: &str) -> bool {
     list.len() != before
 }
 
+/// Remove every share of a session, which ends their open streams. A session id can be used again after a delete, so a link
+/// must not outlive the session it was made for.
+pub fn revoke_session(session_id: &str) {
+    let mut list = shares();
+    let before = list.len();
+    list.retain(|share| share.session_id != session_id);
+    let ended = before - list.len();
+    drop(list);
+    if ended > 0 {
+        tracing::info!(event = "guest_shares_ended_with_session", session = %session_id, ended, "guest share");
+    }
+}
+
 // ---------- routes (owner only: `guest_allows` refuses them to guests) ----------
 
 #[derive(serde::Deserialize, Default)]
@@ -424,6 +437,18 @@ mod guest_pending_tests {
         assert!(revoke(&id));
         assert!(resolve(&token).is_none());
         assert!(!revoke(&id));
+    }
+
+    #[test]
+    fn a_sessions_shares_end_with_it_and_no_others_do() {
+        let (_, first, _) = mint("sess-gone", 3600, true).expect("mint");
+        let (_, second, _) = mint("sess-gone", 3600, false).expect("mint");
+        let (_, other, _) = mint("sess-gone-2", 3600, false).expect("mint");
+        let stream = resolve(&first).expect("live").life;
+        revoke_session("sess-gone");
+        assert!(resolve(&first).is_none() && resolve(&second).is_none());
+        assert!(stream.has_changed().is_err(), "an open stream ends too");
+        assert!(resolve(&other).is_some());
     }
 
     #[test]

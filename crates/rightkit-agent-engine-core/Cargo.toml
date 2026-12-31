@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-engine-core"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents"
@@ -20,7 +20,7 @@ rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-e
 rightkit-agent-policy = {version = "0.2.6", path = "../rightkit-agent-policy"}
 rightkit-agent-engine-history = {version = "0.1.1", path = "../rightkit-agent-engine-history"}
 rightkit-mcp = {version = "0.11.0", features = ["advanced-http", "agent_mcp"], path = "../rightkit-mcp"}
-rightkit-agent-coding-tools = { version = "0.4.0", path = "../rightkit-agent-coding-tools" }
+rightkit-agent-coding-tools = { version = "0.4.3", path = "../rightkit-agent-coding-tools" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
 rightkit-sandbox = {version = "0.7.0", path = "../rightkit-sandbox", features = ["execution"]}
 rightkit-hooks = {version = "0.5.0", path = "../rightkit-hooks", features = ["agent_hooks"]}

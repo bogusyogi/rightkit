@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- What a plugin's tool answers counts as remote content for later durable writes and shell commands, whatever the tool is called.
+
 ## 0.5.1
 
 - New modules `harness_options`, `loop_tree` (it replaces `tool_loop_idempotency`), `own_files`, `priced_compaction` and `warm_cache`.

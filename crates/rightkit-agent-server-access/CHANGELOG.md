@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Guest links end when their session is deleted, and when its id is given to a new or imported session.
+
 ## 0.1.2
 
 - `workspace_trust_for` moved to the stores crate and the idle mutation fence and `idle_resource_metrics` to the supervision crate; all are re-exported here. The benchmark session teardown moved to `rightkit-agent-server-runtime` and is no longer exported here.

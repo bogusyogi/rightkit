@@ -34,6 +34,38 @@ use std::time::Duration;
 
 struct GovernedMediaProcessLaunchAdapter {
     network_required: bool,
+    /// The address of the guarded proxy that a tool with a URL sends all its requests through.
+    proxy: Option<String>,
+}
+
+/// The arguments and variables that send a URL tool's requests through `proxy`. yt-dlp is told on its command line, which
+/// nothing overrides; `scrape` has no such option we know of, so it gets the variables HTTP libraries read.
+fn through_proxy(
+    program: &str,
+    args: &[String],
+    proxy: Option<&str>,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let Some(proxy) = proxy else {
+        return (args.to_vec(), Vec::new());
+    };
+    let name = std::path::Path::new(program)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let mut argv = Vec::with_capacity(args.len() + 2);
+    if name.eq_ignore_ascii_case("yt-dlp") {
+        argv.extend(["--proxy".to_string(), proxy.to_string()]);
+    }
+    argv.extend_from_slice(args);
+    let mut env = Vec::new();
+    for name in ["http_proxy", "https_proxy", "all_proxy"] {
+        env.push((name.to_string(), proxy.to_string()));
+        env.push((name.to_ascii_uppercase(), proxy.to_string()));
+    }
+    // Nothing is reached around the proxy.
+    env.push(("no_proxy".to_string(), String::new()));
+    env.push(("NO_PROXY".to_string(), String::new()));
+    (argv, env)
 }
 
 impl rightkit_ffmpeg::agent_media::ProcessLaunchAdapter for GovernedMediaProcessLaunchAdapter {
@@ -51,10 +83,11 @@ impl rightkit_ffmpeg::agent_media::ProcessLaunchAdapter for GovernedMediaProcess
     > {
         Box::pin(async move {
             let launcher = NativeCommandSandboxAdapter;
+            let (argv, env) = through_proxy(&spec.program, &spec.args, self.proxy.as_deref());
             let mut child = launcher
                 .spawn(CommandLaunchSpec {
                     program: spec.program.clone(),
-                    argv: spec.args.clone(),
+                    argv,
                     cwd: workspace_root.to_string_lossy().into_owned(),
                     context: ProcessLaunchContext {
                         workspace_root: workspace_root.to_string_lossy().into_owned(),
@@ -62,7 +95,7 @@ impl rightkit_ffmpeg::agent_media::ProcessLaunchAdapter for GovernedMediaProcess
                         sandbox_required: true,
                         network_required: self.network_required,
                     },
-                    env: Vec::new(),
+                    env,
                 })
                 .await
                 .map_err(|error| error.to_string())?;
@@ -234,7 +267,8 @@ fn needs_network(tool: &str, network_profile: Option<&str>) -> bool {
 /// What a launch with network may be given: the tool's own program without free options and, for
 /// the two URL tools, an `http` or `https` address that passed `browser_fetch`'s guard. The child
 /// gets the address as the guard read it, because another URL parser can find a different host in
-/// the text as sent (a `\` before an `@`). Redirects and DNS inside the child stay unchecked.
+/// the text as sent (a `\` before an `@`). Redirects and names the child looks up are held to the same rule by the proxy
+/// it is given ([`through_proxy`]).
 async fn checked_network_args(
     tool: &str,
     mut args: serde_json::Value,
@@ -311,7 +345,21 @@ impl Tool for MediaTool {
             Ok(args) => args,
             Err(reason) => return ToolResult::error(reason),
         };
-        let adapter = GovernedMediaProcessLaunchAdapter { network_required };
+        // Lives until the child has ended.
+        let egress = if matches!(self.name(), "media_fetch" | "web_extract") {
+            match rightkit_media_fetch::EgressProxy::start() {
+                Ok(proxy) => Some(proxy),
+                Err(error) => {
+                    return ToolResult::error(format!("start the local fetch proxy: {error}"))
+                }
+            }
+        } else {
+            None
+        };
+        let adapter = GovernedMediaProcessLaunchAdapter {
+            network_required,
+            proxy: egress.as_ref().map(|proxy| proxy.url()),
+        };
         let result = self
             .0
             .execute_with_adapter(args, &media_ctx, &adapter)
@@ -409,6 +457,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_url_tool_sends_its_requests_through_the_proxy() {
+        let args = vec![
+            "--ignore-config".to_string(),
+            "https://a.example/".to_string(),
+        ];
+        let proxy = "http://127.0.0.1:4567";
+        let (argv, env) = through_proxy("/opt/bin/yt-dlp", &args, Some(proxy));
+        assert_eq!(argv[..2], ["--proxy", proxy]);
+        assert_eq!(argv[2..], args[..]);
+        for name in ["http_proxy", "HTTPS_PROXY", "all_proxy"] {
+            assert!(
+                env.contains(&(name.to_string(), proxy.to_string())),
+                "{name}"
+            );
+        }
+        assert!(env.contains(&("NO_PROXY".to_string(), String::new())));
+        let (argv, env) = through_proxy("scrape", &args, Some(proxy));
+        assert!(argv == args && !env.is_empty());
+        let (argv, env) = through_proxy("ffmpeg", &args, None);
+        assert!(argv == args && env.is_empty());
     }
 
     #[tokio::test]
