@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -77,6 +78,10 @@ func (r *MacRun) Sh(step string, argv []string, opts ShOptions) ShResult {
 		result.HasRC = true
 	case ctx.Err() == context.DeadlineExceeded:
 		result.Err += fmt.Sprintf("\n[timed out after %ds]", int(opts.Timeout.Seconds()))
+	case errors.Is(err, exec.ErrWaitDelay):
+		// The step exited 0; a child it left behind still holds the output pipes past WaitDelay.
+		// The step ran and its output stands.
+		result.HasRC = true
 	case asExit(err, &exit):
 		result.RC, result.HasRC = exit.ExitCode(), true
 	default:
@@ -254,6 +259,7 @@ func (r *MacRun) CountOpenAPI(engine string) (int, bool) {
 	argv := []string{engine, "serve", "--port", strconv.Itoa(listener), "--db", filepath.Join(sandbox, "daemon.db")}
 	log := filepath.Join(r.Out, "openapi-count.log")
 	pid := 0
+	var cmd *exec.Cmd
 	defer func() {
 		stop := exec.Command(engine, "stop", "--yes")
 		stop.Dir, stop.Env = workspace, env
@@ -262,6 +268,9 @@ func (r *MacRun) CountOpenAPI(engine string) (int, bool) {
 			if process, findErr := os.FindProcess(pid); findErr == nil {
 				process.Kill()
 			}
+		} else if cmd != nil && cmd.Process != nil {
+			// No startup line gave the daemon's pid: the process the run started is killed itself.
+			cmd.Process.Kill()
 		}
 	}()
 	out, err := os.Create(outfile)
@@ -270,7 +279,7 @@ func (r *MacRun) CountOpenAPI(engine string) (int, bool) {
 		r.StepFailed("openapi-count", err.Error())
 		return 0, false
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd = exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env, cmd.Stdout = workspace, env, out
 	if err := cmd.Start(); err != nil {
 		out.Close()
@@ -514,6 +523,13 @@ func BuildMacRecord(in MacRecordInput, failedSteps []string) MacRecord {
 	for _, row := range in.Smoke {
 		smoke[row.Name] = row
 		smokeKeys = append(smokeKeys, row.Name)
+	}
+	for _, name := range words.SmokeCases {
+		if _, supplied := smoke[name]; !supplied {
+			// A required case the run did not supply is NOT RUN, and it counts against the record.
+			smoke[name] = MacSmokeRow{Name: name, Result: "NOT RUN"}
+			smokeKeys = append(smokeKeys, name)
+		}
 	}
 	var smokeResults []CaseStatus
 	for _, name := range words.SmokeCases {
