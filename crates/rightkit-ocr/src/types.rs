@@ -182,7 +182,7 @@ pub fn decode_encoded(bytes: &[u8]) -> Result<RgbImage, String> {
 /// RGB for a recognizer. A transparent picture is laid on white, or on black when what borders its
 /// transparency is mostly light: dropping alpha alone turns dark text on a transparent page into
 /// solid black.
-pub(crate) fn flatten_to_rgb(image: DynamicImage) -> RgbImage {
+pub fn flatten_to_rgb(image: DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
         return image.into_rgb8();
     }

@@ -265,8 +265,7 @@ pub(super) fn process_image(
         Some(text().stage_image),
         EmitOpts::default(),
     );
-    let img = image::open(path)
-        .map(|image| image.into_rgb8())
+    let img = crate::ocr::open_picture(path)
         .map_err(|e| ExtractionError::other(format!("open image: {e}")))?;
     let recognized = with_ocr_engine(|engine| engine.run(&img))?.map_err(ExtractionError::other)?;
     if cancel_token.load(Ordering::SeqCst) {

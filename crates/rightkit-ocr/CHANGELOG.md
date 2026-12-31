@@ -1,6 +1,10 @@
 # Changelog
 
 
+## 0.3.2
+
+- `flatten_to_rgb` is public: an app that decodes the picture itself lays a transparent one on the right background, as `decode_encoded` does.
+
 ## 0.3.1
 
 - Fix: on macOS, memory could build up on a long-lived thread that recognised many images. Each Vision request now drains its own autorelease pool. Not compiled.
