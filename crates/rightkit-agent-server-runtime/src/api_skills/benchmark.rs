@@ -131,7 +131,7 @@ pub(super) async fn run_skill_proposal_benchmark_handler(
             .reason
             .or_else(|| Some("recorded from benchmark runner".to_string())),
     };
-    let recorded = record_skill_proposal_benchmark(&state, &id, body)?;
+    let recorded = record_skill_proposal_benchmark(&state.skill_dirs, &id, body)?;
     Ok(Json(serde_json::json!({
         "ran": true,
         "gateMode": gate_mode,

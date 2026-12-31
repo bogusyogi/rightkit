@@ -5,6 +5,7 @@ use axum::{
     routing::get,
     Router,
 };
+use rightkit_agent_server_context::memory_ctx::MemoryCtx;
 use rightkit_agent_skills::CommandResult;
 use rightkit_memory_client::backend::{CallContext, MemoryBackendError, MemoryEntry};
 use serde::Deserialize;
@@ -13,7 +14,7 @@ use serde_json::{json, Map, Value};
 use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
-pub fn memory_routes() -> Router<DaemonState> {
+pub fn memory_routes() -> Router<MemoryCtx> {
     Router::new()
         .route("/memory", get(list_memory_handler).post(add_memory_handler))
         .route(
@@ -147,7 +148,7 @@ pub struct AddMemoryRequest {
 }
 
 async fn list_memory_handler(
-    State(state): State<DaemonState>,
+    State(state): State<MemoryCtx>,
     Query(q): Query<MemoryQuery>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let limit = q.limit.clamp(1, 100);
@@ -190,7 +191,7 @@ async fn list_memory_handler(
 }
 
 async fn add_memory_handler(
-    State(state): State<DaemonState>,
+    State(state): State<MemoryCtx>,
     headers: HeaderMap,
     Json(req): Json<AddMemoryRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -218,7 +219,7 @@ async fn add_memory_handler(
 /// `learning::daily_analysis::run_daily_analysis`). Requires
 /// `state.memory_consolidation_status`, a hub-owned `DaemonState` field this
 /// lane does not add — see the A11 wiring doc.
-async fn consolidation_status_handler(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+async fn consolidation_status_handler(State(state): State<MemoryCtx>) -> Json<serde_json::Value> {
     let snapshot = state.memory_consolidation_status.snapshot();
     Json(serde_json::to_value(&snapshot).unwrap_or(serde_json::json!({})))
 }

@@ -1,6 +1,14 @@
 use super::*;
 
-pub fn skills_routes() -> Router<DaemonState> {
+/// The skills route that starts sessions and so still holds the whole daemon state (#3891).
+pub fn skill_benchmark_routes() -> Router<DaemonState> {
+    Router::new().route(
+        "/skills/proposals/{id}/run-benchmark",
+        post(run_skill_proposal_benchmark_handler),
+    )
+}
+
+pub fn skills_routes() -> Router<SkillsCtx> {
     Router::new()
         .route("/skills", get(list_skills_handler))
         .route("/skills/install", post(install_skill_handler))
@@ -19,10 +27,6 @@ pub fn skills_routes() -> Router<DaemonState> {
         .route(
             "/skills/proposals/{id}/benchmark",
             post(record_skill_proposal_benchmark_handler),
-        )
-        .route(
-            "/skills/proposals/{id}/run-benchmark",
-            post(run_skill_proposal_benchmark_handler),
         )
         .route("/workspace/skills", get(list_workspace_skills_handler))
         .route(

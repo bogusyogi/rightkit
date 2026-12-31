@@ -25,6 +25,7 @@ rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-se
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
+rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.3", path = "../rightkit-agent-server-contract" }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins" }

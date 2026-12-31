@@ -59,7 +59,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .route("/internal/takeover", post(takeover_handler))
         .route("/instructions", get(get_instructions_handler))
         .route("/context/discovery", get(get_capability_discovery_handler))
-        .merge(memory_routes())
+        .merge(memory_routes().with_state(state.memory_ctx()))
         .merge(notification_routes())
         .merge(remote_routes())
         .merge(settings_routes())
@@ -68,13 +68,15 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(mcp_routes())
         .merge(lsp_routes())
         .merge(plugin_routes())
-        .merge(skills_routes())
+        .merge(skills_routes().with_state(state.skills_ctx()))
+        .merge(skill_benchmark_routes())
         .merge(coordination_routes())
         .merge(crate::api_fs_watch::router().with_state(state.fs_watch_ctx()))
         .merge(crate::api_external_observations::routes())
         .merge(crate::api_task_list::task_list_routes())
         .merge(rightkit_agent_server_automation::api_schedules::schedule_routes())
         .merge(runtime_routes())
+        .merge(skillopt_routes().with_state(state.skillopt_ctx()))
         .merge(benchmark_routes())
         .merge(crate::api_benchmarks::soak_routes::soak_routes())
         .merge(rightkit_agent_server_access::api_clients::client_routes());
@@ -275,5 +277,91 @@ mod fold_route_tests {
             .await
             .expect("poll route");
         assert_eq!(admitted.status(), StatusCode::OK);
+    }
+}
+
+#[cfg(test)]
+mod leaf_route_tests {
+    use super::build_router;
+    use crate::scratch_state::scratch_daemon;
+    use axum::{
+        body::Body,
+        http::{Method, Request, StatusCode},
+        Router,
+    };
+    use tower::ServiceExt;
+
+    async fn stays_behind_the_token(
+        router: &Router,
+        method: Method,
+        path: &str,
+        answer: StatusCode,
+    ) {
+        for (bearer, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some("test-token"), answer),
+        ] {
+            let mut request = Request::builder().method(method.clone()).uri(path);
+            if let Some(token) = bearer {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            let request = request.body(Body::empty()).expect("leaf request");
+            let response = router.clone().oneshot(request).await.expect("leaf route");
+            assert_eq!(response.status(), expected, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lsp_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        // The handler requires `workspaceRoot`, so the mounted route refuses the empty query.
+        stays_behind_the_token(&router, Method::GET, "/lsp", StatusCode::BAD_REQUEST).await;
+    }
+
+    #[tokio::test]
+    async fn local_model_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        // A body without a JSON content type is refused before anything is probed.
+        let refusal = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+        stays_behind_the_token(&router, Method::POST, "/local-models/probe", refusal).await;
+    }
+
+    #[tokio::test]
+    async fn memory_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        let path = "/memory/consolidation-status";
+        stays_behind_the_token(&router, Method::GET, path, StatusCode::OK).await;
+    }
+
+    #[tokio::test]
+    async fn skillopt_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        for path in ["/runtime/skillopt/runs", "/skills/training-runs"] {
+            stays_behind_the_token(&router, Method::GET, path, StatusCode::OK).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn skills_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        stays_behind_the_token(&router, Method::GET, "/skills", StatusCode::OK).await;
+    }
+
+    #[tokio::test]
+    async fn a_separately_bound_route_keeps_its_bare_client_error() {
+        let router = build_router(scratch_daemon());
+        let request = Request::post("/memory")
+            .header("authorization", "Bearer test-token")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"content":" "}"#))
+            .expect("memory request");
+        let response = router.oneshot(request).await.expect("memory route");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // The `error.v1` envelope wraps the session routes only: no body was added here.
+        assert!(!response.headers().contains_key("content-type"));
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("memory body");
+        assert!(body.is_empty());
     }
 }

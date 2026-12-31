@@ -1,8 +1,7 @@
 use super::*;
 
-pub fn runtime_routes() -> Router<DaemonState> {
-    let mut router = Router::new()
-        .route("/runtime/learning", get(get_learning))
+pub fn skillopt_routes() -> Router<SkillOptCtx> {
+    Router::new()
         .route(
             "/runtime/skillopt/runs",
             get(list_skillopt_runs).post(create_skillopt_run),
@@ -61,6 +60,11 @@ pub fn runtime_routes() -> Router<DaemonState> {
             "/skills/training-runs/{id}/rejected-edits",
             get(list_skillopt_rejected_edits),
         )
+}
+
+pub fn runtime_routes() -> Router<DaemonState> {
+    let mut router = Router::new()
+        .route("/runtime/learning", get(get_learning))
         .route(
             "/runtime/learning/{id}/approve",
             post(approve_learning_proposal),

@@ -18,7 +18,7 @@ pub(super) async fn get_learning(State(state): State<DaemonState>) -> Json<serde
 }
 
 pub(super) async fn list_skillopt_runs(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
 ) -> Json<serde_json::Value> {
     let store = lock_recover(&state.skillopt_runs, "state.skillopt_runs");
     Json(serde_json::json!({
@@ -28,12 +28,12 @@ pub(super) async fn list_skillopt_runs(
 }
 
 pub(super) async fn create_skillopt_run(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     headers: HeaderMap,
     Json(body): Json<CreateSkillOptRunBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    require_license_feature(&state, "evolution")?;
+    state.license.require_license_feature("evolution")?;
     if body.name.trim().is_empty()
         || body.target.skill_id.trim().is_empty()
         || body.target.objective.trim().is_empty()
@@ -59,7 +59,7 @@ pub(super) async fn create_skillopt_run(
 }
 
 pub(super) async fn get_skillopt_run(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let store = lock_recover(&state.skillopt_runs, "state.skillopt_runs");
@@ -71,13 +71,13 @@ pub(super) async fn get_skillopt_run(
 }
 
 pub(super) async fn resume_skillopt_run(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ResumeSkillOptRunBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    require_license_feature(&state, "evolution")?;
+    state.license.require_license_feature("evolution")?;
     let message = body
         .message
         .as_deref()
@@ -102,13 +102,13 @@ pub(super) async fn resume_skillopt_run(
 }
 
 pub(super) async fn execute_skillopt_epoch(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<rightkit_agent_learning::SkillOptimizationEpochInput>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    require_license_feature(&state, "evolution")?;
+    state.license.require_license_feature("evolution")?;
     if body.proposed_body.trim().is_empty() || !body.validation_score.is_finite() {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -130,13 +130,13 @@ pub(super) async fn execute_skillopt_epoch(
 }
 
 pub(super) async fn propose_skillopt_candidate(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<rightkit_agent_learning::SkillOptimizationProposalInput>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    require_license_feature(&state, "evolution")?;
+    state.license.require_license_feature("evolution")?;
     let result = {
         let mut store = lock_recover(&state.skillopt_runs, "state.skillopt_runs");
         let result = store
@@ -149,13 +149,13 @@ pub(super) async fn propose_skillopt_candidate(
 }
 
 pub(super) async fn cancel_skillopt_run(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<CancelSkillOptRunBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    require_license_feature(&state, "evolution")?;
+    state.license.require_license_feature("evolution")?;
     let reason = body
         .reason
         .as_deref()
@@ -180,7 +180,7 @@ pub(super) async fn cancel_skillopt_run(
 }
 
 pub(super) async fn list_skillopt_run_history(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let store = lock_recover(&state.skillopt_runs, "state.skillopt_runs");
@@ -192,7 +192,7 @@ pub(super) async fn list_skillopt_run_history(
 }
 
 pub(super) async fn list_skillopt_rejected_edits(
-    State(state): State<DaemonState>,
+    State(state): State<SkillOptCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let store = lock_recover(&state.skillopt_runs, "state.skillopt_runs");
@@ -204,7 +204,7 @@ pub(super) async fn list_skillopt_rejected_edits(
 }
 
 pub(super) fn persist_skillopt_store(
-    state: &DaemonState,
+    state: &SkillOptCtx,
     store: &rightkit_agent_learning::SkillOptimizationStore,
 ) -> Result<(), StatusCode> {
     let Some(path) = state.skillopt_store_path.as_deref() else {

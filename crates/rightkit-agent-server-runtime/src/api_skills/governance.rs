@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn list_skill_proposals_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let path = skill_governance_store_path(&state.skill_dirs)?;
     let _changes = lock_skill_changes(&state.skill_dirs)?;
@@ -16,7 +16,7 @@ pub(super) async fn list_skill_proposals_handler(
 }
 
 pub(super) async fn create_skill_proposal_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     headers: HeaderMap,
     Json(body): Json<CreateSkillProposalRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -77,7 +77,7 @@ pub(super) async fn create_skill_proposal_handler(
 }
 
 pub(super) async fn quarantine_skill_proposal_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillProposalQuarantineRequest>,
@@ -113,17 +113,17 @@ pub(super) async fn quarantine_skill_proposal_handler(
 }
 
 pub(super) async fn record_skill_proposal_benchmark_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillBenchmarkRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
-    record_skill_proposal_benchmark(&state, &id, body).map(Json)
+    record_skill_proposal_benchmark(&state.skill_dirs, &id, body).map(Json)
 }
 
 pub(super) fn record_skill_proposal_benchmark(
-    state: &DaemonState,
+    skill_dirs: &[PathBuf],
     id: &str,
     body: SkillBenchmarkRequest,
 ) -> Result<serde_json::Value, StatusCode> {
@@ -131,8 +131,8 @@ pub(super) fn record_skill_proposal_benchmark(
     if body.benchmark_id.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let path = skill_governance_store_path(&state.skill_dirs)?;
-    let _changes = lock_skill_changes(&state.skill_dirs)?;
+    let path = skill_governance_store_path(skill_dirs)?;
+    let _changes = lock_skill_changes(skill_dirs)?;
     let mut store = load_skill_governance_store(&path);
     let Some(index) = store
         .proposals

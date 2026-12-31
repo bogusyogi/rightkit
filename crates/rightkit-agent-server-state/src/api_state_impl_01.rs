@@ -183,6 +183,28 @@ impl DaemonState {
         }
     }
 
+    pub fn memory_ctx(&self) -> rightkit_agent_server_context::memory_ctx::MemoryCtx {
+        rightkit_agent_server_context::memory_ctx::MemoryCtx {
+            memory_backend: self.memory_backend.clone(),
+            memory_consolidation_status: self.memory_consolidation_status.clone(),
+        }
+    }
+
+    pub fn skillopt_ctx(&self) -> rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx {
+        rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx {
+            skillopt_runs: self.skillopt_runs.clone(),
+            skillopt_store_path: self.skillopt_store_path.clone(),
+            license: self.license(),
+        }
+    }
+
+    pub fn skills_ctx(&self) -> rightkit_agent_server_stores::skills_ctx::SkillsCtx {
+        rightkit_agent_server_stores::skills_ctx::SkillsCtx {
+            skill_dirs: self.skill_dirs.clone(),
+            trust: self.workspace_trust_records(),
+        }
+    }
+
     /// The Pro features in force right now.
     pub fn current_license_features(&self) -> HashSet<String> {
         self.license().current_license_features()
@@ -362,27 +384,21 @@ impl DaemonState {
             .unwrap_or(rightkit_agent_policy::WorkspaceTrust::Untrusted)
     }
 
-    /// The record that decides for `workspace_root`, after reading the trust file again: `trust`
-    /// and a revoke write it while this process runs. The held copy becomes what the file says, so
-    /// a record that is gone, or a file that cannot be read, grants nothing. A `--trust-workspace`
-    /// grant is in memory only and stays over the file's record.
+    /// `WorkspaceTrustRecords::record` over this daemon's records.
     pub fn workspace_trust_record(
         &self,
         workspace_root: &str,
     ) -> Option<crate::api_stores::WorkspaceTrustRecord> {
-        // Locked before the read, so an older read cannot land over a newer one.
-        let mut store = lock_recover(&self.workspace_trust_store, "workspace_trust_store");
-        let on_disk = load_workspace_trust_store(&self.workspace_trust_store_path);
-        store
-            .projects
-            .retain(|_, held| held.approved_by.as_deref() == Some("--trust-workspace"));
-        for (key, record) in on_disk.projects {
-            store.projects.entry(key).or_insert(record);
-        }
-        // Rule 60: the nearest recorded ancestor decides.
-        rightkit_agent_config::nearest_trust_record(workspace_root, |key| {
-            store.projects.get(key).cloned()
-        })
+        self.workspace_trust_records().record(workspace_root)
+    }
+
+    fn workspace_trust_records(
+        &self,
+    ) -> rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords {
+        rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+            self.workspace_trust_store.clone(),
+            self.workspace_trust_store_path.clone(),
+        )
     }
 }
 

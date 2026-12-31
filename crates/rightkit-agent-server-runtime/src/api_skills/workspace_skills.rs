@@ -19,12 +19,12 @@ pub(super) struct WorkspaceSkillAction {
     pub(super) slug: String,
 }
 
-pub(super) fn workspace_skills_trusted(state: &DaemonState, root: &str) -> bool {
-    state.workspace_trust_for(root) == rightkit_agent_policy::WorkspaceTrust::Trusted
+pub(super) fn workspace_skills_trusted(state: &SkillsCtx, root: &str) -> bool {
+    state.trust.trust_for(root) == rightkit_agent_policy::WorkspaceTrust::Trusted
 }
 
 pub(super) async fn list_workspace_skills_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     axum::extract::Query(query): axum::extract::Query<WorkspaceSkillQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     let root = query.workspace_root.trim().to_string();
@@ -60,7 +60,7 @@ pub(super) async fn list_workspace_skills_handler(
 }
 
 pub(super) async fn set_workspace_skill_activation(
-    state: DaemonState,
+    state: SkillsCtx,
     headers: HeaderMap,
     body: WorkspaceSkillAction,
     activate: bool,
@@ -110,7 +110,7 @@ pub(super) async fn set_workspace_skill_activation(
 }
 
 pub(super) async fn activate_workspace_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     headers: HeaderMap,
     Json(body): Json<WorkspaceSkillAction>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -118,7 +118,7 @@ pub(super) async fn activate_workspace_skill_handler(
 }
 
 pub(super) async fn deactivate_workspace_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SkillsCtx>,
     headers: HeaderMap,
     Json(body): Json<WorkspaceSkillAction>,
 ) -> Result<Json<Value>, StatusCode> {
