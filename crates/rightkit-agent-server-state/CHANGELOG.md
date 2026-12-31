@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `DaemonState::license` and `DaemonState::fs_watch_ctx`; the licence queries delegate to the host crate's `License`.
 
 - Add `SessionReader`, the handle that folds a session and reads its fold archives.
 - Add `require_license_feature`, moved from `rightkit-agent-server-access`, and re-export `enforce_trusted_source_authority`.

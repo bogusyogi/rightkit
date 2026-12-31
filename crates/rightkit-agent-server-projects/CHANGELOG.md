@@ -5,6 +5,7 @@
 - The workspace file policy and `resolve_workspace_file` moved to the workspace crate; the latter is re-exported here.
 
 ## 0.1.1
+- `api_fs_watch::router` is a `Router<FsWatchCtx>`.
 
 - Depend on `rightkit-agent-server-access` only in tests.
 
