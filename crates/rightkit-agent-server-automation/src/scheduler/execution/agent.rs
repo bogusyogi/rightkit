@@ -1,7 +1,7 @@
 use super::*;
 
 pub(in super::super) async fn fire_schedule(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
 ) {
@@ -47,7 +47,7 @@ pub(in super::super) async fn fire_schedule(
 }
 
 pub(super) async fn fire_schedule_inner(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     session_id: &str,
@@ -396,7 +396,7 @@ pub(super) fn scheduled_timeout_seconds(metadata: &ScheduleRuntimeMetadata) -> u
         .clamp(1, 900)
 }
 
-pub(super) fn interrupt_timed_out_session(state: &DaemonState, session_id: &str) -> bool {
+pub(super) fn interrupt_timed_out_session(state: &AutomationCtx, session_id: &str) -> bool {
     let Some(live) = state.get_session(session_id) else {
         return false;
     };
@@ -430,7 +430,7 @@ pub(super) struct AgentRunEvidence<'a> {
 /// verdict, and the hop-distinct causal receipt chain into the terminal run
 /// event. Returns `(terminal status, structured message JSON)`.
 pub(super) async fn finalize_agent_run(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     session_id: &str,
@@ -533,7 +533,7 @@ pub(super) fn verifier_spec(
 /// classify its terminal output into a typed verdict. Missing verdicts fail
 /// closed.
 pub(super) async fn run_post_run_verifier(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     run_session_id: &str,
@@ -660,7 +660,7 @@ pub(super) async fn run_post_run_verifier(
 
 /// Bounded final assistant text of a session, used as the verified result
 /// excerpt and the verifier's own classified output.
-pub(super) fn session_result_excerpt(state: &DaemonState, session_id: &str) -> String {
+pub(super) fn session_result_excerpt(state: &AutomationCtx, session_id: &str) -> String {
     let Some(session) = state.get_session(session_id) else {
         return String::new();
     };
@@ -717,7 +717,7 @@ pub(super) fn structured_terminal_message(
 }
 
 pub(super) fn render_scheduled_recipe(
-    state: &DaemonState,
+    state: &AutomationCtx,
     entry: &ScheduleEntry,
 ) -> Result<Option<rightkit_agent_recipes::RenderedRecipe>, String> {
     let Some(recipe_id) = entry
@@ -744,7 +744,7 @@ pub(super) fn render_scheduled_recipe(
 }
 
 pub(super) fn record_scheduled_recipe_run(
-    state: &DaemonState,
+    state: &AutomationCtx,
     entry: &ScheduleEntry,
     session_id: &str,
     rendered: &rightkit_agent_recipes::RenderedRecipe,

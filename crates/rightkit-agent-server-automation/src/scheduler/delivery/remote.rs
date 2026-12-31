@@ -7,7 +7,7 @@ pub(super) struct DeliveredRun<'a> {
 }
 
 pub(super) async fn deliver_webhook_result(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     run: DeliveredRun<'_>,
@@ -70,7 +70,7 @@ pub(super) async fn deliver_webhook_result(
 }
 
 pub(super) async fn record_sql_remote_delivery(
-    state: &DaemonState,
+    state: &AutomationCtx,
     record: &rightkit_bot_messaging::RemoteDeliveryRecord,
 ) {
     let Some(storage) = &state.storage else {

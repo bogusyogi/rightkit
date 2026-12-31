@@ -1,7 +1,7 @@
 use super::*;
 
 pub(in super::super) async fn deliver_schedule_result(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &Path,
     entry: &ScheduleEntry,
     session_id: &str,
@@ -106,7 +106,7 @@ pub(super) fn delivery_status(delivered: usize, suppressed: usize, errors: usize
 }
 
 pub(super) async fn deliver_session_message(
-    state: &DaemonState,
+    state: &AutomationCtx,
     session_id: &str,
     target: &DeliveryTarget,
     source_artifact: Option<&Path>,

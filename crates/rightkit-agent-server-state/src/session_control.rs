@@ -47,6 +47,42 @@ impl SessionControl {
             .await
     }
 
+    pub fn list_sessions(&self) -> Vec<Arc<LiveSession>> {
+        self.0.list_sessions()
+    }
+
+    pub fn create_session_with_options(
+        &self,
+        id: &str,
+        role: Option<&str>,
+        workspace_root: &str,
+        title: &str,
+        parent_session_id: Option<&str>,
+        options: crate::api::SessionRuntimeOptions,
+    ) -> Arc<LiveSession> {
+        self.0.create_session_with_options(
+            id,
+            role,
+            workspace_root,
+            title,
+            parent_session_id,
+            options,
+        )
+    }
+
+    pub fn interrupt_live_children_of(&self, parent_id: &str) -> usize {
+        self.0.interrupt_live_children_of(parent_id)
+    }
+
+    pub async fn run_conductor(
+        &self,
+        session_id: &str,
+        goal: &str,
+        dry_run: bool,
+    ) -> Result<rightkit_agent_orchestration::coding::orchestrator::RunOutcome, String> {
+        self.0.run_conductor(session_id, goal, dry_run).await
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }

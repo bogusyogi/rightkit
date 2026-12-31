@@ -32,7 +32,7 @@ use crate::workflow::executors::{A2aAdapter, A2aAttempt};
 /// driver-host, & cancellation semantics.
 #[derive(Clone)]
 pub struct RuntimeNodeDispatcher {
-    state: Arc<crate::api::DaemonState>,
+    state: Arc<crate::api::AutomationCtx>,
     timeout: std::time::Duration,
     a2a: Option<Arc<A2aAdapter>>,
 }
@@ -57,7 +57,7 @@ impl RuntimeNodeDispatcher {
     /// A2A adapter. `None` deliberately keeps A2A closed when no transport and
     /// trust verifier were configured.
     pub fn new_with_a2a_adapter(
-        state: Arc<crate::api::DaemonState>,
+        state: Arc<crate::api::AutomationCtx>,
         a2a: Option<Arc<A2aAdapter>>,
     ) -> Self {
         Self {
@@ -402,7 +402,9 @@ impl RuntimeNodeDispatcher {
         if runtime == "conductor" {
             let outcome = tokio::time::timeout(
                 timeout,
-                self.state.run_conductor(&session_id, &prompt, false),
+                self.state
+                    .control
+                    .run_conductor(&session_id, &prompt, false),
             )
             .await
             .map_err(|_| DispatcherError::Runtime("conductor timed out".into()))?

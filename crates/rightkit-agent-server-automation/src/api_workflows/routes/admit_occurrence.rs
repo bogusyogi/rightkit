@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn admit_occurrence(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -162,7 +162,7 @@ pub(super) async fn admit_occurrence(
 }
 
 pub(crate) async fn admit_manual_occurrence(
-    state: DaemonState,
+    state: AutomationCtx,
     trigger_id: String,
 ) -> Result<Value, WorkflowApiError> {
     let (_, Json(value)) = admit_occurrence(State(state), Path(trigger_id)).await?;
@@ -170,7 +170,7 @@ pub(crate) async fn admit_manual_occurrence(
 }
 
 pub(super) async fn get_occurrence(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -186,7 +186,7 @@ pub(super) async fn get_occurrence(
 }
 
 pub(super) async fn get_approval(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -202,7 +202,7 @@ pub(super) async fn get_approval(
 }
 
 pub(super) async fn get_effect(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -218,7 +218,7 @@ pub(super) async fn get_effect(
 }
 
 pub(super) async fn get_attempt(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -234,7 +234,7 @@ pub(super) async fn get_attempt(
 }
 
 pub(super) async fn list_attempts(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -254,7 +254,7 @@ pub(super) async fn list_attempts(
 }
 
 pub(super) async fn list_evidence(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -274,7 +274,7 @@ pub(super) async fn list_evidence(
 }
 
 pub(super) async fn list_effects(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -294,7 +294,7 @@ pub(super) async fn list_effects(
 }
 
 pub(super) async fn list_inbox(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
     ensure_enabled(wf)?;
@@ -312,7 +312,7 @@ pub(super) async fn list_inbox(
 }
 
 pub(super) async fn decide_inbox_item(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(payload): Json<Value>,
@@ -457,7 +457,7 @@ pub(super) async fn decide_inbox_item(
 }
 
 pub(super) async fn stream_events(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, WorkflowApiError> {
@@ -533,7 +533,7 @@ mod mount_tests {
 
     #[tokio::test]
     async fn workflow_routes_are_served_once_without_a_v1_copy() {
-        let router = super::router().with_state(crate::scratch_state::scratch_daemon());
+        let router = super::router().with_state(crate::scratch_ctx());
         let status = |path: &'static str| {
             let router = router.clone();
             async move {

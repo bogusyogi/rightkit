@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn recipe_routes() -> Router<DaemonState> {
+pub fn recipe_routes() -> Router<AutomationCtx> {
     Router::new()
         .route("/recipes", get(list_recipes_handler))
         .route("/recipes/install", post(install_recipe_handler))
