@@ -4,6 +4,7 @@ use super::*;
 fn production_decoder_contract_is_cross_platform() {
     assert_eq!(NUM_THREADS, 1);
     assert_eq!(MAX_ACTIVE_PATHS, 8);
+    assert_eq!(KwsSwitches::default().max_active_paths, 12);
     assert_eq!(NUM_TRAILING_BLANKS, 0);
     assert_eq!(CONFIRM_CONTEXT_SAMPLES, SAMPLE_RATE as usize * 2);
     assert_eq!(FRESH_CONFIRMATION_TAIL_SAMPLES, SAMPLE_RATE as usize / 5);

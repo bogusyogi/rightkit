@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- "zephyr stop", "send" and "cancel" are heard more often: the spotter keeps 12 paths instead of 8 while recording. On 926 recordings of one speaker it caught 255 commands instead of 252 (4 gained, 1 lost), heard 4 more at the first attempt, and every new trigger that could be transcribed was a spoken command. The hey-wake listener keeps 8.
+
 ## 0.4.1
 
 - The default Windows TDT directory is `parakeet_tdt_ultra_static1500_fp16int4_20261230`.
