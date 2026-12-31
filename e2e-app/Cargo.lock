@@ -6807,7 +6807,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "libc",
  "rightkit-app-cli",
@@ -6823,7 +6823,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "rcgen",
