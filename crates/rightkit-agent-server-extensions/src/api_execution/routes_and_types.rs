@@ -160,30 +160,6 @@ pub(super) struct AcknowledgeExecutionProcessRequest {
     pub(super) sequence: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ExecutionWorkspacePaths {
-    pub(super) root: String,
-    pub(super) uploads: String,
-    pub(super) workspace: String,
-    pub(super) outputs: String,
-    pub(super) logs: String,
-    pub(super) skills: String,
-    pub(super) metadata: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ExecutionWorkspaceRecord {
-    pub(super) id: String,
-    pub(super) backend_id: String,
-    pub(super) name: String,
-    pub(super) status: String,
-    pub(super) paths: ExecutionWorkspacePaths,
-    pub(super) created_at: String,
-    pub(super) updated_at: String,
-}
-
 /// The session that started a background process (the one that owns it).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

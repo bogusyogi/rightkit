@@ -1,24 +1,5 @@
 use super::*;
 
-pub(super) fn execution_workspace_record_path(
-    workspace_root: &std::path::Path,
-    record: &ExecutionWorkspaceRecord,
-) -> Result<PathBuf, String> {
-    let raw_path = PathBuf::from(&record.paths.workspace);
-    let path = if raw_path.is_absolute() {
-        normalize_lexical(&raw_path)
-    } else {
-        normalize_lexical(&workspace_root.join(raw_path))
-    };
-    let normalized_workspace = normalize_lexical(workspace_root);
-    if !path.starts_with(&normalized_workspace) {
-        return Err("execution workspace path must stay inside workspaceRoot".to_string());
-    }
-    std::fs::create_dir_all(&path)
-        .map_err(|err| format!("create execution workspace path: {err}"))?;
-    Ok(path)
-}
-
 pub(super) fn default_execution_backend_settings(
     default_backend: &str,
 ) -> ExecutionBackendDefaultsRecord {
