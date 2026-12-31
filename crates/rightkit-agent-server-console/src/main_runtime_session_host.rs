@@ -1942,7 +1942,8 @@ impl SessionExecutionHost {
     ) -> Result<String, String> {
         match self {
             Self::Inline(host) => {
-                crate::api_side_question::answer(&host.state, session_id, question.to_string())
+                let sessions = host.state.session_reader();
+                crate::api_side_question::answer(&sessions, session_id, question)
                     .await
                     .map_err(|status| {
                         rightkit_agent_server_client::side_question_refusal(status.as_u16())
