@@ -154,6 +154,7 @@ pub fn run(config: &'static ShellConfig, extension: &dyn StartupExtension) {
 
     // The shell plugin goes first: hardened webview, DevTools denial and the webview idle machine.
     // Single-instance arbitration stays above, before the DB opens.
+    window::wait_for_webview2_profile();
     let mut builder = tauri::Builder::default().plugin(super::plugin::plugin(config));
     builder = extension.attach(builder);
     // The renderer can call this plugin directly, so a held run does not register it.
