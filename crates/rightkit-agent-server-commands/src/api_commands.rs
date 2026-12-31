@@ -311,7 +311,7 @@ async fn dispatch_command_action(
                 return action_error("compact context", "no active session");
             };
             let response = crate::api_sessions::approvals::compact_session_with_instructions(
-                crate::composition::session_routes_ctx(&state),
+                crate::composition::session_routes_ctx(state),
                 session_id.to_string(),
                 HeaderMap::new(),
                 None,
@@ -324,7 +324,7 @@ async fn dispatch_command_action(
                 return action_error("compact context", "no active session");
             };
             let response = crate::api_sessions::approvals::compact_session_with_instructions(
-                crate::composition::session_routes_ctx(&state),
+                crate::composition::session_routes_ctx(state),
                 session_id.to_string(),
                 HeaderMap::new(),
                 Some(instructions),
@@ -337,7 +337,7 @@ async fn dispatch_command_action(
                 return action_error("conduct goal", "no active session");
             };
             let response = crate::api_sessions::orchestration::orchestrate_session(
-                axum::extract::State(crate::composition::session_routes_ctx(&state)),
+                axum::extract::State(crate::composition::session_routes_ctx(state)),
                 axum::extract::Path(session_id.to_string()),
                 HeaderMap::new(),
                 axum::extract::Json(crate::api::OrchestrateBody {

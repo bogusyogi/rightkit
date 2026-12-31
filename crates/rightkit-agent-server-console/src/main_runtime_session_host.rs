@@ -1584,7 +1584,9 @@ impl SessionExecutionHost {
                 let request = serde_json::from_value(body)
                     .map_err(|error| format!("build Insights request: {error}"))?;
                 crate::api_runtime::post_adapt_insights(
-                    AxumState(host.state.clone()),
+                    AxumState(rightkit_agent_server_commands::composition::runtime_ctx(
+                        &host.state,
+                    )),
                     AxumJson(request),
                 )
                 .await
