@@ -10,6 +10,7 @@ pub mod approval_effects;
 pub mod assurance_broker;
 pub mod cache;
 pub mod completion_gate;
+pub mod conduit;
 pub mod credential_request;
 pub mod failure;
 pub mod file_collision;

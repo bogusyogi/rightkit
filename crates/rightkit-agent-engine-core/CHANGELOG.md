@@ -2,6 +2,7 @@
 
 ## 0.5.2
 
+- `conduit` moved to `rightkit-agent-turn-recovery`; `conduit::*` and the root re-exports keep their paths.
 - What a plugin's tool answers counts as remote content for later durable writes and shell commands, whatever the tool is called.
 
 ## 0.5.1

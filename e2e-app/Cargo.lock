@@ -6515,7 +6515,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "rightkit-mcp-core",
 ]

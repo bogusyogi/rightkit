@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `conduit` moved here from `rightkit-agent-engine-core`, which re-exports it.
+
 ## 0.2.0
 
 - Breaking: `tool_loop_idempotency` is removed; `loop_tree` in `rightkit-agent-engine-core` replaces it.
