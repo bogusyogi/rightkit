@@ -96,6 +96,12 @@ pub fn find_markers(template: &str) -> Vec<InlineShellMarker> {
     out
 }
 
+/// A command's output without its last line end, `\n` or the `\r\n` of a Windows shell.
+pub fn without_line_end(text: &str) -> &str {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    text.strip_suffix('\r').unwrap_or(text)
+}
+
 /// Expand every marker through `runner`. Output loses one trailing newline.
 /// Denied/failed commands become bracketed placeholders.
 pub fn expand(template: &str, runner: &mut dyn ShellRunner) -> String {
@@ -106,7 +112,7 @@ pub fn expand(template: &str, runner: &mut dyn ShellRunner) -> String {
         out.push_str(&template[cursor..m.start]);
         match runner.run(&m.command) {
             ShellOutcome::Output(text) => {
-                out.push_str(text.strip_suffix('\n').unwrap_or(&text));
+                out.push_str(without_line_end(&text));
             }
             ShellOutcome::Denied(reason) => {
                 out.push_str(&format!("[command not run: {reason}: {}]", m.command));
@@ -135,6 +141,19 @@ mod tests {
         let out = expand("a !{git status} b !`ls -la` c", &mut runner);
         assert_eq!(out, "a <git status> b <ls -la> c");
         assert_eq!(seen, vec!["git status", "ls -la"]);
+    }
+
+    #[test]
+    fn only_the_last_line_end_goes_on_every_system() {
+        for (text, kept) in [
+            ("a\n", "a"),
+            ("a\r\n", "a"),
+            ("a\r\nb\n\n", "a\r\nb\n"),
+            ("a", "a"),
+            ("", ""),
+        ] {
+            assert_eq!(without_line_end(text), kept, "{text:?}");
+        }
     }
 
     #[test]
