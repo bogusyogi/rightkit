@@ -367,12 +367,17 @@ pub unsafe extern "C" fn rkvp_phone_sync(
         let input: Sync =
             serde_json::from_str(raw).map_err(|_| Failure::malformed("sync request"))?;
         let given = input.enc_seed_b64.map(Zeroizing::new);
-        let (device_seeds, kept) = seeds_with(
-            &input.vault_path,
-            key,
-            &input.sign_seed_b64,
-            given.as_ref().map(|seed| seed.as_str()),
-        )?;
+        let (device_seeds, kept) = match &given {
+            // Only the app gives the vault a seed: its sign-out waits for its own pass and not for this one, which may
+            // hold the seed of a vault that has been replaced since.
+            Some(given) if input.autofill => (seeds(&input.sign_seed_b64, given)?, false),
+            given => seeds_with(
+                &input.vault_path,
+                key,
+                &input.sign_seed_b64,
+                given.as_ref().map(|seed| seed.as_str()),
+            )?,
+        };
         let keys = phone::device_keys(&device_seeds)?;
         let ready = prepared().take().filter(|p| {
             Instant::now() < p.until

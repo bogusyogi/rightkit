@@ -256,7 +256,8 @@ const ENC_SEED_RECORD: &str = "sync-device-enc-seed";
 
 /// This device's seeds, the encryption seed from the vault. `given` is one the host still keeps: the vault takes it, and
 /// `true` says that it was read back, so the host can remove its own copy. A vault that cannot take it now leaves it with
-/// the host, and the pass goes on with it.
+/// the host, and the pass goes on with it. `given` replaces what the vault keeps: only a caller that no sign-out overtakes
+/// may pass one.
 pub fn seeds_kept(
     vault_path: &Path,
     root_key: &[u8],
