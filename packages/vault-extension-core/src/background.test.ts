@@ -468,7 +468,7 @@ function offering(kind: "new" | "update" = "new", refusals: string[] = []) {
   const asked: { method: string; params: Record<string, unknown> }[] = [];
   const f = fake({ ...gestureOptions(), signer, offers: { badge: "S" } }, [], (method, params) => {
     asked.push({ method, params });
-    if (method === "popup.offer") return kind === "new" ? { kind, title: "", offer: 7, candidates } : { kind, title: "One" };
+    if (method === "popup.offer") return kind === "new" ? { kind, title: "", offer: 7, candidates } : { kind, title: "One", offer: 9, id: "a" };
     if (method === "pair") return { state: "paired" };
     if (method === "gesture") return { token: "once" };
     if (method !== "popup.keep") return undefined;
@@ -643,4 +643,11 @@ test("background: a new login and a copy are relayed after their click, a new on
     { method: "popup.copy", params: { id: "i1", field: "password", token: "once" } },
     { method: "popup.recent", params: {} },
   ]);
+});
+
+test("background: a plain update names the login that was shown", async () => {
+  const { f, written } = offering("update");
+  await f.send(CAPTURE, CONTENT);
+  await f.send({ type: "popup:save", tabId: TAB, captureId: await f.captureId() });
+  assert.deepEqual(written()[0]?.params, { origin: ORIGIN, username: "sam", password: "synthetic-pass", token: "once", id: "a", offer: 9 });
 });

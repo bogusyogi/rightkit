@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-extension-wasm"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Every decision of the RightKit password-vault browser extension, compiled to WebAssembly for @rightkit/vault-extension-core: lockdown, held captures, frame and origin checks, form classification, fill planning, page judgement, message routing, popup views, host requests and request signing with a non-exportable WebCrypto key."

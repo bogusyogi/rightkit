@@ -399,15 +399,32 @@ pub fn has_other_controls(raw: &Value, form_id: &str) -> bool {
         })
 }
 
-/// The write for a user name step: one field, the user name. It takes no password, so it can carry none.
+/// The write for a user name step: one field, the user name. It takes no password, so it can carry none. The step was
+/// judged with no password field in the person's reach, so the page must also see, as it writes, no password field but
+/// those judged, each as it was (`expect.passwords`, key to stamp).
 pub fn user_name_write(step: &login::UserStep, raw: &Value, origin: &str, username: &str) -> Value {
     let key = step.username_key.as_str();
+    let mut expect = expectations_for_origin(raw, &step.form_id, &[key], origin);
+    let passwords: Vec<&str> = raw
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|f| f.pointer("/facts/type").and_then(Value::as_str) == Some("password"))
+        .filter_map(|f| f.get("key").and_then(Value::as_str))
+        .collect();
+    let stamps = expectations(raw, &step.form_id, &passwords)
+        .get("stamps")
+        .cloned();
+    if let Some(expect) = expect.as_object_mut() {
+        expect.insert("passwords".into(), stamps.unwrap_or_else(|| json!({})));
+    }
     json!({
         "type": super::routing::types::WRITE,
         "origin": origin,
         "formId": step.form_id,
         "steps": [{ "fieldKey": key, "value": username }],
-        "expect": expectations_for_origin(raw, &step.form_id, &[key], origin),
+        "expect": expect,
     })
 }
 

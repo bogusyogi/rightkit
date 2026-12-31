@@ -84,7 +84,7 @@ type Facts = {
 };
 type PlaceSnapshot = { locked: boolean; topFrame: boolean; origin: string; visibility: string };
 // Opaque stamps built by the core in Rust; compared mechanically here at write time.
-type Expect = { place: string; form: string | null; formStamp: string | null; stamps: Record<string, string> };
+type Expect = { place: string; form: string | null; formStamp: string | null; stamps: Record<string, string>; passwords?: Record<string, string> };
 type FieldSnapshot = { formId: string | null; facts: Facts | null };
 type WriteSnapshot = {
   place: PlaceSnapshot;
@@ -94,7 +94,7 @@ type WriteSnapshot = {
   describedForm: string | null;
   fields: Record<string, FieldSnapshot>;
 };
-type Answer = { ok: boolean; snapshot?: WriteSnapshot };
+type Answer = { ok: boolean; snapshot?: WriteSnapshot; reason?: string };
 
 // Runs in the top frame of an https page only. It never touches native messaging or the vault.
 export function startPageAgent(options: PageAgentOptions): void {
@@ -324,6 +324,11 @@ export function startPageAgent(options: PageAgentOptions): void {
       planned.push([el, value]);
     }
     if (!placeOk || !formOk || !fieldsOk) return { ok: false, snapshot: writeSnapshot(place, formId, keys) };
+    // Where the core named the password fields it judged, any other or changed one stops the write, in this same turn.
+    const judged = expect?.passwords;
+    if (judged && Array.from(document.querySelectorAll("input")).some((el) => el.type === "password" && factsStamp(factsOf(el)) !== judged[handleOf(el)])) {
+      return { ok: false, reason: "binding_changed" };
+    }
     for (const [el, value] of planned) setValue(el, value);
     return { ok: true };
   }
@@ -374,6 +379,25 @@ export function startPageAgent(options: PageAgentOptions): void {
 
   // ---- capture --------------------------------------------------------------------------------------------------
 
+  // What the person did, which only the browser can make trusted: no script of the page raises a trusted key, pointer or
+  // paste event. The core judges what it means for a capture.
+  const RECENT_MS = 5_000;
+  let acted = -Infinity;
+  // Forms typed or pasted into since their last capture.
+  const typed = new WeakSet<HTMLFormElement>();
+  for (const name of ["keydown", "pointerdown", "paste", "drop"]) {
+    document.addEventListener(
+      name,
+      (event) => {
+        if (!event.isTrusted) return;
+        acted = performance.now();
+        const form = name !== "pointerdown" && event.target instanceof HTMLInputElement ? event.target.form : null;
+        if (form) typed.add(form);
+      },
+      true,
+    );
+  }
+
   // Report every trusted submit while open. Input-type filtering and capture judgement happen in Rust (`judge_capture`).
   document.addEventListener(
     "submit",
@@ -389,8 +413,9 @@ export function startPageAgent(options: PageAgentOptions): void {
           viewport: viewport(),
           fields: inputs.map((el) => fieldReport(el, "submitted")),
           values,
-          // Whether the person had just clicked or typed on the page. A browser that cannot tell counts as yes.
-          activated: globalThis.navigator?.userActivation?.isActive ?? true,
+          // Whether the person had just clicked or typed on the page, and whether they typed in this form.
+          activated: globalThis.navigator?.userActivation?.isActive ?? performance.now() - acted < RECENT_MS,
+          typed: typed.delete(event.target),
         })
         .catch(() => {});
     },

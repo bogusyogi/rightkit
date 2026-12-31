@@ -61,7 +61,7 @@ function page(protocol = "https:", framed = false) {
   const sent: Array<Record<string, unknown>> = [];
   const banners: boolean[] = [];
   let listener: ((m: unknown, s: { id?: string; tab?: unknown }, r: (reply: unknown) => void) => unknown) | null = null;
-  let submit: (event: unknown) => void = () => {};
+  const heard: Record<string, (event: unknown) => void> = {};
   const window = { innerWidth: 800, innerHeight: 600, top: null as unknown };
   window.top = framed ? {} : window;
   Object.assign(globalThis, {
@@ -75,7 +75,7 @@ function page(protocol = "https:", framed = false) {
       forms: [form],
       querySelectorAll: (selector: string) => (selector === "input" ? form.inputs : []),
       elementFromPoint: (_x: number, y: number) => (y > 40 ? password : user),
-      addEventListener: (_name: string, handler: (event: unknown) => void) => void (submit = handler),
+      addEventListener: (name: string, handler: (event: unknown) => void) => void (heard[name] = handler),
     },
   });
   startPageAgent({
@@ -100,7 +100,7 @@ function page(protocol = "https:", framed = false) {
     assert.equal(reply?.ok, false);
     return judgeWriteRefusal(reply, message);
   };
-  return { window, form, user, password, sent, banners, send, refused, listening: () => listener !== null, submit: (e: unknown) => submit(e) };
+  return { window, form, user, password, sent, banners, send, refused, listening: () => listener !== null, submit: (e: unknown) => heard["submit"]?.(e), act: (name: string, e: unknown) => heard[name]?.(e) };
 }
 
 function writeOf(keys: string[], origin = "https://site.example") {
@@ -239,4 +239,33 @@ test("page agent: only a trusted submit in the open state is reported", async ()
   p.send({ type: PAGE_MESSAGES.lock, state: "unconfirmed" });
   p.submit({ isTrusted: true, target: p.form });
   assert.equal(captured().length, 1);
+});
+
+test("page agent: a user name write is refused once a password field the core did not judge is there", () => {
+  const p = page();
+  const keys = p.send({ type: PAGE_MESSAGES.describe })?.result?.documentOrder ?? [];
+  const message = writeOf([keys[0] ?? ""]);
+  const passwords = writeOf(keys).expect as { stamps: Record<string, string> };
+  const judged = { [keys[1] ?? ""]: passwords.stamps[keys[1] ?? ""] };
+  const expect = message.expect as Record<string, unknown>;
+  const unjudged = p.send({ ...message, expect: { ...expect, passwords: {} } }) as { ok: boolean; reason?: string };
+  assert.deepEqual([unjudged.ok, unjudged.reason, p.user.value], [false, "binding_changed", ""]);
+  assert.equal(p.send({ ...message, expect: { ...expect, passwords: judged } })?.ok, true);
+});
+
+test("page agent: a submit says whether the person had just acted and typed in the form", async () => {
+  const p = page();
+  p.password.value = "synthetic-pass";
+  await Promise.resolve();
+  const reported = () => {
+    p.submit({ isTrusted: true, target: p.form });
+    const last = p.sent.filter((message) => message.type === PAGE_MESSAGES.captured).at(-1);
+    return [last?.activated, last?.typed];
+  };
+  p.act("keydown", { isTrusted: false, target: p.password });
+  assert.deepEqual(reported(), [false, false]);
+  p.act("keydown", { isTrusted: true, target: p.password });
+  assert.deepEqual(reported(), [true, true]);
+  // Typed since the last capture, not ever.
+  assert.deepEqual(reported(), [true, false]);
 });

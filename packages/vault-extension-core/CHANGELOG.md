@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.3
+
+- An offer's timer ends only its own sign-in: it no longer drops a newer one of another origin on the same tab.
+- A plain update sends back the login it showed (`rightkit-vault-engine` 0.8.5).
+- A user name step is judged again as it is written: a password field that has appeared or changed stops it (`binding_changed`). A password step must still be the same fields of the same form going to the same place.
+- Only the value of a known return parameter is left out when an address is judged, and an address over 8192 bytes offers no user name step.
+- A sign-in submitted by a script replaces an unanswered one where the person typed or pasted in that form since its last one; a browser without `userActivation` goes by recent trusted events.
+- `internal` keeps the held sign-in for another try. Without offers, a `timeout` or an unreachable app drops it, so that it is not queued twice. `rightkit-vault-extension-wasm` 0.1.4.
+
 ## 0.5.2
 
 - Where the app cannot tell which login a submitted form means, the pending offer carries `choices` (`{id, title, username, save()}`); `save()` of the offer then saves a new login. A popup that does not draw them offers a new login and changes nothing saved. Needs `rightkit-vault-engine` 0.8.4 for choices; with an older engine there are none. `rightkit-vault-extension-wasm` 0.1.3.
