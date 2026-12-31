@@ -450,6 +450,34 @@ fn child_name(keep: Option<&str>) -> Option<&str> {
     keep.filter(|n| !n.is_empty() && !n.contains("..") && !n.contains(['/', '\\']))
 }
 
+/// The canonical path and metadata of one entry of the canonical folder `canon_dir`.
+///
+/// An entry that is no link already has its canonical path, the folder's plus its name, and the
+/// folder read returned its metadata (on Windows without another disk call). Resolving each entry
+/// instead made a folder of 1,700 entries take most of a second. Only a link is resolved; on Windows
+/// that is every reparse point, whatever its kind. Opening resolves and checks the path again, so an
+/// entry swapped for a link after the listing gains nothing.
+fn resolve_entry(
+    entry: &std::fs::DirEntry,
+    canon_dir: &Path,
+) -> Option<(PathBuf, std::fs::Metadata)> {
+    let meta = entry.metadata().ok()?;
+    #[cfg(windows)]
+    let link = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let link = meta.file_type().is_symlink();
+    if !link {
+        return Some((canon_dir.join(entry.file_name()), meta));
+    }
+    let canon = std::fs::canonicalize(entry.path()).ok()?;
+    let meta = std::fs::metadata(&canon).ok()?;
+    Some((canon, meta))
+}
+
 /// Read ONE level of `dir` (canonicalized first): hidden names and OS junk skipped,
 /// dirs-then-files each natural-sorted, capped at `cap` entries (`truncated` reports the
 /// cut). `keep` names one child that stays listed even when the cap would cut it (the
@@ -487,13 +515,13 @@ fn scan_dir_keeping(
             });
             continue;
         }
-        // Canonical containment: read_dir + canonicalize follow symlinks, so without
-        // this check a symlink in the folder pointing elsewhere on disk would surface —
-        // and, once opened, be readable — for a file outside the folder the user actually
-        // listed. Dropped entries never reach `finish_listing`, so they are never shown.
-        let Ok(canon) = std::fs::canonicalize(entry.path()) else {
+        let Some((canon, meta)) = resolve_entry(&entry, &canon_dir) else {
             continue;
         };
+        // Canonical containment: a link is followed, so without this check a symlink in the
+        // folder pointing elsewhere on disk would surface — and, once opened, be readable —
+        // for a file outside the folder the user actually listed. Dropped entries never reach
+        // `finish_listing`, so they are never shown.
         if !canon.starts_with(&canon_dir) {
             continue;
         }
@@ -504,9 +532,6 @@ fn scan_dir_keeping(
         if canon == canon_dir {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(&canon) else {
-            continue;
-        };
         let is_dir = meta.is_dir();
         let modified = meta
             .modified()
@@ -736,8 +761,8 @@ mod network_folder_tests {
         fn record_write_target(&self, _: &Path) -> Result<(), String> {
             unimplemented!()
         }
-        fn grant_existing_file_path(&self, _: &Path) -> Result<String, String> {
-            unimplemented!()
+        fn grant_existing_file_path(&self, path: &Path) -> Result<String, String> {
+            Ok(path_to_string(path))
         }
         fn register_known_stored_path(&self, _: &str) -> Result<String, String> {
             unimplemented!()
@@ -903,6 +928,29 @@ mod network_folder_tests {
         let error = authorize_existing_for_read(r"\\evil\share\a.md", &Grants(&[GRANTED]))
             .expect_err("refused");
         assert!(error.contains("not authorized"), "{error}");
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_listing_opens_as_the_file_it_leads_to() {
+        let (_temp, db) = store();
+        let root = tempfile::tempdir().unwrap();
+        let (listed, outside) = (root.path().join("listed"), root.path().join("outside"));
+        for dir in [&listed.join("sub"), &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("a.md"), "text").unwrap();
+        }
+        let open = |path: &Path| {
+            explorer_open_file("test", &db, &Grants(&[]), &Docs, &path_to_string(path)).unwrap()
+        };
+        let entry = listed.join("sub").join("a.md");
+        let resolved = |path: &Path| path_to_string(&std::fs::canonicalize(path).unwrap());
+        assert_eq!(open(&entry), resolved(&entry));
+
+        std::fs::remove_dir_all(listed.join("sub")).unwrap();
+        explorer_tests::link_dir(&outside, &listed.join("sub"));
+
+        // The grant names the file really opened, never the listed path that now leads elsewhere.
+        assert_eq!(open(&entry), resolved(&outside.join("a.md")));
     }
 
     #[test]

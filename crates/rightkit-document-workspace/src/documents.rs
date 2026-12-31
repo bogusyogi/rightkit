@@ -97,7 +97,7 @@ pub trait DocumentBackend {
 #[cfg(test)]
 pub(crate) mod testing;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::testing::StubDocs;
     use super::DocumentBackend;
