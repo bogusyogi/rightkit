@@ -31,6 +31,8 @@ export interface ItemFormSources {
   /** Called with the saved item, or nothing after a move to trash. */
   onSaved: (saved?: ItemSummary) => void;
   words: ItemFormWords;
+  /** A secret to open the generator for as the form opens, such as `password` when a new one is asked for. */
+  generateFor?: string;
 }
 
 export interface ItemFormState {
@@ -57,7 +59,7 @@ export interface ItemFormState {
   busy: boolean;
 }
 
-export function createItemForm({ guard, client, save, item, onSaved, words }: ItemFormSources) {
+export function createItemForm({ guard, client, save, item, onSaved, words, generateFor }: ItemFormSources) {
   const store = createStore<ItemFormState>({
     templates: [],
     ready: false,
@@ -75,7 +77,7 @@ export function createItemForm({ guard, client, save, item, onSaved, words }: It
     extraSecrets: [],
     newSecretName: "",
     removed: new Set<string>(),
-    generatingFor: undefined,
+    generatingFor: generateFor,
     confirmDelete: false,
     error: "",
     busy: false,

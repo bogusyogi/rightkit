@@ -207,6 +207,13 @@ test("background: an empty or over-long item id is refused before the host is as
   assert.equal(f.asked("fill").length, 0);
 });
 
+test("background: a locked app without a ready device unlock says so, and an older app says nothing", async () => {
+  for (const [ready, expected] of [[false, false], [true, undefined], [undefined, undefined]] as const) {
+    const f = fake(undefined, undefined, (method) => method === "status" ? { exists: true, unlocked: false, device_unlock_ready: ready } : undefined);
+    assert.equal((await f.send({ type: "popup:state", tabId: TAB })).result?.deviceUnlock, expected);
+  }
+});
+
 test("background: the popup state is bounded by the app's limits and shows nothing under an agent session", async () => {
   const f = fake();
   const open = await f.send({ type: "popup:state", tabId: TAB });

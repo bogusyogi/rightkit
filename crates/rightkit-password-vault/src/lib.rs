@@ -109,9 +109,9 @@ pub use vault::{
     stage_web_chooser_index, update_web_chooser_index_for_item, CHOOSER_INDEX_FORMAT_VERSION,
 };
 pub use vault::{
-    Collection, CollectionKeyExport, Conflict, CustomField, FieldKind, HeadInfo, ImportOutcome,
-    ImportReport, ItemDraft, ItemKind, ItemMeta, ItemPatch, ItemSummary, PasswordChange,
-    PendingPassword, RecoveryMethod, RecoveryWrap, RevisionEnvelope, RootRotation, Section,
-    TrashedItem, Vault, VersionInfo, AGENT_COLLECTION, MAX_LOCAL_RECORD_BYTES, MAX_VAULT_BYTES,
-    MAX_VERSIONS, TOMBSTONE_RETENTION_SECS, TRASH_RETENTION_SECS,
+    Collection, CollectionKeyExport, Conflict, CustomField, FieldComparison, FieldKind, FieldPlace,
+    HeadInfo, ImportOutcome, ImportReport, ItemDraft, ItemKind, ItemMeta, ItemPatch, ItemSummary,
+    PasswordChange, PendingPassword, RecoveryMethod, RecoveryWrap, RevisionEnvelope, RootRotation,
+    Section, TrashedItem, Vault, VersionInfo, AGENT_COLLECTION, MAX_LOCAL_RECORD_BYTES,
+    MAX_VAULT_BYTES, MAX_VERSIONS, TOMBSTONE_RETENTION_SECS, TRASH_RETENTION_SECS,
 };

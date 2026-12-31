@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- `status` answers `device_unlock_ready` where the app says whether its device unlock is set up.
+
 ## 0.4.0
 
 - Breaking for whoever matches on them: `Code` and `UpstreamError` have `NotOffered` and `Conflict`, which reach the browser as `not_offered` and `conflict`. They were `internal` before, so that an extension could not tell a refusal that may pass.
