@@ -2,6 +2,7 @@
 //! is the last one posted to them, and each finished frame goes to a picture file. Never part of an installed app.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use super::bitmap::bitmap;
 
@@ -20,4 +21,16 @@ pub(super) fn keep_frame(name: &str, pixels: &[u32], stride: usize, width: usize
     if std::fs::write(&part, file).is_ok() {
         let _ = std::fs::rename(&part, folder.join(format!("{name}.bmp")));
     }
+}
+
+/// The one pointer of the process, in screen pixels: where the last posted move put it.
+static POINTER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+pub(super) fn post_pointer(at: Option<(i32, i32)>) {
+    *POINTER.lock().unwrap_or_else(PoisonError::into_inner) = at;
+}
+
+/// The pointer of an offscreen QA binary: the last one posted to an overlay, in physical screen pixels.
+pub fn pointer() -> Option<(i32, i32)> {
+    *POINTER.lock().unwrap_or_else(PoisonError::into_inner)
 }

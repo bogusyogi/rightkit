@@ -447,4 +447,25 @@ mod tests {
         assert_eq!(saved_apps(&item, &layout).len(), 1);
         assert!(scope(&app).is_ok_and(|s| item_matches(&s, &item, &layout)));
     }
+
+    #[test]
+    fn a_trashed_login_is_no_match() -> TestResult {
+        let layout = synthetic();
+        let web = target(Some("https://example.com"), true, None);
+        let vault_password = ["synthetic", "vault", "3"].join("-");
+        let login_password = ["synthetic", "pass", "4"].join("-");
+        let mut vault = Vault::create_in_memory(
+            &vault_password,
+            "Personal",
+            rightkit_password_vault::KdfParams::minimum(),
+        )?;
+        let draft = new_login_draft(&vault, &layout, &web, "Example", "person", &login_password)?;
+        let id = vault.save(draft, 1_000)?.id;
+        let found = update_candidate(&vault, &layout, &web, "person")?;
+        assert_eq!(found.map(|item| item.id), Some(id.clone()));
+        vault.trash(&id, 2_000)?;
+        assert!(update_candidate(&vault, &layout, &web, "person")?.is_none());
+        assert!(store::visible_items(&vault)?.is_empty());
+        Ok(())
+    }
 }

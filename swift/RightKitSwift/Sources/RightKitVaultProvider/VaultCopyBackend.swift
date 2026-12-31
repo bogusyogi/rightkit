@@ -114,8 +114,12 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
             throw ProviderError.needsApp(.notEnrolled)
         }
         guard rootKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
+        // A request that was ended asks for nothing, and does nothing with an approval that comes late.
+        try Task.checkCancellation()
         var key = try await rootKeys.read(reason: reason)
         defer { key.resetBytes(in: 0..<key.count) }
+        // After the wait, and directly before what may write.
+        try Task.checkCancellation()
         return try body(key)
     }
 
@@ -132,11 +136,14 @@ public struct VaultCopyBackend<Library: VaultCopyLibrary>: MasterPasswordBackend
               chooserKeys.indexKeyExists() else {
             throw ProviderError.needsApp(.notEnrolled)
         }
+        // A request that was ended asks for nothing, and does nothing with an approval that comes late.
+        try Task.checkCancellation()
         var pair = try await chooserKeys.readVaultAndIndexKeys(reason: reason)
         defer {
             pair.vaultKey.resetBytes(in: 0..<pair.vaultKey.count)
             pair.indexKey.resetBytes(in: 0..<pair.indexKey.count)
         }
+        try Task.checkCancellation()
         return try body(pair.vaultKey, pair.indexKey)
     }
 

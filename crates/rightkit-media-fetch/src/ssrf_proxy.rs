@@ -57,7 +57,9 @@ struct Shared {
 #[derive(Default)]
 struct Open {
     next: u64,
-    sockets: HashMap<u64, Vec<TcpStream>>,
+    /// The one handle of each socket, shared: Windows now and then answers "not connected" to a shutdown of a
+    /// duplicate of a socket opened by `connect_timeout`, and the connection stays open.
+    sockets: HashMap<u64, Vec<Arc<TcpStream>>>,
 }
 
 impl Shared {
@@ -163,7 +165,7 @@ impl Slot {
     }
 
     /// Ties `socket` to this connection; refused once the proxy is stopping.
-    fn hold(&self, socket: &TcpStream) -> io::Result<()> {
+    fn hold(&self, socket: &Arc<TcpStream>) -> io::Result<()> {
         let mut open = self.shared.open();
         if self.shared.stopped.load(Ordering::SeqCst) {
             return Err(io::Error::other("the proxy is stopping"));
@@ -171,12 +173,12 @@ impl Slot {
         open.sockets
             .entry(self.id)
             .or_default()
-            .push(socket.try_clone()?);
+            .push(socket.clone());
         Ok(())
     }
 
     /// Looks `host` up once, vets every address and connects to one of those.
-    fn reach(&self, host: &str, port: u16) -> Result<TcpStream, &'static str> {
+    fn reach(&self, host: &str, port: u16) -> Result<Arc<TcpStream>, &'static str> {
         let addrs = match self.shared.policy.resolve_vetted(host, port) {
             Ok(addrs) => addrs,
             Err(HttpError::AddressDenied { .. }) => return Err(REFUSED),
@@ -184,6 +186,7 @@ impl Slot {
         };
         for addr in addrs {
             if let Ok(upstream) = (self.shared.dial)(addr) {
+                let upstream = Arc::new(upstream);
                 self.hold(&upstream).map_err(|_| UNREACHABLE)?;
                 return Ok(upstream);
             }
@@ -220,7 +223,7 @@ fn endpoint(authority: &str, default_port: Option<u16>) -> Option<(String, u16)>
 }
 
 /// A message head up to and including its blank line, and the bytes read past it.
-fn read_head(from: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
+fn read_head(mut from: &TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut head = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
@@ -262,7 +265,7 @@ fn closing_head(first_line: &[u8], head: &[u8], drop: impl Fn(&[u8]) -> bool) ->
     out
 }
 
-fn answer(client: &mut TcpStream, status: &str) -> io::Result<()> {
+fn answer(mut client: &TcpStream, status: &str) -> io::Result<()> {
     client.write_all(
         format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
     )?;
@@ -271,30 +274,31 @@ fn answer(client: &mut TcpStream, status: &str) -> io::Result<()> {
 
 /// One connection: a `CONNECT` tunnel, or one plain `http://` request. A redirect is relayed,
 /// never followed, so the next hop comes back here as a request of its own.
-fn serve(slot: &Slot, mut client: TcpStream) -> io::Result<()> {
+fn serve(slot: &Slot, client: TcpStream) -> io::Result<()> {
+    let client = Arc::new(client);
     slot.hold(&client)?;
     client.set_read_timeout(Some(HEAD_TIMEOUT))?;
-    let (head, early) = read_head(&mut client)?;
+    let (head, early) = read_head(&client)?;
     client.set_read_timeout(None)?;
     let Ok(text) = std::str::from_utf8(&head) else {
-        return answer(&mut client, BAD_REQUEST);
+        return answer(&client, BAD_REQUEST);
     };
     let mut parts = text.split("\r\n").next().unwrap_or_default().split(' ');
     let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
     else {
-        return answer(&mut client, BAD_REQUEST);
+        return answer(&client, BAD_REQUEST);
     };
 
     if method == "CONNECT" {
         let Some((host, port)) = endpoint(target, None) else {
-            return answer(&mut client, REFUSED);
+            return answer(&client, REFUSED);
         };
-        let mut upstream = match slot.reach(&host, port) {
+        let upstream = match slot.reach(&host, port) {
             Ok(upstream) => upstream,
-            Err(status) => return answer(&mut client, status),
+            Err(status) => return answer(&client, status),
         };
-        client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
-        upstream.write_all(&early)?;
+        (&*client).write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
+        (&*upstream).write_all(&early)?;
         return relay(client, upstream, false);
     }
 
@@ -303,16 +307,16 @@ fn serve(slot: &Slot, mut client: TcpStream) -> io::Result<()> {
         .filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
         .and_then(|_| target.get(7..))
     else {
-        return answer(&mut client, REFUSED);
+        return answer(&client, REFUSED);
     };
     let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(at);
     let Some((host, port)) = endpoint(authority, Some(80)) else {
-        return answer(&mut client, REFUSED);
+        return answer(&client, REFUSED);
     };
-    let mut upstream = match slot.reach(&host, port) {
+    let upstream = match slot.reach(&host, port) {
         Ok(upstream) => upstream,
-        Err(status) => return answer(&mut client, status),
+        Err(status) => return answer(&client, status),
     };
     let slash = if path.starts_with('/') { "" } else { "/" };
     let first_line = format!("{method} {slash}{path} {version}\r\nHost: {authority}");
@@ -323,24 +327,28 @@ fn serve(slot: &Slot, mut client: TcpStream) -> io::Result<()> {
                 .get(..6)
                 .is_some_and(|name| name.eq_ignore_ascii_case(b"proxy-"))
     });
-    upstream.write_all(&forwarded)?;
-    upstream.write_all(&early)?;
+    (&*upstream).write_all(&forwarded)?;
+    (&*upstream).write_all(&early)?;
     relay(client, upstream, true)
 }
 
 /// Copies both directions until both end, or until neither has moved for [`IDLE_TIMEOUT`].
 /// `rewrite_response` marks the answer of a plain request as the connection's last.
-fn relay(client: TcpStream, upstream: TcpStream, rewrite_response: bool) -> io::Result<()> {
+fn relay(
+    client: Arc<TcpStream>,
+    upstream: Arc<TcpStream>,
+    rewrite_response: bool,
+) -> io::Result<()> {
     let seen = Arc::new(Mutex::new(Instant::now()));
     let (done, finished) = mpsc::channel();
     let pumps = [
-        (client.try_clone()?, upstream.try_clone()?, false),
-        (upstream.try_clone()?, client.try_clone()?, rewrite_response),
+        (client.clone(), upstream.clone(), false),
+        (upstream.clone(), client.clone(), rewrite_response),
     ];
-    for (mut from, mut to, rewrite) in pumps {
+    for (from, to, rewrite) in pumps {
         let (seen, done) = (seen.clone(), done.clone());
         thread::spawn(move || {
-            if pump(&mut from, &mut to, rewrite, &seen).is_ok() {
+            if pump(&from, &to, rewrite, &seen).is_ok() {
                 let _ = to.shutdown(Shutdown::Write);
             } else {
                 let _ = from.shutdown(Shutdown::Both);
@@ -367,8 +375,8 @@ fn relay(client: TcpStream, upstream: TcpStream, rewrite_response: bool) -> io::
 }
 
 fn pump(
-    from: &mut TcpStream,
-    to: &mut TcpStream,
+    mut from: &TcpStream,
+    mut to: &TcpStream,
     rewrite_response: bool,
     seen: &Mutex<Instant>,
 ) -> io::Result<()> {
@@ -452,7 +460,7 @@ mod tests {
                     stream.read_exact(&mut bytes).expect("read");
                     bytes
                 }
-                None => read_head(&mut stream).expect("head").0,
+                None => read_head(&stream).expect("head").0,
             };
             got.send(String::from_utf8_lossy(&bytes).into_owned())
                 .expect("report");
@@ -536,7 +544,7 @@ mod tests {
         stream
             .write_all(b"CONNECT public.example:443 HTTP/1.1\r\n\r\n")
             .expect("send");
-        let (head, _) = read_head(&mut stream).expect("established");
+        let (head, _) = read_head(&stream).expect("established");
         assert!(head.starts_with(b"HTTP/1.1 200"));
         stream.write_all(b"ping").expect("send");
         let mut back = String::new();

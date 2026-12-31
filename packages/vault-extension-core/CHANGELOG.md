@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- A sign-in that asks for the user name first is filled: after the person's click, a form with one clear user name field and no shown password gets the user name alone, and the password step after it is filled as before. A field counts with `autocomplete="username"`, with `autocomplete="email"` in a form that sends to a sign-in address, or with an unmistakable name and a submit button. Search, newsletter, comment, sign-up and recovery forms are not offered, nor is a page with a password field a person could see or reach (one that is not rendered, has no size, is fully transparent, or is `aria-hidden` with `tabindex="-1"` does not count, and is never filled on this step). The password is not fetched for this step: the name comes from the host's `matches`. The page agent also reports `otherControls` and `address`; a page script built from an earlier version is offered no name step. The same origin, frame, https and form target checks apply. `rightkit-vault-extension-wasm` 0.1.2.
+
 ## 0.5.0
 
 - `unlockInApp` asks the app to open the extension with the master password.

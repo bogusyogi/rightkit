@@ -16,7 +16,8 @@ import AppKit
 //  * Every fill needs a fresh verification of the person, which needs UI: the "without user interaction" entry point always
 //    answers `userInteractionRequired`, and the interactive one does the work.
 //  * The backend is always wrapped in `VerifiedBackend`, which checks fills and assertions (see it for registrations).
-//  * One request at a time, ended once. A second start while one runs is ignored.
+//  * One request at a time, each ended once. A second tap within a request is ignored; a new request from the system
+//    replaces the one before it.
 //  * A stale identity (the vault no longer holds the record) is removed from the identity store and the request is
 //    cancelled with `credentialIdentityNotFound`.
 
@@ -178,6 +179,42 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     /// Set by tests, which have no extension context.
     var cancelSystemRequest: ((NSError) -> Void)?
+    /// Set by tests: the system's context of the request being made.
+    var systemContext: (() -> NSExtensionContext)?
+    /// The context of the request not yet ended, if any.
+    private var unanswered: NSExtensionContext?
+    /// Counts the system's requests. What an earlier one showed or waits for does nothing for a later one.
+    private var requestNumber: UInt64 = 0
+
+    /// Every entry point of the system calls this first. An earlier request that is still open is dropped. One with a
+    /// context of its own is ended here; one that shares this request's context ends with it, once.
+    private func begin() {
+        #if canImport(UIKit)
+        let base: UIViewController = self
+        #else
+        let base: NSViewController = self
+        #endif
+        let context = systemContext?() ?? base.extensionContext
+        requestNumber &+= 1
+        if let earlier = unanswered, earlier !== context {
+            let code = openFailure != nil ? failureCode : .userCanceled
+            let error = NSError(domain: ASExtensionErrorDomain, code: code.rawValue)
+            if let cancelSystemRequest { cancelSystemRequest(error) } else { earlier.cancelRequest(withError: error) }
+        }
+        openFailure = nil
+        offerOpen = false
+        requests.end()
+        unanswered = context
+    }
+
+    /// `action`, only while the request that asks for it is still the one being served.
+    private func current(_ action: @escaping () -> Void) -> () -> Void {
+        let asked = requestNumber
+        return { [weak self] in
+            guard self?.requestNumber == asked else { return }
+            action()
+        }
+    }
 
     // A dismissed sheet keeps no key, and a failure still on screen ends its request. A subclass that overrides this
     // calls `super`.
@@ -195,6 +232,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     private func dismissed() {
         if openFailure != nil { return cancel(failureCode) }
+        unanswered = nil
         requests.end()
     }
 
@@ -242,10 +280,12 @@ open class VaultProviderController: ASCredentialProviderViewController {
     // MARK: Requests
 
     open override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
+        begin()
         cancel(.userInteractionRequired)
     }
 
     open override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
+        begin()
         showPhase(.verifying)
         if #available(iOS 18.0, macOS 15.0, *),
            let identity = credentialRequest.credentialIdentity as? ASOneTimeCodeCredentialIdentity {
@@ -261,10 +301,13 @@ open class VaultProviderController: ASCredentialProviderViewController {
     }
 
     open override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        begin()
+        let asked = requestNumber
         showPhase(.verifying)
         let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
         run(stale: nil) { backend in
             let candidates = try await backend.passwordCandidates(forServiceURLs: urls)
+            guard self.requestNumber == asked else { return nil }
             guard !candidates.isEmpty else {
                 self.offerNothing(for: serviceIdentifiers, oneTimeCodesOnly: false)
                 return nil
@@ -275,6 +318,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
     }
 
     open override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        begin()
         showPhase(.creatingPasskey)
         guard let request = registrationRequest as? ASPasskeyCredentialRequest,
               let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else {
@@ -290,9 +334,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
             supportedAlgorithms: request.supportedAlgorithms.map { $0.rawValue },
             excludedCredentialIDs: excludedIDs(of: request)
         )
-        presentNewPasskey(rpID: asked.rpID, userName: asked.userName, onCreate: { [weak self] in
+        presentNewPasskey(rpID: asked.rpID, userName: asked.userName, onCreate: current { [weak self] in
             self?.create(asked)
-        }, onCancel: { [weak self] in
+        }, onCancel: current { [weak self] in
             self?.cancel(.userCanceled)
         })
     }
@@ -327,17 +371,21 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     @available(iOS 18.0, macOS 15.0, *)
     open override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        begin()
+        let asked = requestNumber
         showPhase(.verifying)
         let urls = serviceIdentifiers.map { Self.serviceURL(of: $0) }
         run(stale: nil) { backend in
             let entries = try await backend.loginEntries(forServiceURLs: urls, codesOnly: true)
+            guard self.requestNumber == asked else { return nil }
             guard !entries.isEmpty else {
                 self.offerNothing(for: serviceIdentifiers, oneTimeCodesOnly: true)
                 return nil
             }
             self.presentEntries(entries, oneTimeCodesOnly: true, onSelect: { [weak self] entry, _ in
+                guard self?.requestNumber == asked else { return }
                 self?.completeCode(recordID: entry.recordID, serviceURL: entry.origin, stale: nil)
-            }, onCancel: { [weak self] in self?.cancel(.userCanceled) })
+            }, onCancel: self.current { [weak self] in self?.cancel(.userCanceled) })
             return nil
         }
     }
@@ -369,12 +417,16 @@ open class VaultProviderController: ASCredentialProviderViewController {
     #if os(iOS)
     @available(iOS 18.0, *)
     open override func prepareInterfaceForUserChoosingTextToInsert() {
+        begin()
+        let asked = requestNumber
         showPhase(.verifying)
         run(stale: nil) { backend in
             let entries = try await backend.loginEntries(forServiceURLs: [], codesOnly: false)
+            guard self.requestNumber == asked else { return nil }
             self.presentEntries(entries, oneTimeCodesOnly: false, onSelect: { [weak self] entry, field in
+                guard self?.requestNumber == asked else { return }
                 self?.insert(field, of: entry)
-            }, onCancel: { [weak self] in self?.cancel(.userCanceled) })
+            }, onCancel: self.current { [weak self] in self?.cancel(.userCanceled) })
             return nil
         }
     }
@@ -437,20 +489,22 @@ open class VaultProviderController: ASCredentialProviderViewController {
     @available(iOS 26.2, *)
     open override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
         // A save needs the person verified: that needs the sheet.
+        begin()
         cancel(.userInteractionRequired)
     }
 
     @available(iOS 26.2, *)
     open override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
+        begin()
         let service = savePasswordRequest.serviceIdentifier
         let url = Self.serviceURL(of: service)
         let request = PasswordSaveRequest(serviceURL: url,
                                           title: savePasswordRequest.title ?? "",
                                           user: savePasswordRequest.credential.user,
                                           password: savePasswordRequest.credential.password)
-        presentSavePassword(site: url, userName: request.user, onSave: { [weak self] in
+        presentSavePassword(site: url, userName: request.user, onSave: current { [weak self] in
             self?.save(request) { await self?.extensionContext.completeSavePasswordRequest() }
-        }, onCancel: { [weak self] in
+        }, onCancel: current { [weak self] in
             self?.cancel(.userCanceled)
         })
     }
@@ -458,6 +512,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
     @available(iOS 26.2, *)
     open override func performWithoutUserInteraction(generatePasswordsRequest: ASGeneratePasswordsRequest) {
         // Making a password reads nothing of the vault.
+        begin()
         guard let password = generatePassword(rules: generatePasswordsRequest.passwordFieldPasswordRules) else {
             cancel(.failed)
             return
@@ -467,19 +522,21 @@ open class VaultProviderController: ASCredentialProviderViewController {
 
     @available(iOS 26.2, *)
     open override func prepareInterface(for generatePasswordsRequest: ASGeneratePasswordsRequest) {
+        begin()
         guard let password = generatePassword(rules: generatePasswordsRequest.passwordFieldPasswordRules) else {
             cancel(.failed)
             return
         }
-        presentGeneratedPassword(password, onUse: { [weak self] in
+        presentGeneratedPassword(password, onUse: current { [weak self] in
             self?.complete(generated: password)
-        }, onCancel: { [weak self] in
+        }, onCancel: current { [weak self] in
             self?.cancel(.userCanceled)
         })
     }
 
     @available(iOS 26.2, *)
     private func complete(generated password: String) {
+        unanswered = nil
         extensionContext.completeGeneratePasswordRequest(
             results: [ASGeneratedPassword(kind: .strong, value: password)], completionHandler: nil)
     }
@@ -491,6 +548,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
     /// the system's request.
     func save(_ request: PasswordSaveRequest, finished: @escaping @MainActor () async -> Void) {
         showPhase(.saving)
+        let asked = requestNumber
         run(task: .save, stale: nil) { backend in
             guard self.offersPasswordUpdate else {
                 return await self.saved(try await backend.savePassword(request), request, finished)
@@ -499,6 +557,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
             case .saved(let id):
                 return await self.saved(id, request, finished)
             case .canUpdate(let candidate):
+                guard self.requestNumber == asked else { return nil }
                 self.offerUpdate(of: candidate, request, finished)
                 return nil
             }
@@ -509,11 +568,11 @@ open class VaultProviderController: ASCredentialProviderViewController {
                              _ finished: @escaping @MainActor () async -> Void) {
         offerOpen = true
         presentPasswordUpdate(site: request.serviceURL, userName: request.user, title: candidate.title,
-                              onUpdate: { [weak self] in
+                              onUpdate: current { [weak self] in
             self?.take(request, finished) { try await $0.updatePassword(request, replacing: candidate) }
-        }, onSaveNew: { [weak self] in
+        }, onSaveNew: current { [weak self] in
             self?.take(request, finished) { try await $0.savePassword(request) }
-        }, onCancel: { [weak self] in
+        }, onCancel: current { [weak self] in
             // Once a choice is being written, it is too late to cancel it.
             guard let self, self.offerOpen else { return }
             self.cancel(.userCanceled)
@@ -608,6 +667,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
     public final func cancel(_ code: ASExtensionError.Code) {
         openFailure = nil
         offerOpen = false
+        unanswered = nil
         requests.end()
         let error = NSError(domain: ASExtensionErrorDomain, code: code.rawValue)
         if let cancelSystemRequest { return cancelSystemRequest(error) }
@@ -635,7 +695,13 @@ open class VaultProviderController: ASCredentialProviderViewController {
             report(.unavailable, ending: .failed)
             return
         }
-        requests.run(environment.backend, stale: stale, work)
+        requests.run(environment.backend, stale: stale) { [weak self] backend in
+            guard let completion = try await work(backend) else { return nil }
+            return {
+                self?.unanswered = nil
+                await completion()
+            }
+        }
     }
 
     @MainActor
@@ -644,7 +710,9 @@ open class VaultProviderController: ASCredentialProviderViewController {
         case .userCancelled?:
             cancel(.userCanceled)
         case .recordNotFound?:
+            let asked = requestNumber
             if let stale, let sync = environment?.identitySync { await sync.forget(stale) }
+            guard requestNumber == asked else { return }
             report(.notFound, ending: .credentialIdentityNotFound)
         case .needsApp(let reason)?:
             presentNeedsApp(reason)
@@ -658,15 +726,16 @@ open class VaultProviderController: ASCredentialProviderViewController {
         let sites = services.map { service in
             service.type == .domain ? service.identifier : URL(string: service.identifier)?.host() ?? service.identifier
         }
-        presentNoMatch(sites: sites, oneTimeCodesOnly: oneTimeCodesOnly, onClose: { [weak self] in
+        presentNoMatch(sites: sites, oneTimeCodesOnly: oneTimeCodesOnly, onClose: current { [weak self] in
             self?.cancel(.credentialIdentityNotFound)
         })
     }
 
     private func offerCandidates(_ candidates: [PasswordIdentityRecord], serviceURLs: [String]) {
         let origins = serviceURLs.compactMap(ServiceOrigin.normalize)
+        let asked = requestNumber
         presentCandidates(candidates, onSelect: { [weak self] chosen in
-            guard let self else { return }
+            guard let self, self.requestNumber == asked else { return }
             // The service the chosen login is saved for among the ones the system asked about. The vault compares the
             // exact origin again before releasing the password.
             guard let origin = origins.first(where: { chosen.origins.contains($0) }) else {
@@ -679,7 +748,7 @@ open class VaultProviderController: ASCredentialProviderViewController {
                 password: PasswordFillRequest(recordID: chosen.recordID, serviceURL: origin, expectedUser: chosen.user),
                 stale: nil
             )
-        }, onCancel: { [weak self] in
+        }, onCancel: current { [weak self] in
             self?.cancel(.userCanceled)
         })
     }

@@ -309,7 +309,7 @@ recorded in the `swift` section of `ci/published-versions.json`.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/bogusyogi/rightkit", exact: "0.22.0"),
+    .package(url: "https://github.com/bogusyogi/rightkit", exact: "0.23.1"),
 ],
 targets: [
     .target(name: "YourApp", dependencies: [

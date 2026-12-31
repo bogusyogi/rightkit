@@ -62,6 +62,7 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         let target = try Self.encode(SaveTarget(webOrigin: login.origin.origin, originFrameworkVerified: true))
         var key = try await release()
         defer { key.resetBytes(in: 0..<key.count) }
+        try Task.checkCancellation()
         return try VaultCopyAnswer.decode(SavedAnswer.self) {
             try library.saveLogin(path: vaultURL.path, key: key, targetJSON: target, title: login.title,
                                   username: login.username, password: login.password)
@@ -95,6 +96,7 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         let target = try Self.encode(SaveTarget(webOrigin: login.origin.origin, originFrameworkVerified: true))
         var key = try await releaseKey(reason: reasons.saveLogin)
         defer { key.resetBytes(in: 0..<key.count) }
+        try Task.checkCancellation()
         return try VaultCopyAnswer.decode(SavedAnswer.self) {
             try library.updateLogin(path: vaultURL.path, key: key, targetJSON: target, recordID: candidate.recordID,
                                     revision: candidate.revision, username: login.username, password: login.password)
@@ -131,6 +133,7 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
         let creation = try Self.encode(CreationOptions(request: request, challenge: Base64URL.encode(challenge)))
         var key = try await release()
         defer { key.resetBytes(in: 0..<key.count) }
+        try Task.checkCancellation()
         let created = try VaultCopyAnswer.decode(CreatedAnswer.self) {
             try library.createPasskey(path: vaultURL.path, key: key, callerJSON: caller, creationJSON: creation,
                                       userVerified: true)
@@ -148,6 +151,8 @@ public struct VaultWriter<Library: VaultCopyLibrary>: Sendable {
             throw ProviderError.needsApp(.notEnrolled)
         }
         guard rootKeys.isStored(for: vaultURL) else { throw MasterPasswordLimit.keyNotStored(vaultURL) }
+        // A request that was ended asks for nothing.
+        try Task.checkCancellation()
         return try await rootKeys.read(reason: reason)
     }
 

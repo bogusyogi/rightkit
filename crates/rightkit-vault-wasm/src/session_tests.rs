@@ -111,6 +111,11 @@ fn a_changed_header_or_file_does_not_open() -> TestRes {
     )?;
     assert_eq!(
         code_of(Core::open(&changed, secret(PASSWORD))),
+        Some(Code::Format)
+    );
+    // Only somebody with the password learns that the file is damaged.
+    assert_eq!(
+        code_of(Core::open(&changed, secret(OTHER))),
         Some(Code::UnlockFailed)
     );
     Ok(())

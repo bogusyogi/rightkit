@@ -51,7 +51,7 @@
     "crates/rightkit-agent-server": 42089,
     "crates/rightkit-browser": 21108,
     "crates/rightkit-dictation-inference": 21714,
-    "crates/rightkit-dictation-pill": 20347,
+    "crates/rightkit-dictation-pill": 20340,
     "crates/rightkit-dictation-runtime": 22547,
     "crates/rightkit-dictation-tauri": 20987,
     "crates/rightkit-disk-cleanup": 26752,
