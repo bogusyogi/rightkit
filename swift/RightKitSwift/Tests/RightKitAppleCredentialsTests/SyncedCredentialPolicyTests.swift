@@ -196,4 +196,23 @@ final class SyncedCredentialPolicyTests: XCTestCase {
         XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .seededRemote)
         XCTAssertNotNil(backend)
     }
+
+    /// The same text, typed in again after the deletion, is a credential saved after it.
+    func testTheSameKeyEnteredAgainAfterTheDeletionStays() throws {
+        for removedFirst in [false, true] {
+            let cloud = InMemoryAppleCredentialBackend()
+            let (b, _) = device(cloud)
+            cloud.now = { Date(timeIntervalSinceNow: -3600) }
+            b.setSyncEnabled(true, accounts: [])
+            try b.write("same-key", account: "openai").get()
+            b.setSyncEnabled(false, accounts: ["openai"])
+            if removedFirst { try b.write("", account: "openai").get() }
+            try b.store.delete("openai", scope: .synced).get()
+            let deleted = SyncedCredentialReconciler.deletionRecord(at: Date(timeIntervalSinceNow: -1800))
+            try b.deletionRecords.write(deleted, account: "openai", scope: .synced).get()
+            try b.write("same-key", account: "openai").get()
+            XCTAssertEqual(b.setSyncEnabled(true, accounts: ["openai"])["openai"], .seededRemote)
+            XCTAssertEqual(b.read("openai"), "same-key")
+        }
+    }
 }

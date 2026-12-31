@@ -160,6 +160,7 @@ public struct SyncedCredentialReconciler: Sendable {
     }
 
     private func copyDown(_ synced: String, account: String) -> Result<Void, AppleCredentialError> {
+        if case let .failure(error) = deletionRecords.delete(account, scope: .device) { return .failure(error) }
         if let saved = (try? store.modificationDate(account, scope: .synced).get()).flatMap({ $0 }) {
             let note = "copied \(SyncedCredentialPolicy.digest(of: synced)) \(saved.timeIntervalSince1970)"
             if case let .failure(error) = deletionRecords.write(note, account: account, scope: .device) {
@@ -284,6 +285,7 @@ public struct SyncedCredentialReconciler: Sendable {
     /// stored. With sync off a synchronized copy that cannot be reached is no failure (the app may
     /// have no iCloud Keychain); one that is found is.
     public func removeCopies(_ account: String) -> Result<Void, AppleCredentialError> {
+        if lenientOrigin(account) != nil { _ = deletionRecords.delete(account, scope: .device) }
         let removed = store.deleteEverywhere(account)
         guard !isSyncEnabled, case .failure = removed,
               case .success(false) = store.exists(account, scope: .device) else { return removed }
@@ -305,7 +307,11 @@ public struct SyncedCredentialReconciler: Sendable {
             }
             return removeCopies(account)
         }
-        guard isSyncEnabled else { return store.write(trimmed, account: account, scope: .device) }
+        guard isSyncEnabled else {
+            // Saved by the person now, also when it is the value that was copied down before.
+            if case let .failure(error) = deletionRecords.delete(account, scope: .device) { return .failure(error) }
+            return store.write(trimmed, account: account, scope: .device)
+        }
         let saved = store.write(trimmed, account: account, scope: .synced)
         if case .success = saved { _ = deletionRecords.delete(account, scope: .synced) }
         return saved
