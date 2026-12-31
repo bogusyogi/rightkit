@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- Fixed: a document that finished loading took the caret from the field the user was typing in, so the next words went into the document. It now takes the focus only when no other text field has it.
+
 ## 0.2.5
 
 - Fixed: loading a file told a host that holds the comment list that it was empty, so a host that saves the list lost its threads. The list is reported once a file opened in the editor has loaded.

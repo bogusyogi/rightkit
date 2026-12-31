@@ -71,6 +71,7 @@ import { usePagedEditorRefApi } from './hooks/usePagedEditorRefApi';
 import { useLayoutTriggers } from './hooks/useLayoutTriggers';
 import { TableInsertButton } from './overlays/TableInsertButton';
 import { HyperlinkPopup, type HyperlinkPopupData } from '../ui/HyperlinkPopup';
+import { isTypingOutside } from './isTypingOutside';
 
 export { DEFAULT_PAGE_WIDTH };
 
@@ -617,6 +618,8 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
         if (!readOnly) {
           // Use requestAnimationFrame to ensure DOM is ready
           requestAnimationFrame(() => {
+            // The page can be ready long after the user moved on: their next words must not land in it.
+            if (isTypingOutside(view.dom)) return;
             view.focus();
             setIsFocused(true);
           });
