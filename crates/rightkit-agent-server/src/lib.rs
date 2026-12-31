@@ -132,6 +132,7 @@ pub(crate) use rightkit_agent_server_log::evo_db;
 pub(crate) use rightkit_agent_server_projects::api_workspace;
 pub(crate) use rightkit_agent_server_projects::api_worktree_pool;
 pub(crate) use rightkit_agent_server_runtime::doctor;
+#[cfg(test)]
 pub(crate) use rightkit_agent_server_state::daemon_state;
 pub(crate) use rightkit_agent_server_supervision::cli_presence;
 pub(crate) use rightkit_agent_server_supervision::daemon;
@@ -160,7 +161,6 @@ pub(crate) use rightkit_agent_server_log::trajectory;
 pub(crate) use rightkit_agent_server_state::session_release;
 pub(crate) use rightkit_agent_server_state::telegram_task;
 pub(crate) use rightkit_agent_server_stdio::rpc_mode;
-pub(crate) use rightkit_agent_server_tui::tui_host;
 pub(crate) use rightkit_agent_server_tui::tui_image_input;
 pub(crate) use rightkit_agent_server_workflow::workflow;
 

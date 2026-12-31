@@ -1,4 +1,4 @@
-use crate::api::{self, build_router, now_iso, DaemonState, SharedStorage};
+use crate::api::{build_router, now_iso, DaemonState, SharedStorage};
 use crate::cli::{
     AppCommand, Cli, Command, CompletionShell, DebugCommand, DiagnosticsCommand, ExecpolicyCommand,
     FeaturesCommand, ImportSource, LaunchCli, McpCommand, OutputFormat, PluginCommand,

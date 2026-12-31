@@ -74,4 +74,5 @@ tempfile = { version = "3" }
 libc = { version = "0.2" }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 rightkit-child-process = { version = "0.5.24", path = "../rightkit-child-process" }

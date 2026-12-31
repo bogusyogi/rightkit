@@ -26,3 +26,6 @@ rightkit-agents = { version = "0.4.1", path = "../rightkit-agents", features = [
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { workspace = true }
 tracing = { version = "0.1" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

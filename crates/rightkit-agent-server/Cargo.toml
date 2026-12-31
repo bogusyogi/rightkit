@@ -116,8 +116,6 @@ rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agen
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects", features = ["route-sources"] }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access", features = ["route-sources"] }
 rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state", features = ["test-support"] }
-# A paused clock for the waits that end after minutes.
-tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
