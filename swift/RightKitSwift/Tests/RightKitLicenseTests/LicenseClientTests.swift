@@ -439,13 +439,16 @@ private actor ReplacedLicenseStore: LicenseStore {
     let token = signedToken(key, deviceID: LicenseActivationClient.deviceIDHash("device-a"))
     let old = StoredLicense(status: "active", deviceId: "device-a", activationToken: "old", signedToken: token, leaseId: "lease-1")
     let new = StoredLicense(status: "active", deviceId: "device-a", activationToken: "new", signedToken: token, leaseId: "lease-2")
-    // Replaced during the wait, or only when the old answer is about to be saved and that fails.
-    for records in [[old, new], [old, old, new]] {
+    var renewed = old
+    renewed.validUntil = "2033-05-18T03:33:20Z"
+    // Replaced during the wait, or only when the old answer is about to be saved and that fails. The
+    // same lease, renewed by another refresh meanwhile, is the license the server has just revoked.
+    for (records, granted) in [([old, new], true), ([old, old, new], true), ([old, renewed], false)] {
         let store = ReplacedLicenseStore(records)
         let resolver = StoredLicenseResolver(
             client: client(server, store: store, device: "device-a", publicKey: pubKey(key)),
             publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
-        #expect(await resolver.resolve()?.isPro == true, "\(records.count) reads")
+        #expect(await (resolver.resolve()?.isPro == true) == granted, "\(records.map { $0.leaseId ?? "" }) \(records.count) reads")
     }
 }
 

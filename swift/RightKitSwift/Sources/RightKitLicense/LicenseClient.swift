@@ -691,14 +691,21 @@ public struct LicenseActivationClient: Sendable {
         let answer = try? await fetchRefresh(for: current)
         // An activation or a removal during the wait owns the record; the answer was about the old one.
         let latest = await store.load()
-        guard let answer, latest == current else { return latest }
+        guard let answer, Self.isSameLicense(latest, current) else { return latest }
         if answer.shouldPersist {
             do { try await store.save(answer.license) } catch {
                 let kept = await store.load()
-                if kept != current { return kept }
+                if !Self.isSameLicense(kept, current) { return kept }
             }
         }
         return answer.license
+    }
+
+    /// The same lease, or the same activation of a record without one. A renewal that landed meanwhile
+    /// changes the record, not the license, and does not outweigh a revocation of it.
+    private static func isSameLicense(_ one: StoredLicense?, _ other: StoredLicense) -> Bool {
+        guard let one, one.deviceId == other.deviceId, one.leaseId == other.leaseId else { return false }
+        return other.leaseId != nil || one.activationToken == other.activationToken
     }
 
     private func fetchLegacyRefresh(for current: StoredLicense, activationToken token: String) async throws -> LicenseRefreshResult {
