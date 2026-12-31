@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Requires `rightkit-vault-provider` 0.2.4. ABI 10 is unchanged.
+
 ## 0.6.0
 
 - **Breaking:** ABI 10. Adds `rkvp_login_update_candidate` and `rkvp_update_login` (both defined by `export_layout_abi!`) and `RKVP_ITEM_CHANGED`. No earlier call changed.

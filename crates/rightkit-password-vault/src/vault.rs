@@ -1318,8 +1318,8 @@ impl Vault {
         Ok(())
     }
 
-    /// Open the key hierarchy with the master password. A wrong password and an altered file both answer
-    /// `UnlockFailed`.
+    /// Open the key hierarchy with the master password. A wrong password answers `UnlockFailed`, as does an altered
+    /// header or root key wrap. A right password over a file that is damaged past them answers `Format("damaged")`.
     pub fn unlock(&mut self, password: &str) -> Result<()> {
         self.ensure_record_current()?;
         let master =
@@ -1344,7 +1344,16 @@ impl Vault {
         };
         let root =
             unwrap_key(next.opening(), &aad, &pending.root_key).map_err(|_| Error::UnlockFailed)?;
-        self.unlock_with_root(root)
+        self.unlock_proven(root)
+    }
+
+    /// `unlock_with_root` for a root the password opened: the person has proved who they are, so what fails now is the
+    /// file.
+    fn unlock_proven(&mut self, root: Key) -> Result<()> {
+        self.unlock_with_root(root).map_err(|e| match e {
+            Error::UnlockFailed => Error::Format("damaged"),
+            other => other,
+        })
     }
 
     /// The unconfirmed change, unless the header it was made from has since been replaced.
@@ -1358,7 +1367,7 @@ impl Vault {
     pub fn unlock_with_master_keys(&mut self, master: MasterKeys) -> Result<()> {
         self.ensure_record_current()?;
         let root = self.root_under(&master)?;
-        self.unlock_with_root(root)?;
+        self.unlock_proven(root)?;
         if let Some(unlocked) = &mut self.unlocked {
             unlocked.master = Some(master);
         }

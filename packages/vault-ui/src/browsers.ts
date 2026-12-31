@@ -7,7 +7,8 @@ import type { EngineCall } from "./engine.js";
 /** The commands of the browser client. */
 export type BrowserCommand =
   | "browser.install" | "browser.remove" | "browser.status"
-  | "vault.browser.pairings" | "vault.browser.pair_decide" | "vault.browser.unpair";
+  | "vault.browser.pairings" | "vault.browser.pair_decide" | "vault.browser.unpair"
+  | "vault.browser.never_list" | "vault.browser.never_remove";
 
 /** A browser's extension by its pairing key. `code` is the six digits its pop-up shows. */
 export interface PairingRequest {
@@ -41,6 +42,10 @@ export function createBrowserClient(call: EngineCall<BrowserCommand>) {
     pairings: () => call<Pairings>("vault.browser.pairings"),
     decide: async (key: string, approve: boolean): Promise<void> => void (await call("vault.browser.pair_decide", { key, approve })),
     unpair: async (key: string): Promise<void> => void (await call("vault.browser.unpair", { key })),
+    /** The sites "never for this site" was chosen on. */
+    neverSites: async (): Promise<string[]> => (await call<{ origins: string[] }>("vault.browser.never_list")).origins,
+    /** Saving is offered on the site again. */
+    allowSite: async (origin: string): Promise<void> => void (await call("vault.browser.never_remove", { origin })),
   };
 }
 

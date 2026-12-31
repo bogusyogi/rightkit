@@ -14357,7 +14357,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-device-link-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-app-cli",
@@ -15587,7 +15587,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -16110,7 +16110,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -17582,7 +17582,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17621,7 +17621,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-extension-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "data-encoding",
  "js-sys",
@@ -17727,7 +17727,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
@@ -17750,7 +17750,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider-ffi"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-android",

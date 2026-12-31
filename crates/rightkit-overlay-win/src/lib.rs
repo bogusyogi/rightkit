@@ -114,6 +114,8 @@ pub use paint::{
     bar_rects, Align, BarStyle, Font, GlassBorder, GlassHighlight, GlassStyle, PaintCtx,
 };
 pub use path::{parse_svg_path, rounded_rect_path, transform as transform_path, PathCmd};
+#[cfg(windows)]
+pub use win::pointer_position;
 pub use window::{
     present_to, Backdrop, OverlayConfig, OverlayError, OverlayHandle, OverlayWindow, Painter,
     EVENT_CHANNEL_CAPACITY,

@@ -1226,11 +1226,13 @@ impl VaultCommands {
     /// cannot be written yet waits; it never changes the command's answer.
     fn observe(&self, method: &str, result: &JobResult<Value>) {
         let ok = result.is_ok();
+        // A damaged vault opened with the right password is not a wrong attempt.
+        let damaged = matches!(result, Err(e) if e.code == "vault_format");
         let kind = match method {
             "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" if ok => {
                 EventKind::Unlocked
             }
-            "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" => {
+            "vault.unlock" | "vault.unlock_device" | "vault.extension.unlock" if !damaged => {
                 EventKind::UnlockFailed
             }
             "vault.lock" if ok => EventKind::Locked,

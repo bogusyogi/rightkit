@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed on Windows: a connection of the download proxy could stay open after its other end had closed, until the idle limit.
+
 ## 0.3.1
 
 - A remote yt-dlp run (download and playlist listing) goes through a loopback proxy that lives for that run: every destination, redirect hops included, is resolved once, held to the public-web address policy and connected by the vetted address.

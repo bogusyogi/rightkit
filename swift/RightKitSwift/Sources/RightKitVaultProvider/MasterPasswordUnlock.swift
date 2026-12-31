@@ -111,6 +111,8 @@ final class ProviderRequests {
     private var busy = false
     private var session: MasterPasswordSession?
     private var expiry: Task<Void, Never>?
+    /// The work of the request now served. Only `end` cancels it.
+    private var running: Task<Void, Never>?
     /// Counts the ends. What started before one may not ask, keep a key or go on.
     private var ticket: UInt64 = 0
     /// One sheet is one of these, so this bounds the guesses a sheet takes.
@@ -135,38 +137,45 @@ final class ProviderRequests {
         expiry = nil
         let started = ticket
         let verified = VerifiedBackend(session?.backend ?? backend)
-        Task { @MainActor in
+        running = Task { @MainActor in
             do {
                 let completion = try await work(verified)
-                // Ended meanwhile: cancelled or dismissed, so there is nobody to answer.
-                guard self.ticket == started else {
-                    self.busy = false
-                    return
-                }
+                // Ended meanwhile: cancelled, dismissed or replaced, so there is nobody to answer.
+                guard self.ticket == started else { return }
                 if let completion {
-                    self.end()
+                    self.drop()
+                    let answering = self.ticket
                     // Still busy while the system is answered, so that no second answer starts.
                     await completion()
-                    self.busy = false
+                    if self.ticket == answering { self.busy = false }
                 } else {
                     self.busy = false
                     self.restartExpiry()
                 }
             } catch ProviderError.needsApp(.deviceUnlockOff) where backend is any MasterPasswordBackend {
-                self.busy = false
                 guard self.ticket == started else { return }
-                self.end()
+                self.busy = false
+                self.drop()
                 self.ask(wrong: false, backend, stale: stale, work)
             } catch {
-                self.busy = false
                 guard self.ticket == started else { return }
-                self.end()
+                self.busy = false
+                self.drop()
                 await self.failed(error, stale)
             }
         }
     }
 
+    /// Ends the request: what still runs for it is cancelled, so it shows no prompt, writes nothing and answers
+    /// nothing, and the next one may start.
     func end() {
+        running?.cancel()
+        running = nil
+        drop()
+        busy = false
+    }
+
+    private func drop() {
         ticket &+= 1
         expiry?.cancel()
         expiry = nil
@@ -193,27 +202,28 @@ final class ProviderRequests {
                       _ work: @escaping Work) {
         guard !busy, ticket == asked, let backend = backend as? any MasterPasswordBackend else { return }
         busy = true
-        Task { @MainActor in
+        running = Task { @MainActor in
             do {
                 // The derivation is slow: off the main thread.
                 let opened = try await Task.detached { try backend.session(password: password) }.value
-                self.busy = false
                 guard self.ticket == asked else { return opened.end() }
+                self.busy = false
                 self.session = opened
                 self.run(backend, stale: stale, work)
             } catch ProviderError.needsApp(.vaultKeyMismatch) {
-                self.busy = false
                 guard self.ticket == asked else { return }
+                self.busy = false
                 self.wrongPasswords += 1
                 guard self.wrongPasswords < Self.wrongPasswordLimit else {
-                    self.end()
+                    // Not `end()`: that would cancel this task before it has answered.
+                    self.drop()
                     await self.failed(ProviderError.needsApp(.tooManyWrongPasswords), stale)
                     return
                 }
                 self.ask(wrong: true, backend, stale: stale, work)
             } catch {
-                self.busy = false
                 guard self.ticket == asked else { return }
+                self.busy = false
                 await self.failed(error, stale)
             }
         }

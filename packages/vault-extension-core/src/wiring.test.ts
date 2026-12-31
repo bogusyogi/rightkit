@@ -55,7 +55,11 @@ test("background: each fill runs through the fill transaction, one host answer a
     const deliver = spec.slice(spec.indexOf("async fn deliver("));
     assert.equal(count(spec, one.method), 1, one.spec);
     assert.equal(count(ask, one.method), 1, one.spec);
-    assert.equal(count(deliver, /self\s*\.bg\s*\.(write|deliver_plan)\(\s*self\.tab,\s*target,/), 1, one.spec);
+    // A login fill has two ways that exclude each other: a user name step ends with its own write.
+    const nameStep = one.spec === "LoginFill" ? between(deliver, "Chosen::UserName(step) =>", "};") : "";
+    if (nameStep) assert.match(nameStep, /return self\.bg\.write\(self\.tab, target, message\)\.await;\s*\}\s*$/);
+    assert.equal(count(nameStep, /password/i), 0, one.spec);
+    assert.equal(count(deliver.replace(nameStep, ""), /self\s*\.bg\s*\.(write|deliver_plan)\(\s*self\.tab,\s*target,/), 1, one.spec);
   }
   assert.equal(count(background, /"profile_fill"/), 2);
   assert.equal(count(background, /"fill"/), 1);
