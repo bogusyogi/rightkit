@@ -1956,6 +1956,22 @@ final class VaultViewModelsTests: XCTestCase {
         let restarted = VaultPhoneSync(library: phoneLib, vaultURL: vaultURL, session: session,
                                        deviceKeys: deviceStore, defaults: defaults)
         XCTAssertEqual(restarted.lastSyncedAt, synced)
+
+        // A pass that broke off may have sent some: no count is better than an old one.
+        phoneLib.nextSyncReply = "no answer"
+        await phoneSync.sync(manual: true)
+        XCTAssertNil(phoneSync.waitingToUpload)
+        XCTAssertEqual(phoneSync.lastSyncedAt, synced)
+    }
+
+    func testARequestIsClearedInTheBufferThatWasSent() {
+        let request = VaultOneUseRequest(Data(repeating: 0x5A, count: 4096))
+        let sentFrom = request.use { $0.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) } }
+        request.withBytes { left in
+            XCTAssertEqual(UInt(bitPattern: left.baseAddress), sentFrom)
+            XCTAssertEqual(left.count, 4096)
+            XCTAssertTrue(left.allSatisfy { $0 == 0 })
+        }
     }
 
     @MainActor

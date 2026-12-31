@@ -284,6 +284,8 @@ public final class VaultPhoneSync {
             if current {
                 state = .problem("Could not sync.")
                 blockedBy = nil
+                // It may have sent some of them.
+                waitingToUpload = nil
             }
             return .notSent
         }

@@ -4,6 +4,7 @@
 
 - Fixed (`RightKitAppleCredentials`): with sync on, a credential deleted on one device is gone on the others. The copy a device kept from before the deletion is no longer returned or published again, and is erased; `reconcile` reports `.erased`. A credential saved after the deletion stays. With sync off nothing changes.
 - Added (`RightKitAppleCredentials`): `modificationDate` on `AppleCredentialBackend` (default nil) and `AppleCredentialStore`.
+- Fixed (`RightKitVaultProvider`): `VaultPhoneAccount` clears the request it sent, not a copy of it. `VaultPhoneSync.waitingToUpload` is nil after a pass that broke off.
 
 ## 0.24.0 - 2026-12-31
 
