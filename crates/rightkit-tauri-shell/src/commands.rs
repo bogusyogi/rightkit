@@ -882,7 +882,7 @@ pub fn rk_shell_badge(
     guard_command(&webview, "rk_shell_badge")?;
     let n = state.notifications.set_badge(count);
     if let Some(w) = shell_window(&app, &state.main_label) {
-        w.set_badge_count((n > 0).then_some(i64::from(n)))
+        crate::count_badge::show(&w.as_window(), n)
             .map_err(|e| ShellError::Other(format!("set badge count: {e}")))?;
     }
     Ok(n)
