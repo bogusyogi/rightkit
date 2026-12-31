@@ -2,6 +2,7 @@
 
 ## 0.4.8
 
+- Fixed (macOS): the tooltip of a hovered control still showed in about half of the hidden sessions. AppKit no longer shows any there.
 - Fixed: a line break in typed text is the Return key. On Windows it was dropped, so two lines typed into a text area became one.
 
 ## 0.4.7

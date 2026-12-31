@@ -564,14 +564,15 @@ unsafe fn dispatch_key(
     Ok(())
 }
 
-/// AppKit draws a tooltip as a window of its own, on the screen even when the app's window is not. A hidden session waits a
-/// day for one. The value is registered for this process alone and saved nowhere.
+/// AppKit draws a tooltip as a window of its own, on the screen even when the app's window is not. In a hidden session the
+/// one method that shows it does nothing. A longer delay is not enough: AppKit has a second, quick one.
 pub fn mute_tooltips() {
+    unsafe extern "C" fn show_nothing(_: Id, _: Sel, _: Id) {}
     unsafe {
-        let day = msg!(Id; class("NSNumber"), "numberWithInteger:", i64 = 86_400_000);
-        let values = msg!(Id; class("NSDictionary"), "dictionaryWithObject:forKey:", Id = day, Id = nsstring("NSInitialToolTipDelay"));
-        let defaults = msg!(Id; class("NSUserDefaults"), "standardUserDefaults");
-        msg!((); defaults, "registerDefaults:", Id = values);
+        let shows = class_get_instance_method(class("NSToolTipManager"), sel("displayToolTip:"));
+        if !shows.is_null() {
+            method_set_implementation(shows, show_nothing as *const c_void);
+        }
     }
 }
 

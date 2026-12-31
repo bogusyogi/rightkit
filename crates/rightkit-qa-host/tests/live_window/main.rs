@@ -159,7 +159,7 @@ mod mac {
         }
     }
 
-    /// On CI only: the second half shows a real tooltip, which proves that the first half could have.
+    /// On CI only: it first shows a real tooltip, which proves that the muted half could have failed.
     fn a_hidden_session_shows_no_tooltip(win: &Win) {
         if std::env::var_os("CI").is_none() {
             return;
@@ -170,15 +170,25 @@ mod mac {
                 order(win, "move", json!({"x": x, "y": y})).unwrap();
             }
         };
+        let most_shown = |within: u64| {
+            let end = Instant::now() + Duration::from_millis(within);
+            let mut most = 0;
+            while Instant::now() < end {
+                most = most.max(tooltips_shown(win, true));
+                sleep(100);
+            }
+            most
+        };
+        tooltips_shown(win, true);
         hover(50);
-        sleep(4000);
-        assert_eq!(tooltips_shown(win, true), 0);
-        hover(230);
-        sleep(2000);
-        println!(
-            "    tooltips after the delay was cut: {}",
-            tooltips_shown(win, false)
-        );
+        assert_eq!(most_shown(5000), 1, "this Mac shows no tooltip at all");
+        mute_tooltips();
+        hover(500);
+        sleep(3000);
+        for y in [50, 230, 50, 230] {
+            hover(y);
+            assert_eq!(most_shown(2000), 0, "a muted tooltip was shown");
+        }
     }
 
     fn a_click_is_confirmed_and_seen_once(win: &Win) {
@@ -288,7 +298,9 @@ mod mac {
             .build(mock_context(noop_assets()))
             .expect("app");
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
-        mute_tooltips();
+        if std::env::var_os("CI").is_none() {
+            mute_tooltips();
+        }
         let win = WebviewWindowBuilder::new(
             &app,
             "main",
