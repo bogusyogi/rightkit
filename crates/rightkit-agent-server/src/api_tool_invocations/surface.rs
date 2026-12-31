@@ -14,7 +14,7 @@ use rightkit_agent_server_session::invocations::{
     InvocationBuilder, ToolInvocationEventRow, ToolInvocationRecord,
 };
 pub(crate) use rightkit_agent_server_session::invocations::{
-    persist_tool_invocation_event, InterruptedEffectScan, ToolInvocationCancellation,
+    InterruptedEffectScan, ToolInvocationCancellation,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

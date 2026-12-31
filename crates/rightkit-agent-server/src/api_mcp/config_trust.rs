@@ -1,5 +1,4 @@
 use super::*;
-pub(crate) use rightkit_agent_server_launch::defaults::default_mcp_user_config_path;
 
 pub(crate) fn workspace_mcp_config_path(workspace_root: &str) -> Option<PathBuf> {
     let trimmed = workspace_root.trim();

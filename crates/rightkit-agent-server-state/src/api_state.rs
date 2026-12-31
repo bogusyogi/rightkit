@@ -22,7 +22,7 @@ mod api_state_impl_02;
 mod api_state_impl_03;
 #[path = "api_state_impl_04.rs"]
 mod api_state_impl_04;
-pub(crate) use api_state_impl_04::*;
+pub use api_state_impl_04::*;
 #[path = "api_state_impl_05.rs"]
 mod api_state_impl_05;
 pub use api_state_impl_05::*;

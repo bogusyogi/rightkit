@@ -1,7 +1,6 @@
 use super::*;
-pub(crate) use rightkit_agent_server_live::live_session::{session_state_note, session_state_text};
+pub(crate) use rightkit_agent_server_live::live_session::session_state_note;
 pub(crate) use rightkit_agent_server_session::reminders::*;
-pub(crate) use rightkit_agent_server_state::api::instinct_guidance_block;
 
 // ── Slash commands ────────────────────────────────────────────────────────────
 

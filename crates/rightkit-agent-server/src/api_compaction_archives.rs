@@ -9,7 +9,6 @@ use axum::{
     routing::get,
     Router,
 };
-pub(crate) use rightkit_agent_server_services::archives::SqliteCompactionArchiveSink;
 use serde_json::{json, Value};
 
 pub(crate) fn compaction_archive_routes() -> Router<DaemonState> {

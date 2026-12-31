@@ -51,7 +51,6 @@
 //! the resource profile, installs the stderr tracing and enters the CLI.
 
 mod acp;
-pub(crate) use rightkit_agent_server_session::agent_roster;
 mod api;
 mod api_accounts;
 mod api_adapt;
@@ -173,7 +172,6 @@ pub(crate) use rightkit_agent_server_host::refused;
 pub(crate) use rightkit_agent_server_provider::provider_client;
 pub(crate) use rightkit_agent_server_session::plan_exit;
 pub(crate) use rightkit_agent_server_session::rehydrate;
-pub(crate) use rightkit_agent_server_state::orchestrator;
 mod remote_ssh;
 pub(crate) use rightkit_agent_server_session::resume_refusal;
 mod rpc_mode;
