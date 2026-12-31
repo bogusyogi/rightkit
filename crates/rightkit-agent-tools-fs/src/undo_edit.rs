@@ -172,7 +172,7 @@ impl Tool for UndoEditTool {
 
                 // Bytes, not text: a file that is not valid UTF-8 still gets a
                 // readable diff (lossy) while the restore itself is byte-exact.
-                let current = std::fs::read(&path).unwrap_or_default();
+                let current = ctx.file_service.read_approved(&path).unwrap_or_default();
                 let current = String::from_utf8_lossy(&current);
                 let intent = crate::file_service::MutationIntent::restore(&path, expected);
                 // EFX-2: the receipt is stored before the file is touched. If it cannot be stored the

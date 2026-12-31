@@ -187,7 +187,7 @@ impl Tool for EditFileTool {
         } else {
             None
         };
-        let content = match std::fs::read_to_string(&path) {
+        let content = match ctx.file_service.read_approved_text(&path) {
             Ok(c) => c,
             Err(e) if newer => {
                 let hint = match e.kind() {

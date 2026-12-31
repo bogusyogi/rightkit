@@ -2394,7 +2394,7 @@ impl SessionEngine {
             } = message
             {
                 if tool_dispatch::tool_result_carries_content(&trust.source) {
-                    let provenance = self.result_provenance(&trust.source);
+                    let provenance = self.restored_result_provenance(&trust.source);
                     self.content_provenance.absorb(provenance);
                 }
             }

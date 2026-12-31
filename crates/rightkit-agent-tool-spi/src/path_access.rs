@@ -185,25 +185,30 @@ pub fn resolve_for(
     ctx: &crate::ToolContext,
     access: PathAccess,
 ) -> Result<PathBuf, String> {
-    use rightkit_agent_policy::PermissionMode;
     resolve_in_workspace(path_str, &ctx.workspace_root).or_else(|refused| {
         let target = canonicalize_for_boundary_check(&resolve_path(path_str, &ctx.workspace_root));
-        let reachable = match ctx.permission_mode {
-            PermissionMode::Bypass => true,
-            PermissionMode::AutoSafe => {
-                access == PathAccess::Read
-                    && std::env::temp_dir()
-                        .canonicalize()
-                        .is_ok_and(|temporary| path_is_within(&target, &temporary))
-            }
-            _ => false,
-        };
+        let reachable = reachable_outside(ctx, &target, access);
         if reachable && !ctx.workspace_root.as_os_str().is_empty() {
             Ok(target)
         } else {
             Err(refused)
         }
     })
+}
+
+/// Whether the session's mode lets a file tool reach `target`, a real path outside the workspace.
+fn reachable_outside(ctx: &ToolContext, target: &Path, access: PathAccess) -> bool {
+    use rightkit_agent_policy::PermissionMode;
+    match ctx.permission_mode {
+        PermissionMode::Bypass => true,
+        PermissionMode::AutoSafe => {
+            access == PathAccess::Read
+                && std::env::temp_dir()
+                    .canonicalize()
+                    .is_ok_and(|temporary| path_is_within(target, &temporary))
+        }
+        _ => false,
+    }
 }
 
 pub fn policy_target_path(path: &Path, workspace_root: &Path) -> String {
@@ -241,7 +246,51 @@ pub fn default_path_deny() -> &'static rightkit_agent_policy::DenyGlobSet {
 /// through the deepest existing ancestor of a not-yet-created target). A match
 /// on ANY form denies; no form can lift a deny. Paths that land outside the
 /// workspace are tested by their absolute canonical spelling.
+///
+/// A `Write` that passes is recorded with the session's file service as approved for the real folder
+/// it was checked in, and the service carries it out there or not at all: a folder on the way that is
+/// replaced with a link afterwards cannot move the write (or a removal) somewhere else.
 pub fn enforce_path_deny(ctx: &ToolContext, path: &Path, access: PathAccess) -> Result<(), String> {
+    let checked = check_target(ctx, path, access)?;
+    if access == PathAccess::Write {
+        ctx.file_service.approve(path, checked);
+    }
+    Ok(())
+}
+
+/// [`enforce_path_deny`] for a read, returning the real file that was checked. Open it with
+/// `rightkit_fs::open_exact`, which refuses when the path has come to lead somewhere else.
+#[doc(hidden)]
+pub fn readable_target(ctx: &ToolContext, path: &Path) -> Result<PathBuf, String> {
+    check_target(ctx, path, PathAccess::Read).map(|checked| checked.target)
+}
+
+/// What a path really was when it was checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CheckedTarget {
+    /// Every link followed: the file a read opens.
+    pub(crate) target: PathBuf,
+    /// The real folder that holds the last name: where a write, rename or removal happens.
+    pub(crate) folder: PathBuf,
+}
+
+/// The real places of `path` now, with no rule applied.
+pub(crate) fn real_target(path: &Path) -> CheckedTarget {
+    CheckedTarget {
+        target: canonicalize_for_boundary_check(path),
+        folder: path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(canonicalize_for_boundary_check)
+            .unwrap_or_else(|| canonicalize_for_boundary_check(Path::new("."))),
+    }
+}
+
+fn check_target(
+    ctx: &ToolContext,
+    path: &Path,
+    access: PathAccess,
+) -> Result<CheckedTarget, String> {
     let deny = ctx
         .path_deny
         .as_deref()
@@ -255,16 +304,23 @@ pub fn enforce_path_deny(ctx: &ToolContext, path: &Path, access: PathAccess) -> 
     } else {
         normalize_lexical(&root.join(path))
     };
-    let canonical = canonicalize_for_boundary_check(&lexical);
+    let checked = real_target(&lexical);
+    let entry = match lexical.file_name() {
+        Some(name) => checked.folder.join(name),
+        None => checked.target.clone(),
+    };
     let mut spellings: Vec<String> = Vec::new();
-    for candidate in [&lexical, &canonical] {
+    for candidate in [&lexical, &checked.target, &entry] {
         let rel = candidate
             .strip_prefix(&canonical_root)
             .or_else(|_| candidate.strip_prefix(normalize_lexical(root)))
             .ok();
-        match rel {
-            Some(rel) => spellings.push(rel.to_string_lossy().replace('\\', "/")),
-            None => spellings.push(candidate.to_string_lossy().replace('\\', "/")),
+        let spelling = rel
+            .unwrap_or(candidate)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !spellings.contains(&spelling) {
+            spellings.push(spelling);
         }
     }
     for spelling in spellings {
@@ -278,7 +334,20 @@ pub fn enforce_path_deny(ctx: &ToolContext, path: &Path, access: PathAccess) -> 
             ));
         }
     }
-    Ok(())
+    // The caller resolved the path inside the workspace; what was resolved there must still be there.
+    // The workspace folder itself is its own target, never an entry of the folder above it.
+    let named_inside = path_is_within(&lexical, &canonical_root) || path_is_within(&lexical, root);
+    let still_inside = path_is_within(&checked.target, &canonical_root)
+        && (path_is_within(&checked.folder, &canonical_root)
+            || path_is_within(&canonical_root, &checked.target));
+    if named_inside && !still_inside && !reachable_outside(ctx, &checked.target, access) {
+        return Err(format!(
+            "Path '{}' escapes the workspace root '{}' via a symlink or junction",
+            path.display(),
+            root.display()
+        ));
+    }
+    Ok(checked)
 }
 
 #[cfg(all(test, windows))]

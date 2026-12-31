@@ -296,6 +296,9 @@ fn process_request(input: &[u8]) -> ToolResult {
         Ok(path) => path,
         Err(error) => return ToolResult::error(format!("Invalid rich parser path: {error}")),
     };
+    if path != request.path {
+        return ToolResult::error("Rich parser path must be the resolved path that was checked");
+    }
     if !path.starts_with(&workspace_root) || !path.is_file() {
         return ToolResult::error("Rich parser path must be a file inside the workspace root");
     }

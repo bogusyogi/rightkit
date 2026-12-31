@@ -534,6 +534,9 @@ pub struct FileService {
     /// Per path: the line edits this session made one after another, oldest first. See
     /// [`Self::moved_lines`].
     line_moves: Mutex<HashMap<PathBuf, Vec<LineMove>>>,
+    /// Per path: the real places a write to it was approved for
+    /// ([`crate::path_access::enforce_path_deny`]).
+    approved: Mutex<HashMap<PathBuf, crate::path_access::CheckedTarget>>,
     mutation_receipts: Mutex<Vec<MutationReceipt>>,
     batch_sequence: AtomicU64,
 }
@@ -541,6 +544,74 @@ pub struct FileService {
 impl FileService {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    pub(crate) fn approve(&self, path: &Path, checked: crate::path_access::CheckedTarget) {
+        self.approved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path.to_path_buf(), checked);
+    }
+
+    /// The places `path` was approved for; for a caller with no approval step, where it is now.
+    fn approved_target(&self, path: &Path) -> crate::path_access::CheckedTarget {
+        self.approved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| crate::path_access::real_target(path))
+    }
+
+    /// Hold the folder `path` was approved in and name `path` through it. The name is good while the
+    /// folder is held. Missing folders are created when `create` is set.
+    fn pinned_entry(
+        &self,
+        path: &Path,
+        create: bool,
+    ) -> Result<(rightkit_fs::PinnedFolder, PathBuf), MutationError> {
+        let folder = self.approved_target(path).folder;
+        let name = path.file_name().ok_or_else(|| {
+            MutationError::InvalidIntent(format!("'{}' names no file", path.display()))
+        })?;
+        if create {
+            rightkit_fs::PinnedFolder::open_or_create(&folder)
+        } else {
+            rightkit_fs::PinnedFolder::open(&folder)
+        }
+        .and_then(|held| held.entry(name).map(|entry| (held, entry)))
+        .map_err(|error| {
+            MutationError::Io(format!("open the folder of '{}': {error}", path.display()))
+        })
+    }
+
+    /// The real file a write to `path` was approved for; see [`Self::open_approved`].
+    #[doc(hidden)]
+    pub fn approved_file(&self, path: &Path) -> PathBuf {
+        self.approved_target(path).target
+    }
+
+    /// Open the file a write to `path` was approved for, to read what the write is based on. Refused
+    /// when the path has come to lead somewhere else.
+    #[doc(hidden)]
+    pub fn open_approved(&self, path: &Path) -> std::io::Result<File> {
+        rightkit_fs::open_exact(&self.approved_target(path).target)
+    }
+
+    /// [`Self::open_approved`], read whole.
+    #[doc(hidden)]
+    pub fn read_approved(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.open_approved(path)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// [`Self::open_approved`], read whole as UTF-8 text.
+    #[doc(hidden)]
+    pub fn read_approved_text(&self, path: &Path) -> std::io::Result<String> {
+        let mut text = String::new();
+        self.open_approved(path)?.read_to_string(&mut text)?;
+        Ok(text)
     }
 
     pub fn record_read(&self, path: &Path, complete: bool) -> Result<ReadReceipt, String> {
@@ -1003,20 +1074,11 @@ impl FileService {
     ) -> Result<MutationReceipt, MutationError> {
         let path = intent.path().to_path_buf();
         let snapshot = self.validate_intent(intent)?;
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    MutationError::Io(format!(
-                        "create parent directory for '{}': {error}",
-                        path.display()
-                    ))
-                })?;
-            }
-        }
+        let (_held, entry) = self.pinned_entry(&path, true)?;
         self.recheck_intent_immediately_before_commit(intent)?;
         // rightkit_fs::atomic_write keeps an existing regular file's Unix mode bits
         // (Privacy::Inherit), so no local chmod restore is needed (#353).
-        rightkit_fs::atomic_write(&path, bytes).map_err(|error| {
+        rightkit_fs::atomic_write(&entry, bytes).map_err(|error| {
             MutationError::Io(format!(
                 "atomic workspace write '{}': {error}",
                 path.display()
@@ -1097,7 +1159,9 @@ impl FileService {
         let path = intent.path().to_path_buf();
         let snapshot = self.validate_intent(intent)?;
         self.recheck_intent_immediately_before_commit(intent)?;
-        std::fs::create_dir_all(&path)
+        let (_held, entry) = self.pinned_entry(&path, true)?;
+        std::fs::create_dir(&entry)
+            .or_else(|error| if entry.is_dir() { Ok(()) } else { Err(error) })
             .map_err(|error| MutationError::Io(format!("mkdir '{}': {error}", path.display())))?;
         self.finish_intent(intent, snapshot)
     }
@@ -1137,14 +1201,7 @@ impl FileService {
             intent.kind(),
         )?;
         let snapshot = self.validate_intent(intent)?;
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                MutationError::Io(format!(
-                    "create destination parent '{}': {error}",
-                    parent.display()
-                ))
-            })?;
-        }
+        let (held, destination_entry) = self.pinned_entry(&destination, true)?;
         let temporary = mutation_sibling(&destination, "copy");
         // The copy refuses every link in the source tree and stays inside the two roots: the
         // workspace when the path is in it, otherwise the path's own parent folder.
@@ -1179,7 +1236,13 @@ impl FileService {
             let _ = remove_existing(&temporary);
             return Err(error);
         }
-        let warning = match publish_replacing(&temporary, &destination) {
+        // The copy was made by path; it is published only from and in the held folder.
+        let copied = temporary
+            .file_name()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+            .and_then(|name| held.entry(name))
+            .map_err(|error| MutationError::Io(format!("name the copy: {error}")))?;
+        let warning = match publish_replacing(&copied, &destination_entry) {
             Ok(warning) => warning,
             Err(error) => {
                 let _ = remove_existing(&temporary);
@@ -1228,16 +1291,10 @@ impl FileService {
             }
         };
         let snapshot = self.validate_intent(intent)?;
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                MutationError::Io(format!(
-                    "create destination parent '{}': {error}",
-                    parent.display()
-                ))
-            })?;
-        }
+        let (_held_source, source_entry) = self.pinned_entry(source, false)?;
+        let (_held_destination, destination_entry) = self.pinned_entry(destination, true)?;
         self.recheck_intent_immediately_before_commit(intent)?;
-        let warning = match publish_replacing(source, destination) {
+        let warning = match publish_replacing(&source_entry, &destination_entry) {
             Ok(warning) => warning,
             Err(error) => {
                 return Err(MutationError::Io(format!(
@@ -1271,15 +1328,16 @@ impl FileService {
         }
         let path = intent.path().to_path_buf();
         let snapshot = self.validate_intent(intent)?;
+        let (_held, entry) = self.pinned_entry(&path, false)?;
         self.recheck_intent_immediately_before_commit(intent)?;
-        if path.is_dir() {
+        if entry.is_dir() {
             if recursive {
-                std::fs::remove_dir_all(&path)
+                std::fs::remove_dir_all(&entry)
             } else {
-                std::fs::remove_dir(&path)
+                std::fs::remove_dir(&entry)
             }
         } else {
-            std::fs::remove_file(&path)
+            std::fs::remove_file(&entry)
         }
         .map_err(|error| MutationError::Io(format!("delete '{}': {error}", path.display())))?;
         self.finish_intent(intent, snapshot)
@@ -1308,16 +1366,10 @@ impl FileService {
         }
         let path = intent.path().to_path_buf();
         let snapshot = self.validate_intent(intent)?;
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                MutationError::Io(format!(
-                    "create trash directory '{}': {error}",
-                    parent.display()
-                ))
-            })?;
-        }
+        let (_held, entry) = self.pinned_entry(&path, false)?;
+        let (_held_trash, trash_entry) = self.pinned_entry(destination, true)?;
         self.recheck_intent_immediately_before_commit(intent)?;
-        std::fs::rename(&path, destination)
+        std::fs::rename(&entry, &trash_entry)
             .map_err(|error| MutationError::Io(format!("trash '{}': {error}", path.display())))?;
         self.finish_intent(intent, snapshot)
     }
@@ -2483,6 +2535,11 @@ fn trash_path(
         .unwrap_or_default()
         .as_nanos();
     let destination = trash_root.join(format!("{nonce}-{}-{name}", std::process::id()));
+    crate::path_access::enforce_path_deny(
+        ctx,
+        &destination,
+        crate::path_access::PathAccess::Write,
+    )?;
     ctx.file_service
         .trash_with_intent(MutationIntent::delete(&path, expected), &destination)
         .map_err(|error| error.to_string())?;

@@ -123,7 +123,8 @@ struct DeliveryReceipt {
     trigger_id: String,
     provider: TriggerProvider,
     delivery_id: String,
-    /// Set when only the body was signed: the body is then what identifies the delivery.
+    /// The hash of the body, which is what identifies a delivery whose signature covers only that. None once the
+    /// delivery was turned away with nothing run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     signed_body: Option<String>,
     received_at: String,
@@ -520,8 +521,14 @@ async fn deliver_trigger(
     }
 
     let content_hash = format!("sha256:{}", rightkit_fs::digest::sha256_bytes(&body));
-    let signed_body = (!signed.covers_delivery).then(|| content_hash.clone());
-    reserve_delivery(&state, &trigger_id, provider, &delivery_id, signed_body)?;
+    reserve_delivery(
+        &state,
+        &trigger_id,
+        provider,
+        &delivery_id,
+        &content_hash,
+        signed.covers_delivery,
+    )?;
 
     // R41: a workspace with no trust record fails the delivery at once, before any provider call
     // and before a workflow admission can be made on its behalf.
@@ -566,8 +573,18 @@ async fn deliver_trigger(
         workflow_trigger_shadow_mode(&state),
     )
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    {
+    .map_err(|_| {
+        finish_delivery(
+            &state,
+            &trigger_id,
+            provider,
+            &delivery_id,
+            "rejected",
+            "workflow_admission_failed",
+            None,
+        );
+        StatusCode::INTERNAL_SERVER_ERROR
+    })? {
         crate::api_workflows::routes::LegacyWorkflowAdmission::NotMapped => {}
         crate::api_workflows::routes::LegacyWorkflowAdmission::Shadow { reason } => {
             state
@@ -694,7 +711,8 @@ fn reserve_delivery(
     trigger_id: &str,
     provider: TriggerProvider,
     delivery_id: &str,
-    signed_body: Option<String>,
+    body_hash: &str,
+    covers_delivery: bool,
 ) -> Result<(), StatusCode> {
     let _guard = trigger_store_lock()
         .lock()
@@ -706,7 +724,7 @@ fn reserve_delivery(
         row.trigger_id == trigger_id
             && row.provider == provider
             && (row.delivery_id == delivery_id
-                || signed_body.is_some() && row.signed_body == signed_body)
+                || !covers_delivery && row.signed_body.as_deref() == Some(body_hash))
     }) {
         append_delivery_audit(
             &mut store,
@@ -767,7 +785,9 @@ fn reserve_delivery(
         trigger_id: trigger_id.to_string(),
         provider,
         delivery_id: delivery_id.to_string(),
-        signed_body,
+        // Kept for a whole-delivery signature too: such a delivery may carry the body signature as
+        // well, and must not be accepted again by that one alone.
+        signed_body: Some(body_hash.to_string()),
         received_at: now_iso(),
         received_at_millis: now_millis,
         status: "reserved".to_string(),
@@ -823,6 +843,10 @@ fn finish_delivery(
                     && receipt.delivery_id == delivery_id
             }) {
                 receipt.status = outcome.to_string();
+                if outcome == "rejected" {
+                    // Nothing ran, so the sender may send the same body again under a new id.
+                    receipt.signed_body = None;
+                }
             }
             append_delivery_audit(&mut store, row);
             let _ = save_trigger_store(state, &store);

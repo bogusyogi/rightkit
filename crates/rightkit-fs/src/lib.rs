@@ -103,6 +103,8 @@ pub mod netfs;
 pub mod ordered_write;
 #[cfg(feature = "fs")]
 pub mod owned_temp;
+#[cfg(feature = "fs")]
+pub mod pinned;
 pub mod plain;
 #[cfg(feature = "fs")]
 pub mod private;
@@ -213,6 +215,8 @@ pub use names::{
 pub use netfs::is_network_filesystem;
 #[cfg(feature = "fs")]
 pub use owned_temp::{sweep_owned_temps, sweep_owned_temps_in_local_only_dir, OwnedTemp};
+#[cfg(feature = "fs")]
+pub use pinned::{open_exact, PinnedFolder};
 pub use plain::{canonicalize_plain, plain_path};
 #[cfg(feature = "fs")]
 pub use private::{

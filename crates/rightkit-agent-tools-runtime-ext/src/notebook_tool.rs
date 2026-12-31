@@ -108,7 +108,7 @@ impl Tool for NotebookTool {
                     Some(i) => i as usize,
                     None => return ToolResult::error("Missing index for read_cell"),
                 };
-                read_cell(&path, index)
+                read_cell(&path, index, ctx)
             }
             "edit_cell" => {
                 let index = match args["index"].as_u64() {
@@ -198,7 +198,7 @@ fn donor_execute(args: Value, ctx: &ToolContext) -> ToolResult {
     if let Err(e) = ctx.file_service.record_read(&path, true) {
         return ToolResult::error(e);
     }
-    let mut notebook = match load_notebook(&path) {
+    let mut notebook = match load_notebook(&ctx.file_service.approved_file(&path)) {
         Ok(v) => v,
         Err(e) => return ToolResult::error(e),
     };
@@ -327,8 +327,8 @@ fn authorize_notebook_read(path: &Path, ctx: &ToolContext) -> Result<(), String>
     }
 }
 
-fn read_cell(path: &Path, index: usize) -> ToolResult {
-    let notebook = match load_notebook(path) {
+fn read_cell(path: &Path, index: usize, ctx: &ToolContext) -> ToolResult {
+    let notebook = match load_notebook(&ctx.file_service.approved_file(path)) {
         Ok(notebook) => notebook,
         Err(error) => return ToolResult::error(error),
     };
@@ -382,7 +382,7 @@ fn edit_cell(path: &Path, index: usize, source: &str, ctx: &ToolContext) -> Tool
     if let Err(error) = ctx.file_service.record_read(path, true) {
         return ToolResult::error(error);
     }
-    let mut notebook = match load_notebook(path) {
+    let mut notebook = match load_notebook(&ctx.file_service.approved_file(path)) {
         Ok(notebook) => notebook,
         Err(error) => return ToolResult::error(error),
     };
@@ -422,7 +422,7 @@ fn insert_cell(
     if let Err(error) = ctx.file_service.record_read(path, true) {
         return ToolResult::error(error);
     }
-    let mut notebook = match load_notebook(path) {
+    let mut notebook = match load_notebook(&ctx.file_service.approved_file(path)) {
         Ok(notebook) => notebook,
         Err(error) => return ToolResult::error(error),
     };
@@ -472,7 +472,7 @@ fn delete_cell(path: &Path, index: usize, ctx: &ToolContext) -> ToolResult {
     if let Err(error) = ctx.file_service.record_read(path, true) {
         return ToolResult::error(error);
     }
-    let mut notebook = match load_notebook(path) {
+    let mut notebook = match load_notebook(&ctx.file_service.approved_file(path)) {
         Ok(notebook) => notebook,
         Err(error) => return ToolResult::error(error),
     };

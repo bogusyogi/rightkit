@@ -144,7 +144,7 @@ impl Tool for MultiEditTool {
         } else {
             None
         };
-        let original = match std::fs::read_to_string(&path) {
+        let original = match ctx.file_service.read_approved_text(&path) {
             Ok(c) => c,
             Err(e) => {
                 return ToolResult::error(format!(

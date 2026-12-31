@@ -445,6 +445,21 @@ impl SessionEngine {
         foreign_or_named_provenance(source, foreign)
     }
 
+    /// [`Self::result_provenance`] for an answer from an earlier process: a tool this session does not have may have been a
+    /// plugin's that is no longer installed, so its answer is foreign too.
+    pub(super) fn restored_result_provenance(
+        &self,
+        source: &str,
+    ) -> rightkit_agent_policy::ContentProvenance {
+        let name = source.strip_prefix("tool:").unwrap_or(source);
+        if self.tools.get(name).is_none() {
+            let named = tool_source_provenance(source);
+            let own = named.origin == rightkit_agent_policy::ContentOrigin::ToolDerived;
+            return foreign_or_named_provenance(source, own);
+        }
+        self.result_provenance(source)
+    }
+
     pub(super) fn observe_tool_result_provenance(&mut self, tool_name: &str) {
         if !tool_result_carries_content(tool_name) {
             return;

@@ -12884,7 +12884,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-fs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -12897,6 +12897,7 @@ dependencies = [
  "rightkit-agent-syntax",
  "rightkit-agent-tool-spi",
  "rightkit-crypto",
+ "rightkit-fs",
  "rightkit-pdf",
  "rightkit-sandbox",
  "serde",
@@ -12979,7 +12980,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -14954,7 +14955,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "blake3",
  "libc 0.2.191",

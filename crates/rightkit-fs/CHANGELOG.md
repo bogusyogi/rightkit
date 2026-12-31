@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.10
+
+- `PinnedFolder` holds a checked folder by handle and names its entries through it, and `open_exact` reads a resolved path only if the opened file is really there.
+
 ## 0.5.9
 
 - Test: `profile_home` maps a `HOME` inside the profiles folder (or `/`) to the account home and keeps any other `HOME`.
