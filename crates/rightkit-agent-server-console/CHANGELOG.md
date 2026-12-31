@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- The effort levels xhigh and max are offered where the model has them, and a bare `/effort` keeps the earlier choice.
+- A piped session uses the permission mode it was started with.
+- An effort chosen on a vendor route stays with its chat, and a setting that the folder's own config overrules is not applied live.
+
 ## 0.1.0
 
 - Extracted from `rightkit-agent-server`. Interactive and headless agent sessions, execution hosts and inline MCP.

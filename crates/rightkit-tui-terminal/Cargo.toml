@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tui-terminal"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Terminal host control, components, navigation pickers and text wrapping for rightkit-terminal-ui"
@@ -18,7 +18,7 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-child-process = { version = "0.5.7", features = ["tokio"], path = "../rightkit-child-process" }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-widget-ref", "unstable-rendered-line-info", "unstable-backend-writer", "scrolling-regions"] }
 crossterm = { version = "0.29" }
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true }
 unicode-width = { version = "0.2" }
 unicode-segmentation = { version = "1" }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

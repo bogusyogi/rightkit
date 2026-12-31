@@ -843,6 +843,10 @@ func (o *OwnerApp) rpcWithin(method string, params Params, requestTimeout time.D
 		return nil, errf("%s: the app (pid %d) has exited; the order was not sent", method, pid)
 	}
 	replayable := isReplayable(method)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	// The sequence is read under the order lock: an input that waits for it reads the value the
+	// previous input advanced to, so two inputs under one lease never send the same sequence.
 	if isInput(method) {
 		o.leaseMu.Lock()
 		if o.lease != nil {
@@ -852,8 +856,6 @@ func (o *OwnerApp) rpcWithin(method string, params Params, requestTimeout time.D
 		o.leaseMu.Unlock()
 	}
 	wired := WithToken(params, o.token)
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	for attempt := 0; attempt < 2; attempt++ {
 		client := o.client
 		if client == nil {
@@ -899,10 +901,12 @@ func (o *OwnerApp) rpcWithin(method string, params Params, requestTimeout time.D
 		}
 		se, isSvc := err.(*daemon.ServiceError)
 		if isSvc && se.Retryable && replayable && attempt == 0 {
+			client.Abort()
 			o.client = nil
 			continue
 		}
 		if isSvc && se.Retryable {
+			client.Abort()
 			o.client = nil
 		}
 		msg := err.Error()

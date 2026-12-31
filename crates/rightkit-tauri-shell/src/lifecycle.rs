@@ -893,6 +893,8 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 }
                 if *label == state.main_label {
                     crate::idle::note_visible(app);
+                    #[cfg(windows)]
+                    crate::count_badge::show_again(app, label);
                 }
             }
             WindowEvent::CloseRequested { api, .. } => {

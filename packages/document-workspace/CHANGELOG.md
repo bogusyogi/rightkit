@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- Fixed: a file opened read-only until the user pressed Edit. Every editable format opens ready to edit again; Edit/Read still switches it.
+
 ## 0.4.7
 
 - Fixed: prevent PDF page restore and zoom drift when a host stylesheet applies reduced-motion `transition-duration` to `*` by disabling CSS transitions (`transition-property: none`) on `[data-page]` slots, seeding the saved `scale` alongside `fit` on document load, guarding `usePdfFit` against unlaid-out (`<= 48 px`) containers, fixing the `"10000"` initial `scaleDraft`, and gating initial page restore on pane visibility (`shown`) with `restoredRef` set only once the scroll runs.

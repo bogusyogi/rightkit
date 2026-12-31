@@ -37,7 +37,7 @@ export function useReadEdit({
   overlayOpen: boolean;
 }) {
   const [stored, setStored] = useState<EditingTabs>({});
-  // Closed tabs drop out, so a reopened file starts in reading.
+  // Closed tabs drop out, so a reopened file starts ready to edit.
   const editing = useMemo(() => {
     const open = new Set(openDocs.map(editingKey));
     return Object.keys(stored).every((key) => open.has(key))

@@ -222,6 +222,7 @@ export async function qaInvoke<T = unknown>(
     case "unread_counts":
       value = {
         total: 132,
+        primary: 12,
         per_account: [
           { account_id: QA_ACCOUNT.id, count: 78 },
           { account_id: QA_ACCOUNT_WORK.id, count: 54 },
