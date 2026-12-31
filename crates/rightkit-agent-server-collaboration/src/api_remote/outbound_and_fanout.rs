@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn post_remote_channel_outbound_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<RemoteChannelOutboundRequest>,
@@ -154,7 +154,7 @@ pub(super) async fn post_remote_channel_outbound_handler(
 }
 
 pub(super) async fn post_remote_channel_fanout_handler(
-    State(state): State<DaemonState>,
+    State(state): State<CollaborationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<RemoteChannelFanoutRequest>,
@@ -376,12 +376,12 @@ pub(super) async fn post_remote_channel_fanout_handler(
         };
 
         let submit = state
+            .control
             .submit_remote_channel_text_with_nonce(
                 session_id,
                 &id,
                 text,
-                source.as_deref(),
-                Some(&target_redacted),
+                (source.as_deref(), Some(&target_redacted)),
                 idempotency_claim
                     .as_ref()
                     .map(|(scoped_key, _)| scoped_key.clone()),

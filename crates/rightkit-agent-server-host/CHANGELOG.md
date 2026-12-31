@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.8
+
+- Released with the server; no change of its own.
+
 ## 0.7.7
 
 - Version kept in step with `rightkit-agent-server` 0.7.7; no change.

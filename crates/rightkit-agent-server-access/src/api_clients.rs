@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::api::{lock_recover, now_millis, DaemonState, LiveSession};
+use crate::api::{lock_recover, now_millis, AccessCtx, LiveSession};
 use crate::daemon::clients::{ClientId, ConnectionId};
 use crate::daemon::residency::{
     can_passivate_session, IdleEvictionMinutes, SessionResidencySnapshot, WorkerLifecycle,
@@ -78,7 +78,7 @@ fn attach_is_hosting_client(kind: &str, label: Option<&str>, stated: bool) -> bo
         )
 }
 
-pub fn client_routes() -> Router<DaemonState> {
+pub fn client_routes() -> Router<AccessCtx> {
     Router::new()
         .route("/clients", get(list_clients).post(attach_client))
         .route("/clients/{id}/heartbeat", post(heartbeat_client))
@@ -86,7 +86,7 @@ pub fn client_routes() -> Router<DaemonState> {
 }
 
 async fn attach_client(
-    State(state): State<DaemonState>,
+    State(state): State<AccessCtx>,
     Json(req): Json<AttachClientRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let hosting_client =
@@ -124,7 +124,7 @@ async fn attach_client(
     Ok(Json(grant.to_json()))
 }
 
-async fn heartbeat_client(State(state): State<DaemonState>, Path(id): Path<String>) -> StatusCode {
+async fn heartbeat_client(State(state): State<AccessCtx>, Path(id): Path<String>) -> StatusCode {
     if state.presence.heartbeat(&id, Instant::now()) {
         if let Ok(mut supervisor) = client_supervisor().lock() {
             let _ = supervisor.heartbeat(&ClientId(id));
@@ -135,7 +135,7 @@ async fn heartbeat_client(State(state): State<DaemonState>, Path(id): Path<Strin
     }
 }
 
-async fn detach_client(State(state): State<DaemonState>, Path(id): Path<String>) -> StatusCode {
+async fn detach_client(State(state): State<AccessCtx>, Path(id): Path<String>) -> StatusCode {
     if state.presence.detach(&id, Instant::now()) {
         if let Ok(mut supervisor) = client_supervisor().lock() {
             let _ = supervisor.disconnect(&ConnectionId(id));
@@ -146,7 +146,7 @@ async fn detach_client(State(state): State<DaemonState>, Path(id): Path<String>)
     }
 }
 
-async fn list_clients(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+async fn list_clients(State(state): State<AccessCtx>) -> Json<serde_json::Value> {
     let live: Vec<serde_json::Value> = state
         .presence
         .list(Instant::now())
@@ -158,7 +158,7 @@ async fn list_clients(State(state): State<DaemonState>) -> Json<serde_json::Valu
 
 /// Remove expired client leases (the owner's `Presence::reap`) and release the supervisor's
 /// connection for each one. Returns the number reaped.
-pub fn reap_expired_clients(state: &DaemonState) -> usize {
+pub fn reap_expired_clients(state: &AccessCtx) -> usize {
     let now = Instant::now();
     let reaped = state.presence.reap(now);
     // R26: a hosted Membrane resident stops with the last hosting client.
@@ -403,7 +403,7 @@ fn session_residency_snapshot(
 /// tests in this module and `main_runtime_server.rs`'s wiring share one
 /// implementation.
 pub(crate) fn build_worker_residency_snapshot(
-    state: &DaemonState,
+    state: &AccessCtx,
     worker: &crate::daemon::clients::WorkerOwner,
 ) -> WorkerResidencySnapshot {
     let sessions = lock_recover(&state.sessions, "sessions");
@@ -446,10 +446,7 @@ pub(crate) fn build_worker_residency_snapshot(
 /// `SessionResidencySnapshot` carries no identity, so this is recomputed
 /// rather than threaded through the sweep's generic `WorkerResidencySnapshot`
 /// return type.
-fn worker_tree_ids(
-    state: &DaemonState,
-    worker: &crate::daemon::clients::WorkerOwner,
-) -> Vec<String> {
+fn worker_tree_ids(state: &AccessCtx, worker: &crate::daemon::clients::WorkerOwner) -> Vec<String> {
     let sessions = lock_recover(&state.sessions, "sessions");
     let root_id = worker.session_id.0.as_str();
     if !sessions.contains_key(root_id) {
@@ -463,11 +460,11 @@ fn worker_tree_ids(
 /// `evict_worker`'s contract in `run_idle_eviction_sweep` ("must stop the
 /// complete worker tree, not only its root session").
 pub(crate) fn evict_worker_tree(
-    state: &DaemonState,
+    state: &AccessCtx,
     worker: &crate::daemon::clients::WorkerOwner,
 ) -> Result<(), String> {
     let ids = worker_tree_ids(state, worker);
-    crate::session_release::put_to_sleep(state, &ids)
+    crate::session_release::put_to_sleep(&state.control, &ids)
         .inspect_err(|reason| tracing::info!(%reason, "idle eviction skipped a session"))?;
     supervisor_release_worker(&worker.worker_id.0);
     Ok(())
@@ -478,7 +475,7 @@ pub(crate) fn evict_worker_tree(
 /// — it remains owned by whole-worker eviction, per `residency.rs`'s doc
 /// comment on `can_passivate_session`.
 pub(crate) fn passivate_idle_children(
-    state: &DaemonState,
+    state: &AccessCtx,
     worker: &crate::daemon::clients::WorkerOwner,
     policy: IdleEvictionMinutes,
     now_ms: u128,
@@ -521,7 +518,7 @@ pub(crate) fn passivate_idle_children(
     };
     // One at a time: a child that came into use since stays, the others still sleep.
     for id in to_passivate {
-        if let Err(reason) = crate::session_release::put_to_sleep(state, &[id]) {
+        if let Err(reason) = crate::session_release::put_to_sleep(&state.control, &[id]) {
             tracing::debug!(%reason, "an idle child session was not put to sleep");
         }
     }
@@ -534,7 +531,7 @@ pub(crate) fn passivate_idle_children(
 /// evicting (per `run_idle_eviction_sweep`'s own re-check contract), and
 /// returns the same report the timer used to discard.
 pub fn run_daemon_idle_eviction_sweep(
-    state: &DaemonState,
+    state: &AccessCtx,
     policy: IdleEvictionMinutes,
 ) -> IdleEvictionSweepReport {
     let workers = client_supervisor()
@@ -549,7 +546,9 @@ pub fn run_daemon_idle_eviction_sweep(
             now_ms,
             crate::idle_eviction::EvictionDrain {
                 fence: idle_mutation_fence(),
-                timeout: Duration::from_secs(5),
+                // Never wait with the gate closed: a request that answers late would hold
+                // every other change back. A sweep that meets one gives up until the next.
+                timeout: Duration::ZERO,
             },
             |worker| Ok(build_worker_residency_snapshot(state, worker)),
             |worker, _snapshot, policy, now_ms| {

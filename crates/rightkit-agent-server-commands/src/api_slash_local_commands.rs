@@ -137,7 +137,7 @@ pub(crate) async fn command_reload(state: &DaemonState, session_id: Option<&str>
         workspace_root: root,
     };
     match crate::api_settings::reload_settings(
-        axum::extract::State(state.clone()),
+        axum::extract::State(crate::composition::extensions_ctx(state)),
         axum::extract::Query(query),
         axum::http::HeaderMap::new(),
     )

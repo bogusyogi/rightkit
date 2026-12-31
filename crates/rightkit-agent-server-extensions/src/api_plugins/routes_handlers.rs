@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn plugin_routes() -> Router<DaemonState> {
+pub fn plugin_routes() -> Router<ExtensionsCtx> {
     let mut router = Router::new()
         .route(
             "/provider-extensions",
@@ -53,7 +53,7 @@ pub fn plugin_routes() -> Router<DaemonState> {
 /// The JSON of one installed plugin in a listing: with the signature provenance of its install
 /// folder on a host with a plugin marketplace, the plain manifest otherwise.
 pub(super) fn listed_plugin_json(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     manifest: &rightkit_agent_plugins::PluginManifest,
 ) -> serde_json::Value {
     if crate::host_options::plugin_marketplace() {
@@ -123,7 +123,7 @@ pub(super) fn extension_execution_diagnostics_json() -> serde_json::Value {
 /// runtime registry. Do not expose resolved credentials or endpoint headers,
 /// and do not turn a declared health probe into a successful health claim.
 pub(super) async fn list_provider_extensions_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
 ) -> Json<Value> {
     use rightkit_llm::agent_providers::extension_registration::AuthResolverDeclaration;
     let registry =
@@ -156,7 +156,7 @@ pub(super) async fn list_provider_extensions_handler(
 }
 
 pub(super) async fn list_plugins_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let discovery =
         discover_plugin_report(&state.plugin_dir).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -236,7 +236,7 @@ pub(super) async fn list_plugins_handler(
 }
 
 pub(super) async fn reload_plugins_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, PluginRouteError> {
     require_trusted_plugin_source(&headers)?;
@@ -275,7 +275,7 @@ pub(super) struct PluginMarketplaceQuery {
 }
 
 pub(super) async fn list_plugin_marketplace_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Query(q): Query<PluginMarketplaceQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let catalog = load_plugin_marketplace(&state.plugin_marketplace_path)
@@ -396,7 +396,7 @@ pub(super) async fn list_plugin_marketplace_handler(
 }
 
 pub(super) async fn list_plugin_marketplace_categories_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let catalog = load_plugin_marketplace(&state.plugin_marketplace_path)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -449,7 +449,7 @@ pub(super) fn default_true() -> bool {
 }
 
 pub(super) async fn sync_plugin_marketplace_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Json(req): Json<SyncPluginMarketplaceRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -503,7 +503,7 @@ pub(super) struct InstallPluginRequest {
 }
 
 pub(super) async fn install_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     headers: HeaderMap,
     Json(req): Json<InstallPluginRequest>,
 ) -> Result<Json<serde_json::Value>, PluginRouteError> {
@@ -566,7 +566,7 @@ pub(super) async fn install_plugin_handler(
 /// `DELETE /plugins/{id}`: remove an installed plugin (its folder and enabled record). Its
 /// commands and tools leave every live session's next catalog.
 pub(super) async fn remove_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, PluginRouteError> {
@@ -596,7 +596,7 @@ pub(super) struct InstallMarketplacePluginRequest {
 }
 
 pub(super) async fn install_marketplace_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(req): Json<InstallMarketplacePluginRequest>,
@@ -723,7 +723,7 @@ pub(super) async fn install_marketplace_plugin_handler(
 }
 
 pub(super) async fn enable_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, PluginRouteError> {
@@ -738,7 +738,7 @@ pub(super) async fn enable_plugin_handler(
 }
 
 pub(super) async fn disable_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, PluginRouteError> {
@@ -763,7 +763,7 @@ pub(super) struct RollbackPluginRequest {
 }
 
 pub(super) async fn rollback_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(req): Json<RollbackPluginRequest>,
@@ -917,7 +917,7 @@ pub(super) async fn rollback_plugin_handler(
 }
 
 pub(super) async fn list_plugin_versions_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let plugins =
@@ -963,7 +963,7 @@ pub(super) async fn list_plugin_versions_handler(
 // ── FM-156: per-session activation ────────────────────────────────────────
 
 pub(super) async fn list_session_plugins_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let session = state.get_session(&id);
@@ -998,7 +998,7 @@ pub(super) async fn list_session_plugins_handler(
 }
 
 pub(super) async fn enable_session_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path((session_id, plugin_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1029,7 +1029,7 @@ pub(super) async fn enable_session_plugin_handler(
 }
 
 pub(super) async fn disable_session_plugin_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path((session_id, plugin_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1060,7 +1060,7 @@ pub(super) async fn disable_session_plugin_handler(
 }
 
 pub(super) async fn clear_session_plugins_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -1099,7 +1099,7 @@ pub(super) fn set_plugin_enabled(
 /// Publish replacement catalogs for every active session. Each engine adopts
 /// its replacement only at next provider boundary, preserving in-flight
 /// request immutability while making global lifecycle changes observable.
-pub(super) fn refresh_live_session_catalogs(state: &DaemonState) {
+pub(super) fn refresh_live_session_catalogs(state: &ExtensionsCtx) {
     let sessions = state
         .sessions
         .lock()

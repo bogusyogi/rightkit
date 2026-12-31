@@ -776,7 +776,7 @@ impl InlineMcpProjection {
             .get_session(session_id)
             .ok_or("vendor session unavailable")?;
         crate::api_permissions::apply_live_permission_mode(
-            &host.state,
+            &rightkit_agent_server_commands::composition::access_ctx(&host.state),
             &live,
             mode,
             RUN_TRUSTED_WORKSPACE.get().is_some(),
@@ -1744,14 +1744,18 @@ impl SessionExecutionHost {
         match self {
             Self::Inline(host) => {
                 let session = crate::api_permissions::list_permission_rules_handler(
-                    AxumState(host.state.clone()),
+                    AxumState(rightkit_agent_server_commands::composition::access_ctx(
+                        &host.state,
+                    )),
                     AxumPath(session_id.to_owned()),
                 )
                 .await
                 .map_err(|status| format!("read session permission rules: HTTP {status}"))?
                 .0;
                 let persistent = crate::api_permissions::list_persistent_permission_rules_handler(
-                    AxumState(host.state.clone()),
+                    AxumState(rightkit_agent_server_commands::composition::access_ctx(
+                        &host.state,
+                    )),
                     AxumQuery(crate::api_permissions::PersistentPermissionRuleQuery {
                         scope: Some("all".to_string()),
                         ..Default::default()
@@ -1775,7 +1779,9 @@ impl SessionExecutionHost {
         match self {
             Self::Inline(host) => {
                 let _ = crate::api_permissions::add_permission_rule_handler(
-                    AxumState(host.state.clone()),
+                    AxumState(rightkit_agent_server_commands::composition::access_ctx(
+                        &host.state,
+                    )),
                     AxumPath(session_id.to_owned()),
                     HeaderMap::new(),
                     AxumJson(
@@ -1788,7 +1794,7 @@ impl SessionExecutionHost {
                 .await
                 .map_err(|status| format!("install session permission rule: HTTP {status}"))?;
                 crate::api_permissions::add_persistent_permission_rule_handler(
-                    AxumState(host.state.clone()),
+                    AxumState(rightkit_agent_server_commands::composition::access_ctx(&host.state)),
                     HeaderMap::new(),
                     AxumJson(serde_json::from_value(serde_json::json!({
                         "scope": "project", "workspaceRoot": workspace_root, "pattern": pattern, "effect": "allow"
@@ -2232,7 +2238,7 @@ impl SessionExecutionHost {
             Self::Inline(host) => {
                 if let Some(live) = host.state.get_session(session_id) {
                     crate::api_permissions::apply_live_permission_mode(
-                        &host.state,
+                        &rightkit_agent_server_commands::composition::access_ctx(&host.state),
                         &live,
                         mode,
                         granted,

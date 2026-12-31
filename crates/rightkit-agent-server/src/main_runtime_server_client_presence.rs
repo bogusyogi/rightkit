@@ -123,7 +123,9 @@ pub(in super::super) fn spawn_client_presence_reaper(state: DaemonState) {
             rightkit_agent_telemetry::record_event_loop_delay(
                 std::time::Instant::now().saturating_duration_since(tick_instant.into()),
             );
-            crate::api_clients::reap_expired_clients(&state);
+            crate::api_clients::reap_expired_clients(
+                &rightkit_agent_server_commands::composition::access_ctx(&state),
+            );
             let any_running = any_session_running(&state).await
                 // Issue 448 (Adrian, 2026-11-09): a user-started background shell keeps
                 // the daemon alive; the last client detaching must not end its work.

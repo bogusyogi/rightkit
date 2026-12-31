@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn storage_records_for_session(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     session_id: &str,
 ) -> Option<Vec<ToolInvocationRecord>> {
     let storage = state.storage.as_ref()?.clone();
@@ -19,7 +19,7 @@ pub(super) async fn storage_records_for_session(
 }
 
 pub(super) async fn storage_record_by_id(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     invocation_id: &str,
 ) -> Option<ToolInvocationRecord> {
     let storage = state.storage.as_ref()?.clone();
@@ -38,7 +38,7 @@ pub(super) async fn storage_record_by_id(
 }
 
 pub(super) async fn storage_events_by_invocation(
-    state: &DaemonState,
+    state: &ExtensionsCtx,
     invocation_id: &str,
 ) -> Option<Vec<ToolInvocationEventRow>> {
     let storage = state.storage.as_ref()?.clone();
@@ -55,7 +55,7 @@ pub(super) async fn storage_events_by_invocation(
     .flatten()
 }
 
-pub(super) fn tool_schema_versions(state: &DaemonState) -> HashMap<String, String> {
+pub(super) fn tool_schema_versions(state: &ExtensionsCtx) -> HashMap<String, String> {
     let mut registry = ToolRegistry::build_default_with_plugins(state.plugin_dir.clone());
     crate::host_options::apply_tool_registry_controls(&mut registry);
     registry

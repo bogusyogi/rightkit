@@ -37,7 +37,7 @@ pub(crate) fn capability_denied_response(verdict: &CapabilityVerdict) -> (Status
 
 /// Bundle the fragment carries through axum's `State<>` extractor. Two
 /// fields: the trait object (Agent 4's impl) and the fragment's annotation
-/// store. Routes never reach for a central `DaemonState`.
+/// store. Routes never reach for a central `CollaborationCtx`.
 pub(crate) struct RoutesState<S: BrowserWorkspaceServices> {
     pub(crate) services: Arc<S>,
     pub state: BrowserWorkspaceState,
@@ -1111,7 +1111,7 @@ mod paused_open_tests {
                 ..SessionRuntimeOptions::default()
             },
         );
-        let services = Arc::new(DaemonBrowserWorkspaceServices::new(state));
+        let services = Arc::new(DaemonBrowserWorkspaceServices::new(crate::ctx_of(&state)));
         services.set_paused("paused-open", true).await;
         let routes = RoutesState {
             services,
@@ -1143,7 +1143,7 @@ mod paused_open_tests {
             SessionRuntimeOptions::default(),
         );
         let routes = RoutesState {
-            services: Arc::new(DaemonBrowserWorkspaceServices::new(state)),
+            services: Arc::new(DaemonBrowserWorkspaceServices::new(crate::ctx_of(&state))),
             state: BrowserWorkspaceState::new(),
         };
         let result = host_policy_set_handler(

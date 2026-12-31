@@ -40,7 +40,7 @@ pub(super) fn permission_rule_row(
 }
 
 pub(super) fn persistent_permission_rules_json(
-    state: &DaemonState,
+    state: &AccessCtx,
     store: &PersistentPermissionRuleStore,
     scope: &str,
     workspace_root: Option<&str>,

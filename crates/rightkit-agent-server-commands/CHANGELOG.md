@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `composition` builds the access, collaboration and extension contexts.
+
 ## 0.1.2
 
 - Add `composition`: builds the route crates' contexts from the daemon state, for commands, the console and the server.

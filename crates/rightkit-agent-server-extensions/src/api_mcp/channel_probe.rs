@@ -24,7 +24,7 @@ pub(super) fn normalize_mcp_channel_permissions(
 }
 
 pub(super) async fn probe_mcp_server_handler(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(name): Path<String>,
     Query(query): Query<McpManagementQuery>,
     headers: HeaderMap,

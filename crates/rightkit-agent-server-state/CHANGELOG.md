@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- `SessionControl` gains `team_directory`, `linked_isolation_refusal` and `submit_remote_channel_text_with_nonce`. Eight `DaemonState` fields that no other crate names are no longer public.
+
 ## 0.1.5
 
 - `SessionControl` gains the session methods the route crates call (create, resume, submit, spawn, conductor, benchmark, promotion, trust, CLI launch contexts, dispatch classifier, message dispatcher).

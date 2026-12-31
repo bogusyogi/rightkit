@@ -1,6 +1,6 @@
 //! Authenticated recovery surface and durable sink for exact pre-compaction transcripts.
 
-use crate::api::DaemonState;
+use crate::api::ExtensionsCtx;
 use crate::api_permissions::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},
@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-pub fn compaction_archive_routes() -> Router<DaemonState> {
+pub fn compaction_archive_routes() -> Router<ExtensionsCtx> {
     Router::new()
         .route(
             "/sessions/{id}/compaction-archives",
@@ -54,7 +54,7 @@ fn archive_lineage(
 }
 
 async fn list_compaction_archives(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {
@@ -78,7 +78,7 @@ async fn list_compaction_archives(
 }
 
 async fn get_compaction_archive(
-    State(state): State<DaemonState>,
+    State(state): State<ExtensionsCtx>,
     Path((id, archive_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, StatusCode> {

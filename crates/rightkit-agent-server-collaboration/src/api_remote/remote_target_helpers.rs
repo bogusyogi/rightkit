@@ -58,7 +58,7 @@ pub(super) fn resolve_configured_telegram_token(
         .map(str::to_string)
 }
 
-pub(super) async fn telegram_sql_binding_count(state: &DaemonState) -> Option<usize> {
+pub(super) async fn telegram_sql_binding_count(state: &CollaborationCtx) -> Option<usize> {
     let storage = state.storage.as_ref()?;
     let store = storage.lock().await;
     store
@@ -68,7 +68,7 @@ pub(super) async fn telegram_sql_binding_count(state: &DaemonState) -> Option<us
 }
 
 pub(super) fn telegram_status_payload(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     sql_binding_count: Option<usize>,
 ) -> serde_json::Value {
     let status = &state.telegram_status;
@@ -114,7 +114,10 @@ pub(super) fn telegram_status_payload(
     })
 }
 
-pub(super) async fn remote_binding_count(state: &DaemonState, channel_id: &str) -> Option<usize> {
+pub(super) async fn remote_binding_count(
+    state: &CollaborationCtx,
+    channel_id: &str,
+) -> Option<usize> {
     let storage = state.storage.as_ref()?;
     let store = storage.lock().await;
     store
@@ -124,7 +127,7 @@ pub(super) async fn remote_binding_count(state: &DaemonState, channel_id: &str) 
 }
 
 pub(super) async fn stored_remote_channels(
-    state: &DaemonState,
+    state: &CollaborationCtx,
 ) -> Vec<rightkit_agent_engine_storage::RemoteChannelRow> {
     let Some(storage) = &state.storage else {
         return Vec::new();
@@ -134,7 +137,7 @@ pub(super) async fn stored_remote_channels(
 }
 
 pub(super) async fn recent_remote_channel_deliveries(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     channel_ids: &[&str],
 ) -> std::collections::BTreeMap<String, Vec<rightkit_bot_messaging::RemoteChannelDeliverySummary>> {
     let Some(storage) = &state.storage else {
@@ -169,7 +172,7 @@ pub(super) fn remote_delivery_summary(
 }
 
 pub(super) fn remote_channels_payload(
-    state: &DaemonState,
+    state: &CollaborationCtx,
     sql_telegram_binding_count: Option<usize>,
     stored_channels: &[rightkit_agent_engine_storage::RemoteChannelRow],
     recent_deliveries: &std::collections::BTreeMap<

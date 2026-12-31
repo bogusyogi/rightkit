@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn tool_invocation_routes() -> Router<DaemonState> {
+pub fn tool_invocation_routes() -> Router<ExtensionsCtx> {
     Router::new()
         .route(
             "/sessions/{id}/tool-invocations",
