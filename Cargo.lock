@@ -12758,7 +12758,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-skills"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "flate2",
  "globset",
