@@ -113,6 +113,10 @@ fn every_hardening_scope_carries_each_script_once_and_the_hardening_first() {
         if cfg!(target_os = "macos") {
             expected.push(include_str!("titlebar_zoom.js").to_owned());
         }
+        // A CI run on Windows is a hidden session.
+        if cfg!(windows) && lifecycle::qa_hidden() {
+            expected.push(include_str!("hidden_drag.js").to_owned());
+        }
         let places: Vec<usize> = expected
             .iter()
             .map(|part| {
