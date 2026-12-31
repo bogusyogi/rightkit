@@ -85,6 +85,7 @@ public struct EnginePasskeyBackend: CredentialBackend {
         // followed by a second prompt on the fallback path.
         guard await isUnlocked() else { throw ProviderError.unavailable }
         // The engine takes the verification as a fact, so the person is verified first and only then asked.
+        try Task.checkCancellation()
         try await verifier.verify(reason: configuration.signInReason(request.rpID))
         let params: [String: Any] = [
             "rp_id": request.rpID,
@@ -111,6 +112,7 @@ public struct EnginePasskeyBackend: CredentialBackend {
             throw ProviderError.refused("relying party does not accept ES256")
         }
         guard await isUnlocked() else { throw ProviderError.unavailable }
+        try Task.checkCancellation()
         try await verifier.verify(reason: configuration.createReason(request.rpID))
         let params: [String: Any] = [
             "rp_id": request.rpID,
@@ -146,6 +148,8 @@ public struct EnginePasskeyBackend: CredentialBackend {
         guard JSONSerialization.isValidJSONObject(params),
               let body = try? JSONSerialization.data(withJSONObject: params)
         else { throw ProviderError.failed("request is not JSON") }
+        // Directly before the engine is asked, which may write.
+        try Task.checkCancellation()
         do {
             let answer = try await transport.call(method: method, params: body)
             guard let object = try JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
@@ -214,6 +218,7 @@ public struct FallbackBackend: MasterPasswordBackend {
         do {
             return try await first()
         } catch let error as ProviderError where error.allowsFallback {
+            try Task.checkCancellation()
             return try await second()
         }
     }

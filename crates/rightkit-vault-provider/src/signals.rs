@@ -74,7 +74,7 @@ fn write(path: &Path, signals: &[Signal]) -> Result<(), Failure> {
     std::fs::rename(&staged, path).map_err(failed)
 }
 
-/// Writes one signal down. Needs no key.
+/// Writes one signal down. Needs no key. With no vault there is nothing it could apply to, and nothing is written.
 pub fn queue(vault_path: &Path, signal_json: &str) -> Result<(), Failure> {
     if signal_json.len() > MAX_SIGNAL_BYTES {
         return Err(Failure::malformed("signal"));
@@ -82,6 +82,10 @@ pub fn queue(vault_path: &Path, signal_json: &str) -> Result<(), Failure> {
     let signal: Signal =
         serde_json::from_str(signal_json).map_err(|_| Failure::malformed("signal"))?;
     let _lock = filelock::hold(vault_path)?;
+    // Asked under the lock: a sign-out removes the vault under it.
+    if !vault_path.exists() {
+        return Ok(());
+    }
     let path = queue_path(vault_path);
     let mut signals = read(&path);
     if !signals.contains(&signal) {

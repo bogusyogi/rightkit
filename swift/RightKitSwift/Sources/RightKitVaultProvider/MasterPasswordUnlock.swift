@@ -111,6 +111,8 @@ final class ProviderRequests {
     private var busy = false
     private var session: MasterPasswordSession?
     private var expiry: Task<Void, Never>?
+    /// The work of the request now served. Only `end` cancels it.
+    private var running: Task<Void, Never>?
     /// Counts the ends. What started before one may not ask, keep a key or go on.
     private var ticket: UInt64 = 0
     /// One sheet is one of these, so this bounds the guesses a sheet takes.
@@ -135,7 +137,7 @@ final class ProviderRequests {
         expiry = nil
         let started = ticket
         let verified = VerifiedBackend(session?.backend ?? backend)
-        Task { @MainActor in
+        running = Task { @MainActor in
             do {
                 let completion = try await work(verified)
                 // Ended meanwhile: cancelled, dismissed or replaced, so there is nobody to answer.
@@ -164,8 +166,11 @@ final class ProviderRequests {
         }
     }
 
-    /// Ends the request: what still runs for it answers nothing, and the next one may start.
+    /// Ends the request: what still runs for it is cancelled, so it shows no prompt, writes nothing and answers
+    /// nothing, and the next one may start.
     func end() {
+        running?.cancel()
+        running = nil
         drop()
         busy = false
     }
@@ -197,7 +202,7 @@ final class ProviderRequests {
                       _ work: @escaping Work) {
         guard !busy, ticket == asked, let backend = backend as? any MasterPasswordBackend else { return }
         busy = true
-        Task { @MainActor in
+        running = Task { @MainActor in
             do {
                 // The derivation is slow: off the main thread.
                 let opened = try await Task.detached { try backend.session(password: password) }.value
@@ -210,7 +215,8 @@ final class ProviderRequests {
                 self.busy = false
                 self.wrongPasswords += 1
                 guard self.wrongPasswords < Self.wrongPasswordLimit else {
-                    self.end()
+                    // Not `end()`: that would cancel this task before it has answered.
+                    self.drop()
                     await self.failed(ProviderError.needsApp(.tooManyWrongPasswords), stale)
                     return
                 }

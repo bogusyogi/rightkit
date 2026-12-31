@@ -2545,6 +2545,35 @@ final class DeviceUnlockTests: XCTestCase {
         }
     }
 
+    func testAReplacedRequestApprovedLateWritesAndAnswersNothing() async throws {
+        let sheet = Sheet()
+        let requests = makeRequests(sheet)
+        library.rightPassword = "right"
+        let backend = VaultCopyBackend(library: library, vaultURL: try vault(), rootKeys: keys, writes: true)
+        let gate = ReadGate()
+        keys.present = true
+        keys.readGate = gate
+        let save = PasswordSaveRequest(serviceURL: "https://example.com", title: "", user: "person",
+                                       password: "made up words")
+        let work: ProviderRequests.Work = { backend in
+            sheet.answers.append(try await backend.savePassword(save))
+            return nil
+        }
+        requests.run(backend, stale: nil, work)
+        await gate.reached()
+        requests.end()
+        await gate.open()
+        await settle()
+        XCTAssertFalse(library.calls.contains("saveLogin"))
+        XCTAssertEqual(sheet.answers, [])
+        XCTAssertEqual(sheet.failures, [])
+
+        keys.readGate = nil
+        requests.run(backend, stale: nil, work)
+        await eventually { sheet.answers == ["login_2"] }
+        XCTAssertEqual(library.calls.filter { $0 == "saveLogin" }.count, 1)
+    }
+
     func testARequestAsksIsAnsweredAndTheNextAsksAgain() async throws {
         let sheet = Sheet()
         let requests = makeRequests(sheet)

@@ -7,6 +7,12 @@ import Security
 // The root key in the Keychain, behind the person's biometry. Keychain access goes through RightKitCredentials
 // (os-credential-store), not through SecItem calls written here.
 
+/// The one prompt of a context, which may be withdrawn from another task: `invalidate` is safe to call from any thread.
+private final class Withdrawable: @unchecked Sendable {
+    let context: LAContext
+    init(_ context: LAContext) { self.context = context }
+}
+
 /// `RootKeyStore` & `ChooserKeySessionStore` over RightKitCredentials' `SecretsStore`.
 ///
 /// Defaults to `.biometryCurrentSet` (real Keychain `.biometryCurrentSet` access control, so adding or
@@ -110,10 +116,17 @@ public struct RightKitRootKeyStore: ChooserKeySessionStore {
             : .deviceOwnerAuthentication
         var probe: NSError?
         guard context.canEvaluatePolicy(policy, error: &probe) else { throw ProviderError.verificationFailed }
+        try Task.checkCancellation()
+        // A request that is ended takes its prompt down.
+        let prompt = Withdrawable(context)
         do {
-            guard try await context.evaluatePolicy(policy, localizedReason: reason) else {
-                throw ProviderError.verificationFailed
+            let verified = try await withTaskCancellationHandler {
+                try await prompt.context.evaluatePolicy(policy, localizedReason: reason)
+            } onCancel: {
+                prompt.context.invalidate()
             }
+            try Task.checkCancellation()
+            guard verified else { throw ProviderError.verificationFailed }
         } catch let failure as LAError {
             switch failure.code {
             case .userCancel, .appCancel, .systemCancel: throw ProviderError.userCancelled

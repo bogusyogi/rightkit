@@ -4,6 +4,8 @@
 
 - Fixed (`RightKitVaultProvider`): a rotated root key that a sync pass brings while Face ID or a set-up is still in flight now wins over the old key; before, the session could open with a key that opened nothing. A lock or sign-out still beats both.
 - Fixed (`RightKitVaultProvider`): a new request from the system while another is busy or a failure is on screen is served instead of ignored, and what the earlier one showed does nothing for it. A second tap within one request is still ignored.
+- Fixed (`RightKitVaultProvider`): the work of an ended or replaced request is cancelled: its Face ID prompt is withdrawn, it shows no further prompt and it writes nothing, also when the approval comes late.
+- Changed (`RightKitCredentials`): `UserVerification.verify` in a cancelled task takes its prompt down and answers `.cancelled`.
 
 ## 0.23.0 - 2026-12-31
 
