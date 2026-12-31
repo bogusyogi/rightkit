@@ -289,7 +289,7 @@ impl CorpusLoadError {
 }
 
 pub(super) async fn run_corpus_bakeoff_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(request): Json<CorpusBakeoffRequest>,
 ) -> Result<Json<CorpusBakeoffResponse>, (StatusCode, Json<Value>)> {
@@ -335,7 +335,7 @@ pub(super) async fn run_corpus_bakeoff_handler(
         .collect::<BTreeMap<String, u64>>();
     // Snapshot resource state before execution consumes `state`; the snapshot
     // then rides along with the report additively.
-    let resource_metrics = crate::api_runtime::resource_metrics_json(&state).await;
+    let resource_metrics = crate::api_runtime::resource_metrics_json(&state.runtime).await;
     let manifest_path = loaded.manifest_path.clone();
     let repetitions = loaded
         .measurement

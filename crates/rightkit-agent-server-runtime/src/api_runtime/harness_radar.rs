@@ -19,7 +19,7 @@ pub(super) async fn get_harness_radar() -> Json<serde_json::Value> {
 }
 
 pub(super) async fn promote_harness_radar_proposal(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -51,7 +51,7 @@ pub(super) async fn promote_harness_radar_proposal(
 }
 
 pub(super) async fn schedule_harness_radar_refresh(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     headers: HeaderMap,
     Json(body): Json<HarnessRadarScheduleBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {

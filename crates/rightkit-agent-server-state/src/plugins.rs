@@ -4,9 +4,19 @@ use crate::api::DaemonState;
 use rightkit_agent_engine_api_integrations::discovery::local_plugin_middleware_definitions;
 
 pub fn sync_runtime_middleware_from_plugins(state: &DaemonState) -> usize {
-    let definitions = local_plugin_middleware_definitions(&state.plugin_dir);
+    sync_plugin_middleware(&state.plugin_dir, &state.runtime_middleware)
+}
+
+/// The same over a plugin folder and a middleware registry, for a caller without the daemon state.
+pub fn sync_plugin_middleware(
+    plugin_dir: &std::path::Path,
+    registry: &std::sync::Mutex<
+        rightkit_agent_engine_runtime_middleware::RuntimeMiddlewareRegistry,
+    >,
+) -> usize {
+    let definitions = local_plugin_middleware_definitions(plugin_dir);
     let count = definitions.len();
-    let mut registry = state.runtime_middleware.lock().unwrap();
+    let mut registry = registry.lock().unwrap();
     // Every session creation comes here. Replacing reads, merges and rewrites the whole store file
     // (a megabyte once it is full), so it is done only when a plugin's middleware changed.
     if !same_plugin_middleware(&registry.middleware(), &definitions) {

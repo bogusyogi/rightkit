@@ -137,14 +137,14 @@ pub(super) struct AdaptStatusQuery {
 }
 
 pub(super) async fn get_adapt_status(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     axum::extract::Query(query): axum::extract::Query<AdaptStatusQuery>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     run_adapt(&state, move |backend| backend.adapt_status(&query.scope)).await
 }
 
 pub(super) async fn post_adapt_review_taste(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<ReviewTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     let input = confine_adapt_file(body.workspace_root.as_deref(), &body.input)?;
@@ -160,7 +160,7 @@ pub(super) async fn post_adapt_review_taste(
 }
 
 pub(super) async fn post_adapt_adjudicate_taste(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<AdjudicateTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     let manifest = manifest_input(body.manifest, body.manifest_value).map_err(adapt_bad_request)?;
@@ -180,7 +180,7 @@ pub(super) async fn post_adapt_adjudicate_taste(
 }
 
 pub(super) async fn post_adapt_apply_insights(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<ApplyInsightsBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     let input = confine_adapt_file(body.workspace_root.as_deref(), &body.input)?;
@@ -193,7 +193,7 @@ pub(super) async fn post_adapt_apply_insights(
 /// Mine committed sessions for insights (report only). Bounds are checked first, so a caller gets
 /// a request error before any availability error.
 pub async fn post_adapt_insights(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<InsightsBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     if body.session_ids.len() > 128
@@ -215,7 +215,7 @@ pub async fn post_adapt_insights(
 }
 
 pub(super) async fn post_adapt_apply_taste(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<ApplyTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     let manifest = manifest_input(body.manifest, body.manifest_value).map_err(adapt_bad_request)?;
@@ -234,7 +234,7 @@ pub(super) async fn post_adapt_apply_taste(
 }
 
 pub(super) async fn post_adapt_recall(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Json(body): Json<RecallBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     run_adapt(&state, move |backend| {
@@ -245,7 +245,7 @@ pub(super) async fn post_adapt_recall(
 
 /// Run one bounded Membrane CLI call off the async runtime (the adapter enforces its timeout).
 pub(super) async fn run_adapt<F>(
-    state: &DaemonState,
+    state: &RuntimeCtx,
     call: F,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)>
 where
@@ -357,7 +357,7 @@ mod adapt_route_tests {
         }))
         .expect("body");
         let (status, Json(error)) =
-            post_adapt_adjudicate_taste(State(crate::scratch_state::scratch_daemon()), Json(body))
+            post_adapt_adjudicate_taste(State(crate::scratch_runtime_ctx()), Json(body))
                 .await
                 .expect_err("refused before Membrane is called");
         assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);

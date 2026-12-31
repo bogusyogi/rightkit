@@ -8,18 +8,42 @@ use rightkit_agent_server_provider::skill_loop;
 use rightkit_agent_server_state::daemon_state;
 #[cfg(test)]
 use rightkit_agent_server_state::scratch_state;
+
+/// A runtime context over a scratch daemon, for this crate's tests.
+#[cfg(test)]
+pub(crate) fn scratch_runtime_ctx() -> ctx::RuntimeCtx {
+    let state = scratch_state::scratch_daemon();
+    ctx::RuntimeCtx {
+        membrane: state.membrane.clone(),
+        context_degraded: state.context_degraded_reason().map(str::to_string),
+        learning: state.learning.clone(),
+        instincts: state.instincts.clone(),
+        observations: state.observations.clone(),
+        rollouts: state.rollouts.clone(),
+        audit: state.audit.clone(),
+        plugin_dir: state.plugin_dir.clone(),
+        runtime_middleware: state.runtime_middleware.clone(),
+        trajectories: state.trajectories.clone(),
+        inference_scheduler: state.inference_scheduler.clone(),
+        mcp_pool: state.mcp_pool.clone(),
+        sessions: state.sessions.clone(),
+        storage: state.storage.clone(),
+        license: state.license(),
+    }
+}
 use rightkit_agent_server_stores::api_stores;
 
 pub mod api_health;
 pub mod api_runtime;
 pub mod api_skills;
+pub mod ctx;
 pub mod doctor;
 pub mod harness_radar_feed;
 
 mod api {
+    pub(crate) use crate::ctx::{require_license_feature, BenchmarksCtx, HealthCtx, RuntimeCtx};
     pub(crate) use rightkit_agent_server_state::api::{
-        lock_recover, now_iso, now_millis, require_license_feature, DaemonState, DriverToolRequest,
-        LiveSession, SessionRuntimeOptions,
+        lock_recover, now_iso, now_millis, DriverToolRequest, LiveSession, SessionRuntimeOptions,
     };
 }
 
@@ -37,7 +61,7 @@ mod api_permissions {
     pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
 }
 mod api_plugins {
-    pub(crate) use rightkit_agent_server_state::plugins::sync_runtime_middleware_from_plugins;
+    pub(crate) use rightkit_agent_server_state::plugins::sync_plugin_middleware;
 }
 mod api_schedules {
     pub(crate) use rightkit_agent_server_stores::api_stores::{

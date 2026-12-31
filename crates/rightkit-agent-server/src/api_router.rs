@@ -25,7 +25,10 @@ pub fn build_router(state: DaemonState) -> Router {
     // Same-origin requests from the embedded web UI carry no Origin header.
 
     let mut management_routes = Router::new()
-        .merge(rightkit_agent_server_runtime::api_health::health_routes())
+        .merge(
+            rightkit_agent_server_runtime::api_health::health_routes()
+                .with_state(health_ctx(&state)),
+        )
         .merge(rightkit_agent_server_extensions::api_accounts::account_routes())
         .merge(rightkit_agent_server_collaboration::api_adapt::adapt_routes())
         .merge(api_contract_routes())
@@ -87,7 +90,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(lsp_routes())
         .merge(plugin_routes())
         .merge(skills_routes().with_state(state.skills_ctx()))
-        .merge(skill_benchmark_routes())
+        .merge(skill_benchmark_routes().with_state(benchmarks_ctx(&state)))
         .merge(coordination_routes())
         .merge(crate::api_fs_watch::router().with_state(state.fs_watch_ctx()))
         .merge(crate::api_external_observations::routes())
@@ -96,10 +99,10 @@ pub fn build_router(state: DaemonState) -> Router {
             rightkit_agent_server_automation::api_schedules::schedule_routes()
                 .with_state(automation_ctx(&state)),
         )
-        .merge(runtime_routes())
+        .merge(runtime_routes().with_state(runtime_ctx(&state)))
         .merge(skillopt_routes().with_state(state.skillopt_ctx()))
-        .merge(benchmark_routes())
-        .merge(crate::api_benchmarks::soak_routes::soak_routes())
+        .merge(benchmark_routes().with_state(benchmarks_ctx(&state)))
+        .merge(crate::api_benchmarks::soak_routes::soak_routes().with_state(benchmarks_ctx(&state)))
         .merge(rightkit_agent_server_access::api_clients::client_routes());
     if let Some(routes) = workflow_routes {
         management_routes = management_routes.merge(routes);
@@ -183,6 +186,64 @@ pub(crate) fn allowed_origins() -> Vec<&'static str> {
 
 async fn api_not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// What the health, readiness and diagnostics routes hold.
+fn health_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::HealthCtx {
+    rightkit_agent_server_runtime::ctx::HealthCtx {
+        bound_port: state.bound_port,
+        database_path: state.database_path.clone(),
+        denial_tracker: state.denial_tracker.clone(),
+        permission_rule_store: state.permission_rule_store.clone(),
+        permission_rule_store_path: state.permission_rule_store_path.clone(),
+        storage: state.storage.clone(),
+        engine_cfg: state.engine_cfg.clone(),
+        execution_backends: state.execution_backends.clone(),
+        license: state.license(),
+        license_enforced: state.license_enforced,
+        mcp_user_config_path: state.mcp_user_config_path.clone(),
+        telegram_status: state.telegram_status.clone(),
+    }
+}
+
+/// What the learning, observability, context and resource routes hold.
+pub(crate) fn runtime_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::RuntimeCtx {
+    rightkit_agent_server_runtime::ctx::RuntimeCtx {
+        membrane: state.membrane.clone(),
+        context_degraded: state.context_degraded_reason().map(str::to_string),
+        learning: state.learning.clone(),
+        instincts: state.instincts.clone(),
+        observations: state.observations.clone(),
+        rollouts: state.rollouts.clone(),
+        audit: state.audit.clone(),
+        plugin_dir: state.plugin_dir.clone(),
+        runtime_middleware: state.runtime_middleware.clone(),
+        trajectories: state.trajectories.clone(),
+        inference_scheduler: state.inference_scheduler.clone(),
+        mcp_pool: state.mcp_pool.clone(),
+        sessions: state.sessions.clone(),
+        storage: state.storage.clone(),
+        license: state.license(),
+    }
+}
+
+/// What the benchmark, soak and skill-benchmark routes hold.
+fn benchmarks_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::BenchmarksCtx {
+    rightkit_agent_server_runtime::ctx::BenchmarksCtx {
+        audit: state.audit.clone(),
+        comparisons: state.comparisons.clone(),
+        storage: state.storage.clone(),
+        agent_registry: state.agent_registry.clone(),
+        database_path: state.database_path.clone(),
+        deleted_session_ids: state.deleted_session_ids.clone(),
+        engine_cfg: state.engine_cfg.clone(),
+        sessions: state.sessions.clone(),
+        settings: state.settings.clone(),
+        token: state.token.clone(),
+        skill_dirs: state.skill_dirs.clone(),
+        runtime: runtime_ctx(state),
+        control: state.session_control(),
+    }
 }
 
 /// What the automation routes, the scheduler and the workflow dispatcher hold.

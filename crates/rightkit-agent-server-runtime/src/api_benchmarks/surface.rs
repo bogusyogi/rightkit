@@ -1,4 +1,4 @@
-use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
+use crate::api::{lock_recover, now_iso, now_millis, BenchmarksCtx};
 use crate::api::{LiveSession, SessionRuntimeOptions};
 use crate::api_permissions::enforce_trusted_source_authority;
 use crate::refused::Refused;

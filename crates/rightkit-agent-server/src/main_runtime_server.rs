@@ -916,7 +916,7 @@ pub(super) async fn serve(
     spawn_runtime_middleware_flusher(&state.runtime_middleware);
 
     // OPS-003: periodic resource sampler feeding /runtime/resource-metrics.
-    crate::api_runtime::spawn_resource_sampler(state.clone());
+    crate::api_runtime::spawn_resource_sampler(crate::api::runtime_ctx(&state));
     let app = build_router(state);
 
     // Hourly retention job.

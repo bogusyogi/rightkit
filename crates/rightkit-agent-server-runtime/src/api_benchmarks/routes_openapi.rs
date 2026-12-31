@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn benchmark_routes() -> Router<DaemonState> {
+pub fn benchmark_routes() -> Router<BenchmarksCtx> {
     Router::new()
         .route("/runtime/benchmark", post(run_benchmark_handler))
         .route("/runtime/promote", post(run_promotion_handler))

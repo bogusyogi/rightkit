@@ -271,7 +271,7 @@ mod skill_write_tests {
         assert_eq!(kept, 1);
     }
 
-    async fn post(state: &DaemonState, path: &str, body: serde_json::Value) -> StatusCode {
+    async fn post(state: &BenchmarksCtx, path: &str, body: serde_json::Value) -> StatusCode {
         use tower::ServiceExt;
         let request = axum::http::Request::post(path)
             .header("content-type", "application/json")

@@ -12,7 +12,7 @@ use super::*;
 ///
 /// This file is `include!`d into `api_runtime::implementation`, so it shares
 /// that module's imports and must not restate them: `State`, `Json`,
-/// `lock_recover`, `now_iso`, and `DaemonState` all arrive from
+/// `lock_recover`, `now_iso`, and `RuntimeCtx` all arrive from
 /// `routes_and_types.rs`, which is included into the same module. Adding local
 /// `use` statements here is a name collision, not a safety net.
 #[derive(Deserialize)]
@@ -63,7 +63,7 @@ pub(super) fn parse_resource_window_secs(raw: &str) -> Option<u64> {
 }
 
 /// Capture one sample from the live host and append it to the bounded ring.
-pub(crate) async fn capture_resource_sample(state: &DaemonState) {
+pub(crate) async fn capture_resource_sample(state: &RuntimeCtx) {
     let queue_depth = state.inference_scheduler.snapshot().await.queued_agents;
     let child_count = enumerate_child_pids().map(|children| children.len());
     let (threads, handles) = self_threads_and_handles();
@@ -115,7 +115,7 @@ pub(crate) async fn capture_resource_sample(state: &DaemonState) {
 
 /// Start the periodic OPS-003 sampler. The first tick fires immediately, so
 /// the series has a boot-time point before any request arrives.
-pub fn spawn_resource_sampler(state: DaemonState) {
+pub fn spawn_resource_sampler(state: RuntimeCtx) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
             RESOURCE_SAMPLE_INTERVAL_SECS,
@@ -163,7 +163,7 @@ pub(super) fn retained_resource_samples(window_secs: u64) -> (Vec<serde_json::Va
 /// cover. `soakComplete` is true only when the observed span reaches the
 /// 8-hour soak requirement.
 pub(super) async fn get_resource_metrics(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Query(query): Query<ResourceMetricsQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let window_secs = match query.window.as_deref() {
@@ -257,7 +257,7 @@ pub(super) fn default_topology_profile() -> String {
 /// selects the profile being checked; it does not relabel ServiceHost as an
 /// InlineHost or change process policy. Unmeasurable children fail explicitly.
 pub(super) async fn get_process_topology(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Query(query): Query<ProcessTopologyQuery>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     if !matches!(query.profile.as_str(), "strict" | "practical" | "service") {
@@ -309,7 +309,7 @@ pub(super) async fn get_process_topology(
 
 /// Shared builder for the `{app}.resource-metrics.v1` JSON object. Also
 /// embedded into the corpus-bakeoff report as `resourceMetrics`.
-pub(crate) async fn resource_metrics_json(state: &DaemonState) -> serde_json::Value {
+pub(crate) async fn resource_metrics_json(state: &RuntimeCtx) -> serde_json::Value {
     let (open_sse_streams, live_sessions, active_child_agents, session_handles) = {
         let sessions = lock_recover(&state.sessions, "state.sessions");
         let mut open_sse_streams = 0usize;

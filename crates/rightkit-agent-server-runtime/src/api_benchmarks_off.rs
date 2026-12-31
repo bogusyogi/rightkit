@@ -10,19 +10,19 @@ use axum::http::StatusCode;
 use axum::Router;
 use serde_json::{Map, Value};
 
-use crate::api::DaemonState;
+use crate::api::BenchmarksCtx;
 
 /// No benchmark routes.
-pub fn benchmark_routes() -> Router<DaemonState> {
+pub fn benchmark_routes() -> Router<BenchmarksCtx> {
     Router::new()
 }
 
 pub mod soak_routes {
-    use crate::api::DaemonState;
+    use crate::api::BenchmarksCtx;
     use axum::Router;
 
     /// No soak route.
-    pub fn soak_routes() -> Router<DaemonState> {
+    pub fn soak_routes() -> Router<BenchmarksCtx> {
         Router::new()
     }
 }
@@ -41,17 +41,17 @@ pub fn benchmark_openapi_response_schema(_method: &str, _path: &str) -> Option<V
 
 /// The benchmark history is not kept without the harness.
 pub(crate) async fn record_benchmark_history(
-    _state: &DaemonState,
+    _state: &BenchmarksCtx,
     _report: &rightkit_agent_orchestration::coding::BenchmarkReport,
 ) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn benchmark_history_json(_state: &DaemonState) -> Value {
+pub async fn benchmark_history_json(_state: &BenchmarksCtx) -> Value {
     Value::Array(Vec::new())
 }
 
-pub async fn benchmark_proof_json(_state: &DaemonState) -> Value {
+pub async fn benchmark_proof_json(_state: &BenchmarksCtx) -> Value {
     serde_json::json!({ "totalRepeats": 0, "totalSuccesses": 0, "successRate": 0.0 })
 }
 
@@ -66,7 +66,7 @@ pub struct TerminalBenchRunRequest {
 }
 
 pub async fn run_terminal_bench_task(
-    _state: &DaemonState,
+    _state: &BenchmarksCtx,
     body: TerminalBenchRunRequest,
 ) -> Result<Value, StatusCode> {
     tracing::debug!(

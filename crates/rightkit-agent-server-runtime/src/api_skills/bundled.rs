@@ -93,7 +93,7 @@ mod bundled_tests {
                 .collect()
         }
 
-        fn state(&self) -> DaemonState {
+        fn state(&self) -> BenchmarksCtx {
             let mut state = crate::scratch_state::scratch_daemon();
             state.skill_dirs = self.dirs();
             state
@@ -101,7 +101,7 @@ mod bundled_tests {
     }
 
     async fn request(
-        state: &DaemonState,
+        state: &BenchmarksCtx,
         method: &str,
         path: &str,
         body: serde_json::Value,

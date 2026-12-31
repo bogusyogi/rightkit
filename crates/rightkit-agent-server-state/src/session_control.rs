@@ -83,6 +83,17 @@ impl SessionControl {
         self.0.run_conductor(session_id, goal, dry_run).await
     }
 
+    pub async fn spawn(
+        &self,
+        role: &str,
+        task: &str,
+        parent_session_id: &str,
+        options: rightkit_agent_coding_tools::SubagentSpawnOptions,
+    ) -> Result<String, String> {
+        use rightkit_agent_coding_tools::SubagentSpawner;
+        self.0.spawn(role, task, parent_session_id, options).await
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }

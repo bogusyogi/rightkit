@@ -37,7 +37,7 @@ pub(super) fn valid_repeats(repeats: u32) -> bool {
 /// Run a role benchmark (k repeats, each verified) and return the report.
 /// Synchronous: benchmarks make several model calls, so this can take a while.
 pub(super) async fn run_benchmark_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(body): Json<BenchmarkBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -79,7 +79,7 @@ pub(super) async fn run_benchmark_handler(
 /// Run a champion/challenger comparison; on a clear win, persist the promoted
 /// model. Returns the decision.
 pub(super) async fn run_promotion_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(body): Json<PromoteBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -119,20 +119,20 @@ pub(super) async fn run_promotion_handler(
 }
 
 pub(super) async fn get_benchmarks(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     Ok(Json(benchmark_history_checked(&state).await?))
 }
 
 pub(super) async fn get_benchmark_proof(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     Ok(Json(benchmark_proof_checked(&state).await?))
 }
 
 /// A failed read is an error, never an empty history.
 pub(super) async fn load_benchmark_rows(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
 ) -> Result<Vec<rightkit_agent_engine_storage::BenchmarkRow>, StatusCode> {
     if let Some(storage) = &state.storage {
         let storage2 = storage.clone();
@@ -149,20 +149,20 @@ pub(super) async fn load_benchmark_rows(
 }
 
 /// Lenient view for the command renderer; the HTTP routes use the `_checked` variants.
-pub async fn benchmark_history_json(state: &DaemonState) -> serde_json::Value {
+pub async fn benchmark_history_json(state: &BenchmarksCtx) -> serde_json::Value {
     benchmark_history_checked(state)
         .await
         .unwrap_or_else(|_| serde_json::json!([]))
 }
 
-pub async fn benchmark_proof_json(state: &DaemonState) -> serde_json::Value {
+pub async fn benchmark_proof_json(state: &BenchmarksCtx) -> serde_json::Value {
     benchmark_proof_checked(state)
         .await
         .unwrap_or_else(|_| serde_json::json!({}))
 }
 
 pub(crate) async fn benchmark_history_checked(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
 ) -> Result<serde_json::Value, StatusCode> {
     let rows = load_benchmark_rows(state).await?;
     let json: Vec<serde_json::Value> = rows
@@ -189,7 +189,7 @@ pub(crate) async fn benchmark_history_checked(
 }
 
 pub(crate) async fn benchmark_proof_checked(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
 ) -> Result<serde_json::Value, StatusCode> {
     let rows = load_benchmark_rows(state).await?;
     Ok(benchmark_proof_from_rows(&rows))

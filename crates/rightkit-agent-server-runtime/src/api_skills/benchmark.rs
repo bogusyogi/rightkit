@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn run_skill_proposal_benchmark_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillProposalBenchmarkRunRequest>,

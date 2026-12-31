@@ -13,7 +13,7 @@ pub struct HarnessRadarScheduleBody {
     pub paused: bool,
 }
 
-pub(super) async fn get_learning(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_learning(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.learning.proposals_json()))
 }
 

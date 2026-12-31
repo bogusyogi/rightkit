@@ -11,7 +11,7 @@ pub(super) async fn with_readiness_timeout(
     }
 }
 
-pub(super) fn row_provider_key(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_provider_key(state: &HealthCtx) -> ReadinessRow {
     if let Some(cfg) = &state.engine_cfg {
         if !cfg.api_key.is_empty() {
             return ReadinessRow::ready(
@@ -44,7 +44,7 @@ pub(super) fn row_provider_key(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-pub(super) fn row_default_model(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_default_model(state: &HealthCtx) -> ReadinessRow {
     if let Some(cfg) = &state.engine_cfg {
         if !cfg.model_id.is_empty() {
             return ReadinessRow::ready(
@@ -67,7 +67,7 @@ pub(super) fn row_default_model(state: &DaemonState) -> ReadinessRow {
     )
 }
 
-pub(super) fn row_local_backend(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_local_backend(state: &HealthCtx) -> ReadinessRow {
     let registry = lock_recover(&state.execution_backends, "state.execution_backends");
     match registry.backends.iter().find(|b| b.id == "local") {
         Some(b) if b.enabled => ReadinessRow::ready(
@@ -89,7 +89,7 @@ pub(super) fn row_local_backend(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-pub(super) fn row_telegram_remote(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_telegram_remote(state: &HealthCtx) -> ReadinessRow {
     if state.telegram_status.token_configured {
         ReadinessRow::ready("telegram-remote", "Telegram remote", "bot token configured")
     } else {
@@ -101,7 +101,7 @@ pub(super) fn row_telegram_remote(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-pub(super) fn row_schedules(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_schedules(state: &HealthCtx) -> ReadinessRow {
     if state.has_license_feature("schedules") {
         ReadinessRow::ready("schedules", "Schedules", "schedule execution enabled")
     } else {
@@ -109,7 +109,7 @@ pub(super) fn row_schedules(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-pub(super) fn row_mcp(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_mcp(state: &HealthCtx) -> ReadinessRow {
     match crate::api_mcp::read_mcp_config_file(&state.mcp_user_config_path) {
         Ok(cfg) if !cfg.mcp_servers.is_empty() => {
             let n = cfg.mcp_servers.len();
@@ -126,7 +126,7 @@ pub(super) fn row_mcp(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-pub(super) fn row_license(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_license(state: &HealthCtx) -> ReadinessRow {
     if !state.license_enforced {
         return ReadinessRow::ready(
             "license",
@@ -155,7 +155,7 @@ pub(super) fn row_license(state: &DaemonState) -> ReadinessRow {
     }
 }
 
-pub(super) fn row_permission_rules(state: &DaemonState) -> ReadinessRow {
+pub(super) fn row_permission_rules(state: &HealthCtx) -> ReadinessRow {
     match crate::api_stores::refresh_permission_rule_store(
         &state.permission_rule_store_path,
         &state.permission_rule_store,
@@ -180,7 +180,7 @@ pub(super) fn row_updater() -> ReadinessRow {
     ReadinessRow::ready("updater", "Auto-update", "pubkey configured at build time")
 }
 
-pub(crate) async fn readiness_snapshot(state: &DaemonState) -> ReadinessSnapshot {
+pub(crate) async fn readiness_snapshot(state: &HealthCtx) -> ReadinessSnapshot {
     let rows = vec![
         with_readiness_timeout("provider-key", "Provider API key", async {
             row_provider_key(state)
@@ -219,6 +219,6 @@ pub(crate) async fn readiness_snapshot(state: &DaemonState) -> ReadinessSnapshot
     ReadinessSnapshot { verdict, rows }
 }
 
-pub(super) async fn health_readiness(State(state): State<DaemonState>) -> Json<ReadinessSnapshot> {
+pub(super) async fn health_readiness(State(state): State<HealthCtx>) -> Json<ReadinessSnapshot> {
     Json(readiness_snapshot(&state).await)
 }

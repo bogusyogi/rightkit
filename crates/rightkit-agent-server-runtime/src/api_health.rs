@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::{Path as FsPath, PathBuf};
 
-use crate::api::{lock_recover, now_iso, DaemonState};
+use crate::api::{lock_recover, now_iso, HealthCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 
-pub fn health_routes() -> Router<DaemonState> {
+pub fn health_routes() -> Router<HealthCtx> {
     Router::new()
         .route("/health", get(health))
         .route("/health/diagnostics", get(health_diagnostics))
@@ -279,7 +279,7 @@ fn diagnostics_bundle_settings() -> Value {
 }
 
 async fn create_diagnostics_bundle(
-    State(_state): State<DaemonState>,
+    State(_state): State<HealthCtx>,
     headers: HeaderMap,
 ) -> Result<Json<DiagnosticsBundleSummary>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
@@ -334,7 +334,7 @@ async fn create_diagnostics_bundle(
 }
 
 async fn download_diagnostics_bundle(
-    State(_state): State<DaemonState>,
+    State(_state): State<HealthCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<DiagnosticsBundleDownload>, StatusCode> {
     let id = safe_bundle_id(&id).ok_or(StatusCode::NOT_FOUND)?;
@@ -362,7 +362,7 @@ struct DenialsQuery {
 }
 
 async fn list_denials_handler(
-    State(state): State<DaemonState>,
+    State(state): State<HealthCtx>,
     Query(query): Query<DenialsQuery>,
 ) -> Json<Value> {
     let limit = query.limit.unwrap_or(50).min(500);
@@ -515,7 +515,7 @@ fn machine_unavailable_response(
     )
 }
 
-async fn machine_status(State(state): State<DaemonState>) -> impl IntoResponse {
+async fn machine_status(State(state): State<HealthCtx>) -> impl IntoResponse {
     if state.bound_port == 0 && state.database_path.is_empty() {
         return machine_unavailable_response(
             MachineStatus::Stopped,
@@ -562,7 +562,7 @@ async fn machine_status(State(state): State<DaemonState>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!(payload))).into_response()
 }
 
-pub async fn machine_info(State(state): State<DaemonState>) -> impl IntoResponse {
+pub async fn machine_info(State(state): State<HealthCtx>) -> impl IntoResponse {
     if state.bound_port == 0 && state.database_path.is_empty() {
         return machine_unavailable_response(
             MachineStatus::Stopped,

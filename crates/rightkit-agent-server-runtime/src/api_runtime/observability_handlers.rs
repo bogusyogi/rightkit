@@ -3,7 +3,7 @@ use super::*;
 /// Export captured high-quality run trajectories as OpenAI chat fine-tuning
 /// JSONL (one record per line). `?min_gds=` filters by quality (default 0.90).
 pub(super) async fn export_finetuning(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     headers: HeaderMap,
     Query(q): Query<FinetuneExportQuery>,
 ) -> axum::response::Response {
@@ -26,7 +26,7 @@ pub(super) async fn export_finetuning(
 }
 
 pub(super) async fn get_audit(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
@@ -39,15 +39,15 @@ pub(super) async fn get_audit(
 }
 
 pub(super) async fn get_runtime_middleware(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
 ) -> Json<serde_json::Value> {
-    crate::api_plugins::sync_runtime_middleware_from_plugins(&state);
+    crate::api_plugins::sync_plugin_middleware(&state.plugin_dir, &state.runtime_middleware);
     let registry = lock_recover(&state.runtime_middleware, "state.runtime_middleware");
     Json(serde_json::to_value(registry.snapshot()).unwrap_or(serde_json::Value::Null))
 }
 
 pub(super) async fn set_runtime_middleware_enabled(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SetMiddlewareEnabledBody>,
@@ -65,7 +65,7 @@ pub(super) async fn set_runtime_middleware_enabled(
 }
 
 pub(super) async fn get_runtime_spans(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Query(q): Query<RuntimeSessionQuery>,
 ) -> Json<serde_json::Value> {
     let registry = lock_recover(&state.runtime_middleware, "state.runtime_middleware");
@@ -75,7 +75,7 @@ pub(super) async fn get_runtime_spans(
 }
 
 pub(super) async fn get_runtime_span(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let registry = lock_recover(&state.runtime_middleware, "state.runtime_middleware");
@@ -88,7 +88,7 @@ pub(super) async fn get_runtime_span(
 }
 
 pub(super) async fn get_runtime_observations(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Query(q): Query<RuntimeSessionQuery>,
 ) -> Json<serde_json::Value> {
     let registry = lock_recover(&state.runtime_middleware, "state.runtime_middleware");
@@ -103,7 +103,7 @@ pub(super) async fn get_runtime_observations(
 /// -> refine cycles (up to 4), and returns the resulting `SkillBundle` as JSON.
 /// Returns 503 if no provider is configured.
 pub(super) async fn synthesize_skill_handler(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     headers: HeaderMap,
     Json(body): Json<SynthesizeSkillBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
