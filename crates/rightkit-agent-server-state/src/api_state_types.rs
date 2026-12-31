@@ -104,7 +104,7 @@ pub struct DaemonState {
     pub sessions: Arc<Mutex<HashMap<String, Arc<LiveSession>>>>,
     /// Shared authority for root-controller handoffs. Intake paths consult
     /// this controller before accepting work for a session being transferred.
-    pub handoff_controller: Arc<rightkit_agent_coding_tools::handoff::HandoffController>,
+    pub(crate) handoff_controller: Arc<rightkit_agent_coding_tools::handoff::HandoffController>,
     /// Daemon-lifetime canonical MCP transport pool (master-change 3.4).
     /// Sessions loading the same server share one transport (one process +
     /// N leases) instead of spawning per-session copies.
@@ -140,7 +140,7 @@ pub struct DaemonState {
     /// about. Re-read on every spawn so adapters registered after the
     /// daemon came up (hot reload, PR 3 attestation updates) take
     /// effect without a restart.
-    pub cli_registry_provider_ids:
+    pub(crate) cli_registry_provider_ids:
         std::collections::BTreeSet<rightkit_agents::driver_host::cli_runtime::CliProviderId>,
     /// Session-scoped delegation policy that decides whether a
     /// requested CLI runtime is honoured. Stored on the daemon
@@ -152,7 +152,7 @@ pub struct DaemonState {
     /// Root-session id to live shared budget ledger. Weak entries prevent this
     /// runtime index from retaining dormant lineages; resume reconstructs spent
     /// state from persisted usage events when no live member remains.
-    pub lineage_budgets:
+    pub(crate) lineage_budgets:
         Arc<Mutex<HashMap<String, std::sync::Weak<rightkit_agent_engine_core::LineageBudget>>>>,
     /// Session ids explicitly deleted by the operator. Event/session persisters
     /// consult this set while holding the same mutex through their storage write,
@@ -164,7 +164,7 @@ pub struct DaemonState {
     /// `provider::model` form of `--model`), when one was named. A session created without a
     /// route runs on `engine_cfg`; its children need this name to stay on the same route instead
     /// of re-deriving a provider from the model's name.
-    pub engine_route_provider: Option<String>,
+    pub(crate) engine_route_provider: Option<String>,
     /// Fixed Pro feature set. Empty in production, where the licence gate below decides; only a
     /// test or `test-mode` build seeds it (never from the environment).
     pub licensed_features: Arc<Mutex<HashSet<String>>>,
@@ -202,7 +202,8 @@ pub struct DaemonState {
         Option<Arc<crate::native_transcript_exporter::NativeTranscriptExporter>>,
     /// Optional only while Hub Diagnostics binding is unavailable; engine
     /// fails closed at its pre-effect mutation seam when this is absent.
-    pub mutation_diagnostics: Option<Arc<dyn rightkit_agent_engine_core::MutationDiagnostics>>,
+    pub(crate) mutation_diagnostics:
+        Option<Arc<dyn rightkit_agent_engine_core::MutationDiagnostics>>,
     /// Write-once, hash-chained governance audit log.
     pub audit: crate::audit::AuditLog,
     /// Observation layer: per-agent execution records feeding TasteScore.
@@ -299,7 +300,7 @@ pub struct DaemonState {
     /// `(conductor_run_id, role)`; sibling workers spawned from the same
     /// conductor read the cached routed model verbatim so they share the
     /// prefix-cache slot the first spawn established.
-    pub routing_cache: crate::router_seam::RoutingCache,
+    pub(crate) routing_cache: crate::router_seam::RoutingCache,
     /// Per-session plugin activation overrides (FM-156). Global enable/disable
     /// is persisted in `plugin.json`; per-session overrides let a session
     /// enable a globally-disabled plugin or disable a globally-enabled one
@@ -313,14 +314,14 @@ pub struct DaemonState {
     /// Observable so the unload is provable at the call site rather than only
     /// logged: a test that merely composes the same calls would pass with the
     /// production wiring deleted.
-    pub session_plugin_unloads: Arc<Mutex<SessionPluginUnloadMap>>,
+    pub(crate) session_plugin_unloads: Arc<Mutex<SessionPluginUnloadMap>>,
     /// EFF-006: reconciliation of mutation batches that never settled,
     /// recorded per session when that session opened its workspace.
     ///
     /// Observable so the reconciliation is provable rather than only logged:
     /// a `prepared` journal is not evidence that nothing ran, and a test must
     /// be able to assert the sweep actually happened at session creation.
-    pub mutation_journal_reports: Arc<
+    pub(crate) mutation_journal_reports: Arc<
         Mutex<
             std::collections::HashMap<
                 String,
