@@ -359,10 +359,11 @@ test("ci.yml: a gate start runs Cargo.lock and rustfmt and the secret scan, and 
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(CI.jobs[job].needs.includes("hygiene"), `${job} waits for hygiene`);
 });
 
-// The four gate jobs restore the gate and its build store before the gate is built, and save it only after a green job.
+// The test shards restore the gate and its build store before the gate is built. The closure jobs run plain cargo check and have no gate.
 const GATE_STORE_STEPS = ["Restore the gate and its build store", "Save the gate and its build store"];
 test("ci.yml: every gate job restores the gate's build store first and saves it, after a failure too, under one key", () => {
-  for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) {
+  for (const job of ["closure-windows", "closure-macos"]) assert.ok(!CI.jobs[job].steps.some((step) => /RK_GATE|rk-gate-|\.rustright-gate/.test(JSON.stringify(step))), `${job}: builds, stores and calls no gate`);
+  for (const job of ["shards-windows", "shards-macos"]) {
     const steps = CI.jobs[job].steps;
     const at = (name) => steps.findIndex((step) => step.name === name);
     const [restore, save] = GATE_STORE_STEPS.map((name) => steps[at(name)]);

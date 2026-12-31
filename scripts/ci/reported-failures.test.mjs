@@ -137,7 +137,7 @@ test("L265: every system function this repository's document crate declares exis
 test("L278: every CI job stores the folder the gate compiles into, never its live lock, and a Rust job without a store of its own takes another Rust job's", () => {
   const ci = nativeJobs();
   const stores = Object.entries(ci.jobs).flatMap(([job, { steps }]) => (steps ?? []).map((s) => ({ ...s, job }))).filter((s) => /gate and its build store/.test(s.name ?? ""));
-  const jobs = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
+  const jobs = ["shards-windows", "shards-macos"]; // a closure job runs plain cargo check and has no gate
   assert.equal(stores.length, jobs.length * 2, "one restore and one save per native job");
   for (const job of jobs) {
     const pair = stores.filter((step) => step.job === job);
@@ -167,8 +167,7 @@ test("L278: every CI job stores the folder the gate compiles into, never its liv
     const prefix = step.with.key.slice(0, step.with.key.indexOf("${{ matrix.cacheKey }}"));
     assert.ok(prefix.includes("${{ runner.os }}") && prefix.includes("hashFiles('rust-toolchain.toml')"), `${step.name}: per host and toolchain`);
     assert.equal(own, `${prefix}\${{ matrix.cacheKey }}-`);
-    // A closure job runs plain `cargo check` into target/, so another job's gate store is of no use to it.
-    assert.equal(any, /^closure-/.test(step.job) ? undefined : `${prefix}\${{ matrix.rust && 'rk-' || 'no-rust' }}`, step.job);
+    assert.equal(any, `${prefix}\${{ matrix.rust && 'rk-' || 'no-rust' }}`, step.job);
   }
 });
 

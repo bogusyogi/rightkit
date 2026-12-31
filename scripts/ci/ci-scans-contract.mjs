@@ -125,7 +125,8 @@ export const MUTATIONS = [
     [`${name} runs even when hygiene failed`, edit((j) => { j[name].if = `\${{ always() && ${String(j[name].if).replace(/^\$\{\{\s*|\s*\}\}$/g, "")} }}`; })],
     [`${name} stops receiving the hygiene result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); delete g.env.RK_SCANS_JOB_RESULT; })],
     [`${name} receives another result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); g.env.RK_SCANS_JOB_RESULT = "success"; })],
-    ...["restore", "save"].flatMap((verb) => {
+    // Only the test shards keep a build store: the closure jobs have no gate.
+    ...(name.startsWith("shards-") ? ["restore", "save"] : []).flatMap((verb) => {
       const path = (change) => edit((j) => { const s = j[name].steps.find((x) => (x.uses ?? "").startsWith(`actions/cache/${verb}@`) && /gate-home/.test(x.with.path)); s.with.path = change(s.with.path); });
       return [
         [`${name} ${verb}s the pass records: no exclusion`, path((p) => p.replace(`!${PASS_RECORDS}\n`, ""))],
