@@ -1,6 +1,23 @@
 import XCTest
 @testable import RightKitMeshClient
 
+/// Holds a pairing check until the test releases it.
+actor PairingGate {
+    private var open = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        if open { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func release() {
+        open = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
+
 /// A computer client that keeps what it was asked, in order.
 actor RecordingComputerClient: ComputerClient {
     private(set) var calls: [String] = []
@@ -8,12 +25,17 @@ actor RecordingComputerClient: ComputerClient {
     private let queue: AdminQueue?
     private let takeover: SpotTakeover?
     private let step: PairingStep?
+    private let pairingGate: PairingGate?
 
-    init(paired: [Peer] = [], queue: AdminQueue? = nil, takeover: SpotTakeover? = nil, step: PairingStep? = nil) {
+    init(
+        paired: [Peer] = [], queue: AdminQueue? = nil, takeover: SpotTakeover? = nil, step: PairingStep? = nil,
+        pairingGate: PairingGate? = nil
+    ) {
         self.paired = paired
         self.queue = queue
         self.takeover = takeover
         self.step = step
+        self.pairingGate = pairingGate
     }
 
     func peers() async -> [Peer] { calls.append("peers"); return paired }
@@ -27,11 +49,12 @@ actor RecordingComputerClient: ComputerClient {
     func receivedItems(peer: Peer) async throws -> [ReceivedItem] { calls.append("received"); return [] }
 
     func beginPairing(qr: String) async throws -> PairingStep {
+        if let pairingGate { await pairingGate.wait() }
         guard let step else { throw CancellationError() }
         return step
     }
     func completePairing(id: String, code: String) async throws -> Peer { throw CancellationError() }
-    func cancelPairing(id: String) async {}
+    func cancelPairing(id: String) async { calls.append("cancel") }
     func unpair(peer: Peer) async {}
     func takeReceived(peer: Peer, item: ReceivedItem, into file: URL) async throws { throw CancellationError() }
     func acknowledgeReceived(peer: Peer, item: ReceivedItem) async throws { throw CancellationError() }
@@ -139,6 +162,26 @@ final class ComputerStartTests: XCTestCase {
         XCTAssertEqual(joined.pairing, .paired(name: "Desk"))
         joined.resetCompletedPairing()
         XCTAssertEqual(joined.pairing, .idle)
+    }
+
+    @MainActor
+    func testACancelDuringTheCheckIsNotRevivedByTheLateReply() async {
+        let gate = PairingGate()
+        let client = RecordingComputerClient(
+            step: PairingStep(id: "s", hostName: "Desk", fingerprint: "f"), pairingGate: gate)
+        let computers = ComputerList(
+            client: client, mesh: client,
+            store: ReceivedStore(location: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+            orderKey: "test.order.\(UUID().uuidString)",
+            wording: ComputerListWording(pickupFailed: "", pairingFailed: { $0 }))
+        let begin = Task { await computers.beginPairing(code: "code") }
+        while computers.pairing != .checking { await Task.yield() }
+        await computers.cancelPairing()
+        await gate.release()
+        await begin.value
+        XCTAssertEqual(computers.pairing, .idle)
+        let calls = await client.calls
+        XCTAssertEqual(calls, ["cancel"], "the pairing the reply carried is cancelled on the mesh")
     }
 
     func testNoComputerLeavesSetupOpen() async {
