@@ -26,7 +26,8 @@ static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
 
 /// Windows paste accepts a receipt or an attributable change in the captured
 /// editor. Sending Return additionally requires the latter. macOS requires
-/// both. Call once during host setup, before the first delivery. Other hosts
+/// both, except for a paste without Return into an editor that cannot be read,
+/// such as a terminal: a receipt from the unchanged destination is enough. Call once during host setup, before the first delivery. Other hosts
 /// continue to accept the first supported evidence of a paste.
 /// For ordinary dictation paste with a retained target only, macOS and Windows permit an unreadable field when target checks
 /// pass (it could be a password field). Known secure fields remain blocked.
@@ -51,26 +52,43 @@ fn needs_mac_readback(platform: bool, receipt: bool, key_seen: bool) -> bool {
 }
 
 #[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MacReadback {
+    Confirmed,
+    Missing,
+    /// The editor exposes no text, so nothing can be read back.
+    Unreadable {
+        same_destination: bool,
+        submit: bool,
+    },
+}
+
+#[cfg(any(target_os = "macos", test))]
 fn mac_paste_result(
     platform: bool,
     receipt: bool,
     key_seen: bool,
-    readback: bool,
+    readback: MacReadback,
 ) -> Result<(), CopyFallbackReason> {
     if !platform {
-        return paste_outcome(true, receipt, key_seen, readback);
+        let confirmed = readback == MacReadback::Confirmed;
+        return paste_outcome(true, receipt, key_seen, confirmed);
     }
     if !receipt {
         return Err(CopyFallbackReason::Other(
             "paste_receipt_unconfirmed".into(),
         ));
     }
-    if !readback {
-        return Err(CopyFallbackReason::Other(
+    match readback {
+        MacReadback::Confirmed
+        | MacReadback::Unreadable {
+            same_destination: true,
+            submit: false,
+        } => Ok(()),
+        _ => Err(CopyFallbackReason::Other(
             "paste_readback_unconfirmed".into(),
-        ));
+        )),
     }
-    Ok(())
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -1328,11 +1346,21 @@ pub fn insert_transcript_tracked(
                 destination_current,
             ),
         );
+        let readback = if readback_confirmed {
+            MacReadback::Confirmed
+        } else if paste_proof.as_ref().is_some_and(|proof| proof.is_blind()) {
+            MacReadback::Unreadable {
+                same_destination: destination_current,
+                submit: send_enter,
+            }
+        } else {
+            MacReadback::Missing
+        };
         if let Err(reason) = mac_paste_result(
             platform,
             receipt.observed(),
             target_event_confirmed,
-            readback_confirmed,
+            readback,
         ) {
             if !receipt.observed() || platform {
                 steps.push(DeliveryTimingStep::new(
@@ -2650,11 +2678,24 @@ mod confirmation_tests {
         assert!(needs_mac_readback(false, false, true));
         assert!(needs_mac_readback(true, true, false));
         assert!(!needs_mac_readback(true, false, true));
-        assert!(mac_paste_result(false, true, true, false).is_ok());
-        assert!(mac_paste_result(false, false, true, true).is_ok());
-        assert!(mac_paste_result(true, true, true, false).is_err());
-        assert!(mac_paste_result(true, false, true, true).is_err());
-        assert!(mac_paste_result(true, true, false, true).is_ok());
+        use MacReadback::{Confirmed, Missing};
+        assert!(mac_paste_result(false, true, true, Missing).is_ok());
+        assert!(mac_paste_result(false, false, true, Confirmed).is_ok());
+        assert!(mac_paste_result(true, true, true, Missing).is_err());
+        assert!(mac_paste_result(true, false, true, Confirmed).is_err());
+        assert!(mac_paste_result(true, true, false, Confirmed).is_ok());
+    }
+
+    #[test]
+    fn a_terminal_that_took_the_text_is_pasted_without_a_readback() {
+        let terminal = |same_destination, submit| MacReadback::Unreadable {
+            same_destination,
+            submit,
+        };
+        assert!(mac_paste_result(true, true, true, terminal(true, false)).is_ok());
+        assert!(mac_paste_result(true, false, true, terminal(true, false)).is_err());
+        assert!(mac_paste_result(true, true, true, terminal(false, false)).is_err());
+        assert!(mac_paste_result(true, true, true, terminal(true, true)).is_err());
     }
 }
 
