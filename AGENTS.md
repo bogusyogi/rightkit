@@ -38,7 +38,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Build, test & publish only the packages named.
 - Publish a named RightKit package under Adrian's standing approval (K1, O23); release an app only when Adrian asks for that release.
 - Test what changed once, then run the full gate once before delivery; never re-run a passing check on unchanged code, run full builds per edit, or benchmark outside performance work.
-- Write each regression test at the lowest layer that can reproduce the bug, run it first on the warm local cache & add an in-app journey when the bug depends on wiring, packaging, OS behavior or what the user sees: unit tests for rules, integration tests for pieces that must agree, a few critical journeys on the real app with real data; test no mocks or implementation details, use made-up data only below journeys (no check refuses it, OD-47), never call a feature working on unit tests alone & delete a test only if it protects no distinct behavior (OD-44; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
+- Write each regression test at the lowest layer that can reproduce the bug, run it first on the warm local cache & add an in-app journey when the bug depends on wiring, packaging, OS behavior or what the user sees: unit tests for rules, integration tests for pieces that must agree, a few critical journeys on the real app in a separate test profile; test no mocks or implementation details, use made-up data at every layer (OD-47, OD-54), never call a feature working on unit tests alone & delete a test only if it protects no distinct behavior (OD-44; `rightkit/docs/E2E-TESTING-STANDARD.md` D7-D9).
 - Trace failures to root cause without mocks or test weakening; fix every in-scope error a build lists before building again, record unrelated failures without repo sweeps & send gate bugs to the gate owner with the log.
 
 ## QA
@@ -46,7 +46,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Keep journeys, expectations & verdicts outside the product. App manifests own IDs, hosts, fixtures, effects, reset & restart policy.
 - Require proven identity, artifact, permissions & isolated data before mutation. Batch compatible cases with disjoint leases & verify each leaf & cleanup.
 - Keep dev entries out of shipped packages. Remove superseded routes with each migration & retain recovery only for pending journals.
-- Keep QA independent of release. Use disposable credentials & scratch data; require Adrian's request for irreversible effects.
+- Keep QA independent of release. Use disposable credentials & scratch data, & a copy of real data only when Adrian asks for that run (OD-54); require Adrian's request for irreversible effects.
 - Report pass, fail, blocked or not run with ACTUAL versus EXPECTED & evidence. Exclude secrets & user content from receipts.
 
 ## Coding principles
@@ -55,9 +55,8 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Assign one owner per capability; when changing a shared capability, migrate named consumers, verify them & retire superseded paths in the same change.
 
 ## Working
-- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch, the RightKit loop below excepted: Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
+- Work & build only in the repository's own folder in the workspace, on `main` or one branch, never in a clone or scratch: Gate refuses it (OD-21); `gate preflight|build` run the files on disk, committed or not; commit only before a package, a push or CI. An edit does not stop a build, but that build is no release: run it again (OD-20).
 - Use worktrees only for a swarm, never to build; whoever merges its branches builds there & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
-- Iterate on a RightKit change an app needs in a scratch copy of RightKit with the app pointed at it, compiled & tested on Linux in a cloud container or CI; open the RightKit PR & publish only once that passes, then build on Windows & Mac in the repository's own folder. Never wait on a publish to go on (Adrian, 29 Dec 2026).
 - Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish.
 - Read files & repo state before asking; message chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
@@ -69,7 +68,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 ## Evidence and reporting
 - Claim only what output from the real target shows this turn or, for builds & tests, on this same commit; report every check as pass, fail, blocked, or not run; run UI QA headless.
 - Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & name only what Adrian alone can do.
-- Unprompted chat output stays at one or two short lines; details go to the watchdog by Pulse & to status files (OD-37). When Adrian writes in that chat the limit is off: answer him there in full, as long as the question needs, answer first, include exact evidence & the next step, times as `HH:MM IST`; deliver reports as Markdown.
+- Keep chat output to one or two short lines; details go to the watchdog by Pulse & to status files. When Adrian writes in that chat, answer Adrian there: answer first, brief, include exact evidence & the next step, times as `HH:MM IST`; deliver reports as Markdown.
 
 ## Machines and access
 - Develop in the workspace with no symlinks, write scratch under `/Volumes/D/scratch` or `D:\scratch` & keep `/Volumes/E` off limits.
