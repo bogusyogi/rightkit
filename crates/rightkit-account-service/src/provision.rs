@@ -139,6 +139,22 @@ pub struct CloudflareSetupProvisioner<O, B> {
     pub bundles: B,
 }
 
+/// The Worker's Durable Object class for the live line.
+const LIVE_LINE: &str = "LiveLine";
+
+/// Cloudflare refuses a Worker that names a class its code does not export, and a bundle older than the live line has none.
+fn exports_live_line(bundle: &WorkerBundle) -> bool {
+    bundle
+        .parts
+        .iter()
+        .filter(|part| part.name == bundle.main_module)
+        .any(|part| {
+            part.content
+                .windows(LIVE_LINE.len())
+                .any(|at| at == LIVE_LINE.as_bytes())
+        })
+}
+
 /// The plan for one vault. The client's hashes must be those of `bundle`.
 fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
     let app = request.app;
@@ -154,6 +170,7 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
             "the app expects another version of the vault",
         ));
     }
+    let live = exports_live_line(&bundle);
     Ok(SetupPlan {
         owner_tag: app.owner_tag.to_owned(),
         account_id: Some(request.cloudflare_account.clone()),
@@ -171,15 +188,21 @@ fn plan(bundle: WorkerBundle, request: &ProvisionRequest) -> Result<SetupPlan> {
             // been through. The Worker keeps the vault without it and answers `blob_store_unavailable` for files. A bucket
             // the Worker already has is added by the provisioner.
             r2: Vec::new(),
-            durable_objects: vec![DurableObjectBinding {
-                binding: "LIVE".to_owned(),
-                class_name: "LiveLine".to_owned(),
-            }],
-            durable_object_migrations: vec![DurableObjectMigration {
-                tag: "v1".to_owned(),
-                new_sqlite_classes: vec!["LiveLine".to_owned()],
-                ..DurableObjectMigration::default()
-            }],
+            durable_objects: live
+                .then(|| DurableObjectBinding {
+                    binding: "LIVE".to_owned(),
+                    class_name: LIVE_LINE.to_owned(),
+                })
+                .into_iter()
+                .collect(),
+            durable_object_migrations: live
+                .then(|| DurableObjectMigration {
+                    tag: "v1".to_owned(),
+                    new_sqlite_classes: vec![LIVE_LINE.to_owned()],
+                    ..DurableObjectMigration::default()
+                })
+                .into_iter()
+                .collect(),
             vars: request.vars.clone(),
             secrets: vec![SecretSpec {
                 name: "ENROLMENT_CLAIM_SECRET".to_owned(),
@@ -326,6 +349,46 @@ mod tests {
     use rightkit_cloudflare_setup::{sha256_hex, WorkerModulePart};
 
     use super::*;
+
+    #[test]
+    fn the_live_line_is_asked_for_only_when_the_bundle_has_it() -> Result<()> {
+        for (code, live) in [
+            ("export default {}", 0),
+            ("export { LiveLine, app as default }", 1),
+        ] {
+            let hash = sha256_hex(code.as_bytes());
+            let bundle = WorkerBundle {
+                main_module: "index.js".to_owned(),
+                compatibility_date: "2026-04-01".to_owned(),
+                compatibility_flags: Vec::new(),
+                parts: vec![WorkerModulePart {
+                    name: "index.js".to_owned(),
+                    content_type: "application/javascript+module".to_owned(),
+                    content: code.as_bytes().to_vec(),
+                    sha256: hash.clone(),
+                }],
+            };
+            let made = plan(
+                bundle,
+                &ProvisionRequest {
+                    app: &WARD,
+                    cloudflare_account: "0123456789abcdef0123456789abcdef".to_owned(),
+                    bundle_hashes: BTreeMap::from([("index.js".to_owned(), hash)]),
+                    vars: worker_vars(&WARD, &"ab".repeat(32), "https://ward.example.com"),
+                    claim_secret: "made-up-claim-secret-0123456789abcdef".to_owned(),
+                    crons: vec![CLEANUP_CRON.to_owned()],
+                    now_ms: 0,
+                },
+            )?;
+            assert!(made.validate().is_ok());
+            assert!(made
+                .workers
+                .iter()
+                .all(|w| w.durable_objects.len() == live
+                    && w.durable_object_migrations.len() == live));
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_plan_passes_the_setup_crate_checks_and_pins_the_bundle() -> Result<()> {
