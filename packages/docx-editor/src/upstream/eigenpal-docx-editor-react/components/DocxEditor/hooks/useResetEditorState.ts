@@ -1,5 +1,4 @@
 import { useCallback } from 'react';
-import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 import type { HeadingInfo } from '@eigenpal/docx-editor-core/utils';
 import { EMPTY_ANCHOR_POSITIONS } from '../commentFactories';
 
@@ -18,7 +17,7 @@ import { EMPTY_ANCHOR_POSITIONS } from '../commentFactories';
 export function useResetEditorState({
   commentsLoadedRef,
   trackedChangesLoadedRef,
-  setComments,
+  clearOwnComments,
   setHeadingInfos,
   setShowCommentsSidebar,
   setIsAddingComment,
@@ -33,7 +32,8 @@ export function useResetEditorState({
 }: {
   commentsLoadedRef: React.RefObject<boolean>;
   trackedChangesLoadedRef: React.RefObject<boolean>;
-  setComments: React.Dispatch<React.SetStateAction<Comment[]>>;
+  /** Clears the list the editor holds itself; a list the host holds is not touched. */
+  clearOwnComments: () => void;
   setHeadingInfos: React.Dispatch<React.SetStateAction<HeadingInfo[]>>;
   setShowCommentsSidebar: React.Dispatch<React.SetStateAction<boolean>>;
   setIsAddingComment: React.Dispatch<React.SetStateAction<boolean>>;
@@ -51,7 +51,7 @@ export function useResetEditorState({
   const resetForNewDocument = useCallback(() => {
     commentsLoadedRef.current = false;
     trackedChangesLoadedRef.current = false;
-    setComments([]);
+    clearOwnComments();
     setHeadingInfos([]);
     setShowCommentsSidebar(false);
     setIsAddingComment(false);
@@ -69,7 +69,7 @@ export function useResetEditorState({
   }, [
     commentsLoadedRef,
     trackedChangesLoadedRef,
-    setComments,
+    clearOwnComments,
     setHeadingInfos,
     setShowCommentsSidebar,
     setIsAddingComment,

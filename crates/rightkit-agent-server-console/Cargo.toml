@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-console"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Interactive and headless agent sessions, execution hosts and inline MCP"

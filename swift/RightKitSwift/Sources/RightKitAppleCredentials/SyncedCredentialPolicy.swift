@@ -13,8 +13,7 @@ public enum CredentialSyncOutcome: Equatable, Sendable {
     /// Both copies exist and differ. BOTH are preserved untouched; the UI must report an
     /// actionable conflict. The value itself is never logged.
     case conflict
-    /// The synchronized copy held a deletion (a tombstone) and the local copy was erased. Produced by
-    /// ``SyncedEnvelopeStore``; the plain-account reconciler never reports it.
+    /// The credential was deleted on another device and the local copy, saved before that, was erased.
     case erased
     /// An existing copy could not be read or understood; it is left untouched and nothing is written.
     case unreadable
@@ -124,6 +123,40 @@ public struct SyncedCredentialReconciler: Sendable {
         (try? value(account, scope).get()).flatMap { $0 }
     }
 
+    /// Whether the credential was deleted, on any device, after this device's copy was saved. A copy saved
+    /// after the deletion (while sync was off here) is a new credential and stays, and so does one whose
+    /// save cannot be dated: only a proven order erases. A record or date that could not be read is a failure.
+    private func staleDeviceCopy(_ account: String) -> Result<Bool, AppleCredentialError> {
+        do {
+            guard let record = try deletionRecords.readData(account, scope: .synced, broadSynced: true).get(),
+                  let saved = try store.modificationDate(account, scope: .device).get(),
+                  let deleted = try Self.deletionDate(in: record)
+                  ?? deletionRecords.modificationDate(account, scope: .synced).get()
+            else { return .success(false) }
+            return .success(saved <= deleted)
+        } catch let error as AppleCredentialError {
+            return .failure(error)
+        } catch {
+            return .failure(.unavailable("The deletion record could not be read."))
+        }
+    }
+
+    @discardableResult
+    private func eraseStaleDeviceCopy(_ account: String) -> Bool {
+        if case .success = store.delete(account, scope: .device) { return true }
+        return false
+    }
+
+    /// The text of a deletion record. Records of earlier versions hold only the word.
+    static func deletionRecord(at date: Date) -> String { "deleted \(date.timeIntervalSince1970)" }
+
+    static func deletionDate(in record: Data) -> Date? {
+        let parts = String(decoding: record, as: UTF8.self).split(separator: " ")
+        guard parts.count == 2, parts[0] == "deleted", let seconds = TimeInterval(parts[1]), seconds.isFinite
+        else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
     /// Reconciles one account for the ON transition. Any unreadable copy is `.unreadable` and nothing is written.
     public func reconcile(_ account: String) -> CredentialSyncOutcome {
         guard case let .success(remote) = value(account, .synced),
@@ -135,6 +168,11 @@ public struct SyncedCredentialReconciler: Sendable {
         case .unchanged: return .unchanged
         case .conflict: return .conflict
         case let .seedRemote(local):
+            switch staleDeviceCopy(account) {
+            case .success(true): return eraseStaleDeviceCopy(account) ? .erased : .unavailable
+            case .success(false): break
+            case .failure: return .unreadable
+            }
             guard case .success = store.write(local, account: account, scope: .synced) else { return .unavailable }
             _ = deletionRecords.delete(account, scope: .synced)
             return .seededRemote
@@ -168,7 +206,8 @@ public struct SyncedCredentialReconciler: Sendable {
     }
 
     /// Reads through the policy: synchronized (falling back to a not-yet-seeded device value)
-    /// when sync is on, device-only when off.
+    /// when sync is on, device-only when off. A device value of a credential that was deleted since is
+    /// not returned, and is erased.
     public func read(_ account: String) -> String? {
         (try? readResult(account).get()).flatMap { $0 }
     }
@@ -187,8 +226,15 @@ public struct SyncedCredentialReconciler: Sendable {
         guard isSyncEnabled else { return value(account, .device) }
         switch value(account, .synced) {
         case let .success(text?): return .success(text)
-        case .success(nil): return value(account, .device)
-        case let .failure(error): return lenientValue(account, .device).map { .success($0) } ?? .failure(error)
+        case .success(nil):
+            let local = value(account, .device)
+            guard case .success(_?) = local, case .success(true) = staleDeviceCopy(account) else { return local }
+            eraseStaleDeviceCopy(account)
+            return .success(nil)
+        case let .failure(error):
+            guard let local = lenientValue(account, .device) else { return .failure(error) }
+            if case .success(true) = staleDeviceCopy(account) { return .failure(error) }
+            return .success(local)
         }
     }
 
@@ -225,7 +271,7 @@ public struct SyncedCredentialReconciler: Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             if isSyncEnabled,
-               case let .failure(error) = deletionRecords.write("deleted", account: account, scope: .synced) {
+               case let .failure(error) = deletionRecords.write(Self.deletionRecord(at: Date()), account: account, scope: .synced) {
                 return .failure(error)
             }
             return removeCopies(account)

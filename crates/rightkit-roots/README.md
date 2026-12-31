@@ -23,9 +23,9 @@ The code moved here unchanged from `rightkit-daemon` 0.7.0 (`mode.rs`, `suite.rs
 
 `<dir_name>` is `mode::AppId::dir_name` for `mode::roots`, and the name passed to `Suite::app_root`. A suite root that is not the canonical `.../Orthic Labs/shared` (an explicit `Suite::at` or a per-run temp suite) keeps its app roots inside itself, under `<root>/apps`.
 
-## No test mode
+## Test profiles
 
-There is no test mode, no `test-mode` feature, no `Mode::Test`, no `test_selector!` and no override selector (since rightkit-daemon 0.5.3, where this code lived; rightkit#1437). Adrian, 2026-11-03: "dev mode, is mine. im the fucking owner, my data. no dummy data, no fucking made up shit. real data. snapshot and restore." Every build resolves the real per-user roots from the account database and reads no environment. QA runs against the real data under the snapshot and restore of `rightkit-qa`.
+Every build resolves the real per-user roots from the account database and reads no environment variable, argument or marker; there is no switch in this crate that turns a build into a test build. Tests and journeys use made-up data in a separate test profile, whose root the test host passes in (OD-54, 2026-12-31; it overturns the earlier rule of real data with snapshot and restore).
 
 ## App-root migration (`AppRoot::migrate_from`)
 
