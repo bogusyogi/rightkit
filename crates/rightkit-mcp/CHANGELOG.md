@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.4
+
+- Requires `rightkit-agent-mcp` 0.1.1.
+
 ## 0.11.3
 - Split into `rightkit-mcp-core` 0.12.0 and `rightkit-agent-mcp` 0.1.0. This crate re-exports both, so paths and feature names are unchanged.
 ## 0.11.2

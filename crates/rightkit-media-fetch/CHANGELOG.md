@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- `EgressProxy` is public.
+
 ## 0.3.2
 
 - Fixed on Windows: a connection of the download proxy could stay open after its other end had closed, until the idle limit.

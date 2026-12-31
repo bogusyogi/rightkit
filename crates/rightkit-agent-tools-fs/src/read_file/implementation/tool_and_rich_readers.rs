@@ -14,7 +14,7 @@ impl HostedReadFileTool {
 }
 
 #[cfg(test)]
-crate::read_file_tool!(ReadFileTool, crate::FileToolHost::TEST);
+crate::read_file_tool!(ReadFileTool, crate::FileToolHost::UNHOSTED);
 
 const PLAIN_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Use offset/limit to page through large files (default cap: 2000 lines). The path must resolve inside the workspace root.";
 const PLAIN_WINDOWS_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Each call returns at most 2000 lines or 128 KB; page a larger file with offset/limit, continuing from the offset the result names, or pass allow_large=true for up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. The path must resolve inside the workspace root.";
@@ -79,8 +79,10 @@ pub fn read_caps(window_tokens: Option<u64>) -> (usize, usize) {
     }
 }
 
+/// Read a whole file of at most `max_bytes`. `path` must be resolved (canonical); a path that has come
+/// to lead somewhere else is refused.
 pub fn read_bounded_bytes(path: &Path, max_bytes: usize, kind: &str) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(path)
+    let file = rightkit_fs::open_exact(path)
         .map_err(|error| format!("Failed to open {kind} '{}': {error}", path.display()))?;
     let declared = file
         .metadata()
@@ -222,11 +224,15 @@ impl Tool for HostedReadFileTool {
                 Err(e) => return ToolResult::error(e),
             }
         };
-        if !is_recovery {
-            if let Err(error) = enforce_path_deny(ctx, &path, PathAccess::Read) {
-                return ToolResult::error(error);
+        // The real file that passed the checks: what is read below is this file or nothing.
+        let target = if is_recovery {
+            path.canonicalize().unwrap_or_else(|_| path.clone())
+        } else {
+            match readable_target(ctx, &path) {
+                Ok(target) => target,
+                Err(error) => return ToolResult::error(error),
             }
-        }
+        };
         let policy_path = policy_target_path(&path, &ctx.workspace_root);
 
         // Permission check (recovery copies are the host app-owned, read-only).
@@ -257,7 +263,7 @@ impl Tool for HostedReadFileTool {
         #[cfg(feature = "host")]
         if let Some(result) = crate::rich_parser_worker::read_rich_file_with(
             self.host.launch_adapter,
-            &path,
+            &target,
             &args,
             &ctx.workspace_root,
         )
@@ -271,7 +277,7 @@ impl Tool for HostedReadFileTool {
         // would wrongly count as a read, so answer with the size and record no receipt. (Latin-1
         // text has no NUL.)
         if windows {
-            if let Ok(mut probe) = std::fs::File::open(&path) {
+            if let Ok(mut probe) = rightkit_fs::open_exact(&target) {
                 let mut head = [0_u8; 8 * 1024];
                 if let Ok(read) = probe.read(&mut head) {
                     if head[..read].contains(&0) {
@@ -290,7 +296,7 @@ impl Tool for HostedReadFileTool {
         let allow_large = windows && args["allow_large"].as_bool().unwrap_or(false);
 
         match read_text_file_window(
-            &path,
+            &target,
             offset,
             limit,
             windows.then_some((ctx.model_window_tokens, allow_large)),
@@ -370,7 +376,7 @@ pub fn show_span(
 ) -> Result<ShownSpan, String> {
     let windows = crate::tool_options::read_file_windows();
     let output = read_text_file_window(
-        path,
+        &readable_target(ctx, path)?,
         Some(first_line),
         Some(count),
         windows.then_some((ctx.model_window_tokens, false)),
@@ -407,14 +413,15 @@ pub struct TextWindow {
 
 /// Read one window of `path`. `windows` is `Some((model window tokens, allow_large))` under host
 /// option `read_file_windows` (scaled caps, exact line counts and the corrected resume offset),
-/// `None` for the fixed caps.
+/// `None` for the fixed caps. `path` must be resolved (canonical); a path that has come to lead
+/// somewhere else is refused.
 pub fn read_text_file_window(
     path: &Path,
     offset: Option<usize>,
     limit: Option<usize>,
     windows: Option<(Option<u64>, bool)>,
 ) -> std::io::Result<TextWindow> {
-    let file = std::fs::File::open(path)?;
+    let file = rightkit_fs::open_exact(path)?;
     let mut reader = BufReader::new(file);
     let start = offset.map(|o| o.saturating_sub(1)).unwrap_or(0);
     let newer = windows.is_some();
@@ -897,7 +904,7 @@ pub mod tests {
     #[test]
     fn a_read_with_a_cut_line_is_not_a_whole_read() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("long.txt");
+        let path = dir.path().canonicalize().unwrap().join("long.txt");
         std::fs::write(&path, format!("a\n{}\nc\n", "x".repeat(3_000))).unwrap();
         for windows in [None, Some((None, false))] {
             let window = read_text_file_window(&path, None, None, windows).unwrap();

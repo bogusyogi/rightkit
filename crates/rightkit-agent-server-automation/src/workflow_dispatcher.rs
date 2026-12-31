@@ -301,14 +301,8 @@ impl RuntimeNodeDispatcher {
                             DispatcherError::Runtime(format!("installed recipe `{id}` not found"))
                         })?
                 };
-                if !installed.trusted
-                    || !installed.latest_validation.as_ref().is_some_and(|run| {
-                        run.verdict != rightkit_agent_recipes::RecipeVerdict::Block
-                    })
-                {
-                    return Err(DispatcherError::Runtime(format!(
-                        "recipe `{id}` is not trusted and validated"
-                    )));
+                if let Some(refusal) = crate::api_recipes::recipe_refusal(&installed) {
+                    return Err(DispatcherError::Runtime(refusal));
                 }
                 let params = serde_json::from_str::<BTreeMap<String, String>>(inputs_json)
                     .map_err(|error| DispatcherError::Runtime(format!("recipe inputs: {error}")))?;

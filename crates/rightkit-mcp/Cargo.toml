@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mcp"
-version = "0.11.3"
+version = "0.11.4"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared MCP client (stdio + streamable HTTP, trust gate, pool, OAuth hook) and server host (stdio + loopback HTTP, per-tool admission) for Right Suite apps."
@@ -13,7 +13,7 @@ include = ["src/**", "examples/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", 
 
 [dependencies]
 rightkit-mcp-core = { version = "0.12.0", path = "../rightkit-mcp-core" }
-rightkit-agent-mcp = { version = "0.1.0", path = "../rightkit-agent-mcp", optional = true }
+rightkit-agent-mcp = { version = "0.1.1", path = "../rightkit-agent-mcp", optional = true }
 
 [features]
 default = []

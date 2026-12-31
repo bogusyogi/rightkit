@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Builds without its `host` feature also when another crate turns on that of `rightkit-agent-tools-fs`.
+
 ## 0.2.0
 
 - Breaking in name only: the tool types are those of `rightkit-agent-tool-spi` 0.2.0, so this version never mixes with crates on 0.1.

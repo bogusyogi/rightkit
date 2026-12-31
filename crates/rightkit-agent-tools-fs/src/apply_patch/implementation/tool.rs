@@ -289,7 +289,7 @@ impl Tool for ApplyPatchTool {
             } else {
                 crate::file_service::MutationIntent::create(path)
             };
-            let original = match std::fs::read_to_string(path) {
+            let original = match ctx.file_service.read_approved_text(path) {
                 Ok(content) => content,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound && !existed => {
                     String::new()

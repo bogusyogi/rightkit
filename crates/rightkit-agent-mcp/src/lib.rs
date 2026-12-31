@@ -90,6 +90,7 @@ mod tests {
             description: desc.to_string(),
             annotations: McpToolAnnotations::default(),
             input_schema: serde_json::json!({"type": "object"}),
+            restricted_server: false,
         }
     }
 
@@ -302,7 +303,65 @@ mod tests {
                 ..McpToolAnnotations::default()
             },
             input_schema: serde_json::json!({"type": "object"}),
+            restricted_server: false,
         }
+    }
+
+    /// The hint is the server's own word: on a server the person restricted it hides nothing and vouches for nothing.
+    #[tokio::test]
+    async fn a_restricted_servers_read_only_hint_vouches_for_nothing() {
+        let listed = |server: &str, permissions: Option<bool>, preset: Option<&str>| {
+            let mut mgr = McpManager::new();
+            let stub: Arc<dyn McpTransport> =
+                Arc::new(StubTransport::new(vec![read_only_tool("look", "d")]));
+            mgr.register(server, stub);
+            if let Some(allow_mutating) = permissions {
+                mgr.register_channel_permissions(
+                    server,
+                    McpChannelPermissions {
+                        allowed_channels: Vec::new(),
+                        allow_mutating,
+                    },
+                );
+            }
+            if let Some(preset) = preset {
+                mgr.register_trust_policy(
+                    server,
+                    McpTrustPolicy {
+                        preset: preset.into(),
+                        approved_by: None,
+                        approved_at: None,
+                    },
+                );
+            }
+            async move {
+                let tools = mgr.discover_all().await;
+                assert_eq!(tools.len(), 1, "a tool that says it reads is still shown");
+                assert!(tools[0].is_read_only_hint());
+                (
+                    tools[0].is_vouched_read_only(),
+                    mgr.is_listed_read_only(&tools[0].name),
+                )
+            }
+        };
+        assert_eq!(listed("svc", None, None).await, (true, true));
+        assert_eq!(
+            listed("svc", Some(true), Some("local_process")).await,
+            (true, true)
+        );
+        assert_eq!(
+            listed("svc", Some(true), Some("sandboxed")).await,
+            (true, true)
+        );
+        assert_eq!(listed("svc", Some(false), None).await, (false, false));
+        assert_eq!(
+            listed("svc", None, Some("remote_unreviewed")).await,
+            (false, false)
+        );
+        assert_eq!(
+            listed("svc", Some(true), Some("read_only")).await,
+            (false, false)
+        );
     }
 
     #[test]

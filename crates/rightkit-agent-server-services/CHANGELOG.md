@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Requires `rightkit-mcp` 0.11.4.
+
 ## 0.1.0
 - Add `FsWatchCtx`, what the filesystem watch routes hold.
 

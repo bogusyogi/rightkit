@@ -652,6 +652,8 @@ pub async fn delete_session_handler(
     // A deleted session never resumes with its `trustWorkspace` config grant.
     for session_id in &deleted_ids {
         crate::daemon_state::set_session_config_grant(session_id, false);
+        // Nor do its guest links: a later session may be given the same id.
+        crate::guest_shares::revoke_session(session_id);
     }
     {
         let _ = tokio::task::spawn_blocking(move || {
@@ -938,6 +940,8 @@ pub(super) async fn create_session_checked(
                 return Err(StatusCode::CONFLICT);
             }
         }
+        // A link made for an earlier session of this id, one that was never stored, is not for this one.
+        crate::guest_shares::revoke_session(&id);
     }
     // Per-session `trustWorkspace` grant (issue 445), honoured on this create only: the resume
     // path (409 / `ensure_session`) and `patch_route` never reach here. It needs an `Inside`

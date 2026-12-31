@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-coding-tools"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`."
@@ -21,7 +21,7 @@ test-support = ["rightkit-agent-tool-spi/test-support", "rightkit-agent-tools-fs
 qualification = ["rightkit-agent-tool-spi/qualification", "rightkit-agent-tools-fs-exec/qualification", "rightkit-agent-tools-vcs/qualification", "rightkit-agent-tools-web-cloud/qualification", "rightkit-agent-tools-runtime-ext/qualification"]
 
 [dependencies]
-rightkit-agent-tools-fs = { version = "0.2.0", path = "../rightkit-agent-tools-fs" }
+rightkit-agent-tools-fs = { version = "0.2.1", path = "../rightkit-agent-tools-fs" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { workspace = true }
@@ -38,14 +38,14 @@ rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", features = [
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins", optional = true }
 rquickjs = { version = "=0.15.0", features = ["futures"], optional = true }
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }
-rightkit-agent-tool-spi = { version = "0.2.0", path = "../rightkit-agent-tool-spi" }
+rightkit-agent-tool-spi = { version = "0.2.1", path = "../rightkit-agent-tool-spi" }
 rightkit-agent-tools-fs-exec = { version = "0.2.0", path = "../rightkit-agent-tools-fs-exec" }
 rightkit-agent-tools-vcs = { version = "0.2.0", path = "../rightkit-agent-tools-vcs" }
 rightkit-agent-tools-web-cloud = { version = "0.2.0", path = "../rightkit-agent-tools-web-cloud" }
 rightkit-agent-tools-runtime-ext = { version = "0.2.0", path = "../rightkit-agent-tools-runtime-ext" }
 
 [dev-dependencies]
-rightkit-agent-tool-spi = { version = "0.2.0", path = "../rightkit-agent-tool-spi", features = ["test-support"] }
+rightkit-agent-tool-spi = { version = "0.2.1", path = "../rightkit-agent-tool-spi", features = ["test-support"] }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"

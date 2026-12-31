@@ -23,17 +23,40 @@ pub struct FileToolHost {
     pub recovery_unavailable: fn(&Path, &str) -> Option<&'static str>,
 }
 
-#[cfg(test)]
 impl FileToolHost {
-    /// For this crate's tests, which have no stored command output and launch no helper.
-    pub(crate) const TEST: Self = Self {
+    /// For a build with no stored command output and no helper process. A crate built without its own
+    /// `host` feature uses it, also when another crate turned this crate's `host` on.
+    pub const UNHOSTED: Self = Self {
         #[cfg(feature = "host")]
-        launch_adapter: || unreachable!("no test of this crate launches a helper process"),
+        launch_adapter: || Arc::new(NoHelper),
         #[cfg(feature = "host")]
         output_alias: |_, _, _| None,
         #[cfg(feature = "host")]
         recovery_unavailable: |_, _| None,
     };
+}
+
+/// Launches nothing: a rich file is then answered with this error.
+#[cfg(feature = "host")]
+struct NoHelper;
+
+#[cfg(feature = "host")]
+#[async_trait::async_trait]
+impl ProcessLaunchAdapter for NoHelper {
+    async fn spawn(
+        &self,
+        _spec: rightkit_sandbox::execution::CommandLaunchSpec,
+    ) -> Result<
+        Box<dyn rightkit_sandbox::execution::ManagedChild>,
+        rightkit_sandbox::execution::EffectExecutionError,
+    > {
+        Err(
+            rightkit_sandbox::execution::EffectExecutionError::InvalidRequest {
+                field: "program".to_string(),
+                reason: "this build starts no helper process".to_string(),
+            },
+        )
+    }
 }
 
 /// Declares the unit struct `$name`: the `read_file` tool with `$host` as its

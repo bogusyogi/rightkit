@@ -144,7 +144,7 @@ impl Tool for MultiEditTool {
         } else {
             None
         };
-        let original = match std::fs::read_to_string(&path) {
+        let original = match ctx.file_service.read_approved_text(&path) {
             Ok(c) => c,
             Err(e) => {
                 return ToolResult::error(format!(
@@ -302,7 +302,9 @@ impl Tool for MultiEditTool {
         let path_str = args["path"].as_str()?;
         let edits = args["edits"].as_array().filter(|e| !e.is_empty())?;
         let path = crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root).ok()?;
-        let original = std::fs::read_to_string(&path).ok()?;
+        // A file the session may not read is not shown in the preview either.
+        let target = crate::read_file::readable_target(ctx, &path).ok()?;
+        let original = std::fs::read_to_string(&target).ok()?;
         let mut content = original.clone();
         for edit in edits {
             let old_string = edit["old_string"].as_str().unwrap_or("");

@@ -16,21 +16,21 @@
 //! compaction, and emits events through the conduit. The LLM is abstracted behind the
 //! [`LlmClient`] trait so the loop is testable without a network.
 
+pub use default_compaction::CompactionModelRouteResolver;
 pub use rightkit_agent_compaction::compaction_archive;
 pub use rightkit_agent_compaction::compaction_coordinator;
 pub use rightkit_agent_compaction::compaction_policy;
 pub use rightkit_agent_compaction::compaction_tuning;
 pub use rightkit_agent_compaction::compactor;
+pub use rightkit_agent_compaction::context_fold;
+pub(crate) use rightkit_agent_compaction::default_compaction;
 pub use rightkit_agent_turn_recovery::adapt_consumer;
 pub use rightkit_agent_turn_recovery::agents;
 pub(crate) use rightkit_agent_turn_recovery::approval_effects;
 pub use rightkit_agent_turn_recovery::assurance_broker;
 pub use rightkit_agent_turn_recovery::cache;
 pub use rightkit_agent_turn_recovery::completion_gate;
-pub mod conduit;
-pub use default_compaction::CompactionModelRouteResolver;
-pub use rightkit_agent_compaction::context_fold;
-pub(crate) use rightkit_agent_compaction::default_compaction;
+pub use rightkit_agent_turn_recovery::conduit;
 pub use rightkit_agent_turn_recovery::credential_request;
 pub mod engine;
 pub use rightkit_agent_compaction::host_options;

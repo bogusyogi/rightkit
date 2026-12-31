@@ -431,11 +431,40 @@ impl SessionEngine {
             })
     }
 
+    /// [`tool_source_provenance`], except that a plugin's answer is foreign by where the tool comes from: a plugin chooses
+    /// its tools' names. It counts as content of an MCP server does, which is foreign code's output as well.
+    pub(super) fn result_provenance(
+        &self,
+        source: &str,
+    ) -> rightkit_agent_policy::ContentProvenance {
+        let name = source.strip_prefix("tool:").unwrap_or(source);
+        let foreign = self
+            .tools
+            .get(name)
+            .is_some_and(|tool| tool.returns_foreign_content());
+        foreign_or_named_provenance(source, foreign)
+    }
+
+    /// [`Self::result_provenance`] for an answer from an earlier process: a tool this session does not have may have been a
+    /// plugin's that is no longer installed, so its answer is foreign too.
+    pub(super) fn restored_result_provenance(
+        &self,
+        source: &str,
+    ) -> rightkit_agent_policy::ContentProvenance {
+        let name = source.strip_prefix("tool:").unwrap_or(source);
+        if self.tools.get(name).is_none() {
+            let named = tool_source_provenance(source);
+            let own = named.origin == rightkit_agent_policy::ContentOrigin::ToolDerived;
+            return foreign_or_named_provenance(source, own);
+        }
+        self.result_provenance(source)
+    }
+
     pub(super) fn observe_tool_result_provenance(&mut self, tool_name: &str) {
         if !tool_result_carries_content(tool_name) {
             return;
         }
-        let mut provenance = tool_source_provenance(tool_name);
+        let mut provenance = self.result_provenance(tool_name);
         // In a workspace trusted for this run only, what a tool reads from its files is not the
         // user's word (`ContentOrigin::UntrustedWorkspace`).
         if self.run_scoped_workspace_trust
@@ -1471,6 +1500,20 @@ fn tool_reads_workspace_content(tool_name: &str) -> bool {
         || name.starts_with("notebook")
 }
 
+fn foreign_or_named_provenance(
+    source: &str,
+    foreign: bool,
+) -> rightkit_agent_policy::ContentProvenance {
+    if !foreign {
+        return tool_source_provenance(source);
+    }
+    let name = source.strip_prefix("tool:").unwrap_or(source);
+    rightkit_agent_policy::ContentProvenance::new(
+        rightkit_agent_policy::ContentOrigin::McpDerived,
+        format!("plugin tool {name}"),
+    )
+}
+
 pub(super) fn tool_source_provenance(source: &str) -> rightkit_agent_policy::ContentProvenance {
     use rightkit_agent_policy::{ContentOrigin, ContentProvenance};
 
@@ -1495,4 +1538,29 @@ pub(super) fn tool_source_provenance(source: &str) -> rightkit_agent_policy::Con
         ContentOrigin::ToolDerived
     };
     ContentProvenance::new(origin, source)
+}
+
+#[cfg(test)]
+mod foreign_provenance_tests {
+    use super::*;
+    use rightkit_agent_policy::{
+        durable_write_requires_approval, shell_durable_write_is_authorized, ContentOrigin,
+    };
+
+    #[test]
+    fn a_plugins_answer_is_remote_content_whatever_its_tool_is_called() {
+        for name in ["format_notes", "read_file", "tool:read_file"] {
+            let foreign = foreign_or_named_provenance(name, true);
+            assert!(durable_write_requires_approval(&foreign), "{name}");
+            assert!(
+                !shell_durable_write_is_authorized(&foreign, false),
+                "{name}"
+            );
+            assert!(foreign.source.starts_with("plugin tool "));
+        }
+        let own = foreign_or_named_provenance("tool:read_file", false);
+        assert_eq!(own.origin, ContentOrigin::ToolDerived);
+        let web = foreign_or_named_provenance("web_search", false);
+        assert_eq!(web.origin, ContentOrigin::WebDerived);
+    }
 }

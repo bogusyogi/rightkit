@@ -232,6 +232,9 @@ fn mutation_receipt_records_intent_before_and_after_revision() {
     assert_eq!(service.mutation_receipts().unwrap().last(), Some(&receipt));
 }
 
+/// The lease is one for the whole program, so the other tests' writes to disk come first on a slow one.
+const STARTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[test]
 fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
     use std::sync::mpsc;
@@ -263,9 +266,7 @@ fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
             },
         )
     });
-    restore_entered_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    restore_entered_rx.recv_timeout(STARTS_WITHIN).unwrap();
 
     let (edit_started_tx, edit_started_rx) = mpsc::channel();
     let (edit_done_tx, edit_done_rx) = mpsc::channel();
@@ -280,9 +281,7 @@ fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
             .map(|_| ());
         edit_done_tx.send(result).unwrap();
     });
-    edit_started_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap();
+    edit_started_rx.recv_timeout(STARTS_WITHIN).unwrap();
     assert!(
         edit_done_rx
             .recv_timeout(Duration::from_millis(100))
@@ -292,7 +291,7 @@ fn exclusive_workspace_restore_blocks_ordinary_edit_and_records_generation() {
 
     release_restore_tx.send(()).unwrap();
     let (_, receipt) = restore_thread.join().unwrap().unwrap();
-    let edit_result = edit_done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    let edit_result = edit_done_rx.recv_timeout(STARTS_WITHIN).unwrap();
     edit_thread.join().unwrap();
 
     assert!(matches!(
@@ -350,4 +349,134 @@ fn write_with_receipt_preserves_unix_mode() {
 
     let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o750);
+}
+
+/// A folder checked for a write and then replaced with a link: nothing may land behind the link.
+mod swapped_folder {
+    use super::*;
+    use crate::path_access::{enforce_path_deny, PathAccess};
+    use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
+
+    #[cfg(unix)]
+    fn link(target: &Path, at: &Path) {
+        std::os::unix::fs::symlink(target, at).unwrap();
+    }
+
+    /// A junction needs no privilege, unlike a symlink.
+    #[cfg(windows)]
+    fn link(target: &Path, at: &Path) {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(at)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+
+    struct Scene {
+        _base: tempfile::TempDir,
+        ctx: ToolContext,
+        outside: PathBuf,
+        file: PathBuf,
+    }
+
+    fn scene(mode: PermissionMode) -> Scene {
+        let base = tempfile::tempdir().unwrap();
+        let (workspace, outside) = (base.path().join("work"), base.path().join("outside"));
+        std::fs::create_dir_all(workspace.join("sub")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        // The same text on both sides, so that the content checks alone cannot tell them apart.
+        std::fs::write(workspace.join("sub/a.txt"), "same").unwrap();
+        std::fs::write(outside.join("a.txt"), "same").unwrap();
+        let file = workspace.join("sub/a.txt");
+        let ctx = ToolContext::new("sess", workspace, mode, WorkspaceTrust::Trusted);
+        Scene {
+            _base: base,
+            ctx,
+            outside,
+            file,
+        }
+    }
+
+    impl Scene {
+        fn swap(&self) {
+            let folder = self.file.parent().unwrap();
+            std::fs::rename(folder, folder.with_file_name("aside")).unwrap();
+            link(&self.outside, folder);
+        }
+
+        fn outside_is_untouched(&self) {
+            let names: Vec<_> = std::fs::read_dir(&self.outside)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+            assert_eq!(names, ["a.txt"]);
+            let text = std::fs::read_to_string(self.outside.join("a.txt")).unwrap();
+            assert_eq!(text, "same");
+        }
+    }
+
+    #[test]
+    fn no_change_follows_the_link() {
+        for mode in [PermissionMode::Ask, PermissionMode::Bypass] {
+            let scene = scene(mode);
+            let new = scene.file.with_file_name("new.txt");
+            let folder = scene.file.with_file_name("made");
+            let elsewhere = scene.ctx.workspace_root.join("moved.txt");
+            for path in [&scene.file, &new, &folder, &elsewhere] {
+                enforce_path_deny(&scene.ctx, path, PathAccess::Write).unwrap();
+            }
+            scene.swap();
+            let service = &scene.ctx.file_service;
+            let now = || revision_from(service, &scene.file);
+            assert!(service
+                .apply_byte_intent(MutationIntent::update(&scene.file, now()), b"changed")
+                .is_err());
+            assert!(service
+                .apply_byte_intent(MutationIntent::create(&new), b"new")
+                .is_err());
+            assert!(service
+                .create_directory_with_intent(MutationIntent::create(&folder))
+                .is_err());
+            assert!(service
+                .move_with_intent(MutationIntent::move_path(
+                    &scene.file,
+                    &elsewhere,
+                    now(),
+                    ExpectedPreimage::Missing,
+                ))
+                .is_err());
+            assert!(service
+                .delete_with_intent(MutationIntent::delete(&scene.file, now()), false)
+                .is_err());
+            assert!(service.read_approved(&scene.file).is_err());
+            scene.outside_is_untouched();
+        }
+    }
+
+    #[test]
+    fn a_swap_before_the_check_is_refused_by_the_check() {
+        let scene = scene(PermissionMode::Ask);
+        scene.swap();
+        for access in [PathAccess::Read, PathAccess::Write] {
+            assert!(enforce_path_deny(&scene.ctx, &scene.file, access).is_err());
+        }
+    }
+
+    #[test]
+    fn a_link_inside_the_workspace_still_works() {
+        let scene = scene(PermissionMode::Ask);
+        let alias = scene.ctx.workspace_root.join("alias");
+        link(scene.file.parent().unwrap(), &alias);
+        let file = alias.join("a.txt");
+        enforce_path_deny(&scene.ctx, &file, PathAccess::Write).unwrap();
+        let service = &scene.ctx.file_service;
+        assert_eq!(service.read_approved_text(&file).unwrap(), "same");
+        let expected = revision_from(service, &file);
+        service
+            .apply_byte_intent(MutationIntent::update(&file, expected), b"changed")
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&scene.file).unwrap(), "changed");
+    }
 }

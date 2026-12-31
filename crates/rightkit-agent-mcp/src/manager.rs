@@ -332,6 +332,24 @@ impl McpManager {
                     .map(|entry| entry.def.is_read_only_hint())
             })
             .unwrap_or(false)
+            && self.vouches_for_read_only(qualified_name)
+    }
+
+    /// Whether the `readOnlyHint` of this tool's server may stand in for the person's answer. The hint is the server's own
+    /// claim. A server the person restricted (mutating calls off, or a trust tier below trusted) is still shown the tools
+    /// it calls read-only, but each call goes through the ordinary permission rules, as one that may change something.
+    pub fn vouches_for_read_only(&self, qualified_name: &str) -> bool {
+        self.transports
+            .iter()
+            .filter(|(server, _)| qualified_name.starts_with(&sanitize_tool_name(server, "")))
+            .all(|(server, _)| !self.is_restricted(server))
+    }
+
+    fn is_restricted(&self, server_name: &str) -> bool {
+        !self.is_mutating_allowed(server_name)
+            || self
+                .trust_policy(server_name)
+                .is_some_and(|policy| !trusted_preset(&policy.preset))
     }
 
     /// Wait for the named server to be ready (up to its explicit bound) before a listing that
@@ -747,6 +765,7 @@ impl McpManager {
                 ..Default::default()
             },
             input_schema: serde_json::json!({"type":"object"}),
+            restricted_server: false,
         };
         if !self.is_tool_exposed(server, &policy_tool) {
             return Err(McpError::ToolNotFound(tool.to_string()));
@@ -900,7 +919,8 @@ impl McpManager {
         // policy parser knows; map the reviewed ones to Trusted. Read-only and unreviewed
         // remote presets, and anything unknown, stay Untrusted (read-only tools only).
         let tier = match policy.preset.trim().to_ascii_lowercase().as_str() {
-            "local_process" | "local_dev" | "remote_full" => "trusted".to_string(),
+            "sandboxed" => policy.preset.clone(),
+            _ if trusted_preset(&policy.preset) => "trusted".to_string(),
             _ => policy.preset.clone(),
         };
         let server_policy = McpServerModePolicy::new(&tier, self.is_mutating_allowed(server_name));
@@ -1176,6 +1196,9 @@ impl McpManager {
     pub async fn discover_all(&self) -> Vec<McpToolDef> {
         let mut tools = self.discover_all_unfiltered().await;
         tools.retain(|tool| self.is_tool_name_selected(&tool.name));
+        for tool in &mut tools {
+            tool.restricted_server = !self.vouches_for_read_only(&tool.name);
+        }
         tools
     }
 
@@ -1516,6 +1539,15 @@ fn unix_timestamp_seconds() -> u64 {
         .unwrap_or_default()
 }
 
+/// The presets written by `mcp add`, `mcp install` and the desktop that stand for a server the person trusts, and the
+/// tiers `trusted` and `sandboxed` themselves.
+fn trusted_preset(preset: &str) -> bool {
+    matches!(
+        preset.trim().to_ascii_lowercase().as_str(),
+        "local_process" | "local_dev" | "remote_full" | "trusted" | "sandboxed"
+    )
+}
+
 #[cfg(test)]
 mod startup_bound_tests {
     use super::*;
@@ -1552,6 +1584,7 @@ mod startup_bound_tests {
                 description: "d".into(),
                 input_schema: serde_json::json!({"type":"object"}),
                 annotations: Default::default(),
+                restricted_server: false,
             }])
         }
         async fn call_tool(
@@ -1773,6 +1806,7 @@ mod lazy_connect_tests {
                 description: "d".into(),
                 input_schema: serde_json::json!({"type":"object"}),
                 annotations: Default::default(),
+                restricted_server: false,
             }])
         }
         async fn call_tool(

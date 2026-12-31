@@ -68,15 +68,17 @@ impl Shared {
     }
 }
 
-/// The running proxy. Dropping it closes the listener and every connection.
-pub(crate) struct EgressProxy {
+/// The running proxy: each request that goes through it, every redirect hop included, reaches only public web addresses,
+/// looked up once here. Dropping it closes the listener and every connection.
+pub struct EgressProxy {
     addr: SocketAddr,
     shared: Arc<Shared>,
     accept: Option<thread::JoinHandle<()>>,
 }
 
 impl EgressProxy {
-    pub(crate) fn start() -> io::Result<Self> {
+    /// Starts it on a free loopback port.
+    pub fn start() -> io::Result<Self> {
         Self::start_with(
             strict_public_web_policy(),
             Arc::new(|addr| TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)),
@@ -103,8 +105,8 @@ impl EgressProxy {
         })
     }
 
-    /// The value for yt-dlp's `--proxy`.
-    pub(crate) fn url(&self) -> String {
+    /// Its address, `http://127.0.0.1:PORT`: the value for yt-dlp's `--proxy`.
+    pub fn url(&self) -> String {
         format!("http://{}", self.addr)
     }
 }

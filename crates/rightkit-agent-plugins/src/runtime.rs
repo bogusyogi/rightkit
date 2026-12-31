@@ -192,6 +192,31 @@ pub async fn run_plugin_entry_with_policy_and_adapter(
     Ok(parse_plugin_output(&stdout))
 }
 
+impl PluginSandboxPolicy {
+    /// What a process of this policy may really do, from the launch rules and not from what its metadata says: whether it
+    /// can reach the network, and whether it is given variables of the host's environment, which can hold credentials.
+    pub fn granted(&self) -> PluginGrant {
+        let policy = effective_policy(self.clone());
+        PluginGrant {
+            network: !policy.strip_network_env,
+            host_environment: policy.inherit_env || !policy.allowed_env.is_empty(),
+        }
+    }
+
+    /// The policy a tool runs with: one that declares no network gets none, whatever its sandbox section asks for.
+    pub fn for_tool(mut self, metadata: &crate::PluginToolMetadata) -> Self {
+        self.strip_network_env |= !metadata.network_access;
+        self
+    }
+}
+
+/// See [`PluginSandboxPolicy::granted`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PluginGrant {
+    pub network: bool,
+    pub host_environment: bool,
+}
+
 fn effective_policy(mut policy: PluginSandboxPolicy) -> PluginSandboxPolicy {
     match policy.isolation {
         PluginIsolationMode::TrustedSubprocess => {}

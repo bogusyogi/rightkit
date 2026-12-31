@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tool-spi"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The `Tool` trait, `ToolContext` and the state the coding tools share (workspace file service, sandbox, process records)."
@@ -27,7 +27,7 @@ bytes = "1"
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources" }
-rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.10", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
 rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp"] }

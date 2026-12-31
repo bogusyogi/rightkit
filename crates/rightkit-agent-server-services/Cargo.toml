@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-services"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Daemon resource adapters for compaction, learning, notifications and workspace state"
@@ -22,7 +22,7 @@ rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", features =
 rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-agent-daemon = { version = "0.3.0", path = "../rightkit-agent-daemon" }
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["async", "gzip", "untrusted"] }
-rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
+rightkit-mcp = { version = "0.11.4", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }

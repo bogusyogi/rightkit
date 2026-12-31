@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- In a restored session the answer of a tool that is no longer installed counts as remote content.
+- `conduit` moved to `rightkit-agent-turn-recovery`; `conduit::*` and the root re-exports keep their paths.
+- What a plugin's tool answers counts as remote content for later durable writes and shell commands, whatever the tool is called.
+
 ## 0.5.1
 
 - New modules `harness_options`, `loop_tree` (it replaces `tool_loop_idempotency`), `own_files`, `priced_compaction` and `warm_cache`.

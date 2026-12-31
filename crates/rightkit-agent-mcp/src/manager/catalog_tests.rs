@@ -15,6 +15,7 @@ fn tool(name: &str) -> McpToolDef {
             ..Default::default()
         },
         input_schema: serde_json::json!({"type": "object"}),
+        restricted_server: false,
     }
 }
 

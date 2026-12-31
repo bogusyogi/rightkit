@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Requires `rightkit-agent-tool-spi` 0.2.1.
+
 ## 0.4.2
 
 - Keep the file service and test-change API together while composing file tools and search from their new owners.

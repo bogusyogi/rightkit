@@ -251,7 +251,7 @@ pub async fn execute(args: &Value, ctx: &ToolContext) -> ToolResult {
         }
         Err(error) => return ToolResult::error(error.to_string()),
     };
-    let content = match std::fs::read_to_string(&path) {
+    let content = match ctx.file_service.read_approved_text(&path) {
         Ok(content) => content,
         Err(error) => {
             return ToolResult::error(format!("Cannot read '{}': {error}", path.display()))

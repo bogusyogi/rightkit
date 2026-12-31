@@ -608,6 +608,7 @@ fn tool_definition(tool: rightkit_mcp_core::ToolDescriptor) -> Result<McpToolDef
             idempotent_hint: tool.annotations.idempotent,
             open_world_hint: tool.annotations.open_world,
         },
+        restricted_server: false,
     })
 }
 

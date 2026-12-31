@@ -223,7 +223,9 @@ impl Tool for WriteFileTool {
         let path =
             crate::read_file::resolve_for(path_str, ctx, crate::read_file::PathAccess::Write)
                 .ok()?;
-        match std::fs::read_to_string(&path) {
+        // A file the session may not read is not shown in the preview either.
+        let target = crate::read_file::readable_target(ctx, &path).ok()?;
+        match std::fs::read_to_string(&target) {
             Ok(old) => {
                 let diff = unified_diff(&old, content, path_str);
                 (!diff.is_empty()).then_some(diff)
@@ -425,5 +427,23 @@ mod tests {
             "failed write leaked mutations: {:?}",
             result.mutations
         );
+    }
+
+    #[tokio::test]
+    async fn the_preview_shows_no_file_the_session_may_not_read() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "KEY=secret-value\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "old\n").unwrap();
+        let ctx = ctx(dir.path());
+        let preview = |path: &'static str| {
+            let ctx = &ctx;
+            async move {
+                let args = serde_json::json!({"path": path, "content": "new\n"});
+                WriteFileTool.preview(&args, ctx).await
+            }
+        };
+        assert_eq!(preview(".env").await, None);
+        assert!(preview("a.txt").await.unwrap().contains("-old"));
+        assert!(preview("b.txt").await.unwrap().contains("+new"));
     }
 }

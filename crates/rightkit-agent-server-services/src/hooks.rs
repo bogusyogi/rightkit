@@ -531,6 +531,7 @@ mod hook_runner_tests {
                 description: String::new(),
                 annotations: Default::default(),
                 input_schema: json!({"type": "object"}),
+                restricted_server: false,
             }])
         }
 

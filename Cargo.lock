@@ -11076,7 +11076,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-trait",
  "bytes",
@@ -11276,7 +11276,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -11526,7 +11526,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -11614,7 +11614,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-plugins"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "rightkit-agent-config",
@@ -11741,7 +11741,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-access"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "axum",
  "futures-util",
@@ -11775,7 +11775,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-automation"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "axum",
@@ -12420,7 +12420,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-services"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "rightkit-agent-coding-tools",
@@ -12477,7 +12477,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-session-routes"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -12834,7 +12834,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tool-spi"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -12884,7 +12884,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-fs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -12897,6 +12897,7 @@ dependencies = [
  "rightkit-agent-syntax",
  "rightkit-agent-tool-spi",
  "rightkit-crypto",
+ "rightkit-fs",
  "rightkit-pdf",
  "rightkit-sandbox",
  "serde",
@@ -12907,7 +12908,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-fs-exec"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12940,7 +12941,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-runtime-ext"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -12963,6 +12964,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-llm",
  "rightkit-mcp",
+ "rightkit-media-fetch",
  "rightkit-ocr",
  "rightkit-sandbox",
  "rightkit-scheduler",
@@ -12978,7 +12980,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools-search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -13080,7 +13082,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-turn-recovery"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -13103,6 +13105,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
@@ -14952,7 +14955,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "blake3",
  "libc 0.2.191",
@@ -15533,7 +15536,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "rightkit-agent-mcp",
  "rightkit-mcp-core",
@@ -15586,7 +15589,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-fetch"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "rightkit-child-process",
  "rightkit-ffmpeg",
