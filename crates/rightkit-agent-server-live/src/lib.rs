@@ -9,6 +9,7 @@ pub mod budget;
 pub mod live_session;
 pub mod presence;
 pub mod rewind;
+pub mod session_reader;
 pub mod signals;
 pub mod steering;
 

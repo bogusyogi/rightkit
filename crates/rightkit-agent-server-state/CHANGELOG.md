@@ -5,6 +5,7 @@
 - Add `SessionReader`, the handle that folds a session and reads its fold archives.
 - Add `require_license_feature`, moved from `rightkit-agent-server-access`, and re-export `enforce_trusted_source_authority`.
 - `SessionReader` also puts a side question to a live session.
+- `SessionReader` is defined in `rightkit-agent-server-live`; `session_reader::SessionReader` re-exports it.
 
 ## 0.1.1
 
