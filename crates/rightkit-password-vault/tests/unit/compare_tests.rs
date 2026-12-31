@@ -88,11 +88,11 @@ fn a_secret_kept_among_plain_fields_and_a_trashed_version_are_told() -> Result<(
     Ok(())
 }
 
-/// Two copies of one item, each changed by its own hand, met again in the first.
+/// Two copies of one item, each changed by its own hand, met again in the first. `there_edit` gives its new revision.
 fn met(
     first: impl Fn() -> ItemDraft,
     here_edit: impl FnOnce(&mut ItemDraft),
-    there_edit: impl FnOnce(&mut Vault, &str, ItemDraft) -> Result<()>,
+    there_edit: impl FnOnce(&mut Vault, &str, ItemDraft) -> Result<String>,
 ) -> Result<Vec<FieldComparison>> {
     let mut here = Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
     let collection = here.collections()?.remove(0).id;
@@ -109,8 +109,7 @@ fn met(
     let mut edited = draft(Some(item.clone()));
     here_edit(&mut edited);
     here.save(edited, 3)?;
-    there_edit(&mut there, &item, draft(Some(item.clone())))?;
-    let head = there.primary_revision(&item)?;
+    let head = there_edit(&mut there, &item, draft(Some(item.clone())))?;
     here.import_revision(&there.export_revision(&item, &head)?, 5)?;
     here.compare_heads(&item)
 }
@@ -121,7 +120,7 @@ fn a_deleted_version_has_no_values_and_differs_in_no_field() -> Result<()> {
     let fields = met(
         || login("", "Shared", "made-up-one"),
         |draft| draft.title = "Here".into(),
-        |there, item, _| there.delete_at(item, 4).map(|_| ()),
+        |there, item, _| there.delete_at(item, 4),
     )?;
     assert!(fields.iter().all(|f| !f.changed), "{fields:?}");
     let title = fields.iter().find(|f| f.name == "title").expect("title");
@@ -148,9 +147,10 @@ fn filing_and_a_field_only_one_version_has_are_told() -> Result<()> {
             ..login("", "Shared", "made-up-one")
         },
         |draft| draft.meta = filed("work", "two", true),
-        |there, _, mut draft| {
+        |there, item, mut draft| {
             draft.fields = BTreeMap::from([("memo".to_string(), "a line".to_string())]);
-            there.save(draft, 4).map(|_| ())
+            there.save(draft, 4)?;
+            there.primary_revision(item)
         },
     )?;
     for name in ["tags", "folder", "favorite", "memo"] {
