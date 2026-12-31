@@ -12,3 +12,4 @@ pub mod pre_gate;
 pub mod rehydrate;
 pub mod reminders;
 pub mod resume_refusal;
+pub mod side_question;
