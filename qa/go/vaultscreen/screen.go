@@ -6,6 +6,7 @@ package vaultscreen
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -143,11 +144,17 @@ func (v Screen) SaveLogin(s *rightctl.Session, title, username, origin, password
 }
 
 // choose chooses label in the native select at css: the select takes focus from a click and the label is typed, so the
-// browser selects the matching option. The option the select then holds must be label.
+// browser selects the matching option. On Windows the click opens the list and typing only moves inside it, so Return
+// takes the option. The option the select then holds must be label.
 func choose(s *rightctl.Session, css, label string) error {
 	s.Click(css)
 	if _, err := s.Do("type", map[string]any{"text": label}); err != nil {
 		return fmt.Errorf("choose `%s` in %s: %w", label, css, err)
+	}
+	if runtime.GOOS == "windows" {
+		if _, err := s.Do("key", map[string]any{"key": "return"}); err != nil {
+			return fmt.Errorf("take `%s` in %s: %w", label, css, err)
+		}
 	}
 	s.WaitFor(map[string]any{"selector": css + " option:checked", "state": "text", "equals": label}, ui)
 	return nil
