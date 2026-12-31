@@ -246,10 +246,10 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: "1.27.5"
@@ -258,7 +258,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export RK_GATE_VERSION=0.6.44
+          export RK_GATE_VERSION=0.6.45
           bash .github/scripts/install-gate-release.sh
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
@@ -327,7 +327,7 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -421,10 +421,10 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: "1.27.5"
@@ -433,7 +433,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export RK_GATE_VERSION=0.6.44
+          export RK_GATE_VERSION=0.6.45
           bash .github/scripts/install-gate-release.sh
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
@@ -494,7 +494,7 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.44-46e4f5056d5e81cba30ae46b96910313402ba613-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-0.6.45-ff5401043fcacee0b5b898db087531a71f8eb11b-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
