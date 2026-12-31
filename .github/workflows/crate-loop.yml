@@ -38,6 +38,10 @@ jobs:
     permissions:
       contents: read
       actions: write
+      # The notes the admit jobs of other runs leave are read through the checks of the commit.
+      checks: read
+    outputs:
+      crates: ${{ steps.list.outputs.crates }}
     env:
       COMMIT: ${{ inputs.commit }}
       CRATES: ${{ inputs.crates }}
@@ -45,11 +49,22 @@ jobs:
       SYSTEM: ${{ inputs.system }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # GitHub does not show one run the inputs of another. This note on the job is where the other runs of the lane read them.
-      - name: Say which crates this run builds
+      # One list for everything after this: sorted, each name once. It is what the parts build, what this run says it builds and
+      # what is compared with other runs. GitHub does not show one run the inputs of another: the note on this job is where the
+      # other runs of the lane read them, so a name that could break out of the note is refused here, before anything is replaced.
+      - name: Refuse a list that is not crate names on one line, and say which crates this run builds
+        id: list
         run: |
+          [[ "$CRATES" != *$'\n'* && "$CRATES" != *$'\r'* ]] || { echo "::error::crates must be on one line"; exit 1; }
           read -ra names <<<"$CRATES"
-          echo "::notice title=crate-loop crates::$(printf '%s\n' "${names[@]}" | sort -u | tr '\n' ' ')"
+          [[ ${#names[@]} -gt 0 ]] || { echo "::error::crates names no crate"; exit 1; }
+          for name in "${names[@]}"; do
+            [[ "$name" =~ ^rightkit-[a-z0-9-]{1,80}$ ]] || { echo "::error::a crate name is not rightkit-<lowercase letters, digits and dashes>"; exit 1; }
+          done
+          list=$(printf '%s\n' "${names[@]}" | sort -u | tr '\n' ' ')
+          echo "crates=${list% }" >> "$GITHUB_OUTPUT"
+          echo "CRATE_SET=${list% }" >> "$GITHUB_ENV"
+          echo "::notice title=crate-loop crates::${list% }"
       - name: Refuse a commit that is not a full SHA
         run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
       # A mistyped SHA used to fail in checkout after its retries, with "not our ref". Only GitHub's own "no such commit" refuses:
@@ -92,7 +107,7 @@ jobs:
           }
           # True when every crate of the first list is in the second. An empty first list is one that could not be read: it is in nothing.
           within() { [[ -n "${1// /}" ]] && [[ -z "$(comm -23 <(tr ' ' '\n' <<<"$1" | sed '/^$/d' | sort -u) <(tr ' ' '\n' <<<"$2" | sed '/^$/d' | sort -u))" ]]; }
-          mine=$(tr -s ' \t' '\n\n' <<<"$CRATES" | sed '/^$/d' | sort -u | tr '\n' ' ')
+          mine=$CRATE_SET
           older=()
           while read -r id title; do
             [[ -n "$id" && "$id" != "$GITHUB_RUN_ID" ]] || continue
@@ -135,7 +150,8 @@ jobs:
         shell: bash
     env:
       COMMIT: ${{ inputs.commit }}
-      CRATES: ${{ inputs.crates }}
+      # The list as admit checked and ordered it, not the input as typed.
+      CRATES: ${{ needs.admit.outputs.crates }}
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
