@@ -14,7 +14,7 @@ use crate::daemon::residency::{
     can_evict_worker, idle_eviction_sweep_interval, IdleEvictionMinutes, WorkerResidencySnapshot,
 };
 
-pub use rightkit_agent_server_state::idle_fence::{
+pub use rightkit_agent_server_supervision::idle_fence::{
     MutationDrainFence, MutationDrainGuard, MutationDrainTimeout,
 };
 

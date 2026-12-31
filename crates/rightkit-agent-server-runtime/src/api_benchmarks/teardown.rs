@@ -7,13 +7,13 @@ use std::sync::Arc;
 /// best-effort persist a terminal "dormant" status for each — the same
 /// shutdown shape `kill_session` uses (see `api_sessions/lifecycle.rs`), so
 /// an evicted worker leaves storage in the same state an explicit kill does.
-pub fn terminate_sessions(state: &DaemonState, ids: &[String]) {
+pub(crate) fn terminate_sessions(state: &DaemonState, ids: &[String]) {
     terminate_sessions_with(state, ids, true);
 }
 
 /// The one teardown for sessions the daemon ends itself: stops them in memory, then persists
 /// their dormant status. `interrupt` is false when the sessions finished on their own.
-pub fn terminate_sessions_with(state: &DaemonState, ids: &[String], interrupt: bool) {
+pub(crate) fn terminate_sessions_with(state: &DaemonState, ids: &[String], interrupt: bool) {
     if ids.is_empty() {
         return;
     }
@@ -34,8 +34,8 @@ pub fn terminate_sessions_with(state: &DaemonState, ids: &[String], interrupt: b
 
 /// Removes `ids` from the live map, interrupts them when asked, kills their background shells
 /// and clears their pending prompts. An idle session goes through
-/// [`crate::session_release::put_to_sleep`] instead, which never stops one in use.
-pub fn stop_live_sessions(
+/// `session_release::put_to_sleep` instead, which never stops one in use.
+pub(crate) fn stop_live_sessions(
     state: &DaemonState,
     ids: &[String],
     interrupt: bool,

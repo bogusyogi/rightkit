@@ -24,14 +24,14 @@ mod api {
 }
 
 mod api_clients {
-    pub(crate) use rightkit_agent_server_state::idle_fence::idle_resource_metrics;
     #[cfg(feature = "benchmarks")]
-    pub(crate) use rightkit_agent_server_state::session_teardown::{
+    pub(crate) use crate::api_benchmarks::teardown::{
         stop_live_sessions, terminate_sessions, terminate_sessions_with,
     };
+    pub(crate) use rightkit_agent_server_supervision::idle_fence::idle_resource_metrics;
 }
 mod api_mcp {
-    pub(crate) use rightkit_agent_server_state::api::read_mcp_config_file;
+    pub(crate) use rightkit_agent_server_tools::mcp_config::read_mcp_config_file;
 }
 mod api_permissions {
     pub(crate) use rightkit_agent_server_state::api::enforce_trusted_source_authority;
@@ -40,13 +40,15 @@ mod api_plugins {
     pub(crate) use rightkit_agent_server_state::plugins::sync_runtime_middleware_from_plugins;
 }
 mod api_schedules {
-    pub(crate) use rightkit_agent_server_stores::api_stores::{schedule_store, schedules_store_path};
+    pub(crate) use rightkit_agent_server_stores::api_stores::{
+        schedule_store, schedules_store_path,
+    };
 }
 mod api_workspace {
     pub(crate) use rightkit_agent_server_workspace::file_policy::resolve_workspace_file;
 }
 mod inline_host_init {
-    pub(crate) use rightkit_agent_server_state::api::workspace_trust_for;
+    pub(crate) use rightkit_agent_server_stores::api_stores::workspace_trust_for;
 }
 mod scheduler {
     pub(crate) use rightkit_scheduler::model::{DeliveryTarget, ScheduleEntry};

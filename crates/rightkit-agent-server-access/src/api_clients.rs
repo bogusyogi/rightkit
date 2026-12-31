@@ -24,8 +24,8 @@ use axum::{
     Router,
 };
 pub use rightkit_agent_server_live::presence::*;
-pub use rightkit_agent_server_state::idle_fence::idle_resource_metrics;
-use rightkit_agent_server_state::idle_fence::{
+pub use rightkit_agent_server_supervision::idle_fence::idle_resource_metrics;
+use rightkit_agent_server_supervision::idle_fence::{
     idle_mutation_fence, IDLE_EVICTIONS, IDLE_PASSIVATIONS,
 };
 use rightkit_daemon::loopback::{AttachError, ClientRecord};
@@ -458,11 +458,6 @@ fn worker_tree_ids(
     let children = session_children_map(&sessions);
     session_tree_ids(&children, root_id)
 }
-
-#[cfg(feature = "benchmarks")]
-pub use rightkit_agent_server_state::session_teardown::{
-    stop_live_sessions, terminate_sessions, terminate_sessions_with,
-};
 
 /// Whole-tree eviction (RA-003): stop every session under `worker`, matching
 /// `evict_worker`'s contract in `run_idle_eviction_sweep` ("must stop the

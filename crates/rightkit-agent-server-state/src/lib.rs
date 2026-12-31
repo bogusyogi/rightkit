@@ -36,14 +36,11 @@ use rightkit_agent_server_workspace::{completion_tests, git_workspace};
 pub mod cli_delegation;
 pub mod daemon_state;
 pub mod drivers;
-pub mod idle_fence;
 pub mod orchestrator;
 pub mod plugins;
 pub mod router_seam;
 pub mod session_reader;
 pub mod session_release;
-#[cfg(feature = "benchmarks")]
-pub mod session_teardown;
 pub mod telegram_task;
 
 #[path = "state_api.rs"]

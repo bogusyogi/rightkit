@@ -1,9 +1,5 @@
 # Changelog
 
-## 0.1.3
-
-- Add `read_mcp_config_file`, `workspace_trust_for`, the idle mutation fence and counters and (`benchmarks`) the session teardown, moved from `-extensions` and `-access`.
-
 ## 0.1.2
 
 - Add `SessionReader`, the handle that folds a session and reads its fold archives.

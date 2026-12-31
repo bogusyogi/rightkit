@@ -886,6 +886,29 @@ pub fn schedule_store(root: &FsPath) -> ScheduleStore {
     ScheduleStore::new(schedules_store_path(root))
 }
 
+pub fn parse_workspace_trust_label(raw: &str) -> Option<rightkit_agent_policy::WorkspaceTrust> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "untrusted" => Some(rightkit_agent_policy::WorkspaceTrust::Untrusted),
+        "trusted" => Some(rightkit_agent_policy::WorkspaceTrust::Trusted),
+        "sandboxed" => Some(rightkit_agent_policy::WorkspaceTrust::Sandboxed),
+        "locked" => Some(rightkit_agent_policy::WorkspaceTrust::Locked),
+        _ => None,
+    }
+}
+
+/// Read workspace trust from the canonical persisted trust store. The CLI and
+/// TUI share the same JSON store used by the workspace-trust API.
+pub fn workspace_trust_for(workspace_root: &str) -> rightkit_agent_policy::WorkspaceTrust {
+    use rightkit_agent_policy::WorkspaceTrust;
+
+    // Rule 60: the nearest recorded ancestor decides.
+    let path = default_workspace_trust_store_path();
+    let store = load_workspace_trust_store(&path);
+    rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
+        .and_then(|record| parse_workspace_trust_label(&record.trust))
+        .unwrap_or(WorkspaceTrust::Untrusted)
+}
+
 #[cfg(test)]
 mod trust_read_tests {
     use super::*;

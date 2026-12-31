@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-launch"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Session preparation, skill discovery, execution defaults and system prompts"
@@ -19,6 +19,7 @@ benchmarks = []
 [dependencies]
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
+rightkit-agent-server-stores = { version = "0.1.1", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
 rightkit-agent-server-host = { version = "0.7.3", path = "../rightkit-agent-server-host" }

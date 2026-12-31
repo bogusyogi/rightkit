@@ -220,7 +220,7 @@ pub(crate) fn sync_inline_workspace_trust(workspace_root: &str) {
     );
 }
 
-pub use rightkit_agent_server_state::api::workspace_trust_for;
+pub use rightkit_agent_server_stores::api_stores::workspace_trust_for;
 
 /// Persist an explicit user trust decision through the existing workspace
 /// trust store, preserving other workspaces' records (read-modify-write under

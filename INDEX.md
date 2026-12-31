@@ -73,7 +73,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | none recorded | never published | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
 | `rightkit-agent-server-extensions` | crates.io | 0.1.2 | none recorded | never published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
 | `rightkit-agent-server-host` | crates.io | 0.7.4 | none recorded | never published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
-| `rightkit-agent-server-launch` | crates.io | 0.1.0 | none recorded | never published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
+| `rightkit-agent-server-launch` | crates.io | 0.1.1 | none recorded | never published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
 | `rightkit-agent-server-live` | crates.io | 0.1.0 | none recorded | never published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | none recorded | never published | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-preferences` | crates.io | 0.1.0 | none recorded | never published | agent-server-preferences | Local CLI settings, persistent model selection and provider setup |
@@ -84,11 +84,11 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-services` | crates.io | 0.1.0 | none recorded | never published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.1.1 | none recorded | never published | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
 | `rightkit-agent-server-session-routes` | crates.io | 0.1.0 | none recorded | never published | agent-server-session-routes | Session lifecycle, messages, approvals and driver routes |
-| `rightkit-agent-server-state` | crates.io | 0.1.3 | none recorded | never published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
+| `rightkit-agent-server-state` | crates.io | 0.1.2 | none recorded | never published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
 | `rightkit-agent-server-stdio` | crates.io | 0.1.0 | none recorded | never published | agent-server-stdio | Agent Client Protocol and headless JSON-RPC over standard input and output |
 | `rightkit-agent-server-stores` | crates.io | 0.1.1 | none recorded | never published | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
-| `rightkit-agent-server-supervision` | crates.io | 0.1.0 | none recorded | never published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
-| `rightkit-agent-server-tools` | crates.io | 0.1.0 | none recorded | never published | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
+| `rightkit-agent-server-supervision` | crates.io | 0.1.1 | none recorded | never published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
+| `rightkit-agent-server-tools` | crates.io | 0.1.1 | none recorded | never published | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
 | `rightkit-agent-server-tui` | crates.io | 0.1.0 | 0.0.1 | not yet published | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-server-workflow` | crates.io | 0.1.0 | none recorded | never published | agent-server-workflow | Workflow supervision, queue processing, recovery, trigger admission and execution contracts |
 | `rightkit-agent-server-workspace` | crates.io | 0.1.1 | none recorded | never published | agent-server-workspace | Run-scoped change inventory, sandboxed workspace operations, Git and completion checks |

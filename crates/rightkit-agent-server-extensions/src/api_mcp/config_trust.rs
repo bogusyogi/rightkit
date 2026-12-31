@@ -9,7 +9,7 @@ pub fn workspace_mcp_config_path(workspace_root: &str) -> Option<PathBuf> {
     }
 }
 
-pub use rightkit_agent_server_state::api::read_mcp_config_file;
+pub use rightkit_agent_server_tools::mcp_config::read_mcp_config_file;
 
 /// Read a config file for LISTING: an entry that does not parse is skipped and named instead of
 /// failing the whole file (EXT-05). Only listings use this; a read-modify-write (save, delete)

@@ -67,11 +67,11 @@ mod watcher;
 
 pub use routes::workspace_routes;
 
-pub use rightkit_agent_server_workspace::file_policy::resolve_workspace_file;
 pub use openapi::{
     workspace_openapi_components, workspace_openapi_request_schema,
     workspace_openapi_response_schema,
 };
+pub use rightkit_agent_server_workspace::file_policy::resolve_workspace_file;
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 // Unit tests exercise internals across every submodule (policy checks,

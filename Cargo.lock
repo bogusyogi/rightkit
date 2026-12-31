@@ -12153,7 +12153,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-launch"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "rightkit-agent-coding-tools",
@@ -12170,6 +12170,7 @@ dependencies = [
  "rightkit-agent-server-live",
  "rightkit-agent-server-log",
  "rightkit-agent-server-provider",
+ "rightkit-agent-server-stores",
  "rightkit-agent-server-tools",
  "rightkit-agent-skills",
  "rightkit-fs",
@@ -12389,6 +12390,8 @@ dependencies = [
  "rightkit-agent-server-session",
  "rightkit-agent-server-state",
  "rightkit-agent-server-stores",
+ "rightkit-agent-server-supervision",
+ "rightkit-agent-server-tools",
  "rightkit-agent-server-workspace",
  "rightkit-agent-skills",
  "rightkit-agent-telemetry",
@@ -12528,7 +12531,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-state"
-version = "0.1.3"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -12622,7 +12625,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-supervision"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "rightkit-agent-coding-tools",
@@ -12652,7 +12655,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
