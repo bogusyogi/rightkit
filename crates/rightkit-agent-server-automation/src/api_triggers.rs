@@ -1412,7 +1412,8 @@ mod replay_tests {
             trigger,
             TriggerProvider::Github,
             id,
-            body.map(str::to_string),
+            body.unwrap_or("sha256:whole"),
+            body.is_none(),
         )
         .err()
         .unwrap_or(StatusCode::OK)
@@ -1447,6 +1448,33 @@ mod replay_tests {
         assert_eq!(reserve(&state, trigger, "three", None), StatusCode::OK);
         assert_eq!(reserve(&state, trigger, "four", None), StatusCode::OK);
         assert_eq!(reserve(&state, trigger, "four", None), StatusCode::CONFLICT);
+        // One that carried both signatures is not accepted again by the body's alone.
+        assert_eq!(
+            reserve(&state, trigger, "five", Some("sha256:whole")),
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
+    fn a_delivery_that_ran_nothing_may_be_sent_again() {
+        let state = crate::scratch_state::scratch_daemon();
+        for (outcome, again) in [
+            ("rejected", StatusCode::OK),
+            ("accepted", StatusCode::CONFLICT),
+        ] {
+            let send = |id: &str| reserve(&state, outcome, id, Some("sha256:a"));
+            assert_eq!(send("one"), StatusCode::OK);
+            finish_delivery(
+                &state,
+                outcome,
+                TriggerProvider::Github,
+                "one",
+                outcome,
+                "test",
+                None,
+            );
+            assert_eq!(send("two"), again, "{outcome}");
+        }
     }
 
     #[test]

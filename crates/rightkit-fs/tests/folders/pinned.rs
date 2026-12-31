@@ -54,11 +54,11 @@ fn a_folder_swapped_while_held_does_not_redirect_a_write() {
     let held = PinnedFolder::open(&inside).unwrap();
     let entry = held.entry(OsStr::new("a")).unwrap();
     let aside = base.path().join("aside");
-    if std::fs::rename(&inside, &aside).is_ok() {
+    let moved = std::fs::rename(&inside, &aside).is_ok();
+    // Windows refuses the rename itself.
+    assert_eq!(moved, cfg!(unix));
+    if moved {
         link(&outside, &inside);
-    } else {
-        // Windows refuses the rename itself.
-        assert!(cfg!(windows));
     }
     rightkit_fs::atomic_write(&entry, b"mine").unwrap();
     assert!(!outside.join("a").exists());

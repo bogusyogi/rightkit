@@ -14,7 +14,7 @@ impl HostedReadFileTool {
 }
 
 #[cfg(test)]
-crate::read_file_tool!(ReadFileTool, crate::FileToolHost::TEST);
+crate::read_file_tool!(ReadFileTool, crate::FileToolHost::UNHOSTED);
 
 const PLAIN_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Use offset/limit to page through large files (default cap: 2000 lines). The path must resolve inside the workspace root.";
 const PLAIN_WINDOWS_DESCRIPTION: &str = "Read a file. The first line is `tag <id>`, the version of the whole file; then each line is its number, a tab and the text. Each call returns at most 2000 lines or 128 KB; page a larger file with offset/limit, continuing from the offset the result names, or pass allow_large=true for up to 1 MiB in one call. Reading every range from line 1 to the end counts as reading the whole file. The path must resolve inside the workspace root.";
