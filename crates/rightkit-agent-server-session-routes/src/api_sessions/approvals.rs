@@ -1,12 +1,12 @@
 use crate::api::{
     lock_recover, AnswerQuestion, DaemonState, LiveSession, ResolveApproval, ResolvePlan,
 };
-use rightkit_agent_daemon::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json, Response},
 };
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 
 /// Failure of `POST /sessions/{id}/compact`. A bare status keeps the router's generic envelope;
 /// a compaction failure carries the engine's reason so the client sees why instead of "Bad Gateway".
@@ -214,7 +214,7 @@ pub async fn resolve_tool_approval(
     State(state): State<DaemonState>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    guest: Option<axum::Extension<crate::guest_shares::GuestContext>>,
+    guest: Option<axum::Extension<rightkit_agent_server_host::guest_share_store::GuestContext>>,
     Json(body): Json<ResolveApproval>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;

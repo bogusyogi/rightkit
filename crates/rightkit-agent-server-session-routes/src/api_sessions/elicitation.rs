@@ -1,10 +1,10 @@
 use crate::api::{lock_recover, DaemonState};
-use rightkit_agent_daemon::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::Json,
 };
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 use serde::Deserialize;
 
 fn type_matches(value: &serde_json::Value, type_name: &str) -> bool {

@@ -179,7 +179,7 @@ pub(crate) async fn import_session_handler(
             return Err(StatusCode::CONFLICT);
         }
         // A link made for an earlier session of this id is not for the imported one.
-        crate::guest_shares::revoke_session(&body.id);
+        rightkit_agent_server_host::guest_share_store::revoke_session(&body.id);
         let now = now_iso();
         let title = {
             let trimmed = body.title.trim();
