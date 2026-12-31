@@ -124,3 +124,10 @@ test("titlebar tokens fall back to the built-in values and are not frozen on :ro
     assert.equal(root.some((d) => d.includes(`| ${token}:`)), false, token);
   }
 });
+
+test("overlays and menu scrims leave out the corner of the window buttons", () => {
+  const rule = declarations(read("shell.structure.css")).filter((d) => /:root:has\(\.rk-caption\).*clip-path: polygon/.test(d));
+  assert.equal(rule.length, 1);
+  assert.match(rule[0], /\.rk-overlay/);
+  assert.match(rule[0], /\.rk-menu-scrim/);
+});
