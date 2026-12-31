@@ -26,7 +26,7 @@ pub use rightkit_agent_server_host::guest_share_store::{
 
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct CreateShareRequest {
+pub(crate) struct CreateShareRequest {
     expires_in_secs: Option<u64>,
     can_approve: bool,
 }

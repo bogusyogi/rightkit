@@ -29,6 +29,7 @@ rightkit-license = { version = "0.3.5", path = "../rightkit-license", features =
 rightkit-crash = { version = "0.4.3", path = "../rightkit-crash", features = ["support-bundle"], default-features = false }
 rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["async", "gzip", "untrusted"] }
 rightkit-credentials = { version = "0.5.10", path = "../rightkit-credentials" }
+rightkit-agent-daemon = { version = "0.3.1", path = "../rightkit-agent-daemon" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
@@ -37,6 +38,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 toml = { version = "1.1" }
 tokio = { workspace = true }
 axum = { version = "0.8" }
+url = { version = "2" }
 getrandom = { version = "0.4" }
 tracing = { version = "0.1" }
 base64 = { version = "0.23" }

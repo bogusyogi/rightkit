@@ -12132,6 +12132,7 @@ dependencies = [
  "libc 0.2.191",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
+ "rightkit-agent-daemon",
  "rightkit-agent-engine-core",
  "rightkit-agent-engine-protocol",
  "rightkit-agent-engine-storage",
@@ -12153,6 +12154,7 @@ dependencies = [
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
+ "url",
 ]
 
 [[package]]
