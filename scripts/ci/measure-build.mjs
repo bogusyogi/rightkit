@@ -44,6 +44,8 @@ export function parseTimeReport(text) {
   return user && sys ? Number(user[1]) + Number(sys[1]) : null;
 }
 
+/** 1 when any phase, lint, test or program in a result failed, else 0: a red build must not end with a success code. */
+export const exitCodeOf = (result) => (result.rows.some((r) => r.status === "fail") ? 1 : 0);
 /** The programs that passed when run one by one and failed when run side by side: the names of the red ones only. */
 export function redOnlyTogether(serial, together) {
   return together.filter((p) => p.code !== 0 && serial.some((s) => s.name === p.name && s.code === 0)).map((p) => p.name);
@@ -339,6 +341,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const crates = crateList(a.crates ?? "");
     const result = await measureTogether({ crates, system: a.system, commit: a.commit, root, out });
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## together, ${a.system}, release\n\n${togetherSummary(result)}\n`);
+    process.exitCode = exitCodeOf(result);
   } else if (command === "run") {
     const a = argsOf(rest);
     const root = path.resolve(a.root ?? ".");
@@ -346,6 +349,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     fs.mkdirSync(out, { recursive: true });
     const result = await measureCrate({ crate: a.crate, profile: a.profile, system: a.system, commit: a.commit, root, out, width: a.width ? Number(a.width) : undefined });
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${a.crate} (${a.system}, ${a.profile})\n\n${summaryTable(result)}\n`);
+    process.exitCode = exitCodeOf(result);
   } else {
     process.stderr.write("usage: measure-build.mjs matrix [crates] | run --crate C --profile P --system S --commit SHA --out DIR [--root DIR] [--width N]\n");
     process.exitCode = 2;

@@ -40,6 +40,7 @@ pub mod idle_fence;
 pub mod orchestrator;
 pub mod plugins;
 pub mod router_seam;
+pub mod session_reader;
 pub mod session_release;
 #[cfg(feature = "benchmarks")]
 pub mod session_teardown;

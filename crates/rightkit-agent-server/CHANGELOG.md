@@ -2,6 +2,7 @@
 
 ## 0.7.4
 
+- Bind the context fold routes to the session handle. Routes, statuses and token auth are unchanged.
 - Keep interactive and headless session execution together. Delegate persistent settings and ACP and RPC transports to their own crates.
 - Delegate HTTP route handling to dedicated crates while preserving the public entry points and route contracts.
 

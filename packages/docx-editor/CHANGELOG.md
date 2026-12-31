@@ -3,6 +3,7 @@
 ## 0.2.4
 
 - Fixed: a loaded file with the dates and title of the open one was ignored, and a save could write the old text into it.
+- Fixed: a comment went on the wrong words when text before them changed while it was being written.
 - Fixed: suggesting mode was lost when a file was loaded, and an earlier file that finished loading late replaced the newer one.
 - Fixed: two tracked changes could get one id, and comment changes made in the same moment overwrote each other.
 - Fixed: read mode answered that a change was made, a file that failed to open renamed the document, Enter in Paste Special pasted an old clipboard, and fields in popups lost their focus and keys.
