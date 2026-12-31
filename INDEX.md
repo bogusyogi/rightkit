@@ -60,8 +60,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-policy` | crates.io | 0.2.7 | 0.2.6 | not yet published | agent-policy | Agent tool-use policy: permission modes, command classification, path and network rules for agent hosts |
 | `rightkit-agent-recipes` | crates.io | 0.1.5 | 0.1.5 | ok | agent-recipes | Agent recipes: reusable, parameterised task recipes with validation |
 | `rightkit-agent-server` | crates.io | 0.7.4 | 0.7.0 | not yet published | agent-server | Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications |
-| `rightkit-agent-server-access` | crates.io | 0.1.1 | none recorded | never published | agent-server-access | Agent server authentication, permission checks and client leases |
-| `rightkit-agent-server-automation` | crates.io | 0.1.1 | none recorded | never published | agent-server-automation | Workflow scheduling, triggers, recipes, toolsets and notifications |
+| `rightkit-agent-server-access` | crates.io | 0.1.2 | none recorded | never published | agent-server-access | Agent server authentication, permission checks and client leases |
+| `rightkit-agent-server-automation` | crates.io | 0.1.2 | none recorded | never published | agent-server-automation | Workflow scheduling, triggers, recipes, toolsets and notifications |
 | `rightkit-agent-server-cli` | crates.io | 0.1.0 | none recorded | never published | agent-server-cli | Agent CLI declarations, input options, command metadata and dry-run contract |
 | `rightkit-agent-server-client` | crates.io | 0.1.0 | none recorded | never published | agent-server-client | Agent daemon HTTP client, session replay, terminal streams, exports and remote actions |
 | `rightkit-agent-server-collaboration` | crates.io | 0.1.1 | none recorded | never published | agent-server-collaboration | Session handoff, teams, peer coordination and workspace collaboration routes |
@@ -71,27 +71,27 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-context` | crates.io | 0.1.0 | none recorded | never published | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.3 | 0.1.0 | not yet published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
 | `rightkit-agent-server-driver` | crates.io | 0.1.0 | none recorded | never published | agent-server-driver | Vendor driver process lifecycle, approval correlation and live CLI recovery |
-| `rightkit-agent-server-extensions` | crates.io | 0.1.1 | none recorded | never published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
+| `rightkit-agent-server-extensions` | crates.io | 0.1.2 | none recorded | never published | agent-server-extensions | Agent settings, providers, plugins, model and execution routes |
 | `rightkit-agent-server-host` | crates.io | 0.7.4 | none recorded | never published | agent-server-host | Agent server host identity, startup, licensing, logging and launch integrations |
 | `rightkit-agent-server-launch` | crates.io | 0.1.0 | none recorded | never published | agent-server-launch | Session preparation, skill discovery, execution defaults and system prompts |
 | `rightkit-agent-server-live` | crates.io | 0.1.0 | none recorded | never published | agent-server-live | Live session ownership, run budgets and engine-side rewind commands |
 | `rightkit-agent-server-log` | crates.io | 0.1.0 | none recorded | never published | agent-server-log | Agent server event storage, audit trail, observations and transcript export |
 | `rightkit-agent-server-preferences` | crates.io | 0.1.0 | none recorded | never published | agent-server-preferences | Local CLI settings, persistent model selection and provider setup |
-| `rightkit-agent-server-projects` | crates.io | 0.1.1 | none recorded | never published | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
+| `rightkit-agent-server-projects` | crates.io | 0.1.2 | none recorded | never published | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
 | `rightkit-agent-server-provider` | crates.io | 0.1.0 | none recorded | never published | agent-server-provider | Provider requests, inference routing, credential broker and background completions |
 | `rightkit-agent-server-run` | crates.io | 0.1.0 | none recorded | never published | agent-server-run | Headless run arguments, permission receipts, streaming input and output, schemas and exit codes |
-| `rightkit-agent-server-runtime` | crates.io | 0.1.0 | none recorded | never published | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
+| `rightkit-agent-server-runtime` | crates.io | 0.1.1 | none recorded | never published | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
 | `rightkit-agent-server-services` | crates.io | 0.1.0 | none recorded | never published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.1.0 | none recorded | never published | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
 | `rightkit-agent-server-session-routes` | crates.io | 0.1.0 | none recorded | never published | agent-server-session-routes | Session lifecycle, messages, approvals and driver routes |
-| `rightkit-agent-server-state` | crates.io | 0.1.2 | none recorded | never published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
+| `rightkit-agent-server-state` | crates.io | 0.1.3 | none recorded | never published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
 | `rightkit-agent-server-stdio` | crates.io | 0.1.0 | none recorded | never published | agent-server-stdio | Agent Client Protocol and headless JSON-RPC over standard input and output |
-| `rightkit-agent-server-stores` | crates.io | 0.1.0 | none recorded | never published | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
+| `rightkit-agent-server-stores` | crates.io | 0.1.1 | none recorded | never published | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
 | `rightkit-agent-server-supervision` | crates.io | 0.1.0 | none recorded | never published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
 | `rightkit-agent-server-tools` | crates.io | 0.1.0 | none recorded | never published | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
 | `rightkit-agent-server-tui` | crates.io | 0.1.0 | 0.0.1 | not yet published | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-server-workflow` | crates.io | 0.1.0 | none recorded | never published | agent-server-workflow | Workflow supervision, queue processing, recovery, trigger admission and execution contracts |
-| `rightkit-agent-server-workspace` | crates.io | 0.1.0 | none recorded | never published | agent-server-workspace | Run-scoped change inventory, sandboxed workspace operations, Git and completion checks |
+| `rightkit-agent-server-workspace` | crates.io | 0.1.1 | none recorded | never published | agent-server-workspace | Run-scoped change inventory, sandboxed workspace operations, Git and completion checks |
 | `rightkit-agent-skills` | crates.io | 0.3.0 | 0.3.0 | ok | agent-skills | Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects |
 | `rightkit-agent-syntax` | crates.io | 0.1.0 | 0.0.1 | not yet published | agent-syntax | Language selection and tree-sitter parsing shared by the agent coding tools. |
 | `rightkit-agent-task-contract` | crates.io | 0.1.6 | 0.1.6 | ok | agent-contracts | The agent task contract: task envelope, its ten statuses and legal transitions, principals, intent provenance, effect classes and the effect record, device references and placement, claims and the owner computer, threads, human requests, responsibilities, artifact references, approval binding on the approvals core and the voice hand-off. |

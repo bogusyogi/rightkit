@@ -57,6 +57,29 @@ pub fn require_license_feature(state: &DaemonState, feature: &str) -> Result<(),
     }
 }
 
+/// Read workspace trust from the canonical persisted trust store. The CLI and
+/// TUI share the same JSON store used by the workspace-trust API.
+pub fn workspace_trust_for(workspace_root: &str) -> rightkit_agent_policy::WorkspaceTrust {
+    use rightkit_agent_policy::WorkspaceTrust;
+
+    // Rule 60: the nearest recorded ancestor decides.
+    let path = crate::api_stores::default_workspace_trust_store_path();
+    let store = crate::api_stores::load_workspace_trust_store(&path);
+    rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
+        .and_then(|record| crate::api::parse_workspace_trust_label(&record.trust))
+        .unwrap_or(WorkspaceTrust::Untrusted)
+}
+
+pub fn read_mcp_config_file(
+    path: &FsPath,
+) -> Result<rightkit_mcp::agent_mcp::McpConfigFile, String> {
+    if !path.exists() {
+        return Ok(rightkit_mcp::agent_mcp::McpConfigFile::default());
+    }
+    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    serde_json::from_str::<rightkit_mcp::agent_mcp::McpConfigFile>(&raw).map_err(|e| e.to_string())
+}
+
 pub fn load_workspace_config_with_env(workspace: &FsPath) -> rightkit_agent_config::HostConfig {
     // One loader for both paths (issue 445 review): the granted path differs only in the
     // grant bit, so the two cannot drift.

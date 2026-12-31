@@ -19,9 +19,37 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use super::types::{PolicyError, MAX_TEXT_BYTES};
+use http::StatusCode;
 
-pub(crate) fn format_mode(mode: u32) -> String {
+/// Hard upper bound on a text read or write. Larger files return a
+/// `tooLarge` flag instead of streaming content — the bounded preview is
+/// enforced here so the UI can never accidentally ask the daemon to
+/// slurp a 500 MB log.
+pub const MAX_TEXT_BYTES: u64 = 1024 * 1024;
+
+/// Sniff window for the binary detector.
+pub const BINARY_SNIFF_BYTES: usize = 4096;
+
+// ── Trust-root policy error ────────────────────────────────────────────────────
+
+#[derive(Debug)]
+pub enum PolicyError {
+    BadRequest(String),
+    Forbidden(String),
+    NotFound,
+}
+
+impl PolicyError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            PolicyError::BadRequest(_reason) => StatusCode::BAD_REQUEST,
+            PolicyError::Forbidden(_reason) => StatusCode::FORBIDDEN,
+            PolicyError::NotFound => StatusCode::NOT_FOUND,
+        }
+    }
+}
+
+pub fn format_mode(mode: u32) -> String {
     format!("{:04o}", mode & 0o7777)
 }
 
@@ -45,8 +73,8 @@ pub fn permission_mode(metadata: &std::fs::Metadata) -> u32 {
     }
 }
 
-pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
-    let sniff = &bytes[..bytes.len().min(super::types::BINARY_SNIFF_BYTES)];
+pub fn looks_binary(bytes: &[u8]) -> bool {
+    let sniff = &bytes[..bytes.len().min(BINARY_SNIFF_BYTES)];
     sniff.contains(&0)
 }
 
@@ -55,7 +83,7 @@ pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
 /// Normalize the trust root to an absolute, canonical path with no symlinks
 /// in the prefix. The trust root is server-derived (the daemon hands it to
 /// the caller — clients never get to choose an arbitrary one).
-pub(crate) fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyError> {
+pub fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyError> {
     let trimmed = workspace_root.trim();
     if trimmed.is_empty() {
         return Err(PolicyError::BadRequest("workspaceRoot is required".into()));
@@ -80,7 +108,7 @@ pub(crate) fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyE
     // is refused, so the file API cannot be pointed at a folder nobody opened (API-04).
     // On Windows `canonicalize` answers `\\?\C:\x`. The desktop app records a decision under the
     // plain path, the terminal under the canonical one.
-    let plain = crate::api_permissions::strip_verbatim_prefix(&canonical.to_string_lossy());
+    let plain = crate::api_stores::strip_verbatim_prefix(&canonical.to_string_lossy());
     if !crate::api_stores::is_workspace_registered(&canonical)
         && !crate::api_stores::is_workspace_registered(Path::new(&plain))
     {
@@ -96,7 +124,7 @@ pub(crate) fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyE
 /// check on the leaf; the trust-root resolution below catches a
 /// `secrets/../safe.txt` escape attempt independently. The deny-list is
 /// casefolded so `KEY.PEM`, `.ENV`, and `Secrets.JSON` all match.
-pub(crate) fn is_secret_leaf(name: &str) -> bool {
+pub fn is_secret_leaf(name: &str) -> bool {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return false;
@@ -177,7 +205,7 @@ fn relative_candidate(trimmed: &str) -> Result<&Path, PolicyError> {
 /// stays inside the root, rejecting traversal and symlink escapes.
 /// `binary_allowed` lets read-only callers opt back in when they only need
 /// metadata; the policy lives here, not in the handler.
-pub(crate) fn resolve_within_trust_root(
+pub fn resolve_within_trust_root(
     trust_root: &Path,
     raw_path: &str,
     binary_allowed: bool,
@@ -232,7 +260,7 @@ pub(crate) fn resolve_within_trust_root(
 /// Resolve a directory-list request. The empty relative path intentionally
 /// means the trust root itself; file reads and writes remain strict and still
 /// require a concrete path.
-pub(crate) fn resolve_directory_within_trust_root(
+pub fn resolve_directory_within_trust_root(
     trust_root: &Path,
     raw_path: &str,
 ) -> Result<(PathBuf, String, Option<String>), PolicyError> {
@@ -245,7 +273,7 @@ pub(crate) fn resolve_directory_within_trust_root(
 /// Resolve a write target inside the trust root. The parent directory must
 /// already exist; binary targets are refused outright (the bounded editor
 /// is text-only).
-pub(crate) fn resolve_writable_within_trust_root(
+pub fn resolve_writable_within_trust_root(
     trust_root: &Path,
     raw_path: &str,
 ) -> Result<PathBuf, PolicyError> {
@@ -307,6 +335,28 @@ pub(crate) fn resolve_writable_within_trust_root(
         }
     }
     Ok(joined)
+}
+
+/// Resolve a file a client names, as a path relative to `workspace_root`, to its canonical path
+/// inside that workspace, with the policy every workspace read goes through: the root must be a
+/// workspace this engine knows (a recorded trust decision), the path must be relative, free of
+/// `..`, and must stay inside the root after symlinks are resolved, and a secret file name or a
+/// read-deny glob refuses it. The error is the status to answer with and the reason in words.
+pub fn resolve_workspace_file(
+    workspace_root: &str,
+    relative_path: &str,
+) -> Result<std::path::PathBuf, (StatusCode, String)> {
+    let refusal = |error: PolicyError| {
+        let reason = match &error {
+            PolicyError::BadRequest(reason) | PolicyError::Forbidden(reason) => reason.clone(),
+            PolicyError::NotFound => "the file was not found in the workspace".to_string(),
+        };
+        (error.status(), reason)
+    };
+    let trust_root = derive_trust_root(workspace_root).map_err(refusal)?;
+    let (resolved, _, _) =
+        resolve_within_trust_root(&trust_root, relative_path, true).map_err(refusal)?;
+    Ok(resolved)
 }
 
 #[cfg(test)]

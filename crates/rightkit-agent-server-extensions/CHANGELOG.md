@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- `read_mcp_config_file` moved to the state crate and is re-exported here.
+
 ## 0.1.1
 
 - No longer depends on `rightkit-agent-server-access`.

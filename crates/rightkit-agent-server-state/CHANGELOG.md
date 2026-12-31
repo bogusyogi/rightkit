@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Add `read_mcp_config_file`, `workspace_trust_for`, the idle mutation fence and counters and (`benchmarks`) the session teardown, moved from `-extensions` and `-access`.
+
 ## 0.1.2
 
 - Add `require_license_feature`, moved from `rightkit-agent-server-access`, and re-export `enforce_trusted_source_authority`.

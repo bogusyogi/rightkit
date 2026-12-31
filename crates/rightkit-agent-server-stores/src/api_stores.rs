@@ -1,3 +1,4 @@
+use rightkit_scheduler::store::ScheduleStore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
@@ -874,6 +875,15 @@ pub fn write_spec_store(path: &FsPath, store: &rightkit_evidence::SpecStore) -> 
 pub fn load_skillopt_store(path: &FsPath) -> rightkit_agent_learning::SkillOptimizationStore {
     crate::store_write::load_shared_store::<rightkit_agent_learning::SkillOptimizationStore>(path)
         .unwrap_or_default()
+}
+
+pub fn schedules_store_path(root: &FsPath) -> PathBuf {
+    root.join(rightkit_agent_config::state_dir_name())
+        .join("schedules.json")
+}
+
+pub fn schedule_store(root: &FsPath) -> ScheduleStore {
+    ScheduleStore::new(schedules_store_path(root))
 }
 
 #[cfg(test)]

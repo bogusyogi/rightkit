@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-automation"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Workflow scheduling, triggers, recipes, toolsets and notifications"
@@ -24,7 +24,7 @@ rightkit-agent-server-services = { version = "0.1.0", path = "../rightkit-agent-
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-workflow = { version = "0.1.0", path = "../rightkit-agent-server-workflow" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
-rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
+rightkit-agent-server-stores = { version = "0.1.1", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }
 rightkit-agent-recipes = { version = "0.1.3", path = "../rightkit-agent-recipes" }
