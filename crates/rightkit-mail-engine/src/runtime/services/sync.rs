@@ -27,6 +27,11 @@ const SLOW_WORK_INTERVAL: Duration = Duration::from_secs(50);
 /// One download-all page per account per interval (`sync::run_download_all_step`).
 const DOWNLOAD_INTERVAL: Duration = Duration::from_secs(20);
 
+/// Accounts synced side by side in one pass.
+const ACCOUNTS_AT_ONCE: usize = 4;
+/// Messages an earlier pass missed that one pass asks for again.
+const MISSING_PER_PASS: usize = 25;
+
 /// Per account, the time before which it is left alone.
 type Holds = std::sync::Mutex<HashMap<String, tokio::time::Instant>>;
 
@@ -332,16 +337,8 @@ impl SyncService {
         }
     }
 
-    /// One pass over the live state. Mirrors `sync::run_pass`'s body but
-    /// reaches every state through the repos. Used by the polling loop
-    /// started by `SyncService::start`.
-    ///
-    /// The body is intentionally simple today: it calls into the existing
-    /// `sync::run_pass` + `sync::dispatch_scheduled_sends` +
-    /// `sync::retry_failed_sends` + `sync::drain_pending_ops` free
-    /// functions (which are now on the repos), and then runs the
-    /// per-account sync via `SyncService::sync_one_account`. Future
-    /// steps retire the free-function helpers.
+    /// One pass: local housekeeping, due sends and queued changes, then every account's sync.
+    /// `start` runs it on its cadence.
     async fn run_pass(&self, app: &crate::engine_api::StateRef, include_maintenance: bool) {
         // Local housekeeping first — runs even with no credentials.
         for due in crate::sync::take_due_snoozes(app) {
@@ -379,166 +376,225 @@ impl SyncService {
             crate::sync::drain_pending_ops(app, &client_id, &client_secret).await;
         }
 
-        for account_id in account_ids {
-            // L13: back off between per-account batches while foreground
-            // writer-lock waits are running hot — a busy interactive user
-            // shouldn't have their writer-lock waits piling up behind a
-            // sync loop that keeps hammering the same mutex.
-            if is_held(&self.not_before, &account_id) {
-                continue;
+        // Side by side, so within a pass a slow account does not hold up the others; the next pass
+        // starts when all are done. Quota and leases are per account, and the writes all run on this
+        // task, one at a time.
+        let slots = &tokio::sync::Semaphore::new(ACCOUNTS_AT_ONCE);
+        let repos = &repos;
+        let creds = (client_id.as_str(), client_secret.as_str());
+        let maintenance = include_maintenance && slow;
+        futures::future::join_all(account_ids.iter().map(|account_id| async move {
+            let _slot = slots.acquire().await;
+            self.sync_account(app, repos, creds, account_id, maintenance)
+                .await;
+        }))
+        .await;
+    }
+
+    /// Sync one account and store the result; with `maintenance`, also its one-minute work.
+    async fn sync_account(
+        &self,
+        app: &crate::engine_api::StateRef,
+        repos: &SqliteRepos,
+        creds: (&str, &str),
+        account_id: &str,
+        maintenance: bool,
+    ) {
+        let (client_id, client_secret) = creds;
+        // L13: back off between per-account batches while foreground
+        // writer-lock waits are running hot — a busy interactive user
+        // shouldn't have their writer-lock waits piling up behind a
+        // sync loop that keeps hammering the same mutex.
+        if is_held(&self.not_before, account_id) {
+            return;
+        }
+        self.wait_for_lock_budget().await;
+        // Per-account lease via the service-state repo.
+        match repos
+            .service_state
+            .try_acquire_sync_lease(account_id, "scheduler", 120_000)
+        {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                self.record_repo_error("acquire sync lease", &e);
+                return;
             }
-            self.wait_for_lock_budget().await;
-            // Per-account lease via the service-state repo.
-            match repos
-                .service_state
-                .try_acquire_sync_lease(&account_id, "scheduler", 120_000)
-            {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(e) => {
-                    self.record_repo_error("acquire sync lease", &e);
-                    continue;
-                }
+        }
+        // Refresh token via the credentials repo.
+        let Some(refresh) = repos.credentials.read_refresh_token(account_id) else {
+            if let Err(e) = repos.service_state.release_sync_lease(account_id) {
+                self.record_repo_error("release sync lease", &e);
             }
-            // Refresh token via the credentials repo.
-            let Some(refresh) = repos.credentials.read_refresh_token(&account_id) else {
-                if let Err(e) = repos.service_state.release_sync_lease(&account_id) {
+            return;
+        };
+        // History cursor via the service-state repo.
+        // A failed read is not "no cursor": record it and leave the
+        // account for the next pass.
+        let start = match repos.service_state.get_history_id(account_id) {
+            Ok(v) => v,
+            Err(e) => {
+                self.record_repo_error("read history cursor", &e);
+                if let Err(e) = repos.service_state.release_sync_lease(account_id) {
                     self.record_repo_error("release sync lease", &e);
                 }
-                continue;
-            };
-            // History cursor via the service-state repo.
-            // A failed read is not "no cursor": record it and leave the
-            // account for the next pass.
-            let start = match repos.service_state.get_history_id(&account_id) {
-                Ok(v) => v,
-                Err(e) => {
-                    self.record_repo_error("read history cursor", &e);
-                    if let Err(e) = repos.service_state.release_sync_lease(&account_id) {
+                return;
+            }
+        };
+        // Network fetch — no lock held across the await.
+        let started = std::time::Instant::now();
+        let (result, stats) = crate::gmail::fetch_sync_reporting(
+            client_id,
+            client_secret,
+            &refresh,
+            start.as_deref(),
+        )
+        .await;
+        crate::write_perf_diag(&format!(
+            "SYNC pass ok={} full={} ms={} peak_fetch={} rate_limit_replies={} \
+             retry_after_ms={} longest_wait_ms={} total_wait_ms={}",
+            result.is_ok(),
+            matches!(result, Ok(crate::gmail::SyncWork::Full(_))),
+            started.elapsed().as_millis(),
+            stats.peak_parallel_fetches,
+            stats.rate_limit_replies,
+            stats.longest_retry_after.as_millis(),
+            stats.longest_wait.as_millis(),
+            stats.total_wait.as_millis()
+        ));
+        hold(&self.not_before, account_id, stats.longest_retry_after);
+        let refused = result
+            .as_ref()
+            .is_err_and(|e| e.starts_with("rate limited") || e.contains("ateLimitExceeded"));
+        if stats.rate_limit_replies > 0 || stats.longest_wait > Duration::ZERO || refused {
+            hold(
+                &self.download_not_before,
+                account_id,
+                THROTTLED_DOWNLOAD_WAIT,
+            );
+        }
+        // Apply + release + checkpoint via the repos.
+        match &result {
+            Ok(work) => match repos.write.apply_sync_work(account_id, work.clone()) {
+                Ok(changed) => {
+                    let cleared = repos.write.set_account_error(account_id, None);
+                    let released = repos.service_state.release_sync_lease(account_id);
+                    repos.write.checkpoint_wal();
+                    if changed > 0 {
+                        self.burst_passes_remaining.store(4, Ordering::Relaxed);
+                    }
+                    self.record_success();
+                    self.announce_new_mail(repos, account_id);
+                    if let Err(e) = cleared {
+                        self.record_repo_error("clear account error", &e);
+                    }
+                    if let Err(e) = released {
                         self.record_repo_error("release sync lease", &e);
                     }
-                    continue;
+                    // The mail is stored; only the UI notice is missing.
+                    if let Err(e) = self.record_completed_event(account_id, changed) {
+                        crate::write_perf_diag(&format!("SYNC event_not_sent reason={e}"));
+                    }
                 }
-            };
-            // Network fetch — no lock held across the await.
-            let started = std::time::Instant::now();
-            let (result, stats) = crate::gmail::fetch_sync_reporting(
-                &client_id,
-                &client_secret,
-                &refresh,
-                start.as_deref(),
-            )
-            .await;
-            crate::write_perf_diag(&format!(
-                "SYNC pass ok={} full={} ms={} peak_fetch={} rate_limit_replies={} \
-                 retry_after_ms={} longest_wait_ms={} total_wait_ms={}",
-                result.is_ok(),
-                matches!(result, Ok(crate::gmail::SyncWork::Full(_))),
-                started.elapsed().as_millis(),
-                stats.peak_parallel_fetches,
-                stats.rate_limit_replies,
-                stats.longest_retry_after.as_millis(),
-                stats.longest_wait.as_millis(),
-                stats.total_wait.as_millis()
-            ));
-            hold(&self.not_before, &account_id, stats.longest_retry_after);
-            let refused = result
-                .as_ref()
-                .is_err_and(|e| e.starts_with("rate limited") || e.contains("ateLimitExceeded"));
-            if stats.rate_limit_replies > 0 || stats.longest_wait > Duration::ZERO || refused {
-                hold(
-                    &self.download_not_before,
-                    &account_id,
-                    THROTTLED_DOWNLOAD_WAIT,
-                );
-            }
-            // Apply + release + checkpoint via the repos.
-            match &result {
-                Ok(work) => match repos.write.apply_sync_work(&account_id, work.clone()) {
-                    Ok(changed) => {
-                        let cleared = repos.write.set_account_error(&account_id, None);
-                        let released = repos.service_state.release_sync_lease(&account_id);
-                        repos.write.checkpoint_wal();
-                        if changed > 0 {
-                            self.burst_passes_remaining.store(4, Ordering::Relaxed);
-                        }
-                        self.record_success();
-                        // A locked database keeps the mark, so the next pass reports the mail.
-                        match repos.write.take_new_mail(&account_id) {
-                            Ok(new) if new.count > 0 => self.emit(RuntimeEvent::NewMail {
-                                account_id: account_id.clone(),
-                                count: new.count,
-                                from: new.from,
-                                subject: new.subject,
-                            }),
-                            Ok(_) => {}
-                            Err(e) => self.record_repo_error("read new mail", &e),
-                        }
-                        if let Err(e) = cleared {
-                            self.record_repo_error("clear account error", &e);
-                        }
-                        if let Err(e) = released {
-                            self.record_repo_error("release sync lease", &e);
-                        }
-                        // The mail is stored; only the UI notice is missing.
-                        if let Err(e) = self.record_completed_event(&account_id, changed) {
-                            crate::write_perf_diag(&format!("SYNC event_not_sent reason={e}"));
-                        }
-                    }
-                    Err(e) => {
-                        let marked = repos
-                            .write
-                            .set_account_error(&account_id, Some("apply failed"));
-                        let released = repos.service_state.release_sync_lease(&account_id);
-                        if let Err(e) = marked {
-                            self.record_repo_error("set account error", &e);
-                        }
-                        if let Err(e) = released {
-                            self.record_repo_error("release sync lease", &e);
-                        }
-                        self.record_apply_failure(&account_id, &e);
-                    }
-                },
                 Err(e) => {
-                    let marked = repos.write.set_account_error(&account_id, Some(e));
-                    let released = repos.service_state.release_sync_lease(&account_id);
+                    let marked = repos
+                        .write
+                        .set_account_error(account_id, Some("apply failed"));
+                    let released = repos.service_state.release_sync_lease(account_id);
                     if let Err(e) = marked {
                         self.record_repo_error("set account error", &e);
                     }
                     if let Err(e) = released {
                         self.record_repo_error("release sync lease", &e);
                     }
-                    self.record_failure(e);
-                    self.record_failed_event(&account_id, e);
+                    self.record_apply_failure(account_id, &e);
+                }
+            },
+            Err(e) => {
+                let marked = repos.write.set_account_error(account_id, Some(e));
+                let released = repos.service_state.release_sync_lease(account_id);
+                if let Err(e) = marked {
+                    self.record_repo_error("set account error", &e);
+                }
+                if let Err(e) = released {
+                    self.record_repo_error("release sync lease", &e);
+                }
+                self.record_failure(e);
+                self.record_failed_event(account_id, e);
+            }
+        }
+
+        if result.is_ok() && !is_held(&self.not_before, account_id) {
+            self.fetch_missing(repos, creds, account_id, &refresh).await;
+        }
+        if maintenance {
+            crate::sync::run_backfill_step(app, client_id, client_secret, account_id, &refresh)
+                .await;
+            crate::sync::run_labels_sync_step(app, client_id, client_secret, account_id, &refresh)
+                .await;
+            crate::sync::run_contacts_sync_step(
+                app,
+                client_id,
+                client_secret,
+                account_id,
+                &refresh,
+            )
+            .await;
+        }
+    }
+
+    /// Fetch a few messages an earlier pass could not, so one of them never holds up the rest.
+    async fn fetch_missing(
+        &self,
+        repos: &SqliteRepos,
+        (client_id, client_secret): (&str, &str),
+        account_id: &str,
+        refresh: &str,
+    ) {
+        let ids = match repos
+            .service_state
+            .missing_messages(account_id, MISSING_PER_PASS)
+        {
+            Ok(ids) if ids.is_empty() => return,
+            Ok(ids) => ids,
+            Err(e) => return self.record_repo_error("read missing messages", &e),
+        };
+        let (result, stats) =
+            crate::gmail::refetch_messages(client_id, client_secret, refresh, &ids).await;
+        crate::write_perf_diag(&format!(
+            "SYNC missing asked={} ok={} rate_limit_replies={}",
+            ids.len(),
+            result.is_ok(),
+            stats.rate_limit_replies
+        ));
+        hold(&self.not_before, account_id, stats.longest_retry_after);
+        // An error leaves them missing: the next pass asks again.
+        let Ok(fetched) = result else {
+            return;
+        };
+        match repos.write.apply_refetched(account_id, fetched) {
+            Ok(0) => {}
+            Ok(stored) => {
+                self.announce_new_mail(repos, account_id);
+                if let Err(e) = self.record_completed_event(account_id, stored) {
+                    crate::write_perf_diag(&format!("SYNC event_not_sent reason={e}"));
                 }
             }
+            Err(e) => self.record_repo_error("store missing messages", &e),
+        }
+    }
 
-            if include_maintenance && slow {
-                crate::sync::run_backfill_step(
-                    app,
-                    &client_id,
-                    &client_secret,
-                    &account_id,
-                    &refresh,
-                )
-                .await;
-                crate::sync::run_labels_sync_step(
-                    app,
-                    &client_id,
-                    &client_secret,
-                    &account_id,
-                    &refresh,
-                )
-                .await;
-                crate::sync::run_contacts_sync_step(
-                    app,
-                    &client_id,
-                    &client_secret,
-                    &account_id,
-                    &refresh,
-                )
-                .await;
-            }
+    /// Report the account's new mail. A locked database keeps the mark, so the next pass reports it.
+    fn announce_new_mail(&self, repos: &SqliteRepos, account_id: &str) {
+        match repos.write.take_new_mail(account_id) {
+            Ok(new) if new.count > 0 => self.emit(RuntimeEvent::NewMail {
+                account_id: account_id.to_string(),
+                count: new.count,
+                from: new.from,
+                subject: new.subject,
+            }),
+            Ok(_) => {}
+            Err(e) => self.record_repo_error("read new mail", &e),
         }
     }
 

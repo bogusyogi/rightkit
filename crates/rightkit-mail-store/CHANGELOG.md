@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- Fix: one message Gmail would not give held the account's cursor, so every pass fetched all later changes again, for as long as the rate limit lasted. The delta is stored, the cursor moves on, and the missing messages are remembered by id in the same transaction. A rate-limited one is never given up; another is given up after three counted failures, as before. With over 500 missing the cursor is held.
+- Added `missing_messages` and `apply_refetched`.
+
 ## 0.4.3
 
 - Add `UnreadCounts::primary`: unread Inbox mail outside Promotions, Social, Updates and Forums.

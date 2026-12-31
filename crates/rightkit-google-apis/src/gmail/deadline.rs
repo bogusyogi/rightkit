@@ -14,6 +14,9 @@ pub const REQUEST_TIMEOUT: Duration = crate::google::REQUEST_DEADLINE;
 /// Overall deadline for one account's whole sync pass (`fetch_sync`).
 pub const SYNC_PASS_DEADLINE: Duration = Duration::from_secs(300);
 
+/// Deadline for fetching a few messages an earlier pass missed (`refetch_messages`).
+pub const REFETCH_DEADLINE: Duration = Duration::from_secs(60);
+
 /// Run `fut`, failing with a retryable `Transient` error if it exceeds `limit`.
 pub async fn bounded<T, F>(limit: Duration, what: &str, fut: F) -> Result<T, GoogleError>
 where
