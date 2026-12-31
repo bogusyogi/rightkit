@@ -19,6 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub enum Finder {
     #[cfg(windows)]
     Own(fn() -> Option<isize>),
+    /// A window of this process that is never shown in a hidden session and answers posted
+    /// pointer messages there (`Control::native_panel`). Otherwise it behaves as `Own`.
+    #[cfg(windows)]
+    Panel(fn() -> Option<isize>),
     Other(fn() -> Option<(u32, isize)>),
     /// A window of another process of the same signed app that is never shown and sits
     /// offscreen (`Control::native_window_in_with_hidden_png`). It behaves as `Other` in a
@@ -118,7 +122,7 @@ pub(super) struct Opened {
 #[cfg(windows)]
 fn locate(t: &NativeTarget) -> Result<(i32, u64), Box<ServiceError>> {
     let (pid, hwnd) = match t.find {
-        Finder::Own(find) => (
+        Finder::Own(find) | Finder::Panel(find) => (
             std::process::id() as i32,
             find().ok_or_else(|| not_found(t))?,
         ),
