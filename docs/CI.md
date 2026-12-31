@@ -330,7 +330,8 @@ process for rk"). The author of the crate runs it; nobody waits for the Mac, the
 
    Give `lane` every time, and make it the branch you pushed the commit to. When you push a fix and start again, the run of the later
    commit replaces the run of the earlier one on that system if it is still going, and that run ends as cancelled. Which run is newer
-   is read from the commits, not from which was started first: a run of an earlier commit started late steps aside. A lane that is
+   is read from the commits, not from which was started first: a run of an earlier commit started late steps aside. Either happens
+   only when the later run builds every crate the earlier one builds; a run of fewer crates leaves the wider one going. A lane that is
    not a branch holding the commit is refused. Without `lane` nothing is replaced. A SHA the repository does not have is refused in
    the first seconds, before anything is replaced.
 
