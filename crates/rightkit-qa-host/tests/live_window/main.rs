@@ -159,7 +159,8 @@ mod mac {
         }
     }
 
-    /// On CI only: it first shows a real tooltip, which proves that the muted half could have failed.
+    /// On CI only, with the window on the screen: it first shows a real tooltip, which proves that the muted half could
+    /// have failed. AppKit shows none for a window that is not on a screen.
     fn a_hidden_session_shows_no_tooltip(win: &Win) {
         if std::env::var_os("CI").is_none() {
             return;
@@ -179,6 +180,9 @@ mod mac {
             }
             most
         };
+        let window = win.app_handle().get_window("main").unwrap();
+        window.show().unwrap();
+        sleep(1000);
         tooltips_shown(win, true);
         hover(50);
         assert_eq!(most_shown(5000), 1, "this Mac shows no tooltip at all");
@@ -189,6 +193,7 @@ mod mac {
             hover(y);
             assert_eq!(most_shown(2000), 0, "a muted tooltip was shown");
         }
+        window.hide().unwrap();
     }
 
     fn a_click_is_confirmed_and_seen_once(win: &Win) {
