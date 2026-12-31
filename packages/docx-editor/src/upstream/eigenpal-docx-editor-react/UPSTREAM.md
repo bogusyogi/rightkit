@@ -20,6 +20,12 @@ Files here differ from the published release and are kept in upstream formatting
 | Enter on a button of a dialog presses that button | `components/dialogs/enterConfirms.ts` |
 | Link addresses are completed by one rule, and the link under the cursor is the one edited | `components/dialogs/linkAddress.ts`, `components/ui/HyperlinkPopup.tsx`, `hooks/useHyperlinkActions.ts` |
 | Lists started from the toolbar get their own number and a definition in the saved file | `components/DocxEditor/newLists.ts` |
+| A document set directly ends a load still parsing; a file's comment counter moves past its revision ids; a file that fails to open keeps the name; a new editor state takes the current suggestion mode | `components/DocxEditor/hooks/useDocumentLoader.ts`, `hooks/useFileIO.ts`, `components/DocxEditor.tsx` |
+| In a controlled comment list, updates in one tick build on each other; a reply finds a comment added in the same tick | `components/DocxEditor/hooks/useCommentManagement.ts`, `hooks/useDocxEditorRefApi.ts` |
+| Read mode refuses the ref methods that change the document; the context menu's comment is for body text only | `components/DocxEditor/hooks/useDocxEditorRefApi.ts`, `hooks/useContextMenus.ts` |
+| Enter in Paste Special pastes the clipboard as it was loaded | `components/dialogs/PasteSpecialDialog.tsx` |
+| A field in a popup inside the editor keeps its focus and its keys | `components/DocxEditor/PagedEditor.tsx` |
+| A loaded file replaces the open one even when both carry the same dates and title | `components/DocxEditor/loadedDocuments.ts`, `components/DocxEditor/HiddenProseMirror.tsx`, `hooks/useDocumentLoader.ts` |
 
 `compiled/styles.css` is the adapter's stylesheet as built upstream from `styles/editor.css` with
 Tailwind. This package does not rebuild it, so a new utility class added to these sources needs a

@@ -474,10 +474,12 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
     const handleContainerFocus = useCallback(
       (e: React.FocusEvent) => {
         if (readOnly) return;
-        // Don't steal focus from sidebar inputs (textareas, inputs, buttons)
+        // Don't steal focus from sidebar inputs (textareas, inputs, buttons) or from fields in the
+        // popups rendered inside this container (the hyperlink popup's address and text fields)
         const target = e.target as HTMLElement;
         if (target.closest('.docx-comments-sidebar') || target.closest('.docx-unified-sidebar'))
           return;
+        if (target.matches('input, textarea, select')) return;
         hiddenPMRef.current?.focus();
         setIsFocused(true);
       },
@@ -530,6 +532,8 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent) => {
         if (readOnly) return;
+        // A field in a popup inside this container keeps its own keys: a space is typed in it, not in the document.
+        if ((e.target as HTMLElement).matches?.('input, textarea, select')) return;
         // Ensure hidden PM is focused if user types
         if (!hiddenPMRef.current?.isFocused()) {
           hiddenPMRef.current?.focus();

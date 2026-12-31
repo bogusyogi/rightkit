@@ -1,3 +1,4 @@
+import { markLoaded } from '../loadedDocuments';
 import { useCallback, useEffect, useRef } from 'react';
 import type { Document } from '@eigenpal/docx-editor-core/types/document';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
@@ -57,7 +58,10 @@ export function useDocumentLoader({
 
   const loadParsedDocument = useCallback(
     (doc: Document) => {
+      // A document set directly ends any load still parsing: its late result must not replace this one.
+      loadGenerationRef.current += 1;
       resetForNewDocument();
+      markLoaded(doc);
       history.reset(doc);
       setLoadingState({ isLoading: false, parseError: null });
       loadDocumentFonts(doc).catch((err) => {
@@ -68,19 +72,21 @@ export function useDocumentLoader({
   );
 
   const loadBuffer = useCallback(
-    async (buffer: DocxInput) => {
+    async (buffer: DocxInput): Promise<boolean> => {
       const generation = ++loadGenerationRef.current;
       resetForNewDocument();
       setLoadingState({ isLoading: true, parseError: null });
       try {
         const doc = await parseDocx(buffer);
-        if (loadGenerationRef.current !== generation) return;
+        if (loadGenerationRef.current !== generation) return false;
         loadParsedDocument(doc);
+        return true;
       } catch (error) {
-        if (loadGenerationRef.current !== generation) return;
+        if (loadGenerationRef.current !== generation) return false;
         const message = error instanceof Error ? error.message : 'Failed to parse document';
         setLoadingState({ isLoading: false, parseError: message });
         onError?.(error instanceof Error ? error : new Error(message));
+        return false;
       }
     },
     [resetForNewDocument, loadParsedDocument, onError, setLoadingState]
@@ -124,23 +130,25 @@ export function useDocumentLoader({
     // as it was last saved, which must not replace the live one.
     commentsLoadedRef.current = true;
     noteMarkedComments(doc);
-    const bodyComments = doc.package?.document?.comments;
-    if (bodyComments && bodyComments.length > 0) {
+    const bodyComments = doc.package?.document?.comments ?? [];
+    if (bodyComments.length > 0) {
       setComments(bodyComments);
       setShowCommentsSidebar(true);
-      let maxId = bodyComments.reduce((max, c) => Math.max(max, c.id), 0);
-      const view = pagedEditorRef.current?.getView();
-      if (view) {
-        view.state.doc.descendants((node) => {
-          for (const mark of node.marks) {
-            if (mark.attrs.revisionId != null) {
-              maxId = Math.max(maxId, mark.attrs.revisionId as number);
-            }
-          }
-        });
-      }
-      bumpNextCommentIdAbove(maxId);
     }
+    // Revision ids of tracked changes share this id space, so the counter moves past them
+    // even when the file has no comments.
+    let maxId = bodyComments.reduce((max, c) => Math.max(max, c.id), 0);
+    const view = pagedEditorRef.current?.getView();
+    if (view) {
+      view.state.doc.descendants((node) => {
+        for (const mark of node.marks) {
+          if (mark.attrs.revisionId != null) {
+            maxId = Math.max(maxId, mark.attrs.revisionId as number);
+          }
+        }
+      });
+    }
+    bumpNextCommentIdAbove(maxId);
   }, [
     history.state,
     pagedEditorRef,
