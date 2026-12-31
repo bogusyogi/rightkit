@@ -27,21 +27,7 @@ use std::time::{Duration, SystemTime};
 // Enumerated from the router assembly in `api_sessions.rs`
 // (`sessions_routes()`), not substring-matched. Keep in sync with that file.
 
-static STRICT_OWNER_AUTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Turns on the strict owner-auth rules of client API revision 2: an empty configured token
-/// refuses every request (503), the owner token in a query string is refused (401), the LAN
-/// limiter keeps one bucket per guest link and logs refusals, and a not-live event stream
-/// answers a typed 404. Off by default: with it off every one of these behaves as before.
-pub fn set_strict_owner_auth(on: bool) {
-    STRICT_OWNER_AUTH.store(on, std::sync::atomic::Ordering::SeqCst);
-}
-
-/// Whether [`set_strict_owner_auth`] is on.
-pub fn strict_owner_auth() -> bool {
-    STRICT_OWNER_AUTH.load(std::sync::atomic::Ordering::SeqCst)
-}
-
+pub use rightkit_agent_server_host::owner_auth::{set_strict_owner_auth, strict_owner_auth};
 /// Returns true for a request path that is a real SSE stream route (matches
 /// the router's actual `/sessions/{id}/events` shape — a path ending in
 /// `/events` with no further segments, never `/events/history` or any other
@@ -84,7 +70,7 @@ pub fn authenticated_header() -> Option<axum::http::HeaderName> {
 /// The deadline of a guest link or web credential. A renewal moves it. The entry in the
 /// credential's table owns the sending half, so it closes when that entry goes: revoked, expired
 /// or replaced.
-pub(crate) type CredentialLife = tokio::sync::watch::Receiver<std::time::Instant>;
+pub(crate) use rightkit_agent_server_host::guest_share_store::CredentialLife;
 
 /// Resolves when the credential is over: its entry is gone, its deadline is reached, or the
 /// computer's clock reaches `ends`. A deadline and a timer stand still while a Mac or Linux

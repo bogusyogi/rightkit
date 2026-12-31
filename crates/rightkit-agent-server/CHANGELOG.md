@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5
+
+- Takes the reshaped parts: extensions 0.2.0, runtime 0.2.0, host 0.7.5. No public name changed.
+
 ## 0.7.4
 
 - Bind the context fold routes to the session handle. Routes, statuses and token auth are unchanged.

@@ -18,7 +18,7 @@ use rightkit_agent_engine_protocol::{now_iso, ProtocolEvent};
 use serde::Deserialize;
 
 use crate::api::DaemonState;
-use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 
 /// Most messages one import carries; a longer chat is refused, not cut.
 pub(crate) const MAX_IMPORT_MESSAGES: usize = 5000;
@@ -179,7 +179,7 @@ pub(crate) async fn import_session_handler(
             return Err(StatusCode::CONFLICT);
         }
         // A link made for an earlier session of this id is not for the imported one.
-        crate::guest_shares::revoke_session(&body.id);
+        rightkit_agent_server_host::guest_share_store::revoke_session(&body.id);
         let now = now_iso();
         let title = {
             let trimmed = body.title.trim();

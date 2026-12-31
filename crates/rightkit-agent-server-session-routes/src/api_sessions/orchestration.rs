@@ -14,7 +14,7 @@ use crate::api::{
     update_session_spec_binding, workspace_tasks_path, BindSessionSpecRequest, DaemonState,
     OrchestrateBody, SessionQuery,
 };
-use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 pub async fn orchestrate_session(
     State(state): State<DaemonState>,
     Path(id): Path<String>,

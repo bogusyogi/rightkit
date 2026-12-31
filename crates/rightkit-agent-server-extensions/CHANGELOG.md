@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.1.2
+## 0.2.0
 
 - The memory routes hold a `MemoryCtx` instead of the daemon state.
 - `local_model_routes` is generic over the router state: it reads none.
 - `lsp_routes` is generic over the router state: it reads none.
+- Breaking: `memory_routes()` returns `Router<MemoryCtx>`.
+- The execution-workspace record, its loader and the three session lookups moved to `rightkit-agent-server-launch` and are re-exported here.
+
+## 0.1.2
+
 - `read_mcp_config_file` moved to the tools crate and is re-exported here.
 
 ## 0.1.1

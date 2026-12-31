@@ -60,7 +60,7 @@ pub(crate) async fn get_events_sse(
     headers: HeaderMap,
 ) -> axum::response::Response {
     let Some(live) = state.get_session(&id) else {
-        if !crate::auth::strict_owner_auth() {
+        if !rightkit_agent_server_host::owner_auth::strict_owner_auth() {
             // Off: the bare 404 of before.
             return StatusCode::NOT_FOUND.into_response();
         }

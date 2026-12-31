@@ -1,5 +1,5 @@
 use super::*;
-pub use rightkit_agent_server_access::require_license_feature;
+pub use rightkit_agent_server_state::api::require_license_feature;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionEntryOutcome {

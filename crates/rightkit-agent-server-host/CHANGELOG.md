@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5
+
+- Add `guest_share_store` (the guest-link store, moved from `rightkit-agent-server-access`), `owner_auth` (the strict owner-auth switch) and `github_api` (GitHub API helpers, moved from `-projects`).
+
 ## 0.7.4
 - Add `License`, the handle that answers licence queries.
 

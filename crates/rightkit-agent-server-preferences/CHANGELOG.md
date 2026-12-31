@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Requires `rightkit-agent-server-extensions` 0.2.0.
+
 ## 0.1.0
 
 - Extracted from `rightkit-agent-server`. Local CLI settings, persistent model selection and provider setup.

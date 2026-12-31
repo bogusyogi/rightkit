@@ -1,9 +1,13 @@
 # Changelog
 
-## 0.1.1
+## 0.2.0
 
 - `skills_routes` holds a `SkillsCtx`; the benchmark run route is its own router, `skill_benchmark_routes`.
 - The SkillOpt routes are their own router, `skillopt_routes`, over `SkillOptCtx`.
+- Breaking: the skills and SkillOpt routes changed router state and type.
+
+## 0.1.1
+
 - No longer depends on `rightkit-agent-server-extensions`, `-automation`, `-projects` or `-access`.
 
 ## 0.1.0

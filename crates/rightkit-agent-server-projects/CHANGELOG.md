@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- The GitHub API helpers moved to `rightkit-agent-server-host::github_api` and are re-exported from `api_cloud_forge`.
+
 ## 0.1.2
 
 - The workspace file policy and `resolve_workspace_file` moved to the workspace crate; the latter is re-exported here.

@@ -653,7 +653,7 @@ pub async fn delete_session_handler(
     for session_id in &deleted_ids {
         crate::daemon_state::set_session_config_grant(session_id, false);
         // Nor do its guest links: a later session may be given the same id.
-        crate::guest_shares::revoke_session(session_id);
+        rightkit_agent_server_host::guest_share_store::revoke_session(session_id);
     }
     {
         let _ = tokio::task::spawn_blocking(move || {
@@ -713,7 +713,7 @@ pub async fn delete_session_handler(
     // Storage rule 35: deleting a session also removes its files (shell-output copies, trace,
     // run-change records). Failures are logged and never undo the committed deletion.
     if let Some(state_root) = rightkit_agent_config::state_root() {
-        let run_changes = crate::api_run_changes::shared_run_changes_store();
+        let run_changes = rightkit_agent_server_workspace::changes::shared_run_changes_store();
         for session_id in &deleted_ids {
             crate::store_write::remove_session_files(&state_root, session_id);
             run_changes.forget_session(session_id);
@@ -840,7 +840,7 @@ pub(crate) async fn create_session_route(
     Json(mut body): Json<CreateSession>,
 ) -> Result<Json<serde_json::Value>, CreateSessionError> {
     if body.trust_workspace
-        && crate::api_permissions::enforce_trusted_source_authority(&headers).is_err()
+        && rightkit_agent_daemon::enforce_trusted_source_authority(&headers).is_err()
     {
         tracing::warn!("trustWorkspace dropped: the request is not from a trusted source");
         body.trust_workspace = false;
@@ -941,7 +941,7 @@ pub(super) async fn create_session_checked(
             }
         }
         // A link made for an earlier session of this id, one that was never stored, is not for this one.
-        crate::guest_shares::revoke_session(&id);
+        rightkit_agent_server_host::guest_share_store::revoke_session(&id);
     }
     // Per-session `trustWorkspace` grant (issue 445), honoured on this create only: the resume
     // path (409 / `ensure_session`) and `patch_route` never reach here. It needs an `Inside`
@@ -961,7 +961,9 @@ pub(super) async fn create_session_checked(
             FsPath::new(body.workspace_root.trim()),
             trust_grant,
         );
-        if crate::api_toolsets::resolve_toolset_profile_with_config(own, &config).is_err() {
+        if rightkit_agent_server_launch::defaults::resolve_toolset_profile_with_config(own, &config)
+            .is_err()
+        {
             tracing::warn!(toolset = %own, "create refused: ownToolset is not a known profile");
             return Err(StatusCode::BAD_REQUEST);
         }

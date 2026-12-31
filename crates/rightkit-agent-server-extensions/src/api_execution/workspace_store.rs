@@ -1,18 +1,5 @@
 use super::*;
 
-pub(super) fn load_execution_workspaces(
-    workspace_root: &std::path::Path,
-) -> Result<Vec<ExecutionWorkspaceRecord>, ExecutionError> {
-    let path = execution_workspace_store_path(workspace_root);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| ExecutionError::internal(format!("read execution workspaces: {e}")))?;
-    serde_json::from_str(&content)
-        .map_err(|e| ExecutionError::internal(format!("parse execution workspaces: {e}")))
-}
-
 pub(super) fn save_execution_workspaces(
     workspace_root: &std::path::Path,
     records: &[ExecutionWorkspaceRecord],
@@ -175,28 +162,6 @@ pub(super) fn historical_execution_process(
         .map(historical_process_row))
 }
 
-pub(super) fn clean_workspace_id(value: Option<&str>) -> Result<String, ExecutionError> {
-    let id = value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("workspace-{}", current_epoch_millis()));
-    if id == "." || id == ".." {
-        return Err(ExecutionError::bad_request(
-            "workspaceId must not be '.' or '..'",
-        ));
-    }
-    if !id
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-    {
-        return Err(ExecutionError::bad_request(
-            "workspaceId may contain only letters, numbers, '.', '-' and '_'",
-        ));
-    }
-    Ok(id)
-}
-
 pub(super) fn execution_workspace_paths(
     workspace_root: &std::path::Path,
     backend: &rightkit_sandbox::execution::ExecutionBackendConfig,
@@ -245,27 +210,6 @@ pub(super) fn create_execution_workspace_dirs(
             .map_err(|e| ExecutionError::internal(format!("create workspace dir: {e}")))?;
     }
     Ok(())
-}
-
-pub(super) fn normalize_lexical(path: &std::path::Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
-pub(super) fn current_epoch_millis() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or_default()
 }
 
 pub(super) fn now_iso() -> String {

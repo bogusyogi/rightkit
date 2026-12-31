@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-extensions"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent settings, providers, plugins, model and execution routes"
@@ -17,15 +17,15 @@ path = "src/lib.rs"
 route-sources = []
 
 [dependencies]
-rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
-rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
+rightkit-agent-server-state = { version = "0.1.3", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-launch = { version = "0.1.2", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-tools = { version = "0.1.1", path = "../rightkit-agent-server-tools" }
-rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
+rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
-rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-server-context" }
+rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.3", path = "../rightkit-agent-server-contract" }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins" }
@@ -63,4 +63,4 @@ ed25519-dalek = { version = "3.0" }
 
 [dev-dependencies]
 tempfile = { version = "3" }
-rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-state = { version = "0.1.3", path = "../rightkit-agent-server-state", features = ["test-support"] }

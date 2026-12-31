@@ -19,8 +19,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
-use crate::api_permissions::enforce_trusted_source_authority;
 use crate::refused::Refused;
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 
 // ra-016 decomposition: `api_drivers.rs` stays the facade — it owns
 // `driver_routes()`/`driver_capability_routes()`, the wire types, and every

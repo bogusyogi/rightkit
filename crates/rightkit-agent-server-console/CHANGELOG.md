@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Requires `rightkit-agent-server-extensions` 0.2.0 and `-runtime` 0.2.0.
+
 ## 0.1.2
 
 - The output of a command typed in a prompt ends without the `\r` a Windows shell leaves.

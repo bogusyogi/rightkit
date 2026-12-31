@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-console"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Interactive and headless agent sessions, execution hosts and inline MCP"
@@ -16,13 +16,13 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-agent-server-preferences = { version = "0.1.0", path = "../rightkit-agent-server-preferences" }
 rightkit-agent-server-commands = { version = "0.1.0", path = "../rightkit-agent-server-commands" }
-rightkit-agent-server-session-routes = { version = "0.1.0", path = "../rightkit-agent-server-session-routes" }
+rightkit-agent-server-session-routes = { version = "0.1.2", path = "../rightkit-agent-server-session-routes" }
 rightkit-agent-server-collaboration = { version = "0.1.0", path = "../rightkit-agent-server-collaboration" }
-rightkit-agent-server-runtime = { version = "0.1.0", path = "../rightkit-agent-server-runtime" }
-rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions" }
+rightkit-agent-server-runtime = { version = "0.2.0", path = "../rightkit-agent-server-runtime" }
+rightkit-agent-server-extensions = { version = "0.2.0", path = "../rightkit-agent-server-extensions" }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
-rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-access = { version = "0.1.4", path = "../rightkit-agent-server-access" }
+rightkit-agent-server-state = { version = "0.1.3", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
@@ -30,10 +30,10 @@ rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-s
 rightkit-agent-server-client = { version = "0.1.0", path = "../rightkit-agent-server-client" }
 rightkit-agent-server-run = { version = "0.1.0", path = "../rightkit-agent-server-run" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
-rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
+rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
-rightkit-agent-server-context = { version = "0.1.0", path = "../rightkit-agent-server-context" }
+rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
 rightkit-agent-server-cli = { version = "0.1.0", path = "../rightkit-agent-server-cli" }
 rightkit-agent-server-host = { version = "0.7.4", path = "../rightkit-agent-server-host" }

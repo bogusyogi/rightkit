@@ -1,10 +1,10 @@
 use crate::api::{lock_recover, DaemonState};
-use crate::api_permissions::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::Json,
 };
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
