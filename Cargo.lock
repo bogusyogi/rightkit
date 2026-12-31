@@ -11662,7 +11662,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.5"
+version = "0.7.4"
 dependencies = [
  "axum",
  "clap",
