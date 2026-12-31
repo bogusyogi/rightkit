@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(meant(&vault, ""), Vec::<String>::new());
 
         let first = add(&mut vault, &own, "A first", "sam", SITE);
-        assert_eq!(meant(&vault, "sam"), [first.clone()]);
+        assert_eq!(meant(&vault, "sam"), std::slice::from_ref(&first));
         let second = add(&mut vault, &own, "B second", "sam", SITE);
         let third = add(&mut vault, &own, "C third", "kim", SITE);
         assert_eq!(meant(&vault, "sam"), [first.clone(), second.clone()]);

@@ -314,6 +314,7 @@ fn an_answer_names_the_capture_held_and_some_refusals_keep_it() {
         "offer_replaced",
         "timeout",
         "host_unavailable",
+        "engine_unavailable",
     ] {
         assert!(holds::keeps_after(code), "{code}");
     }

@@ -151,7 +151,12 @@ pub fn next_capture(last: u64, wall_ms: f64) -> u64 {
 pub fn keeps_after(code: &str) -> bool {
     matches!(
         code,
-        "not_offered" | "conflict" | "offer_replaced" | "timeout" | "host_unavailable"
+        "not_offered"
+            | "conflict"
+            | "offer_replaced"
+            | "timeout"
+            | "host_unavailable"
+            | "engine_unavailable"
     )
 }
 

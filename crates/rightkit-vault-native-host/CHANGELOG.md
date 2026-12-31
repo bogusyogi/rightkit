@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking for whoever matches on them: `Code` and `UpstreamError` have `NotOffered` and `Conflict`, which reach the browser as `not_offered` and `conflict`. They were `internal` before, so that an extension could not tell a refusal that may pass.
+- `UpstreamError::of(code)`: what the browser may be told about an engine refusal.
+
 ## 0.3.1
 
 - The `session` of a signed request goes with each call made for it. Needed with `rightkit-vault-engine` 0.8.0.

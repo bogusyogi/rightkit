@@ -513,7 +513,7 @@ test("background: a capture replaced before the click is neither written, dismis
 });
 
 test("background: a refusal the person can retry keeps the capture, another drops it", async () => {
-  for (const code of ["not_offered", "conflict", "offer_replaced", "timeout", "host_unavailable"]) {
+  for (const code of ["not_offered", "conflict", "offer_replaced", "timeout", "host_unavailable", "engine_unavailable"]) {
     const { f } = offering("update", [code]);
     await f.send(CAPTURE, CONTENT);
     const captureId = await f.captureId();

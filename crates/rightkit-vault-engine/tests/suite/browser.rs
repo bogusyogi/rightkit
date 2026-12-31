@@ -87,12 +87,8 @@ struct Engine {
 }
 
 fn code_of(error: &JobError) -> UpstreamError {
-    match error.code.as_ref() {
-        "unpaired" => UpstreamError::Unpaired,
-        "no_gesture" => UpstreamError::NoGesture,
-        "locked" => UpstreamError::Locked,
-        _ => UpstreamError::Refused,
-    }
+    // The native host's own list: a code it does not pass on must fail here as it would in a browser.
+    UpstreamError::of(error.code.as_ref())
 }
 
 impl Gate for Engine {

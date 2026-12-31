@@ -17101,7 +17101,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-native-host"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "rightkit-daemon",
  "rightkit-password-vault",
