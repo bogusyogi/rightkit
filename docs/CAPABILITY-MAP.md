@@ -9,7 +9,7 @@ Owners come from `crates/rightkit-ownership/catalog/ownership-catalog.json`, whi
 - Published availability: `published` means a registry version is recorded.
 - Hosted sync: the `rightkit-sync` `http` feature and the Rust sync server (`rightkit-vault-sync-server` / `rightkit-vault-sync-worker`) are live and supported (rightkit#967).
 
-Capabilities: 405 (56 with fingerprints, 349 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 407 (56 with fingerprints, 351 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -48,6 +48,7 @@ Capabilities: 405 (56 with fingerprints, 349 declaration-only). Internal owners 
 | agent-runtime-middleware | `rightkit-agent-engine-runtime-middleware` | none | declaration-only | 0 | rightkit-agent-engine-runtime-middleware: published 0.1.8 (crates.io) |
 | agent-runtime-resources | `rightkit-agent-engine-runtime-resources` | none | declaration-only | 0 | rightkit-agent-engine-runtime-resources: published 0.1.5 (crates.io) |
 | agent-server | `rightkit-agent-server` | none | declaration-only | 0 | rightkit-agent-server: published 0.7.0 (crates.io) |
+| agent-server-access | `rightkit-agent-server-access` | none | declaration-only | 0 | rightkit-agent-server-access: none recorded |
 | agent-server-cli | `rightkit-agent-server-cli` | none | declaration-only | 0 | rightkit-agent-server-cli: none recorded |
 | agent-server-client | `rightkit-agent-server-client` | none | declaration-only | 0 | rightkit-agent-server-client: none recorded |
 | agent-server-config | `rightkit-agent-server-config` | none | declaration-only | 0 | rightkit-agent-server-config: none recorded |
@@ -57,6 +58,7 @@ Capabilities: 405 (56 with fingerprints, 349 declaration-only). Internal owners 
 | agent-server-launch | `rightkit-agent-server-launch` | none | declaration-only | 0 | rightkit-agent-server-launch: none recorded |
 | agent-server-live | `rightkit-agent-server-live` | none | declaration-only | 0 | rightkit-agent-server-live: none recorded |
 | agent-server-log | `rightkit-agent-server-log` | none | declaration-only | 0 | rightkit-agent-server-log: none recorded |
+| agent-server-projects | `rightkit-agent-server-projects` | none | declaration-only | 0 | rightkit-agent-server-projects: none recorded |
 | agent-server-provider | `rightkit-agent-server-provider` | none | declaration-only | 0 | rightkit-agent-server-provider: none recorded |
 | agent-server-run | `rightkit-agent-server-run` | none | declaration-only | 0 | rightkit-agent-server-run: none recorded |
 | agent-server-services | `rightkit-agent-server-services` | none | declaration-only | 0 | rightkit-agent-server-services: none recorded |

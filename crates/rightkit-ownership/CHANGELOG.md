@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.21
+
+- Register the server packages responsible for HTTP route handling.
+
 ## 0.4.20
 
 - Record the server session and resource owners.

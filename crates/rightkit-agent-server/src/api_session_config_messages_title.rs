@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use rightkit_agent_server_access::WorkspaceQuery;
 pub(crate) use rightkit_agent_server_live::live_session::touch_session;
 
 pub use rightkit_agent_server_contract::Attachment;
@@ -53,13 +54,6 @@ pub struct AfterQuery {
     /// always sends one.
     #[serde(default)]
     pub limit: Option<usize>,
-}
-
-#[derive(Deserialize)]
-pub struct WorkspaceQuery {
-    #[serde(default)]
-    #[serde(rename = "workspaceRoot", alias = "workspace_root")]
-    pub workspace_root: String,
 }
 
 #[derive(Deserialize)]

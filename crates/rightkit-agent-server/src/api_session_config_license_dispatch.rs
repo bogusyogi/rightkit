@@ -1,15 +1,5 @@
 use super::*;
-
-pub(crate) fn require_license_feature(
-    state: &DaemonState,
-    feature: &str,
-) -> Result<(), StatusCode> {
-    if state.has_license_feature(feature) {
-        Ok(())
-    } else {
-        Err(StatusCode::PAYMENT_REQUIRED)
-    }
-}
+pub(crate) use rightkit_agent_server_access::require_license_feature;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionEntryOutcome {

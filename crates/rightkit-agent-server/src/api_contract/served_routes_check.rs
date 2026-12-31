@@ -1,10 +1,10 @@
 //! Every route the router mounts is in the contract (rightkit#2201).
 //!
 //! axum cannot list a built router's routes, so this check reads the router's own source: every
-//! `.route("<path>", <method>(…)…)` call in `src/`, outside `#[cfg(test)]` items, with each method
+//! `.route("<path>", <method>(…)…)` call in each route crate, outside `#[cfg(test)]` items, with each method
 //! of its chain. That is the list `api_router::build_router` mounts; nothing here is typed by hand.
 //! A route a host option mounts with `contract: false` in `data/option-gated-routes.json` is the
-//! one sanctioned exception. Path parameter names are compared as `{}`. A router another crate
+//! one sanctioned exception. Path parameter names are compared as `{}`. An external router a separate crate
 //! provides and `build_router` merges adds its routes through that crate's own list, which that
 //! crate's test checks against its source (`rightkit_agent_engine_attention::ATTENTION_ROUTES`).
 
@@ -117,6 +117,14 @@ fn served_routes() -> BTreeMap<(String, String), String> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
+    rust_files(
+        Path::new(rightkit_agent_server_projects::ROUTE_SOURCE_DIR),
+        &mut files,
+    );
+    rust_files(
+        Path::new(rightkit_agent_server_access::ROUTE_SOURCE_DIR),
+        &mut files,
+    );
     let mut served = BTreeMap::new();
     for file in files {
         let text = without_test_items(&std::fs::read_to_string(&file).expect("source is UTF-8"));

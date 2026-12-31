@@ -104,7 +104,6 @@ use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
 
 use crate::api_benchmarks::benchmark_routes;
-use crate::api_clients::client_routes;
 use crate::api_command_mcp::command_mcp;
 use crate::api_command_renderers::{
     command_benchmarks, command_caps, command_context, command_diff, command_doctor,

@@ -11662,7 +11662,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -11697,6 +11697,7 @@ dependencies = [
  "rightkit-agent-plugins",
  "rightkit-agent-policy",
  "rightkit-agent-recipes",
+ "rightkit-agent-server-access",
  "rightkit-agent-server-cli",
  "rightkit-agent-server-client",
  "rightkit-agent-server-config",
@@ -11707,6 +11708,7 @@ dependencies = [
  "rightkit-agent-server-launch",
  "rightkit-agent-server-live",
  "rightkit-agent-server-log",
+ "rightkit-agent-server-projects",
  "rightkit-agent-server-provider",
  "rightkit-agent-server-run",
  "rightkit-agent-server-services",
@@ -11761,6 +11763,40 @@ dependencies = [
  "tracing",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-agent-server-access"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "getrandom 0.4.3",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-context",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-launch",
+ "rightkit-agent-server-live",
+ "rightkit-agent-server-services",
+ "rightkit-agent-server-state",
+ "rightkit-agent-server-stores",
+ "rightkit-agent-server-supervision",
+ "rightkit-agent-skills",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tower",
+ "tracing",
 ]
 
 [[package]]
@@ -11868,7 +11904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-host"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -11979,6 +12015,41 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "rightkit-agent-server-projects"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "rightkit-agent-coding-tools",
+ "rightkit-agent-config",
+ "rightkit-agent-daemon",
+ "rightkit-agent-engine-protocol",
+ "rightkit-agent-engine-storage",
+ "rightkit-agent-policy",
+ "rightkit-agent-server-access",
+ "rightkit-agent-server-config",
+ "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
+ "rightkit-agent-server-services",
+ "rightkit-agent-server-state",
+ "rightkit-agent-server-stores",
+ "rightkit-agent-server-workspace",
+ "rightkit-evidence",
+ "rightkit-fs",
+ "rightkit-http",
+ "rightkit-job-queue",
+ "rightkit-llm",
+ "rightkit-sandbox",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -12097,7 +12168,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-state"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -15620,7 +15691,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.20"
+version = "0.4.21"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",

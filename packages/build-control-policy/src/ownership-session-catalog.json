@@ -434,6 +434,16 @@
       ]
     },
     {
+      "package": "rightkit-agent-server-access",
+      "capability": "agent-server-access",
+      "summary": "Agent server authentication, permission checks and client leases.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Manages owner and guest credentials, workspace trust, client leases and idle eviction. The HTTP host controls which routes it mounts."
+      ]
+    },
+    {
       "package": "rightkit-agent-server-cli",
       "capability": "agent-server-cli",
       "summary": "Agent CLI declarations, input options, command metadata and dry-run contract.",
@@ -521,6 +531,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "SharedStorage keeps a single writer and its optional read pool together. Both event writers apply the same schema stamp and projection rules."
+      ]
+    },
+    {
+      "package": "rightkit-agent-server-projects",
+      "capability": "agent-server-projects",
+      "summary": "Workspace files, specifications, worktrees, environments and delivery routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Serves project data and coordinates delivery through the shared workspace services. The daemon host owns the route gates."
       ]
     },
     {

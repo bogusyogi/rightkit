@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4
+
+- Delegate HTTP route handling to dedicated crates while preserving the public entry points and route contracts.
+
 ## 0.7.3
 
 - Separate live session ownership and persistent daemon resources from HTTP handlers. Preserve server entry points and wire formats.

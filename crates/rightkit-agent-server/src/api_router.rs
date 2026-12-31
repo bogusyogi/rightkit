@@ -30,7 +30,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::api_adapt::adapt_routes())
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
-        .merge(crate::api_workspace::workspace_routes())
+        .merge(rightkit_agent_server_projects::api_workspace::workspace_routes())
         .merge(crate::api_delivery::delivery_routes())
         .merge(crate::api_worktree_pool::worktree_pool_routes())
         .merge(crate::api_drivers::driver_routes())
@@ -76,7 +76,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(runtime_routes())
         .merge(benchmark_routes())
         .merge(crate::api_benchmarks::soak_routes::soak_routes())
-        .merge(client_routes());
+        .merge(rightkit_agent_server_access::api_clients::client_routes());
     if let Some(routes) = workflow_routes {
         management_routes = management_routes.merge(routes);
     }
