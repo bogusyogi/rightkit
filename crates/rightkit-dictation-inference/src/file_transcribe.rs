@@ -11,8 +11,8 @@ use rightkit_ffmpeg::decode::{decode_pcm_s16, DecodeOptions};
 use rightkit_ffmpeg::probe::{probe_media_opt_with, ProbeError};
 use rightkit_ffmpeg::runner::RunError;
 use rightkit_ffmpeg::{
-    resolve_ffmpeg as resolve_catalog_ffmpeg, verify_ffmpeg, ArtifactCatalog, CancellationToken,
-    FfmpegBinary, MediaError, ResolutionRequest, VerifiedFfmpeg,
+    verify_bundled_ffmpeg, CancellationToken, FfmpegBinary, MediaError, VerifiedFfmpeg,
+    DECODE_AV1_VARIANT, DECODE_VARIANT,
 };
 
 /// Typed prefix for a privacy-denied read. Hosts match on it to offer the
@@ -171,19 +171,13 @@ fn media_tool_error(error: &MediaError) -> String {
     )
 }
 
+/// The approved decode build, or the approved decode-av1 build: the same configuration plus dav1d,
+/// which an app that also carries `rightkit-ingest-engine` bundles on macOS.
 fn verify_in_catalog(path: &Path) -> Result<VerifiedFfmpeg, MediaError> {
-    let catalog = ArtifactCatalog::embedded()?;
-    let artifact = catalog.approved(std::env::consts::OS, std::env::consts::ARCH)?;
-    let request = ResolutionRequest {
-        override_path: None,
-        bundled_paths: vec![path.to_path_buf()],
-        development_path: None,
-        allow_development_path: false,
-    };
-    verify_ffmpeg(
-        resolve_catalog_ffmpeg(artifact, &request)?,
-        Duration::from_secs(10),
-    )
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+    verify_bundled_ffmpeg(path, DECODE_VARIANT, PROBE_TIMEOUT).or_else(|refused| {
+        verify_bundled_ffmpeg(path, DECODE_AV1_VARIANT, PROBE_TIMEOUT).map_err(|_| refused)
+    })
 }
 
 fn ffmpeg_command() -> Result<PathBuf, String> {
@@ -274,6 +268,34 @@ mod resolver_tests {
         assert!(preflight_read(&path)
             .unwrap_err()
             .starts_with("file not found: "));
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn both_approved_decode_builds_are_accepted_and_an_export_build_is_not() {
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rightkit-ffmpeg/artifacts");
+        for (build, accepted) in [
+            ("macos-arm64", true),
+            ("decode-av1-macos-arm64", true),
+            ("export-ass-macos-arm64", false),
+        ] {
+            let dir = std::env::temp_dir().join(format!("hr_{build}_{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("folder");
+            let mut unpack = rightkit_child_process::OwnedCommand::new("/usr/bin/tar");
+            unpack
+                .command_mut()
+                .arg("-xzf")
+                .arg(artifacts.join(format!("ffmpeg-7.1.5-{build}.tar.gz")))
+                .arg("-C")
+                .arg(&dir);
+            let options = rightkit_child_process::RunOptions::new(Duration::from_secs(60));
+            let unpacked =
+                rightkit_child_process::run_command(unpack, None, &options).expect("tar runs");
+            assert!(unpacked.status.success(), "{build}");
+            let verdict = verify_in_catalog(&dir.join("ffmpeg"));
+            std::fs::remove_dir_all(&dir).expect("remove");
+            assert_eq!(verdict.is_ok(), accepted, "{build}");
+        }
     }
 
     #[test]

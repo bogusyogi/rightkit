@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- File transcription also accepts the catalog's approved `decode-av1` FFmpeg on macOS, so one bundled FFmpeg serves an app that carries `rightkit-ingest-engine` too. Any other FFmpeg is refused as before.
+
 ## 0.4.2
 
 - "zephyr stop", "send" and "cancel" are heard more often: the spotter keeps 12 paths instead of 8 while recording. On 926 recordings of one speaker it caught 255 commands instead of 252 (4 gained, 1 lost), heard 4 more at the first attempt, and every new trigger that could be transcribed was a spoken command. The hey-wake listener keeps 8.
