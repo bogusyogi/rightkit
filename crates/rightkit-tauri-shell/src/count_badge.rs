@@ -48,7 +48,7 @@ pub(crate) fn show_again(app: &tauri::AppHandle<tauri::Wry>, window_label: &str)
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
         if let Some(window) = crate::shell_window::shell_window(&app, &window_label) {
-            if let Err(error) = show(&window.as_window(), count(&app)) {
+            if let Err(error) = show(&window, count(&app)) {
                 eprintln!("[window] the taskbar count was not shown again: {error}");
             }
         }
