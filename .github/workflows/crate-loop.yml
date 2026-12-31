@@ -30,6 +30,7 @@ permissions:
 jobs:
   # Asked once, before any part starts. Which run is the newer one is read from the commits, never from which run started first:
   # a run replaces only runs of commits that came before its own on the same branch, and steps aside for a run of a later commit.
+  # Either happens only when the later run builds every crate the earlier one builds: a run of fewer crates answers less, so both go on.
   admit:
     name: admit
     runs-on: ubuntu-24.04
@@ -39,10 +40,16 @@ jobs:
       actions: write
     env:
       COMMIT: ${{ inputs.commit }}
+      CRATES: ${{ inputs.crates }}
       LANE: ${{ inputs.lane }}
       SYSTEM: ${{ inputs.system }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # GitHub does not show one run the inputs of another. This note on the job is where the other runs of the lane read them.
+      - name: Say which crates this run builds
+        run: |
+          read -ra names <<<"$CRATES"
+          echo "::notice title=crate-loop crates::$(printf '%s\n' "${names[@]}" | sort -u | tr '\n' ' ')"
       - name: Refuse a commit that is not a full SHA
         run: '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }'
       # A mistyped SHA used to fail in checkout after its retries, with "not our ref". Only GitHub's own "no such commit" refuses:
@@ -76,6 +83,16 @@ jobs:
             --jq '.[] | select(.status != "completed") | "\(.databaseId) \(.displayTitle)"') || { echo "::warning::the other runs could not be listed, nothing is replaced"; exit 0; }
           # 0: the branch holds the commit. 1: GitHub says it does not. 2: GitHub could not be asked, which decides nothing.
           on_lane() { local st; st=$(gh api "repos/$GITHUB_REPOSITORY/compare/$1...$LANE" --jq .status 2>/dev/null) || return 2; [[ "$st" == "identical" || "$st" == "ahead" ]]; }
+          # The crates a run builds, as its admit job said them: nothing while that job has not said so, or when it cannot be read.
+          crates_of() {
+            local job
+            job=$(gh run view "$1" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "admit") | .databaseId' 2>/dev/null) || return 0
+            [[ -n "$job" ]] || return 0
+            gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[] | select(.title == "crate-loop crates") | .message' 2>/dev/null | head -n 1 || true
+          }
+          # True when every crate of the first list is in the second. An empty first list is one that could not be read: it is in nothing.
+          within() { [[ -n "${1// /}" ]] && [[ -z "$(comm -23 <(tr ' ' '\n' <<<"$1" | sed '/^$/d' | sort -u) <(tr ' ' '\n' <<<"$2" | sed '/^$/d' | sort -u))" ]]; }
+          mine=$(tr -s ' \t' '\n\n' <<<"$CRATES" | sed '/^$/d' | sort -u | tr '\n' ' ')
           older=()
           while read -r id title; do
             [[ -n "$id" && "$id" != "$GITHUB_RUN_ID" ]] || continue
@@ -89,12 +106,14 @@ jobs:
               # checked may yet be refused, and then neither would build. If it is admitted later, it replaces this run then.
               on_lane "$other" || continue
               admitted=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "admit") | .conclusion' 2>/dev/null) || admitted=""
-              if [[ "$admitted" == "success" ]]; then
-                echo "::error::run $id already builds $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
+              if [[ "$admitted" == "success" ]] && within "$mine" "$(crates_of "$id")"; then
+                echo "::error::run $id already builds these crates at $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
               fi
               continue
             fi
-            [[ "$status" == "behind" ]] && older+=("$id")
+            if [[ "$status" == "behind" ]]; then
+              if within "$(crates_of "$id")" "$mine"; then older+=("$id"); else echo "run $id builds an earlier commit, but crates this run does not build or has not said: it is left alone"; fi
+            fi
           done <<<"$runs"
           # Only runs of earlier commits are replaced, and each only while the branch is confirmed to hold this run's commit.
           for id in "${older[@]}"; do
