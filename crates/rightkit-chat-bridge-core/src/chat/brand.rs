@@ -151,4 +151,4 @@ pub fn product() -> &'static str {
 
 /// The `rightkit-chat-bridge` version this code ships as. The facade's tests hold it equal to
 /// that crate's own version.
-pub const BRIDGE_VERSION: &str = "0.3.14";
+pub const BRIDGE_VERSION: &str = "0.3.15";

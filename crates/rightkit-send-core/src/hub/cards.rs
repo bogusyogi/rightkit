@@ -6,7 +6,7 @@
 
 use super::files::{self, Stamp};
 use super::state::{Device, Incoming, Route, State, Transfer};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,7 @@ pub const CHOOSE_ROWS: usize = 5;
 /// How many texts waiting on their transfer are remembered.
 const SENT_TEXTS: usize = 6;
 const LAST_TEXT_CAP: usize = 64 * 1024;
+const HELD_MS: f64 = 60_000.0;
 
 pub trait Host: Send {
     /// The folder shared with the service.
@@ -371,6 +372,7 @@ struct Pending {
     paths: Vec<PathBuf>,
     text: Option<String>,
     clipboard: bool,
+    held: bool,
 }
 
 /// Files, text, whether it is the clipboard, when, and the device the person named.
@@ -394,8 +396,10 @@ pub struct Model<H: Host> {
     complete_until: Option<Instant>,
     chat_until: Option<(Instant, bool)>,
     last_chat_ms: u64,
-    pending: Option<Pending>,
-    held: Option<HeldSend>,
+    pending: VecDeque<Pending>,
+    held: Vec<HeldSend>,
+    releasing: bool,
+    unsent: usize,
     last_choose: Option<Prompt>,
     choose_scroll: usize,
     send_peer: Option<Device>,
@@ -472,8 +476,10 @@ impl<H: Host> Model<H> {
             complete_until: None,
             chat_until: None,
             last_chat_ms: 0,
-            pending: None,
-            held: None,
+            pending: VecDeque::new(),
+            held: Vec::new(),
+            releasing: false,
+            unsent: 0,
             last_choose: None,
             choose_scroll: 0,
             send_peer: None,
@@ -565,14 +571,53 @@ impl<H: Host> Model<H> {
         });
         self.state = Some(state.clone());
         self.process(&state);
-        if state.running
-            && let Some((files, text, clipboard, at, named)) = self.held.take()
-            && wall_ms() - at < 60_000.0
-        {
-            let device = named
-                .as_deref()
-                .and_then(|id| self.named_for_paste(id, text.is_some()));
-            self.send_via(files, text, clipboard, named, device);
+        self.release_held();
+    }
+
+    fn release_held(&mut self) {
+        let running = self.fresh().is_some_and(|s| s.running);
+        let now = wall_ms();
+        for send in std::mem::take(&mut self.held) {
+            let (files, _, _, at, _) = &send;
+            if now - at >= HELD_MS || !files.iter().all(|p| p.exists()) {
+                self.unsent += 1;
+            } else if !running {
+                self.held.push(send);
+            } else {
+                let (files, text, clipboard, _, named) = send;
+                let device = named
+                    .as_deref()
+                    .and_then(|id| self.named_for_paste(id, text.is_some()));
+                self.releasing = true;
+                self.send_via(files, text, clipboard, named, device);
+                self.releasing = false;
+            }
+        }
+        self.report_unsent();
+    }
+
+    fn report_unsent(&mut self) {
+        let starting = matches!(
+            self.prompt,
+            Some(Prompt::Note {
+                note: Note::Starting,
+                ..
+            })
+        );
+        if self.unsent == 0 || !(starting || self.card == Card::None) {
+            return;
+        }
+        self.show_note(self.unsent_note());
+    }
+
+    fn unsent_note(&self) -> Note {
+        let error = match self.unsent {
+            1 => "A waiting send was not sent. Send it again.".to_string(),
+            n => format!("{n} waiting sends were not sent. Send them again."),
+        };
+        Note::Failed {
+            sending: true,
+            error,
         }
     }
 
@@ -594,6 +639,9 @@ impl<H: Host> Model<H> {
         self.card_hovered = false;
         if self.card == Card::None {
             return;
+        }
+        if matches!(&self.prompt, Some(Prompt::Note { note, .. }) if *note == self.unsent_note()) {
+            self.unsent = 0;
         }
         if self.card == Card::Choose {
             self.last_choose = None;
@@ -659,7 +707,7 @@ impl<H: Host> Model<H> {
             self.expiry = None;
             if self.card == card && (!self.card_hovered || self.card_plain) {
                 if card == Card::Choose {
-                    self.pending = None;
+                    self.unsent += self.pending.drain(..).filter(|p| p.held).count();
                 }
                 self.clear_card();
             }
@@ -675,6 +723,10 @@ impl<H: Host> Model<H> {
             .is_some_and(|(until, _)| Instant::now() >= until)
         {
             self.chat_until = None;
+        }
+        self.release_held();
+        if self.card == Card::None && !self.pending.is_empty() {
+            self.show_choose();
         }
     }
 
@@ -714,6 +766,9 @@ impl<H: Host> Model<H> {
             || self.complete_until.is_some()
             || self.chat_until.is_some()
             || self.send_transfer.is_some()
+            || !self.held.is_empty()
+            || !self.pending.is_empty()
+            || self.unsent > 0
             || self
                 .state
                 .as_ref()
@@ -992,7 +1047,7 @@ impl<H: Host> Model<H> {
         if !self.fresh().is_some_and(|s| s.running) {
             let error = self.state.as_ref().and_then(|s| s.error.clone());
             if error.is_none() {
-                self.held = Some((files, text, clipboard, wall_ms(), named));
+                self.held.push((files, text, clipboard, wall_ms(), named));
                 self.show_note(Note::Starting);
                 return;
             }
@@ -1003,12 +1058,19 @@ impl<H: Host> Model<H> {
         match explicit.or_else(|| self.target().filter(|_| named.is_none())) {
             Some(device) => self.deliver(files, text, clipboard, &device),
             None => {
-                self.pending = Some(Pending {
+                if !self.releasing {
+                    self.pending.retain(|p| p.held);
+                }
+                let held = self.releasing || !self.pending.is_empty();
+                self.pending.push_back(Pending {
                     paths: files,
                     text,
                     clipboard,
+                    held,
                 });
-                self.show_choose();
+                if !(self.releasing && matches!(self.card, Card::Incoming(_))) {
+                    self.show_choose();
+                }
             }
         }
     }
@@ -1159,6 +1221,7 @@ impl<H: Host> Model<H> {
                 self.schedule_expiry(6.0);
             }
         } else {
+            self.seen_finished.remove(&transfer.id);
             self.end_send();
         }
     }
@@ -1186,7 +1249,7 @@ impl<H: Host> Model<H> {
             above: first,
             below: list.len() - shown,
             none_found: list.is_empty(),
-            waiting: self.pending.as_ref().map(Self::waiting),
+            waiting: self.pending.front().map(Self::waiting),
         })
     }
 
@@ -1248,10 +1311,14 @@ impl<H: Host> Model<H> {
                 }
             }
             Command::Close => {
-                if self.card == Card::Choose {
-                    self.pending = None;
+                let choosing = self.card == Card::Choose;
+                if choosing {
+                    self.pending.pop_front();
                 }
                 self.clear_card();
+                if choosing && !self.pending.is_empty() {
+                    self.show_choose();
+                }
             }
             Command::Show => {
                 if let Card::Saved(files) = self.card.clone()
@@ -1354,7 +1421,9 @@ impl<H: Host> Model<H> {
             .devices()
             .into_iter()
             .find(|d| d.fingerprint == fingerprint);
-        if let (Some(waiting), Some(device)) = (self.pending.take(), device) {
+        if let Some(device) = device
+            && let Some(waiting) = self.pending.pop_front()
+        {
             self.deliver(waiting.paths, waiting.text, waiting.clipboard, &device);
         }
     }

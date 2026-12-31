@@ -44,9 +44,11 @@ fn live_shown(state: &str, word: &str) -> String {
         "wake" => "wakes when idle".to_string(),
         "queue" => "read at its next turn".to_string(),
         "hold" => "held for its user's approval".to_string(),
-        _ => match word.strip_prefix("none:") {
-            Some(why) => format!("not reachable: {why}"),
-            None => "wake unknown (its computer does not say)".to_string(),
+        _ => match word.split_once(':') {
+            Some(("none", why)) => format!("not reachable: {why}"),
+            Some(("hold", why)) => format!("held: {why}"),
+            Some(("wait", why)) => format!("not pushed: {why}"),
+            _ => "wake unknown (its computer does not say)".to_string(),
         },
     };
     format!("live, {state}, {does}")
@@ -722,6 +724,13 @@ pub(super) fn peers(local: bool, machine: bool) -> Result<(), String> {
         &me,
         viewer.as_ref().map(|caller| caller.id.as_str()),
     ));
+    if !(local && machine && viewer.is_none()) {
+        say_for_sender(
+            &mut list,
+            &sessions,
+            viewer.as_ref().map(|caller| caller.id.as_str()),
+        );
+    }
     let liveness = |id: &str| {
         sessions
             .iter()
@@ -905,6 +914,33 @@ pub(super) fn peers(local: bool, machine: bool) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn say_for_sender(
+    list: &mut [chat::Peer],
+    sessions: &[roster::LocalSession],
+    sender: Option<&str>,
+) {
+    let mode = sender
+        .filter(|id| sessions.iter().any(|s| s.id == *id && s.kind == "claude"))
+        .and_then(chat::codex_hook::claude_mode);
+    for peer in list
+        .iter_mut()
+        .filter(|p| p.local && matches!(p.wake.as_str(), "wake" | "queue"))
+    {
+        let Some(session) = sessions.iter().find(|s| s.id == peer.session) else {
+            continue;
+        };
+        let Some(word) = chat::deliver_claude::sender_reach(session, mode) else {
+            continue;
+        };
+        if let Some(capability) = peer.capability.as_mut() {
+            let why = word.split_once(':').map_or(word.as_str(), |(_, why)| why);
+            capability.held = Some(why.to_string());
+            capability.resume = chat::capability::Access::link_only(why);
+        }
+        peer.wake = word;
+    }
 }
 
 /// Print the receipt, then exit 0 (delivered/queued/held/sent), 2 (refused/unsupported) or 3.

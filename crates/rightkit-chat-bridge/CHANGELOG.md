@@ -1,4 +1,8 @@
 # Changelog
+## 0.3.15
+
+- Fixed (bogusyogi/prana#906): `peers` run here no longer says a local Claude chat wakes when it would hold the message or not be pushed to; it says `held: <why>` or `not pushed: <why>`. Chats on linked computers are listed as their computer reports them, without the sender taken into account: a linked chat may still be listed as waking when it will hold the message (for example, its permission mode differs from the sender's). Requires `rightkit-chat-bridge-core` 0.1.3 and `rightkit-chat-bridge-adapters` 0.1.2.
+
 ## 0.3.14
 
 - Tests only: past breakages stay caught. Requires `rightkit-chat-bridge-core` 0.1.2.

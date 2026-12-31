@@ -14,7 +14,7 @@ pub use rightkit_owner_approvals::audit::{
 };
 
 /// The Activity file as the core gate's audit sink: one JSON line per row, `at` in seconds.
-/// Best effort: a line that cannot be written is dropped, and the call still answers.
+/// A line that cannot be written is an error; the caller's logging rule decides what that means.
 pub struct ActivityFile;
 
 impl AuditSink for ActivityFile {
@@ -33,8 +33,8 @@ impl AuditSink for ActivityFile {
                 row.insert(key.clone(), value.clone());
             }
         }
-        append_activity(&line);
-        Ok(())
+        append_activity(&line)
+            .map_err(|e| format!("the Activity record could not be written: {}", e.kind()))
     }
 }
 
@@ -100,10 +100,10 @@ pub fn record_secret(
             fields.insert("cardLast4".into(), json!(digits));
         }
     }
-    append_activity(&record);
+    let _ = append_activity(&record);
 }
 
-/// Writes the record of one finished call. Best effort: failures are ignored.
+/// Writes the record of one finished call. The error says it was not written.
 pub fn record(call: &Call, result: &super::Result<Value>) -> std::result::Result<(), String> {
     record_args(call, &Value::Null, result)
 }

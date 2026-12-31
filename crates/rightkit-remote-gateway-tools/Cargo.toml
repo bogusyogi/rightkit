@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-gateway-tools"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.98.0"
 description = "The settings, local approvals, per-chat unlock, activity trail and computer-acting tools (files, terminals, processes, screen, app launch, media, clipboard) of rightkit-remote-gateway."
@@ -26,7 +26,7 @@ portable-pty = "=0.9.0"
 rightkit-profile = { version = "0.1.3", path = "../rightkit-profile", optional = true }
 rightkit-app-settings = { version = "0.4.9", path = "../rightkit-app-settings" }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
-rightkit-owner-approvals = { version = "0.1.7", path = "../rightkit-owner-approvals" }
+rightkit-owner-approvals = { version = "0.1.8", path = "../rightkit-owner-approvals" }
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
 rightkit-agent-gateway = { version = "0.5.0", default-features = false, path = "../rightkit-agent-gateway" }
 rightkit-chat-bridge = { version = "0.3.0", path = "../rightkit-chat-bridge" }

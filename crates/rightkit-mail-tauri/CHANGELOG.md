@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fixed: on Windows an app opened again right after it closed could stop at its start ("the requested resource is in use"). It now waits for the earlier WebView2 to close its profile.
+
 ## 0.4.1
 
 - Move the engine and the host to the same rightkit-mail-gateway 0.4 registry.

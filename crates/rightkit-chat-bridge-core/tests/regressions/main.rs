@@ -7,6 +7,8 @@ mod delivery_rules;
 mod desktop_record;
 mod journal_reads;
 mod muse_reads;
+#[cfg(unix)]
+mod parked_codex;
 mod relay_heartbeat;
 mod subagent_hook;
 mod wake_line;

@@ -1,3 +1,7 @@
+#[cfg(target_os = "linux")]
+#[path = "routing_rules/listing_says_held.rs"]
+mod listing_says_held;
+
 use std::path::PathBuf;
 
 use rightkit_chat_bridge::chat::envelope::{Attachment, Envelope, Sender, Target};

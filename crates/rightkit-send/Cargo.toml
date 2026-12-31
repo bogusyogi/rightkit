@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-send"
-version = "0.6.4"
+version = "0.6.5"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Nearby file and text sharing over the open LocalSend v2 protocol, with Pulse extensions: TLS identity pinning, per-device trust, and macOS Bonjour discovery. Product-neutral; the host supplies identity, paths and policy."
@@ -29,7 +29,7 @@ bonjour = ["transport", "rightkit-send-core/bonjour"]
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 sha2 = { version = "0.11", optional = true }
-rightkit-send-core = { version = "0.1.0", path = "../rightkit-send-core", default-features = false }
+rightkit-send-core = { version = "0.1.1", path = "../rightkit-send-core", default-features = false }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 # Atomic record and receipt writes and content hashes (src/resend.rs, src/inbound.rs).

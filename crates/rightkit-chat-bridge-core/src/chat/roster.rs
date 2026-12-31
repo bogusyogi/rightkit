@@ -157,7 +157,13 @@ pub fn wake_word(session: &LocalSession, switches: &WakeSwitches) -> &'static st
 /// delivery looks again.
 pub fn reach_word(session: &LocalSession, switches: &WakeSwitches) -> String {
     let brand = super::brand::brand();
-    if session.liveness != "live" {
+    let idle_desktop =
+        session.kind == "claude" && session.raw["desktopIdle"].as_bool() == Some(true);
+    let set_aside = matches!(
+        session.raw["crossSessionInbound"].as_str(),
+        Some("hold" | "refuse")
+    );
+    if session.liveness != "live" && !(idle_desktop && set_aside) {
         return wake_word(session, switches).to_string();
     }
     let busy = session.status == "busy";

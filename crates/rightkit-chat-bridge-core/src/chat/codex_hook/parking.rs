@@ -363,6 +363,33 @@ pub fn parked_in(root: &Path, waited: Duration) -> Vec<Parked> {
     out.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Whether this chat has a parked message, still unclaimed, that has waited at least `waited`.
+/// Only reads: stale records are left for `parked` to remove.
+pub fn has_parked(thread: &str, waited: Duration) -> bool {
+    let Some(root) = Tool::Codex.inbox_root() else {
+        return false;
+    };
+    if !safe_component(thread) {
+        return false;
+    }
+    let dir = root.join(thread);
+    let now = SystemTime::now();
+    std::fs::read_dir(dir.join("parked"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(PRUNE_EXAMINE)
+        .any(|record| {
+            record.file_name().to_str().is_some_and(|id| {
+                safe_component(id)
+                    && still_waiting(&dir, id)
+                    && !now
+                        .duration_since(mtime(&record.path()))
+                        .is_ok_and(|age| age < waited)
+            })
+        })
+}
+
 /// Whether message `id` still waits unclaimed in the chat inbox `dir`.
 pub fn still_waiting(dir: &Path, id: &str) -> bool {
     dir.join(format!("{id}.txt")).exists() && !handed_to_chat(&dir.join("claimed"), id, true)

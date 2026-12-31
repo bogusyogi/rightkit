@@ -13,7 +13,8 @@ pub fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt>
     codex_hook::enqueue(thread, id, &thread_text(env)).ok()?;
     // A turn may have started since `deliver_by_app` proved the chat idle: a wake would then
     // queue behind it. Look again; anything but idle leaves the message in the inbox for the hook.
-    let state = chat_state_of(thread, true);
+    let (run, run_at) = thread_run(thread);
+    let state = chat_state(run, run_at, codex_hook::hook_activity(thread));
     // A terminal session in a state the host app cannot read (stale hook, cut or unreadable rollout)
     // still gets the queue line: Codex starts it only once the session is idle.
     if matches!(state, ChatState::Quiet | ChatState::Unknown)
@@ -96,7 +97,10 @@ pub fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt>
 /// the busy routes alone, which queue no line), only once (`take_parked` succeeds for one caller
 /// and only while the message still waits unclaimed), and only when hidden delivery is how this
 /// computer reaches an idle chat. A stopped chat, or hidden delivery off, leaves the message for
-/// the owner's next prompt; a busy, quiet or unknown chat is asked again on a later pass. No
+/// the owner's next prompt; a busy chat is asked again on a later pass, and so is a quiet or
+/// unknown one until the message has waited long enough for `chat_state_of` to read it as idle.
+/// A message that certainly got no line has its sender told it is `held`; after an unclear answer
+/// from `codex queue` the sender is told `sent` (not confirmed), and no second line is queued. No
 /// headless wake is started: the message is already in the hook inbox, and a wake's stdin would
 /// hand it over a second time.
 pub fn wake_parked() {
@@ -132,6 +136,20 @@ pub fn wake_parked() {
         };
         if let Ok(store) = Store::open_default() {
             super::super::trace::mark(&store, &item.id, "parked_wake", outcome);
+            let answer = match outcome {
+                "left" | "refused" | "not_started" => Some((
+                    crate::chat::receipts::HELD,
+                    "No wake line reached this Codex chat; the message waits for its next prompt or tool call.",
+                )),
+                "unknown" => Some((
+                    crate::chat::receipts::SENT,
+                    "Delivery is unknown: the wake line may or may not have been queued. The message waits for this Codex chat's next prompt or tool call; do not send it again.",
+                )),
+                _ => None,
+            };
+            if let Some((state, detail)) = answer {
+                crate::chat::receipts::note_route(&store, &item.id, state, detail);
+            }
         }
         super::super::sendlog::event(
             rightkit_logs::Level::Info,
