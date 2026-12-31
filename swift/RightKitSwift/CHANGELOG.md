@@ -1,5 +1,11 @@
 # RightKitSwift changelog
 
+## 0.25.1 - 2026-12-31
+
+- Changed (`RightKitVaultProvider`): the device's encryption seed moves from the Keychain into the vault, sealed under the root key, at the first pass that says so. `VaultPersistedDeviceState.encSeed` is empty from then on; a host that stores the state needs no change.
+- Fixed (`RightKitVaultProvider`): a request with a key in it is cleared in the buffer it was made in, also when it is never sent.
+- Needs `rightkit-vault-provider-ffi` 0.6.4. ABI 10 is unchanged.
+
 ## 0.25.0 - 2026-12-31
 
 - Added (`RightKitVaultProvider`): the AutoFill extension syncs by itself (`ProviderEnvironment.vaultCopy(deviceKeys:)`, `VaultAutoFillSync`). It downloads while the person is verified, with the signing seed alone (`VaultDeviceKeyPersistence.loadSigningSeed`, which the host keeps in an item of its own), shows a newer list in the open sheet and sends what it saves. The host app passes `VaultPhoneSync(shared:)` the App Group's `UserDefaults`.

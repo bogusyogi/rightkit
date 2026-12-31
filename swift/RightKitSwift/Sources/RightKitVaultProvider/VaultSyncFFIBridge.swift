@@ -173,6 +173,7 @@ public struct VaultPersistedDeviceState: Sendable {
     public let deviceID: String
     public let rootDevice: String
     public let signSeed: Data
+    /// Empty once the vault keeps it, sealed under the root key.
     public let encSeed: Data
     public let syncSnapshotJSON: String
 
@@ -218,12 +219,12 @@ enum VaultEarlyRequest {
                      deviceKeys: any VaultDeviceKeyPersistence) -> VaultOneUseRequest? {
         guard var seed = try? deviceKeys.loadSigningSeed(account: account) else { return nil }
         defer { VaultSensitiveBytes.zeroize(&seed) }
-        return (try? JSONSerialization.data(withJSONObject: [
+        return try? VaultOneUseRequest(fields: [
             "state_path": vaultURL.appendingPathExtension("sync").path,
             "account": account,
             "origin": origin,
             "sign_seed_b64": seed.base64EncodedString(),
-        ])).map(VaultOneUseRequest.init)
+        ])
     }
 }
 
@@ -255,10 +256,17 @@ final class VaultOneUseRequest: @unchecked Sendable {
     private var bytes: Data
 
     init(_ request: Data) {
-        var request = request
         bytes = VaultSensitiveBytes.copyOwned(request)
-        VaultSensitiveBytes.zeroize(&request)
     }
+
+    init(fields: [String: Any]) throws {
+        // Nobody else holds this buffer, so the zeroes go into it and not into a copy.
+        var made = try JSONSerialization.data(withJSONObject: fields)
+        bytes = VaultSensitiveBytes.copyOwned(made)
+        VaultSensitiveBytes.zeroize(&made)
+    }
+
+    deinit { bytes.resetBytes(in: 0..<bytes.count) }
 
     func use<Answer>(_ send: (Data) throws -> Answer) rethrows -> Answer {
         defer { bytes.resetBytes(in: 0..<bytes.count) }

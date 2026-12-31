@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4
+
+- `rkvp_phone_sync`: `enc_seed_b64` may be absent once an answer said `enc_seed_kept: true`. `wipe_sent` then takes `root_key_b64`. ABI 10 is unchanged.
+- Requires `rightkit-vault-provider` 0.2.7.
+
 ## 0.6.3
 
 - `rkvp_phone_prepare` signs in and downloads for the next `rkvp_phone_sync`. Both take `autofill: true` from the AutoFill extension. ABI 10 is unchanged.

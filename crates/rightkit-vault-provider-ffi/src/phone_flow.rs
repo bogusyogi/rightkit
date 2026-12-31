@@ -8,12 +8,12 @@ use std::path::Path;
 use rightkit_vault_provider::net::{Http, Https};
 use rightkit_vault_provider::pairing::{JoinScreen, PhoneJoin};
 use rightkit_vault_provider::{cloudflare, items, lock, phone, signin, Failure};
-use rightkit_vault_sync::wire::base64_encode;
+use rightkit_vault_sync::wire::{base64_decode, base64_encode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
-use crate::phone_ffi::seeds;
+use crate::phone_ffi::{seeds, seeds_with};
 use crate::{clear, json_bytes, publish, run, text, RkvpBuffer};
 
 #[derive(Deserialize)]
@@ -71,7 +71,11 @@ enum Request {
         vault_path: String,
         state_path: String,
         sign_seed_b64: String,
-        enc_seed_b64: String,
+        /// Absent once the vault keeps it; then `root_key_b64` opens the vault for it.
+        #[serde(default)]
+        enc_seed_b64: Option<String>,
+        #[serde(default)]
+        root_key_b64: Option<String>,
     },
 }
 
@@ -205,10 +209,20 @@ fn answer(http: &dyn Http, request: Request) -> Result<Value, Failure> {
             state_path,
             sign_seed_b64,
             enc_seed_b64,
+            root_key_b64,
         } => {
             let sign = Zeroizing::new(sign_seed_b64);
-            let enc = Zeroizing::new(enc_seed_b64);
-            let seeds = seeds(&sign, &enc)?;
+            let enc = enc_seed_b64.map(Zeroizing::new);
+            let root = root_key_b64.map(Zeroizing::new);
+            let seeds = match (enc, root) {
+                (Some(enc), _) => seeds(&sign, &enc)?,
+                (None, Some(root)) => {
+                    let root = base64_decode(&root).map(Zeroizing::new);
+                    let root = root.ok_or_else(|| Failure::malformed("root key"))?;
+                    seeds_with(&vault_path, &root, &sign, None)?.0
+                }
+                (None, None) => return Err(Failure::malformed("device seeds")),
+            };
             let wiped =
                 phone::wipe_if_sent(Path::new(&vault_path), Path::new(&state_path), &seeds)?;
             Ok(json!({ "screen": if wiped { "wiped" } else { "unsent" } }))

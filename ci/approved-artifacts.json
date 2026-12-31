@@ -1526,6 +1526,14 @@
       "sha256": "b23a5586f1969dd55749e92a5338d1404a235645eb76784f124587a8968e15ac",
       "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.24.1; it blocked four times on the device keys read before Face ID, the early download then went over to the signing seed alone, and it approved 99b9c91ba9d5 and 08e4f92ebb18 (same Swift files). It ran no tests; right-publish swift publish builds and tests the commit.",
       "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3950"
+    },
+    {
+      "registry": "swift",
+      "name": "RightKitSwift",
+      "version": "0.25.1",
+      "sha256": "989025b61957b3bf2f84a99db9b1887a024a9dbcffc7ab909a662e4bff045362",
+      "reviewer": "Independent Oracle pre-tag review (Claude Haiku, read-only) of the whole difference to 0.25.0, the last commit da4ce23bb52e included: the device's encryption seed moves into the vault file under the root key. No blocking point. It ran no tests; right-publish swift publish builds and tests the commit.",
+      "reviewRef": "https://github.com/bogusyogi/rightkit/pull/3992"
     }
   ]
 }
