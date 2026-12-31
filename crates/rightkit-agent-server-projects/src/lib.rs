@@ -5,8 +5,6 @@ use rightkit_agent_server_access::inline_host_init;
 use rightkit_agent_server_contract::store_write;
 use rightkit_agent_server_host::{github_signin, host_identity};
 
-#[cfg(test)]
-use rightkit_agent_server_state::scratch_state;
 use rightkit_agent_server_stores::api_stores;
 
 pub mod api_cloud_forge;

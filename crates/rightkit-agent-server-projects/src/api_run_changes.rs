@@ -9,10 +9,9 @@ use axum::{
 pub use rightkit_agent_server_workspace::changes::shared_run_changes_store;
 use rightkit_agent_server_workspace::changes::{
     CaptureSnapshotRequest, DiffBodyRequest, HunkDecisionRequest, InventoryRequest,
-    ProposalDecisionRequest, RevisionUpdateRequest, RunChangeStore, UndoRequest,
+    ProposalDecisionRequest, RevisionUpdateRequest, UndoRequest,
 };
 use serde_json::{json, Map, Value};
-use std::sync::Arc;
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 

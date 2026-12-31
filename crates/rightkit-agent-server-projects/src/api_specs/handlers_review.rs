@@ -160,6 +160,7 @@ pub(super) async fn implement_spec_handler(
         })?;
     }
     let accepted = state
+        .control
         .submit_text_with_trust(
             &session_id,
             &prompt,

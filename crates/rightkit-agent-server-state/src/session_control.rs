@@ -35,6 +35,18 @@ impl SessionControl {
             .create_session(id, role, workspace_root, title, parent_session_id)
     }
 
+    pub async fn submit_text_with_trust(
+        &self,
+        id: &str,
+        text: &str,
+        trust_level: rightkit_agent_engine_protocol::ContentTrust,
+        source: &str,
+    ) -> Result<i64, String> {
+        self.0
+            .submit_text_with_trust(id, text, trust_level, source)
+            .await
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }
