@@ -138,6 +138,7 @@ impl SessionControl {
             .await
     }
 
+    #[cfg(feature = "benchmarks")]
     pub async fn run_promotion(
         &self,
         role: &str,
