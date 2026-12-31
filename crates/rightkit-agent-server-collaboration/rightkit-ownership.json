@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-agent-server-collaboration",
+  "capabilities": [
+    {
+      "capability": "agent-server-collaboration",
+      "summary": "Session handoff, teams, peer coordination and workspace collaboration routes.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Owns session collaboration, contextual hooks and remote coordination. Session and driver lifecycles remain with the host and its session services."
+      ]
+    }
+  ]
+}

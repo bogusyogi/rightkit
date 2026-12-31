@@ -323,16 +323,14 @@ struct Buckets {
 /// bounded by the number of live shares. A refusal is logged with the client's number. It exists
 /// to stop a runaway or hostile network client from pinning the daemon or starving the others.
 /// The owner listener's limiter is the loopback host's.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct LanRateLimiter {
     inner: Arc<Mutex<Buckets>>,
 }
 
 impl LanRateLimiter {
     pub fn new() -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(Buckets::default())),
-        }
+        Self::default()
     }
 }
 

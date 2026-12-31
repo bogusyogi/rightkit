@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (386)
+## Rust crates (388)
 
 | Crate | Registry | Source | Published | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|
@@ -64,6 +64,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-automation` | crates.io | 0.1.0 | none recorded | never published | agent-server-automation | Workflow scheduling, triggers, recipes, toolsets and notifications |
 | `rightkit-agent-server-cli` | crates.io | 0.1.0 | none recorded | never published | agent-server-cli | Agent CLI declarations, input options, command metadata and dry-run contract |
 | `rightkit-agent-server-client` | crates.io | 0.1.0 | none recorded | never published | agent-server-client | Agent daemon HTTP client, session replay, terminal streams, exports and remote actions |
+| `rightkit-agent-server-collaboration` | crates.io | 0.1.0 | none recorded | never published | agent-server-collaboration | Session handoff, teams, peer coordination and workspace collaboration routes |
 | `rightkit-agent-server-config` | crates.io | 0.1.0 | none recorded | never published | agent-server-config | Agent server model selection, provider authentication and governed process launch |
 | `rightkit-agent-server-context` | crates.io | 0.1.0 | none recorded | never published | agent-server-context | Agent memory host, binding decisions, context receipts and status projection |
 | `rightkit-agent-server-contract` | crates.io | 0.1.2 | 0.1.0 | not yet published |  | Foundation types of the RightKit agent server: host options, crash-safe store writes, session leases, project binding, model policy and terminal status state |
@@ -76,6 +77,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-projects` | crates.io | 0.1.0 | none recorded | never published | agent-server-projects | Workspace files, specifications, worktrees, environments and delivery routes |
 | `rightkit-agent-server-provider` | crates.io | 0.1.0 | none recorded | never published | agent-server-provider | Provider requests, inference routing, credential broker and background completions |
 | `rightkit-agent-server-run` | crates.io | 0.1.0 | none recorded | never published | agent-server-run | Headless run arguments, permission receipts, streaming input and output, schemas and exit codes |
+| `rightkit-agent-server-runtime` | crates.io | 0.1.0 | none recorded | never published | agent-server-runtime | Daemon health, diagnostics, skills and optional evaluation routes |
 | `rightkit-agent-server-services` | crates.io | 0.1.0 | none recorded | never published | agent-server-services | Daemon resource adapters for compaction, learning, notifications and workspace state |
 | `rightkit-agent-server-session` | crates.io | 0.1.0 | none recorded | never published | agent-server-session | Session transcript recovery, interrupted tool effects, prompt reminders and live turn commands |
 | `rightkit-agent-server-state` | crates.io | 0.1.1 | none recorded | never published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |

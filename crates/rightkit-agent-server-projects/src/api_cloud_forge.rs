@@ -228,7 +228,7 @@ async fn paged(
 
 /// One repository both the App installation and the user can reach.
 #[derive(Clone)]
-pub(crate) struct ForgeRepository {
+pub struct ForgeRepository {
     pub provider_id: u64,
     pub full_name: String,
     pub private: bool,

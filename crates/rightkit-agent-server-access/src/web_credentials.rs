@@ -113,7 +113,7 @@ pub fn is_live(token: &str) -> bool {
 /// How long the live web credential `token` lasts; `None` when it is not one. The comparison is
 /// constant-time over the token's hash, so neither the token nor a prefix of it is learnable by
 /// timing.
-pub fn life(token: &str) -> Option<crate::auth::CredentialLife> {
+pub(crate) fn life(token: &str) -> Option<crate::auth::CredentialLife> {
     life_at(token, Instant::now())
 }
 

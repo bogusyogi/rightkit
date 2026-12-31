@@ -29,11 +29,13 @@ state-store-env = ["rightkit-agent-server-stores/state-store-env"]
 # get an A2A adapter.
 workflow-a2a-env = ["rightkit-agent-server-workflow/workflow-a2a-env"]
 # The evaluation harness (benchmark, compare, terminal-bench, executed and corpus bake-offs, soak).
-benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-state/benchmarks", "rightkit-agent-server-access/benchmarks"]
+benchmarks = ["rightkit-agent-server-launch/benchmarks", "rightkit-agent-server-state/benchmarks", "rightkit-agent-server-access/benchmarks", "rightkit-agent-server-runtime/benchmarks"]
 qualification = ["rightkit-agent-engine-core/qualification"]
 fastembed = ["rightkit-onnx/session", "rightkit-agent-coding-tools/embeddings"]
 
 [dependencies]
+rightkit-agent-server-collaboration = { version = "0.1.0", path = "../rightkit-agent-server-collaboration" }
+rightkit-agent-server-runtime = { version = "0.1.0", path = "../rightkit-agent-server-runtime" }
 rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions" }
 rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation" }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
@@ -134,6 +136,8 @@ tempfile = { version = "3" }
 base64 = { version = "0.23" }
 
 [dev-dependencies]
+rightkit-agent-server-collaboration = { version = "0.1.0", path = "../rightkit-agent-server-collaboration", features = ["route-sources"] }
+rightkit-agent-server-runtime = { version = "0.1.0", path = "../rightkit-agent-server-runtime", features = ["route-sources"] }
 rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions", features = ["route-sources"] }
 rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation", features = ["route-sources"] }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects", features = ["route-sources"] }

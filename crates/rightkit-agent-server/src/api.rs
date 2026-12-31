@@ -116,7 +116,6 @@ use crate::api_context_folds::context_fold_routes;
 use crate::api_contract::api_contract_routes;
 use crate::api_coordination::{coordination_routes, render_messages_command, render_teams_command};
 use crate::api_execution::execution_routes;
-use crate::api_health::health_routes;
 use crate::api_local_models::local_model_routes;
 use crate::api_lsp::lsp_routes;
 use crate::api_mcp::mcp_routes;
@@ -180,16 +179,13 @@ pub(crate) use api_session_config::{
     CreateSession, OrchestrateBody, PatchSession, PostMessage, ResolveApproval, ResolvePlan,
     SessionQuery, SetGoal, WorkspaceQuery,
 };
-#[cfg(feature = "benchmarks")]
-pub(crate) use api_session_context::shipping_prompt_digest;
 pub(crate) use api_session_context::{
     build_session_environment_snapshot, compose_session_system_prompt,
     direct_message_engine_payload, discover_instruction_files, execute_daemon_command,
-    get_instructions_handler, goal_state_from_row, instinct_rules_within_cap,
-    load_stored_artifacts, now_iso, persist_artifacts_snapshot, plugin_prompt_context,
-    push_session_artifact, round_limit, session_context_block, session_posture_block,
-    session_state_note, trust_envelope, user_turn_reminder_with_state_at, SessionPromptParts,
-    MAX_INSTINCT_BYTES,
+    get_instructions_handler, goal_state_from_row, load_stored_artifacts, now_iso,
+    persist_artifacts_snapshot, plugin_prompt_context, push_session_artifact, round_limit,
+    session_context_block, session_posture_block, session_state_note, trust_envelope,
+    user_turn_reminder_with_state_at, SessionPromptParts,
 };
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,

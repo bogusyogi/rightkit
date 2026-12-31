@@ -25,9 +25,9 @@ pub fn build_router(state: DaemonState) -> Router {
     // Same-origin requests from the embedded web UI carry no Origin header.
 
     let mut management_routes = Router::new()
-        .merge(health_routes())
+        .merge(rightkit_agent_server_runtime::api_health::health_routes())
         .merge(rightkit_agent_server_extensions::api_accounts::account_routes())
-        .merge(crate::api_adapt::adapt_routes())
+        .merge(rightkit_agent_server_collaboration::api_adapt::adapt_routes())
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
         .merge(rightkit_agent_server_projects::api_workspace::workspace_routes())

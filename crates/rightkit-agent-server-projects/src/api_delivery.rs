@@ -214,7 +214,7 @@ pub enum CommandStatus {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct DeliveryWorkspaceQuery {
+pub struct DeliveryWorkspaceQuery {
     pub workspace_root: Option<String>,
     pub host: Option<String>,
     pub forge: Option<String>,
@@ -222,7 +222,7 @@ pub(crate) struct DeliveryWorkspaceQuery {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CreateWorktreeRequest {
+pub struct CreateWorktreeRequest {
     pub workspace_root: String,
     pub branch: String,
     pub base: Option<String>,
@@ -233,7 +233,7 @@ pub(crate) struct CreateWorktreeRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RemoveWorktreeRequest {
+pub struct RemoveWorktreeRequest {
     pub workspace_root: String,
     pub path: String,
     #[serde(default)]

@@ -594,7 +594,7 @@ pub fn validate_new_session_account(account_id: &str) -> Result<(), ApiError> {
 
 /// A new chat's account selection. Dropping it without `keep` takes the selection back, so a
 /// create that fails after recording leaves nothing behind.
-pub(crate) struct NewSessionAccount {
+pub struct NewSessionAccount {
     session_id: String,
     kept: bool,
 }
@@ -633,7 +633,7 @@ pub fn record_new_session_account(
 }
 
 /// Account names and selections read once, for rows of a session list.
-pub(crate) struct AccountsSnapshot {
+pub struct AccountsSnapshot {
     views: Vec<AccountView>,
     /// False when the account list could not be read, so a missing row is unknown, not gone.
     views_known: bool,

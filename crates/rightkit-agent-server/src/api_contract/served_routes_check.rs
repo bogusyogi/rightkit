@@ -118,6 +118,14 @@ fn served_routes() -> BTreeMap<(String, String), String> {
     let mut files = Vec::new();
     rust_files(&src, &mut files);
     rust_files(
+        Path::new(rightkit_agent_server_collaboration::ROUTE_SOURCE_DIR),
+        &mut files,
+    );
+    rust_files(
+        Path::new(rightkit_agent_server_runtime::ROUTE_SOURCE_DIR),
+        &mut files,
+    );
+    rust_files(
         Path::new(rightkit_agent_server_extensions::ROUTE_SOURCE_DIR),
         &mut files,
     );
