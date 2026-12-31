@@ -3,6 +3,7 @@
 //! on a lockdown. The caller passes a monotonic time in milliseconds.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::frames::valid_capture_fields;
 
@@ -64,11 +65,67 @@ fn live(at: f64, ttl: f64, now: f64) -> bool {
     now >= at && now - at < ttl
 }
 
+/// The most logins of an offer that are held and shown.
+const MAX_CANDIDATES: usize = 10;
+
 /// What the app said keeping a capture would do, where the app decides that.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Offer {
     pub kind: String,
     pub title: String,
+    /// The app's number for the candidates, sent back with the one picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<u64>,
+    /// The logins the person may pick, where the app could not tell which is meant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<Candidate>,
+}
+
+/// One login of an offer: nothing secret, and any other member of the app's answer is dropped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub username: String,
+}
+
+impl Offer {
+    /// The app's answer to a captured sign-in. `None` where there is nothing to offer.
+    pub fn read(verdict: &Value) -> Option<Offer> {
+        let text = |name: &str| {
+            verdict
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let kind = text("kind");
+        if kind != "new" && kind != "update" {
+            return None;
+        }
+        let candidates = verdict
+            .get("candidates")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|one| Candidate::deserialize(one).ok())
+                    .take(MAX_CANDIDATES)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Offer {
+            title: text("title"),
+            offer: verdict.get("offer").and_then(Value::as_u64),
+            candidates,
+            kind,
+        })
+    }
+
+    pub fn names(&self, id: &str) -> bool {
+        self.candidates.iter().any(|one| one.id == id)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

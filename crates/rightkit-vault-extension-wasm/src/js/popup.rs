@@ -153,6 +153,12 @@ impl Popup {
         }
         let pending = get(view, "pending");
         if pending.is_object() {
+            let choices = get(&pending, "choices");
+            if choices.is_object() {
+                for choice in Array::from(&choices).iter() {
+                    self.choice(&choice, "save", "send", Kind::Capture, tab, After::Sent);
+                }
+            }
             // Each entry is renamed to `<name>Message` first, as the choice takes the message from another member.
             for (name, after) in [
                 ("save", After::Sent),

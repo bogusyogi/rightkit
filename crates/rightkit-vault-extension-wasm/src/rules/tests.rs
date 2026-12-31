@@ -6,7 +6,7 @@ use super::forms::Field;
 use super::frames::{propose_origin, FillTarget};
 use super::lockdown::{self, Event, LockState};
 use super::routing::{self, Action, Mode, Relay, Sender};
-use super::{login, page, popup, sites, wire};
+use super::{holds, login, page, popup, sites, wire};
 
 fn target() -> FillTarget {
     FillTarget {
@@ -250,6 +250,38 @@ fn a_refused_state_offers_nothing() {
             json!({ "kind": kind })
         );
     }
+}
+
+#[test]
+fn an_offer_with_candidates_holds_no_secret_and_each_choice_names_its_login() {
+    let verdict = json!({ "kind": "new", "title": "", "offer": 7,
+        "candidates": [{ "id": "a", "title": "Shop", "username": "sam", "password": "made-up" }] });
+    let offer = holds::Offer::read(&verdict).unwrap_or_else(|| holds::Offer {
+        kind: String::new(),
+        title: String::new(),
+        offer: None,
+        candidates: Vec::new(),
+    });
+    assert_eq!(offer.offer, Some(7));
+    assert!(offer.names("a") && !offer.names("b"));
+    let held = json!(offer);
+    assert!(!held.to_string().contains("made-up"), "{held}");
+    // An older app's answer has neither.
+    let plain = holds::Offer::read(&json!({ "kind": "update", "title": "Shop" }));
+    assert_eq!(
+        plain.map(|o| (o.offer, o.candidates.len())),
+        Some((None, 0))
+    );
+    assert_eq!(holds::Offer::read(&json!({ "kind": "none" })), None);
+
+    let state = json!({ "lock": "open", "exists": true, "unlocked": true,
+        "pending": { "username": "", "updateId": null, "choices": held.get("candidates") } });
+    let view = popup::view(&state, &1.into());
+    assert_eq!(view.pointer("/pending/update"), Some(&json!(false)));
+    assert_eq!(
+        view.pointer("/pending/choices/0/send/choiceId"),
+        Some(&json!("a"))
+    );
 }
 
 #[test]

@@ -365,8 +365,16 @@ impl Bg {
             .map(|h| (h.username.clone(), h.offer.clone()));
         let pending = match held {
             // The app said what keeping it would do.
-            Some((username, Some(offer))) if gesture => Some(json!({ "username": username,
-                "updateId": (offer.kind == "update").then_some("offer"), "updateTitle": offer.title, "never": true })),
+            Some((username, Some(offer))) if gesture => {
+                let mut pending = json!({ "username": username,
+                    "updateId": (offer.kind == "update").then_some("offer"), "updateTitle": offer.title, "never": true });
+                if let (false, Some(pending)) =
+                    (offer.candidates.is_empty(), pending.as_object_mut())
+                {
+                    pending.insert("choices".into(), json!(offer.candidates));
+                }
+                Some(pending)
+            }
             Some((username, _)) if !gesture => {
                 let update = frames::propose_update(&username, &items);
                 Some(
@@ -412,17 +420,33 @@ impl Bg {
         saved
     }
 
-    /// The person's answer to an offer: keep it, or never ask on this site again. Either way it is dropped here.
-    async fn answer_offer(&self, tab: &JsValue, never: bool) -> Res<()> {
+    /// The person's answer to an offer: keep it (as the login picked among the offer's candidates, or as the app
+    /// decides), or never ask on this site again. Either way it is dropped here.
+    async fn answer_offer(&self, tab: &JsValue, never: bool, choice: Option<String>) -> Res<()> {
         let answered = async {
             let (_, held) = self.held_for(tab).await?;
             if never {
                 self.host_call("popup.never", json!({ "origin": held.origin })).await.map(drop)
             } else {
+                // Only a login the held offer names: a later sign-in may have replaced the one the popup drew.
+                let chosen = match &choice {
+                    None => None,
+                    Some(id) => Some((
+                        id,
+                        held.offer
+                            .as_ref()
+                            .filter(|offer| offer.names(id))
+                            .ok_or_else(|| Fail::from("not_offered"))?,
+                    )),
+                };
                 let click = json!({ "origin": "popup", "item_id": held.origin });
                 let token = self.host_call("gesture", click).await?;
-                let keep = json!({ "origin": held.origin, "username": held.username, "password": held.password,
+                let mut keep = json!({ "origin": held.origin, "username": held.username, "password": held.password,
                     "token": token.get("token") });
+                if let (Some((id, offer)), Some(keep)) = (chosen, keep.as_object_mut()) {
+                    keep.insert("id".into(), json!(id));
+                    keep.insert("offer".into(), json!(offer.offer));
+                }
                 self.host_call("popup.keep", keep).await.map(drop)
             }
         }
@@ -437,10 +461,9 @@ impl Bg {
         let params =
             json!({ "origin": origin, "username": capture.username, "password": capture.password });
         let verdict = self.host_call("popup.offer", params).await?;
-        let kind = wire::text_of(verdict.get("kind"));
-        if kind != "new" && kind != "update" {
+        let Some(offer) = Offer::read(&verdict) else {
             return Ok(());
-        }
+        };
         let number = tab_number(&tab).unwrap_or_default();
         self.core.shared.borrow_mut().pending.set(
             number,
@@ -449,10 +472,7 @@ impl Bg {
                 username: capture.username,
                 password: capture.password,
                 at: now(),
-                offer: Some(Offer {
-                    kind,
-                    title: wire::text_of(verdict.get("title")),
-                }),
+                offer: Some(offer),
             },
         );
         // No alarm runs here: the offer's own timer drops it. A worker stopped sooner has dropped it already.
@@ -706,8 +726,11 @@ impl Bg {
                 )
                 .await?
             }
-            Action::KeepOffer => self.answer_offer(&tab, false).await?,
-            Action::Never => self.answer_offer(&tab, true).await?,
+            Action::KeepOffer => {
+                let choice = field("choiceId").as_string();
+                self.answer_offer(&tab, false, choice).await?
+            }
+            Action::Never => self.answer_offer(&tab, true, None).await?,
             Action::SaveCaptured => self.save_captured(&tab, &value(&field("updateId"))).await?,
             Action::Dismiss { holds } => {
                 if holds && tab.as_f64().is_some() {

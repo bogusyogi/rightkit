@@ -454,6 +454,31 @@ test("background: a sign-in is held only when the app offers to keep it, and kep
   assert.equal(await pendingNow(), null);
 });
 
+test("background: an offer with candidates saves the one picked, and no login the offer did not name", async () => {
+  const signer = {
+    publicKey: async () => "public",
+    sign: async (method: string, params: Record<string, unknown>) => ({ key: "public", body: JSON.stringify({ method, params }), signature: "s" }),
+  };
+  const candidates = [{ id: "a", title: "One", username: "sam" }];
+  const asked: { method: string; params: Record<string, unknown> }[] = [];
+  const f = fake({ ...gestureOptions(), signer, offers: { badge: "S" } }, [], (method, params) => {
+    asked.push({ method, params });
+    if (method === "popup.offer") return { kind: "new", title: "", offer: 7, candidates };
+    if (method === "pair") return { state: "paired" };
+    if (method === "gesture") return { token: "once" };
+    return method === "popup.keep" ? { kind: "update" } : undefined;
+  });
+  const pendingNow = async () => (await f.send({ type: "popup:state", tabId: TAB })).result?.pending;
+  await f.send(CAPTURE, CONTENT);
+  assert.deepEqual(await pendingNow(), { username: "sam", updateId: null, updateTitle: "", never: true, choices: candidates });
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, choiceId: "b" }), { ok: false, code: "not_offered" });
+  assert.equal(asked.some((one) => one.method === "popup.keep"), false);
+  await f.send(CAPTURE, CONTENT);
+  assert.deepEqual(await f.send({ type: "popup:save", tabId: TAB, choiceId: "a" }), { ok: true, result: {} });
+  const keep = asked.find((one) => one.method === "popup.keep");
+  assert.deepEqual(keep?.params, { origin: ORIGIN, username: "sam", password: "synthetic-pass", token: "once", id: "a", offer: 7 });
+});
+
 test("background: on a page that asks only for a one-time code, the fill writes the code into that field", async () => {
   const f = fake(OPTIONS, [], (method) => (method === "totp" ? { code: "123456" } : undefined));
   f.state.fields = [field("otp", "text", "one-time-code")];
