@@ -595,6 +595,8 @@ pub fn route<R: Runtime>(
                 .ok_or_else(|| failed("missing 'key'"))?;
             let (code, flags, ch) =
                 key_press(spec).ok_or_else(|| failed(format!("unknown key '{spec}'")))?;
+            #[cfg(target_os = "macos")]
+            let chars = ch.to_lowercase();
             let evs = [
                 KeyEv::Key {
                     down: true,
@@ -609,6 +611,13 @@ pub fn route<R: Runtime>(
                     flags,
                 },
             ];
+            #[cfg(target_os = "macos")]
+            if let Some(edit) = super::mac_chord::edit_of(flags, &chars) {
+                let clipboard = params.get("clipboard").and_then(Value::as_bool) == Some(true);
+                super::mac_chord::allowed(edit, clipboard).map_err(failed)?;
+                super::mac_chord::press(win, &evs, edit, pace()?).map_err(failed)?;
+                return ok();
+            }
             keys_settled(win, &evs, pace()?).map_err(failed)?;
             ok()
         }
