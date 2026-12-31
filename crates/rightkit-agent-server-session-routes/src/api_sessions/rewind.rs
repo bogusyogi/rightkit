@@ -22,8 +22,9 @@ pub use rightkit_agent_server_session::reminders::strip_system_reminders;
 use std::collections::HashMap;
 
 use rightkit_agent_engine_protocol::{ProtocolEvent, TranscriptMessage};
+use rightkit_agent_server_state::session_control::SessionControl;
 
-use crate::api::{lock_recover, now_iso, touch_session, DaemonState};
+use crate::api::{lock_recover, now_iso, touch_session};
 
 fn redo_stashes() -> &'static std::sync::Mutex<HashMap<String, RedoStash>> {
     static STASHES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, RedoStash>>> =
@@ -45,7 +46,7 @@ pub(crate) fn kept_dir(workspace_root: &str, session_id: &str) -> std::path::Pat
 
 /// A forked or otherwise dormant session is saved but not live; bring it back before rewinding it
 /// (the same resume a new message triggers), so `/rewind` works on a session the TUI just forked.
-async fn ensure_live(state: &DaemonState, session_id: &str) {
+async fn ensure_live(state: &SessionControl, session_id: &str) {
     if state.get_session(session_id).is_none() {
         let _ = state.resume_session(session_id).await;
     }
@@ -131,11 +132,14 @@ fn busy_in_folder<'a>(
 /// Whether another session holds a lease on a folder overlapping the one `session_id` works in.
 /// A session holds one while its turn runs there, or while an unexpired, unrevoked capability
 /// lease of it names such a folder. `None` when nothing does.
-pub(crate) async fn lease_refusal(state: &DaemonState, session_id: &str) -> Option<LeaseRefusal> {
+pub(crate) async fn lease_refusal(
+    state: &SessionControl,
+    session_id: &str,
+) -> Option<LeaseRefusal> {
     ensure_live(state, session_id).await;
     let workspace = state.get_session(session_id)?.workspace_root.clone();
     let mut holders = {
-        let sessions = lock_recover(&state.sessions, "sessions");
+        let sessions = lock_recover(state.sessions(), "sessions");
         busy_in_folder(
             session_id,
             &workspace,
@@ -148,7 +152,7 @@ pub(crate) async fn lease_refusal(state: &DaemonState, session_id: &str) -> Opti
             }),
         )
     };
-    if let Some(storage) = state.storage.as_ref() {
+    if let Some(storage) = state.storage() {
         let canonical = std::fs::canonicalize(&workspace)
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|_| workspace.clone());
@@ -168,7 +172,7 @@ pub(crate) async fn lease_refusal(state: &DaemonState, session_id: &str) -> Opti
 
 /// Prior user prompts of `session_id`, oldest first.
 pub async fn rewind_points(
-    state: &DaemonState,
+    state: &SessionControl,
     session_id: &str,
 ) -> Result<Vec<RewindPoint>, String> {
     ensure_live(state, session_id).await;
@@ -198,7 +202,7 @@ pub async fn rewind_points(
 /// Restore the session to just before `point` (see the module docs). It runs on a task of its
 /// own, so a client that goes away cannot leave the cut without its marker and redo stash.
 pub async fn rewind_to_message(
-    state: &DaemonState,
+    state: &SessionControl,
     session_id: &str,
     point: &RewindPoint,
     mode: RewindMode,
@@ -210,7 +214,7 @@ pub async fn rewind_to_message(
 }
 
 async fn rewind_now(
-    state: &DaemonState,
+    state: &SessionControl,
     session_id: &str,
     point: &RewindPoint,
     mode: RewindMode,
@@ -416,7 +420,7 @@ impl RedoRefusal {
 /// replaced (see `HistoryStore::redo_since`). Refused once a new turn has run.
 /// Runs on a task of its own, as [`rewind_to_message`] does.
 pub async fn redo_last_undo(
-    state: &DaemonState,
+    state: &SessionControl,
     session_id: &str,
 ) -> Result<RewindReport, RedoRefusal> {
     let (state, session_id) = (state.clone(), session_id.to_string());
@@ -425,7 +429,7 @@ pub async fn redo_last_undo(
         .map_err(|error| RedoRefusal::Unavailable(format!("redo task failed: {error}")))?
 }
 
-async fn redo_now(state: &DaemonState, session_id: &str) -> Result<RewindReport, RedoRefusal> {
+async fn redo_now(state: &SessionControl, session_id: &str) -> Result<RewindReport, RedoRefusal> {
     ensure_live(state, session_id).await;
     let live = state
         .get_session(session_id)
@@ -514,6 +518,37 @@ async fn redo_now(state: &DaemonState, session_id: &str) -> Result<RewindReport,
             ),
         });
     Ok(report)
+}
+
+#[cfg(test)]
+mod missing_session_tests {
+    use super::*;
+    use crate::scratch_state::scratch_daemon;
+
+    #[tokio::test]
+    async fn rewind_redo_and_points_of_a_missing_session_are_refused() {
+        let state = scratch_daemon().session_control();
+        let id = "rewind-absent";
+        let missing = format!("session '{id}' not found");
+        assert_eq!(rewind_points(&state, id).await.err(), Some(missing.clone()));
+        let point = RewindPoint {
+            text: "prompt".to_string(),
+            nth_from_end: 0,
+            created_at: now_iso(),
+            message_id: None,
+            history_revision: None,
+        };
+        assert_eq!(
+            rewind_to_message(&state, id, &point, RewindMode::Conversation)
+                .await
+                .err(),
+            Some(missing.clone())
+        );
+        assert_eq!(
+            redo_last_undo(&state, id).await.err(),
+            Some(RedoRefusal::Unavailable(missing))
+        );
+    }
 }
 
 #[cfg(test)]

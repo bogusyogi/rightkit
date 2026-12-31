@@ -6,6 +6,7 @@
 - A piped session uses the permission mode it was started with.
 - An effort chosen on a vendor route stays with its chat, and a setting that the folder's own config overrules is not applied live.
 - A side question in an in-process session goes through the session handle.
+- Rewind, redo and the rewind points of an in-process session go through `SessionControl`.
 
 ## 0.1.0
 

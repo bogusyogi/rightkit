@@ -39,6 +39,7 @@ pub mod drivers;
 pub mod orchestrator;
 pub mod plugins;
 pub mod router_seam;
+pub mod session_control;
 pub mod session_reader;
 pub mod session_release;
 pub mod telegram_task;

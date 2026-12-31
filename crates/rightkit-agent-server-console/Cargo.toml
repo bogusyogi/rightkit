@@ -22,7 +22,7 @@ rightkit-agent-server-runtime = { version = "0.1.0", path = "../rightkit-agent-s
 rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions" }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }

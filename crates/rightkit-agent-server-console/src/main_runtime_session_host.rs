@@ -1976,7 +1976,11 @@ impl SessionExecutionHost {
     ) -> Result<Vec<crate::api_sessions::rewind::RewindPoint>, String> {
         match self {
             Self::Inline(host) => {
-                crate::api_sessions::rewind::rewind_points(&host.state, session_id).await
+                crate::api_sessions::rewind::rewind_points(
+                    &host.state.session_control(),
+                    session_id,
+                )
+                .await
             }
             Self::Service(host) => host.client.rewind_points(session_id).await,
         }
@@ -1990,8 +1994,13 @@ impl SessionExecutionHost {
     ) -> Result<crate::api_sessions::rewind::RewindReport, String> {
         match self {
             Self::Inline(host) => {
-                crate::api_sessions::rewind::rewind_to_message(&host.state, session_id, point, mode)
-                    .await
+                crate::api_sessions::rewind::rewind_to_message(
+                    &host.state.session_control(),
+                    session_id,
+                    point,
+                    mode,
+                )
+                .await
             }
             Self::Service(host) => host.client.rewind_to(session_id, point, mode).await,
         }
@@ -2003,11 +2012,12 @@ impl SessionExecutionHost {
         session_id: &str,
     ) -> Result<crate::api_sessions::rewind::RewindReport, String> {
         match self {
-            Self::Inline(host) => {
-                crate::api_sessions::rewind::redo_last_undo(&host.state, session_id)
-                    .await
-                    .map_err(|refusal| refusal.message())
-            }
+            Self::Inline(host) => crate::api_sessions::rewind::redo_last_undo(
+                &host.state.session_control(),
+                session_id,
+            )
+            .await
+            .map_err(|refusal| refusal.message()),
             Self::Service(host) => host.client.redo(session_id).await,
         }
     }

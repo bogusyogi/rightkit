@@ -38,6 +38,10 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(rightkit_agent_engine_attention::attention_routes())
         .merge(browser_workspace_routes)
         .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
+        .merge(
+            rightkit_agent_server_session_routes::api_sessions::rewind_routes()
+                .with_state(state.session_control()),
+        )
         .merge(compaction_archive_routes())
         .merge(context_fold_routes().with_state(state.session_reader()))
         .merge(side_question_routes().with_state(state.session_reader()))
@@ -206,6 +210,45 @@ mod fold_route_tests {
                 .await
                 .expect("session route");
             assert_eq!(admitted.status(), StatusCode::CONFLICT);
+        }
+    }
+
+    #[tokio::test]
+    async fn rewind_routes_stay_behind_the_token() {
+        let id = "router-rewind";
+        let state = scratch_daemon();
+        let root = std::env::temp_dir();
+        drop(state.create_session(id, None, &root.to_string_lossy(), "rewind", None));
+        let router = build_router(state);
+        let point = r#"{"point":{"text":"p","nthFromEnd":0,"createdAt":"c"}}"#;
+        let routes = [
+            ("POST", "rewind", point, StatusCode::CONFLICT),
+            ("POST", "redo", "", StatusCode::CONFLICT),
+            ("GET", "rewind/points", "", StatusCode::OK),
+        ];
+        for (method, route, body, expected) in routes {
+            let request = |bearer: Option<&str>| {
+                let mut request = Request::builder()
+                    .method(method)
+                    .uri(format!("/sessions/{id}/{route}"))
+                    .header("content-type", "application/json");
+                if let Some(token) = bearer {
+                    request = request.header("authorization", format!("Bearer {token}"));
+                }
+                request.body(Body::from(body)).expect("session request")
+            };
+            let refused = router
+                .clone()
+                .oneshot(request(None))
+                .await
+                .expect("session route");
+            assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "{route}");
+            let admitted = router
+                .clone()
+                .oneshot(request(Some("test-token")))
+                .await
+                .expect("session route");
+            assert_eq!(admitted.status(), expected, "{route}");
         }
     }
 }
