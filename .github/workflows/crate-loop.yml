@@ -67,7 +67,8 @@ jobs:
             *) echo "::error::commit $COMMIT is not on branch $LANE ($status), give the branch you pushed it to as the lane"; exit 1 ;;
           esac
       # The other runs say their system, commit and lane in their names. Nothing here fails the run except finding a newer commit
-      # already under way: if GitHub cannot be asked, no run is replaced.
+      # already admitted and under way: if GitHub cannot be asked, no run is replaced. Starting this workflow takes write access to
+      # the repository, and whoever has it can cancel any run directly, so a lane gives nobody a power they lack.
       - name: Step aside for a later commit of this lane, and replace runs of earlier ones
         if: ${{ inputs.lane != '' }}
         run: |
@@ -81,7 +82,13 @@ jobs:
             other=${BASH_REMATCH[2]}
             status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$other" --jq .status 2>/dev/null) || continue
             if [[ "$status" == "ahead" ]]; then
-              echo "::error::run $id already builds $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
+              # Only a run that has itself been admitted counts: one still being checked may yet be refused, and then neither would build.
+              # If it is admitted later, it replaces this run then.
+              admitted=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "admit") | .conclusion' 2>/dev/null) || admitted=""
+              if [[ "$admitted" == "success" ]]; then
+                echo "::error::run $id already builds $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
+              fi
+              continue
             fi
             [[ "$status" == "behind" ]] && older+=("$id")
           done <<<"$runs"
