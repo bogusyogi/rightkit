@@ -588,6 +588,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     keepCoveredComments,
     commentPlacesRef,
     hadCommentsRef,
+    commentsRef,
   } = useCommentManagement({
     commentsProp,
     onCommentDelete,
@@ -803,8 +804,12 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   useEffect(() => {
     if (state.isLoading || !history.state) return;
     const view = pagedEditorRef.current?.getView();
-    if (view) setPmState(view.state);
-  }, [state.isLoading, history.state]);
+    if (view) {
+      setPmState(view.state);
+      // A new editor state starts from the suggestion plugin's mount-time mode, so the current mode is carried over.
+      setSuggestionMode(editingMode === 'suggesting', view.state, view.dispatch, author);
+    }
+  }, [state.isLoading, history.state, editingMode, author]);
 
   // Auto-open the sidebar once if the loaded document already has tracked changes.
   useCommentLifecycle({
@@ -1080,6 +1085,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     editorContentRef,
     i18n,
     readOnly,
+    inBodyText: !hfEditPosition,
     keepCoveredComments,
     onAddComment: useCallback(
       ({ from, to, yPos }: { from: number; to: number; yPos: number | null }) => {
@@ -1159,6 +1165,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     loadParsedDocument,
     loadBuffer,
     comments,
+    commentsRef,
     setComments,
     editComments,
     keepCoveredComments,

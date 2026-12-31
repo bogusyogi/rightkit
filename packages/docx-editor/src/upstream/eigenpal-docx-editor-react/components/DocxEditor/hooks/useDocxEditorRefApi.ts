@@ -40,6 +40,7 @@ export function useDocxEditorRefApi({
   loadParsedDocument,
   loadBuffer,
   comments,
+  commentsRef,
   setComments,
   editComments,
   keepCoveredComments,
@@ -59,8 +60,10 @@ export function useDocxEditorRefApi({
   setZoom: (zoom: number) => void;
   scrollPageInfo: { currentPage: number; totalPages: number; visible: boolean };
   loadParsedDocument: (doc: Document) => void;
-  loadBuffer: (buffer: DocxInput) => Promise<void>;
+  loadBuffer: (buffer: DocxInput) => Promise<boolean>;
   comments: Comment[];
+  /** The list as the last change left it: a reply to a comment added in the same tick finds it. */
+  commentsRef: React.RefObject<Comment[]>;
   setComments: React.Dispatch<React.SetStateAction<Comment[]>>;
   /** A change of the comments alone, which the host must save too. */
   editComments: React.Dispatch<React.SetStateAction<Comment[]>>;
@@ -95,11 +98,14 @@ export function useDocxEditorRefApi({
       openPrintPreview: handleDirectPrint,
       print: handleDirectPrint,
       loadDocument: loadParsedDocument,
-      loadDocumentBuffer: loadBuffer,
+      loadDocumentBuffer: async (buffer: DocxInput) => {
+        await loadBuffer(buffer);
+      },
 
       addComment: (options) => {
         const view = pagedEditorRef.current?.getView();
-        if (!view) return null;
+        // A read-only view drops every document change, so nothing may be recorded as done.
+        if (!view || !view.editable) return null;
         const { schema } = view.state;
         if (!schema.marks.comment) return null;
 
@@ -131,7 +137,7 @@ export function useDocxEditorRefApi({
       },
 
       replyToComment: (commentId, text, authorName) => {
-        if (!comments.some((c) => c.id === commentId)) return null;
+        if (!commentsRef.current.some((c) => c.id === commentId)) return null;
         const reply = createComment(text, authorName, commentId);
         editComments((prev) => [...prev, reply]);
         return reply.id;
@@ -143,7 +149,7 @@ export function useDocxEditorRefApi({
 
       proposeChange: (options) => {
         const view = pagedEditorRef.current?.getView();
-        if (!view) return false;
+        if (!view || !view.editable) return false;
         const { schema } = view.state;
         if (!schema.marks.deletion || !schema.marks.insertion) return false;
 
@@ -219,7 +225,7 @@ export function useDocxEditorRefApi({
 
       applyFormatting: (options) => {
         const view = pagedEditorRef.current?.getView();
-        if (!view) return false;
+        if (!view || !view.editable) return false;
         const { schema } = view.state;
 
         const range = findParaIdRange(view.state.doc, options.paraId);
@@ -327,7 +333,7 @@ export function useDocxEditorRefApi({
 
       setParagraphStyle: (options) => {
         const view = pagedEditorRef.current?.getView();
-        if (!view) return false;
+        if (!view || !view.editable) return false;
 
         const range = findParaIdRange(view.state.doc, options.paraId);
         if (!range) return false;

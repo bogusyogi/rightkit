@@ -66,7 +66,8 @@ export function useFileIO({
   onError: ((error: Error) => void) | undefined;
   onPrint: (() => void) | undefined;
   onDocumentNameChange: ((name: string) => void) | undefined;
-  loadBuffer: (buffer: DocxInput) => Promise<void>;
+  /** Resolves true only when the buffer became the open document. */
+  loadBuffer: (buffer: DocxInput) => Promise<boolean>;
   getActiveEditorView: () => EditorView | null | undefined;
   focusActiveEditor: () => void;
 }) {
@@ -281,8 +282,8 @@ body { background: white; }
       try {
         const result = await readDocxFileFromInput(event.nativeEvent);
         if (!result) return;
-        await loadBuffer(result.buffer);
-        onDocumentNameChange?.(result.name);
+        const opened = await loadBuffer(result.buffer);
+        if (opened) onDocumentNameChange?.(result.name);
       } catch (error) {
         onError?.(error instanceof Error ? error : new Error('Failed to open document'));
       }

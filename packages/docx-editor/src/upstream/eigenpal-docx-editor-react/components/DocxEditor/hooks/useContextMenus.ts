@@ -59,6 +59,7 @@ export function useContextMenus({
   editorContentRef,
   i18n,
   readOnly,
+  inBodyText,
   keepCoveredComments,
   onAddComment,
 }: {
@@ -70,6 +71,8 @@ export function useContextMenus({
   i18n: Translations | undefined;
   /** Read mode offers only what leaves the text alone. */
   readOnly: boolean;
+  /** False while a header or footer is the active editor: a comment is anchored in the body only. */
+  inBodyText: boolean;
   /** Called before a comment mark is put on a range. */
   keepCoveredComments: (from: number, to: number) => void;
   onAddComment: (range: { from: number; to: number; yPos: number | null }) => void;
@@ -237,7 +240,7 @@ export function useContextMenus({
         dividerAfter: !contextMenu.hasSelection && !contextMenu.cursorInTable,
       },
     ];
-    if (contextMenu.hasSelection) {
+    if (contextMenu.hasSelection && inBodyText) {
       items.push({
         action: 'addComment',
         label: 'Comment',
@@ -279,6 +282,7 @@ export function useContextMenus({
     contextMenu.tableContext,
     i18n,
     readOnly,
+    inBodyText,
     t,
   ]);
 
@@ -377,6 +381,7 @@ export function useContextMenus({
           openSplitCellDialog();
           break;
         case 'addComment': {
+          if (!inBodyText) break;
           const { from, to } = view.state.selection;
           if (from === to) break;
           // Compute Y position BEFORE dispatching — the dispatch triggers a
@@ -407,6 +412,7 @@ export function useContextMenus({
       editorContentRef,
       keepCoveredComments,
       onAddComment,
+      inBodyText,
     ]
   );
 
