@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.4
+
+- Changed: focus rings take react-shell's `--rk-focus-width` (1px, was 2px).
+
 ## 0.9.3
 
 - Fix: `./path-lists-logic` (`useBlockedApps`) replaces React 19.2-only `useEffectEvent` with a ref-backed callback updated after commit, restoring React 18 compatibility within the declared `>=18 <21` peer range.
