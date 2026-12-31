@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Changed: `.cmd` and `.bat` are not document formats any more. Windows runs them on double-click, and an app that registers this table took that over.
+
 ## 0.4.2
 
 - Fixed: a saved theme that no longer ships forced the reading column on every load, over a saved full width. The reading width is now full unless the user chose the column.

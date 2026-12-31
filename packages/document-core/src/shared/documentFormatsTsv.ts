@@ -66,8 +66,6 @@ zsh	txt
 fish	txt
 ps1	txt
 psm1	txt
-bat	txt
-cmd	txt
 sql	txt
 lua	txt
 pl	txt
