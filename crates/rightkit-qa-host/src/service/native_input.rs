@@ -408,7 +408,10 @@ pub fn run(t: &NativeTarget, params: &Value) -> Result<Value, Box<ServiceError>>
                 t.label
             )));
         }
-        Finder::Own(_) => {
+        Finder::Panel(find) if super::session::current().is_some_and(|s| s.hidden) => {
+            return super::panel_input::run(t, find, params);
+        }
+        Finder::Own(_) | Finder::Panel(_) => {
             return Err(bad(format!(
                 "native input is only for windows registered with native_window_in; '{}' is not",
                 t.label

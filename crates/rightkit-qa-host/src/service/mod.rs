@@ -24,6 +24,8 @@ mod orders;
 mod owner;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod page;
+#[cfg(windows)]
+mod panel_input;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod position;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -181,6 +183,23 @@ impl<R: Runtime> Control<R> {
         self
     }
 
+    /// Windows only. Registers a panel this process paints itself, such as a dictation pill, that
+    /// its test build never shows and that answers posted pointer messages (`offscreen-qa` in
+    /// `rightkit-overlay-win`). It is `native_window`, and in a hidden owner session
+    /// `native_input` also takes `move`, `click` and `leave` for it, with
+    /// `target: {across, down}`: parts of its width and height, from 0 to 1.
+    #[cfg(windows)]
+    pub fn native_panel(mut self, label: &'static str, find: fn() -> Option<isize>) -> Self {
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::Panel(find),
+        });
+        self
+    }
+    #[cfg(not(windows))]
+    pub fn native_panel(self, _label: &'static str, _find: fn() -> Option<isize>) -> Self {
+        self
+    }
     #[cfg(not(windows))]
     pub fn native_window(self, _label: &'static str, _find: fn() -> Option<isize>) -> Self {
         self

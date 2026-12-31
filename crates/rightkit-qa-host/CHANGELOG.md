@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- New, Windows: `native_panel` registers a panel the app paints itself. In a hidden session `native_input` moves the pointer on it, clicks it and leaves it, with `target: {across, down}` as parts of its size. HeardRight's test script did this on its own. The panel must answer posted pointer messages while hidden, as `offscreen-qa` in rightkit-overlay-win makes it do.
+
 ## 0.4.3
 
 - New: `QaApp::LEFT_OUT` names folders of a data root that a session does not copy. Every open copied and hashed the whole root; HeardRight's 1.8 GB of saved recordings made an open take over 70 s. The originals stay in the held data and come back with it.
