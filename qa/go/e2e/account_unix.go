@@ -21,6 +21,8 @@ type Account struct {
 	Home     string
 	switched bool
 	lock     *os.File
+
+	tester bool
 }
 
 func lookupAccount(name string) (*Account, error) {
@@ -96,6 +98,9 @@ func (a *Account) release() {
 }
 
 func (a *Account) StateRoot() string {
+	if a.tester {
+		return testerStateRoot(a.Home)
+	}
 	return filepath.Join(a.Home, ".local", "share", product.Vendor, product.Name)
 }
 

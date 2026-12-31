@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5
+
+- Added: `right-ctl qa second --app <name>` starts the dev app once more beside the session's running one and answers `{"second": {"code": N}}`, for the test of a single-instance app. The start gets a launch file of its own and the argument `--qa-session-second`: the dev entry admits it as it admits `--qa-session`, takes no hold of its own, and runs the app. A start that has not ended in 30 seconds is stopped.
+
 ## 0.5.4
 
 - `right-ctl qa close` waits up to 60 s, not 10, for processes the dev app started: a browser that is still closing on a loaded computer is no failure. One that stays is still reported.

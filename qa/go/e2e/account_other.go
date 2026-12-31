@@ -19,6 +19,8 @@ type Account struct {
 	GID  int
 	Home string
 	lock *os.File
+
+	tester bool
 }
 
 func claimAccount(t testing.TB) *Account {
@@ -46,6 +48,9 @@ func (a *Account) release() {
 }
 
 func (a *Account) StateRoot() string {
+	if a.tester {
+		return testerStateRoot(a.Home)
+	}
 	return filepath.Join(os.Getenv("LOCALAPPDATA"), product.Vendor, product.Name)
 }
 
