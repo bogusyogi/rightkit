@@ -17,19 +17,19 @@ path = "src/lib.rs"
 route-sources = []
 
 [dependencies]
-rightkit-agent-server-session-routes = { version = "0.2.0", path = "../rightkit-agent-server-session-routes" }
+rightkit-agent-server-session-routes = { version = "0.2.1", path = "../rightkit-agent-server-session-routes" }
 rightkit-agent-server-collaboration = { version = "0.2.0", path = "../rightkit-agent-server-collaboration" }
 rightkit-agent-server-runtime = { version = "0.3.0", path = "../rightkit-agent-server-runtime" }
 rightkit-agent-server-extensions = { version = "0.3.0", path = "../rightkit-agent-server-extensions" }
 rightkit-agent-server-automation = { version = "0.2.0", path = "../rightkit-agent-server-automation" }
 rightkit-agent-server-projects = { version = "0.2.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.2.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.6", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-state = { version = "0.1.7", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.4", path = "../rightkit-agent-server-launch" }
-rightkit-agent-server-live = { version = "0.1.2", path = "../rightkit-agent-server-live" }
+rightkit-agent-server-live = { version = "0.1.3", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-tools = { version = "0.1.0", path = "../rightkit-agent-server-tools" }
 rightkit-agent-server-stores = { version = "0.1.2", path = "../rightkit-agent-server-stores" }
-rightkit-agent-server-provider = { version = "0.1.0", path = "../rightkit-agent-server-provider" }
+rightkit-agent-server-provider = { version = "0.1.1", path = "../rightkit-agent-server-provider" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }
 rightkit-agent-server-context = { version = "0.1.1", path = "../rightkit-agent-server-context" }
 rightkit-agent-server-config = { version = "0.1.1", path = "../rightkit-agent-server-config" }
@@ -38,7 +38,7 @@ rightkit-agent-server-host = { version = "0.7.6", path = "../rightkit-agent-serv
 rightkit-agent-server-contract = { version = "0.1.2", path = "../rightkit-agent-server-contract" }
 rightkit-agent-plugins = { version = "0.2.0", path = "../rightkit-agent-plugins" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
-rightkit-agent-engine-core = { version = "0.5.0", path = "../rightkit-agent-engine-core" }
+rightkit-agent-engine-core = { version = "0.5.3", path = "../rightkit-agent-engine-core" }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-agent-telemetry = { version = "0.1.1", path = "../rightkit-agent-telemetry" }
 rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
@@ -48,7 +48,7 @@ rightkit-evidence = { version = "0.1.1", path = "../rightkit-evidence" }
 rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", features = ["execution"] }
 rightkit-agent-engine-storage = { version = "0.4.0", path = "../rightkit-agent-engine-storage", features = ["workflow"] }
 rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
-rightkit-agent-skills = { version = "0.3.0", path = "../rightkit-agent-skills" }
+rightkit-agent-skills = { version = "0.3.2", path = "../rightkit-agent-skills" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tokio = { workspace = true }
@@ -57,4 +57,4 @@ tracing = { version = "0.1" }
 
 [dev-dependencies]
 tempfile = { version = "3" }
-rightkit-agent-server-state = { version = "0.1.6", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-state = { version = "0.1.7", path = "../rightkit-agent-server-state", features = ["test-support"] }

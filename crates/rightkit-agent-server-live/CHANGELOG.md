@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `LiveSession` gains `chat_warm`.
+
 ## 0.1.2
 
 - `SessionReader` gains `list` and `storage`.

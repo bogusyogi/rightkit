@@ -779,6 +779,11 @@ impl DaemonState {
         let cost_usd: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(None));
         let cost_billed: Arc<std::sync::atomic::AtomicBool> = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cache_warmth: Arc<Mutex<Option<CacheWarmth>>> = Arc::new(Mutex::new(None));
+        // `/warm` is off in a new chat. The engine task reads what a resumed chat had.
+        let chat_warm = Arc::new(rightkit_agent_engine_core::chat_warm::ChatWarm::new(false));
+        let warm_storage = self.storage.clone();
+        let warm_session_id = id.to_string();
+        let chat_warm_for_engine = chat_warm.clone();
         let rendered_system_prompt: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let rendered_system_prompt_for_task = rendered_system_prompt.clone();
         // An explicit session route or a qualified Direct route can start the native engine without a
@@ -1882,6 +1887,15 @@ impl DaemonState {
         }
         engine.set_mcp(mcp_manager);
         engine.set_context_tool_dispatcher(Arc::new(crate::code_mode_context::CodeModeContextAdapter));
+        let mut warm_switched = chat_warm_for_engine.switched();
+        if let Some(store) = warm_storage {
+        let row = store.lock().await.get_session(&warm_session_id).ok().flatten();
+        let config = row.and_then(|row| serde_json::from_str::<serde_json::Value>(&row.config_json).ok());
+        if config.is_some_and(|config| config.get("keepWarm").is_some()) {
+        chat_warm_for_engine.set(true);
+        }
+        }
+        engine.set_chat_warm(chat_warm_for_engine.clone());
         // A204: opt-in per-turn git checkpoint and auto-commit on exit. Both
         // stay off unless the merged config opts in AND this session resolved
         // the workspace as explicitly Trusted (an untrusted project's own
@@ -1916,6 +1930,7 @@ impl DaemonState {
         while let Ok(request) = rewind_rx.try_recv() {
         request.apply(&mut engine);
         }
+        chat_warm_for_engine.publish(engine.keep_warm_quote());
         let cache_ping_in = engine.cache_ping_in();
         tokio::select! {
         _ = compaction_wake_notify.notified() => {
@@ -2287,6 +2302,8 @@ impl DaemonState {
         () = tokio::time::sleep(cache_ping_in.unwrap_or_default()), if cache_ping_in.is_some() => {
         engine.keep_cache_warm().await;
         }
+        // `/warm` moved the switch: look again at when the next idle request is due.
+        Ok(()) = warm_switched.changed() => {}
         Some(command) = side_question_rx.recv() => {
         let result = engine.answer_side_question(&command.question).await;
         let _ = command.response.send(result);
@@ -2614,6 +2631,7 @@ impl DaemonState {
         // the real count instead of a hardcoded zero.
         let live = Arc::new(LiveSession {
         cache_warmth: cache_warmth.clone(),
+        chat_warm,
         rendered_system_prompt,
         tool_catalog,
         inference_selection: Arc::new(Mutex::new(options.inference_selection)),

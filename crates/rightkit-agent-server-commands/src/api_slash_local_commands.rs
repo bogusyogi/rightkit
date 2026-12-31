@@ -56,6 +56,69 @@ pub(crate) async fn command_pwd(state: &DaemonState, session_id: Option<&str>) -
     }
 }
 
+// ── /warm ───────────────────────────────────────────────────────────────────
+
+/// `/warm [off]`: keep this chat's prompt cache alive while it is idle. The choice is the
+/// session's: kept in its row, so it survives a restart, and read by its engine.
+pub(crate) async fn command_warm(
+    state: &DaemonState,
+    args: &[String],
+    session_id: Option<&str>,
+) -> CommandResult {
+    let Some(session_id) = session_id else {
+        return need_session("warm");
+    };
+    let on = match args {
+        [] => true,
+        [word] if word == "on" => true,
+        [word] if word == "off" => false,
+        _ => return fail("usage: /warm [off]"),
+    };
+    let live = match state.get_session(session_id) {
+        Some(live) => live,
+        None => match state.resume_session(session_id).await {
+            Some(live) => live,
+            None => return fail("Cannot open this chat."),
+        },
+    };
+    // Waited for in both directions: the engine has then read the row, so it cannot undo this.
+    let answer = live.chat_warm.answer().await;
+    let quote = match (on, answer) {
+        (false, _) => None,
+        (true, Some(Ok(quote))) => Some(quote),
+        (true, Some(Err(why))) => return fail(format!("/warm is not possible here: {why}.")),
+        (true, None) => return fail("/warm: this chat is still starting; try again."),
+    };
+    if let Some(storage) = state.storage.as_ref() {
+        let now = crate::api::now_iso();
+        let saved = storage.lock().await.update_session_config_string(
+            session_id,
+            "keepWarm",
+            on.then_some("on"),
+            &now,
+        );
+        if !matches!(saved, Ok(true)) {
+            return fail("Could not save the choice for this chat; nothing changed.");
+        }
+    }
+    live.chat_warm.set(on);
+    let Some(quote) = quote else {
+        return ok("Keep-warm is off for this chat.");
+    };
+    let (tokens, what) = if quote.tokens > 0 {
+        (quote.tokens, "each for this chat now")
+    } else {
+        (10_000, "for every 10,000 tokens of history")
+    };
+    let usd = quote.read_per_1k * tokens as f64 / 1_000.0;
+    ok(format!(
+        "Keep-warm is on for this chat. While it is idle and you are attached, its last request \
+         is sent again with no output before the one-hour cache expires. Idle requests cost \
+         money: about ${usd:.4} {what}, counted in the chat's total. A few in a row at most, none \
+         for a history under 10,000 tokens. /warm off turns it off."
+    ))
+}
+
 // ── /rename and /title ──────────────────────────────────────────────────────
 
 pub(crate) async fn command_rename(

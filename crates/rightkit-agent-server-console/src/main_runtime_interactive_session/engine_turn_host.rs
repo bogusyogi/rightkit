@@ -145,6 +145,8 @@ pub(in super::super) struct EngineTurnHost {
     pub(in super::super) permission_mode: std::sync::Mutex<rightkit_agent_policy::PermissionMode>,
     /// Cached goal projection for the footer; refreshed through the canonical session API.
     pub(in super::super) goal_chip: std::sync::Mutex<Option<String>>,
+    /// `/warm` of the chat in view, read from its session row with the nav.
+    pub(in super::super) keeps_warm: std::sync::atomic::AtomicBool,
     pub(in super::super) followup_prompt: std::sync::Mutex<Option<String>>,
 }
 
@@ -282,6 +284,7 @@ impl EngineTurnHost {
             )),
             permission_mode: std::sync::Mutex::new(rightkit_agent_policy::PermissionMode::Ask),
             goal_chip: std::sync::Mutex::new(None),
+            keeps_warm: std::sync::atomic::AtomicBool::new(false),
             followup_prompt: std::sync::Mutex::new(None),
         }
     }

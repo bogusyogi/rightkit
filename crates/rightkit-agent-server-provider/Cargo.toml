@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-server-provider"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Provider requests, inference routing, credential broker and background completions"
@@ -20,7 +20,7 @@ rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-se
 rightkit-agent-server-host = { version = "0.7.2", path = "../rightkit-agent-server-host" }
 rightkit-agent-server-contract = { version = "0.1.1", path = "../rightkit-agent-server-contract" }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol" }
-rightkit-agent-engine-core = { version = "0.5.0", path = "../rightkit-agent-engine-core" }
+rightkit-agent-engine-core = { version = "0.5.3", path = "../rightkit-agent-engine-core" }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_providers-os-keyring", "agent_providers-host-env", "agent_router", "agent_router-os-keyring"] }
 rightkit-memory-client = { version = "0.5.0", path = "../rightkit-memory-client", features = ["agent_host"] }
 rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }

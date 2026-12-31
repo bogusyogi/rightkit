@@ -280,6 +280,7 @@ pub async fn list_sessions(
                     "activeSkills": cfg.get("activeSkills").cloned().unwrap_or(serde_json::json!([])),
                     "workspaceTrust": cfg.get("workspaceTrust").cloned().unwrap_or_else(|| serde_json::json!("untrusted")),
                     "effort": cfg.get("effort").cloned().unwrap_or(serde_json::Value::Null),
+                    "keepWarm": cfg.get("keepWarm").is_some(),
                     "tags": serde_json::from_str::<Vec<String>>(&r.tags).unwrap_or_default(),
                     // Dormant sessions have no in-memory UsageAccount; cost is
                     // not persisted (only tracked while the session is live),

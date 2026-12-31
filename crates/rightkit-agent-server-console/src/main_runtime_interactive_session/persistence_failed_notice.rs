@@ -2047,6 +2047,12 @@ impl EngineTurnHost {
             .filter(|model| !model.is_empty())
             .unwrap_or(&local_model)
             .to_string();
+        self.keeps_warm.store(
+            active_row
+                .and_then(|r| r.get("keepWarm").and_then(serde_json::Value::as_bool))
+                .unwrap_or(false),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let root_cost_billed = active_row
             .and_then(|r| r.get("costBilled").and_then(serde_json::Value::as_bool))
             .unwrap_or(false);

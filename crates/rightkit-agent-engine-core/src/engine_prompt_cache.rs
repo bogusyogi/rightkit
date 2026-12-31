@@ -150,10 +150,7 @@ impl SessionEngine {
             .with_tool_promotion_hash(promotion.finish())
             .with_cache_coverage(cache_eligible, coverage_estimate);
         // The lifetime this request asks for, as the request loop chose it; none for `None`.
-        match super::engine_loop::cache_retention_for(
-            self.subagent_role.is_some(),
-            self.conduit.human_subscriber_count(),
-        ) {
+        match self.cache_retention() {
             crate::llm::CacheRetention::Long => {
                 self.prompt_cache_break
                     .note_cache_ttl_ms(crate::prompt_cache_break::CACHE_TTL_1HOUR_MS);

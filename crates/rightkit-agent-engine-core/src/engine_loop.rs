@@ -1006,10 +1006,7 @@ impl SessionEngine {
             // one-shot review and any other unattended loop sends its next request within seconds:
             // the 5-minute write covers every read it will make.
             self.request_began = Some((std::time::Instant::now(), std::time::SystemTime::now()));
-            let request_cache_retention = cache_retention_for(
-                self.subagent_role.is_some(),
-                self.conduit.human_subscriber_count(),
-            );
+            let request_cache_retention = self.cache_retention();
             // Set when the provider transport re-sent this request for a status (a 429 or 5xx at
             // stream establishment, or a rate limit or overload event before any content: its
             // own ladder). A status error that ladder gave up on is not replayed by the stream
@@ -2070,9 +2067,53 @@ impl SessionEngine {
         messages
     }
 
+    pub fn set_chat_warm(&mut self, warm: std::sync::Arc<crate::chat_warm::ChatWarm>) {
+        self.chat_warm = Some(warm);
+    }
+
+    fn chat_asked_warm(&self) -> bool {
+        self.chat_warm.as_ref().is_some_and(|warm| warm.is_on())
+    }
+
+    /// The host's option for every chat, or `/warm` for this one.
+    fn keeps_warm(&self) -> bool {
+        crate::harness_options::keep_warm() || self.chat_asked_warm()
+    }
+
+    /// The cache lifetime a request of this session asks for: `/warm` needs the hour.
+    pub(crate) fn cache_retention(&self) -> crate::llm::CacheRetention {
+        if self.chat_asked_warm() && self.subagent_role.is_none() {
+            return crate::llm::CacheRetention::Long;
+        }
+        cache_retention_for(
+            self.subagent_role.is_some(),
+            self.conduit.human_subscriber_count(),
+        )
+    }
+
+    /// What `/warm` would cost here, or why it cannot work with this provider or model.
+    pub fn keep_warm_quote(&self) -> crate::chat_warm::WarmAnswer {
+        if !self.llm.can_request_no_output() {
+            return Err("this provider does not take a request for no output");
+        }
+        let prices = self.usage.current_prices();
+        let Some((read, _)) = prices.cache_per_1k.filter(|_| prices.priced) else {
+            return Err("this model has no known cache price");
+        };
+        let now = (std::time::Instant::now(), std::time::SystemTime::now());
+        if crate::warm_cache::WarmCache::new(now, 1_000_000, &prices).is_none() {
+            return Err("with this model's prices an idle request costs more than it saves");
+        }
+        Ok(crate::chat_warm::WarmQuote {
+            read_per_1k: read,
+            tokens: self.usage.context_tokens,
+        })
+    }
+
     /// `keep_warm`: how long until the cached history of this idle chat has to be used again.
     pub fn cache_ping_in(&self) -> Option<std::time::Duration> {
         self.warm_cache
+            .filter(|_| self.keeps_warm())
             .map(|warm| warm.due_in(crate::harness_options::keep_warm_after()))
     }
 
@@ -2081,6 +2122,9 @@ impl SessionEngine {
     /// untouched; the cost is counted. Any failure ends the pings until the next turn.
     pub async fn keep_cache_warm(&mut self) {
         const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+        if !self.keeps_warm() {
+            return;
+        }
         let Some(warm) = self.warm_cache.take() else {
             return;
         };
@@ -2163,10 +2207,7 @@ impl SessionEngine {
             attachments: Vec::new(),
         });
         let metadata = LlmRequestMetadata {
-            cache_retention: Some(cache_retention_for(
-                self.subagent_role.is_some(),
-                self.conduit.human_subscriber_count(),
-            )),
+            cache_retention: Some(self.cache_retention()),
             ..LlmRequestMetadata::default()
         };
         let response = self

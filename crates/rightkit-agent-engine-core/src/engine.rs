@@ -526,6 +526,8 @@ pub struct SessionEngine {
     request_began: Option<(std::time::Instant, std::time::SystemTime)>,
     /// `keep_warm`: the cached history to keep alive while the chat is idle.
     warm_cache: Option<crate::warm_cache::WarmCache>,
+    /// `/warm`: this chat's own switch, shared with its session.
+    pub(crate) chat_warm: Option<std::sync::Arc<crate::chat_warm::ChatWarm>>,
     /// Fold-away tokens below which the priced trigger does not fire again after an attempt that
     /// did not compact. Zero after a compaction.
     priced_retry_floor: u64,
@@ -1255,6 +1257,7 @@ impl SessionEngine {
             replies_seen: 0,
             request_began: None,
             warm_cache: None,
+            chat_warm: None,
             priced_retry_floor: 0,
             compacting_for_price: false,
             standing_rules: None,

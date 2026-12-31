@@ -801,6 +801,11 @@ pub trait TurnHost: Send + Sync + 'static {
     ) -> impl std::future::Future<Output = Result<String, String>> {
         async move { Err("settings are unavailable for this host".into()) }
     }
+    /// Whether `/warm` is on for the chat in view.
+    fn keeps_warm(&self) -> bool {
+        false
+    }
+
     /// D6: the footer chip for the active chat's goal, if one is open.
     fn goal_chip(&self) -> Option<String> {
         None

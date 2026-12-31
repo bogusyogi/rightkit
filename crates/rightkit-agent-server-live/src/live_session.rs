@@ -57,6 +57,8 @@ pub struct LiveSession {
     pub rendered_system_prompt: Arc<Mutex<Option<String>>>,
     /// Latest cached prefix of this session's provider requests (see [`CacheWarmth`]).
     pub cache_warmth: Arc<Mutex<Option<CacheWarmth>>>,
+    /// `/warm`: whether this chat keeps its cache warm, shared with its engine.
+    pub chat_warm: Arc<rightkit_agent_engine_core::chat_warm::ChatWarm>,
     pub id: String,
     pub title: Arc<Mutex<String>>,
     pub model: Arc<Mutex<String>>,

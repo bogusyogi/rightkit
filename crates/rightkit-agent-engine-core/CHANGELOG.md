@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- New `chat_warm`: one chat can keep its prompt cache alive while idle, whatever the host's `keep_warm` option says, and its requests then ask for the one-hour cache.
+
 ## 0.5.2
 
 - In a restored session the answer of a tool that is no longer installed counts as remote content.

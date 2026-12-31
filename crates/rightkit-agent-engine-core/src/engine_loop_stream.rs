@@ -38,9 +38,7 @@ impl SessionEngine {
         self.warm_cache = self
             .request_began
             .filter(|_| {
-                crate::harness_options::keep_warm()
-                    && retention == crate::llm::CacheRetention::Long
-                    && self.llm.can_request_no_output()
+                retention == crate::llm::CacheRetention::Long && self.llm.can_request_no_output()
             })
             .and_then(|began| {
                 crate::warm_cache::WarmCache::new(began, cached, &self.usage.current_prices())

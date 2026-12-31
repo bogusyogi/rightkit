@@ -209,6 +209,7 @@ pub fn session_row(s: &LiveSession) -> serde_json::Value {
         "status": if s.live_turn_handle.is_active() { "running" } else { "idle" },
         "workspaceTrust": workspace_trust_label(s.workspace_trust),
         "effort": effort,
+        "keepWarm": s.chat_warm.is_on(),
         "providerId": provider_id,
         "thinkingBudgetTokens": s.thinking_budget_tokens,
         "disableThinking": s.disable_thinking,

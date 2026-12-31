@@ -3,6 +3,7 @@
 ## 0.1.7
 
 - Follows `rightkit-agent-server-host` 0.7.9.
+- A resumed chat keeps its `/warm` choice.
 
 ## 0.1.6
 

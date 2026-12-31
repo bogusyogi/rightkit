@@ -96,6 +96,7 @@ pub mod tool_output_stream;
 pub use rightkit_agent_compaction::tool_result_store;
 pub use rightkit_agent_compaction::transcript;
 pub use rightkit_agent_compaction::usage;
+pub mod chat_warm;
 pub(crate) use rightkit_agent_compaction::warm_cache;
 pub(crate) use rightkit_agent_turn_recovery::tool_policy;
 pub(crate) use rightkit_agent_turn_recovery::transcript_plumbing;

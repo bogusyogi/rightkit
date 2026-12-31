@@ -266,7 +266,10 @@ impl LlmClient for ProviderLlmClient {
         let (text, reasoning) = sanitize_provider_content(
             turn.text,
             turn.reasoning,
-            !turn.tool_calls.is_empty() || is_output_limit_finish(&turn.finish_reason),
+            !turn.tool_calls.is_empty()
+                || is_output_limit_finish(&turn.finish_reason)
+                // A request for no output (the idle cache ping) is answered with usage alone.
+                || request_metadata.max_output_tokens == Some(0),
         )?;
 
         Ok(LlmResponse {

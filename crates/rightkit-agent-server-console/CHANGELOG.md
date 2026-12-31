@@ -3,6 +3,7 @@
 ## 0.1.6
 
 - Adds a provider of one's own from the wizard: name, address, protocol, key and ticked models. The key goes to the keychain, or to `.env` on a host without one.
+- `/warm` updates the footer at once.
 
 ## 0.1.5
 

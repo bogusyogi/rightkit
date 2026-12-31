@@ -3,6 +3,7 @@
 ## 0.1.4
 
 - `/status` names the route that works when the default model's cannot.
+- New `/warm [off]`: keeps one chat's prompt cache alive while idle, and says what each idle request costs.
 
 ## 0.1.3
 

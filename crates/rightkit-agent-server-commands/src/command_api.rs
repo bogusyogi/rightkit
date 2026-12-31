@@ -44,6 +44,6 @@ pub use api_slash_local_commands::STATUSLINE_ITEMS;
 pub(crate) use api_slash_local_commands::{
     command_agents, command_clone, command_daemon, command_debug_config, command_experimental,
     command_feedback, command_ps, command_pwd, command_recap, command_reload, command_rename,
-    command_rollout, command_skill_doctor, command_statusline, command_warnings,
+    command_rollout, command_skill_doctor, command_statusline, command_warm, command_warnings,
 };
 use api_slash_session_commands::{command_effort, command_model, command_usage};

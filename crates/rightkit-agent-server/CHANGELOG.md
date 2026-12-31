@@ -3,6 +3,7 @@
 ## 0.7.9
 
 - Follows `rightkit-agent-server-tui` 0.2.0: the set-up wizard for a provider of one's own.
+- `/warm` for one chat.
 
 ## 0.7.8
 

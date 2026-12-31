@@ -742,7 +742,18 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
     async fn execute_command(&self, name: &str, rest: &str) -> bool {
         // `/models` printed where to find the model list instead of showing it.
         let name = if name == "/models" { "/model" } else { name };
-        self.execute_command_inner(name, rest).await
+        let stop = self.execute_command_inner(name, rest).await;
+        // The footer's `warm` mark otherwise waits for the next turn's nav refresh.
+        if name == "/warm" {
+            if let Some(host) = super::super::SessionExecutionHost::select_if_ready() {
+                if let Ok(Some(row)) = host.session_snapshot(&self.current_session_id()).await {
+                    let on = row["keepWarm"].as_bool().unwrap_or(false);
+                    self.keeps_warm
+                        .store(on, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+        stop
     }
 
     async fn plugin_ui_slots(&self) -> Vec<crate::tui_plugin_slots::SlotSpec> {
@@ -2394,6 +2405,10 @@ impl crate::tui_host::TurnHost for EngineTurnHost {
             ));
         }
         Ok(text)
+    }
+
+    fn keeps_warm(&self) -> bool {
+        self.keeps_warm.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn goal_chip(&self) -> Option<String> {

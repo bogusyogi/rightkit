@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- A session row says `keepWarm`; a fork does not inherit it.
+
 ## 0.2.0
 
 - Breaking: session, driver and cloud-workspace routes take `ctx::SessionRoutesCtx` in place of the daemon state.

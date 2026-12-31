@@ -74,6 +74,7 @@ pub async fn execute_daemon_command(
         "agents" => Some(crate::api::command_agents(state, active_session_id).await),
         "reload" => Some(crate::api::command_reload(state, active_session_id).await),
         "clone" => Some(crate::api::command_clone(state, active_session_id).await),
+        "warm" => Some(crate::api::command_warm(state, &cmd.args, active_session_id).await),
         "recap" => Some(crate::api::command_recap(state, active_session_id).await),
         "skill-doctor" => Some(crate::api::command_skill_doctor(state, active_session_id).await),
         "pwd" => Some(crate::api::command_pwd(state, active_session_id).await),

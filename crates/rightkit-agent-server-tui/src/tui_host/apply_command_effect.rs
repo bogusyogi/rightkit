@@ -1962,6 +1962,9 @@ pub(super) fn footer_right(host: &impl TurnHost, session: &SessionState) -> (Str
             parts.push("? ctx".to_string());
         }
     }
+    if host.keeps_warm() {
+        parts.push("warm".to_string());
+    }
     if settings.shows("cost") {
         // Nothing to report before the first priced request: say nothing
         // rather than "cost unavailable" on every idle frame.
