@@ -50,7 +50,8 @@ import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
 import { dependentChecks, gateBuildCommand, gateFetchCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds, SWIFT_PACKAGES, SWIFT_ROOT_MANIFEST } from "./shards.mjs";
-import { changedConfigCrates, changedPnpmImporters, onlyNewFoldersExcluded, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
+import { changedConfigCrates, changedPnpmImporters, onlyNewFoldersExcluded, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits, sharedManifestChange } from "./select.mjs";
+import { loadTomlParse } from "./toml-parser.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WIN = process.platform === "win32";
@@ -216,6 +217,13 @@ function plan() {
   if (!all) {
     const previous = git("show", `${base}:ci/gate.config.json`);
     configChanged = changedConfigCrates(previous.status === 0 ? JSON.parse(previous.stdout) : {}, config);
+  }
+  // A shared entry of the root Cargo.toml selects the crates that inherit it.
+  if (!all && changedPaths.includes("Cargo.toml")) {
+    const parse = loadTomlParse();
+    const at = (commit) => { const shown = git("show", `${commit}:Cargo.toml`); if (shown.status !== 0) throw new Error(`cannot read Cargo.toml at ${commit}`); return parse(shown.stdout); };
+    const members = rustMembers(config).map(({ name, dir }) => ({ name, manifest: parse(fs.readFileSync(path.join(ROOT, dir, "Cargo.toml"), "utf8")) }));
+    for (const name of sharedManifestChange(at(base), at(head), members)) configChanged.add(name);
   }
   const packages = npmPackages();
   // pnpm-lock.yaml at both ends selects the packages whose locked closure changed (select.mjs changedPnpmImporters).

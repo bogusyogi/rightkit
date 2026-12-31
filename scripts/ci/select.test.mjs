@@ -129,3 +129,22 @@ test("a pnpm-lock.yaml change selects the packages whose locked closure changed,
   assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml"], packages, lockImporters: { config: false, dirs: new Set([".", "packages/config"]) } }), /npm global input/);
   assert.throws(() => selectNpm({ changedPaths: ["pnpm-lock.yaml", "package.json"], packages, lockImporters: transitive }), /npm global input/);
 });
+
+test("a changed shared entry of the root Cargo.toml selects the crates that inherit it, and only those", () => {
+  const root = (dependencies, more = {}) => ({ workspace: { members: ["crates/*"], dependencies, ...more } });
+  const members = [
+    { name: "plain", manifest: { dependencies: { tokio: { workspace: true } } } },
+    { name: "dev", manifest: { "dev-dependencies": { tokio: { workspace: true, features: ["test-util"] } } } },
+    { name: "target", manifest: { target: { "cfg(windows)": { dependencies: { tokio: { workspace: true } } } } } },
+    { name: "own", manifest: { dependencies: { tokio: "1", serde: { workspace: true } } } },
+  ];
+  const pick = (a, b) => [...select.sharedManifestChange(a, b, members)].sort();
+  const before = root({ tokio: { version: "1", features: ["rt"] }, serde: "1" });
+  assert.deepEqual(pick(before, root({ tokio: { version: "1", features: ["rt", "fs"] }, serde: "1" })), ["dev", "plain", "target"]);
+  assert.deepEqual(pick(before, root({ serde: "1" })), ["dev", "plain", "target"], "a removed entry");
+  assert.deepEqual(pick(before, root({ tokio: { version: "1", features: ["rt"] }, serde: "1", anyhow: "1" })), [], "an entry nobody inherits");
+  assert.deepEqual(pick(before, root(before.workspace.dependencies, { members: ["crates/*", "tools"] })), [], "the list of members");
+  // What every crate builds with is refused, not passed over.
+  assert.throws(() => pick(before, { ...before, profile: { release: { lto: true } } }), /changes profile/);
+  assert.throws(() => pick(before, root(before.workspace.dependencies, { resolver: "3" })), /changes workspace\.resolver/);
+});

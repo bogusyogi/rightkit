@@ -18,8 +18,8 @@ const changesPlanner = (paths) => paths.some((p) => PLANNER_INPUTS.has(p));
 const changesCiHarness = (paths) => paths.some((p) => CI_HARNESS_PATTERNS.some((re) => re.test(p)));
 
 /**
- * Paths that change what every Rust unit means. There is no root Cargo.toml or Cargo.lock: every crates/<x> is its own Cargo
- * workspace with its own lock (rightkit#1285), so a manifest or lock change is a change under that crate's directory.
+ * Paths that change what every Rust unit means. A change of the root Cargo.toml selects the crates that inherit what changed in it
+ * (sharedManifestChange).
  */
 export const RUST_GLOBAL = [
   /^rust-toolchain(\.toml)?$/, /^\.cargo\//, /^\.rightgit\.json$/,
@@ -189,6 +189,29 @@ export function reach(lock, name, memo = new Map()) {
   seen.delete(name);
   memo.set(name, seen);
   return seen;
+}
+
+/** Every dependency table of a parsed Cargo.toml, per-target ones included. */
+function dependencyTables(manifest) {
+  return [manifest, ...Object.values(manifest.target ?? {})].flatMap((part) => [part.dependencies, part["dev-dependencies"], part["build-dependencies"]]).filter(Boolean);
+}
+
+/**
+ * The crates a change of the root Cargo.toml reaches: those that inherit an entry of [workspace.dependencies] that changed.
+ * `before` and `after` are the parsed root manifests, `members` is [{ name, manifest }] with the crates' own ones parsed.
+ * Any other key that decides how a crate builds (patch, profile, lints, resolver) reaches every crate, so it is refused like
+ * the paths of RUST_GLOBAL. The lists of members are read elsewhere.
+ */
+export function sharedManifestChange(before, after, members) {
+  const differs = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((k) => JSON.stringify(a?.[k]) !== JSON.stringify(b?.[k]));
+  const elsewhere = new Set(["dependencies", "members", "exclude", "default-members"]);
+  const global = [
+    ...differs(before, after).filter((k) => k !== "workspace"),
+    ...differs(before.workspace, after.workspace).filter((k) => !elsewhere.has(k)).map((k) => `workspace.${k}`),
+  ];
+  if (global.length) throw new Error(`Cargo.toml changes ${global.join(", ")}, which every crate builds with; define reviewed coverage for it before dispatch. CI cannot expand a diff to every unit`);
+  const changed = differs(before.workspace?.dependencies, after.workspace?.dependencies);
+  return new Set(members.filter(({ manifest }) => dependencyTables(manifest).some((table) => changed.some((name) => table[name]?.workspace === true))).map((m) => m.name));
 }
 
 /**
