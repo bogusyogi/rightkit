@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.7
+
+- macOS platform confirmation: a paste without Return into an editor that cannot be read, such as
+  Ghostty, succeeds when the unchanged destination took the text from the clipboard. It was reported
+  as unconfirmed because the rule required a read-back that a terminal cannot give.
+
 ## 0.4.6
 - Restore the October copy fallback in `paste_delivery`: when an automatic paste cannot happen (no destination, stale editor, failed revalidation, refused insertion), write the transcript to the clipboard. Lossy-snapshot refusals and unconfirmed pastes are unchanged. Written without compiling.
 - The restored fallback overwrites whatever the user copied during the dictation, as October did.

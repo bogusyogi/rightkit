@@ -112,10 +112,7 @@ fn public_dispatch_matches_stdio_frames_without_transport_io() {
     let frame = request("ping", json!({}));
     let expected = r#"{"id":1,"jsonrpc":"2.0","result":{}}"#;
     assert_wire(host().dispatch(&frame), expected);
-    assert_eq!(
-        stdio(&host(), &format!("{frame}\n")),
-        format!("{expected}\n").as_bytes()
-    );
+    assert_frames(&stdio(&host(), &format!("{frame}\n")), &[expected]);
     for frame in [
         Value::Null,
         json!(42),

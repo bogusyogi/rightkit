@@ -382,6 +382,76 @@ private struct UnwritableCorruptBackend: SecretsBackend {
     #expect(try await resolver(liveDevice: "device-a", record: revoked).resolve() == nil)
 }
 
+/// A Keychain that reads but takes no write.
+private actor UnsavableLicenseStore: LicenseStore {
+    let license: StoredLicense
+    init(_ license: StoredLicense) { self.license = license }
+    func load() async -> StoredLicense? { license }
+    func save(_ license: StoredLicense) async throws { throw LicenseError.invalidResponse }
+    func remove() async throws { throw LicenseError.invalidResponse }
+}
+
+@Test func aRevocationThatCannotBeSavedStillRevokes() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let active = StoredLicense(
+        status: "active", deviceId: "device-a", activationToken: "act",
+        signedToken: signedToken(key, deviceID: LicenseActivationClient.deviceIDHash("device-a")), leaseId: "lease-1")
+    for (status, granted) in [(410, false), (404, false), (503, true)] {
+        let server = try await LoopbackLicenseServer(signingKey: key, deviceID: "device-a")
+        defer { server.stop() }
+        server.status = status
+        let resolver = StoredLicenseResolver(
+            client: client(server, store: UnsavableLicenseStore(active), device: "device-a", publicKey: pubKey(key)),
+            publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+        #expect(await (resolver.resolve()?.isPro == true) == granted, "server answered \(status)")
+    }
+}
+
+@Test func aRevokedLegacyLicenseThatCannotBeSavedStillRevokes() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let server = try await LoopbackLicenseServer(signingKey: key, deviceID: "device-a")
+    defer { server.stop() }
+    let active = StoredLicense(
+        status: "active", deviceId: "device-a", activationToken: "act", signedToken: signedToken(key, deviceID: "device-a"))
+    for (status, granted) in [("revoked", false), ("active", true)] {
+        server.bodyOverride = ["ok": true, "status": status, "signedToken": signedToken(key, deviceID: "device-a")]
+        let resolver = StoredLicenseResolver(
+            client: client(server, store: UnsavableLicenseStore(active), device: "device-a", publicKey: pubKey(key)),
+            publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+        #expect(await (resolver.resolve()?.isPro == true) == granted, "server said \(status)")
+    }
+}
+
+/// The record is replaced, by an activation, while the old one's renewal is on its way.
+private actor ReplacedLicenseStore: LicenseStore {
+    var records: [StoredLicense]
+    init(_ records: [StoredLicense]) { self.records = records }
+    func load() async -> StoredLicense? { records.count > 1 ? records.removeFirst() : records.first }
+    func save(_ license: StoredLicense) async throws { throw LicenseError.invalidResponse }
+    func remove() async throws {}
+}
+
+@Test func aLicenseActivatedDuringTheRenewalIsNotRevokedByTheOldAnswer() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let server = try await LoopbackLicenseServer(signingKey: key, deviceID: "device-a")
+    defer { server.stop() }
+    server.status = 404
+    let token = signedToken(key, deviceID: LicenseActivationClient.deviceIDHash("device-a"))
+    let old = StoredLicense(status: "active", deviceId: "device-a", activationToken: "old", signedToken: token, leaseId: "lease-1")
+    let new = StoredLicense(status: "active", deviceId: "device-a", activationToken: "new", signedToken: token, leaseId: "lease-2")
+    var renewed = old
+    renewed.validUntil = "2033-05-18T03:33:20Z"
+    // Replaced during the wait, or only when the old answer is about to be saved and that fails. The
+    // same lease, renewed by another refresh meanwhile, is the license the server has just revoked.
+    for (records, granted) in [([old, new], true), ([old, old, new], true), ([old, renewed], false)] {
+        let store = ReplacedLicenseStore(records)
+        let resolver = StoredLicenseResolver(
+            client: client(server, store: store, device: "device-a", publicKey: pubKey(key)),
+            publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+        #expect(await (resolver.resolve()?.isPro == true) == granted, "\(records.map { $0.leaseId ?? "" }) \(records.count) reads")
+    }
+}
+
 // MARK: - Lease removal by original identity
 
 private final class DeviceIDProbe: @unchecked Sendable {
@@ -677,7 +747,7 @@ private func signedLease(
 }
 
 private func client(
-    _ server: LoopbackLicenseServer, store: InMemoryLicenseStore, app: String = "coderight", device: String = "dev",
+    _ server: LoopbackLicenseServer, store: any LicenseStore, app: String = "coderight", device: String = "dev",
     publicKey: String? = nil, deviceClass: String? = nil, includeAppKeyInLeaseBody: Bool = true,
     leasePathStyle: LicenseLeasePathStyle = .siblingOfBase,
     refreshErrorPolicy: LicenseRefreshErrorPolicy = .keepRecordOnServerError,
