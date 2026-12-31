@@ -89,7 +89,7 @@ pub(super) fn validate_lifecycle_policies(
 
 /// Every refusal carries a message body, never a bare status.
 pub(super) async fn create_schedule_handler(
-    state: State<DaemonState>,
+    state: State<AutomationCtx>,
     headers: HeaderMap,
     q: Query<ScheduleWorkspaceQuery>,
     Json(req): Json<CreateScheduleRequest>,
@@ -121,7 +121,7 @@ pub(super) async fn create_schedule_handler(
 }
 
 pub(super) async fn create_schedule(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Query(q): Query<ScheduleWorkspaceQuery>,
     req: CreateScheduleRequest,
@@ -267,7 +267,7 @@ pub(super) async fn create_schedule(
 }
 
 pub(super) async fn patch_schedule_handler(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<ScheduleWorkspaceQuery>,

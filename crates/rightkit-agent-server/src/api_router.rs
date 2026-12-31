@@ -1,8 +1,12 @@
 use super::*;
+use rightkit_agent_server_commands::composition::{
+    automation_ctx, benchmarks_ctx, health_ctx, runtime_ctx, session_routes_ctx,
+};
 
 pub fn build_router(state: DaemonState) -> Router {
     let auth_token = state.token.clone();
-    let gateway_routes = crate::api_drivers::driver_capability_routes().with_state(state.clone());
+    let gateway_routes =
+        crate::api_drivers::driver_capability_routes().with_state(session_routes_ctx(&state));
     let browser_workspace_routes =
         crate::api_browser_workspace::daemon_browser_workspace_routes(state.clone());
     // Workflow control plane (WP-09 / ADR-0021): the daemon mounts the
@@ -13,8 +17,8 @@ pub fn build_router(state: DaemonState) -> Router {
     // the surface as "not installed". The per-handler 423 in
     // `api_workflows::routes` is the defence-in-depth fallback for the case
     // where the gate is on but state was not built.
-    let workflow_routes =
-        crate::api_contract::mounts_workflows(&state).then(crate::api_workflows::build_router);
+    let workflow_routes = crate::api_contract::mounts_workflows(&state)
+        .then(|| crate::api_workflows::build_router().with_state(automation_ctx(&state)));
     // CORS, the per-class request-rate limit and the Host and Origin checks of the owner
     // listener run in the loopback host (rightkit_daemon::loopback) before this router.
     // The origin allow-list lives in `PRODUCTION_ORIGINS` and `allowed_origins()` below;
@@ -25,19 +29,39 @@ pub fn build_router(state: DaemonState) -> Router {
     // Same-origin requests from the embedded web UI carry no Origin header.
 
     let mut management_routes = Router::new()
-        .merge(rightkit_agent_server_runtime::api_health::health_routes())
+        .merge(
+            rightkit_agent_server_runtime::api_health::health_routes()
+                .with_state(health_ctx(&state)),
+        )
         .merge(rightkit_agent_server_extensions::api_accounts::account_routes())
         .merge(rightkit_agent_server_collaboration::api_adapt::adapt_routes())
         .merge(api_contract_routes())
         .merge(crate::api_run_changes::run_changes_routes())
-        .merge(rightkit_agent_server_projects::api_workspace::workspace_routes())
+        .merge(
+            rightkit_agent_server_projects::api_workspace::workspace_routes()
+                .with_state(projects_session_reader(&state)),
+        )
         .merge(crate::api_delivery::delivery_routes())
-        .merge(crate::api_worktree_pool::worktree_pool_routes())
-        .merge(crate::api_drivers::driver_routes())
-        .merge(crate::api_environments::environments_routes())
+        .merge(
+            crate::api_worktree_pool::worktree_pool_routes()
+                .with_state(projects_session_reader(&state)),
+        )
+        .merge(crate::api_drivers::driver_routes().with_state(session_routes_ctx(&state)))
+        .merge(crate::api_environments::environments_routes().with_state(
+            crate::api_environments::EnvironmentsCtx {
+                sessions: projects_session_reader(&state),
+                trust: rightkit_agent_server_stores::skills_ctx::WorkspaceTrustRecords::new(
+                    state.workspace_trust_store.clone(),
+                    state.workspace_trust_store_path.clone(),
+                ),
+            },
+        ))
         .merge(rightkit_agent_engine_attention::attention_routes())
         .merge(browser_workspace_routes)
-        .merge(rightkit_agent_server_session_routes::api_sessions::sessions_routes())
+        .merge(
+            rightkit_agent_server_session_routes::api_sessions::sessions_routes()
+                .with_state(session_routes_ctx(&state)),
+        )
         .merge(
             rightkit_agent_server_session_routes::api_sessions::rewind_routes()
                 .with_state(state.session_control()),
@@ -49,18 +73,22 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(permission_routes())
         .merge(tool_schema_routes())
         .merge(tool_invocation_routes())
-        .merge(toolset_routes())
-        .merge(trigger_routes())
-        .merge(spec_routes())
+        .merge(toolset_routes().with_state(automation_ctx(&state)))
+        .merge(trigger_routes().with_state(automation_ctx(&state)))
+        .merge(spec_routes().with_state(crate::api_specs::SpecsCtx {
+            specs: state.specs.clone(),
+            spec_store_path: state.spec_store_path.clone(),
+            control: state.session_control(),
+        }))
         .merge(execution_routes())
-        .merge(recipe_routes())
+        .merge(recipe_routes().with_state(automation_ctx(&state)))
         .merge(local_model_routes())
         .merge(crate::hooks::hook_routes())
         .route("/internal/takeover", post(takeover_handler))
         .route("/instructions", get(get_instructions_handler))
         .route("/context/discovery", get(get_capability_discovery_handler))
         .merge(memory_routes().with_state(state.memory_ctx()))
-        .merge(notification_routes())
+        .merge(notification_routes().with_state(automation_ctx(&state)))
         .merge(remote_routes())
         .merge(settings_routes())
         .merge(crate::api_provider_auth::provider_auth_routes())
@@ -69,16 +97,19 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(lsp_routes())
         .merge(plugin_routes())
         .merge(skills_routes().with_state(state.skills_ctx()))
-        .merge(skill_benchmark_routes())
+        .merge(skill_benchmark_routes().with_state(benchmarks_ctx(&state)))
         .merge(coordination_routes())
         .merge(crate::api_fs_watch::router().with_state(state.fs_watch_ctx()))
         .merge(crate::api_external_observations::routes())
         .merge(crate::api_task_list::task_list_routes())
-        .merge(rightkit_agent_server_automation::api_schedules::schedule_routes())
-        .merge(runtime_routes())
+        .merge(
+            rightkit_agent_server_automation::api_schedules::schedule_routes()
+                .with_state(automation_ctx(&state)),
+        )
+        .merge(runtime_routes().with_state(runtime_ctx(&state)))
         .merge(skillopt_routes().with_state(state.skillopt_ctx()))
-        .merge(benchmark_routes())
-        .merge(crate::api_benchmarks::soak_routes::soak_routes())
+        .merge(benchmark_routes().with_state(benchmarks_ctx(&state)))
+        .merge(crate::api_benchmarks::soak_routes::soak_routes().with_state(benchmarks_ctx(&state)))
         .merge(rightkit_agent_server_access::api_clients::client_routes());
     if let Some(routes) = workflow_routes {
         management_routes = management_routes.merge(routes);
@@ -100,7 +131,10 @@ pub fn build_router(state: DaemonState) -> Router {
     if crate::host_options::cloud_workspaces() {
         management_routes = management_routes
             .merge(crate::api_cloud_forge::cloud_forge_routes())
-            .merge(crate::api_cloud_workspaces::cloud_workspace_routes());
+            .merge(
+                crate::api_cloud_workspaces::cloud_workspace_routes()
+                    .with_state(session_routes_ctx(&state)),
+            );
     }
     if crate::host_options::browser_consent_routes() {
         management_routes =
@@ -162,6 +196,17 @@ pub(crate) fn allowed_origins() -> Vec<&'static str> {
 
 async fn api_not_found() -> StatusCode {
     StatusCode::NOT_FOUND
+}
+
+/// The session reader the workspace, worktree-pool and environment routes hold.
+fn projects_session_reader(
+    state: &DaemonState,
+) -> rightkit_agent_server_live::session_reader::SessionReader {
+    rightkit_agent_server_live::session_reader::SessionReader::new(
+        state.sessions.clone(),
+        state.storage.clone(),
+        state.database_path.clone(),
+    )
 }
 
 #[cfg(test)]

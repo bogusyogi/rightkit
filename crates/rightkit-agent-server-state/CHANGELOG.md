@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- `SessionControl` gains the session methods the route crates call (create, resume, submit, spawn, conductor, benchmark, promotion, trust, CLI launch contexts, dispatch classifier, message dispatcher).
+- Add the sealed trait `DaemonHandle`; the CLI profile functions, `governed_tool_call`, `model_switch_cache_warning` and `update_session_route` take the daemon state or a `SessionControl`.
+- The plugin middleware sync moved to `rightkit-agent-server-launch` and is re-exported from `plugins`. `src` is 19,910 lines.
+
 ## 0.1.4
 
 - Goes with `rightkit-agent-server-host` 0.7.6; nothing else changed.

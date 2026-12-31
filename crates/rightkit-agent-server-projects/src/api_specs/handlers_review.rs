@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn checklist_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<ChecklistSpecRequest>,
@@ -55,7 +55,7 @@ pub(super) async fn checklist_spec_handler(
 }
 
 pub(super) async fn analyze_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<rightkit_evidence::SpecAnalysisRun>, SpecError> {
@@ -79,7 +79,7 @@ pub(super) async fn analyze_spec_handler(
 }
 
 pub(super) async fn implement_spec_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<ImplementSpecRequest>,
@@ -137,7 +137,7 @@ pub(super) async fn implement_spec_handler(
         .filter(|title| !title.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("Implement {}", spec.title));
-    let live = state.create_session(
+    let live = state.control.create_session(
         &session_id,
         Some("spec-implementer"),
         &spec.workspace_root,
@@ -145,7 +145,7 @@ pub(super) async fn implement_spec_handler(
         None,
     );
     *lock_recover(&live.spec_id, "live.spec_id") = Some(id.clone());
-    if let Some(storage) = &state.storage {
+    if let Some(storage) = state.control.storage() {
         let storage2 = storage.clone();
         let id2 = session_id.clone();
         let spec_id2 = id.clone();
@@ -160,6 +160,7 @@ pub(super) async fn implement_spec_handler(
         })?;
     }
     let accepted = state
+        .control
         .submit_text_with_trust(
             &session_id,
             &prompt,
@@ -179,7 +180,7 @@ pub(super) async fn implement_spec_handler(
 }
 
 pub(super) async fn get_spec_trace_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SpecsCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<rightkit_evidence::SpecTrace>, SpecError> {
     let (spec, tasks, latest, decisions) = {

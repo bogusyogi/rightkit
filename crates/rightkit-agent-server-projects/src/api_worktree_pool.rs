@@ -21,10 +21,11 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::api::{governed_workspace_worktree_pool, open_subagent_worktree_pool, DaemonState};
+use crate::api::{governed_workspace_worktree_pool, open_subagent_worktree_pool};
 use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_server_live::session_reader::SessionReader;
 
-pub fn worktree_pool_routes() -> Router<DaemonState> {
+pub fn worktree_pool_routes() -> Router<SessionReader> {
     Router::new()
         .route("/worktrees/pool/status", get(pool_status_handler))
         .route("/worktrees/pool/acquire", post(pool_acquire_handler))
@@ -56,13 +57,13 @@ fn parse_body<T: serde::de::DeserializeOwned + Default>(body: &Bytes) -> Result<
 /// `(session id, workspace root)` for every live and persisted session. Live
 /// sessions are in memory only; after a restart the persisted rows are the
 /// durable record of which workspaces own pools.
-async fn session_workspaces(state: &DaemonState) -> Vec<(String, String)> {
+async fn session_workspaces(state: &SessionReader) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = state
-        .list_sessions()
+        .list()
         .iter()
         .map(|session| (session.id.clone(), session.workspace_root.clone()))
         .collect();
-    if let Some(storage) = state.storage.as_ref() {
+    if let Some(storage) = state.storage() {
         let store = storage.lock().await;
         let rows = store.list_sessions().unwrap_or_default();
         drop(store);
@@ -98,7 +99,9 @@ fn warm_in_background(workspace: PathBuf) {
     });
 }
 
-async fn pool_status_handler(State(state): State<DaemonState>) -> Result<Json<Value>, StatusCode> {
+async fn pool_status_handler(
+    State(state): State<SessionReader>,
+) -> Result<Json<Value>, StatusCode> {
     let roots = workspace_roots(&session_workspaces(&state).await);
     let mut total_ready = 0usize;
     let mut workspaces = Vec::with_capacity(roots.len());
@@ -127,7 +130,7 @@ fn pool_error(status: StatusCode, error: impl std::fmt::Display) -> (StatusCode,
 }
 
 async fn pool_acquire_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionReader>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -185,7 +188,7 @@ async fn pool_acquire_handler(
 }
 
 async fn pool_release_handler(
-    State(state): State<DaemonState>,
+    State(state): State<SessionReader>,
     headers: HeaderMap,
     AxumPath(worktree_id): AxumPath<String>,
     body: Bytes,

@@ -33,7 +33,7 @@ fn need_session(command: &str) -> CommandResult {
 
 /// The session's workspace folder, or a ready failure result.
 async fn workspace_of(state: &DaemonState, session_id: &str) -> Result<String, CommandResult> {
-    match session_workspace_root(state, session_id).await {
+    match session_workspace_root(&crate::composition::session_routes_ctx(state), session_id).await {
         Ok(Some(root)) if !root.trim().is_empty() => Ok(root),
         Ok(_) => Err(fail(format!(
             "Session {session_id} has no workspace folder."
@@ -75,7 +75,7 @@ pub(crate) async fn command_rename(
         return fail("Could not build the rename request.");
     };
     match crate::api_sessions::lifecycle::patch_session(
-        axum::extract::State(state.clone()),
+        axum::extract::State(crate::composition::session_routes_ctx(state)),
         axum::extract::Path(session_id.to_string()),
         axum::http::HeaderMap::new(),
         axum::extract::Json(body),
@@ -97,7 +97,7 @@ pub(crate) async fn command_clone(state: &DaemonState, session_id: Option<&str>)
         return fail("Could not build the clone request.");
     };
     match crate::api_sessions::lifecycle::fork_session_handler(
-        axum::extract::State(state.clone()),
+        axum::extract::State(crate::composition::session_routes_ctx(state)),
         axum::extract::Path(session_id.to_string()),
         axum::http::HeaderMap::new(),
         axum::extract::Json(body),
@@ -215,7 +215,7 @@ pub(crate) async fn command_agents(state: &DaemonState, session_id: Option<&str>
         return need_session("agents");
     };
     let rows = match crate::api_sessions::orchestration::get_session_agents(
-        axum::extract::State(state.clone()),
+        axum::extract::State(crate::composition::session_routes_ctx(state)),
         axum::extract::Path(session_id.to_string()),
     )
     .await

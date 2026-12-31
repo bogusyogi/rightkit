@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: no route takes the daemon state. Delivery, run-changes, cloud-forge and most workspace handlers take no state; workspace and worktree-pool routers are `Router<SessionReader>`, environments `Router<EnvironmentsCtx>`, specs `Router<SpecsCtx>`.
+
 ## 0.1.3
 
 - The GitHub API helpers moved to `rightkit-agent-server-host::github_api` and are re-exported from `api_cloud_forge`.

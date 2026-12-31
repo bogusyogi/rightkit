@@ -105,7 +105,7 @@ impl WorkflowTriggerArtifactStore for LocalTriggerArtifactStore {
 /// post-admission facts; unified coordinator wiring owns normalized event,
 /// occurrence, run, and root-queue atomicity behind this boundary.
 pub(crate) async fn admit_legacy_trigger_delivery(
-    state: &DaemonState,
+    state: &AutomationCtx,
     delivery: LegacyTriggerDelivery,
     shadow: bool,
 ) -> Result<LegacyWorkflowAdmission, WorkflowApiError> {
@@ -169,7 +169,7 @@ pub(crate) async fn admit_legacy_trigger_delivery(
 /// Coordinator handoff. WP06's storage writer atomically commits the event
 /// inbox row, occurrence decision, root run, command, and queue row.
 pub(super) async fn admit_authenticated_delivery_via_coordinator(
-    state: &DaemonState,
+    state: &AutomationCtx,
     delivery: LegacyTriggerDelivery,
 ) -> Result<LegacyWorkflowAdmission, WorkflowApiError> {
     let wf = workflow_state(state)?;
@@ -424,7 +424,7 @@ pub(super) fn redact_trigger_payload(value: Value) -> Value {
 /// per-handler feature gate (see [`ensure_enabled`]) is what 423s when
 /// `features.workflows_enabled = false`; the daemon-side mount decides
 /// whether to even merge these routes.
-pub fn router() -> Router<DaemonState> {
+pub fn router() -> Router<AutomationCtx> {
     Router::new()
         .route("/workflows", get(list_workflows).post(create_workflow))
         .route("/workflows/{id}", get(get_workflow))
@@ -511,7 +511,7 @@ pub fn router() -> Router<DaemonState> {
 /// caller mounts the router directly without state, in which case the
 /// per-handler guard is the safety net).
 pub(super) fn workflow_state(
-    state: &DaemonState,
+    state: &AutomationCtx,
 ) -> Result<&Arc<WorkflowApiState>, WorkflowApiError> {
     state
         .workflow_api_state
@@ -533,7 +533,7 @@ pub(super) fn ensure_enabled(state: &WorkflowApiState) -> Result<(), WorkflowApi
 }
 
 pub(super) async fn submit_import(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(req): Json<
         ImportRequest<rightkit_workflow::control_plane::import_export::WorkflowPackage>,
     >,
@@ -585,7 +585,7 @@ pub(super) async fn submit_import(
 }
 
 pub(super) async fn list_imports(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
     ensure_enabled(wf)?;
@@ -597,7 +597,7 @@ pub(super) async fn list_imports(
 }
 
 pub(super) async fn review_import(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(req): Json<ImportReviewRequest>,
 ) -> Result<Json<Value>, WorkflowApiError> {
@@ -617,7 +617,7 @@ pub(super) async fn review_import(
 }
 
 pub(super) async fn list_optimizations(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
     ensure_enabled(wf)?;
@@ -629,7 +629,7 @@ pub(super) async fn list_optimizations(
 }
 
 pub(super) async fn create_optimization(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(req): Json<CreateOptimizationRequest>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -725,7 +725,7 @@ pub(super) async fn create_optimization(
 }
 
 pub(super) async fn promote_optimization(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(req): Json<PromoteOptimizationRequest>,
@@ -911,7 +911,7 @@ pub(super) async fn promote_optimization(
 }
 
 pub(super) async fn monitor_optimization(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(req): Json<MonitoringRequest>,
 ) -> Result<Json<Value>, WorkflowApiError> {
@@ -937,7 +937,7 @@ pub(super) async fn monitor_optimization(
 }
 
 pub(super) async fn rollback_optimization(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -955,7 +955,7 @@ pub(super) async fn rollback_optimization(
 // ─── Workflows ───────────────────────────────────────────────────────────────
 
 pub(super) async fn list_workflows(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf_state = workflow_state(&state)?;
     ensure_enabled(wf_state)?;
@@ -969,7 +969,7 @@ pub(super) async fn list_workflows(
 }
 
 pub(super) async fn create_workflow(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(req): Json<CreateRequest>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1041,7 +1041,7 @@ pub(super) async fn create_workflow(
 }
 
 pub(super) async fn get_workflow(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf_state = workflow_state(&state)?;
@@ -1062,7 +1062,7 @@ pub(super) async fn get_workflow(
 }
 
 pub(super) async fn list_versions(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1082,7 +1082,7 @@ pub(super) async fn list_versions(
 }
 
 pub(super) async fn start_run(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(req): Json<StartRequest>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), WorkflowApiError> {
@@ -1203,7 +1203,7 @@ pub(super) async fn start_run(
 }
 
 pub(super) async fn validate_version(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path((id, version_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1230,7 +1230,7 @@ pub(super) async fn validate_version(
 }
 
 pub(super) async fn publish_version(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path((id, version_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1294,7 +1294,7 @@ pub(super) async fn publish_version(
 // ─── Runs ────────────────────────────────────────────────────────────────────
 
 pub(super) async fn list_runs(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf_state = workflow_state(&state)?;
     ensure_enabled(wf_state)?;
@@ -1366,7 +1366,7 @@ pub(super) fn project_mcp_task(
 }
 
 pub(super) async fn list_mcp_tasks(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
     ensure_enabled(wf)?;
@@ -1382,7 +1382,7 @@ pub(super) async fn list_mcp_tasks(
 }
 
 pub(super) async fn get_mcp_task(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1400,7 +1400,7 @@ pub(super) async fn get_mcp_task(
 /// the first-party API. MCP never writes runs directly or bypasses reducer
 /// policy, approvals, or effects.
 pub(super) async fn create_mcp_task(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Json(payload): Json<Value>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), WorkflowApiError> {
     rightkit_workflow::control_plane::interop::validate_external_task_create_request(&payload)
@@ -1429,7 +1429,7 @@ pub(super) async fn create_mcp_task(
 /// Update is intentionally a closed lifecycle command set. All mutations
 /// flow through `mutate_run`, which journals and reduces the transition.
 pub(super) async fn update_mcp_task(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(req): Json<McpTaskUpdateRequest>,
 ) -> Result<Json<Value>, WorkflowApiError> {
@@ -1449,7 +1449,7 @@ pub(super) async fn update_mcp_task(
 }
 
 pub(super) async fn cancel_mcp_task(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1458,7 +1458,7 @@ pub(super) async fn cancel_mcp_task(
 }
 
 pub(super) async fn get_run(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf_state = workflow_state(&state)?;
@@ -1482,7 +1482,7 @@ pub(super) async fn get_run(
 }
 
 pub(super) async fn cancel_run(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf_state = workflow_state(&state)?;
@@ -1491,7 +1491,7 @@ pub(super) async fn cancel_run(
 }
 
 pub(super) async fn pause_run(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1500,7 +1500,7 @@ pub(super) async fn pause_run(
 }
 
 pub(super) async fn resume_run(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1509,7 +1509,7 @@ pub(super) async fn resume_run(
 }
 
 pub(super) async fn approve_run(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, WorkflowApiError> {
@@ -1689,7 +1689,7 @@ pub(super) fn redact_event_payload(raw: &str) -> String {
 }
 
 pub(super) async fn get_journal(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, WorkflowApiError> {
@@ -1717,7 +1717,7 @@ pub(super) async fn get_journal(
 }
 
 pub(super) async fn get_node_states(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1737,7 +1737,7 @@ pub(super) async fn get_node_states(
 }
 
 pub(super) async fn list_triggers(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1757,7 +1757,7 @@ pub(super) async fn list_triggers(
 }
 
 pub(super) async fn create_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(workflow_id): Path<String>,
     Json(req): Json<TriggerRequest>,
 ) -> Result<(axum::http::StatusCode, Json<Value>), WorkflowApiError> {
@@ -1871,7 +1871,7 @@ pub(super) async fn create_trigger(
 }
 
 pub(super) async fn get_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1887,7 +1887,7 @@ pub(super) async fn get_trigger(
 }
 
 pub(super) async fn set_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
     Json(req): Json<TriggerPatch>,
 ) -> Result<Json<Value>, WorkflowApiError> {
@@ -1906,7 +1906,7 @@ pub(super) async fn set_trigger(
 }
 
 pub(super) async fn delete_trigger(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<axum::http::StatusCode, WorkflowApiError> {
     let wf = workflow_state(&state)?;
@@ -1920,7 +1920,7 @@ pub(super) async fn delete_trigger(
 }
 
 pub(super) async fn list_occurrences(
-    State(state): State<DaemonState>,
+    State(state): State<AutomationCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, WorkflowApiError> {
     let wf = workflow_state(&state)?;

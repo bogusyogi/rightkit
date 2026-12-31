@@ -2,7 +2,7 @@ use super::*;
 pub use rightkit_agent_server_launch::defaults::load_recipe_store;
 
 pub(super) fn resolve_recipe(
-    state: &DaemonState,
+    state: &AutomationCtx,
     recipe_id: Option<&str>,
     inline: Option<Recipe>,
 ) -> Result<Recipe, RecipeApiError> {
@@ -33,7 +33,7 @@ pub fn write_recipe_store(path: &FsPath, snapshot: &RecipeStoreSnapshot) -> Resu
 }
 
 pub(crate) fn persist_recipe_store_snapshot(
-    state: &DaemonState,
+    state: &AutomationCtx,
     snapshot: &RecipeStoreSnapshot,
 ) -> Result<(), String> {
     let Some(path) = state.recipe_store_path.as_deref() else {

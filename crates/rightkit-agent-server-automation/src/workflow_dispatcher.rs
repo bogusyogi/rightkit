@@ -32,7 +32,7 @@ use crate::workflow::executors::{A2aAdapter, A2aAttempt};
 /// driver-host, & cancellation semantics.
 #[derive(Clone)]
 pub struct RuntimeNodeDispatcher {
-    state: Arc<crate::api::DaemonState>,
+    state: Arc<crate::api::AutomationCtx>,
     timeout: std::time::Duration,
     a2a: Option<Arc<A2aAdapter>>,
 }
@@ -57,7 +57,7 @@ impl RuntimeNodeDispatcher {
     /// A2A adapter. `None` deliberately keeps A2A closed when no transport and
     /// trust verifier were configured.
     pub fn new_with_a2a_adapter(
-        state: Arc<crate::api::DaemonState>,
+        state: Arc<crate::api::AutomationCtx>,
         a2a: Option<Arc<A2aAdapter>>,
     ) -> Self {
         Self {
@@ -312,6 +312,7 @@ impl RuntimeNodeDispatcher {
                     })?;
                 let live = self
                     .state
+                    .control
                     .create_recipe_session_with_toolset_policy(
                         &session_id,
                         workspace,
@@ -402,7 +403,9 @@ impl RuntimeNodeDispatcher {
         if runtime == "conductor" {
             let outcome = tokio::time::timeout(
                 timeout,
-                self.state.run_conductor(&session_id, &prompt, false),
+                self.state
+                    .control
+                    .run_conductor(&session_id, &prompt, false),
             )
             .await
             .map_err(|_| DispatcherError::Runtime("conductor timed out".into()))?
@@ -413,6 +416,7 @@ impl RuntimeNodeDispatcher {
         }
         let mut events = live.conduit.subscribe();
         self.state
+            .control
             .submit_text_with_trust(&session_id, &prompt, ctx.prompt_trust.clone(), "workflow")
             .await
             .map_err(DispatcherError::Runtime)?;

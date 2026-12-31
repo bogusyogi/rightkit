@@ -11,7 +11,7 @@ use std::convert::Infallible;
 use rightkit_agent_engine_core::conduit::{seq_of, ConduitReceive, ConduitReplay};
 use rightkit_agent_engine_protocol::ProtocolEvent;
 
-use crate::api::{kind_matches, now_iso, AfterQuery, DaemonState};
+use crate::api::{kind_matches, now_iso, AfterQuery, SessionRoutesCtx};
 
 /// Terminal signal that the client's cursor fell outside contiguous conduit
 /// coverage. Reuses the existing `streamResyncRequired` kind so client-side
@@ -54,7 +54,7 @@ fn replay_resync_event(session_id: &str, replay: &ConduitReplay) -> Option<Proto
 }
 
 pub(crate) async fn get_events_sse(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(q): Query<AfterQuery>,
     headers: HeaderMap,
@@ -242,7 +242,7 @@ pub(crate) async fn get_events_sse(
 /// with no stored history. A storage fault answers `500 history_catch_up_failed`, as the replay
 /// route does.
 async fn not_live_stream_answer(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
 ) -> (StatusCode, Json<serde_json::Value>) {
     // The session error envelope (`error.v1`), plus the fields a stream client acts on.
@@ -336,7 +336,7 @@ fn history_catch_up_error(
 /// Distinguishes "paged past the beginning of a real session's history" from
 /// "this session never existed", which `events_before` alone cannot do - it
 /// returns zero rows for both.
-async fn session_has_durable_history(state: &DaemonState, id: &str) -> Result<bool, String> {
+async fn session_has_durable_history(state: &SessionRoutesCtx, id: &str) -> Result<bool, String> {
     let Some(storage) = state.storage.clone() else {
         return Ok(false);
     };
@@ -380,7 +380,7 @@ fn replay_page_complete(storage_complete: bool, ring_contiguous: bool) -> bool {
 /// `/events?after=next` and continues live. Additive: `/events` and
 /// `/events/history` are unchanged.
 pub(crate) async fn get_events_replay_page(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(q): Query<AfterQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
@@ -479,7 +479,7 @@ const MAX_HISTORY_PAGE: usize = 5000;
 /// ceiling [`MAX_REPLAY_PAGE`]). The body stays the bare array old callers decode; the cursor is in
 /// the headers `x-next-after` (the last returned seq, to pass as `after`) and `x-has-more`.
 pub async fn get_events_history(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(q): Query<AfterQuery>,
 ) -> Result<(axum::http::HeaderMap, Json<Vec<ProtocolEvent>>), (StatusCode, Json<serde_json::Value>)>
@@ -542,7 +542,7 @@ struct StoredHistoryTag<'a> {
 /// materializes the complete durable log to assemble a small response.
 /// In-process unbounded and backward callers keep their existing path.
 async fn get_filtered_history_page(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     id: &str,
     after: i64,
     limit: usize,
@@ -618,7 +618,7 @@ async fn get_filtered_history_page(
 /// The same read without the default bound: the in-process callers that must see the whole tail
 /// (`main_runtime_session_host`) use it. An explicit `limit` still applies.
 pub async fn get_events_history_all(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     Query(q): Query<AfterQuery>,
 ) -> Result<Json<Vec<ProtocolEvent>>, (StatusCode, Json<serde_json::Value>)> {

@@ -143,7 +143,9 @@ pub(in super::super) fn spawn_client_presence_reaper(state: DaemonState) {
                 .should_shut_down(std::time::Instant::now(), any_running);
             let keep_resident = keep_toggle
                 || (would_shut_down
-                    && crate::scheduler::has_enabled_schedules_with_future_occurrence(&state));
+                    && crate::scheduler::has_enabled_schedules_with_future_occurrence(
+                        &crate::api::automation_ctx(&state),
+                    ));
             if !keep_resident && would_shut_down {
                 eprintln!("[serve] last client detached and linger window elapsed; shutting down");
                 let _ = state.shutdown_tx.send(true);

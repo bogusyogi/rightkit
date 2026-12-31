@@ -2,7 +2,7 @@ use super::*;
 
 /// Get the internal task pack used for promotion targeting.
 pub(super) async fn get_terminal_bench_tasks(
-    State(_state): State<DaemonState>,
+    State(_state): State<BenchmarksCtx>,
 ) -> Json<Vec<serde_json::Value>> {
     use rightkit_agent_orchestration::coding::TbenchCatalog;
     let tasks = TbenchCatalog::all_tasks();
@@ -40,7 +40,7 @@ pub struct TerminalBenchRunRequest {
 /// The handler creates an isolated workspace, invokes the requested agent role,
 /// verifies the resulting files, and records the report in benchmark history.
 pub(super) async fn run_terminal_bench_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(body): Json<TerminalBenchRunRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -49,10 +49,9 @@ pub(super) async fn run_terminal_bench_handler(
 }
 
 pub async fn run_terminal_bench_task(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     body: TerminalBenchRunRequest,
 ) -> Result<serde_json::Value, StatusCode> {
-    use rightkit_agent_coding_tools::SubagentSpawner;
     use rightkit_agent_orchestration::coding::TbenchCatalog;
 
     let tasks = TbenchCatalog::all_tasks();

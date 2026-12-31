@@ -158,7 +158,7 @@ impl ExecutedBakeoffRuntimeConfig {
 pub(crate) trait ExecutedBakeoffRuntime: Send + Sync {
     async fn execute(
         &self,
-        state: &DaemonState,
+        state: &BenchmarksCtx,
         topology: ExecutionTopology,
         request: &ExecutionRequest,
         config: &ExecutedBakeoffRuntimeConfig,
@@ -169,7 +169,7 @@ pub(crate) struct DaemonExecutedBakeoffRuntime;
 
 #[derive(Clone)]
 pub(super) struct RuntimeBakeoffExecutor {
-    pub(super) state: DaemonState,
+    pub(super) state: BenchmarksCtx,
     pub(super) runtime: Arc<dyn ExecutedBakeoffRuntime>,
     pub(super) config: ExecutedBakeoffRuntimeConfig,
     pub(super) descriptor: ExecutorDescriptor,
@@ -177,7 +177,7 @@ pub(super) struct RuntimeBakeoffExecutor {
 
 impl RuntimeBakeoffExecutor {
     pub(super) fn new(
-        state: DaemonState,
+        state: BenchmarksCtx,
         runtime: Arc<dyn ExecutedBakeoffRuntime>,
         config: ExecutedBakeoffRuntimeConfig,
         name: &str,
@@ -215,7 +215,7 @@ impl BakeoffExecutor for RuntimeBakeoffExecutor {
 }
 
 pub(super) async fn run_executed_bakeoff_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(body): Json<ExecutedBakeoffBody>,
 ) -> Result<Json<ExecutedBakeoffResponse>, Refused> {
@@ -255,7 +255,7 @@ impl From<StatusCode> for BakeoffFailure {
 }
 
 pub(crate) async fn run_live_executed_bakeoff(
-    state: DaemonState,
+    state: BenchmarksCtx,
     body: ExecutedBakeoffBody,
 ) -> Result<ExecutedBakeoffResponse, BakeoffFailure> {
     validate_bakeoff_body(&state, &body)?;
@@ -406,7 +406,7 @@ pub(crate) async fn run_live_executed_bakeoff(
 }
 
 pub(super) fn validate_bakeoff_body(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     body: &ExecutedBakeoffBody,
 ) -> Result<(), StatusCode> {
     if body.suite_namespace.trim().is_empty() || body.suite_namespace.len() > 128 {
@@ -615,7 +615,7 @@ pub(super) fn default_context_class() -> ContextClass {
 
 #[derive(Clone)]
 pub(super) struct DaemonSpawnWorker {
-    pub(super) state: DaemonState,
+    pub(super) state: BenchmarksCtx,
     pub(super) parent_session_id: String,
     pub(super) spawn_options: rightkit_agent_coding_tools::SubagentSpawnOptions,
 }
@@ -686,7 +686,7 @@ pub(super) fn failed_worker_result(
 impl ExecutedBakeoffRuntime for DaemonExecutedBakeoffRuntime {
     async fn execute(
         &self,
-        state: &DaemonState,
+        state: &BenchmarksCtx,
         topology: ExecutionTopology,
         request: &ExecutionRequest,
         config: &ExecutedBakeoffRuntimeConfig,
@@ -704,7 +704,7 @@ impl ExecutedBakeoffRuntime for DaemonExecutedBakeoffRuntime {
 }
 
 pub(super) async fn execute_routed_candidate(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
 ) -> Result<ExecutionRecord, String> {
@@ -742,7 +742,7 @@ pub(super) async fn execute_routed_candidate(
 }
 
 pub(super) async fn execute_routed_candidate_body(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
     isolated: BakeoffWorktree,
@@ -758,6 +758,7 @@ pub(super) async fn execute_routed_candidate_body(
             .as_ref()
             .expect("production candidate scaffold requires coding verifier");
         let outcome = state
+            .control
             .run_conductor(&parent_id, &request.prompt, false)
             .await?;
         let (cost, tool_calls) = collect_live_evidence(state, &parent_id).await?;
@@ -918,7 +919,7 @@ pub(super) fn candidate_scaffold(verifier: Option<&RuntimeCodingVerifier>) -> Ca
 }
 
 pub(super) async fn execute_single_agent(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
 ) -> Result<ExecutionRecord, String> {
@@ -956,7 +957,7 @@ pub(super) async fn execute_single_agent(
 }
 
 pub(super) async fn execute_single_agent_body(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
     isolated: BakeoffWorktree,
@@ -1019,7 +1020,7 @@ pub(super) async fn execute_single_agent_body(
 /// leaves `trace_path` `None` and is logged; it never fails the run. Runs before the session guard
 /// drops, while the stored events still exist.
 pub(super) async fn record_run_artifact(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     request: &ExecutionRequest,
     config: &ExecutedBakeoffRuntimeConfig,
     parent_id: &str,
@@ -1099,7 +1100,7 @@ pub(super) struct RunTraceWriter {
 
 impl RunTraceWriter {
     pub(super) fn open(
-        state: &DaemonState,
+        state: &BenchmarksCtx,
         config: &ExecutedBakeoffRuntimeConfig,
         case_nonce: &str,
         role: &str,
@@ -1149,7 +1150,7 @@ impl RunTraceWriter {
 }
 
 pub(super) fn run_trace_path(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     config: &ExecutedBakeoffRuntimeConfig,
     case_nonce: &str,
     role: &str,
@@ -1200,7 +1201,7 @@ pub(super) fn private_file_options(options: &mut std::fs::OpenOptions) {
 pub(super) fn private_file_options(_options: &mut std::fs::OpenOptions) {}
 
 pub(super) fn create_bakeoff_parent(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     workspace_root: &str,
     strategy: &str,
     mutable: bool,
@@ -1474,12 +1475,12 @@ pub(super) fn read_bounded_verifier_artifact(path: &Path) -> Result<String, Stri
 }
 
 pub(super) struct BakeoffSessionGuard {
-    pub(super) state: DaemonState,
+    pub(super) state: BenchmarksCtx,
     pub(super) parent_id: String,
 }
 
 impl BakeoffSessionGuard {
-    pub(super) fn new(state: DaemonState, parent_id: String) -> Self {
+    pub(super) fn new(state: BenchmarksCtx, parent_id: String) -> Self {
         Self { state, parent_id }
     }
 }
@@ -1514,7 +1515,7 @@ impl Drop for BakeoffSessionGuard {
     }
 }
 
-pub(super) fn descendant_session_ids(state: &DaemonState, parent_id: &str) -> HashSet<String> {
+pub(super) fn descendant_session_ids(state: &BenchmarksCtx, parent_id: &str) -> HashSet<String> {
     let sessions = lock_recover(&state.sessions, "sessions");
     let mut ids = HashSet::from([parent_id.to_string()]);
     loop {
@@ -1551,7 +1552,7 @@ pub(super) fn failed_execution_record(
 }
 
 pub(super) async fn collect_live_evidence(
-    state: &DaemonState,
+    state: &BenchmarksCtx,
     parent_id: &str,
 ) -> Result<(f64, Vec<ToolCallTrace>), String> {
     for _ in 0..50 {
@@ -1601,7 +1602,7 @@ pub(super) async fn collect_live_evidence(
     ))
 }
 
-pub(super) fn descendant_sessions(state: &DaemonState, parent_id: &str) -> Vec<Arc<LiveSession>> {
+pub(super) fn descendant_sessions(state: &BenchmarksCtx, parent_id: &str) -> Vec<Arc<LiveSession>> {
     let sessions = lock_recover(&state.sessions, "sessions");
     let mut ids = BTreeSet::from([parent_id.to_string()]);
     loop {

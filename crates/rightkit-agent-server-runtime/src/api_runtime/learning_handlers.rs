@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn approve_learning_proposal(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -55,7 +55,7 @@ pub(super) fn is_generated_failure_text(proposal: &rightkit_agent_learning::Prop
 }
 
 /// The approved instructions injected into session prompts, and how many the size cap cuts off.
-pub(super) async fn get_instincts(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_instincts(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     let rules = state.active_instinct_rules();
     let rule_refs = rules.iter().map(String::as_str).collect::<Vec<_>>();
     let included = rightkit_agent_server_session::reminders::instinct_rules_within_cap(&rule_refs);
@@ -89,7 +89,7 @@ pub(super) async fn get_instincts(State(state): State<DaemonState>) -> Json<serd
 }
 
 pub(super) fn write_approved_proposal_instinct(
-    state: &DaemonState,
+    state: &RuntimeCtx,
     proposal: &rightkit_agent_learning::Proposal,
     edited_rule: Option<&str>,
 ) -> Result<bool, String> {
@@ -169,7 +169,7 @@ pub(super) fn persist_instinct_store(
 }
 
 pub(super) async fn reject_learning_proposal(
-    State(state): State<DaemonState>,
+    State(state): State<RuntimeCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
@@ -184,22 +184,22 @@ pub(super) async fn reject_learning_proposal(
     }
 }
 
-pub(super) async fn get_metrics(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_metrics(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.learning.metrics_json()))
 }
 
-pub(super) async fn get_taste(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_taste(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.observations.taste_json()))
 }
 
-pub(super) async fn get_proposals(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_proposals(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.observations.proposals_json()))
 }
 
-pub(super) async fn get_rollouts(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_rollouts(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.rollouts.json()))
 }
 
-pub(super) async fn get_finetuning(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+pub(super) async fn get_finetuning(State(state): State<RuntimeCtx>) -> Json<serde_json::Value> {
     Json(serde_json::json!(state.observations.finetuning_json()))
 }

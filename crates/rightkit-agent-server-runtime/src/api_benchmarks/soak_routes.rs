@@ -26,7 +26,7 @@ use rightkit_agent_telemetry::MeasurementObservation;
 
 use super::soak_driver::{drive_soak, SoakDriveConfig};
 use super::soak_harness::{SoakConfig, SoakHarness};
-use crate::api::{now_millis, DaemonState};
+use crate::api::{now_millis, BenchmarksCtx};
 use crate::api_permissions::enforce_trusted_source_authority;
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +75,7 @@ fn scenario_from_label(label: &str) -> Option<MeasurementScenario> {
 /// Read the live process's own resource gauges. Every field is `None` when the
 /// platform cannot answer it -- an unknown gauge must stay unknown so the
 /// receipt is honest about what was actually observed.
-fn observe_host_gauges(state: &DaemonState) -> HostGauges {
+fn observe_host_gauges(state: &BenchmarksCtx) -> HostGauges {
     let sessions = crate::api::lock_recover(&state.sessions, "state.sessions");
     let open_sse_streams: u64 = sessions
         .values()
@@ -126,7 +126,7 @@ fn soak_workspace_root(raw: &str) -> Result<String, StatusCode> {
 }
 
 async fn run_soak_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     headers: HeaderMap,
     Json(request): Json<SoakRunRequest>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -243,7 +243,7 @@ async fn run_soak_handler(
     })))
 }
 
-pub fn soak_routes() -> Router<DaemonState> {
+pub fn soak_routes() -> Router<BenchmarksCtx> {
     Router::new().route("/runtime/soak", post(run_soak_handler))
 }
 

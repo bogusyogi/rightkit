@@ -9,7 +9,7 @@
 //     timer per subscriber)
 
 use axum::{
-    extract::{Query, State},
+    extract::Query,
     http::{HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -25,7 +25,6 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{Stream as TokioStream, StreamExt};
 
-use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
 use super::policy::derive_trust_root;
@@ -478,7 +477,7 @@ fn rel_to_root(root: &Path, path: &Path) -> String {
     }
 }
 
-fn watcher_registry(_state: &DaemonState) -> Arc<WatcherRegistry> {
+fn watcher_registry() -> Arc<WatcherRegistry> {
     use std::sync::OnceLock;
     static REGISTRY: OnceLock<Arc<WatcherRegistry>> = OnceLock::new();
     REGISTRY
@@ -488,12 +487,11 @@ fn watcher_registry(_state: &DaemonState) -> Arc<WatcherRegistry> {
 
 pub(crate) async fn get_workspace_watch_handler(
     headers: HeaderMap,
-    State(state): State<DaemonState>,
     Query(query): Query<WorkspaceTreeQuery>,
 ) -> Result<axum::response::Response, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     let trust_root = derive_trust_root(&query.workspace_root).map_err(|e| e.status())?;
-    let registry = watcher_registry(&state);
+    let registry = watcher_registry();
     let initial_event = WorkspaceWatchEvent {
         kind: "rescan".into(),
         path: trust_root.to_string_lossy().replace('\\', "/"),

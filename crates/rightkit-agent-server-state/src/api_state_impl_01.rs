@@ -169,6 +169,20 @@ impl DaemonState {
         self
     }
 
+    /// The pending blind comparisons of the benchmark routes; without the feature there are none.
+    pub fn benchmark_comparisons(
+        &self,
+    ) -> Arc<Mutex<HashMap<String, rightkit_agent_orchestration::coding::BlindComparison>>> {
+        #[cfg(feature = "benchmarks")]
+        {
+            self.comparisons.clone()
+        }
+        #[cfg(not(feature = "benchmarks"))]
+        {
+            Arc::default()
+        }
+    }
+
     pub fn license(&self) -> rightkit_agent_server_host::license_handle::License {
         rightkit_agent_server_host::license_handle::License::new(
             self.licensed_features.clone(),

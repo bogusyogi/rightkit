@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- `SessionReader` gains `list` and `storage`.
+
 ## 0.1.1
 
 - Add `handoff`: restart recovery of an orphaned handoff, the saga callbacks and the quiescence signals (moved from `rightkit-agent-server-collaboration`).

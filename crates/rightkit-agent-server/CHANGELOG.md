@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.7
+
+- The projects, automation, runtime and session-routes routers are mounted with their own contexts. No public name changed.
+
 ## 0.7.6
 
 - Requires the crates that share what moved out of the session routes: `-collaboration` 0.1.2 registers the clean-up that `-session-routes` 0.1.3 runs for a deleted session. With an older one beside it, the browser notes of a deleted session would stay in memory.

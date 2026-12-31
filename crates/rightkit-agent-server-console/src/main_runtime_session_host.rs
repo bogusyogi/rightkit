@@ -428,7 +428,7 @@ impl InlineHost {
             .peek()
             .ok_or_else(|| "inline host state is not built yet".to_string())?;
         let AxumJson(rows) = crate::api_sessions::lifecycle::list_sessions(
-            AxumState(state),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&state)),
             AxumQuery(crate::api_sessions::lifecycle::SessionListQuery::default()),
         )
         .await
@@ -453,7 +453,7 @@ impl InlineHost {
             return Vec::new();
         };
         let AxumJson(rows) = crate::api_sessions::lifecycle::search_sessions_handler(
-            AxumState(state),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&state)),
             AxumQuery(crate::api::SessionSearchQuery {
                 q: query.to_string(),
                 limit: Some(20),
@@ -481,7 +481,7 @@ impl InlineHost {
             .peek()
             .ok_or_else(|| "inline host state is not built yet".to_string())?;
         let AxumJson(rows) = crate::api_sessions::lifecycle::list_sessions(
-            AxumState(state),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&state)),
             AxumQuery(crate::api_sessions::lifecycle::SessionListQuery::default()),
         )
         .await
@@ -535,7 +535,7 @@ impl InlineHost {
             serde_json::from_value(daemon_session_create_body(args, session_id, workspace_root))
                 .map_err(|error| format!("build inline session request: {error}"))?;
         crate::api_sessions::lifecycle::create_session_handler(
-            AxumState(self.state.clone()),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&self.state)),
             AxumJson(request),
         )
         .await
@@ -563,7 +563,7 @@ impl InlineHost {
         }))
         .map_err(|error| format!("build inline message request: {error}"))?;
         match crate::api_sessions::messages::post_message(
-            AxumState(self.state.clone()),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&self.state)),
             AxumPath(session_id.to_string()),
             HeaderMap::new(),
             AxumJson(request),
@@ -637,7 +637,7 @@ impl InlineHost {
             limit: None,
         };
         match crate::api_sessions::sse::get_events_history_all(
-            AxumState(self.state.clone()),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&self.state)),
             AxumPath(session_id.to_string()),
             AxumQuery(query),
         )
@@ -678,7 +678,7 @@ impl InlineHost {
             limit: Some(limit),
         };
         match crate::api_sessions::sse::get_events_history_all(
-            AxumState(self.state.clone()),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&self.state)),
             AxumPath(session_id.to_string()),
             AxumQuery(query),
         )
@@ -763,7 +763,9 @@ impl InlineMcpProjection {
             }))
             .map_err(|error| format!("build vendor session: {error}"))?;
             let _ = crate::api_sessions::lifecycle::create_session_handler(
-                AxumState(host.state.clone()),
+                AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                ),
                 AxumJson(request),
             )
             .await
@@ -835,7 +837,7 @@ impl InlineMcpProjection {
         }))
         .map_err(|error| format!("build inline MCP session request: {error}"))?;
         crate::api_sessions::lifecycle::create_session_handler(
-            AxumState(state.clone()),
+            AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&state)),
             AxumJson(request),
         )
         .await
@@ -1256,7 +1258,11 @@ impl SessionExecutionHost {
         let rows = match self {
             Self::Inline(host) => {
                 let AxumJson(rows) = crate::api_sessions::lifecycle::list_sessions(
-                    AxumState(host.state.clone()),
+                    AxumState(
+                        rightkit_agent_server_commands::composition::session_routes_ctx(
+                            &host.state,
+                        ),
+                    ),
                     AxumQuery(crate::api_sessions::lifecycle::SessionListQuery::one(
                         session_id,
                     )),
@@ -1279,7 +1285,11 @@ impl SessionExecutionHost {
         match self {
             Self::Inline(host) => {
                 let AxumJson(rows) = crate::api_sessions::orchestration::get_session_agents(
-                    AxumState(host.state.clone()),
+                    AxumState(
+                        rightkit_agent_server_commands::composition::session_routes_ctx(
+                            &host.state,
+                        ),
+                    ),
                     AxumPath(session_id.to_string()),
                 )
                 .await
@@ -1384,7 +1394,11 @@ impl SessionExecutionHost {
                 let request = serde_json::from_value(body)
                     .map_err(|error| format!("build route update: {error}"))?;
                 let _ = crate::api_sessions::lifecycle::patch_session(
-                    AxumState(host.state.clone()),
+                    AxumState(
+                        rightkit_agent_server_commands::composition::session_routes_ctx(
+                            &host.state,
+                        ),
+                    ),
                     AxumPath(session_id.to_owned()),
                     HeaderMap::new(),
                     AxumJson(request),
@@ -1411,7 +1425,9 @@ impl SessionExecutionHost {
         let body = serde_json::json!({ "text": text });
         match self {
             Self::Inline(host) => {
-                let state = AxumState(host.state.clone());
+                let state = AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                );
                 let id = AxumPath(session_id.to_owned());
                 let fail = |status: axum::http::StatusCode| format!("goal {op}: HTTP {status}");
                 let result = match op {
@@ -1465,7 +1481,9 @@ impl SessionExecutionHost {
         match self {
             Self::Service(host) => host.client.session_action(action, session_id, value).await,
             Self::Inline(host) => {
-                let state = AxumState(host.state.clone());
+                let state = AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                );
                 let path = AxumPath(session_id.to_owned());
                 match action {
                     "rename" => {
@@ -1485,7 +1503,7 @@ impl SessionExecutionHost {
                     }
                     "archive" => {
                         crate::api_sessions::lifecycle::update_session_lifecycle_status(
-                            &host.state,
+                            &rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
                             session_id,
                             "archived",
                         )
@@ -1566,7 +1584,9 @@ impl SessionExecutionHost {
                 let request = serde_json::from_value(body)
                     .map_err(|error| format!("build Insights request: {error}"))?;
                 crate::api_runtime::post_adapt_insights(
-                    AxumState(host.state.clone()),
+                    AxumState(rightkit_agent_server_commands::composition::runtime_ctx(
+                        &host.state,
+                    )),
                     AxumJson(request),
                 )
                 .await
@@ -1619,23 +1639,19 @@ impl SessionExecutionHost {
         };
         match self {
             Self::Service(host) => host.client.worktree_action(action, &body).await,
-            Self::Inline(host) => match action {
+            Self::Inline(_) => match action {
                 "list" => {
                     let query = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree query: {error}"))?;
-                    crate::api_delivery::list_worktrees_handler(
-                        AxumState(host.state.clone()),
-                        AxumQuery(query),
-                    )
-                    .await
-                    .map(|AxumJson(value)| value)
-                    .map_err(|status| format!("list worktrees: HTTP {status}"))
+                    crate::api_delivery::list_worktrees_handler(AxumQuery(query))
+                        .await
+                        .map(|AxumJson(value)| value)
+                        .map_err(|status| format!("list worktrees: HTTP {status}"))
                 }
                 "add" => {
                     let request = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree request: {error}"))?;
                     crate::api_delivery::create_worktree_handler(
-                        AxumState(host.state.clone()),
                         HeaderMap::new(),
                         AxumJson(request),
                     )
@@ -1647,7 +1663,6 @@ impl SessionExecutionHost {
                     let request = serde_json::from_value(body)
                         .map_err(|error| format!("build worktree request: {error}"))?;
                     crate::api_delivery::remove_worktree_handler(
-                        AxumState(host.state.clone()),
                         HeaderMap::new(),
                         AxumJson(request),
                     )
@@ -1696,7 +1711,11 @@ impl SessionExecutionHost {
                 let body = serde_json::from_value(response)
                     .map_err(|error| format!("build approval response: {error}"))?;
                 crate::api_sessions::approvals::resolve_tool_approval(
-                    AxumState(host.state.clone()),
+                    AxumState(
+                        rightkit_agent_server_commands::composition::session_routes_ctx(
+                            &host.state,
+                        ),
+                    ),
                     AxumPath(session_id.to_owned()),
                     HeaderMap::new(),
                     None,
@@ -1798,7 +1817,9 @@ impl SessionExecutionHost {
             serde_json::json!({"toolCallId": tool_call_id, "action": action, "value": secret});
         match self {
             Self::Inline(host) => crate::api_sessions::credentials::resolve_credential_request(
-                AxumState(host.state.clone()),
+                AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                ),
                 AxumPath(session_id.to_owned()),
                 HeaderMap::new(),
                 AxumJson(
@@ -1828,7 +1849,9 @@ impl SessionExecutionHost {
             serde_json::json!({"requestId": request_id, "action": action, "content": content});
         match self {
             Self::Inline(host) => crate::api_sessions::elicitation::resolve_elicitation(
-                AxumState(host.state.clone()),
+                AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                ),
                 AxumPath(session_id.to_owned()),
                 HeaderMap::new(),
                 AxumJson(
@@ -1851,7 +1874,9 @@ impl SessionExecutionHost {
     ) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::approvals::answer_question(
-                AxumState(host.state.clone()),
+                AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                ),
                 AxumPath(session_id.to_owned()),
                 HeaderMap::new(),
                 AxumJson(crate::api::AnswerQuestion {
@@ -1894,7 +1919,7 @@ impl SessionExecutionHost {
     ) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::approvals::resolve_plan(
-                AxumState(host.state.clone()),
+                AxumState(rightkit_agent_server_commands::composition::session_routes_ctx(&host.state)),
                 AxumPath(session_id.to_owned()),
                 HeaderMap::new(),
                 AxumJson(crate::api::ResolvePlan {
@@ -1921,7 +1946,9 @@ impl SessionExecutionHost {
     pub(in super::super) async fn steer(&self, session_id: &str, text: &str) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::messages::steer_session(
-                AxumState(host.state.clone()),
+                AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                ),
                 AxumPath(session_id.to_owned()),
                 HeaderMap::new(),
                 AxumJson(serde_json::json!({"text": text})),
@@ -1956,7 +1983,9 @@ impl SessionExecutionHost {
     pub(in super::super) async fn interrupt(&self, session_id: &str) -> Result<(), String> {
         match self {
             Self::Inline(host) => crate::api_sessions::lifecycle::interrupt_session(
-                AxumState(host.state.clone()),
+                AxumState(
+                    rightkit_agent_server_commands::composition::session_routes_ctx(&host.state),
+                ),
                 AxumPath(session_id.to_string()),
                 HeaderMap::new(),
             )

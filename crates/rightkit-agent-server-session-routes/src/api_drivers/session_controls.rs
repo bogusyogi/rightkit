@@ -114,7 +114,7 @@ pub(crate) struct SessionQueryRequest {
 
 /// Owner only: a lower-trust source is refused, and guest links do not reach these paths.
 async fn owned_claude_binding(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     headers: &HeaderMap,
     binding_id: &str,
@@ -150,7 +150,7 @@ fn control_failure(error: DriverRuntimeError) -> Refusal {
 }
 
 pub(crate) async fn set_session_model(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SessionModelRequest>,
@@ -170,7 +170,7 @@ pub(crate) async fn set_session_model(
 }
 
 pub(crate) async fn query_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(session_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SessionQueryRequest>,

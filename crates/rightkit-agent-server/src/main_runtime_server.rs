@@ -714,7 +714,7 @@ pub(super) async fn serve(
         },
     );
 
-    scheduler::spawn_schedule_runner(state.clone());
+    scheduler::spawn_schedule_runner(crate::api::automation_ctx(&state));
     // Keep idle minimization resident from daemon birth, including the
     // zero-client case. The loop is scope-owned so shutdown aborts its timer
     // instead of leaving a background wakeup behind.
@@ -781,7 +781,7 @@ pub(super) async fn serve(
                         rightkit_workflow::control_plane::prelude::SystemClock::new(),
                     ),
                 );
-                let workflow_state = std::sync::Arc::new(state.clone());
+                let workflow_state = std::sync::Arc::new(crate::api::automation_ctx(&state));
                 let mut workflow_shutdown = state.shutdown_tx.subscribe();
                 tokio::spawn(async move {
                     if let Err(error) = recovery.rehydrate().await {
@@ -916,7 +916,7 @@ pub(super) async fn serve(
     spawn_runtime_middleware_flusher(&state.runtime_middleware);
 
     // OPS-003: periodic resource sampler feeding /runtime/resource-metrics.
-    crate::api_runtime::spawn_resource_sampler(state.clone());
+    crate::api_runtime::spawn_resource_sampler(crate::api::runtime_ctx(&state));
     let app = build_router(state);
 
     // Hourly retention job.

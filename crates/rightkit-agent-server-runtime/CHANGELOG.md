@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: routes take `ctx::HealthCtx`, `ctx::RuntimeCtx` or `ctx::BenchmarksCtx` in place of the daemon state; `spawn_resource_sampler` takes a `RuntimeCtx`.
+
 ## 0.2.0
 
 - `skills_routes` holds a `SkillsCtx`; the benchmark run route is its own router, `skill_benchmark_routes`.

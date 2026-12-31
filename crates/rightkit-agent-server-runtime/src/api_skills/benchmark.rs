@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn run_skill_proposal_benchmark_handler(
-    State(state): State<DaemonState>,
+    State(state): State<BenchmarksCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<SkillProposalBenchmarkRunRequest>,
@@ -53,6 +53,7 @@ pub(super) async fn run_skill_proposal_benchmark_handler(
             }
             let repeats = body.repeats.unwrap_or(1).max(1);
             let report = state
+                .control
                 .benchmark_role(&role, &model, &goal, repeats, &session_id)
                 .await;
             crate::api_benchmarks::record_benchmark_history(&state, &report)

@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::api::{lock_recover, DaemonState};
+use crate::api::{lock_recover, AutomationCtx};
 use rightkit_agent_engine_core::conduit::ConduitReceive;
 use rightkit_agent_engine_protocol::ProtocolEvent;
 
@@ -41,7 +41,7 @@ pub(crate) fn unattended_permission_mode_label() -> &'static str {
 /// Watch one unattended session until its first turn finishes. Call it after the session exists
 /// and before the prompt is submitted. The returned flag turns true when a plan card ended the
 /// run, so the caller can record `interaction_required` for it.
-pub(crate) fn watch_unattended_session(state: &DaemonState, session_id: &str) -> Arc<AtomicBool> {
+pub(crate) fn watch_unattended_session(state: &AutomationCtx, session_id: &str) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     let Some(live) = state.get_session(session_id) else {
         return flag;

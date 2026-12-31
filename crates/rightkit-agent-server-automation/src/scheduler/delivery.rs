@@ -1,4 +1,4 @@
-use crate::api::DaemonState;
+use crate::api::AutomationCtx;
 use rightkit_bot_messaging::RemoteChannelAdapter;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

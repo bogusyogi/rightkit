@@ -1,5 +1,5 @@
 use crate::api::{
-    lock_recover, AnswerQuestion, DaemonState, LiveSession, ResolveApproval, ResolvePlan,
+    lock_recover, AnswerQuestion, LiveSession, ResolveApproval, ResolvePlan, SessionRoutesCtx,
 };
 use axum::{
     extract::{Path, State},
@@ -64,7 +64,7 @@ fn notify_compaction_revision(live: &std::sync::Arc<LiveSession>) {
 /// `POST /sessions/{id}/compact`. The body is optional: `{"instructions": "<focus text>"}` steers this one
 /// summarization (the `/compact <instructions>` command); an empty body or `{}` is the plain compaction.
 pub(crate) async fn compact_session(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     body: axum::body::Bytes,
@@ -96,7 +96,7 @@ fn parse_compact_instructions(body: &[u8]) -> Result<Option<String>, StatusCode>
 
 /// The compaction entry shared by the route and the `/compact` slash command.
 pub async fn compact_session_with_instructions(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     id: String,
     headers: HeaderMap,
     instructions: Option<String>,
@@ -130,7 +130,7 @@ pub async fn compact_session_with_instructions(
 }
 
 async fn compact_session_once(
-    state: DaemonState,
+    state: SessionRoutesCtx,
     id: String,
     instructions: Option<String>,
     failure: std::sync::Arc<std::sync::Mutex<Option<String>>>,
@@ -211,7 +211,7 @@ async fn compact_session_once(
     })))
 }
 pub async fn resolve_tool_approval(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     guest: Option<axum::Extension<rightkit_agent_server_host::guest_share_store::GuestContext>>,
@@ -674,7 +674,7 @@ fn project_allow_rule(
 /// Write a project rule to the rules file through the same handler the rules route uses, so
 /// the file, its checks and its listing are one code path. Returns what was stored.
 async fn persist_project_rule(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     headers: &HeaderMap,
     workspace_root: &str,
     rule: ProjectAllowRule,
@@ -795,7 +795,7 @@ fn approval_rows(
 /// `GET /sessions/{id}/pending`: what a live session is waiting on, so a client that reloaded can
 /// draw the cards again. A session that is not live is 404; nothing pending is empty lists.
 pub(crate) async fn list_pending(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
@@ -869,7 +869,7 @@ fn answers_has_blank_text(answers: &serde_json::Value) -> bool {
 }
 
 pub async fn answer_question(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<AnswerQuestion>,
@@ -893,7 +893,7 @@ pub async fn answer_question(
     }
 }
 pub async fn resolve_plan(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<ResolvePlan>,
@@ -958,7 +958,7 @@ pub(crate) fn claude_permission_call_id(session_id: &str, params: &serde_json::V
 /// it waits while a human client is attached and the engine denies it at once as `unattended`
 /// when none is, or as `detached` or `cancelled` when the wait ends without an answer.
 pub(crate) async fn answer_claude_can_use_tool(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     call_id: &str,
     params: &serde_json::Value,
@@ -1189,7 +1189,7 @@ fn device_binding_expired(expires_ms: u64) -> bool {
 /// 5. under the pending-call lock, the expiry is checked once more and the call is taken: the
 ///    first decision wins and a second finds it used.
 pub(crate) async fn resolve_tool_approval_with_device_proof(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<DeviceApprovalDecision>,
@@ -1509,6 +1509,7 @@ mod pending_and_remember_tests {
             .expect("store row");
         let state = crate::scratch_state::scratch_daemon()
             .with_storage(crate::api::SharedStorage::new(storage));
+        let state = crate::ctx_of(&state);
         let live = state
             .resume_session("plan-approval")
             .await

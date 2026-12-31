@@ -11,7 +11,7 @@
 use super::*;
 
 pub(crate) async fn agent_binding_id(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     agent_id: &str,
 ) -> Result<String, StatusCode> {
@@ -34,7 +34,7 @@ pub(crate) async fn agent_binding_id(
 }
 
 pub(crate) async fn open_agent_runtime(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(body): Json<OpenAgentRuntimeRequest>,
@@ -59,7 +59,7 @@ pub(crate) async fn open_agent_runtime(
         .adapter(&provider_id)
         .ok_or(StatusCode::BAD_REQUEST)?;
     let profile = launchable_cli_profile_for_session(
-        &state,
+        &state.control,
         provider_id.clone(),
         &session_id,
         &live.workspace_root,
@@ -69,7 +69,7 @@ pub(crate) async fn open_agent_runtime(
         return Err(StatusCode::CONFLICT);
     }
     let resolved = resolve_cli_launch_route(
-        &state,
+        &state.control,
         &provider_id,
         profile,
         body.runtime.model_id.as_deref(),
@@ -90,7 +90,7 @@ pub(crate) async fn open_agent_runtime(
         return Err(StatusCode::CONFLICT);
     }
     let matched = matching_route_attestation(
-        &state,
+        &state.control,
         &provider_id,
         &discovery,
         adapter.as_ref(),
@@ -282,7 +282,7 @@ pub(crate) async fn open_agent_runtime(
 }
 
 pub(crate) async fn prompt_agent_runtime(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(body): Json<DriverPromptRequest>,
@@ -382,7 +382,7 @@ pub(crate) async fn prompt_agent_runtime(
 }
 
 pub(crate) async fn interrupt_agent_runtime(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(_body): Json<DriverInterruptRequest>,
@@ -404,7 +404,7 @@ pub(crate) async fn interrupt_agent_runtime(
 }
 
 pub(crate) async fn resume_agent_runtime(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(_body): Json<DriverBindingRequest>,
@@ -459,7 +459,7 @@ pub(crate) async fn resume_agent_runtime(
 /// are deliberately not durable, so recovery rotates them into a fresh lease
 /// after validating every durable identity and attestation input.
 pub(crate) async fn recover_missing_agent_runtime(
-    state: &DaemonState,
+    state: &SessionRoutesCtx,
     session_id: &str,
     agent_id: &str,
     binding_id: &str,
@@ -546,10 +546,14 @@ pub(crate) async fn recover_missing_agent_runtime(
     if provider_id.as_str() == "claude" {
         apply_claude_account(&mut profile, Some((session_id, &live.workspace_root)));
     }
-    let resolved =
-        resolve_cli_launch_route(state, &provider_id, profile, binding.model_id.as_deref())
-            .await
-            .map_err(|_| StatusCode::CONFLICT)?;
+    let resolved = resolve_cli_launch_route(
+        &state.control,
+        &provider_id,
+        profile,
+        binding.model_id.as_deref(),
+    )
+    .await
+    .map_err(|_| StatusCode::CONFLICT)?;
     let profile = resolved.launch_profile.clone();
     if binding.account_profile_id.as_deref() != Some(profile.id.as_str())
         || binding.auth_mode.as_deref() != Some(profile.auth_mode.label())
@@ -568,10 +572,15 @@ pub(crate) async fn recover_missing_agent_runtime(
         .executable_sha256
         .as_deref()
         .ok_or(StatusCode::CONFLICT)?;
-    let matched =
-        matching_route_attestation(state, &provider_id, &discovery, adapter.as_ref(), &resolved)
-            .await
-            .map_err(|_| StatusCode::CONFLICT)?;
+    let matched = matching_route_attestation(
+        &state.control,
+        &provider_id,
+        &discovery,
+        adapter.as_ref(),
+        &resolved,
+    )
+    .await
+    .map_err(|_| StatusCode::CONFLICT)?;
     if binding.executable_path.as_deref() != Some(executable.to_string_lossy().as_ref())
         || binding.executable_sha256.as_deref() != Some(digest)
         || binding.binary_version != discovery.binary_version.clone().unwrap_or_default()
@@ -746,7 +755,7 @@ pub(crate) async fn recover_missing_agent_runtime(
 }
 
 pub(crate) async fn stop_agent_runtime(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path((session_id, agent_id)): Path<(String, String)>,
     headers: HeaderMap,
     Json(_body): Json<DriverBindingRequest>,
@@ -793,7 +802,7 @@ pub(crate) async fn stop_agent_runtime(
 }
 
 pub(crate) async fn agent_runtime_status(
-    State(state): State<DaemonState>,
+    State(state): State<SessionRoutesCtx>,
     Path((session_id, agent_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, StatusCode> {
     let binding_id = agent_binding_id(&state, &session_id, &agent_id).await?;

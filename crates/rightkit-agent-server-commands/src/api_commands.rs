@@ -262,10 +262,13 @@ pub async fn execute_command_on_state(
         // Contract R11: a plugin command runs in the session's workspace, never in the
         // daemon's current directory.
         let workspace = match session_id {
-            Some(id) => crate::api::session_workspace_root(state, id)
-                .await
-                .ok()
-                .flatten(),
+            Some(id) => crate::api::session_workspace_root(
+                &crate::composition::session_routes_ctx(state),
+                id,
+            )
+            .await
+            .ok()
+            .flatten(),
             None => None,
         }
         .or_else(|| trusted_caller_workspace(state));
@@ -308,7 +311,7 @@ async fn dispatch_command_action(
                 return action_error("compact context", "no active session");
             };
             let response = crate::api_sessions::approvals::compact_session_with_instructions(
-                state.clone(),
+                crate::composition::session_routes_ctx(state),
                 session_id.to_string(),
                 HeaderMap::new(),
                 None,
@@ -321,7 +324,7 @@ async fn dispatch_command_action(
                 return action_error("compact context", "no active session");
             };
             let response = crate::api_sessions::approvals::compact_session_with_instructions(
-                state.clone(),
+                crate::composition::session_routes_ctx(state),
                 session_id.to_string(),
                 HeaderMap::new(),
                 Some(instructions),
@@ -334,7 +337,7 @@ async fn dispatch_command_action(
                 return action_error("conduct goal", "no active session");
             };
             let response = crate::api_sessions::orchestration::orchestrate_session(
-                axum::extract::State(state.clone()),
+                axum::extract::State(crate::composition::session_routes_ctx(state)),
                 axum::extract::Path(session_id.to_string()),
                 HeaderMap::new(),
                 axum::extract::Json(crate::api::OrchestrateBody {

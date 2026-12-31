@@ -1,4 +1,4 @@
-use crate::api::DaemonState;
+use crate::api::AutomationCtx;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use tracing::warn;
@@ -14,7 +14,7 @@ use super::time::{current_epoch_minute, next_due_epoch_minute_in_time_zone};
 /// Idempotently materialize one legacy schedule in workflow storage.
 /// Legacy JSON remains CRUD authority; workflow rows own execution after cutover.
 pub(crate) async fn ensure_workflow_schedule_mapping(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &std::path::Path,
     entry: &ScheduleEntry,
 ) -> Result<(), String> {
@@ -149,7 +149,7 @@ pub(crate) async fn ensure_workflow_schedule_mapping(
     Ok(())
 }
 
-pub fn spawn_schedule_runner(state: DaemonState) {
+pub fn spawn_schedule_runner(state: AutomationCtx) {
     super::persistence::mark_runner_started(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -168,7 +168,7 @@ pub fn spawn_schedule_runner(state: DaemonState) {
 static RECONCILED_ROOTS: std::sync::LazyLock<std::sync::Mutex<HashSet<PathBuf>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashSet::new()));
 
-pub(crate) async fn run_once(state: &DaemonState) {
+pub(crate) async fn run_once(state: &AutomationCtx) {
     let epoch_minute = current_epoch_minute();
     for root in scheduled_workspace_roots(state, true) {
         // R7: the first time this daemon sees a workspace, close the runs a previous daemon left open.
@@ -242,7 +242,11 @@ pub(crate) async fn run_once(state: &DaemonState) {
     }
 }
 
-async fn map_workflow_schedule(state: &DaemonState, root: &std::path::Path, entry: &ScheduleEntry) {
+async fn map_workflow_schedule(
+    state: &AutomationCtx,
+    root: &std::path::Path,
+    entry: &ScheduleEntry,
+) {
     if let Err(error) = ensure_workflow_schedule_mapping(state, root, entry).await {
         warn!(schedule_id = %entry.id, %error, "could not map the schedule into workflow storage");
     }
@@ -309,7 +313,7 @@ fn record_script_still_running(root: &std::path::Path, entry: &ScheduleEntry, ep
 /// becomes execution authority only when its explicit mapping key matches
 /// and its pinned, published shape agrees with legacy schedule state.
 pub(crate) fn sync_workflow_schedule_compat(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &std::path::Path,
     entry: &ScheduleEntry,
 ) {
@@ -362,7 +366,7 @@ pub(crate) fn sync_workflow_schedule_compat(
 }
 
 pub(crate) fn disable_workflow_schedule_compat(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &std::path::Path,
     schedule_id: &str,
 ) {
@@ -388,7 +392,7 @@ pub(crate) fn disable_workflow_schedule_compat(
 }
 
 fn workflow_schedule_cutover(
-    state: &DaemonState,
+    state: &AutomationCtx,
     root: &std::path::Path,
     entry: &ScheduleEntry,
 ) -> bool {
@@ -417,7 +421,7 @@ fn workflow_schedule_cutover(
 /// Whether workflow rows own schedule execution: workflows are enabled for this process and
 /// `<PREFIX>_WORKFLOW_SCHEDULE_CUTOVER` is `1` or `true`. With workflows off the variable is
 /// never read.
-pub(crate) fn workflow_schedule_cutover_enabled(state: &DaemonState) -> bool {
+pub(crate) fn workflow_schedule_cutover_enabled(state: &AutomationCtx) -> bool {
     if !state.workflows_feature.is_enabled() {
         return false;
     }
@@ -433,7 +437,7 @@ pub(crate) fn workflow_schedule_cutover_enabled(state: &DaemonState) -> bool {
 /// skipped without a trace. Residency checks pass `false`: an untrusted folder never keeps the
 /// daemon alive.
 pub(super) fn scheduled_workspace_roots(
-    state: &DaemonState,
+    state: &AutomationCtx,
     with_untrusted_schedules: bool,
 ) -> Vec<PathBuf> {
     if !state.has_license_feature("schedules") {
@@ -508,7 +512,7 @@ fn insert_workspace_root(roots: &mut HashSet<PathBuf>, workspace_root: &str) {
 /// Returns false on any per-workspace I/O error so a transient parse fault
 /// cannot pin the daemon resident forever (over-approximating "busy" is
 /// fine, but pinning the daemon open is the wrong direction for errors).
-pub fn has_enabled_schedules_with_future_occurrence(state: &DaemonState) -> bool {
+pub fn has_enabled_schedules_with_future_occurrence(state: &AutomationCtx) -> bool {
     if !state.has_license_feature("schedules") {
         return false;
     }

@@ -20,6 +20,7 @@ use rightkit_agent_server_tools::inline_shell_runner;
 mod api_command_mcp;
 mod api_command_renderers;
 pub mod api_commands;
+pub mod composition;
 pub mod custom_commands;
 
 #[path = "command_api.rs"]
