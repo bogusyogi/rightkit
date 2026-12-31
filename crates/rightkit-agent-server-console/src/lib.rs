@@ -12,7 +12,7 @@ use rightkit_agent_server_extensions::{
     api_local_models, api_plugins, api_provider_auth, api_tool_invocations,
 };
 use rightkit_agent_server_host::{cli_log, github_signin, host_identity, startup};
-use rightkit_agent_server_log::{audit, native_transcript_exporter, observation};
+use rightkit_agent_server_log::native_transcript_exporter;
 use rightkit_agent_server_projects::{api_delivery, api_run_changes};
 use rightkit_agent_server_runtime::{api_runtime, api_skills};
 use rightkit_agent_server_session::resume_refusal;

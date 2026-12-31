@@ -36,4 +36,5 @@ pub mod api_benchmarks;
 
 /// Rust sources for the server's route coverage check. Enabled by its tests only.
 #[cfg(feature = "route-sources")]
+#[doc(hidden)]
 pub const ROUTE_SOURCE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src");

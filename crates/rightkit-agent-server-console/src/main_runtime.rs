@@ -9,7 +9,6 @@ use crate::inline_host_init::{
     inline_host_initializer, trust_workspace, workspace_trust_for, InlineHostState,
 };
 use crate::startup::generate_token;
-use crate::{audit, observation};
 use axum::extract::{Path as AxumPath, Query as AxumQuery, State as AxumState};
 use axum::http::HeaderMap;
 use axum::response::Json as AxumJson;
@@ -31,7 +30,6 @@ use rightkit_agents::driver_host::{
 use rightkit_terminal_ui::transcript::timeline::{DaemonEvent, ToolStatus};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::io::Write;
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
 

@@ -11662,7 +11662,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.7.5"
+version = "0.7.4"
 dependencies = [
  "axum",
  "clap",
@@ -12125,7 +12125,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-host"
-version = "0.7.5"
+version = "0.7.4"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -12533,7 +12533,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server-state"
-version = "0.1.2"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -16074,7 +16074,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.22"
+version = "0.4.21"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",

@@ -1,11 +1,8 @@
 # Changelog
 
-## 0.7.5
-
-- Delegate CLI settings and console execution to dedicated crates while preserving the public entry points and route contracts.
-
 ## 0.7.4
 
+- Keep interactive and headless session execution together. Delegate persistent settings and ACP and RPC transports to their own crates.
 - Delegate HTTP route handling to dedicated crates while preserving the public entry points and route contracts.
 
 ## 0.7.3

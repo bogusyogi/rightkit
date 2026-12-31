@@ -1,11 +1,8 @@
 # Changelog
 
-## 0.4.22
-
-- Register the server packages responsible for CLI settings and console execution.
-
 ## 0.4.21
 
+- Register server preferences, standard I/O transports and console sessions.
 - Register the server packages responsible for HTTP route handling.
 
 ## 0.4.20
