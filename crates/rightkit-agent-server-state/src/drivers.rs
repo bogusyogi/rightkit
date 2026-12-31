@@ -1,6 +1,6 @@
 //! Capability schemas, governed execution and CLI profiles shared by the daemon and HTTP handlers.
 
-use crate::api::{DaemonState, DriverToolRequest};
+use crate::api::DriverToolRequest;
 use rightkit_agent_coding_tools::{ToolRegistry, ToolResult};
 use rightkit_agent_engine_protocol::ToolCall;
 use serde_json::{json, Value};

@@ -128,7 +128,7 @@ impl SessionRoutesCtx {
 
     pub fn dispatch_classifier(
         &self,
-    ) -> Option<Arc<dyn rightkit_agent_server_state::api::DispatchClassifier>> {
+    ) -> Option<Arc<dyn rightkit_agent_orchestration::coding::DispatchClassifier>> {
         self.control.dispatch_classifier()
     }
 

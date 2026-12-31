@@ -179,7 +179,9 @@ impl SessionControl {
         self.0.cli_launch_contexts()
     }
 
-    pub fn dispatch_classifier(&self) -> Option<Arc<dyn crate::api::DispatchClassifier>> {
+    pub fn dispatch_classifier(
+        &self,
+    ) -> Option<Arc<dyn rightkit_agent_orchestration::coding::DispatchClassifier>> {
         self.0.dispatch_classifier()
     }
 
