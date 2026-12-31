@@ -5,3 +5,4 @@ use rightkit_agent_server_contract::host_options;
 use rightkit_agent_server_contract::store_write;
 
 pub mod api_stores;
+pub mod skillopt_ctx;

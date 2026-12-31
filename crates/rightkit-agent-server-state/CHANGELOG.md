@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `DaemonState::skillopt_ctx`.
 - Add `DaemonState::memory_ctx`.
 - Add `DaemonState::license` and `DaemonState::fs_watch_ctx`; the licence queries delegate to the host crate's `License`.
 

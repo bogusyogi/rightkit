@@ -113,7 +113,7 @@ use crate::api_permissions::permission_routes;
 use crate::api_plugins::plugin_routes;
 use crate::api_recipes::recipe_routes;
 use crate::api_remote::remote_routes;
-use crate::api_runtime::runtime_routes;
+use crate::api_runtime::{runtime_routes, skillopt_routes};
 use crate::api_session_handoff::session_handoff_routes;
 use crate::api_settings::settings_routes;
 use crate::api_side_question::side_question_routes;

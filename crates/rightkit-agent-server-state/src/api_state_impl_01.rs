@@ -190,6 +190,14 @@ impl DaemonState {
         }
     }
 
+    pub fn skillopt_ctx(&self) -> rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx {
+        rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx {
+            skillopt_runs: self.skillopt_runs.clone(),
+            skillopt_store_path: self.skillopt_store_path.clone(),
+            license: self.license(),
+        }
+    }
+
     /// The Pro features in force right now.
     pub fn current_license_features(&self) -> HashSet<String> {
         self.license().current_license_features()

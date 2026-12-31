@@ -12617,6 +12617,7 @@ dependencies = [
  "rightkit-agent-learning",
  "rightkit-agent-policy",
  "rightkit-agent-server-contract",
+ "rightkit-agent-server-host",
  "rightkit-evidence",
  "rightkit-fs",
  "rightkit-scheduler",

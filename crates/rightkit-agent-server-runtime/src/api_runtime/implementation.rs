@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post, put},
     Router,
 };
+use rightkit_agent_server_stores::skillopt_ctx::SkillOptCtx;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::io::Write as _;

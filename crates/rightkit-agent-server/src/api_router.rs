@@ -71,6 +71,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(crate::api_task_list::task_list_routes())
         .merge(rightkit_agent_server_automation::api_schedules::schedule_routes())
         .merge(runtime_routes())
+        .merge(skillopt_routes().with_state(state.skillopt_ctx()))
         .merge(benchmark_routes())
         .merge(crate::api_benchmarks::soak_routes::soak_routes())
         .merge(rightkit_agent_server_access::api_clients::client_routes());
@@ -286,6 +287,14 @@ mod leaf_route_tests {
         let router = build_router(scratch_daemon());
         let path = "/memory/consolidation-status";
         stays_behind_the_token(&router, Method::GET, path, StatusCode::OK).await;
+    }
+
+    #[tokio::test]
+    async fn skillopt_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        for path in ["/runtime/skillopt/runs", "/skills/training-runs"] {
+            stays_behind_the_token(&router, Method::GET, path, StatusCode::OK).await;
+        }
     }
 
     #[tokio::test]
