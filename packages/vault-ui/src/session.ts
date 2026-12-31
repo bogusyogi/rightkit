@@ -25,6 +25,9 @@ export interface VaultSessionSources {
   visible?: () => boolean;
 }
 
+/** `unchecked` before the first answer. `failed`: it could not be checked, so `syncStatus` is an earlier answer. */
+export type SyncCheck = "unchecked" | "checked" | "failed";
+
 export interface VaultSessionState {
   status: VaultStatus | undefined;
   collections: readonly Collection[];
@@ -33,13 +36,17 @@ export interface VaultSessionState {
   captures: readonly CapturedLogin[];
   pending: number;
   syncStatus: SyncStatus | undefined;
+  /** Whether the last read of the sync status worked. */
+  syncCheck: SyncCheck;
+  /** When the vault last synced, in Unix seconds. Kept while the status cannot be read. */
+  lastSyncedAt: number | undefined;
   /** Why the vault could not be read. */
   error: string;
   /** Why the last `lock` was refused. */
   lockError: string;
 }
 
-const EMPTY = { collections: [], items: [], captures: [], pending: 0, syncStatus: undefined } as const;
+const EMPTY = { collections: [], items: [], captures: [], pending: 0, syncStatus: undefined, syncCheck: "unchecked", lastSyncedAt: undefined } as const;
 const ignore = () => undefined;
 const pageVisible = () => document.visibilityState === "visible";
 
@@ -124,7 +131,14 @@ export function createVaultSession({ vault, approvals, syncStatus, onDrop, clipb
   const readSync = () => {
     if (!visible()) return;
     const mine = epoch;
-    void syncStatus().then((next) => { if (mine === epoch) set({ syncStatus: next }); }, ignore);
+    void syncStatus().then(
+      (next) => {
+        if (mine !== epoch) return;
+        const lastSyncedAt = next.configured ? next.last_sync_at ?? state.lastSyncedAt : undefined;
+        set({ syncStatus: next, syncCheck: "checked", lastSyncedAt });
+      },
+      (e) => { if (mine === epoch && !isLocked(e)) set({ syncCheck: "failed" }); },
+    );
   };
 
   // While locked, only for what the window still has to answer: a browser extension asking to be opened.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.6
+
+- The session says whether the sync status could be checked (`syncCheck`) and keeps `lastSyncedAt`.
+- `VaultConflict.fields`: the engine's field comparison (`rightkit-password-vault` 0.4.8).
+- `createItemForm` and `useItemForm` take `generateFor`, to open with the generator showing.
+
 ## 0.6.5
 
 - `createNeverSites` and `useNeverSites`: the settings list of sites the browser never offers to save on; `neverSites` and `allowSite` in the browser client. Needs `rightkit-vault-engine` 0.8.3.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- The `appLocked` view can say `deviceUnlock: false`, so the pop-up offers Touch ID or Windows Hello only when it can be used (`rightkit-vault-native-host` 0.4.1, `rightkit-vault-extension-wasm` 0.1.5).
+
 ## 0.5.3
 
 - An offer's timer ends only its own sign-in: it no longer drops a newer one of another origin on the same tab.

@@ -327,6 +327,19 @@ test("the form refuses an unnamed secret, saves a new item with the chosen colle
   assert.equal((sent[0] as { collection: string }).collection, "c1");
 });
 
+test("the form can open with the generator showing for a secret", () => {
+  const form = createItemForm({
+    guard,
+    client: { listTemplates: async () => [], checkItem: async () => true, editItem: async () => itemSummary(), trashItem: async () => ({ trashed: true }) },
+    save: async () => itemSummary(),
+    item: itemSummary(),
+    onSaved: () => undefined,
+    words: formWords,
+    generateFor: "password",
+  });
+  assert.equal(form.getState().generatingFor, "password");
+});
+
 test("moving an item to trash hands back nothing", async () => {
   const got: unknown[] = [];
   const form = createItemForm({
