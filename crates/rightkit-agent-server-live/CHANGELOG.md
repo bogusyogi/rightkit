@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Add `handoff`: restart recovery of an orphaned handoff, the saga callbacks and the quiescence signals (moved from `rightkit-agent-server-collaboration`).
+- Add `session_end`: clean-up a crate registers to run when a session is deleted.
+
 ## 0.1.0
 
 - Extracted from `rightkit-agent-server`. Live session ownership, run budgets and engine-side rewind commands.

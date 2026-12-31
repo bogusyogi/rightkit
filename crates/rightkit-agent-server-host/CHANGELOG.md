@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.6
+
+- The version of `rightkit-agent-server` 0.7.6; nothing else changed.
+
 ## 0.7.5
 
 - Add `guest_share_store` (the guest-link store, moved from `rightkit-agent-server-access`), `owner_auth` (the strict owner-auth switch) and `github_api` (GitHub API helpers, moved from `-projects`).

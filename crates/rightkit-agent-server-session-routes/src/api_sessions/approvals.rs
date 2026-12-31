@@ -681,20 +681,22 @@ async fn persist_project_rule(
 ) -> Result<serde_json::Value, String> {
     let mut stored = Vec::new();
     for pattern in &rule.patterns {
-        let Json(added) = crate::api_permissions::add_persistent_permission_rule_handler(
-            State(state.clone()),
-            headers.clone(),
-            Json(crate::api_permissions::AddPersistentPermissionRule {
-                scope: "project".to_string(),
-                pattern: pattern.clone(),
-                effect: "allow".to_string(),
-                workspace_root: Some(workspace_root.to_string()),
-            }),
-        )
-        .await
-        .map_err(|status| {
-            format!("The rule could not be saved (HTTP {status}); this call was allowed once.")
-        })?;
+        let added = rightkit_agent_daemon::enforce_trusted_source_authority(headers)
+            .and_then(|()| {
+                rightkit_agent_server_services::permission_rules::add_persistent_permission_rule(
+                    &state.permission_rule_store_path,
+                    &state.permission_rule_store,
+                    rightkit_agent_server_services::permission_rules::AddPersistentPermissionRule {
+                        scope: "project".to_string(),
+                        pattern: pattern.clone(),
+                        effect: "allow".to_string(),
+                        workspace_root: Some(workspace_root.to_string()),
+                    },
+                )
+            })
+            .map_err(|status| {
+                format!("The rule could not be saved (HTTP {status}); this call was allowed once.")
+            })?;
         stored.push(
             added
                 .get("rule")

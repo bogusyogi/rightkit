@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- The account logic moved to `rightkit-agent-server-launch::accounts`; the items other crates used are re-exported from `api_accounts`. The routes stay here.
+
 ## 0.2.0
 
 - The memory routes hold a `MemoryCtx` instead of the daemon state.

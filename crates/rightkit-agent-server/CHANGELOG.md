@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.6
+
+- Requires the crates that share what moved out of the session routes: `-collaboration` 0.1.2 registers the clean-up that `-session-routes` 0.1.3 runs for a deleted session. With an older one beside it, the browser notes of a deleted session would stay in memory.
+
 ## 0.7.5
 
 - Takes the reshaped parts: extensions 0.2.0, runtime 0.2.0, host 0.7.5. No public name changed.
