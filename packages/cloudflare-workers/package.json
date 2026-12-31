@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/cloudflare-workers",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Prebuilt Cloudflare Workers (relay, signal, vault-sync) with pinned SHA-256 manifest for rightkit-cloudflare-setup.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
