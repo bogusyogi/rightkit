@@ -1,7 +1,4 @@
 use super::*;
-use rightkit_agent_orchestration::coding::supervision::{
-    exit_worktree, unsaved_work, GitOutput, GitWorktreeExecutor, WorktreeExit,
-};
 
 pub use rightkit_agent_daemon::{DaemonSettingsStore, EngineConfig, LiveTurnHandle};
 use rightkit_hooks::agent_hooks::registry::{finish_capped, read_capped};

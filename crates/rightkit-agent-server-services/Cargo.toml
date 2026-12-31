@@ -14,6 +14,15 @@ name = "rightkit_agent_server_services"
 path = "src/lib.rs"
 
 [dependencies]
+rightkit-agent-server-workspace = { version = "0.1.0", path = "../rightkit-agent-server-workspace" }
+rightkit-agent-server-host = { version = "0.7.3", path = "../rightkit-agent-server-host" }
+rightkit-hooks = { version = "0.5.0", path = "../rightkit-hooks", features = ["agent_hooks", "agent_hooks-host-env"] }
+rightkit-agent-coding-tools = { version = "0.4.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", features = ["execution"] }
+rightkit-fs = { version = "0.5.9", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-agent-daemon = { version = "0.3.0", path = "../rightkit-agent-daemon" }
+rightkit-http = { version = "0.4.1", path = "../rightkit-http", features = ["async", "gzip", "untrusted"] }
+rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
 rightkit-agent-server-session = { version = "0.1.0", path = "../rightkit-agent-server-session" }
 rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
 rightkit-agent-server-log = { version = "0.1.0", path = "../rightkit-agent-server-log" }

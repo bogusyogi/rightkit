@@ -5,3 +5,5 @@ pub mod lessons;
 pub mod notifications;
 pub mod project;
 pub mod watch;
+
+pub mod hooks;

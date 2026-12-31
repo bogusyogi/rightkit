@@ -14,6 +14,8 @@ name = "rightkit_agent_server_live"
 path = "src/lib.rs"
 
 [dependencies]
+rightkit-agent-server-stores = { version = "0.1.0", path = "../rightkit-agent-server-stores" }
+rightkit-agent-server-config = { version = "0.1.0", path = "../rightkit-agent-server-config" }
 serde = { version = "1", features = ["derive"] }
 tracing = { version = "0.1" }
 rightkit-agent-server-supervision = { version = "0.1.0", path = "../rightkit-agent-server-supervision" }

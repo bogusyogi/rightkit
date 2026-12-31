@@ -102,6 +102,7 @@ use rightkit_agent_orchestration::coding::{
     ExecutionStrategy, JudgeSource,
 };
 use rightkit_agent_recipes::RecipeStore;
+pub(crate) use rightkit_agent_server_live::events::SHUTDOWN_SETTLING;
 pub(crate) use rightkit_agent_server_log::append_event_via_storage_authority;
 use rightkit_agent_skills::{CommandAction, CommandResult, SlashCommand};
 use serde::Deserialize;
@@ -189,11 +190,6 @@ mod api_slash_session_commands;
 #[path = "api_state.rs"]
 mod api_state;
 pub(crate) use api_state::native_spawn_route;
-
-/// True while the daemon settles its running turns at shutdown: the partial-reply snapshots are kept so
-/// shutdown can store them as interrupted replies (STORE-09).
-pub(crate) static SHUTDOWN_SETTLING: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 pub use api_router::build_router;
 pub(crate) use rightkit_agent_server_log::now_millis;

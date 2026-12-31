@@ -11,3 +11,7 @@ pub mod presence;
 pub mod rewind;
 pub mod signals;
 pub mod steering;
+
+pub mod events;
+
+pub mod worktrees;
