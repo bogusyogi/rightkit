@@ -148,7 +148,7 @@ pub(crate) fn is_idle_root(worker: &crate::daemon::clients::WorkerOwner) -> bool
 /// ([`crate::session_release::in_use`]), and the claim is released as soon as
 /// something does. Whatever arrives between this pass and the eviction is
 /// caught there: the same question is asked again with the live map locked.
-pub fn claim_idle_root_sessions(state: &crate::api::DaemonState) {
+pub fn claim_idle_root_sessions(state: &crate::api::AccessCtx) {
     // The live map is unlocked again before a claim is made or released.
     let roots: Vec<(String, bool)> = {
         let sessions = crate::api::lock_recover(&state.sessions, "sessions");

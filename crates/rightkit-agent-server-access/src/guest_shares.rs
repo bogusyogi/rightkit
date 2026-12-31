@@ -56,7 +56,7 @@ fn encode_component(text: &str) -> String {
 
 async fn create_share(
     Path(id): Path<String>,
-    axum::extract::State(state): axum::extract::State<crate::api::DaemonState>,
+    axum::extract::State(state): axum::extract::State<crate::api::AccessCtx>,
     body: Option<Json<CreateShareRequest>>,
 ) -> Response {
     // The routes are mounted only on a host that turned shares on; a second check here keeps a
@@ -144,7 +144,7 @@ pub async fn whoami(guest: Option<Extension<GuestContext>>) -> Json<serde_json::
     }
 }
 
-pub fn share_routes() -> Router<crate::api::DaemonState> {
+pub fn share_routes() -> Router<crate::api::AccessCtx> {
     Router::new()
         .route("/sessions/{id}/shares", post(create_share))
         .route("/shares", get(list_shares))

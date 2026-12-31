@@ -113,3 +113,19 @@ pub fn session_routes_ctx(
         control: state.session_control(),
     }
 }
+
+/// What the access routes and the client supervisor hold.
+pub fn access_ctx(state: &DaemonState) -> rightkit_agent_server_access::ctx::AccessCtx {
+    rightkit_agent_server_access::ctx::AccessCtx {
+        sessions: state.sessions.clone(),
+        presence: state.presence.clone(),
+        permission_rule_store: state.permission_rule_store.clone(),
+        permission_rule_store_path: state.permission_rule_store_path.clone(),
+        permission_denials: state.permission_denials.clone(),
+        permission_denial_store_path: state.permission_denial_store_path.clone(),
+        workspace_trust_store: state.workspace_trust_store.clone(),
+        workspace_trust_store_path: state.workspace_trust_store_path.clone(),
+        license: state.license(),
+        control: state.session_control(),
+    }
+}

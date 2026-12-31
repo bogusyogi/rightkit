@@ -24,7 +24,7 @@ use rightkit_agent_skills::{CommandAction, CommandResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::api::DaemonState;
+use crate::api::AccessCtx;
 
 type RouteResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -275,7 +275,7 @@ pub async fn command_browser_consent(args: &[String]) -> CommandResult {
     }
 }
 
-pub fn browser_consent_routes() -> Router<DaemonState> {
+pub fn browser_consent_routes() -> Router<AccessCtx> {
     Router::new()
         .route("/browser/consent/sources", get(sources_handler))
         .route("/browser/consents", get(list_handler).post(grant_handler))

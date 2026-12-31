@@ -1,6 +1,6 @@
 use super::*;
 use rightkit_agent_server_commands::composition::{
-    automation_ctx, benchmarks_ctx, health_ctx, runtime_ctx, session_routes_ctx,
+    access_ctx, automation_ctx, benchmarks_ctx, health_ctx, runtime_ctx, session_routes_ctx,
 };
 
 pub fn build_router(state: DaemonState) -> Router {
@@ -70,7 +70,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(context_fold_routes().with_state(state.session_reader()))
         .merge(side_question_routes().with_state(state.session_reader()))
         .merge(session_handoff_routes())
-        .merge(permission_routes())
+        .merge(permission_routes().with_state(access_ctx(&state)))
         .merge(tool_schema_routes())
         .merge(tool_invocation_routes())
         .merge(toolset_routes().with_state(automation_ctx(&state)))
@@ -110,7 +110,10 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(skillopt_routes().with_state(state.skillopt_ctx()))
         .merge(benchmark_routes().with_state(benchmarks_ctx(&state)))
         .merge(crate::api_benchmarks::soak_routes::soak_routes().with_state(benchmarks_ctx(&state)))
-        .merge(rightkit_agent_server_access::api_clients::client_routes());
+        .merge(
+            rightkit_agent_server_access::api_clients::client_routes()
+                .with_state(access_ctx(&state)),
+        );
     if let Some(routes) = workflow_routes {
         management_routes = management_routes.merge(routes);
     }
@@ -137,18 +140,21 @@ pub fn build_router(state: DaemonState) -> Router {
             );
     }
     if crate::host_options::browser_consent_routes() {
-        management_routes =
-            management_routes.merge(crate::api_browser_consent::browser_consent_routes());
+        management_routes = management_routes.merge(
+            crate::api_browser_consent::browser_consent_routes().with_state(access_ctx(&state)),
+        );
     }
     if crate::host_options::license_status_route() {
         management_routes =
             management_routes.merge(crate::api_license_status::license_status_routes());
     }
     if crate::host_options::guest_shares() {
-        management_routes = management_routes.merge(crate::guest_shares::share_routes());
+        management_routes = management_routes
+            .merge(crate::guest_shares::share_routes().with_state(access_ctx(&state)));
     }
     if crate::host_options::web_scoped_credential() && crate::api_web::web_client_enabled() {
-        management_routes = management_routes.merge(crate::web_credentials::credential_routes());
+        management_routes = management_routes
+            .merge(crate::web_credentials::credential_routes().with_state(access_ctx(&state)));
     }
     let management_routes = management_routes
         .with_state(state)

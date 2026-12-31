@@ -185,6 +185,15 @@ impl SessionControl {
         self.0.dispatch_classifier()
     }
 
+    pub fn linked_isolation_refusal(
+        &self,
+        live: &LiveSession,
+        mode: rightkit_agent_policy::PermissionMode,
+        trust: rightkit_agent_policy::WorkspaceTrust,
+    ) -> Option<String> {
+        self.0.linked_isolation_refusal(live, mode, trust)
+    }
+
     pub fn sessions(&self) -> &Mutex<HashMap<String, Arc<LiveSession>>> {
         &self.0.sessions
     }

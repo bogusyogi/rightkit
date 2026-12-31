@@ -201,7 +201,7 @@ async fn renew_credential(
     })))
 }
 
-pub fn credential_routes() -> Router<crate::api::DaemonState> {
+pub fn credential_routes() -> Router<crate::api::AccessCtx> {
     Router::new()
         .route(MINT_ROUTE, post(mint_credential))
         .route(RENEW_ROUTE, post(renew_credential))
