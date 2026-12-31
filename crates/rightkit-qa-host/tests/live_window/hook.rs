@@ -20,8 +20,16 @@ pub fn order(win: &Page<Wry>, method: &str, params: Value) -> Result<Value, Stri
     match orders::route(method, &params, win, "main", &vp, &|| start.elapsed()) {
         Ok(Out::Json(reply)) => Ok(reply),
         Ok(Out::Png(..)) => Err("the order answered with a picture".into()),
-        Err(error) => Err(error.message.clone()),
+        Err(error) => Err(format!("{}: {}", error.code, error.message)),
     }
+}
+
+pub fn mute_tooltips() {
+    native::mute_tooltips();
+}
+
+pub fn tooltips_shown(win: &Page<Wry>, soon: bool) -> usize {
+    native::tooltips_shown(win, soon).unwrap_or(usize::MAX)
 }
 
 pub fn eval(win: &Page<Wry>, js: &str) -> Result<String, String> {

@@ -10,10 +10,13 @@ pub use linux_view::{
     apply_viewport, eval, focus_window, keys, mouse, mouse_batch, read_viewport,
     requires_exact_size, screenshot_masked, wait_slice, wheel,
 };
+#[cfg(all(target_os = "macos", feature = "live-window-test"))]
+pub use mac_view::tooltips_shown;
 #[cfg(target_os = "macos")]
 pub use mac_view::{
     apply_viewport, dispatch_batch, edit_unless_key, eval, eval_with_timeout, focus_window, keys,
-    keys_within, read_viewport, requires_exact_size, screenshot_masked, wait_slice, wheel,
+    keys_within, mute_tooltips, read_viewport, requires_exact_size, screenshot_masked, wait_slice,
+    wheel,
 };
 #[cfg(windows)]
 pub use win_view::drop_file;

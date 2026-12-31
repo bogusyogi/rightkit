@@ -329,6 +329,7 @@ impl<R: Runtime> Control<R> {
     pub fn attach(self, builder: tauri::Builder<R>) -> tauri::Builder<R> {
         #[cfg(target_os = "macos")]
         let builder = if owner_session().is_some_and(|session| session.hidden) {
+            native::mute_tooltips();
             builder.activate_ignoring_other_apps(false)
         } else {
             builder
