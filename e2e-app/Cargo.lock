@@ -6593,7 +6593,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ocr"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "image",
  "objc2",

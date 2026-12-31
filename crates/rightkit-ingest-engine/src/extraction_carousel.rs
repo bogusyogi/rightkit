@@ -133,7 +133,7 @@ pub(super) fn process_carousel(
         if cancel_token.load(Ordering::SeqCst) {
             return Err(ExtractionError::cancelled());
         }
-        if let Ok(img) = image::open(slide).map(|image| image.into_rgb8()) {
+        if let Ok(img) = crate::ocr::open_picture(slide) {
             if let Ok(Ok(text)) = with_ocr_engine(|engine| engine.run(&img)) {
                 let text = text.trim();
                 if !text.is_empty() {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Fixed: a picture or slide with a transparent background and dark text was reported as having no text.
+
 ## 0.1.1
 
 - Fixed: with pdfium-render 0.9.8 no PDF opened, because the engine asked PDFium for functions that the library of an app (chromium/8021) does not have. It asks for the interface of chromium/7881 now; every PDFium from there on works.
