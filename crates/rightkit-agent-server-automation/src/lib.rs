@@ -15,7 +15,7 @@ pub(crate) fn scratch_ctx() -> ctx::AutomationCtx {
     ctx::AutomationCtx {
         recipes: state.recipes.clone(),
         recipe_store_path: state.recipe_store_path.clone(),
-        workflows_feature: state.workflows_feature.clone(),
+        workflows_feature: state.workflows_feature,
         workflow_api_state: state.workflow_api_state.clone(),
         audit: state.audit.clone(),
         database_path: state.database_path.clone(),

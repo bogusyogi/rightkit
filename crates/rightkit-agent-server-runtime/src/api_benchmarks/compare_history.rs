@@ -119,8 +119,6 @@ pub(super) async fn run_agent_compare(
     state: &BenchmarksCtx,
     body: CompareRequest,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    use rightkit_agent_coding_tools::SubagentSpawner;
-
     let task = body.task.ok_or(StatusCode::BAD_REQUEST)?;
     let variant_a = body.variant_a.ok_or(StatusCode::BAD_REQUEST)?;
     let variant_b = body.variant_b.ok_or(StatusCode::BAD_REQUEST)?;

@@ -52,7 +52,6 @@ pub async fn run_terminal_bench_task(
     state: &BenchmarksCtx,
     body: TerminalBenchRunRequest,
 ) -> Result<serde_json::Value, StatusCode> {
-    use rightkit_agent_coding_tools::SubagentSpawner;
     use rightkit_agent_orchestration::coding::TbenchCatalog;
 
     let tasks = TbenchCatalog::all_tasks();

@@ -203,6 +203,7 @@ fn health_ctx(state: &DaemonState) -> rightkit_agent_server_runtime::ctx::Health
         license_enforced: state.license_enforced,
         mcp_user_config_path: state.mcp_user_config_path.clone(),
         telegram_status: state.telegram_status.clone(),
+        settings: state.settings.clone(),
     }
 }
 
@@ -223,6 +224,7 @@ pub(crate) fn runtime_ctx(state: &DaemonState) -> rightkit_agent_server_runtime:
         mcp_pool: state.mcp_pool.clone(),
         sessions: state.sessions.clone(),
         storage: state.storage.clone(),
+        engine_cfg: state.engine_cfg.clone(),
         license: state.license(),
     }
 }
@@ -253,7 +255,7 @@ pub(crate) fn automation_ctx(
     rightkit_agent_server_automation::ctx::AutomationCtx {
         recipes: state.recipes.clone(),
         recipe_store_path: state.recipe_store_path.clone(),
-        workflows_feature: state.workflows_feature.clone(),
+        workflows_feature: state.workflows_feature,
         workflow_api_state: state.workflow_api_state.clone(),
         audit: state.audit.clone(),
         database_path: state.database_path.clone(),

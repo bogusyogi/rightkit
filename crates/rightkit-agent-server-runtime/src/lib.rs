@@ -28,6 +28,7 @@ pub(crate) fn scratch_runtime_ctx() -> ctx::RuntimeCtx {
         mcp_pool: state.mcp_pool.clone(),
         sessions: state.sessions.clone(),
         storage: state.storage.clone(),
+        engine_cfg: state.engine_cfg.clone(),
         license: state.license(),
     }
 }

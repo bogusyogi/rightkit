@@ -36,6 +36,7 @@ pub struct HealthCtx {
     pub license_enforced: bool,
     pub mcp_user_config_path: PathBuf,
     pub telegram_status: TelegramRemoteStatus,
+    pub settings: Arc<Mutex<DaemonSettingsStore>>,
 }
 
 impl HealthCtx {
@@ -66,10 +67,17 @@ pub struct RuntimeCtx {
     pub mcp_pool: Arc<rightkit_mcp::agent_mcp::McpTransportPool>,
     pub sessions: Sessions,
     pub storage: Option<SharedStorage>,
+    pub engine_cfg: Option<EngineConfig>,
     pub license: License,
 }
 
 impl RuntimeCtx {
+    pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
+        crate::api::lock_recover(&self.sessions, "sessions")
+            .get(id)
+            .cloned()
+    }
+
     pub fn context_degraded_reason(&self) -> Option<&str> {
         self.context_degraded.as_deref()
     }
