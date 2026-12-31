@@ -66,7 +66,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .merge(plugin_routes())
         .merge(skills_routes())
         .merge(coordination_routes())
-        .merge(crate::api_fs_watch::router())
+        .merge(crate::api_fs_watch::router().with_state(state.fs_watch_ctx()))
         .merge(crate::api_external_observations::routes())
         .merge(crate::api_task_list::task_list_routes())
         .merge(rightkit_agent_server_automation::api_schedules::schedule_routes())
@@ -201,5 +201,30 @@ mod fold_route_tests {
             .await
             .expect("fold route");
         assert_eq!(admitted.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn fs_watch_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        let request = |bearer: Option<&str>| {
+            let mut request = Request::get("/fs/watch/router-client/router-watch/poll");
+            if let Some(token) = bearer {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            request.body(Body::empty()).expect("poll request")
+        };
+
+        let refused = router
+            .clone()
+            .oneshot(request(None))
+            .await
+            .expect("poll route");
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+        let admitted = router
+            .oneshot(request(Some("test-token")))
+            .await
+            .expect("poll route");
+        assert_eq!(admitted.status(), StatusCode::OK);
     }
 }

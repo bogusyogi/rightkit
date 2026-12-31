@@ -171,21 +171,11 @@ impl DaemonState {
 
     /// The Pro features in force right now.
     pub fn current_license_features(&self) -> HashSet<String> {
-        match &self.license_gate {
-            Some(gate) => gate.features(),
-            None => lock_recover(&self.licensed_features, "licensed_features").clone(),
-        }
+        self.license().current_license_features()
     }
 
     pub fn has_license_feature(&self, feature: &str) -> bool {
-        if !self.license_enforced {
-            return true;
-        }
-        let feature = feature.trim().to_ascii_lowercase();
-        match &self.license_gate {
-            Some(gate) => gate.has_feature(&feature),
-            None => lock_recover(&self.licensed_features, "licensed_features").contains(&feature),
-        }
+        self.license().has_license_feature(feature)
     }
 
     pub fn dispatch_classifier(&self) -> Option<Arc<dyn DispatchClassifier>> {

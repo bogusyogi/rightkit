@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- `api_fs_watch::router` is a `Router<FsWatchCtx>`.
 
 - Depend on `rightkit-agent-server-access` only in tests.
 

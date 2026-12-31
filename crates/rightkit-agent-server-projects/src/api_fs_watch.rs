@@ -1,6 +1,5 @@
 //! HTTP bindings for the per-client filesystem watcher.
 
-use crate::api::DaemonState;
 use axum::{
     extract::{Path as AxumPath, State},
     http::StatusCode,
@@ -9,8 +8,9 @@ use axum::{
     Router,
 };
 pub use rightkit_agent_server_services::watch::*;
+use rightkit_agent_server_state::fs_watch_ctx::FsWatchCtx;
 
-pub fn router() -> Router<DaemonState> {
+pub fn router() -> Router<FsWatchCtx> {
     Router::new()
         .route("/fs/watch/{client_id}", post(watch_handler))
         .route("/fs/watch/{client_id}/{watch_id}", delete(unwatch_handler))
@@ -18,12 +18,11 @@ pub fn router() -> Router<DaemonState> {
 }
 
 async fn watch_handler(
-    State(state): State<DaemonState>,
+    State(ctx): State<FsWatchCtx>,
     AxumPath(client_id): AxumPath<String>,
     Json(req): Json<FsWatchRequest>,
 ) -> Result<Json<FsWatchResponse>, (StatusCode, Json<FsWatchError>)> {
-    state
-        .fs_watch
+    ctx.fs_watch
         .watch(client_id, req)
         .await
         .map(Json)
@@ -31,10 +30,10 @@ async fn watch_handler(
 }
 
 async fn unwatch_handler(
-    State(state): State<DaemonState>,
+    State(ctx): State<FsWatchCtx>,
     AxumPath((client_id, watch_id)): AxumPath<(String, String)>,
 ) -> Json<FsUnwatchResponse> {
-    let result = state
+    let result = ctx
         .fs_watch
         .unwatch(client_id, watch_id)
         .await
@@ -43,8 +42,8 @@ async fn unwatch_handler(
 }
 
 async fn poll_handler(
-    State(state): State<DaemonState>,
+    State(ctx): State<FsWatchCtx>,
     AxumPath((client_id, watch_id)): AxumPath<(String, String)>,
 ) -> Json<FsWatchPollResponse> {
-    Json(state.fs_watch.poll(client_id, watch_id).await)
+    Json(ctx.fs_watch.poll(client_id, watch_id).await)
 }

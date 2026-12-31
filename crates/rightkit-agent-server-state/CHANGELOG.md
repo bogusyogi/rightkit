@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Add `License`, the handle that answers licence queries, and `FsWatchCtx`, what the filesystem watch routes hold.
 
 - Add `SessionReader`, the handle that folds a session and reads its fold archives.
 - Add `require_license_feature`, moved from `rightkit-agent-server-access`, and re-export `enforce_trusted_source_authority`.
