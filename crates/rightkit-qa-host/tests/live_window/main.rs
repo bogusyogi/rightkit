@@ -19,9 +19,10 @@ mod mac {
     use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
     type Win = Page<Wry>;
-    const NAMES: [&str; 10] = [
+    const NAMES: [&str; 11] = [
         "keys_reach_the_page_by_name",
         "keys_edit_a_text_field",
+        "an_edit_chord_reaches_the_page_first_and_then_edits",
         "a_click_is_confirmed_and_seen_once",
         "a_click_still_counts_while_the_page_is_read",
         "a_click_the_page_hides_is_unconfirmed",
@@ -118,6 +119,29 @@ mod mac {
         until(win, "t.selectionStart+'-'+t.selectionEnd", "1-2");
         order(win, "key", json!({"key": "cmd+left"})).unwrap();
         until(win, "t.selectionStart+'-'+t.selectionEnd", "0-0");
+    }
+
+    fn an_edit_chord_reaches_the_page_first_and_then_edits(win: &Win) {
+        eval(win, "(function(){t.value='one two';t.focus();t.setSelectionRange(1,1);addEventListener('keydown',window.takes=function(e){if(e.metaKey){e.preventDefault();window.took=e.key}});return '1'})()").unwrap();
+        order(win, "key", json!({"key": "cmd+a"})).unwrap();
+        until(win, "took+' '+t.selectionStart+'-'+t.selectionEnd", "a 1-1");
+        eval(
+            win,
+            "(function(){removeEventListener('keydown',takes);return '1'})()",
+        )
+        .unwrap();
+        order(win, "key", json!({"key": "cmd+a"})).unwrap();
+        until(win, "t.selectionStart+'-'+t.selectionEnd", "0-7");
+        let refused = order(win, "key", json!({"key": "cmd+c"})).unwrap_err();
+        assert!(refused.contains("clipboard_consent"), "{refused}");
+        // The clipboard of a person at this Mac stays theirs; a CI machine has nobody's.
+        if std::env::var_os("CI").is_some() {
+            order(win, "key", json!({"key": "cmd+c", "clipboard": true})).unwrap();
+            order(win, "key", json!({"key": "right"})).unwrap();
+            until(win, "t.selectionStart+'-'+t.selectionEnd", "7-7");
+            order(win, "key", json!({"key": "cmd+v"})).unwrap();
+            until(win, "t.value", "one twoone two");
+        }
     }
 
     fn a_click_is_confirmed_and_seen_once(win: &Win) {
@@ -240,9 +264,10 @@ mod mac {
         .expect("window");
         let win = Win::from(&win);
         std::thread::spawn(move || {
-            let tests: [fn(&Win); 10] = [
+            let tests: [fn(&Win); 11] = [
                 keys_reach_the_page_by_name,
                 keys_edit_a_text_field,
+                an_edit_chord_reaches_the_page_first_and_then_edits,
                 a_click_is_confirmed_and_seen_once,
                 a_click_still_counts_while_the_page_is_read,
                 a_click_the_page_hides_is_unconfirmed,
