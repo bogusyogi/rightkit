@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.9
+
+- Fixed (Windows): in a hidden session the tooltip of a focused control showed on the screen as a window of its own.
+
 ## 0.10.8
 
 - Fixed: the published package lacked `assets/badge-digits.png`, so 0.10.7 did not compile in an app.
