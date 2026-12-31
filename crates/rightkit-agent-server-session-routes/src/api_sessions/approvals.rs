@@ -1,7 +1,7 @@
 use crate::api::{
     lock_recover, AnswerQuestion, DaemonState, LiveSession, ResolveApproval, ResolvePlan,
 };
-use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},

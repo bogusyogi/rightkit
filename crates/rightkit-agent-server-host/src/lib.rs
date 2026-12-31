@@ -13,6 +13,7 @@ pub mod host_identity;
 pub mod license;
 pub mod license_handle;
 pub mod license_ipc;
+pub mod guest_share_store;
 pub mod listener_guard;
 pub mod open_url;
 pub mod refused;

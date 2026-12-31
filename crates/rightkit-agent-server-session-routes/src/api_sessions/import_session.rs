@@ -18,7 +18,7 @@ use rightkit_agent_engine_protocol::{now_iso, ProtocolEvent};
 use serde::Deserialize;
 
 use crate::api::DaemonState;
-use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 
 /// Most messages one import carries; a longer chat is refused, not cut.
 pub(crate) const MAX_IMPORT_MESSAGES: usize = 5000;

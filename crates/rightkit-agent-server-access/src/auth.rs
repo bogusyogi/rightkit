@@ -84,7 +84,7 @@ pub fn authenticated_header() -> Option<axum::http::HeaderName> {
 /// The deadline of a guest link or web credential. A renewal moves it. The entry in the
 /// credential's table owns the sending half, so it closes when that entry goes: revoked, expired
 /// or replaced.
-pub(crate) type CredentialLife = tokio::sync::watch::Receiver<std::time::Instant>;
+pub(crate) use rightkit_agent_server_host::guest_share_store::CredentialLife;
 
 /// Resolves when the credential is over: its entry is gone, its deadline is reached, or the
 /// computer's clock reaches `ends`. A deadline and a timer stand still while a Mac or Linux

@@ -25,7 +25,7 @@
 //!   agreed; it never reports a terminal status it did not read.
 
 use crate::api::{now_iso, CreateSession, DaemonState, PostMessage};
-use crate::api_permissions::enforce_trusted_source_authority;
+use rightkit_agent_daemon::enforce_trusted_source_authority;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},

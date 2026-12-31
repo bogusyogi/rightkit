@@ -183,7 +183,7 @@ pub(crate) async fn session_spec_completion_summary(
 
     if let Some(store) = store_to_persist {
         if let Some(path) = state.spec_store_path.as_deref() {
-            crate::api_specs::write_spec_store(path, &store)
+            crate::api_stores::write_spec_store(path, &store)
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         }
     }

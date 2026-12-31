@@ -18,7 +18,7 @@ use crate::api::{
     run_dispatched_session_entry, set_goal_status_field, touch_session, trust_envelope,
     DaemonState, EditGoal, PostMessage, SetGoal,
 };
-use crate::api_permissions::{enforce_trusted_source_authority, lower_source_trust};
+use rightkit_agent_daemon::{enforce_trusted_source_authority, lower_source_trust};
 
 /// Compiled only into `qualification` builds (issue 500): a release build must not exit
 /// because an environment variable says so.
@@ -197,7 +197,7 @@ pub async fn post_message(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
     {
-        crate::api_clients::supervisor_attach_session(client_id, &id);
+        rightkit_agent_server_live::presence::supervisor_attach_session(client_id, &id);
     }
 
     let correlation_id = rightkit_agent_engine_protocol::uuid_v7();
@@ -1181,7 +1181,7 @@ pub async fn pause_goal(
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.trim().is_empty())
     {
-        let _ = crate::api_clients::supervisor_pause_session(client_id, &id);
+        let _ = rightkit_agent_server_live::presence::supervisor_pause_session(client_id, &id);
     }
     let ok = set_goal_status_field(&live, "paused");
     Ok(Json(serde_json::json!({ "paused": ok })))
@@ -1197,7 +1197,7 @@ pub async fn resume_goal(
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.trim().is_empty())
     {
-        crate::api_clients::supervisor_resume_session(client_id, &id);
+        rightkit_agent_server_live::presence::supervisor_resume_session(client_id, &id);
     }
     let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
     touch_session(&live);
