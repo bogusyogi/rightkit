@@ -221,7 +221,7 @@ pub struct ForgeRepository {
 }
 
 impl ForgeRepository {
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "providerId": self.provider_id,
             "fullName": self.full_name,
