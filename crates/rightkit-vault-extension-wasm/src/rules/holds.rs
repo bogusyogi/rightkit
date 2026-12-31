@@ -136,6 +136,23 @@ pub struct Captured {
     pub at: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Offer>,
+    /// This capture's own number, which every answer to it names. Never used twice while the browser runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+/// The number for the next capture. It starts from the wall clock, so a restarted worker repeats none an open pop-up
+/// still holds.
+pub fn next_capture(last: u64, wall_ms: f64) -> u64 {
+    last.saturating_add(1).max(wall_ms as u64)
+}
+
+/// A refused answer after which the person can try again: the held password stays, within its time.
+pub fn keeps_after(code: &str) -> bool {
+    matches!(
+        code,
+        "not_offered" | "conflict" | "offer_replaced" | "timeout" | "host_unavailable"
+    )
 }
 
 #[derive(Default)]
@@ -160,6 +177,22 @@ impl PendingStore {
 
     pub fn drop_tab(&mut self, tab: i64) -> bool {
         self.by_tab.remove(tab).is_some()
+    }
+
+    /// Whether an answer naming `id` is about the capture the tab holds. No id names none, and a tab that holds
+    /// nothing has nothing to replace.
+    pub fn answers(&self, tab: i64, id: Option<u64>) -> Result<(), &'static str> {
+        match self.by_tab.get(tab) {
+            Some(held) if id.is_none() || held.id != id => Err("offer_replaced"),
+            _ => Ok(()),
+        }
+    }
+
+    /// The tab has a capture still in its time.
+    pub fn waiting(&self, tab: i64, now: f64) -> bool {
+        self.by_tab
+            .get(tab)
+            .is_some_and(|held| live(held.at, PENDING_TTL_MS, now))
     }
 
     /// A top-frame navigation committed. A capture never follows the person to another origin.

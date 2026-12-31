@@ -9,6 +9,8 @@ export interface Captured {
   username: string;
   password: string;
   at: number;
+  // The capture's own number, which every answer to it names.
+  id?: number;
   // What the app said keeping it would do, where the app decides that.
   offer?: { kind: "new" | "update"; title: string; offer?: number; candidates?: { id: string; title: string; username: string }[] };
 }

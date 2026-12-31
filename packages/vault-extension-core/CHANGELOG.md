@@ -3,6 +3,8 @@
 ## 0.5.2
 
 - Where the app cannot tell which login a submitted form means, the pending offer carries `choices` (`{id, title, username, save()}`); `save()` of the offer then saves a new login. A popup that does not draw them offers a new login and changes nothing saved. Needs `rightkit-vault-engine` 0.8.4 for choices; with an older engine there are none. `rightkit-vault-extension-wasm` 0.1.3.
+- An answer to a held sign-in (save, pick, dismiss, never) applies only to the one the popup drew: each has a number the popup sends back, and after another submit replaced it the answer is refused with `offer_replaced`. A message without the number is refused the same way. A submit no click or key press preceded no longer replaces an unanswered sign-in (where the browser can tell).
+- "Save new" only ever creates a login. A refusal of `not_offered`, `conflict`, `offer_replaced`, `timeout` or `host_unavailable` keeps the held sign-in for another try; a lost host still drops it.
 
 ## 0.5.1
 

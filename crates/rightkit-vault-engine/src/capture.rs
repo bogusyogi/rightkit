@@ -3,28 +3,31 @@
 //!
 //! ```text
 //! popup.offer {origin, username, password}  -> {kind: "none" | "new" | "update", title, offer?, candidates?}
-//! popup.keep  {origin, username, password, offer?, id?}
+//! popup.keep  {origin, username, password, offer?, id?, new?}
 //!                                           -> {kind}        spends a click bound to the origin
 //! popup.never {origin}                      -> {}
 //! ```
 //!
 //! An update is decided here only where exactly one login of the origin has the captured user name. Where the user name
 //! is missing, or several logins have it, `popup.offer` answers `new` with `offer` and `candidates`
-//! (`{id, title, username}`, never a password), and the person picks one or saves a new login. `popup.keep` without
-//! `id` then saves a new login, so an extension that does not read the candidates never changes a saved password
-//! by a guess. With `id` it changes that login, only if `offer` named it for this origin and user name and it has not
-//! changed since; otherwise it refuses with `not_offered` or `conflict`. Without `id` it decides again itself.
+//! (`{id, title, username}`, never a password), and the person picks one or saves a new login.
+//!
+//! `popup.keep` with `id` changes that login, only if `offer` named it to this browser for this origin and user name
+//! and it has not changed since; otherwise it refuses with `not_offered` or `conflict`. With `new: true` it only ever
+//! creates a login (`none` where this origin, user name and password are saved already). With neither, as an older
+//! extension asks, it decides again; where the person would have to choose, that creates a login.
 //!
 //! The never list is a JSON array of origins in a private file ([`crate::assembly::VaultFiles::never_file`]). It holds
 //! no secret and is not encrypted: it can be read on disk while the vault is locked. The window reads and shortens it
 //! through [`crate::pairing`]; nothing a browser, an agent or the command line may call does either.
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rightkit_password_vault::engine::{JobResult, VaultHandle, AGENT_COLLECTION};
 use rightkit_password_vault::{ItemKind, ItemSummary, Origin, Vault};
 use serde_json::{json, Value};
 
+use crate::offers::Asker;
 use crate::pairing::PairingStore;
 use crate::popup::PopupVault;
 use crate::{invalid, lock, refuse, vault_error};
@@ -38,63 +41,6 @@ const MAX_PASSWORD_BYTES: usize = 1024;
 const MAX_USERNAME_CHARS: usize = 300;
 /// The most logins one offer names.
 const MAX_CANDIDATES: usize = 10;
-/// The most offers remembered at once, and for how long. The extension holds a sign-in for two minutes.
-const MAX_OFFERS: usize = 16;
-const OFFER_TTL: Duration = Duration::from_secs(180);
-
-/// What `popup.offer` named, so `popup.keep` changes nothing it did not. Ids and revisions only, no secret.
-struct Offered {
-    number: u64,
-    origin: String,
-    username: String,
-    items: Vec<(String, u64)>,
-    at: Instant,
-}
-
-/// The number of the last offer, and the offers still open.
-static OFFERS: Mutex<(u64, Vec<Offered>)> = Mutex::new((0, Vec::new()));
-
-fn remember(login: &Captured<'_>, candidates: &[Candidate]) -> u64 {
-    let mut offers = lock(&OFFERS);
-    offers.0 += 1;
-    let number = offers.0;
-    offers.1.retain(|one| one.at.elapsed() < OFFER_TTL);
-    if offers.1.len() >= MAX_OFFERS {
-        offers.1.remove(0);
-    }
-    offers.1.push(Offered {
-        number,
-        origin: login.origin.clone(),
-        username: login.username.to_string(),
-        items: candidates
-            .iter()
-            .map(|one| (one.id.clone(), one.revision))
-            .collect(),
-        at: Instant::now(),
-    });
-    number
-}
-
-/// The revision `id` had when offer `number` named it for this origin and user name.
-fn offered(number: u64, login: &Captured<'_>, id: &str) -> Option<u64> {
-    lock(&OFFERS)
-        .1
-        .iter()
-        .find(|one| {
-            one.number == number
-                && one.at.elapsed() < OFFER_TTL
-                && one.origin == login.origin
-                && one.username == login.username
-        })?
-        .items
-        .iter()
-        .find(|(item, _)| item == id)
-        .map(|(_, revision)| *revision)
-}
-
-fn forget(number: u64) {
-    lock(&OFFERS).1.retain(|one| one.number != number);
-}
 
 /// A login the person may pick.
 #[derive(Debug, PartialEq, Eq)]
@@ -218,44 +164,49 @@ fn logins_of(vault: &Vault, origin: &str) -> JobResult<Vec<ItemSummary>> {
 /// Read through the vault's handle, not the window's commands: a page can cause an offer by itself, and a command of
 /// the window's would count as the owner being there and put off the idle lock.
 fn compare(vault: &VaultHandle, login: &Captured<'_>) -> JobResult<Offer> {
-    vault.access().with(|vault| {
-        let mut meant = logins_of(vault, &login.origin)?;
-        // A form with no user name could mean any login of the site.
-        if !login.username.is_empty() {
-            meant.retain(|item| item.username.as_deref() == Some(login.username));
-        }
-        if meant.is_empty() {
-            return Ok(Offer::New);
-        }
-        let saved_already = meant.iter().any(|item| {
-            vault
-                .reveal(&item.id, "password")
-                .is_ok_and(|saved| saved.expose() == login.password)
-        });
-        if saved_already {
-            return Ok(Offer::Nothing);
-        }
-        if let ([item], false) = (meant.as_slice(), login.username.is_empty()) {
-            return Ok(Offer::Update {
-                id: item.id.clone(),
-                revision: item.revision,
-                title: item.title.clone(),
-            });
-        }
-        let mut candidates: Vec<Candidate> = meant
-            .into_iter()
-            .map(|item| Candidate {
-                id: item.id,
-                revision: item.revision,
-                title: item.title,
-                username: item.username.unwrap_or_default(),
-            })
-            .collect();
-        candidates
-            .sort_by(|a, b| (&a.title, &a.username, &a.id).cmp(&(&b.title, &b.username, &b.id)));
-        candidates.truncate(MAX_CANDIDATES);
-        Ok(Offer::Choose(candidates))
+    vault.access().with(|vault| compare_in(vault, login))
+}
+
+/// Whether one of `items` already has this password.
+fn has_password(vault: &Vault, items: &[ItemSummary], password: &str) -> bool {
+    items.iter().any(|item| {
+        vault
+            .reveal(&item.id, "password")
+            .is_ok_and(|saved| saved.expose() == password)
     })
+}
+
+fn compare_in(vault: &Vault, login: &Captured<'_>) -> JobResult<Offer> {
+    let mut meant = logins_of(vault, &login.origin)?;
+    // A form with no user name could mean any login of the site.
+    if !login.username.is_empty() {
+        meant.retain(|item| item.username.as_deref() == Some(login.username));
+    }
+    if meant.is_empty() {
+        return Ok(Offer::New);
+    }
+    if has_password(vault, &meant, login.password) {
+        return Ok(Offer::Nothing);
+    }
+    if let ([item], false) = (meant.as_slice(), login.username.is_empty()) {
+        return Ok(Offer::Update {
+            id: item.id.clone(),
+            revision: item.revision,
+            title: item.title.clone(),
+        });
+    }
+    let mut candidates: Vec<Candidate> = meant
+        .into_iter()
+        .map(|item| Candidate {
+            id: item.id,
+            revision: item.revision,
+            title: item.title,
+            username: item.username.unwrap_or_default(),
+        })
+        .collect();
+    candidates.sort_by(|a, b| (&a.title, &a.username, &a.id).cmp(&(&b.title, &b.username, &b.id)));
+    candidates.truncate(MAX_CANDIDATES);
+    Ok(Offer::Choose(candidates))
 }
 
 impl PopupVault {
@@ -282,7 +233,12 @@ impl PopupVault {
             .ok_or_else(|| refuse("no_collection", "the vault has no place for a new login"))
     }
 
-    pub(crate) fn offer(&self, vault: &VaultHandle, params: &Value) -> JobResult<Value> {
+    pub(crate) fn offer(
+        &self,
+        vault: &VaultHandle,
+        params: &Value,
+        asker: &Asker<'_>,
+    ) -> JobResult<Value> {
         let login = captured(params)?;
         Ok(match self.decide(vault, &login)? {
             Offer::Nothing => json!({ "kind": "none", "title": "" }),
@@ -290,7 +246,17 @@ impl PopupVault {
             Offer::Update { title, .. } => json!({ "kind": "update", "title": title }),
             // `new` to an extension that does not read candidates: it offers, and saves, a new login.
             Offer::Choose(candidates) => {
-                let number = remember(&login, &candidates);
+                let named = candidates
+                    .iter()
+                    .map(|c| (c.id.clone(), c.revision))
+                    .collect();
+                let number = asker.offers().remember(
+                    asker.key,
+                    &login.origin,
+                    login.username,
+                    named,
+                    Instant::now(),
+                );
                 let listed: Vec<Value> = candidates
                     .iter()
                     .map(|c| json!({ "id": c.id, "title": c.title, "username": c.username }))
@@ -300,35 +266,63 @@ impl PopupVault {
         })
     }
 
-    /// Saves what the owner said yes to. An item is named only from an offer's candidates; otherwise the decision is
-    /// made again here.
-    pub(crate) fn keep(&self, vault: &VaultHandle, params: &Value) -> JobResult<Value> {
+    /// Saves what the owner said yes to. An item is named only from an offer's candidates, and `new` only ever creates.
+    pub(crate) fn keep(
+        &self,
+        vault: &VaultHandle,
+        params: &Value,
+        asker: &Asker<'_>,
+    ) -> JobResult<Value> {
         let login = captured(params)?;
+        let new = params.get("new").and_then(Value::as_bool) == Some(true);
         match params.get("id") {
             None | Some(Value::Null) => {}
+            Some(_) if new => return Err(invalid("a new login has no `id`")),
             Some(id) => {
                 let id = id.as_str().ok_or_else(|| invalid("`id` must be text"))?;
-                return self.keep_chosen(vault, &login, params, id);
+                return self.keep_chosen(vault, &login, params, asker, id);
             }
+        }
+        if new {
+            return self.save_new(vault, &login);
         }
         match self.decide(vault, &login)? {
             Offer::Nothing => Ok(json!({ "kind": "none" })),
             Offer::Update { id, revision, .. } => self.change_password(&id, revision, &login),
-            Offer::New | Offer::Choose(_) => {
-                let collection = self.new_item_collection()?;
-                let host = login
-                    .origin
-                    .split_once("://")
-                    .map_or(login.origin.as_str(), |(_, host)| host);
-                self.window(
-                    "vault.save",
-                    json!({ "collection": collection, "kind": "login", "title": host,
-                        "username": login.username, "origins": [login.origin],
-                        "secrets": { "password": login.password } }),
-                )?;
-                Ok(json!({ "kind": "new" }))
-            }
+            Offer::New | Offer::Choose(_) => self.create_captured(&login),
         }
+    }
+
+    /// The person said "save new": a login is created or nothing is written, whatever was saved meanwhile.
+    fn save_new(&self, vault: &VaultHandle, login: &Captured<'_>) -> JobResult<Value> {
+        if never_list(self.never.as_ref())?.contains(&login.origin) {
+            return Ok(json!({ "kind": "none" }));
+        }
+        // Asked again after a lost answer, it is not saved twice.
+        let saved_already = vault.access().with(|vault| {
+            let mut same = logins_of(vault, &login.origin)?;
+            same.retain(|item| item.username.as_deref().unwrap_or_default() == login.username);
+            Ok(has_password(vault, &same, login.password))
+        })?;
+        if saved_already {
+            return Ok(json!({ "kind": "none" }));
+        }
+        self.create_captured(login)
+    }
+
+    fn create_captured(&self, login: &Captured<'_>) -> JobResult<Value> {
+        let collection = self.new_item_collection()?;
+        let host = login
+            .origin
+            .split_once("://")
+            .map_or(login.origin.as_str(), |(_, host)| host);
+        self.window(
+            "vault.save",
+            json!({ "collection": collection, "kind": "login", "title": host,
+                "username": login.username, "origins": [login.origin],
+                "secrets": { "password": login.password } }),
+        )?;
+        Ok(json!({ "kind": "new" }))
     }
 
     /// The login the person picked among an offer's candidates.
@@ -337,6 +331,7 @@ impl PopupVault {
         vault: &VaultHandle,
         login: &Captured<'_>,
         params: &Value,
+        asker: &Asker<'_>,
         id: &str,
     ) -> JobResult<Value> {
         if never_list(self.never.as_ref())?.contains(&login.origin) {
@@ -347,21 +342,36 @@ impl PopupVault {
             .get("offer")
             .and_then(Value::as_u64)
             .ok_or_else(not_offered)?;
-        let revision = offered(number, login, id).ok_or_else(not_offered)?;
-        let unchanged = vault.access().with(|vault| {
-            Ok(logins_of(vault, &login.origin)?
-                .iter()
-                .any(|item| item.id == id && item.revision == revision))
+        let revision = asker
+            .offers()
+            .revision(
+                number,
+                asker.key,
+                &login.origin,
+                login.username,
+                id,
+                Instant::now(),
+            )
+            .ok_or_else(not_offered)?;
+        let (saved_already, unchanged) = vault.access().with(|vault| {
+            let mut picked = logins_of(vault, &login.origin)?;
+            picked.retain(|item| item.id == id);
+            Ok((
+                has_password(vault, &picked, login.password),
+                picked.iter().any(|item| item.revision == revision),
+            ))
         })?;
+        // Asked again after a lost answer, the login already has it.
+        if saved_already {
+            return Ok(json!({ "kind": "none" }));
+        }
         if !unchanged {
             return Err(refuse(
                 "conflict",
                 "that login changed since it was offered",
             ));
         }
-        let kept = self.change_password(id, revision, login)?;
-        forget(number);
-        Ok(kept)
+        self.change_password(id, revision, login)
     }
 
     fn change_password(&self, id: &str, revision: u64, login: &Captured<'_>) -> JobResult<Value> {
@@ -421,9 +431,89 @@ impl PopupVault {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::time::Duration;
 
+    use rightkit_password_vault::{ItemDraft, KdfParams, SecretString};
+
     use super::*;
+
+    const SITE: &str = "https://shop.example";
+
+    fn add(vault: &mut Vault, collection: &str, title: &str, username: &str, site: &str) -> String {
+        let secret = SecretString::new("old-made-up".to_string());
+        let draft = ItemDraft {
+            id: None,
+            collection: collection.to_string(),
+            kind: ItemKind::Login,
+            title: title.to_string(),
+            username: Some(username.to_string()),
+            origins: vec![site.to_string()],
+            fields: BTreeMap::new(),
+            secrets: BTreeMap::from([("password".to_string(), secret)]),
+            meta: None,
+            keep_history: true,
+        };
+        let saved = vault.save(draft, 1_000);
+        assert!(saved.is_ok(), "{:?}", saved.as_ref().err());
+        saved.map(|item| item.id).unwrap_or_default()
+    }
+
+    fn meant(vault: &Vault, username: &str) -> Vec<String> {
+        let login = Captured {
+            origin: SITE.to_string(),
+            username,
+            password: "new-made-up",
+        };
+        match compare_in(vault, &login) {
+            Ok(Offer::Choose(candidates)) => candidates.into_iter().map(|c| c.id).collect(),
+            Ok(Offer::Update { id, .. }) => vec![id],
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_live_logins_of_the_origin_are_candidates_and_at_most_ten() {
+        let dir = std::env::temp_dir().join(format!("rk-capture-{}", std::process::id()));
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let made = Vault::create(
+            &dir.join("vault"),
+            "made-up test passphrase 41",
+            "Personal",
+            KdfParams::minimum(),
+        );
+        assert!(made.is_ok());
+        let Ok(mut vault) = made else { return };
+        let own = vault
+            .collections()
+            .ok()
+            .and_then(|list| list.into_iter().next())
+            .map(|c| c.id)
+            .unwrap_or_default();
+        let agents = vault
+            .add_collection(AGENT_COLLECTION)
+            .map(|c| c.id)
+            .unwrap_or_default();
+
+        add(&mut vault, &agents, "Agent", "sam", SITE);
+        add(&mut vault, &own, "Other", "sam", "https://other.example");
+        let trashed = add(&mut vault, &own, "Trashed", "sam", SITE);
+        assert!(vault.delete(&trashed).is_ok());
+        assert_eq!(meant(&vault, ""), Vec::<String>::new());
+
+        let first = add(&mut vault, &own, "A first", "sam", SITE);
+        assert_eq!(meant(&vault, "sam"), [first.clone()]);
+        let second = add(&mut vault, &own, "B second", "sam", SITE);
+        let third = add(&mut vault, &own, "C third", "kim", SITE);
+        assert_eq!(meant(&vault, "sam"), [first.clone(), second.clone()]);
+        assert_eq!(meant(&vault, ""), [first, second, third]);
+        for number in 0..MAX_CANDIDATES {
+            add(&mut vault, &own, &format!("D {number}"), "lee", SITE);
+        }
+        assert_eq!(meant(&vault, "").len(), MAX_CANDIDATES);
+        let _removed = std::fs::remove_dir_all(&dir).is_ok();
+    }
 
     /// A list in memory. A read takes a while, so two writers that are not held apart read the same list.
     #[derive(Default)]

@@ -285,6 +285,42 @@ fn an_offer_with_candidates_holds_no_secret_and_each_choice_names_its_login() {
 }
 
 #[test]
+fn an_answer_names_the_capture_held_and_some_refusals_keep_it() {
+    let capture = |id: u64| holds::Captured {
+        origin: "https://shop.example".to_string(),
+        username: "sam".to_string(),
+        password: "made-up".to_string(),
+        at: 10.0,
+        offer: None,
+        id: Some(id),
+    };
+    let mut pending = holds::PendingStore::default();
+    assert_eq!(pending.answers(1, Some(4)), Ok(()));
+    pending.set(1, capture(4));
+    assert_eq!(pending.answers(1, Some(4)), Ok(()));
+    pending.set(1, capture(5));
+    assert_eq!(pending.answers(1, Some(4)), Err("offer_replaced"));
+    assert_eq!(pending.answers(1, None), Err("offer_replaced"));
+    assert!(pending.waiting(1, 11.0) && !pending.waiting(2, 11.0));
+    assert!(!pending.waiting(1, 10.0 + holds::PENDING_TTL_MS));
+
+    // A restarted worker starts from the clock, past anything the last one gave out.
+    assert_eq!(holds::next_capture(0, 5000.5), 5000);
+    assert_eq!(holds::next_capture(5000, 5000.5), 5001);
+
+    for code in [
+        "not_offered",
+        "conflict",
+        "offer_replaced",
+        "timeout",
+        "host_unavailable",
+    ] {
+        assert!(holds::keeps_after(code), "{code}");
+    }
+    assert!(!holds::keeps_after("nothing_to_save") && !holds::keeps_after("locked"));
+}
+
+#[test]
 fn a_private_host_needs_an_opt_in() {
     let rules = sites::SiteRules::default();
     assert_eq!(

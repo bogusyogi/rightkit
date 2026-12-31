@@ -39,6 +39,7 @@ pub mod grants;
 pub mod health;
 pub mod host;
 pub mod import;
+mod offers;
 pub mod pairing;
 pub mod passkey;
 #[cfg(feature = "assembly")]
