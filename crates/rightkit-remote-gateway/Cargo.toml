@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-remote-gateway"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail."
@@ -37,7 +37,7 @@ engine-door = ["dep:rightkit-engine-host", "dep:rightkit-job-queue"]
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1" }
-rightkit-remote-gateway-tools = { version = "0.1.0", path = "../rightkit-remote-gateway-tools" }
+rightkit-remote-gateway-tools = { version = "0.1.1", path = "../rightkit-remote-gateway-tools" }
 sysinfo = { version = "0.40" }
 rightkit-agent-engine-attention = { version = "0.2.7", path = "../rightkit-agent-engine-attention", default-features = false, optional = true }
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract", optional = true }
