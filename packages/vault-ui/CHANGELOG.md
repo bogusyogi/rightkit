@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.7
+
+- Fixed: changing the type of a new item kept the empty boxes of the type before, so a secure note showed an empty detail `password_rules`.
+
 ## 0.6.6
 
 - The session says whether the sync status could be checked (`syncCheck`) and keeps `lastSyncedAt`.
