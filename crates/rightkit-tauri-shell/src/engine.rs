@@ -1593,7 +1593,7 @@ mod engine_integration_tests {
                 path.file_stem()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| name.starts_with("shell_engine_fixture-"))
-                    && path.extension() == exe.extension()
+                    && path.extension().is_none_or(|end| end == "exe")
             })
             .max_by_key(|path| path.metadata().and_then(|data| data.modified()).ok())
             .expect("cargo test --tests builds the shell_engine_fixture target")

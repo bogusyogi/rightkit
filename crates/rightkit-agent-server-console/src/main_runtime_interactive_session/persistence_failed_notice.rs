@@ -1339,14 +1339,23 @@ impl EngineTurnHost {
             let conversations = std::sync::Arc::clone(&self.vendor_conversations);
             let permission_mode = self.current_permission_mode();
             let effort = self.admit_effort();
-            // A staged inline prompt never outlives its turn, so the vendor path clears it too.
-            drop(
-                STAGED_INLINE_PROMPT
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take(),
-            );
+            // The vendor's program never sees a `!{cmd}` the user typed: it runs here, under this
+            // host's shell policy and approval card, as on every other route.
+            let staged = take_staged_inline_prompt(&prompt);
             return tokio::spawn(async move {
+                let Some(prompt) = expand_staged_prompt(
+                    prompt,
+                    staged,
+                    permission_mode,
+                    &workspace,
+                    &events,
+                    &control,
+                )
+                .await
+                else {
+                    control.settled();
+                    return 0;
+                };
                 let code = super::super::run_vendor_turn(
                     vendor_kind,
                     super::super::VendorTurn {
@@ -1406,37 +1415,27 @@ impl EngineTurnHost {
         );
         // A typed prompt with `!{cmd}` markers is expanded inside the turn task, so a card the
         // expansion raises can be answered while the loop keeps running.
-        let inline_prompt = {
-            // Taken whether or not it matches, so a stale staging never outlives its turn.
-            let staged = STAGED_INLINE_PROMPT
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            staged.filter(|text| args.prompt.contains(text))
-        };
+        let inline_prompt = take_staged_inline_prompt(&args.prompt);
         let inline_mode = self.current_permission_mode();
         let inline_workspace = args.workspace.clone().unwrap_or_default();
         let readiness_tx = self.readiness_tx.clone();
         let wait_control = control.clone();
         let failure_events = std::sync::Arc::clone(&self.host_events);
         tokio::spawn(async move {
-            if let Some(typed) = inline_prompt {
-                let trust = crate::main_runtime::workspace_trust_for(&inline_workspace);
-                match expand_typed_prompt_inline(
-                    &typed,
-                    inline_mode,
-                    trust,
-                    std::path::Path::new(&inline_workspace),
-                    &failure_events,
-                    &wait_control,
-                )
-                .await
-                {
-                    Some(expanded) => args.prompt = args.prompt.replacen(&typed, &expanded, 1),
-                    None => {
-                        wait_control.settled();
-                        return 0;
-                    }
+            match expand_staged_prompt(
+                std::mem::take(&mut args.prompt),
+                inline_prompt,
+                inline_mode,
+                &inline_workspace,
+                &failure_events,
+                &wait_control,
+            )
+            .await
+            {
+                Some(expanded) => args.prompt = expanded,
+                None => {
+                    wait_control.settled();
+                    return 0;
                 }
             }
             // KRN defect #4: await REAL context readiness before this

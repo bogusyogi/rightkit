@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -121,21 +122,111 @@ func (p *Publisher) Crates(names []string, resume bool) error {
 		if err != nil {
 			return fmt.Errorf("%w (%d of %d published; run it again with --resume)", err, sent, len(todo))
 		}
-		for _, c := range group {
-			if err := p.uploadCrate(cargo, env, target, c, sums[c.Name]); err != nil {
-				return fmt.Errorf("%w (%d of %d published; run it again with --resume)", err, sent, len(todo))
-			}
-			sent++
+		n, err := p.publishPackages(cargo, env, target, group, sums)
+		sent += n
+		if err != nil {
+			return fmt.Errorf("%w (%d of %d published; run it again with --resume)", err, sent, len(todo))
 		}
 	}
 	return nil
 }
 
+const maxParallelPublishes = 3
+
+// A rate limit applies to the account. Share the longest deadline, without
+// adding simultaneous waits together. Only the first caller sleeps.
+type registryPause struct {
+	mu    sync.Mutex
+	ready chan struct{}
+	until time.Time
+}
+
+func (r *registryPause) wait() {
+	r.mu.Lock()
+	ready := r.ready
+	r.mu.Unlock()
+	if ready != nil {
+		<-ready
+	}
+}
+
+func (r *registryPause) pause(delay time.Duration, sleep func(time.Duration)) {
+	r.mu.Lock()
+	deadline := time.Now().Add(delay)
+	if r.ready != nil {
+		if deadline.After(r.until) {
+			r.until = deadline
+		}
+		ready := r.ready
+		r.mu.Unlock()
+		<-ready
+		return
+	}
+	r.ready, r.until = make(chan struct{}), deadline
+	for {
+		r.mu.Unlock()
+		sleep(delay)
+		r.mu.Lock()
+		if !r.until.After(deadline) {
+			break
+		}
+		delay, deadline = r.until.Sub(deadline), r.until
+	}
+	close(r.ready)
+	r.ready = nil
+	r.mu.Unlock()
+}
+
+// nextPackages has already excluded dependencies within this group. Wait for
+// all in-flight registry checks before starting dependents or reporting resume.
+func (p *Publisher) publishPackages(cargo string, env []string, target string, group []Crate, sums map[string]string) (int, error) {
+	var mu, logMu sync.Mutex
+	var pause registryPause
+	var first error
+	var workers sync.WaitGroup
+	next, sent := 0, 0
+	worker := *p
+	worker.Log = func(line string) { logMu.Lock(); defer logMu.Unlock(); p.Log(line) }
+	for i := range min(maxParallelPublishes, len(group)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			dir := filepath.Join(target, fmt.Sprintf("upload-%d", i))
+			for {
+				pause.wait()
+				mu.Lock()
+				if first != nil || next == len(group) {
+					mu.Unlock()
+					return
+				}
+				c := group[next]
+				next++
+				mu.Unlock()
+				err := worker.uploadWithPause(cargo, env, dir, c, sums[c.Name], &pause)
+				mu.Lock()
+				if err == nil {
+					sent++
+				} else if first == nil {
+					first = err
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	workers.Wait()
+	return sent, first
+}
+
 func (p *Publisher) uploadCrate(cargo string, env []string, target string, c Crate, want string) error {
+	return p.uploadWithPause(cargo, env, target, c, want, &registryPause{})
+}
+
+func (p *Publisher) uploadWithPause(cargo string, env []string, target string, c Crate, want string, pause *registryPause) error {
 	args := []string{"publish", "--no-verify", "--locked", "--manifest-path", c.manifest, "--target-dir", target}
 	folder := filepath.Dir(c.manifest)
 	var failed error
 	for tries := 0; ; tries++ {
+		pause.wait()
 		start := time.Now()
 		_, failed = p.Run(Command{Name: cargo, Args: args, Dir: folder, Env: env, Limit: 10 * time.Minute})
 		p.Log(fmt.Sprintf("%s publish attempt %d took %s", c.Name, tries+1, time.Since(start).Round(time.Millisecond)))
@@ -147,7 +238,7 @@ func (p *Publisher) uploadCrate(cargo string, env []string, target string, c Cra
 			break
 		}
 		p.Log(fmt.Sprintf("crates.io takes no more for now: %s goes up in %s", c.Name, wait.Round(time.Second)))
-		p.Sleep(wait)
+		pause.pause(wait, p.Sleep)
 	}
 	// An upload whose answer was lost is still an upload, so the index decides, not cargo's exit.
 	start := time.Now()

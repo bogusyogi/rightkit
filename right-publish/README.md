@@ -11,7 +11,7 @@ right-publish swift digest --commit SHA
 
 - It packs the commit's own files. The checkout is never read, so an edit there cannot reach a customer.
 - An npm package whose files a compiler makes says `"rightkit": { "packedBy": "gate" }` in its `package.json`. The tool then publishes the archive that Gate's `package` step stored for this commit, and refuses it when its SHA-256 differs. Run `gate build . --to package --commit SHA --workspace NAME` first.
-- Several crates go up in the order they need each other. Every crate is checked before the first one is uploaded.
+- Every crate is checked before the first upload. Up to three independent crates publish at once, each with its own Cargo target directory. Dependents wait for registry checksum verification. Workers share rate-limit waits. On failure, active uploads finish before the command reports what to resume.
 - crates.io takes about one new version a minute. The tool waits when it is told to.
 - It refuses a unit that `ci/known-red.json` names, and any file that is or holds a key or a token: a crate's own files, and the packed npm archive. A reviewed test value is admitted by a record in `.rightkit/secret-scan-records.json`.
 - Some tests skip when a model or tool is missing, and still pass. It refuses a crate that `ci/asset-gated.json` lists for that, unless `--without-assets NAME,...` names it.

@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -34,7 +35,9 @@ type bench struct {
 	npm    map[string]npmVersion
 	tags   map[string]string
 	// built is what the npm package's build wrote into its archive.
-	built string
+	built    string
+	mu       sync.Mutex
+	versions map[string]string
 }
 
 func newBench(t *testing.T, files map[string]string) *bench {
@@ -49,7 +52,7 @@ func newBench(t *testing.T, files map[string]string) *bench {
 	}
 	p.Index, p.NPM, p.Gate, p.Cargo = server.URL, server.URL, "gate", "cargo"
 	p.Log = func(string) {}
-	p.Sleep = func(d time.Duration) { b.slept = append(b.slept, d) }
+	p.Sleep = func(d time.Duration) { b.mu.Lock(); b.slept = append(b.slept, d); b.mu.Unlock() }
 	p.Token = func(string) (string, error) { return "test-token", nil }
 	p.Run = b.run
 	b.Publisher = p
@@ -96,19 +99,25 @@ func (b *bench) run(c Command) (string, error) {
 		if slices.Equal(args, []string{"version", "--json"}) {
 			return `{"kind":"gate-version","status":"complete","version":"0.6.41"}`, nil
 		}
+		b.mu.Lock()
 		b.calls = append(b.calls, "gate "+args[0]+" "+args[len(args)-1])
+		b.mu.Unlock()
 		out, err := json.Marshal(b.stored(args[len(args)-1]))
 		return string(out), err
 	case "cargo":
 		return b.cargo(args)
 	case "pnpm":
+		b.mu.Lock()
 		b.calls = append(b.calls, "pnpm "+args[0])
+		b.mu.Unlock()
 		if args[0] == "pack" {
 			return "", os.WriteFile(filepath.Join(args[2], "rightkit-ax.tgz"), packed(b.t, b.built), 0o644)
 		}
 		return "", nil
 	case "npm":
+		b.mu.Lock()
 		b.calls = append(b.calls, "npm "+strings.Join(args[2:], " "))
+		b.mu.Unlock()
 		return "", b.upload("npm")
 	}
 	return "", fmt.Errorf("unexpected program %s", c.Name)
@@ -129,7 +138,9 @@ func (b *bench) cargo(args []string) (string, error) {
 		return `{"packages":[` + one("rightkit-bb", `{"name":"rightkit-aa","kind":null}`) + "," + one("rightkit-aa", `{"name":"rightkit-bb","kind":"dev"}`) + `]}`, nil
 	}
 	name := filepath.Base(filepath.Dir(manifest))
+	b.mu.Lock()
 	b.calls = append(b.calls, args[0]+" "+name)
+	b.mu.Unlock()
 	if args[0] == "package" {
 		version := "0.1.0"
 		if text, err := os.ReadFile(manifest); err != nil {
@@ -137,15 +148,35 @@ func (b *bench) cargo(args []string) (string, error) {
 		} else if strings.Contains(string(text), ClaimVersion) {
 			version = ClaimVersion
 		}
-		file := filepath.Join(args[slices.Index(args, "--target-dir")+1], "package", name+"-"+version+".crate")
-		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		target := filepath.Join(args[slices.Index(args, "--target-dir")+1], "package")
+		if err := os.MkdirAll(target, 0o755); err != nil {
 			return "", err
 		}
-		return "", os.WriteFile(file, []byte(name), 0o644)
+		packages := []string{}
+		for i := 0; i < len(args); i++ {
+			if args[i] == "--package" && i+1 < len(args) {
+				packages = append(packages, args[i+1])
+			}
+		}
+		if len(packages) == 0 {
+			packages = []string{name}
+		}
+		for _, packageName := range packages {
+			if v := b.versions[packageName]; v != "" {
+				version = v
+			}
+			file := filepath.Join(target, packageName+"-"+version+".crate")
+			if err := os.WriteFile(file, []byte(packageName), 0o644); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
 	}
 	err := b.upload(name)
 	if err == nil {
+		b.mu.Lock()
 		b.live[name] = sum(name)
+		b.mu.Unlock()
 	}
 	return "", err
 }
@@ -170,6 +201,8 @@ func packed(t *testing.T, text string) []byte {
 func sum(name string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(name))) }
 
 func (b *bench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	if rest, ok := strings.CutPrefix(path, "@rightkit/ax"); ok {
 		version := strings.TrimPrefix(rest, "/")
@@ -185,6 +218,10 @@ func (b *bench) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	name := path[strings.LastIndex(path, "/")+1:]
 	if path != "ri/gh/"+name || b.live[name] == "" {
 		http.NotFound(out, r)
+		return
+	}
+	if version := b.versions[name]; version != "" {
+		_ = json.NewEncoder(out).Encode(map[string]string{"vers": version, "cksum": b.live[name]})
 		return
 	}
 	fmt.Fprintf(out, "{\"vers\":\"0.0.1\",\"cksum\":%q}\n{\"vers\":\"0.0.9\",\"cksum\":\"old\"}\n{\"vers\":\"0.1.0\",\"cksum\":%[1]q}\n", b.live[name])

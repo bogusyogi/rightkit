@@ -574,6 +574,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const {
     comments,
     setComments,
+    clearOwnComments,
     isAddingComment,
     setIsAddingComment,
     isAddingCommentRef,
@@ -732,7 +733,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const { resetForNewDocument } = useResetEditorState({
     commentsLoadedRef,
     trackedChangesLoadedRef,
-    setComments,
+    clearOwnComments,
     setHeadingInfos,
     setShowCommentsSidebar,
     setIsAddingComment,
