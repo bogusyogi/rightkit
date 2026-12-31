@@ -2,7 +2,7 @@
 autotests = false
 autobins = false
 name = "rightkit-agent-server"
-version = "0.7.4"
+version = "0.7.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications"
@@ -39,13 +39,13 @@ rightkit-agent-server-stdio = { version = "0.1.0", path = "../rightkit-agent-ser
 rightkit-agent-server-preferences = { version = "0.1.0", path = "../rightkit-agent-server-preferences" }
 rightkit-agent-server-commands = { version = "0.1.0", path = "../rightkit-agent-server-commands" }
 rightkit-agent-server-session-routes = { version = "0.1.0", path = "../rightkit-agent-server-session-routes" }
-rightkit-agent-server-collaboration = { version = "0.1.0", path = "../rightkit-agent-server-collaboration" }
+rightkit-agent-server-collaboration = { version = "0.1.1", path = "../rightkit-agent-server-collaboration" }
 rightkit-agent-server-runtime = { version = "0.1.0", path = "../rightkit-agent-server-runtime" }
 rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions" }
 rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation" }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects" }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access" }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state" }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state" }
 rightkit-agent-server-launch = { version = "0.1.0", path = "../rightkit-agent-server-launch" }
 rightkit-agent-server-live = { version = "0.1.0", path = "../rightkit-agent-server-live" }
 rightkit-agent-server-workflow = { version = "0.1.0", path = "../rightkit-agent-server-workflow" }
@@ -109,13 +109,13 @@ tempfile = { version = "3" }
 [dev-dependencies]
 rightkit-agent-server-commands = { version = "0.1.0", path = "../rightkit-agent-server-commands", features = ["route-sources"] }
 rightkit-agent-server-session-routes = { version = "0.1.0", path = "../rightkit-agent-server-session-routes", features = ["route-sources"] }
-rightkit-agent-server-collaboration = { version = "0.1.0", path = "../rightkit-agent-server-collaboration", features = ["route-sources"] }
+rightkit-agent-server-collaboration = { version = "0.1.1", path = "../rightkit-agent-server-collaboration", features = ["route-sources"] }
 rightkit-agent-server-runtime = { version = "0.1.0", path = "../rightkit-agent-server-runtime", features = ["route-sources"] }
 rightkit-agent-server-extensions = { version = "0.1.0", path = "../rightkit-agent-server-extensions", features = ["route-sources"] }
 rightkit-agent-server-automation = { version = "0.1.0", path = "../rightkit-agent-server-automation", features = ["route-sources"] }
 rightkit-agent-server-projects = { version = "0.1.0", path = "../rightkit-agent-server-projects", features = ["route-sources"] }
 rightkit-agent-server-access = { version = "0.1.0", path = "../rightkit-agent-server-access", features = ["route-sources"] }
-rightkit-agent-server-state = { version = "0.1.1", path = "../rightkit-agent-server-state", features = ["test-support"] }
+rightkit-agent-server-state = { version = "0.1.2", path = "../rightkit-agent-server-state", features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
