@@ -1,4 +1,9 @@
 # Changelog
+## 0.9.8
+
+- Changed: the keyboard focus ring is 1px instead of 2px, still a light tint of the theme's accent (35% light, 50% dark). One width for all, `--rk-focus-width`; high contrast keeps 2px.
+- Added: class `rk-focusable` gives an app's own control the same ring; `--rk-focus-offset` moves it.
+
 ## 0.9.7
 
 - Fixed (Windows, Linux): an open overlay or menu covered minimise, maximise and close, so a click on them did nothing or only closed the overlay. The corner of the window buttons is now left out of `.rk-overlay` and `.rk-menu-scrim`. An app that moved its overlay below the title bar for this can drop that.
