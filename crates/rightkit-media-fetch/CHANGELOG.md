@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- `verify_ffmpeg_path` also accepts the catalog's approved plain `decode` FFmpeg on macOS, so an app that bundles that build for dictation needs no second FFmpeg. Any other FFmpeg is refused as before.
+
 ## 0.3.3
 
 - `EgressProxy` is public.
