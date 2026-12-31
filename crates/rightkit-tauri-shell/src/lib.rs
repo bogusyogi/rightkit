@@ -1620,6 +1620,10 @@ fn setup(
     // 0. Never-show: Prohibited before arbitration, menus, tray or any window exists.
     let show_policy = show_policy_of(&cfg);
     lifecycle::enforce_never_show(app, &show_policy);
+    #[cfg(windows)]
+    if lifecycle::qa_hidden() {
+        webview2_env::mute_tooltips();
+    }
     if cfg.start_accessory {
         lifecycle::enforce_start_accessory(app);
     }
