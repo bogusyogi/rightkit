@@ -87,7 +87,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-server-state` | crates.io | 0.1.6 | 0.1.3 | not yet published | agent-server-state | Concrete agent daemon state, session lifecycle, routing and orchestration |
 | `rightkit-agent-server-stdio` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-stdio | Agent Client Protocol and headless JSON-RPC over standard input and output |
 | `rightkit-agent-server-stores` | crates.io | 0.1.2 | 0.1.2 | ok | agent-server-stores | Shared JSON stores for daemon permissions, workspace trust, teams, messages and specs |
-| `rightkit-agent-server-supervision` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
+| `rightkit-agent-server-supervision` | crates.io | 0.1.2 | 0.1.1 | not yet published | agent-server-supervision | Agent daemon discovery, process ownership, lifecycle and client presence |
 | `rightkit-agent-server-tools` | crates.io | 0.1.1 | 0.1.1 | ok | agent-server-tools | Session tool catalogs, role profiles, local approval bindings and inline shell policy |
 | `rightkit-agent-server-tui` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-tui | Terminal UI host of the RightKit agent server: the event loop, panes, pickers, project screens and image input of an interactive session |
 | `rightkit-agent-server-workflow` | crates.io | 0.1.0 | 0.1.0 | ok | agent-server-workflow | Workflow supervision, queue processing, recovery, trigger admission and execution contracts |

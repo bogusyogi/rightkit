@@ -173,6 +173,8 @@ pub fn build_router(state: DaemonState) -> Router {
         .layer(middleware::from_fn(
             rightkit_memory_client::api_memright::memory_request_context,
         ))
+        // Counted by the idle-eviction fence; inside the token gate, so only admitted callers count.
+        .layer(middleware::from_fn(crate::idle_eviction::admit_mutation))
         // Gate the API behind the per-launch token (it also resolves guest bearers).
         .layer(middleware::from_fn_with_state(
             auth_token,

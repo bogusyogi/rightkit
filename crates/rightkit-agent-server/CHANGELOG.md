@@ -2,6 +2,7 @@
 
 ## 0.7.8
 
+- Mutating requests are counted by the idle-eviction fence, so an idle sweep waits for them instead of evicting under them.
 - The access, collaboration and extension routes are mounted on their own contexts.
 
 ## 0.7.7
