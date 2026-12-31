@@ -3,7 +3,7 @@
 //! Every product name the server writes (the CLI name in messages, the state folder, the
 //! `~/.config` folder, wire schema ids, HTTP header names, hash domains, the licence app id, the
 //! credential namespace, the Github App client id) comes from one [`HostIdentity`] the app passes
-//! to [`crate::run`]. The library holds no product's values; a second app passes its own.
+//! to `rightkit_agent_server::run`. The library holds no product's values; a second app passes its own.
 //!
 //! Everything derives from the app name unless set: for `HostIdentity::new("myapp")` the state
 //! folder is `.myapp`, the config folder `~/.config/myapp`, schema ids `myapp.<name>`, headers
@@ -27,7 +27,7 @@ pub struct HarnessRadarData {
     pub previous_yaml: String,
 }
 
-/// The product names this server uses. Built by the app, installed once by [`crate::run`].
+/// The product names this server uses. Built by the app, installed once by `rightkit_agent_server::run`.
 #[derive(Debug, Clone)]
 pub struct HostIdentity {
     app: String,
@@ -62,7 +62,7 @@ impl HostIdentity {
             github_client_id: None,
             homepage: None,
             harness_radar: None,
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::SERVER_VERSION,
             app,
         }
     }
@@ -124,7 +124,7 @@ impl HostIdentity {
         &self.app
     }
 
-    /// The state folder name this identity declares. [`crate::run`] refuses to start when it is not
+    /// The state folder name this identity declares. `rightkit_agent_server::run` refuses to start when it is not
     /// the name the host gave `rightkit_agent_config::ensure_host_names`, which is the one source
     /// every path in this crate is built from (`rightkit_agent_config::state_dir_name()`).
     pub fn home_dir(&self) -> &str {

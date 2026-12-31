@@ -19,20 +19,6 @@ pub(super) fn execution_workspace_record_path(
     Ok(path)
 }
 
-pub(super) fn load_execution_backend_settings(
-    workspace_root: &std::path::Path,
-) -> Result<Option<ExecutionBackendDefaultsRecord>, ExecutionError> {
-    let path = execution_backend_default_store_path(workspace_root);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| ExecutionError::internal(format!("read execution backend defaults: {e}")))?;
-    let record = serde_json::from_str(&content)
-        .map_err(|e| ExecutionError::internal(format!("parse execution backend defaults: {e}")))?;
-    Ok(Some(record))
-}
-
 pub(super) fn default_execution_backend_settings(
     default_backend: &str,
 ) -> ExecutionBackendDefaultsRecord {
@@ -166,13 +152,6 @@ pub(super) fn upsert_execution_backend_override(
                 .clone()
                 .map(normalize_network_profile),
         });
-}
-
-pub(super) fn normalize_network_profile(network_profile: Option<String>) -> Option<String> {
-    network_profile.and_then(|value| {
-        let trimmed = value.trim().to_string();
-        (!trimmed.is_empty()).then_some(trimmed)
-    })
 }
 
 pub(super) fn save_execution_backend_settings(

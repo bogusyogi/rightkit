@@ -51,7 +51,6 @@
 //! the resource profile, installs the stderr tracing and enters the CLI.
 
 mod acp;
-pub(crate) use rightkit_agent_server_session::agent_roster;
 mod api;
 mod api_accounts;
 mod api_adapt;
@@ -112,30 +111,23 @@ mod api_workflows;
 mod api_workspace;
 mod api_worktree_pool;
 pub(crate) use rightkit_agent_server_log::audit;
-pub(crate) use rightkit_agent_server_session::async_inbox_feed;
 pub(crate) use rightkit_agent_server_tools::approval_binding;
 mod auth;
 pub(crate) use rightkit_agent_server_cli::cli;
-pub(crate) use rightkit_agent_server_provider::background_provider;
-mod cli_delegation;
 pub(crate) use rightkit_agent_server_context::context_status;
 pub(crate) use rightkit_agent_server_driver::cli_recovery_runtime;
 pub(crate) use rightkit_agent_server_host::cli_journal;
 pub(crate) use rightkit_agent_server_host::cli_log;
+pub(crate) use rightkit_agent_server_provider::background_provider;
 pub(crate) use rightkit_agent_server_supervision::cli_presence;
-pub(crate) use rightkit_agent_server_tools::code_mode_context;
-pub(crate) use rightkit_agent_server_workspace::completion_tests;
 mod custom_commands;
-pub(crate) use rightkit_agent_server_session::daemon_self_review;
+pub(crate) use rightkit_agent_server_state::daemon_state;
 pub(crate) use rightkit_agent_server_supervision::daemon;
-mod daemon_state;
 mod doctor;
 pub(crate) use rightkit_agent_server_driver::driver_host_runtime;
 mod idle_eviction;
 pub(crate) use rightkit_agent_server_host::github_signin;
-pub(crate) use rightkit_agent_server_log::effect_receipt_sink;
 pub(crate) use rightkit_agent_server_log::evo_db;
-pub(crate) use rightkit_agent_server_session::goal_terminal;
 pub(crate) use rightkit_agent_server_workspace::git_workspace;
 mod guest_shares;
 pub use rightkit_agent_server_host::harness_options;
@@ -175,31 +167,26 @@ pub(crate) use rightkit_agent_server_host::open_url;
 pub(crate) use rightkit_agent_server_log::native_transcript_exporter;
 pub(crate) use rightkit_agent_server_log::observation;
 mod option_gated_routes;
-mod orchestrator;
 pub(crate) use rightkit_agent_server_contract::project_binding;
 pub(crate) use rightkit_agent_server_host::refused;
 pub(crate) use rightkit_agent_server_provider::provider_client;
 pub(crate) use rightkit_agent_server_session::plan_exit;
-pub(crate) use rightkit_agent_server_session::pre_gate;
 pub(crate) use rightkit_agent_server_session::rehydrate;
 mod remote_ssh;
-pub(crate) use rightkit_agent_server_log::rollout_store;
 pub(crate) use rightkit_agent_server_session::resume_refusal;
-mod router_seam;
 mod rpc_mode;
-pub(crate) use rightkit_agent_server_log::run_origin_storage;
 mod scheduler;
 pub(crate) use rightkit_agent_server_contract::session_lease;
-mod session_release;
+pub(crate) use rightkit_agent_server_state::session_release;
 mod session_seen;
 mod session_startup_recovery;
 pub(crate) use rightkit_agent_server_contract::store_write;
-pub(crate) use rightkit_agent_server_host::startup;
-pub(crate) use rightkit_agent_server_provider::skill_loop;
-pub(crate) use rightkit_agent_server_tools::session_tool_catalog;
-mod telegram_task;
 pub(crate) use rightkit_agent_server_contract::tui_plugin_slots;
+pub(crate) use rightkit_agent_server_host::startup;
 pub(crate) use rightkit_agent_server_log::trajectory;
+pub(crate) use rightkit_agent_server_provider::skill_loop;
+pub(crate) use rightkit_agent_server_state::telegram_task;
+pub(crate) use rightkit_agent_server_tools::session_tool_catalog;
 pub(crate) use rightkit_agent_server_tui::tui_host;
 pub(crate) use rightkit_agent_server_tui::tui_image_input;
 pub(crate) use rightkit_agent_server_tui::tui_projects;
@@ -462,12 +449,20 @@ fn install_binary_resource_profile() -> Result<(), String> {
 pub const WEB_CLIENT_CORE_JS: &str = include_str!("web/client_core.js");
 
 #[cfg(test)]
-mod scratch_state;
+pub(crate) use rightkit_agent_server_state::scratch_state;
 #[cfg(test)]
 mod subagent_worktree_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn host_and_resume_format_use_the_server_release() {
+        assert_eq!(
+            rightkit_agent_server_host::SERVER_VERSION,
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
     use super::command_word;
     use std::ffi::OsString;
 

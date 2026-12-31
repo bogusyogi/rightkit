@@ -1,5 +1,8 @@
-use axum::{http::StatusCode, response::Json, routing::get, Router};
+use axum::{response::Json, routing::get, Router};
 use rightkit_agent_config::HostConfig;
+pub(crate) use rightkit_agent_server_launch::defaults::{
+    resolve_toolset_profile, resolve_toolset_profile_with_config,
+};
 pub(crate) use rightkit_agent_server_tools::profiles::*;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -247,18 +250,4 @@ fn gateway_status(
         secret_status: secret_status.to_string(),
         tools,
     }
-}
-
-pub(crate) fn resolve_toolset_profile(id: &str) -> Result<ToolsetProfile, StatusCode> {
-    builtin_toolset_profile(id).ok_or(StatusCode::BAD_REQUEST)
-}
-
-pub(crate) fn resolve_toolset_profile_with_config(
-    id: &str,
-    config: &HostConfig,
-) -> Result<ToolsetProfile, StatusCode> {
-    toolset_profiles_for_config(config)
-        .into_iter()
-        .find(|profile| profile.id == id)
-        .ok_or(StatusCode::BAD_REQUEST)
 }

@@ -1,75 +1,7 @@
 use super::*;
-
-/// Map a persisted `GoalRow` (SQLite) back to the engine's live `GoalState` on
-/// session resume. `cost_usd` resets to 0 — the daemon recomputes it from the
-/// SessionUsageRollup; everything else round-trips from the goals table.
-pub(crate) fn goal_state_from_row(
-    row: rightkit_agent_engine_storage::GoalRow,
-) -> rightkit_agent_engine_core::GoalState {
-    rightkit_agent_engine_core::GoalState {
-        id: row.id,
-        text: row.text,
-        status: row.status.as_str().to_string(),
-        budget_usd: row.budget_usd,
-        budget_tokens: row.budget_tokens,
-        tokens_used: row.tokens_used,
-        cost_usd: 0.0,
-        continuation_count: row.continuation_count,
-        no_progress_count: row.no_progress_count,
-        gds_score: 0.0,
-        verification_present: false,
-        verification_approved: false,
-        started_at: row.started_at,
-        closed_at: row.closed_at,
-        dismissed_at: row.dismissed_at,
-        decomposition_state: row.decomposition_state,
-        plan_revision: row.plan_revision,
-        now: row.now,
-        next: row.next,
-        steps: row.steps,
-        verification_state: row.verification_state,
-    }
-}
-
-pub(crate) fn now_iso() -> String {
-    rightkit_agent_engine_protocol::now_iso()
-}
-
-pub(crate) fn trust_envelope(
-    trust: ContentTrust,
-    source: impl Into<String>,
-    content: &str,
-) -> TrustEnvelope {
-    let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
-    hasher.update(content.as_bytes());
-    let instructions_are_data = matches!(
-        trust,
-        ContentTrust::ToolUntrusted | ContentTrust::RemoteAgentUntrusted
-    );
-    TrustEnvelope {
-        trust,
-        source: source.into(),
-        instructions_are_data,
-        content_hash: format!("sha256:{}", hasher.finalize()),
-    }
-}
-
-pub(crate) fn push_session_artifact(
-    session: &LiveSession,
-    mut artifact: rightkit_agent_engine_protocol::ArtifactRow,
-) {
-    stamp_spec_artifact_metadata(session, &mut artifact);
-    lock_recover(&session.artifacts, "session.artifacts").push(artifact.clone());
-    if let Some(storage) = session.storage.clone() {
-        let session_id = session.id.clone();
-        tokio::spawn(async move {
-            let store = storage.lock().await;
-            if let Err(e) = store.upsert_artifact(&session_id, &artifact) {
-                tracing::warn!(session_id = %session_id, error = %e, "artifact persist failed");
-            }
-        });
-    }
-}
+pub(crate) use rightkit_agent_server_live::events::{
+    goal_state_from_row, now_iso, push_session_artifact, trust_envelope,
+};
 
 pub(crate) async fn persist_artifacts_snapshot(
     state: &DaemonState,
@@ -100,38 +32,6 @@ pub(crate) async fn load_stored_artifacts(
         .list_artifacts(session_id)
         .map(Some)
         .map_err(|error| error.to_string())
-}
-
-pub(crate) fn stamp_spec_artifact_metadata(
-    session: &LiveSession,
-    artifact: &mut rightkit_agent_engine_protocol::ArtifactRow,
-) {
-    let Some(spec_id) = lock_recover(&session.spec_id, "session.spec_id").clone() else {
-        return;
-    };
-    if spec_id.trim().is_empty() {
-        return;
-    }
-    let mut meta = serde_json::from_str::<serde_json::Value>(&artifact.meta)
-        .unwrap_or_else(|_| serde_json::json!({}));
-    if !meta.is_object() {
-        meta = serde_json::json!({});
-    }
-    if meta
-        .get("specId")
-        .and_then(|value| value.as_str())
-        .is_none()
-    {
-        meta["specId"] = serde_json::Value::String(spec_id);
-    }
-    if meta
-        .get("evidenceSource")
-        .and_then(|value| value.as_str())
-        .is_none()
-    {
-        meta["evidenceSource"] = serde_json::Value::String("bound-session-artifact".to_string());
-    }
-    artifact.meta = meta.to_string();
 }
 
 pub(crate) fn discover_instruction_files(

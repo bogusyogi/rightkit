@@ -1,32 +1,5 @@
 use super::*;
 
-#[derive(Clone)]
-pub(super) struct SkillItem {
-    pub(super) slug: String,
-    pub(super) name: String,
-    pub(super) description: String,
-    pub(super) trigger: String,
-    pub(super) enabled: bool,
-    pub(super) lifecycle: SkillLifecycle,
-    pub(super) version: Option<String>,
-    pub(super) author: Option<String>,
-    pub(super) compatibility: Vec<String>,
-    pub(super) platforms: Vec<String>,
-    pub(super) required_environment_variables: Vec<String>,
-    pub(super) metadata: rightkit_agent_skills::manifest::SkillPackageMetadata,
-    pub(super) category: SkillCategory,
-    pub(super) priority: i32,
-    pub(super) disable_model_invocation: bool,
-    pub(super) tags: Vec<String>,
-    pub(super) path_affinity: Vec<String>,
-    pub(super) effects: SkillEffects,
-    pub(super) path: PathBuf,
-    pub(super) directory: PathBuf,
-    pub(super) kind: String,
-    pub(super) valid: bool,
-    pub(super) error: Option<String>,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct InstallSkillRequest {

@@ -8,7 +8,6 @@ use rightkit_agent_coding_tools::{
     SpawnRuntimeKind, SubagentContinuity, SubagentSpawnOptions, SubagentSpawner, ToolRegistry,
     ToolResult,
 };
-use rightkit_agent_engine_protocol::ToolCall;
 use rightkit_agents::driver_host::cli_runtime::AgentRuntimeExecutor;
 use rightkit_agents::driver_host::{
     ClaudeLaunchOptions, DriverCursor, DriverKind, NormalizedEvent, NormalizedEventKind,
@@ -19,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::api::{lock_recover, now_iso, now_millis, DaemonState, DriverToolRequest};
+use crate::api::{lock_recover, now_iso, now_millis, DaemonState};
 use crate::api_permissions::enforce_trusted_source_authority;
 use crate::refused::Refused;
 
@@ -34,14 +33,13 @@ use crate::refused::Refused;
 // unchanged — only the item's source file moved.
 mod agent_runtime;
 mod capability_gateway;
-mod cli_profiles;
 mod driver_lifecycle;
 mod schemas;
 mod session_controls;
 pub(crate) use agent_runtime::*;
 pub(crate) use capability_gateway::*;
-pub(crate) use cli_profiles::*;
 pub(crate) use driver_lifecycle::*;
+pub(crate) use rightkit_agent_server_state::drivers::*;
 pub(crate) use schemas::*;
 pub(crate) use session_controls::*;
 
@@ -51,24 +49,11 @@ pub(crate) static DRIVER_INSTANCE_HEADER: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| crate::host_identity::header("driver-instance"));
 pub(crate) const MAX_LEASE_TTL_SECONDS: u64 = 60 * 60;
 pub(crate) const DEFAULT_LEASE_TTL_SECONDS: u64 = 15 * 60;
-pub(crate) const SPECIAL_TOOLS: &[&str] = &[
-    "memory_recall",
-    "delegate_task",
-    "delegate_parallel",
-    "verify",
-];
+
 pub(crate) const READ_ONLY_SPECIAL_TOOLS: &[&str] = &["memory_recall"];
 /// What the harness check offers the program in its own throwaway folder.
 const HARNESS_CHECK_TOOLS: &[&str] = &["write_file", "read_file", "memory_recall"];
-pub(crate) const DRIVER_BLOCKED_TOOLS: &[&str] = &[
-    "spawn_subagent",
-    "send_message",
-    "team_create",
-    "team_delete",
-    "followup_subagent",
-    "wait_for_subagents",
-    "interrupt_subagent",
-];
+
 pub(crate) const DRIVER_CAPABILITIES: &[&str] = &[
     "memory_recall",
     "delegate_task",

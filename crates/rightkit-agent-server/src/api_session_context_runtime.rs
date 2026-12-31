@@ -1,24 +1,6 @@
 use super::*;
+pub(crate) use rightkit_agent_server_live::live_session::session_state_note;
 pub(crate) use rightkit_agent_server_session::reminders::*;
-
-/// The `Session state` line as it reads now, whatever the model was last told (it records nothing). It names
-/// the permission mode and the shell sandbox now in force; both can change mid-session, so they ride in the
-/// turn's reminder (appended to the latest user message) and never in the cached prefix.
-pub(crate) fn session_state_text(live: &crate::api::LiveSession) -> Option<String> {
-    let mode = *live.permission_mode_tx.as_ref()?.borrow();
-    let tier = crate::api_health::effective_sandbox_tier_for_session(&live.workspace_root, mode);
-    Some(format!(
-        "Session state: permission mode {}; shell sandbox {}.",
-        mode.wire_name(),
-        sandbox_phrase(tier)
-    ))
-}
-
-pub(crate) fn instinct_guidance_block(state: &DaemonState) -> Option<String> {
-    let rules = state.active_instinct_rules();
-    let rule_refs = rules.iter().map(String::as_str).collect::<Vec<_>>();
-    instinct_block_from_rules(&rule_refs)
-}
 
 // ── Slash commands ────────────────────────────────────────────────────────────
 
@@ -83,19 +65,4 @@ pub(crate) async fn execute_daemon_command(
         "feedback" => Some(crate::api::command_feedback(&cmd.args, active_session_id)),
         _ => None,
     }
-}
-
-/// Sample the live sandbox and permission mode before building this turn's reminder.
-pub(crate) fn session_state_note(
-    live: &crate::api::LiveSession,
-    session_id: &str,
-    user_seq: i64,
-) -> Option<String> {
-    record_session_state(
-        session_state_text(live)?,
-        &live.workspace_root,
-        live.storage.clone(),
-        session_id,
-        user_seq,
-    )
 }

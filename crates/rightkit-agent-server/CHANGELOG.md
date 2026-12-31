@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3
+
+- Separate live session ownership and persistent daemon resources from HTTP handlers. Preserve server entry points and wire formats.
+
 ## 0.7.2
 
 - Separate host identity, CLI declarations, model routing, memory context, event storage and process supervision. Commands and HTTP routes still use the same concrete session state.

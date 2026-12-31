@@ -3,6 +3,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::Json,
 };
+pub(crate) use rightkit_agent_server_live::signals::publish_turn_finished;
+use rightkit_agent_server_live::steering;
+pub(crate) use rightkit_agent_server_live::steering::retire_steering_queue;
 
 use rightkit_agent_engine_core::agents::is_website_task;
 use rightkit_agent_engine_protocol::{ContentTrust, ProtocolEvent, TranscriptMessage};
@@ -15,29 +18,6 @@ use crate::api::{
     DaemonState, EditGoal, PostMessage, SetGoal,
 };
 use crate::api_permissions::{enforce_trusted_source_authority, lower_source_trust};
-
-// Kept path-local so queue semantics stay out of the shared protocol and the LiveSession shape.
-#[path = "steering.rs"]
-mod steering;
-
-/// Issue 450 (W9T-03): clients end a turn on `sessionTurnFinished` only, so every path that
-/// answers a turn without the engine's own terminal publish (the missing-provider reply, the
-/// conductor) must publish one, or a one-shot `run` waits forever.
-pub(crate) fn publish_turn_finished(
-    conduit: &rightkit_agent_engine_core::conduit::Conduit,
-    session_id: &str,
-    turn_id: &str,
-    status: &str,
-) {
-    let seq = conduit.next_seq();
-    conduit.publish(ProtocolEvent::SessionTurnFinished {
-        session_id: session_id.to_string(),
-        seq,
-        created_at: now_iso(),
-        turn_id: turn_id.to_string(),
-        status: status.to_string(),
-    });
-}
 
 /// Compiled only into `qualification` builds (issue 500): a release build must not exit
 /// because an environment variable says so.
@@ -64,117 +44,6 @@ fn evt005_qualification_fault(point: &str) {
         // Exit instead of panic so destructors cannot accidentally settle or
         // release the durable state whose crash window is under qualification.
         std::process::exit(86);
-    }
-}
-
-/// The session's config key the queued messages are kept under, so they outlive the daemon.
-const QUEUED_KEY: &str = "queuedMessages";
-
-/// Write the session's queue beside the session: it is otherwise held only in this process, and
-/// a message handed to a turn counted as sent although a killed daemon never gave it to a model.
-async fn store_queue(state: &DaemonState, id: &str) {
-    let Some(storage) = state.storage.clone() else {
-        return;
-    };
-    let items: Vec<serde_json::Value> = steering::with_session(id, |queue| queue.list())
-        .into_iter()
-        .map(|item| serde_json::json!({"text": item.text, "afterSeq": item.after_seq}))
-        .collect();
-    let text = (!items.is_empty()).then(|| serde_json::Value::Array(items).to_string());
-    let stored = storage.lock().await.update_session_config_string(
-        id,
-        QUEUED_KEY,
-        text.as_deref(),
-        &now_iso(),
-    );
-    if let Err(error) = stored {
-        tracing::warn!(session_id = %id, %error, "the queued messages could not be stored");
-    }
-}
-
-/// On a revived session: queue again every stored message no turn was given, in order.
-pub(crate) async fn restore_queued_steering(
-    state: &DaemonState,
-    live: &crate::api::LiveSession,
-    stored: &str,
-) {
-    let Some(storage) = state.storage.clone() else {
-        return;
-    };
-    let items: Vec<serde_json::Value> = serde_json::from_str(stored).unwrap_or_default();
-    let from = items
-        .iter()
-        .filter_map(|item| item["afterSeq"].as_i64())
-        .min()
-        .unwrap_or(0);
-    let delivered: Vec<(i64, String)> = {
-        let store = storage.lock().await;
-        store
-            .all_events(&live.id)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|event| event.seq > from && event.kind == "humanSteeringInjected")
-            .filter_map(|event| {
-                let payload: serde_json::Value = serde_json::from_str(&event.payload_json).ok()?;
-                let text = payload["text"].as_str()?;
-                // A long message is stored cut, with this mark.
-                Some((
-                    event.seq,
-                    text.trim_end_matches("... [truncated]").to_string(),
-                ))
-            })
-            .collect()
-    };
-    let mut used = std::collections::HashSet::new();
-    for item in items {
-        let (Some(text), after) = (
-            item["text"].as_str(),
-            item["afterSeq"].as_i64().unwrap_or(0),
-        ) else {
-            continue;
-        };
-        let given = delivered.iter().find(|(seq, sent)| {
-            *seq > after && !sent.is_empty() && text.starts_with(sent) && !used.contains(seq)
-        });
-        if let Some((seq, _)) = given {
-            used.insert(*seq);
-            continue;
-        }
-        // A queued stop belonged to the turn that died with the daemon.
-        if ["/cancel", "/stop", "/interrupt"]
-            .iter()
-            .any(|command| text.starts_with(command))
-        {
-            continue;
-        }
-        let queued = steering::with_session(&live.id, |queue| {
-            let item = queue.enqueue(text.to_string())?;
-            queue.set_after_seq(&item.id, after);
-            Ok::<_, steering::QueueError>(item)
-        });
-        let (Ok(queued), Some(tx)) = (queued, &live.steer_tx) else {
-            continue;
-        };
-        if tx.try_send(queued.text).is_ok() {
-            let _ = steering::with_session(&live.id, |queue| queue.mark_dispatched(&queued.id));
-        }
-    }
-    store_queue(state, &live.id).await;
-}
-
-/// Release a deleted session's steering queue (called when the session is deleted).
-pub(crate) fn retire_steering_queue(session_id: &str) {
-    steering::retire_session(session_id);
-}
-
-pub(crate) fn has_undelivered_steering(session_id: &str) -> bool {
-    steering::has_undelivered(session_id)
-}
-
-/// Drop the queue of a session that ended, unless it still holds input for when it is resumed.
-pub(crate) fn retire_delivered_steering_queue(session_id: &str) {
-    if !steering::has_undelivered(session_id) {
-        steering::retire_session(session_id);
     }
 }
 
@@ -1052,7 +921,7 @@ async fn steer_session_once(
                 .ok_or(StatusCode::BAD_REQUEST)?;
             let item = steering::with_session(&id, |queue| queue.edit(item_id, text.to_owned()))
                 .map_err(|_| StatusCode::CONFLICT)?;
-            store_queue(&state, &id).await;
+            steering::store_queue(state.storage.clone(), &id).await;
             return Ok(Json(serde_json::json!({ "edited": true, "item": item })));
         }
         if action == "reorder" {
@@ -1062,13 +931,13 @@ async fn steer_session_once(
                 .ok_or(StatusCode::BAD_REQUEST)? as usize;
             steering::with_session(&id, |queue| queue.reorder(item_id, position))
                 .map_err(|_| StatusCode::CONFLICT)?;
-            store_queue(&state, &id).await;
+            steering::store_queue(state.storage.clone(), &id).await;
             return Ok(Json(serde_json::json!({ "reordered": true })));
         }
         if action == "remove" {
             steering::with_session(&id, |queue| queue.remove(item_id))
                 .map_err(|_| StatusCode::CONFLICT)?;
-            store_queue(&state, &id).await;
+            steering::store_queue(state.storage.clone(), &id).await;
             return Ok(Json(serde_json::json!({ "removed": true })));
         }
         let Some(tx) = &live.steer_tx else {
@@ -1101,7 +970,7 @@ async fn steer_session_once(
         let seq = storage.lock().await.latest_seq(&id).unwrap_or(0);
         steering::with_session(&id, |queue| queue.set_after_seq(&item.id, seq));
     }
-    store_queue(&state, &id).await;
+    steering::store_queue(state.storage.clone(), &id).await;
     match &live.steer_tx {
         Some(tx) => {
             touch_session(&live);

@@ -286,23 +286,3 @@ pub(super) fn default_inline_persistence() -> String {
 pub(super) fn default_attached() -> String {
     "attached".to_string()
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ExecutionBackendDefaultsRecord {
-    pub(super) default_backend: String,
-    #[serde(default)]
-    pub(super) backend_overrides: Vec<ExecutionBackendOverrideRecord>,
-    #[serde(default)]
-    pub(super) network_profile_overrides: Vec<rightkit_sandbox::execution::NetworkProfile>,
-    pub(super) updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ExecutionBackendOverrideRecord {
-    pub(super) id: String,
-    pub(super) enabled: Option<bool>,
-    pub(super) resource_limits: Option<rightkit_sandbox::execution::ResourceLimits>,
-    pub(super) network_profile: Option<Option<String>>,
-}
