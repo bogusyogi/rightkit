@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+
+- The live line is set up only for a sync server that has it, so this can be deployed before or after a website with the new server. 0.9.1 must not be deployed before it.
+
 ## 0.9.1
 
 - A vault's Worker is set up with the live line (`LIVE`), so that its devices hear of each other's changes at once.
