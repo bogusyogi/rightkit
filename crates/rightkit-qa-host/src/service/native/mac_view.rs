@@ -564,6 +564,37 @@ unsafe fn dispatch_key(
     Ok(())
 }
 
+/// AppKit draws a tooltip as a window of its own, on the screen even when the app's window is not. A hidden session waits a
+/// day for one. The value is registered for this process alone and saved nowhere.
+pub fn mute_tooltips() {
+    unsafe {
+        let day = msg!(Id; class("NSNumber"), "numberWithInteger:", i64 = 86_400_000);
+        let values = msg!(Id; class("NSDictionary"), "dictionaryWithObject:forKey:", Id = day, Id = nsstring("NSInitialToolTipDelay"));
+        let defaults = msg!(Id; class("NSUserDefaults"), "standardUserDefaults");
+        msg!((); defaults, "registerDefaults:", Id = values);
+    }
+}
+
+/// How many tooltips of this process are on the screen. `soon` first makes AppKit show the next one after a tenth of a second.
+#[cfg(feature = "live-window-test")]
+pub fn tooltips_shown<R: Runtime>(win: &Page<R>, soon: bool) -> Result<usize, String> {
+    on_view(win, move |_| unsafe {
+        if soon {
+            let manager = msg!(Id; class("NSToolTipManager"), "sharedToolTipManager");
+            msg!((); manager, "setInitialToolTipDelay:", f64 = 0.1);
+        }
+        let windows = msg!(Id; msg!(Id; class("NSApplication"), "sharedApplication"), "windows");
+        let count = msg!(usize; windows, "count");
+        (0..count)
+            .filter(|&at| {
+                let window = msg!(Id; windows, "objectAtIndex:", usize = at);
+                let name = utf8(msg!(Id; window, "className")).unwrap_or_default();
+                name.contains("ToolTip") && msg!(bool; window, "isVisible")
+            })
+            .count()
+    })
+}
+
 /// Do an edit of the responder chain on the web view itself. In the key window the Edit menu has done it already.
 pub fn edit_unless_key<R: Runtime>(win: &Page<R>, edit: &'static str) -> Result<(), String> {
     on_view_before(win, ORDER_BUDGET, move |wk| unsafe {

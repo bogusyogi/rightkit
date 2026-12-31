@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.12
+
+- Add `set_badge_fill([r, g, b])`: the colour behind the unread count on the Windows taskbar button and the tray icon. The default stays red.
+
 ## 0.10.11
 
 - New: `window.log` beside the window state says what happened to each window: created, close asked, close refused, hidden, closed, each with the window and the process. An app that builds a window on its own adds `create_failed` with `window_log::note`.

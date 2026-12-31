@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.7
+
+- Fixed (macOS): the tooltip of a hovered control showed on the screen in a hidden session, as a window of its own.
+- Fixed (macOS): Cmd+A, C, X and V work with the caret in a frame of the page's own origin too.
+- Changed (macOS): a refused chord has a code of its own, `clipboard_consent` or `chord_unseen`, which a tester may show.
+
 ## 0.4.6
 
 - Fixed (macOS): Cmd+A, C, X and V did nothing in a hidden app, which has no key window for the Edit menu. The page gets the chord first; if no listener takes it, the web view does the edit.

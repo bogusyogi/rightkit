@@ -43,6 +43,11 @@ fn failed(message: impl Into<String>) -> Box<ServiceError> {
     Box::new(ServiceError::new("control_error", message))
 }
 
+#[cfg(target_os = "macos")]
+fn refused((code, message): super::mac_chord::Refusal) -> Box<ServiceError> {
+    Box::new(ServiceError::new(code, message))
+}
+
 fn bad(message: impl Into<String>) -> Box<ServiceError> {
     Box::new(ServiceError::new("bad_request", message))
 }
@@ -614,8 +619,8 @@ pub fn route<R: Runtime>(
             #[cfg(target_os = "macos")]
             if let Some(edit) = super::mac_chord::edit_of(flags, &chars) {
                 let clipboard = params.get("clipboard").and_then(Value::as_bool) == Some(true);
-                super::mac_chord::allowed(edit, clipboard).map_err(failed)?;
-                super::mac_chord::press(win, &evs, edit, pace()?).map_err(failed)?;
+                super::mac_chord::allowed(edit, clipboard).map_err(refused)?;
+                super::mac_chord::press(win, &evs, edit, pace()?).map_err(refused)?;
                 return ok();
             }
             keys_settled(win, &evs, pace()?).map_err(failed)?;

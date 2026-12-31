@@ -12,11 +12,29 @@ use super::input::{keys_settled, KeyEv};
 use super::native;
 use super::page::Page;
 
-/// How long the page has to say whether it took the chord. A key pressed inside a frame is not seen by the outer page.
+/// How long the page has to say whether it took the chord.
 const ANSWER: Duration = Duration::from_millis(1500);
 
-/// Leaves "page" when a listener prevented the default, else "free".
-const LISTEN: &str = "(function(){window.__rkChord='';addEventListener('keydown',function(e){setTimeout(function(){window.__rkChord=e.defaultPrevented?'page':'free'})},{capture:true,once:true});return '1'})()";
+/// Leaves "page" when a listener prevented the default, else "free". The key goes to the document that holds the focus, so
+/// the listener goes there too, through every frame of this page's own origin. Answers "frame" when one was entered.
+const LISTEN: &str = r"(function(){
+  var top=window,w=window; top.__rkChord='';
+  for(;;){
+    var a=w.document.activeElement,next=null;
+    if(a&&(a.tagName==='IFRAME'||a.tagName==='FRAME')){try{a.contentWindow.document.body;next=a.contentWindow}catch(e){next=null}}
+    if(!next)break;
+    w=next;
+  }
+  w.addEventListener('keydown',function(e){top.setTimeout(function(){top.__rkChord=e.defaultPrevented?'page':'free'})},{capture:true,once:true});
+  return w===top?'page':'frame';
+})()";
+
+/// A code that a tester may show, and the message, which it may not.
+pub type Refusal = (&'static str, String);
+
+fn failed(message: String) -> Refusal {
+    ("control_error", message)
+}
 
 /// The edit of a chord that is Command and one letter alone.
 pub fn edit_of(flags: u64, chars: &str) -> Option<&'static str> {
@@ -33,9 +51,12 @@ pub fn edit_of(flags: u64, chars: &str) -> Option<&'static str> {
 }
 
 /// Copy and cut replace what the person at this computer has on the clipboard, so the order must say that it may.
-pub fn allowed(edit: &str, clipboard: bool) -> Result<(), String> {
+pub fn allowed(edit: &str, clipboard: bool) -> Result<(), Refusal> {
     if matches!(edit, "copy:" | "cut:") && !clipboard {
-        return Err("clipboard_consent: this chord writes the computer's clipboard; save it first and give the order with \"clipboard\": true".to_owned());
+        return Err((
+            "clipboard_consent",
+            "this chord writes the computer's clipboard; save it first and give the order with \"clipboard\": true".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -45,22 +66,27 @@ pub fn press<R: Runtime>(
     evs: &[KeyEv],
     edit: &'static str,
     pace: u64,
-) -> Result<(), String> {
-    native::eval(win, LISTEN)?;
-    keys_settled(win, evs, pace)?;
+) -> Result<(), Refusal> {
+    let framed = native::eval(win, LISTEN).map_err(failed)? == "frame";
+    keys_settled(win, evs, pace).map_err(failed)?;
     let end = Instant::now() + ANSWER;
     loop {
-        match native::eval(win, "String(window.__rkChord)")?.as_str() {
+        let answer = native::eval(win, "String(window.__rkChord)").map_err(failed)?;
+        match answer.as_str() {
             "page" => return Ok(()),
             "free" => break,
-            _ if Instant::now() >= end => return Err(
-                "the page did not see the chord, so nothing was edited: is the caret in a frame?"
-                    .to_owned(),
-            ),
+            // A frame that runs no script calls no listener, so nothing in it can have taken the chord.
+            _ if Instant::now() >= end && framed => break,
+            _ if Instant::now() >= end => {
+                return Err((
+                    "chord_unseen",
+                    "the page did not see the chord, so nothing was edited: is the caret in a frame of another origin?".to_owned(),
+                ))
+            }
             _ => std::thread::sleep(Duration::from_millis(20)),
         }
     }
-    native::edit_unless_key(win, edit)
+    native::edit_unless_key(win, edit).map_err(failed)
 }
 
 #[cfg(test)]

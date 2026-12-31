@@ -15528,7 +15528,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-tauri"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.23.1",
  "rightkit-app-lock",
@@ -16372,7 +16372,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "blake3",
  "cairo-rs",
@@ -17244,7 +17244,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.10.11"
+version = "0.10.12"
 dependencies = [
  "block2",
  "image",

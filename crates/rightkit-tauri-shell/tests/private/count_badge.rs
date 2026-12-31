@@ -20,7 +20,7 @@ fn zero_has_no_overlay_and_leaves_the_icon_alone() {
 }
 
 #[test]
-fn the_overlay_is_a_red_shape_with_white_digits_and_clear_corners() {
+fn the_overlay_has_white_digits_clear_corners_and_the_app_s_colour() {
     for count in [1, 8, 42, 250] {
         let image = overlay(count).unwrap().unwrap();
         assert_eq!(alpha(&image, 0, 0), 0, "{count}");
@@ -35,6 +35,12 @@ fn the_overlay_is_a_red_shape_with_white_digits_and_clear_corners() {
         overlay(3).unwrap().unwrap().rgba(),
         overlay(8).unwrap().unwrap().rgba()
     );
+    // The colour is one for the process, so it is changed and put back here, not in a test beside this one.
+    set_fill([16, 16, 17]);
+    let black = overlay(42).unwrap().unwrap();
+    set_fill([200, 50, 43]);
+    assert!(black.rgba().chunks(4).any(|p| p == [16, 16, 17, 255]));
+    assert!(black.rgba().chunks(4).any(|p| p == [255; 4]));
 }
 
 #[test]

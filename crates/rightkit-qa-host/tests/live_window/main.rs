@@ -10,7 +10,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use rightkit_qa_host::live::{eval, order, Page};
+    use rightkit_qa_host::live::{eval, mute_tooltips, order, tooltips_shown, Page};
     use serde_json::{json, Value};
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::{Duration, Instant};
@@ -19,10 +19,12 @@ mod mac {
     use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
     type Win = Page<Wry>;
-    const NAMES: [&str; 11] = [
+    const NAMES: [&str; 13] = [
         "keys_reach_the_page_by_name",
         "keys_edit_a_text_field",
         "an_edit_chord_reaches_the_page_first_and_then_edits",
+        "an_edit_chord_reaches_the_frame_that_holds_the_caret",
+        "a_hidden_session_shows_no_tooltip",
         "a_click_is_confirmed_and_seen_once",
         "a_click_still_counts_while_the_page_is_read",
         "a_click_the_page_hides_is_unconfirmed",
@@ -144,6 +146,41 @@ mod mac {
         }
     }
 
+    fn an_edit_chord_reaches_the_frame_that_holds_the_caret(win: &Win) {
+        for sandbox in ["", "allow-same-origin"] {
+            eval(win, &format!("(function(){{var old=document.getElementById('f');if(old)old.remove();f=document.createElement('iframe');f.id='f';if('{sandbox}')f.setAttribute('sandbox','{sandbox}');document.body.append(f);var d=f.contentDocument;d.body.innerHTML='<textarea>in a frame</textarea>';inner=d.querySelector('textarea');f.focus();inner.focus();inner.setSelectionRange(0,0);return '1'}})()")).unwrap();
+            until(
+                win,
+                "String(f.contentDocument.activeElement===inner)",
+                "true",
+            );
+            order(win, "key", json!({"key": "cmd+a"})).unwrap();
+            until(win, "inner.selectionStart+'-'+inner.selectionEnd", "0-10");
+        }
+    }
+
+    /// On CI only: the second half shows a real tooltip, which proves that the first half could have.
+    fn a_hidden_session_shows_no_tooltip(win: &Win) {
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        eval(win, "(function(){document.body.innerHTML='<p id=a title=one style=\"position:absolute;left:20px;top:20px;width:200px;height:60px\">a</p><p id=b title=two style=\"position:absolute;left:20px;top:200px;width:200px;height:60px\">b</p>';return '1'})()").unwrap();
+        let hover = |y: i32| {
+            for x in [60, 70, 80] {
+                order(win, "move", json!({"x": x, "y": y})).unwrap();
+            }
+        };
+        hover(50);
+        sleep(4000);
+        assert_eq!(tooltips_shown(win, true), 0);
+        hover(230);
+        sleep(2000);
+        println!(
+            "    tooltips after the delay was cut: {}",
+            tooltips_shown(win, false)
+        );
+    }
+
     fn a_click_is_confirmed_and_seen_once(win: &Win) {
         let (reply, _) = click(win);
         assert_eq!(reply.unwrap(), json!({"ok": true, "effect": "confirmed"}));
@@ -251,6 +288,7 @@ mod mac {
             .build(mock_context(noop_assets()))
             .expect("app");
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        mute_tooltips();
         let win = WebviewWindowBuilder::new(
             &app,
             "main",
@@ -264,10 +302,12 @@ mod mac {
         .expect("window");
         let win = Win::from(&win);
         std::thread::spawn(move || {
-            let tests: [fn(&Win); 11] = [
+            let tests: [fn(&Win); 13] = [
                 keys_reach_the_page_by_name,
                 keys_edit_a_text_field,
                 an_edit_chord_reaches_the_page_first_and_then_edits,
+                an_edit_chord_reaches_the_frame_that_holds_the_caret,
+                a_hidden_session_shows_no_tooltip,
                 a_click_is_confirmed_and_seen_once,
                 a_click_still_counts_while_the_page_is_read,
                 a_click_the_page_hides_is_unconfirmed,
