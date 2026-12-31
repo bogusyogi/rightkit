@@ -1,5 +1,10 @@
 # RightKitSwift changelog
 
+## 0.24.1 - 2026-12-31
+
+- Fixed (`RightKitVaultProvider`): `VaultPhoneAccount` clears the request it sent, not a copy of it. `VaultPhoneSync.waitingToUpload` is nil after a pass that broke off.
+- Fixed (`RightKitLicense`): `StoredLicenseResolver` denies a license the server has revoked also when the revocation cannot be saved on the device; before, the old record still granted.
+
 ## 0.24.0 - 2026-12-31
 
 - Added (`RightKitVaultProvider`): `VaultPhoneAccount.checkRecoveryCode(_:)` and `strength(of:about:)`, both usable before there is a vault.

@@ -382,6 +382,31 @@ private struct UnwritableCorruptBackend: SecretsBackend {
     #expect(try await resolver(liveDevice: "device-a", record: revoked).resolve() == nil)
 }
 
+/// A Keychain that reads but takes no write.
+private actor UnsavableLicenseStore: LicenseStore {
+    let license: StoredLicense
+    init(_ license: StoredLicense) { self.license = license }
+    func load() async -> StoredLicense? { license }
+    func save(_ license: StoredLicense) async throws { throw LicenseError.invalidResponse }
+    func remove() async throws { throw LicenseError.invalidResponse }
+}
+
+@Test func aRevocationThatCannotBeSavedStillRevokes() async throws {
+    let key = Curve25519.Signing.PrivateKey()
+    let active = StoredLicense(
+        status: "active", deviceId: "device-a", activationToken: "act",
+        signedToken: signedToken(key, deviceID: LicenseActivationClient.deviceIDHash("device-a")), leaseId: "lease-1")
+    for (status, granted) in [(410, false), (404, false), (503, true)] {
+        let server = try await LoopbackLicenseServer(signingKey: key, deviceID: "device-a")
+        defer { server.stop() }
+        server.status = status
+        let resolver = StoredLicenseResolver(
+            client: client(server, store: UnsavableLicenseStore(active), device: "device-a", publicKey: pubKey(key)),
+            publicKeyBase64url: pubKey(key), app: "coderight", now: { 1_700_000_010 })
+        #expect(await (resolver.resolve()?.isPro == true) == granted, "server answered \(status)")
+    }
+}
+
 // MARK: - Lease removal by original identity
 
 private final class DeviceIDProbe: @unchecked Sendable {
@@ -677,7 +702,7 @@ private func signedLease(
 }
 
 private func client(
-    _ server: LoopbackLicenseServer, store: InMemoryLicenseStore, app: String = "coderight", device: String = "dev",
+    _ server: LoopbackLicenseServer, store: any LicenseStore, app: String = "coderight", device: String = "dev",
     publicKey: String? = nil, deviceClass: String? = nil, includeAppKeyInLeaseBody: Bool = true,
     leasePathStyle: LicenseLeasePathStyle = .siblingOfBase,
     refreshErrorPolicy: LicenseRefreshErrorPolicy = .keepRecordOnServerError,

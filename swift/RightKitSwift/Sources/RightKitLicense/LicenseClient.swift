@@ -683,6 +683,16 @@ public struct LicenseActivationClient: Sendable {
         return try await fetchLegacyRefresh(for: current, activationToken: token)
     }
 
+    /// The license by the server's last word, for a caller that asks what is allowed now. The answer
+    /// counts also when it cannot be saved: a revocation the Keychain refuses to store still revokes.
+    /// With no answer it is the stored record.
+    func refreshedLicense() async -> StoredLicense? {
+        guard let current = await store.load() else { return nil }
+        guard let answer = try? await fetchRefresh(for: current) else { return await store.load() }
+        if answer.shouldPersist { try? await store.save(answer.license) }
+        return answer.license
+    }
+
     private func fetchLegacyRefresh(for current: StoredLicense, activationToken token: String) async throws -> LicenseRefreshResult {
         let unchanged = LicenseRefreshResult(license: current, deviceRemoved: false, shouldPersist: false)
         let body: LicenseServerResponse
@@ -1067,20 +1077,7 @@ public struct StoredLicenseResolver: LicenseEntitlementResolving, Sendable {
     }
 
     public func resolve() async -> LicenseClaims? {
-        let license: StoredLicense?
-        // Lease-bound records renew their lease, as LicenseController does; refresh() is the legacy call only.
-        let current = await client.load()
-        let refreshed: StoredLicense?
-        if current?.leaseId != nil {
-            refreshed = try? await client.renewLease()
-        } else {
-            refreshed = try? await client.refresh()
-        }
-        if let refreshed {
-            license = refreshed
-        } else {
-            license = await client.load()
-        }
+        let license = await client.refreshedLicense()
         return license?.authorizedClaims(
             publicKeyBase64url: publicKeyBase64url, app: app, deviceId: client.configuration.deviceID(), now: now(),
             requireActiveStatus: client.configuration.requireActiveStatus,
