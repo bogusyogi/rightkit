@@ -74,6 +74,7 @@ jobs:
         run: |
           runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow crate-loop.yml --limit 100 --json databaseId,displayTitle,status \
             --jq '.[] | select(.status != "completed") | "\(.databaseId) \(.displayTitle)"') || { echo "::warning::the other runs could not be listed, nothing is replaced"; exit 0; }
+          on_lane() { local st; st=$(gh api "repos/$GITHUB_REPOSITORY/compare/$1...$LANE" --jq .status 2>/dev/null) && [[ "$st" == "identical" || "$st" == "ahead" ]]; }
           older=()
           while read -r id title; do
             [[ -n "$id" && "$id" != "$GITHUB_RUN_ID" ]] || continue
@@ -82,8 +83,10 @@ jobs:
             other=${BASH_REMATCH[2]}
             status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$other" --jq .status 2>/dev/null) || continue
             if [[ "$status" == "ahead" ]]; then
-              # Only a run that has itself been admitted counts: one still being checked may yet be refused, and then neither would build.
-              # If it is admitted later, it replaces this run then.
+              # A later commit counts only while the branch still holds it (the branch may have been moved back), and only once its
+              # own run has been admitted: one still being checked may yet be refused, and then neither would build. If it is
+              # admitted later, it replaces this run then.
+              if ! on_lane "$other"; then older+=("$id"); continue; fi
               admitted=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "admit") | .conclusion' 2>/dev/null) || admitted=""
               if [[ "$admitted" == "success" ]]; then
                 echo "::error::run $id already builds $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
@@ -92,8 +95,11 @@ jobs:
             fi
             [[ "$status" == "behind" ]] && older+=("$id")
           done <<<"$runs"
+          [[ ${#older[@]} -gt 0 ]] || exit 0
+          # The branch may have moved while this was being worked out: replace nothing unless it still holds this commit.
+          on_lane "$COMMIT" || { echo "::warning::$LANE no longer holds $COMMIT, so nothing is replaced"; exit 0; }
           for id in "${older[@]}"; do
-            gh run cancel "$id" -R "$GITHUB_REPOSITORY" && echo "replaced run $id, which builds an earlier commit of $LANE" || echo "::warning::run $id could not be cancelled"
+            gh run cancel "$id" -R "$GITHUB_REPOSITORY" && echo "replaced run $id, which builds a commit that $LANE has moved past or away from" || echo "::warning::run $id could not be cancelled"
           done
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
