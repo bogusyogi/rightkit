@@ -55,7 +55,7 @@ pub fn build_router(state: DaemonState) -> Router {
         .route("/internal/takeover", post(takeover_handler))
         .route("/instructions", get(get_instructions_handler))
         .route("/context/discovery", get(get_capability_discovery_handler))
-        .merge(memory_routes())
+        .merge(memory_routes().with_state(state.memory_ctx()))
         .merge(notification_routes())
         .merge(remote_routes())
         .merge(settings_routes())
@@ -279,5 +279,30 @@ mod leaf_route_tests {
         // A body without a JSON content type is refused before anything is probed.
         let refusal = StatusCode::UNSUPPORTED_MEDIA_TYPE;
         stays_behind_the_token(&router, Method::POST, "/local-models/probe", refusal).await;
+    }
+
+    #[tokio::test]
+    async fn memory_routes_stay_behind_the_token() {
+        let router = build_router(scratch_daemon());
+        let path = "/memory/consolidation-status";
+        stays_behind_the_token(&router, Method::GET, path, StatusCode::OK).await;
+    }
+
+    #[tokio::test]
+    async fn a_separately_bound_route_keeps_its_bare_client_error() {
+        let router = build_router(scratch_daemon());
+        let request = Request::post("/memory")
+            .header("authorization", "Bearer test-token")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"content":" "}"#))
+            .expect("memory request");
+        let response = router.oneshot(request).await.expect("memory route");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // The `error.v1` envelope wraps the session routes only: no body was added here.
+        assert!(!response.headers().contains_key("content-type"));
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("memory body");
+        assert!(body.is_empty());
     }
 }

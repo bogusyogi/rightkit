@@ -183,6 +183,13 @@ impl DaemonState {
         }
     }
 
+    pub fn memory_ctx(&self) -> rightkit_agent_server_context::memory_ctx::MemoryCtx {
+        rightkit_agent_server_context::memory_ctx::MemoryCtx {
+            memory_backend: self.memory_backend.clone(),
+            memory_consolidation_status: self.memory_consolidation_status.clone(),
+        }
+    }
+
     /// The Pro features in force right now.
     pub fn current_license_features(&self) -> HashSet<String> {
         self.license().current_license_features()
