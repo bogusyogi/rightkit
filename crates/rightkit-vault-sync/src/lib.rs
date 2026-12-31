@@ -106,6 +106,6 @@ pub use state::{ItemView, Refusal, Revision};
 #[cfg(feature = "sync-store")]
 pub use sync_store::DeviceTokens;
 pub use transport::{
-    refusal_from_worker, AppendOutcome, FileStore, OpPage, PushItem, PushOutcome, RefusalCode,
-    Route, ServerOp, StoredFile, SyncServer, TransportError,
+    refusal_from_worker, AppendOutcome, FileStore, Live, LiveWait, OpPage, PushItem, PushOutcome,
+    RefusalCode, Route, ServerOp, StoredFile, SyncServer, TransportError,
 };

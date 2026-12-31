@@ -4,6 +4,7 @@
 
 - A pass asks for all it reads in one request (`SyncServer::read_ahead`), and a push brings back the log after it. A server without `POST /v2/sync/batch` is asked call by call as before.
 - A change is sent 50 ms after it is made; it waited up to 5 seconds.
+- The live line (`SyncServer::live_wait`, `GET /v2/sync/live`): a device that is open is told at once when another one changed something, and runs a pass.
 
 ## 0.3.9
 

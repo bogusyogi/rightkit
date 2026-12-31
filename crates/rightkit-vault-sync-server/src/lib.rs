@@ -17,6 +17,7 @@ pub use rightkit_vault_sync_server_core::{
     auth, blobs, compaction, crypto, error, ledger, migrations, service, store, webauthn,
     worker_auth,
 };
+pub use rightkit_vault_sync_server_core::{live_answer, live_name, LIVE_WAIT_MS};
 pub use rightkit_vault_sync_server_core::{AppProfile, PRANA, WARD};
 #[cfg(all(feature = "selfhost", not(target_arch = "wasm32")))]
 pub mod selfhost;

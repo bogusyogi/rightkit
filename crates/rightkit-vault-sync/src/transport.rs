@@ -248,7 +248,27 @@ pub trait FileStore {
     fn delete(&self, ids: &[String]) -> core::result::Result<(), TransportError>;
 }
 
+/// What the live line said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// The mark to ask with next. One that is not the mark asked with: something changed on the server.
+    Mark(String),
+    /// This server has no live line.
+    Unserved,
+    Failed,
+}
+
+/// One wait on the live line. It blocks for up to half a minute, holds this device's token and none of its keys, and gives
+/// up when the flag is set.
+pub type LiveWait = Box<dyn FnOnce(std::sync::Arc<std::sync::atomic::AtomicBool>) -> Live + Send>;
+
 pub trait SyncServer {
+    /// Waits until another device changes something after `mark` (`GET /v2/sync/live`). `None`: this transport has no way
+    /// to, or this device is not signed in. The answer is a hint to run a pass, which verifies everything itself.
+    fn live_wait(&self, _mark: Option<&str>) -> Option<LiveWait> {
+        None
+    }
+
     /// A pass begins and will read all of this: a server that can asks for it in one request. The calls below still
     /// give every answer, and the client checks each as before.
     fn read_ahead(

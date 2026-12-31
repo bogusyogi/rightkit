@@ -3,6 +3,7 @@
 ## 0.2.2
 
 - `POST /v2/sync/batch`: the calls of one sync pass in one request. Each is admitted and answered by its own route.
+- `GET /v2/sync/live`: a request that waits until the account changes. The hosts answer it (`live_answer`, `AdmittedRoute::changes`).
 
 ## 0.2.1
 

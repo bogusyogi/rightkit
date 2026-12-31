@@ -22,8 +22,8 @@ use crate::identity::DeviceId;
 use crate::keydist::KeyWrap;
 use crate::roster::RosterEntry;
 use crate::transport::{
-    refusal_from_worker, AppendOutcome, FileStore, OpPage, PushItem, PushOutcome, RefusalCode,
-    Route, SyncServer, TransportError,
+    refusal_from_worker, AppendOutcome, FileStore, LiveWait, OpPage, PushItem, PushOutcome,
+    RefusalCode, Route, SyncServer, TransportError,
 };
 
 const MAX_PAGES: usize = 64;
@@ -71,6 +71,11 @@ pub trait Carrier {
         write
             .map(|(path, json)| self.send(true, path, Some(json)))
             .transpose()
+    }
+
+    /// [`SyncServer::live_wait`].
+    fn live_wait(&self, _mark: Option<&str>) -> Option<LiveWait> {
+        None
     }
 
     /// The way to carry sealed attachments, where there is one.
@@ -247,6 +252,10 @@ impl<C: Carrier> WireServer<C> {
 }
 
 impl<C: Carrier> SyncServer for WireServer<C> {
+    fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
+        self.carrier.live_wait(mark)
+    }
+
     fn auth_challenge(&self) -> Result<Option<Vec<u8>>, TransportError> {
         self.auth_post("/v2/auth/challenge", &serde_json::json!({}))
     }

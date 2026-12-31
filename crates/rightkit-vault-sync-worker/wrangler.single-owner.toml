@@ -36,6 +36,13 @@ migrations_dir = "migrations"
 binding = "BLOBS"
 bucket_name = "REPLACE_WITH_R2_BUCKET_NAME"
 
+# The account's live line (`GET /v2/sync/live`): tells its devices that another one changed something.
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveLine"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveLine"]
 [vars]
 DEPLOYMENT_MODE = "single-owner"
 CF_PLAN = "free"

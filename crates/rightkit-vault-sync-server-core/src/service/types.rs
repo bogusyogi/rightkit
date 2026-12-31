@@ -144,10 +144,58 @@ pub enum AdmittedRoute {
         scope: Scope,
         device: Option<DeviceId>,
     },
-    /// The caller's own bearer, which every call of the batch is admitted with again.
     Batch {
-        authorization: String,
+        caller: BatchCaller,
     },
+    /// `GET /v2/sync/live?mark=`: the host answers it (`LiveLine`), since holding a request open is the host's.
+    Live {
+        scope: Scope,
+    },
+}
+
+/// Who sent a batch, admitted once for all of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchCaller {
+    pub(super) scope: Scope,
+    pub(super) erase_cutoff_ms: i64,
+    pub(super) device: Option<DeviceId>,
+    pub(super) proof: bool,
+}
+
+/// How long a host keeps a live request open when nothing changes. Proxies between a client and a Worker end a silent
+/// request later than this.
+pub const LIVE_WAIT_MS: u64 = 25_000;
+
+/// The answer of `/v2/sync/live`. A client asks again with the mark it was given, and one that differs from it means that
+/// something changed: nothing is missed between two requests, or when the host started again. It says nothing of what
+/// changed.
+pub fn live_answer(mark: &str) -> HttpResponse {
+    HttpResponse::json(200, &serde_json::json!({ "mark": mark }), &[])
+}
+
+/// The one name a host keeps an account's live line under.
+pub fn live_name(scope: &Scope) -> String {
+    format!("{}|{}", scope.app(), scope.account())
+}
+
+impl AdmittedRoute {
+    /// The account whose other devices should look, when this route was answered with success. Checkpoints are left out:
+    /// every device writes one after it has read what changed.
+    pub fn changes(&self, body: &[u8]) -> Option<String> {
+        let scope = match self {
+            Self::PushLog { scope, .. }
+            | Self::AppendRoster { scope, .. }
+            | Self::PutAuthHeader { scope }
+            | Self::ZoneSave { scope, .. } => scope,
+            Self::Batch { caller } if holds(body, b"/v2/sync/log/push") => &caller.scope,
+            _ => return None,
+        };
+        Some(live_name(scope))
+    }
+}
+
+fn holds(body: &[u8], text: &[u8]) -> bool {
+    body.windows(text.len()).any(|part| part == text)
 }
 
 /// Request headers inspected during admission before reading the request body.
@@ -217,6 +265,7 @@ impl AdmittedRoute {
             | Self::ZoneChanges { .. }
             | Self::ZoneGetRecord { .. }
             | Self::PullLog { .. }
+            | Self::Live { .. }
             | Self::AuthChallenge { .. }
             | Self::AuthHeader { .. } => 0,
             Self::PutAuthHeader { .. } => VAULT_HEADER_MAX_BYTES + 64,

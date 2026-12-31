@@ -2,6 +2,7 @@
 //! `driver_support` too.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rightkit_password_vault::engine::{
     AgentHook, Caller, DeviceKeyStore, JobError, JobResult, VaultAccess, VaultHandle,
@@ -57,4 +58,33 @@ impl MemServer {
             }
         }
     }
+}
+
+/// Nobody asks for a sync here: a save on either device is on the other in far less than the minute between two passes.
+#[test]
+fn a_save_reaches_the_other_device_by_itself_in_both_directions() -> R {
+    let server = MemServer::default();
+    held(&server.0).live = true;
+    let (first, second) = two_devices(&server)?;
+    let arrives = |on: &Device, title: &str| -> R<Duration> {
+        let started = Instant::now();
+        while !on.titles()?.iter().any(|t| t == title) {
+            if started.elapsed() > Duration::from_secs(10) {
+                return Err(format!("{title} did not arrive"));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(started.elapsed())
+    };
+    for (from, to, title) in [
+        (&first, &second, "Saved on the first"),
+        (&second, &first, "Saved on the second"),
+        (&first, &second, "And once more"),
+    ] {
+        from.save(None, &from.first_collection()?, title)?;
+        let took = arrives(to, title)?;
+        println!("{title}: {} ms", took.as_millis());
+        assert!(took < Duration::from_secs(5), "{title}: {took:?}");
+    }
+    Ok(())
 }

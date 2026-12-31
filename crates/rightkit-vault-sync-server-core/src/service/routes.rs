@@ -487,11 +487,27 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                 if method != "POST" {
                     return Err(ServerError::refused(405, "method_not_allowed", "use POST"));
                 }
-                // Signed in before the body is read; each call is then admitted by its own route.
-                self.authenticate_header(authorization, now_ms)?;
+                // Admitted before the body is read. `run_batch` asks more of a write.
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_for("GET", &principal, &scope, now_ms).await?;
                 Ok(AdmittedRoute::Batch {
-                    authorization: authorization.unwrap_or_default().to_owned(),
+                    caller: BatchCaller {
+                        scope,
+                        erase_cutoff_ms: principal.erase_cutoff_ms(),
+                        proof: principal.proof,
+                        device: principal.device,
+                    },
                 })
+            }
+            "/v2/sync/live" => {
+                if method != "GET" {
+                    return Err(ServerError::refused(405, "method_not_allowed", "use GET"));
+                }
+                let principal = self.authenticate_header(authorization, now_ms)?;
+                let scope = principal.scope()?;
+                self.admit_for(method, &principal, &scope, now_ms).await?;
+                Ok(AdmittedRoute::Live { scope })
             }
             "/v2/sync/log" => {
                 if method != "GET" {
@@ -782,8 +798,10 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
             AdmittedRoute::PullLog { scope, device } => {
                 self.pull_log_query(&scope, device.as_ref(), query).await
             }
-            AdmittedRoute::Batch { authorization } => {
-                self.run_batch(&authorization, origin, body, now_ms).await
+            AdmittedRoute::Batch { caller } => self.run_batch(&caller, body, now_ms).await,
+            // This host has no live line: its clients go on asking now and then.
+            AdmittedRoute::Live { .. } => {
+                Err(ServerError::refused(404, "not_found", "unknown route"))
             }
         }
     }

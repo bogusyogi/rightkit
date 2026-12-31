@@ -19,13 +19,14 @@
 //!   are bounded by a semaphore (`503 server_busy`), and connections enforce header-read and idle
 //!   timeouts plus a bounded shutdown drain.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -47,8 +48,8 @@ use crate::blobs::FsBlobStore;
 use crate::crypto::DalekVerifier;
 use crate::error::{Result, ServerError};
 use crate::service::{
-    block_on, parse_allowed_origin, AdmittedRoute, HttpResponse, RouteHeaders, ServiceConfig,
-    SyncService,
+    block_on, live_answer, live_name, parse_allowed_origin, AdmittedRoute, HttpResponse,
+    RouteHeaders, ServiceConfig, SyncService, LIVE_WAIT_MS,
 };
 use crate::sqlite::SqliteSyncStore;
 use crate::store::PruneReport;
@@ -759,6 +760,49 @@ struct AppState {
     client_ip_header: Option<HeaderName>,
     clock: ClockFn,
     upload_slots: Arc<Semaphore>,
+    live: LiveLines,
+}
+
+/// Tells the devices of an account that another one changed something (`/v2/sync/live`).
+struct LiveLines {
+    lines: Mutex<BTreeMap<String, watch::Sender<u64>>>,
+    /// Marks of an earlier run of this server are not taken for marks of this one.
+    started: i64,
+    stopping: watch::Receiver<bool>,
+}
+
+impl LiveLines {
+    fn line(&self, name: &str) -> watch::Receiver<u64> {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines
+            .entry(name.to_owned())
+            .or_insert_with(|| watch::channel(0).0)
+            .subscribe()
+    }
+
+    fn changed(&self, name: &str) {
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(line) = lines.get(name) {
+            line.send_modify(|count| *count = count.wrapping_add(1));
+        }
+    }
+
+    /// Answers at once when `held` is not the mark as it is, else when it changes or the wait is over.
+    async fn wait(&self, name: &str, held: Option<&str>) -> HttpResponse {
+        let mut line = self.line(name);
+        let mut stopping = self.stopping.clone();
+        let mark = |count: u64| format!("{}-{count}", self.started);
+        let now = mark(*line.borrow_and_update());
+        if held == Some(now.as_str()) {
+            tokio::select! {
+                _ = line.changed() => {}
+                _ = stopping.changed() => {}
+                () = tokio::time::sleep(Duration::from_millis(LIVE_WAIT_MS)) => {}
+            }
+        }
+        let count = *line.borrow();
+        live_answer(&mark(count))
+    }
 }
 
 /// Live handle to a started native self-host HTTP server, its scheduled housekeeping task,
@@ -919,15 +963,20 @@ pub async fn serve_with_options(
         opts.unauth_conn_timeout,
     );
 
+    let (shutdown_tx, server_shutdown_rx) = watch::channel(false);
     let state = Arc::new(AppState {
         service: Arc::clone(&service),
         public_origin: config.public_origin,
         client_ip_header,
         clock: Arc::clone(&opts.clock),
         upload_slots: Arc::new(Semaphore::new(opts.max_concurrent_file_uploads.max(1))),
+        live: LiveLines {
+            lines: Mutex::default(),
+            started: (opts.clock)(),
+            stopping: server_shutdown_rx.clone(),
+        },
     });
 
-    let (shutdown_tx, server_shutdown_rx) = watch::channel(false);
     let mut sched_shutdown_rx = shutdown_tx.subscribe();
 
     let sched_service = Arc::clone(&service);
@@ -1147,6 +1196,16 @@ async fn handle_axum_request(
         peer.authed.store(true, Ordering::Relaxed);
     }
 
+    if let AdmittedRoute::Live { scope } = &admitted {
+        let held = query
+            .as_deref()
+            .and_then(|q| q.strip_prefix("mark="))
+            .map(str::to_owned);
+        let mut resp = state.live.wait(&live_name(scope), held.as_deref()).await;
+        state.service.apply_cors(&mut resp, &cors);
+        return into_axum_response(resp);
+    }
+
     // Bound concurrent buffered file uploads before reading up to MAX_FILE_BYTES (50 MiB).
     let _upload_permit = if matches!(admitted, AdmittedRoute::PutFile { .. }) {
         match Arc::clone(&state.upload_slots).try_acquire_owned() {
@@ -1214,6 +1273,7 @@ async fn handle_axum_request(
     };
 
     // Phase 3: Execute route on blocking pool (SQLite + FsBlobStore + Dalek crypto).
+    let changes = admitted.changes(&body_bytes);
     let exec_service = Arc::clone(&state.service);
     let exec_origin = state.public_origin.clone();
     let exec_res = tokio::task::spawn_blocking(move || {
@@ -1234,6 +1294,9 @@ async fn handle_axum_request(
             HttpResponse::from_error(&ServerError::Storage("execution task failed".to_owned()))
         }
     };
+    if let Some(name) = changes.filter(|_| resp.status < 300) {
+        state.live.changed(&name);
+    }
     state.service.apply_cors(&mut resp, &cors);
     into_axum_response(resp)
 }

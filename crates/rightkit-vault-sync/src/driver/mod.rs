@@ -43,6 +43,7 @@ use crate::mirror::{
     code_for, encode_state, export_head, load_error as boot_error, Door, Export, Fail, LoadError,
     Mirror,
 };
+use crate::transport::Live;
 use crate::{
     Action, ApproverSession, Config as SyncConfig, DeviceId, DeviceKeys, Error as SyncError,
     FileStore, HttpSyncServer, PairingOffer, PairingRequest, PairingReveal, RosterEntry,
@@ -303,6 +304,20 @@ const TICK: Duration = Duration::from_secs(60);
 const MIN_GAP: Duration = Duration::from_millis(50);
 /// The gap while there are files left to send or fetch.
 const FILE_GAP: Duration = Duration::from_secs(5);
+/// The gap before the live line is asked again after it failed.
+const LIVE_RETRY: Duration = Duration::from_secs(10);
+/// Numbers the waits on live lines, so that one of an earlier actor is not taken for this one's.
+static LIVE_WAITS: AtomicU64 = AtomicU64::new(0);
+
+/// This actor's place on the server's live line. The waiting itself is on a thread that holds no key and ends with the
+/// actor's stop flag.
+#[derive(Default)]
+struct LiveLine {
+    mark: Option<String>,
+    waiting: Option<u64>,
+    again: Option<Instant>,
+    unserved: bool,
+}
 /// How long a window call waits for the actor (a pass in flight is bounded by the HTTP client's timeouts).
 const REPLY_WAIT: Duration = Duration::from_secs(120);
 /// A pairing session that is not finished in this time is dropped.
@@ -479,6 +494,8 @@ enum Cmd {
     Reconcile,
     /// The window locked while the keys stay held: what it was doing by hand ends.
     WindowLocked,
+    /// What the live line answered to the wait of this number.
+    Live(u64, Live),
     Stop,
 }
 
@@ -1640,6 +1657,7 @@ struct Actor {
     syncing: bool,
     /// Digest of the header and recovery wraps the server last took.
     header_sent: Option<[u8; 32]>,
+    live: LiveLine,
 }
 
 /// The device's keys, from the OS credential store (created on first use).
@@ -1759,6 +1777,7 @@ impl Actor {
             pairing_seq: 0,
             syncing: false,
             header_sent: None,
+            live: LiveLine::default(),
         })
     }
 
@@ -1772,11 +1791,17 @@ impl Actor {
                 self.persist();
             }
             let now = Instant::now();
-            let due = match last_pass {
+            let mut due = match last_pass {
                 None => now,
                 Some(at) => at + gap,
             };
-            if now >= due {
+            if now < due && self.mirror.settled() {
+                self.listen(now);
+                if let Some(again) = self.live.again.filter(|_| self.live.waiting.is_none()) {
+                    due = due.min(again);
+                }
+            }
+            if last_pass.is_none_or(|at| now >= at + gap) {
                 self.pass(false);
                 last_pass = Some(Instant::now());
                 gap = if self.more_files { FILE_GAP } else { TICK };
@@ -1864,6 +1889,7 @@ impl Actor {
                 self.pairing = None;
                 false
             }
+            Cmd::Live(wait, live) => self.heard(wait, live),
             Cmd::Stop => false,
         }
     }
@@ -1892,6 +1918,56 @@ impl Actor {
     fn changed(&mut self) {
         self.mirror.unsaved = true;
         self.publish();
+    }
+
+    /// Keeps one wait on the live line running.
+    fn listen(&mut self, now: Instant) {
+        if self.live.unserved
+            || self.live.waiting.is_some()
+            || self.live.again.is_some_and(|again| now < again)
+        {
+            return;
+        }
+        self.live.again = Some(now + LIVE_RETRY);
+        let Some(wait) = self.server.live_wait(self.live.mark.as_deref()) else {
+            return;
+        };
+        let number = LIVE_WAITS.fetch_add(1, Ordering::Relaxed);
+        let (host, stop) = (Arc::downgrade(&self.host), Arc::clone(&self.stop));
+        let started = std::thread::Builder::new()
+            .name("rightkit-vault-live".into())
+            .spawn(move || {
+                let live = wait(stop);
+                if let Some(host) = host.upgrade() {
+                    host.send(Cmd::Live(number, live));
+                }
+            });
+        if started.is_ok() {
+            self.live.waiting = Some(number);
+        }
+    }
+
+    /// `true` when another device changed something, or may have before this actor had its first mark.
+    fn heard(&mut self, wait: u64, live: Live) -> bool {
+        if self.live.waiting != Some(wait) {
+            return false;
+        }
+        self.live.waiting = None;
+        match live {
+            Live::Mark(mark) => {
+                self.live.again = None;
+                self.live.mark.replace(mark.clone()) != Some(mark)
+            }
+            Live::Unserved => {
+                self.live.again = None;
+                self.live.unserved = true;
+                false
+            }
+            Live::Failed => {
+                self.live.again = Some(Instant::now() + LIVE_RETRY);
+                false
+            }
+        }
     }
 
     // ---- the window methods -----------------------------------------------------------------------------------

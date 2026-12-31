@@ -1,6 +1,7 @@
 //! `POST /v2/sync/batch`: the calls of one sync pass in one request, so that a pass waits for the network once or
-//! twice and not once per call. Each call goes through its own route's admission and answers exactly what that route
-//! answers alone; the batch adds no permission and changes no answer.
+//! twice and not once per call. The caller is admitted once, as for a read of the log; a write needs what that write
+//! needs alone. Each answer is what its own route answers. One admission also keeps a batch of reads well inside the 50
+//! D1 statements that a free Cloudflare plan gives one request; a client sends a large push alone.
 use super::*;
 
 /// The calls of one pass, with room.
@@ -22,35 +23,6 @@ struct Call {
     /// The body of a POST; a GET has none.
     #[serde(default)]
     post: Option<serde_json::Value>,
-}
-
-/// What a batch may carry. Everything else is asked for alone.
-fn carried(route: &AdmittedRoute, post: bool) -> bool {
-    match route {
-        AdmittedRoute::PushLog { .. } | AdmittedRoute::PutCheckpoint { .. } => post,
-        AdmittedRoute::ListRoster { .. }
-        | AdmittedRoute::ListCheckpoints { .. }
-        | AdmittedRoute::PullLog { .. }
-        | AdmittedRoute::ZoneChanges { .. }
-        | AdmittedRoute::AuthHeader { .. } => !post,
-        _ => false,
-    }
-}
-
-/// Whether the path may be admitted at all: admission spends rate and throttle counts, so another route is turned away
-/// before it.
-fn known(path: &str, post: bool) -> bool {
-    let path = path.trim_end_matches('/');
-    if post {
-        return matches!(path, "/v2/sync/log/push" | "/v2/sync/checkpoints");
-    }
-    matches!(
-        path,
-        "/v2/sync/roster" | "/v2/sync/log" | "/v2/sync/checkpoints" | "/v2/auth/header"
-    ) || path
-        .strip_prefix("/v1/sync/zones/")
-        .and_then(|rest| rest.strip_suffix("/changes"))
-        .is_some_and(|zone| !zone.contains('/'))
 }
 
 impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
@@ -115,78 +87,78 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
     async fn one_call(
         &self,
         call: &Call,
-        authorization: &str,
-        origin: &str,
+        caller: &BatchCaller,
         now_ms: i64,
     ) -> Result<HttpResponse> {
         let (path, query) = match call.path.split_once('?') {
             Some((path, query)) => (path, Some(query)),
             None => (call.path.as_str(), None),
         };
-        let post = call.post.is_some();
-        let not_here = || ServerError::refused(404, "not_found", "not a call of a batch");
-        if !known(path, post) {
-            return Err(not_here());
-        }
-        let method = if post { "POST" } else { "GET" };
-        let admitted = self
-            .admit_route(method, path, Some(authorization), None, now_ms)
-            .await?;
-        if !carried(&admitted, post) {
-            return Err(not_here());
-        }
-        let body = match &call.post {
-            Some(value) => serde_json::to_vec(value)
-                .map_err(|_| ServerError::refused(400, "bad_json", "a call is not valid JSON"))?,
-            None => Vec::new(),
+        let path = path.trim_end_matches('/');
+        let scope = &caller.scope;
+        let Some(posted) = &call.post else {
+            return self.one_read(path, query, caller).await;
         };
-        if post && body.len() > admitted.max_body_bytes() {
+        if caller.proof {
             return Err(ServerError::refused(
-                413,
-                "body_too_large",
-                "request body too large",
+                403,
+                "read_only",
+                "a sign-in proof session may only read",
             ));
         }
-        match admitted {
-            AdmittedRoute::PushLog {
-                scope,
-                erase_cutoff_ms,
-            } => {
-                self.push_log_body(&scope, erase_cutoff_ms, &body, now_ms)
+        let body = serde_json::to_vec(posted)
+            .map_err(|_| ServerError::refused(400, "bad_json", "a call is not valid JSON"))?;
+        match path {
+            "/v2/sync/log/push" => {
+                self.push_log_body(scope, caller.erase_cutoff_ms, &body, now_ms)
                     .await
             }
-            AdmittedRoute::PutCheckpoint {
-                scope,
-                erase_cutoff_ms,
-            } => {
+            "/v2/sync/checkpoints" if body.len() <= CHECKPOINT_POST_MAX_BODY_BYTES => {
                 let res = self
-                    .put_checkpoint_body(&scope, erase_cutoff_ms, &body, now_ms)
+                    .put_checkpoint_body(scope, caller.erase_cutoff_ms, &body, now_ms)
                     .await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::ListRoster { scope } => {
+            _ => Err(not_carried()),
+        }
+    }
+
+    async fn one_read(
+        &self,
+        path: &str,
+        query: Option<&str>,
+        caller: &BatchCaller,
+    ) -> Result<HttpResponse> {
+        let scope = &caller.scope;
+        match path {
+            "/v2/sync/roster" => {
                 let params = parse_query(query)?;
                 let after = parse_after(params.get("after").map(String::as_str))?;
                 let limit = parse_limit(params.get("limit").map(String::as_str))?;
-                let page = self.list_roster(&scope, after, limit).await?;
+                let page = self.list_roster(scope, after, limit).await?;
                 Ok(HttpResponse::json(200, &page, &[]))
             }
-            AdmittedRoute::ListCheckpoints { scope } => {
-                let res = self.list_checkpoints(&scope).await?;
+            "/v2/sync/log" => {
+                self.pull_log_query(scope, caller.device.as_ref(), query)
+                    .await
+            }
+            "/v2/sync/checkpoints" => {
+                let res = self.list_checkpoints(scope).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::PullLog { scope, device } => {
-                self.pull_log_query(&scope, device.as_ref(), query).await
-            }
-            AdmittedRoute::ZoneChanges { scope, zone } => {
-                let res = self.fetch_zone_changes(&scope, &zone, query).await?;
+            "/v2/auth/header" if self.config.single_owner => {
+                let res = self.header_state(scope).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            AdmittedRoute::AuthHeader { reader } => {
-                let res = self.auth_header(origin, &reader, now_ms).await?;
+            _ => {
+                let zone = path
+                    .strip_prefix("/v1/sync/zones/")
+                    .and_then(|rest| rest.strip_suffix("/changes"))
+                    .filter(|zone| is_valid_v1_zone(zone))
+                    .ok_or_else(not_carried)?;
+                let res = self.fetch_zone_changes(scope, zone, query).await?;
                 Ok(HttpResponse::json(200, &res, &[]))
             }
-            _ => Err(not_here()),
         }
     }
 
@@ -194,8 +166,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
     /// is refused ends the batch: what follows was asked for on the strength of it.
     pub(super) async fn run_batch(
         &self,
-        authorization: &str,
-        origin: &str,
+        caller: &BatchCaller,
         body: &[u8],
         now_ms: i64,
     ) -> Result<HttpResponse> {
@@ -213,11 +184,10 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         let mut left = batch.calls.as_slice();
         while let Some(first) = left.first() {
             let reads = left.iter().take_while(|c| c.post.is_none()).count();
-            let take = reads.max(1);
-            let (now, later) = left.split_at(take.min(left.len()));
+            let (now, later) = left.split_at(reads.max(1));
             left = later;
             if first.post.is_some() {
-                let answer = answer_of(self.one_call(first, authorization, origin, now_ms).await);
+                let answer = answer_of(self.one_call(first, caller, now_ms).await);
                 let refused = answer.status >= 300;
                 answers.push(Some(answer));
                 if refused {
@@ -225,9 +195,7 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
                     break;
                 }
             } else {
-                let asked = now
-                    .iter()
-                    .map(|call| self.one_call(call, authorization, origin, now_ms));
+                let asked = now.iter().map(|call| self.one_call(call, caller, now_ms));
                 answers.extend(
                     futures_util::future::join_all(asked)
                         .await
@@ -238,6 +206,10 @@ impl<S: SyncStore, V: Ed25519Verifier, B: BlobStore> SyncService<S, V, B> {
         }
         Ok(joined(&answers))
     }
+}
+
+fn not_carried() -> ServerError {
+    ServerError::refused(404, "not_found", "not a call of a batch")
 }
 
 fn answer_of(result: Result<HttpResponse>) -> HttpResponse {

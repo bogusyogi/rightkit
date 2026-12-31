@@ -17,12 +17,14 @@ use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use rightkit_http::{Client, ClientConfig, ErrorClass, HttpError, Request, Response, RetryPolicy};
+use rightkit_http::{
+    CancelToken, Client, ClientConfig, ErrorClass, HttpError, Request, Response, RetryPolicy,
+};
 use zeroize::Zeroizing;
 
 use crate::identity::DeviceKeys;
 use crate::session::sign_in;
-use crate::transport::{FileStore, RefusalCode, Route, StoredFile, TransportError};
+use crate::transport::{FileStore, Live, LiveWait, RefusalCode, Route, StoredFile, TransportError};
 use crate::wire::{millis, Answer, Carrier, WireServer, MAX_ANSWER_BYTES};
 
 pub use crate::wire::{base64_decode, base64_encode, error_for_status, push_chunks};
@@ -33,6 +35,9 @@ pub type TokenSource = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// After a refused sign-in the stored token is used for this long before the next try.
 const SESSION_RETRY: Duration = Duration::from_secs(60);
+
+/// Longer than a server holds a live request open.
+const LIVE_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// One attachment, 50 MiB at most, on a slow line.
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -478,6 +483,29 @@ impl Carrier for HttpCarrier {
         }))
     }
 
+    fn live_wait(&self, mark: Option<&str>) -> Option<LiveWait> {
+        let (token, _) = self.session.current().filter(|(t, _)| !t.is_empty())?;
+        let token = Zeroizing::new(token);
+        let client = self.session.client.clone();
+        let query = mark
+            .filter(|m| m.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+            .map_or(String::new(), |m| format!("?mark={m}"));
+        let url = format!("{}/v2/sync/live{query}", self.session.base());
+        Some(Box::new(move |stop| {
+            let once = RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            };
+            let req = Request::get(url)
+                .retry(once)
+                .timeout(LIVE_TIMEOUT)
+                .cancel(CancelToken::from_flag(stop))
+                .bearer(&token)
+                .max_response_bytes(1024);
+            live_of(client.send_any(&req))
+        }))
+    }
+
     fn files(&self) -> Option<&dyn FileStore> {
         Some(self)
     }
@@ -645,6 +673,19 @@ impl HttpCarrier {
         cap: usize,
     ) -> Result<Vec<u8>, TransportError> {
         Self::file_answer(self.exchange(build, cap)?)
+    }
+}
+
+fn live_of(answer: Result<Response, HttpError>) -> Live {
+    #[derive(serde::Deserialize)]
+    struct Marked {
+        mark: String,
+    }
+    match answer {
+        Ok(answer) if answer.status == 404 => Live::Unserved,
+        Ok(answer) if answer.status == 200 => serde_json::from_slice::<Marked>(&answer.body)
+            .map_or(Live::Failed, |answer| Live::Mark(answer.mark)),
+        _ => Live::Failed,
     }
 }
 

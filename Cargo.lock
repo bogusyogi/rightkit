@@ -10988,7 +10988,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-account-service"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -17860,6 +17860,7 @@ name = "rightkit-vault-sync-worker"
 version = "0.3.1"
 dependencies = [
  "async-trait",
+ "futures-channel",
  "futures-util",
  "getrandom 0.4.3",
  "js-sys",

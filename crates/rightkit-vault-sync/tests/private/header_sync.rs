@@ -30,13 +30,9 @@ fn pair() -> Result<(SyncClient, Vault, SyncClient, Vault)> {
     roster.apply(&entry)?;
     let mut b = SyncClient::join(ACCOUNT, second, roster.root().clone(), Config::default())?;
     b.replay_for_test(&roster)?;
-    let first = Vault::create_in_memory_for_account(
-        ACCOUNT,
-        PASSWORD,
-        "Personal",
-        KdfParams::minimum(),
-    )
-    .map_err(vault_err)?;
+    let first =
+        Vault::create_in_memory_for_account(ACCOUNT, PASSWORD, "Personal", KdfParams::minimum())
+            .map_err(vault_err)?;
     let mut copy =
         Vault::open_from_bytes(&first.to_bytes().map_err(vault_err)?).map_err(vault_err)?;
     copy.unlock(PASSWORD).map_err(vault_err)?;

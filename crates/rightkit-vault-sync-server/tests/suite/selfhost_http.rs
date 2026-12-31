@@ -2155,6 +2155,77 @@ async fn selfhost_keepalive_second_request_header_timeout_and_unauth_lifetime(
     Ok(())
 }
 
+/// A device that waits is told at once, and one that asks with an old mark does not wait at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_live_line_answers_when_another_device_changes_something(
+) -> core::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = TempDir::new("sync-live")?;
+    let clock: ClockFn = Arc::new(|| NOW_MS);
+    let mut env = base_env(&tmp.path);
+    env.insert("DEPLOYMENT_MODE".to_owned(), "multi-tenant".to_owned());
+    let running = serve_selfhost_with_clock(config_from_map(&env)?, clock).await?;
+    let addr = running.addr();
+    let bearer = |account: &str| -> core::result::Result<String, Box<dyn std::error::Error>> {
+        Ok(format!(
+            "Bearer {}",
+            mint_account_jwt(SECRET, "ward", account, NOW_MS / 1000)?
+        ))
+    };
+    let (alice, other) = (bearer("alice")?, bearer("someone-else")?);
+    let signed_in = [
+        ("Authorization", alice.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let mark_of = |answer: &HttpResp| -> core::result::Result<String, Box<dyn std::error::Error>> {
+        Ok(answer
+            .json()?
+            .get("mark")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("no mark")?
+            .to_owned())
+    };
+    assert_eq!(
+        send_http(addr, "GET", "/v2/sync/live", &[], b"")
+            .await?
+            .status,
+        401
+    );
+    let first = mark_of(&send_http(addr, "GET", "/v2/sync/live", &signed_in, b"").await?)?;
+
+    let path = format!("/v2/sync/live?mark={first}");
+    let waiting = send_http(addr, "GET", &path, &signed_in, b"");
+    let change = async {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Another account's change is not told here.
+        let theirs = [
+            ("Authorization", other.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        let entry = |account: &str,
+                     seed: u8|
+         -> core::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+            let keys = DeviceKeys::from_seeds(&[seed; 32], &[seed + 1; 32])?;
+            let entry = RosterEntry::bootstrap(account, &keys);
+            Ok(serde_json::to_vec(&serde_json::json!({ "entry": entry }))?)
+        };
+        let elsewhere = entry("someone-else", 21)?;
+        let sent = send_http(addr, "POST", "/v2/sync/roster", &theirs, &elsewhere).await?;
+        assert_eq!(sent.status, 200);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let started = std::time::Instant::now();
+        let ours = entry("alice", 11)?;
+        let sent = send_http(addr, "POST", "/v2/sync/roster", &signed_in, &ours).await?;
+        assert_eq!(sent.status, 200);
+        Ok::<_, Box<dyn std::error::Error>>(started)
+    };
+    let (answer, started) = tokio::join!(waiting, change);
+    let started = started?;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_ne!(mark_of(&answer?)?, first);
+    running.shutdown().await?;
+    Ok(())
+}
+
 /// A batch answers what each route answers alone, and carries nothing but the calls of a pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_runs_the_calls_of_a_pass_and_no_other(
