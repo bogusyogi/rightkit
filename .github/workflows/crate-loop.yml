@@ -2,7 +2,7 @@
 # starts it on any pushed commit and waits for it; measure-build.yml is the stopwatch, always cold and one crate per job.
 #   gh workflow run crate-loop.yml --ref main -f commit=SHA -f crates="rightkit-a rightkit-b" -f system=windows -f lane=my-branch
 name: crate-loop
-run-name: crate-loop ${{ inputs.system }} @ ${{ inputs.commit }}
+run-name: crate-loop ${{ inputs.system }} @ ${{ inputs.commit }}${{ inputs.lane != '' && format(' [{0}]', inputs.lane) || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -28,14 +28,19 @@ on:
 permissions:
   contents: read
 jobs:
-  # Asked once, before any part starts and before anything is replaced: a run that is refused here has cancelled nothing.
+  # Asked once, before any part starts. Which run is the newer one is read from the commits, never from which run started first:
+  # a run replaces only runs of commits that came before its own on the same branch, and steps aside for a run of a later commit.
   admit:
     name: admit
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
     env:
       COMMIT: ${{ inputs.commit }}
       LANE: ${{ inputs.lane }}
+      SYSTEM: ${{ inputs.system }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Refuse a commit that is not a full SHA
@@ -45,32 +50,47 @@ jobs:
       - name: Refuse a commit the repository does not have
         run: |
           if out=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq .sha 2>&1); then exit 0; fi
-          if grep -qE 'HTTP (404|422)' <<<"$out"; then
+          if grep -qE 'No commit found|HTTP 404' <<<"$out"; then
             echo "::error::commit $COMMIT is not in $GITHUB_REPOSITORY, push it first and check the SHA"; exit 1
           fi
           echo "::warning::GitHub could not be asked about the commit, so it was not checked here"; echo "$out" | tail -n 3
-      # A lane lets a newer run replace an older one, so it must not be a word two authors can both pick: it is the branch the commit
-      # is on. A lane that cannot be confirmed is refused, since it would cancel somebody's run.
+      # The lane is a branch of this repository that holds the commit: not a word two authors can both pick, not a tag, not a SHA.
       - name: Refuse a lane that is not the branch this commit is on
         if: ${{ inputs.lane != '' }}
         run: |
-          [[ "$LANE" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "::error::lane must be a branch name of letters, digits, dot, dash, underscore and slash"; exit 1; }
-          if ! status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$LANE" --jq .status 2>&1); then
-            echo "::error::lane $LANE could not be confirmed as a branch of $GITHUB_REPOSITORY, start again or leave the lane out"; echo "$status" | tail -n 3; exit 1
-          fi
+          [[ "$LANE" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "::error::lane must be a branch name of letters, digits, dot, dash, underscore and slash, or be left out"; exit 1; }
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$LANE" --jq .ref 2>&1) || ref=""
+          [[ "$ref" == "refs/heads/$LANE" ]] || { echo "::error::lane $LANE is not a branch of $GITHUB_REPOSITORY, give the branch you pushed the commit to or leave the lane out"; exit 1; }
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$LANE" --jq .status 2>&1) || status="unknown"
           case "$status" in
-            identical|ahead) echo "lane $LANE holds commit $COMMIT" ;;
-            *) echo "::error::commit $COMMIT is not on branch $LANE, give the branch you pushed it to as the lane"; exit 1 ;;
+            identical|ahead) echo "branch $LANE holds commit $COMMIT" ;;
+            *) echo "::error::commit $COMMIT is not on branch $LANE ($status), give the branch you pushed it to as the lane"; exit 1 ;;
           esac
+      # The other runs say their system, commit and lane in their names. Nothing here fails the run except finding a newer commit
+      # already under way: if GitHub cannot be asked, no run is replaced.
+      - name: Step aside for a later commit of this lane, and replace runs of earlier ones
+        if: ${{ inputs.lane != '' }}
+        run: |
+          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow crate-loop.yml --limit 100 --json databaseId,displayTitle,status \
+            --jq '.[] | select(.status != "completed") | "\(.databaseId) \(.displayTitle)"') || { echo "::warning::the other runs could not be listed, nothing is replaced"; exit 0; }
+          older=()
+          while read -r id title; do
+            [[ -n "$id" && "$id" != "$GITHUB_RUN_ID" ]] || continue
+            [[ "$title" =~ ^crate-loop\ ([a-z]+)\ @\ ([0-9a-f]{40})\ \[(.+)\]$ ]] || continue
+            [[ "${BASH_REMATCH[1]}" == "$SYSTEM" && "${BASH_REMATCH[3]}" == "$LANE" && "${BASH_REMATCH[2]}" != "$COMMIT" ]] || continue
+            other=${BASH_REMATCH[2]}
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...$other" --jq .status 2>/dev/null) || continue
+            if [[ "$status" == "ahead" ]]; then
+              echo "::error::run $id already builds $other, a later commit of $LANE, so this run of $COMMIT steps aside"; exit 1
+            fi
+            [[ "$status" == "behind" ]] && older+=("$id")
+          done <<<"$runs"
+          for id in "${older[@]}"; do
+            gh run cancel "$id" -R "$GITHUB_REPOSITORY" && echo "replaced run $id, which builds an earlier commit of $LANE" || echo "::warning::run $id could not be cancelled"
+          done
   loop:
     name: ${{ inputs.system }} ${{ matrix.part }}
     needs: admit
-    # An author who fixes and pushes again no longer wants the older commit's answer. With a lane, each part of the newer run replaces
-    # the same part of the older run of that branch and system, which ends as cancelled: a definite end for whoever waits on it.
-    # Without a lane nothing is replaced.
-    concurrency:
-      group: ${{ inputs.lane != '' && format('crate-loop-{0}-{1}-{2}', inputs.system, inputs.lane, matrix.part) || format('crate-loop-run-{0}-{1}', github.run_id, matrix.part) }}
-      cancel-in-progress: true
     # The parts run at the same time, each on a kept build of its own. Windows starts and links programs slowest, so it has four.
     strategy:
       fail-fast: false
