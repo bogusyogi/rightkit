@@ -382,7 +382,8 @@ impl DaemonState {
     }
 }
 
-pub(crate) struct StoredCliLaunchContexts {
+/// Binding operations for the active CLI executor. Daemon state owns the backing map.
+pub struct StoredCliLaunchContexts {
     pub(super) storage: crate::api::SharedStorage,
     pub(super) contexts: std::sync::RwLock<HashMap<String, ScopedCliLaunchContext>>,
 }
@@ -394,8 +395,15 @@ pub(super) struct ScopedCliLaunchContext {
     pub(super) context: rightkit_agents::driver_host::cli_runtime::CliExecutorLaunchContext,
 }
 
+impl DaemonState {
+    /// The current executor's binding store, absent when this daemon has no CLI executor.
+    pub fn cli_launch_contexts(&self) -> Option<&StoredCliLaunchContexts> {
+        self.cli_launch_contexts.as_deref()
+    }
+}
+
 impl StoredCliLaunchContexts {
-    pub fn new(storage: crate::api::SharedStorage) -> Self {
+    pub(super) fn new(storage: crate::api::SharedStorage) -> Self {
         Self {
             storage,
             contexts: std::sync::RwLock::new(HashMap::new()),

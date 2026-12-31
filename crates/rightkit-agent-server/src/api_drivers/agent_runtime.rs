@@ -213,8 +213,7 @@ pub(crate) async fn open_agent_runtime(
         attestation_inputs: matched.inputs,
     };
     let launch_contexts = state
-        .cli_launch_contexts
-        .as_ref()
+        .cli_launch_contexts()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     launch_contexts
         .insert(
@@ -471,8 +470,7 @@ pub(crate) async fn recover_missing_agent_runtime(
         .as_ref()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let launch_contexts = state
-        .cli_launch_contexts
-        .as_ref()
+        .cli_launch_contexts()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let executor = state
         .cli_executor
@@ -770,7 +768,7 @@ pub(crate) async fn stop_agent_runtime(
         );
         StatusCode::BAD_GATEWAY
     })?;
-    if let Some(contexts) = state.cli_launch_contexts.as_ref() {
+    if let Some(contexts) = state.cli_launch_contexts() {
         contexts.remove(&binding_id);
     }
     if let Some(storage) = state.storage.as_ref() {

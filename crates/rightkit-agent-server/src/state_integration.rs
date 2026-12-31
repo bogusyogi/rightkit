@@ -1,5 +1,8 @@
 //! These scenarios span daemon state and handlers in this crate.
 use super::*;
+use crate::api_stores::WorkspaceTrustStore;
+use rightkit_agent_server_launch::session_config::session_runtime_options_from_config;
+use std::sync::Arc;
 
 mod resume_state_tests {
     use super::*;

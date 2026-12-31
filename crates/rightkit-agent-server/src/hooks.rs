@@ -16,7 +16,9 @@
 //! never block the agent loop.
 
 pub use rightkit_agent_server_services::hooks::*;
-use rightkit_hooks::agent_hooks::{ConfiguredHooks, HookBus, HookRegistry, IdentifiedHook};
+#[cfg(test)]
+use rightkit_hooks::agent_hooks::ConfiguredHooks;
+use rightkit_hooks::agent_hooks::{HookBus, HookRegistry, IdentifiedHook};
 use serde::Serialize;
 use std::path::Path;
 

@@ -97,13 +97,11 @@ use rightkit_agent_orchestration::coding::{
     DispatchClassifier, DispatchDecision, DispatchRouter, ExecutionStrategy, JudgeSource,
 };
 pub(crate) use rightkit_agent_server_live::events::SHUTDOWN_SETTLING;
-pub(crate) use rightkit_agent_server_log::append_event_via_storage_authority;
 use rightkit_agent_skills::{CommandAction, CommandResult, SlashCommand};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Arc;
 
 use crate::api_benchmarks::benchmark_routes;
 use crate::api_clients::client_routes;
@@ -139,7 +137,6 @@ use crate::api_settings::settings_routes;
 use crate::api_side_question::side_question_routes;
 use crate::api_skills::skills_routes;
 use crate::api_specs::spec_routes;
-use crate::api_stores::WorkspaceTrustStore;
 use crate::api_tool_invocations::tool_invocation_routes;
 use crate::api_tool_schemas::tool_schema_routes;
 use crate::api_toolsets::toolset_routes;
@@ -180,10 +177,10 @@ pub(crate) use api_session_config::{
     api_workspace_root, load_workspace_config_with_env, normalize_driver_kind, normalize_effort,
     normalize_mcp_channel, normalize_thinking_budget, parse_workspace_trust_label,
     require_license_feature, run_dispatched_session_entry, session_row,
-    session_runtime_options_from_config, stored_session_permission_mode, touch_session,
-    workspace_trust_key, workspace_trust_label, AfterQuery, AnswerQuestion, Attachment,
-    AwaySummaryQuery, BindSessionSpecRequest, CreateSession, OrchestrateBody, PatchSession,
-    PostMessage, ResolveApproval, ResolvePlan, SessionQuery, SetGoal, WorkspaceQuery,
+    stored_session_permission_mode, touch_session, workspace_trust_key, workspace_trust_label,
+    AfterQuery, AnswerQuestion, Attachment, AwaySummaryQuery, BindSessionSpecRequest,
+    CreateSession, OrchestrateBody, PatchSession, PostMessage, ResolveApproval, ResolvePlan,
+    SessionQuery, SetGoal, WorkspaceQuery,
 };
 #[cfg(feature = "benchmarks")]
 pub(crate) use api_session_context::shipping_prompt_digest;
@@ -225,11 +222,7 @@ pub(crate) use api_state::{
     append_partial_reply_at_shutdown, governed_workspace_worktree_pool, open_subagent_worktree_pool,
 };
 pub(crate) use api_state::{
-    cleanup_finished_subagent_worktree, inherited_child_root, lock_recover,
-    prepare_subagent_workspace, record_engine_unavailable_reason, BudgetDecision,
-    DriverToolRequest, RunBudgetLedger, RunSubagentBudget, SessionRuntimeOptions,
+    inherited_child_root, lock_recover, record_engine_unavailable_reason, DriverToolRequest,
+    SessionRuntimeOptions,
 };
-pub use api_state::{
-    DaemonSettingsStore, DaemonState, EngineConfig, LiveSession, PendingElicitation,
-    PendingElicitationCleanup, SharedStorage,
-};
+pub use api_state::{DaemonSettingsStore, DaemonState, LiveSession, SharedStorage};
